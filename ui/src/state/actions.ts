@@ -3,9 +3,9 @@ import { useCallback, useSyncExternalStore } from "react";
 import { ApiError } from "../data/api";
 import type { MenuEntry, SettingResult, ToastSpec } from "../ds";
 import { enrolWrite, type ItemAction, settingWrite } from "../model/actions";
-import { useRouteWriter } from "./live";
+import { useCanAct, useRouteWriter } from "./live";
 import { navigate } from "./router";
-import { useApi, useConfirm, useEnrol, useNotify, useSetting } from "./services";
+import { useApi, useConfirm, useEnrol, useNotify, useSession, useSetting } from "./services";
 
 // why: the in-flight flag is kept per item key, outside any component, so every surface that offers
 // an item's actions (its row, its drawer, the Inbox) sees the same flag and disables the same entries.
@@ -88,6 +88,9 @@ function failureWords(error: unknown): string {
 
 export function useActions(): Actions {
   const api = useApi();
+  const canAct = useCanAct();
+  const session = useSession();
+  const actor = session.state();
   const confirm = useConfirm();
   const enrol = useEnrol();
   const setting = useSetting();
@@ -96,7 +99,9 @@ export function useActions(): Actions {
   const busy = useSyncExternalStore(subscribe, current, current);
   const run = useCallback(
     async (opened: ItemAction): Promise<void> => {
-      if (inFlight.has(opened.itemKey)) return;
+      // why: a Retry, Undo or dialog may execute after the API client has switched credentials.
+      const allowed = (key: string) => canAct && session.state() === actor && !inFlight.has(key);
+      if (!allowed(opened.itemKey)) return;
       // why: an action with a form is sent from what the form collects, so what it sends, and
       // what its toasts say, is that write's.
       // why: it answers whether the write was made, so a dialog closes only on a save; with
@@ -105,7 +110,7 @@ export function useActions(): Actions {
         let made = false;
         let shown: string | undefined;
         const perform = async (): Promise<void> => {
-          if (inFlight.has(action.itemKey)) return;
+          if (!allowed(action.itemKey)) return;
           setInFlight(action.itemKey, true);
           try {
             const answer = await api.write(action.method, action.path, {
@@ -158,20 +163,22 @@ export function useActions(): Actions {
         );
       }
     },
-    [api, confirm, enrol, notify, setting, showRoute],
+    [actor, api, canAct, confirm, enrol, notify, session, setting, showRoute],
   );
   const entries = useCallback(
     (actions: readonly ItemAction[]) =>
-      actions.map((action) => ({
-        danger: action.danger,
-        disabled: busy.has(action.itemKey),
-        key: action.id,
-        label: action.label,
-        onSelect: () => {
-          void run(action);
-        },
-      })),
-    [busy, run],
+      canAct
+        ? actions.map((action) => ({
+            danger: action.danger,
+            disabled: busy.has(action.itemKey),
+            key: action.id,
+            label: action.label,
+            onSelect: () => {
+              void run(action);
+            },
+          }))
+        : [],
+    [busy, canAct, run],
   );
   return { entries, run };
 }

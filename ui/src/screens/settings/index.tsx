@@ -133,9 +133,6 @@ function DaemonCard(props: {
   const { copy, daemon, edit, restart } = props;
   return (
     <Panel title="Daemon">
-      <p className="muted settings-note">
-        Changes are written to config.json on the daemon&apos;s machine.
-      </p>
       {daemon.kind === "forbidden" ? (
         <p className="muted">Your token cannot read this daemon&apos;s settings.</p>
       ) : daemon.kind === "older" ? (
@@ -144,6 +141,11 @@ function DaemonCard(props: {
         <Loaded view={daemon.view}>
           {(view) => (
             <>
+              <p className="muted settings-note">
+                {view.readOnly
+                  ? "Redacted running configuration."
+                  : "Changes are written to config.json on the daemon's machine."}
+              </p>
               {view.fileProblem === undefined ? null : (
                 <p className="settings-problem">{view.fileProblem}</p>
               )}
@@ -197,14 +199,15 @@ function SettingsTable(props: {
       header: "When",
       width: "140px",
       drop: 1,
-      cell: (row) => (
-        <Pill
-          tone={row.when === "Restart pending" ? "warn" : "idle"}
-          plain={row.when !== "Restart pending"}
-        >
-          {row.when}
-        </Pill>
-      ),
+      cell: (row) =>
+        row.when === undefined ? null : (
+          <Pill
+            tone={row.when === "Restart pending" ? "warn" : "idle"}
+            plain={row.when !== "Restart pending"}
+          >
+            {row.when}
+          </Pill>
+        ),
     },
     {
       header: "Edit",

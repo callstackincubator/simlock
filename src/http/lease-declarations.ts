@@ -322,7 +322,7 @@ export const leaseRequestListRoute = declareRoute({
   path: "/v1/lease-requests",
   tag: "Lease requests",
   summary: "Every request waiting for a device",
-  role: "admin",
+  role: "viewer",
   reply: requestsReplySchema,
 });
 
@@ -365,8 +365,8 @@ export const leaseListRoute = declareRoute({
   method: "get",
   path: "/v1/leases",
   tag: "Leases",
-  summary: "The caller's leases; an operator sees every lease",
-  role: "agent",
+  summary: "The caller's leases; a viewer or operator sees every lease",
+  role: "any",
   reply: OPERATIONS["lease.list"].output,
 });
 
@@ -375,8 +375,9 @@ export const leaseGetRoute = declareRoute({
   path: "/v1/leases/{id}",
   tag: "Leases",
   summary: "Read one lease",
-  role: "agent",
-  notes: "A lease the caller does not own answers 404, as an unknown one does.",
+  role: "any",
+  notes:
+    "Agents receive 404 for leases they do not own. Viewers and operators can read any lease. Unknown leases return 404 for all roles.",
   request: { params: leaseParamsSchema },
   reply: z.object({ lease: leasePayloadSchema }),
   errors: { 404: ["UNKNOWN_LEASE"] },
