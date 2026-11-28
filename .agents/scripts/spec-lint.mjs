@@ -43,11 +43,6 @@
 // Depends on number exists, a closed one is a note, an open issue of another feature is a
 // `depends-outside` note, a cycle blocks, and `chain <k> of <t> tasks` is printed.
 //
-// A task with `## In short` or a feature with `## Shared values` was written before the design
-// tables: it is checked as it was then (In short with a mermaid block, Contract and event
-// changes, Other code on the same state, Failure modes as a `Call | Outcome | What happens |
-// Limit, counted from` table, Tests bullets counted against the parent's Behaviours rows).
-//
 // A refactor (refactor template, delivery rule 18): `## Why`, `## Target shape`, `## Out of
 // bounds`, `## Done when`, in that order, each with text; no leftovers; the footer. Nothing else
 // is checked: a refactor has no Technical spec.
@@ -82,12 +77,8 @@ import {
   CODE_PATH,
   DESIGN,
   DOC_PATH,
-  FAILURE_HEADER,
   FEATURE_H2,
   HARDWARE,
-  OLD_FEATURE_H2,
-  OLD_TASK_H2,
-  OLD_TASK_H3,
   OPTIONAL,
   REFACTOR_H2,
   ROOT,
@@ -101,12 +92,10 @@ import {
   isNone,
   lacksMermaid,
   namedPaths,
-  overlap,
   pathRefs,
   squash,
   taskNumbers,
   text,
-  words,
 } from "./spec-lint-text.mjs";
 
 const trees = new Map();
@@ -254,34 +243,22 @@ function lintRefactor() {
   }
 }
 
-function oldTask(p) {
-  return section(p, "In short", 2) !== undefined;
-}
-
 function lintTask() {
-  const old = oldTask(parsed);
-  const tech = h3Within("Technical spec");
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
-    old ? OLD_TASK_H2 : TASK_H2,
+    TASK_H2,
     "body",
     "##",
   );
-  checkOrder(tech, old ? OLD_TASK_H3 : TASK_H3, "Technical spec", "###");
+  checkOrder(h3Within("Technical spec"), TASK_H3, "Technical spec", "###");
   checkPartOf();
-  if (lacksMermaid(section(parsed, "In short", 2))) {
-    add("B", "In short", "no ```mermaid block; add the small diagram the template asks for");
-  }
   const sha = checkCommit("Technical spec", "Facts");
   checkFacts();
   for (const name of ["Facts", "Modules touched", "Rules in play"]) {
     checkPaths(section(parsed, name, 3), name, sha);
   }
   checkSearches(section(parsed, "Modules touched", 3), "Modules touched");
-  checkSearches(section(parsed, "Other code on the same state", 3), "Other code on the same state");
   checkModuleCount();
-  checkContract();
-  checkFailureModes();
   checkTests(sha);
   checkHardware(sha);
   checkOwnBehaviours();
@@ -429,45 +406,6 @@ function eventNames() {
   return new Set([...map.matchAll(/^ {2}"([a-z-]+\.[a-z-]+)":/gm)].map((m) => m[1]));
 }
 
-function checkContract() {
-  const s = section(parsed, "Contract and event changes", 3);
-  if (s === undefined) return;
-  const t = text(s);
-  if (/\bprotocol (version )?\d+|PROTOCOL_VERSION(_RANGE)?\b[^\n]*\d/i.test(t)) {
-    add(
-      "B",
-      "Contract and event changes",
-      "names a protocol version; say `this PR bumps the protocol by one`",
-    );
-  }
-  if (/^(none|no contract|no shape)\b/i.test(t)) return;
-  if (!/bumps the protocol by one/i.test(t)) {
-    add(
-      "B",
-      "Contract and event changes",
-      "a shape change without `this PR bumps the protocol by one`; add it, or start with `None`",
-    );
-  }
-  const events = eventNames();
-  const named = [...t.matchAll(/`([a-z-]+\.[a-z-]+)`/g)].some((m) => events.has(m[1]));
-  if (named && !/EVENTS\.md/.test(t)) {
-    add("B", "Contract and event changes", "names an event but not its `EVENTS.md` entry; add it");
-  }
-}
-
-function checkFailureModes() {
-  const s = section(parsed, "Failure modes", 3);
-  if (s === undefined) return;
-  const ok = tables(s.lines).some((t) => FAILURE_HEADER.every((h, i) => t.header[i] === h));
-  if (!ok && !/^none\b/i.test(text(s))) {
-    add(
-      "B",
-      "Failure modes",
-      `no \`${FAILURE_HEADER.join(" | ")}\` table and not \`none\`; add the table`,
-    );
-  }
-}
-
 function existsAt(sha, path) {
   return resolvePath(sha ?? "HEAD", path).length > 0;
 }
@@ -584,14 +522,13 @@ function lintFeature() {
   if (!/^Request: (#\d+|none)\b/.test(first)) {
     add("B", "body", "the first line is not `Request: #<n>` or `Request: none`");
   }
-  const old = section(parsed, "Shared values", 2) !== undefined;
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
-    old ? OLD_FEATURE_H2 : FEATURE_H2,
+    FEATURE_H2,
     "body",
     "##",
   );
-  if (!old) checkDesign();
+  checkDesign();
   if (lacksMermaid(section(parsed, "How it works for the user", 2))) {
     add("B", "How it works for the user", "no ```mermaid block; add the user's flow");
   }
@@ -603,7 +540,7 @@ function lintFeature() {
   if (self === null) return;
   const subs = [...issues(self.subIssues, world).values()];
   checkBehaviours(subs);
-  if (!old) checkHandOffs(subs);
+  checkHandOffs(subs);
   checkGraph(subs);
 }
 
@@ -755,20 +692,13 @@ function checkOpenQuestions() {
 function behaviourRows(p) {
   const s = section(p, "Behaviours", 2);
   if (s === undefined) return null;
-  const table = tables(s.lines).find((t) => t.header.some((h) => h.startsWith("Task")));
+  const at = (t) => t.header.findIndex((h) => h.startsWith("Task"));
+  const table = tables(s.lines).find((t) => t.header[0] === "Id" && at(t) !== -1);
   if (table === undefined) return null;
-  const at = table.header.findIndex((h) => h.startsWith("Task"));
-  const idAt = table.header.indexOf("Id");
-  const behaviourAt = Math.max(
-    0,
-    table.header.findIndex((h) => h.startsWith("Behaviour")),
-  );
   return table.rows.map((r) => ({
-    id: idAt === -1 ? null : r[idAt],
-    tasks: taskNumbers(r[at]),
-    behaviour: words(r[behaviourAt] ?? ""),
-    words: words(r.filter((_, i) => i !== at && i !== idAt).join(" ")),
-    cell: r[at] ?? "",
+    id: r[0],
+    tasks: taskNumbers(r[at(table)]),
+    cell: r[at(table)] ?? "",
   }));
 }
 
@@ -800,34 +730,10 @@ function checkTestIds(task, own, lines) {
 }
 
 function checkTaskRows(task, rows) {
-  const p = splitBody(task.body);
-  const tests = section(p, "Tests", 3);
+  const tests = section(splitBody(task.body), "Tests", 3);
   if (tests === undefined) return;
   const own = rows.filter((r) => r.tasks.includes(task.number));
-  const lines = bullets(tests.lines);
-  if (!oldTask(p) && rows.every((r) => r.id !== null)) {
-    checkTestIds(task, own, lines);
-    return;
-  }
-  if (own.length !== lines.length) {
-    add(
-      "B",
-      "Behaviours",
-      `#${task.number} has ${lines.length} Tests lines and ${own.length} Behaviours rows; one line per row`,
-      task.number,
-    );
-  }
-  lines.forEach((line, i) => {
-    const best = Math.max(0, ...own.map((r) => overlap(words(line), r)));
-    if (best < 0.6) {
-      add(
-        "N",
-        "Tests",
-        `line ${i + 1} shares ${Math.round(best * 100)}% of its words with its best Behaviours row; copy the row's words`,
-        task.number,
-      );
-    }
-  });
+  checkTestIds(task, own, bullets(tests.lines));
 }
 
 // why: before the tasks are posted the Task cells hold `T1`, `T2`.
@@ -839,7 +745,7 @@ function namesSubIssues(row, numbers) {
 function checkBehaviours(subs) {
   const rows = behaviourRows(parsed);
   if (rows === null) {
-    if (subs.length > 0) add("B", "Behaviours", "no Behaviours table with a Task column");
+    if (subs.length > 0) add("B", "Behaviours", "no Behaviours table with `Id` and `Task` columns");
     return;
   }
   const numbers = new Set(subs.map((t) => t.number));

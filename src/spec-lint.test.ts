@@ -1,75 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { FENCE, FOOTER, SHA, lint, lintTask, swap, write } from "./test-spec-lint.js";
+import { FOOTER, SHA, TASK, lint, lintTask, swap, write } from "./test-spec-lint.js";
 
-const TASK = `Part of #50.
-
-## Scope
-
-An operator's config file is read.
-
-## In short
-
-The daemon reads the file.
-
-${FENCE}mermaid
-flowchart LR
-  A[config.json] --> B[loadConfig]
-${FENCE}
-
-## Technical spec
-
-Commit ${SHA.slice(0, 9)}.
-
-### Facts
-
-| #  | Fact | Source |
-| -- | ---- | ------ |
-| F1 | \`loadConfig\` reads the file. | \`src/core/config.ts:1-2\`, \`:3\` |
-| F2 | The package has a name. | \`package.json:2\`; \`node_modules/zod/package.json:9999\` |
-
-### Modules touched
-
-Searches: \`loadConfig\` (2 hits).
-
-- \`src/core/config.ts\`, from \`core/config.ts:1\`.
-
-### Contract and event changes
-
-None.
-
-### Other code on the same state
-
-Searches: \`loadConfig\` (2 hits). None.
-
-### Failure modes
-
-| Call | Outcome | What happens | Limit, counted from |
-| ---- | ------- | ------------ | ------------------- |
-| file read | ok | the config is returned | at start |
-
-### Rules in play
-
-- Architecture rule 10, "one decision in one place": \`v1.2.3:src/far.ts:7\` is read once.
-
-### Tests
-
-Seam: \`loadConfig\`, modelled on \`src/diff-kind.test.ts\`.
-
-- An operator's config is read: a number or an object accepted, a bad value refused.
-
-## Done when
-
-- \`pnpm test:changed\` passes.
-
-## Out of scope
-
-## Depends on
-
-${FOOTER}
-`;
-
-const LINE = "- An operator's config is read: a number or an object accepted, a bad value refused.";
+const LINES =
+  "- B1: an operator's config is read: a number or an object accepted, a bad value refused.\n- B2: an operator sees the path of a config that does not parse.";
 
 const tests = (n: number) =>
   Array.from({ length: n }, (_, i) => `- An operator's config is read, case ${i}.`).join("\n");
@@ -103,10 +37,10 @@ describe("spec-lint.mjs on a task", () => {
       "sections out of order",
       (body: string) =>
         body
-          .replace("### Contract and event changes", "### Swap")
-          .replace("### Other code on the same state", "### Contract and event changes")
-          .replace("### Swap", "### Other code on the same state"),
-      "B 100 Technical spec: `### Other code on the same state` is out of template order; move it",
+          .replace("### Facts", "### Swap")
+          .replace("### Modules touched", "### Facts")
+          .replace("### Swap", "### Modules touched"),
+      "B 100 Technical spec: `### Modules touched` is out of template order; move it",
     ],
     [
       "a `#NNN` placeholder",
@@ -120,7 +54,7 @@ describe("spec-lint.mjs on a task", () => {
     ],
     [
       "a row of `...` cells",
-      swap("| file read | ok |", "| ... | ... | ... | ... |\n| file read | ok |"),
+      swap("| F1 |", "| ... | ... | ... |\n| F1 |"),
       "B 100 body: a table row of `...` cells; fill it in or delete it",
     ],
     [
@@ -145,11 +79,6 @@ describe("spec-lint.mjs on a task", () => {
       "a Part of that is not the GitHub parent",
       swap("Part of #50.", "Part of #51."),
       "B 100 body: `Part of #51` but GitHub's parent is #50; make them agree",
-    ],
-    [
-      "no mermaid in In short",
-      swap(`${FENCE}mermaid`, `${FENCE}text`),
-      "B 100 In short: no ```mermaid block; add the small diagram the template asks for",
     ],
     [
       "no commit line",
@@ -212,49 +141,12 @@ describe("spec-lint.mjs on a task", () => {
       "B 100 Modules touched: no `Searches:` line; name the searches that found the list",
     ],
     [
-      "Other code with no searches",
-      swap("Searches: `loadConfig` (2 hits). None.", "None."),
-      "B 100 Other code on the same state: no `Searches:` line; name the searches that found the list",
-    ],
-    [
       "more than 20 modules",
       swap(
         "- `src/core/config.ts`, from",
         `${Array.from({ length: 21 }, (_, i) => `- \`src/m${i}/x.ts\``).join("\n")}\n- \`src/core/config.ts\`, from`,
       ),
       "B 100 Modules touched: 22 modules; split the task, or say under Scope why it cannot split",
-    ],
-    [
-      "a shape change without the bump wording",
-      swap(
-        "### Contract and event changes\n\nNone.",
-        "### Contract and event changes\n\n- `lease.cancel` gains `platform`.",
-      ),
-      "B 100 Contract and event changes: a shape change without `this PR bumps the protocol by one`; add it, or start with `None`",
-    ],
-    [
-      "a protocol version number",
-      swap(
-        "### Contract and event changes\n\nNone.",
-        "### Contract and event changes\n\nThis PR bumps the protocol by one, to protocol 36.",
-      ),
-      "B 100 Contract and event changes: names a protocol version; say `this PR bumps the protocol by one`",
-    ],
-    [
-      "an event without its EVENTS.md entry",
-      swap(
-        "### Contract and event changes\n\nNone.",
-        "### Contract and event changes\n\nThis PR bumps the protocol by one. `lease.rejected` gains a reason.",
-      ),
-      "B 100 Contract and event changes: names an event but not its `EVENTS.md` entry; add it",
-    ],
-    [
-      "Failure modes with no table",
-      swap(
-        "| Call | Outcome | What happens | Limit, counted from |",
-        "| Call | Result | What happens | Limit |",
-      ),
-      "B 100 Failure modes: no `Call | Outcome | What happens | Limit, counted from` table and not `none`; add the table",
     ],
     [
       "Tests with no seam line",
@@ -279,19 +171,6 @@ describe("spec-lint.mjs on a task", () => {
       ),
       'B 100 Done when: "In the slow lane, `e2e/slow-nothing.test.ts` passes." names a slow-lane test that does not exist and Modules touched does not add; fix the name',
     ],
-    [
-      "a Tests count that differs from the parent's Behaviours rows",
-      swap("a bad value refused.", "a bad value refused.\n- A second line nothing backs."),
-      "B 100 Behaviours: #100 has 2 Tests lines and 1 Behaviours rows; one line per row",
-    ],
-    [
-      "a Tests line in other words than its row",
-      swap(
-        "An operator's config is read: a number or an object accepted, a bad value refused.",
-        "Startup succeeds.",
-      ),
-      "N 100 Tests: line 1 shares 0% of its words with its best Behaviours row; copy the row's words",
-    ],
   ])("reports %s", (_name, mutate, expected) => {
     const result = lintTask(mutate(TASK));
 
@@ -299,21 +178,12 @@ describe("spec-lint.mjs on a task", () => {
     expect(result.status).toBe(expected.startsWith("B") ? 1 : 0);
   });
 
-  it("passes Failure modes written as none", () => {
-    const body = TASK.replace(
-      /\| Call \| Outcome[\s\S]*?\| at start \|/,
-      "none: the task crosses no boundary.",
-    );
-
-    expect(lintTask(body).status).toBe(0);
-  });
-
   it("notes more than 10 Tests lines and blocks more than 30", () => {
-    expect(lintTask(TASK.replace(LINE, tests(11)), null)).toEqual({
+    expect(lintTask(TASK.replace(LINES, tests(11)), null)).toEqual({
       status: 0,
       lines: ["N 100 Tests: 11 lines, over about 10", "spec-lint: 0 blocking, 1 notes"],
     });
-    expect(lintTask(TASK.replace(LINE, tests(31)), null)).toEqual({
+    expect(lintTask(TASK.replace(LINES, tests(31)), null)).toEqual({
       status: 1,
       lines: [
         "B 100 Tests: 31 lines; split the task, or say under Scope why it cannot split",
@@ -327,7 +197,7 @@ describe("spec-lint.mjs on a task", () => {
       "An operator's config file is read.",
       "An operator's config file is read. One task, not two: the halves share one decision.",
     )
-      .replace(LINE, tests(31))
+      .replace(LINES, tests(31))
       .replace(
         "- `pnpm test:changed` passes.",
         "- On a Mac with an iOS runtime: `e2e/slow-agent-device.test.ts` passes.\n- In the slow lane, `e2e/slow-new.test.ts` passes.",

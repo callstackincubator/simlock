@@ -1,5 +1,5 @@
 import { prose, tables } from "./spec-body.mjs";
-import { PATH_LINE, PLAIN_PATH_LINE, STOP } from "./spec-lint-patterns.mjs";
+import { PATH_LINE, PLAIN_PATH_LINE } from "./spec-lint-patterns.mjs";
 
 export function text(s) {
   return s === undefined ? "" : prose(s.lines).join("\n").trim();
@@ -74,28 +74,4 @@ export function isNone(s) {
 
 export function bare(cell) {
   return cell.replaceAll("`", "").trim();
-}
-
-export function words(s) {
-  return new Set(
-    s
-      .replace(/([a-z])([A-Z])/g, "$1 $2")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((w) => w.length > 2 && !STOP.has(w))
-      .map((w) => w.replace(/(ing|ed|es|s)$/, "")),
-  );
-}
-
-function shared(a, b) {
-  return [...a].filter((w) => b.has(w)).length;
-}
-
-// why: a line may spell out the cases its row only names ("object rows of Examples"), so it
-// passes when it holds most of the row's Behaviour words, or most of the shorter of the two.
-export function overlap(line, row) {
-  const byBehaviour =
-    row.behaviour.size === 0 ? 0 : shared(row.behaviour, line) / row.behaviour.size;
-  const shorter = Math.min(line.size, row.words.size);
-  return Math.max(byBehaviour, shorter === 0 ? 0 : shared(line, row.words) / shorter);
 }
