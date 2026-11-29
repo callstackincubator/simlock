@@ -758,16 +758,20 @@ class LeaseWorld {
     if (this.#process === undefined) await this.start();
     const process = this.#process;
     if (process === undefined) return this.violation ?? "the worker could not start";
-    const wakes =
-      this.#allows(ALLOWANCES.failedLeaseWrite) || this.#allows(ALLOWANCES.wakeAfterDeviceWork);
-    const rounds = wakes ? DRAIN_ROUNDS : STRICT_DRAIN_ROUNDS;
-    for (let round = 0; round < rounds; round += 1) {
+    for (let round = 0; round < this.#drainRounds(); round += 1) {
       await this.#drainRound(process, round);
       const broken = this.violation ?? this.check(true) ?? (await this.probeWake());
       if (broken !== undefined) return broken;
       if (this.#atRest(process)) break;
     }
     return this.#endBroken(process);
+  }
+
+  /** why: the long rounds give the unrelated wake `#mayNeedWake` allows its chance. */
+  #drainRounds(): number {
+    const wakes =
+      this.#allows(ALLOWANCES.failedLeaseWrite) || this.#allows(ALLOWANCES.wakeAfterDeviceWork);
+    return wakes ? DRAIN_ROUNDS : STRICT_DRAIN_ROUNDS;
   }
 
   async #drainRound(process: WorkerProcess, round: number): Promise<void> {
