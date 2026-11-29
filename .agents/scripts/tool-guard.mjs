@@ -37,10 +37,9 @@
 //              `fast-track`; a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
-//   body       any session posts a body or comment (`gh issue|pr comment|create|edit|close`,
-//              `gh api ... body=`) that `body-rules.mjs` rejects, or one the guard cannot read
-//              (built by `$(...)`, a backtick or a variable the call does not set once to a
-//              literal: use `--body-file`).
+//   body       any session runs `gh` by a path. The `gh` first on PATH (`.agents/shims/gh`, put
+//              there by `session-env.sh`) checks a posted body against `body-rules.mjs` when
+//              the call runs, so the guard reads no body from the shell text.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
@@ -69,7 +68,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bodyDefects } from "./body-rules.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -438,11 +436,11 @@ function inputsPatch(prompt) {
 }
 
 function commandRules(raw) {
-  const state = { dir: cwd, written: new Map() };
+  const state = { dir: cwd };
   for (const cmd of parseShell(raw)) {
     const { words, dynamic } = commandWords(cmd);
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(state, cmd, words, dynamic);
+      commandStep(state, words, dynamic);
   }
 }
 
@@ -452,11 +450,10 @@ function changesDirectory(state, words, dynamic) {
   return true;
 }
 
-function commandStep(state, cmd, words, dynamic) {
+function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
-  if (name === "cat" && cmd.stdin !== null) trackWrites(state, cmd);
   if (name === "git") gitRules(words, dynamic, state.dir);
-  if (name === "gh") ghRules({ words, dynamic, cmd, ...state, group: words[1], verb: words[2] });
+  if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
     refuse(
@@ -472,14 +469,6 @@ function runsScript(words, script) {
   if (at === -1) return false;
   const before = words.slice(0, at).filter((w) => !WRAPPERS.has(path.basename(w)));
   return before.every((w, i) => (i === 0 && path.basename(w) === "node") || w.startsWith("-"));
-}
-
-// why: a body file written by a heredoc earlier in the same command is not on disk yet.
-function trackWrites(state, cmd) {
-  for (const r of cmd.redirects) {
-    if (r.op === ">" || r.op === ">>")
-      state.written.set(path.resolve(state.dir, r.target), cmd.stdin);
-  }
 }
 
 const STASH_READS = new Set(["list", "show"]);
@@ -594,6 +583,12 @@ function rewritesRemote(word) {
 
 const GH_RULES = [
   {
+    when: (c) => c.words[0] !== "gh",
+    reason: (c) =>
+      `Refused: run \`gh\` by its name, not as \`${c.words[0]}\`: the \`gh\` first on PATH checks ` +
+      "a body before it is posted (delivery rule 12).",
+  },
+  {
     when: (c) =>
       c.group === "issue" &&
       c.verb === "edit" &&
@@ -642,16 +637,6 @@ const GH_RULES = [
   },
 ];
 
-function ghRules(c) {
-  refuseFirst(GH_RULES, c);
-  const body = postedBody(c);
-  const defects = body === null ? [] : bodyDefects(body);
-  if (defects.length > 0) {
-    const reason = defects.join(" ");
-    refuse(`Refused: ${reason[0].toLowerCase()}${reason.slice(1)} Fix the body and post again.`);
-  }
-}
-
 function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
 }
@@ -686,86 +671,6 @@ function restCreatesReadyPr(words) {
   const method = flagValues(words, ["-X", "--method"]).at(-1)?.toUpperCase();
   const post = (method ?? (fields.length > 0 ? "POST" : "GET")) === "POST";
   return post && !fields.some((f) => f.key === "draft" && f.value === "true");
-}
-
-const BODY_VERBS = ["comment", "create", "edit", "close"];
-const FIELD_FLAGS = ["-f", "-F", "--field", "--raw-field"];
-
-// why: a body is null when the command posts none; an unreadable one refuses here.
-function postedBody(c) {
-  if ((c.group === "issue" || c.group === "pr") && BODY_VERBS.includes(c.verb)) return issueBody(c);
-  if (c.group === "api") return apiBody(c);
-  return null;
-}
-
-function issueBody(c) {
-  const inline = c.verb === "close" ? ["--comment", "-c"] : ["--body", "-b"];
-  const files = c.verb === "close" ? [] : ["--body-file", "-F"];
-  for (let i = 3; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    if (inline.includes(flag)) return readable(c, valueAt, value ?? "");
-    if (files.includes(flag)) return bodyFile(c, readable(c, valueAt, value ?? ""));
-  }
-  return null;
-}
-
-function apiBody(c) {
-  for (let i = 2; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    const input =
-      flag === "--input" && value !== undefined ? inputBody(c, value, valueAt) : undefined;
-    if (input !== undefined) return input;
-    if (FIELD_FLAGS.includes(flag) && (value ?? "").startsWith("body="))
-      return fieldBody(c, flag, value, valueAt);
-  }
-  return null;
-}
-
-// why: undefined goes on to the next word, null stops at a file that holds no JSON.
-function inputBody(c, value, valueAt) {
-  try {
-    const json = JSON.parse(bodyFile(c, readable(c, valueAt, value)));
-    return typeof json?.body === "string" ? json.body : undefined;
-  } catch {
-    return null;
-  }
-}
-
-function fieldBody(c, flag, value, valueAt) {
-  const text = readable(c, valueAt, value).slice("body=".length);
-  const file = (flag === "-F" || flag === "--field") && text.startsWith("@");
-  return file ? bodyFile(c, text.slice(1)) : text;
-}
-
-function readable(c, valueAt, value) {
-  if (c.dynamic[valueAt]) unreadable();
-  return value;
-}
-
-function unreadable() {
-  refuse(
-    "Refused: the guard cannot read a body built by `$(...)`, a backtick or a variable, so it " +
-      "cannot check its shape (delivery rule 12). Write the body to a file and pass " +
-      "`--body-file <file>` (`-F body=@<file>` for `gh api`). A variable reads fine when this " +
-      "call sets it once, to a literal path, in a command of its own before the use.",
-  );
-}
-
-function bodyFile(c, file) {
-  if (file === "-") {
-    if (c.cmd.stdin === null || c.cmd.stdinDynamic) unreadable();
-    return c.cmd.stdin;
-  }
-  const at = path.resolve(c.dir, file.replace(/^~(?=\/|$)/, os.homedir()));
-  if (c.written.has(at)) return c.written.get(at);
-  try {
-    return fs.readFileSync(at, "utf8");
-  } catch {
-    return refuse(
-      `Refused: \`${file}\` does not exist yet, so the guard cannot check the body. Write the ` +
-        "file first, then post it in its own command.",
-    );
-  }
 }
 
 const SLOW_LANE_RULES = [

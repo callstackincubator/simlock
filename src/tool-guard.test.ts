@@ -895,184 +895,29 @@ describe("tool-guard.mjs", () => {
     expect(lens(plain, "sonnet")).toEqual(OK);
   });
 
-  const handoff = (blocked = "nothing") =>
-    `## Handoff\n\n**Done:** two cycles, green.\n**Not done:** the rest.\n**Findings:** none.\n**Blocked on:** ${blocked}\n\n${FOOTER}\n`;
-  const triage = [
-    "## Reproduction",
-    "`src/a.test.ts` fails.",
-    "## Root cause",
-    "Defect: `src/a.ts:12` drops the lease.",
-    "## Simplest fix",
-    "Keep it.",
-    "## Alternatives rejected",
-    "- a — no",
-    "## Risk",
-    "- b",
-    "## Fast track",
-    "- Defect: yes",
-    "- Fix tried: yes",
-    "- Nothing public added or broken: yes",
-    "- No ADR or rule changed: yes",
-    "- One fix: no — agent-device could carry the fix",
-    "",
-    FOOTER,
-  ].join("\n");
-
+  // why: bodies the guard could not read from the shell text; `gh` on PATH checks them when run.
   it.each([
-    ["no footer", "Done.", "ends with the line `*Written by an agent.*`"],
-    ["a handoff part missing", handoff().replace("**Findings:** none.\n", ""), "has four parts"],
-    [
-      "handoff parts out of order",
-      handoff().replace(
-        "**Done:** two cycles, green.\n**Not done:** the rest.",
-        "**Not done:** the rest.\n**Done:** x",
-      ),
-      "has four parts",
-    ],
-    [
-      "a handoff over 150 words",
-      handoff().replace("the rest.", "word ".repeat(150)),
-      "the budget is 150",
-    ],
-    [
-      "a triage report without Risk",
-      triage.replace("## Risk\n- b\n", ""),
-      "a triage report has the sections",
-    ],
-    [
-      "a root cause without path:line",
-      triage.replace("`src/a.ts:12`", "the queue"),
-      "names the file and line",
-    ],
-    ["four alternatives", triage.replace("- a — no", "- a\n- b\n- c\n- d"), "at most three lines"],
-    [
-      "a triage report over 300 words",
-      triage.replace("Keep it.", "word ".repeat(300)),
-      "the budget is 300",
-    ],
-    [
-      "a triage report without Fast track",
-      triage.replace(/## Fast track\n(?:- .*\n)+/, ""),
-      "a triage report has the sections",
-    ],
-    [
-      "a Fast track line missing",
-      triage.replace("- Fix tried: yes\n", ""),
-      "holds these five lines",
-    ],
-    [
-      "a Fast track no without its reason",
-      triage.replace("no — agent-device could carry the fix", "no"),
-      "holds these five lines",
-    ],
-    [
-      "a two-line Spec updated",
-      `Spec updated: Scope.\nAnd Tests.\n\n${FOOTER}`,
-      "one line and the footer",
-    ],
-    [
-      "a review note on two lines",
-      `## Review notes\n\nNot blocking.\n\n- spec: src/a.ts:1 x\n  and more\n\n${FOOTER}`,
-      "one bullet on one line",
-    ],
-  ])("refuses a body with %s", (_, body, reason) => {
-    const result = bash(`gh issue comment 9 --body-file ${bodyFile(body)}`, null);
-
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain(reason);
+    'gh issue comment 9 --body "$(git log -1)"',
+    'gh issue comment 9 --body "$BODY"',
+    "gh pr view 9 --json body -q .body > /tmp/b.md && gh pr edit 9 --body-file /tmp/b.md",
+    "gh issue edit 9 --body-file /no/such/file.md",
+    "gh issue comment 9 --body Done.",
+    "gh api -X PATCH repos/o/r/pulls/9 -f body=Done.",
+  ])("leaves the body of `%s` to the gh on PATH", (command) => {
+    expect(bash(command, null)).toEqual(OK);
+    expect(bash(command)).toEqual(OK);
   });
 
-  it.each([
-    ["a handoff", handoff("the maintainer's answer on the timeout")],
-    ["a triage report", triage],
-    [
-      "a triage report whose Fast track reasons take it past 300 words",
-      triage
-        .replace("Keep it.", "word ".repeat(290))
-        .replace("could carry the fix", "word ".repeat(40)),
-    ],
-    ["a superseding triage report", `Supersedes the report above.\n\n${triage}`],
-    ["a Spec updated line", `Spec updated: Scope and Tests.\n\n${FOOTER}`],
-    [
-      "review notes",
-      `## Review notes\n\nNot blocking.\n\n- spec: src/a.ts:1 x\n- code: y\n\n_Written by an agent._`,
-    ],
-  ])("posts %s in its shape", (_, body) => {
-    expect(bash(`gh pr comment 9 --body-file ${bodyFile(body)}`, null)).toEqual(OK);
-  });
+  it.each(["/opt/homebrew/bin/gh", "./node_modules/.bin/gh", "~/bin/gh"])(
+    "refuses gh run as %s, which the body check on PATH never sees",
+    (program) => {
+      for (const agentId of [null, "a1"]) {
+        const result = bash(`${program} issue comment 9 --body Done.`, agentId);
 
-  it("reads the body from every place gh takes it, and refuses one it cannot read", () => {
-    const good = `Done.\n\n${FOOTER}`;
-    const file = bodyFile(good);
-    const scratch = slashed(join(mkdtempSync(join(tmpdir(), "tool-guard-")), "new.md"));
-
-    expect(bash(`gh issue comment 9 --body "${good}"`, null)).toEqual(OK);
-    expect(bash(`gh issue comment 9 --body "$(cat <<'EOF'\n${good}\nEOF\n)"`, null)).toEqual(OK);
-    expect(bash(`gh issue comment 9 --body-file - <<'EOF'\n${good}\nEOF`, null)).toEqual(OK);
-    expect(
-      bash(`cat > ${scratch} <<'EOF'\n${good}\nEOF\ngh pr edit 9 --body-file ${scratch}`, null),
-    ).toEqual(OK);
-    expect(bash(`gh api -X PATCH repos/o/r/pulls/9 -F body=@${file}`, null)).toEqual(OK);
-    expect(bash(`gh issue close 9 --comment "${good}"`, null)).toEqual(OK);
-    expect(bash("gh api -X PATCH repos/o/r/pulls/9 -f body=Done.", null).status).toBe(2);
-    expect(bash("gh issue edit 9 --body-file /no/such/file.md", null).stderr).toContain(
-      "does not exist yet",
-    );
-    for (const command of [
-      'gh issue comment 9 --body "$(git log -1)"',
-      'gh issue comment 9 --body "$BODY"',
-      "gh issue comment 9 --body `cat x`",
-    ]) {
-      expect(bash(command, null).stderr).toContain("pass `--body-file <file>`");
-    }
-  });
-
-  it("reads a body file named through a variable the call sets once, to a literal, before the use", () => {
-    const good = `Done.\n\n${FOOTER}`;
-    const file = bodyFile(good);
-    const scratch = slashed(join(mkdtempSync(join(tmpdir(), "tool-guard-")), "new.md"));
-
-    expect(bash(`F=${file}; gh issue comment 9 --body-file "$F"`, null)).toEqual(OK);
-    expect(bash(`export F="${file}"\ngh issue comment 9 --body-file \${F}`, null)).toEqual(OK);
-    expect(
-      bash(`D=${dirname(file)} && F="$D/body.md" && gh pr edit 9 --body-file "$F"`, null),
-    ).toEqual(OK);
-    expect(
-      bash(`F=${scratch}; cat > "$F" <<'EOF'\n${good}\nEOF\ngh pr edit 9 --body-file "$F"`, null),
-    ).toEqual(OK);
-    expect(
-      bash(`F=${bodyFile("Done.\n")}; gh issue comment 9 --body-file "$F"`, null).stderr,
-    ).not.toContain("pass `--body-file <file>`");
-  });
-
-  it.each([
-    [
-      "sets twice",
-      (file: string) => `F=/tmp/other.md; F=${file}; gh issue comment 9 --body-file "$F"`,
-    ],
-    ["sets from a command", () => 'F=$(mktemp); gh issue comment 9 --body-file "$F"'],
-    [
-      "sets only for the program",
-      (file: string) => `F=${file} true; gh issue comment 9 --body-file "$F"`,
-    ],
-    ["sets after the use", (file: string) => `gh issue comment 9 --body-file "$F"; F=${file}`],
-    [
-      "sets in a loop",
-      (file: string) =>
-        `F=${file}; for F in /tmp/other.md; do :; done; gh issue comment 9 --body-file "$F"`,
-    ],
-    [
-      "reads from input",
-      (file: string) => `F=${file}; read -r F; gh issue comment 9 --body-file "$F"`,
-    ],
-    [
-      "expands with a default",
-      (file: string) => `F=${file}; gh issue comment 9 --body-file "\${F:-x}"`,
-    ],
-  ])("refuses a body file named through a variable the call %s", (_what, command) => {
-    const result = bash(command(bodyFile(`Done.\n\n${FOOTER}`)), null);
-
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("pass `--body-file <file>`");
-  });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(`run \`gh\` by its name, not as \`${program}\``);
+      }
+      expect(bash("command gh issue comment 9 --body Done.", null)).toEqual(OK);
+    },
+  );
 });
