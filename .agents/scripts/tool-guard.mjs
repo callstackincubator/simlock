@@ -478,24 +478,24 @@ function commandRules(raw) {
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
 // could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
 // gate's `pr-body-check.mjs` is the backstop for a body, PR #1944's author check for the hold.
-// why: a definition starts a command: the call's start, after `;`, `&`, `|`, `(`, `{` or a line,
-// or inside `eval`; a `function gh` that grep looks for is an argument.
-const GH_FUNCTION = /(?:^|[;&|({\n]|\beval)\s*(?:function\s+gh\b|gh\s*\(\s*\))/;
-
-const SHIM_BYPASSES = [
-  [GH_FUNCTION, "defines a function named `gh`"],
-  [/\balias\s+(?:-\S+\s+)*gh=/, "defines an alias named `gh`"],
-  [/\bcommand\s+-[a-zA-Z]*p/, "runs `command -p`"],
-  [
-    /\benv\b[^;&|\n]*?\s(?:-[a-zA-Z]*[iu]\b|--ignore-environment|--unset)/,
-    "clears the environment with `env`",
-  ],
-  [/\bhash\s+-[a-zA-Z]*p/, "runs `hash -p`"],
-  [/\b(?:export|declare|typeset|readonly|local)\b[^;&|\n]*\bPATH\b/, "sets PATH"],
-];
+// why: every command the call runs, the script of a `bash|sh|zsh -c '...'` included: its words
+// come quoting removed and pieces joined, and a string stays one word, so `"PATH=x"` after
+// `export` is seen and a `grep 'export PATH'` pattern is not.
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+function allCommands(commands, depth = 0) {
+  return commands.flatMap((cmd) => {
+    const { words } = commandWords(cmd);
+    const at = words.indexOf("-c");
+    const nested =
+      depth < 3 && SHELLS.has(path.basename(words[0] ?? "")) && at !== -1 && words[at + 1]
+        ? allCommands(parseShell(words[at + 1]), depth + 1)
+        : [];
+    return [cmd, ...nested];
+  });
+}
 
 // why: a sub-agent's code the guard cannot read before it runs: `eval`, a file the same call wrote
-// and then sources, or a function named `gh`. A heredoc body is data and stays out of it.
+// and then sources, or a function named `gh`.
 function evasionRules(raw, commands) {
   const written = new Set();
   for (const cmd of commands) {
@@ -503,7 +503,7 @@ function evasionRules(raw, commands) {
     evasionStep(path.basename(words[0] ?? ""), words, written);
     noteWrites(cmd, words, written);
   }
-  if (GH_FUNCTION.test(unquoted(withoutHeredocs(raw)))) {
+  if (definesGh(raw)) {
     refuse(
       "Refused: this defines a function named `gh`, which would run in place of `.agents/shims/gh`, " +
         "the `gh` that checks a body and a sub-agent's labels (delivery rules 12 and 17).",
@@ -532,23 +532,31 @@ function evasionStep(name, words, written) {
   }
 }
 
-// why: the command as the shell reads its words: quotes dropped and backslash escapes resolved,
-// so `"PATH=x"` or `AGEN""T` read as written once quoting is gone.
-function unquoted(command) {
-  return command.replace(/\\(.)/gs, "$1").replace(/["']/g, "");
+// why: a definition starts a command (the call's start, after `;`, `&`, `|`, `(`, `{` or a line)
+// and names `gh` in any quoting, which zsh accepts (`"gh"() {`, `function 'gh' {`, `g\h ()`).
+// Strings and heredoc bodies are masked first, so a `function gh` grep looks for is data.
+function definesGh(raw) {
+  const masked = blanked(raw);
+  const re = /(?:^|[;&|({\n])\s*(?:function\s+([^\s;&|(){}]+)|([^\s;&|(){}=$]+)\s*\(\s*\))/g;
+  for (const m of masked.matchAll(re)) {
+    const name = m[1] ?? m[2];
+    const start = m.index + m[0].lastIndexOf(name);
+    if (unquotedWord(raw.slice(start, start + name.length)) === "gh") return true;
+  }
+  return false;
 }
 
-function withoutHeredocs(command) {
-  return command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, "$3");
+function unquotedWord(word) {
+  return word.replace(/\\(.)/g, "$1").replace(/["']/g, "");
 }
 
 function shimRules(raw, commands) {
-  if (subAgent) evasionRules(raw, commands);
-  if (!commands.some(writesWithGh)) return;
-  const shell = unquoted(withoutHeredocs(raw));
+  const every = allCommands(commands);
+  if (subAgent) evasionRules(raw, every);
+  if (!every.some(writesWithGh)) return;
   const found =
-    SHIM_BYPASSES.find(([re]) => re.test(shell))?.[1] ??
-    (commands.some(assignsPath) ? "sets PATH" : undefined);
+    every.map(bypassIn).find(Boolean) ??
+    (definesGh(raw) ? "defines a function named `gh`" : undefined);
   if (found === undefined) return;
   refuse(
     `Refused: this call ${found} and writes with \`gh\`, so the \`gh\` that runs may not be ` +
@@ -557,11 +565,40 @@ function shimRules(raw, commands) {
   );
 }
 
-// why: `PATH=...` before a program (`env` too) or standing alone; a quoted `"PATH=x"` that a
-// program prints is no assignment.
-function assignsPath(cmd) {
+const DECLARERS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+const BYPASSES = [
+  [(c) => c.lead.some((w) => /^PATH\+?=/.test(w)), "sets PATH"],
+  [
+    (c) => DECLARERS.has(c.name) && c.words.slice(1).some((w) => /^PATH(?:\+?=|$)/.test(w)),
+    "sets PATH",
+  ],
+  [
+    (c) => c.name === "alias" && c.words.slice(1).some((w) => w.startsWith("gh=")),
+    "defines an alias named `gh`",
+  ],
+  [(c) => c.name === "hash" && /^-\w*p/.test(c.words[1] ?? ""), "runs `hash -p`"],
+  [(c) => c.name === "eval", "runs `eval`"],
+  [(c) => after(c.all, "command").some((w) => /^-\w*p/.test(w)), "runs `command -p`"],
+  [
+    (c) => after(c.all, "env").some((w) => /^(?:-\w*[iu]|--ignore-environment|--unset)/.test(w)),
+    "clears the environment with `env`",
+  ],
+];
+
+// why: what a command changes about which `gh` runs; a pure assignment counts as a lead word.
+function bypassIn(cmd) {
   const { words } = commandWords(cmd);
-  return cmd.words.slice(0, cmd.words.length - words.length).some((w) => /^PATH\+?=/.test(w));
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const c = { all: cmd.words, lead, words, name: path.basename(words[0] ?? "") };
+  return BYPASSES.find(([when]) => when(c))?.[1];
+}
+
+// why: the flags right after a wrapper (`command`, `env`), up to the program it starts.
+function after(all, wrapper) {
+  const at = all.findIndex((w) => path.basename(w) === wrapper);
+  if (at === -1) return [];
+  const end = all.findIndex((w, i) => i > at && !w.startsWith("-") && !/^\w+=/.test(w));
+  return all.slice(at + 1, end === -1 ? undefined : end);
 }
 
 // why: the `gh` of a command after any wrappers, flags and assignments, when it makes a call the
@@ -1169,7 +1206,7 @@ if (tool === "Bash") {
 // why: the gh shim cannot tell a sub-agent's shell from the main session's, so each sub-agent
 // call exports the mark first; a call that names it (to unset or change it) is refused.
 function agentMark() {
-  if (/SIMLOCK_GH_AGENT/.test(unquoted(args.command ?? ""))) {
+  if (allCommands(parseShell(args.command ?? "")).some(touchesMark)) {
     refuse(
       "Refused: this names `SIMLOCK_GH_AGENT`, which marks a sub-agent's `gh` calls for the label " +
         "rules (delivery rule 17). The tool guard sets it on every call; leave it alone.",
@@ -1177,5 +1214,28 @@ function agentMark() {
   }
   const type = String(input.agent_type ?? "agent").replace(/[^\w.-]/g, "_");
   return `export SIMLOCK_GH_AGENT=${type}`;
+}
+
+// why: `env -u SIMLOCK_GH_AGENT`, `-uSIMLOCK_GH_AGENT` or `--unset=SIMLOCK_GH_AGENT`.
+function envUnsetsMark(all) {
+  const at = all.findIndex((w) => path.basename(w) === "env");
+  if (at === -1) return false;
+  return all.slice(at + 1).some((w, i, rest) => {
+    if (!w.includes("SIMLOCK_GH_AGENT")) return false;
+    return /^(?:-\w*u|--unset=)/.test(w) || /^(?:-\w*u|--unset)$/.test(rest[i - 1] ?? "");
+  });
+}
+
+// why: what can change the mark: an assignment to it, `unset`, a declaration or `env -u` naming
+// it, or an `unset` the guard cannot read; a grep pattern or a printed string that names it is no
+// such command.
+function touchesMark(cmd) {
+  const { words, dynamic } = commandWords(cmd);
+  const mark = (w) => /^SIMLOCK_GH_AGENT(?:\+?=|$)/.test(w);
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const name = path.basename(words[0] ?? "");
+  if (lead.some(mark) || envUnsetsMark(cmd.words)) return true;
+  if (name === "unset" && dynamic.some(Boolean)) return true;
+  return (name === "unset" || DECLARERS.has(name)) && words.slice(1).some(mark);
 }
 process.exit(0);

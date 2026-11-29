@@ -672,6 +672,12 @@ describe("tool-guard.mjs", () => {
       "source .venv/bin/activate && pytest",
       "cat > notes.md <<'EOF'\nNever eval a body; a gh() function skips the shim.\nEOF",
       'echo "eval is refused"',
+      // why: calls the replay of 28 days found refused when the rules read the text with its
+      // quotes removed: each names a rule's word as data.
+      `grep -n "gh(\\|function gh" -A8 .agents/scripts/inbox.mjs`,
+      'grep -rnE "tool-guard|SIMLOCK_GH_AGENT" .agents',
+      `printf '{"tool_input":{"command":"export SIMLOCK_GH_AGENT=x; gh label delete y"}}' | node .agents/scripts/tool-guard.mjs`,
+      "for c in 'unset SIMLOCK_GH_AGENT; gh label delete x'; do echo \"$c\"; done",
     ]) {
       expect(bash(command, "a1", "implementer")).toEqual(OK);
     }
@@ -689,6 +695,8 @@ describe("tool-guard.mjs", () => {
       "FOO=1 gh issue comment 9 --body-file /tmp/b.md",
       'echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md',
       "grep -n 'function gh' notes.md; gh issue comment 9 --body-file /tmp/b.md",
+      'gh issue comment 9 --body "never export PATH=/x before gh, nor alias gh=y" ',
+      'cat > f.json <<\'EOF\'\n{"why": "export PATH=/x; command -p gh"}\nEOF\ngh api repos/o/r/issues/9/comments --input f.json',
     ]) {
       expect(bash(command, "a1")).toEqual(OK);
     }
