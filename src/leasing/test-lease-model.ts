@@ -8,9 +8,10 @@ import {
   testStateOf,
 } from "../core/testing.js";
 import { type Clock, FakeClock, FakeSystemStats, type TimerHandle } from "../ports/index.js";
+import { errorMessage } from "../shared/index.js";
 import type { StateDatabase } from "../state/index.js";
 import type { Random } from "../test-support/model.js";
-import { config } from "./test-create-leasing.js";
+import { config, seedReady } from "./test-create-leasing.js";
 import { createTestEngine, type TestEngine } from "./testing.js";
 
 const REQUESTERS = ["agent-0", "agent-1", "agent-2"] as const;
@@ -137,21 +138,19 @@ class ProcessClock implements Clock {
 /** why: tells the model the moment a device verb starts, when what the worker shows of its requests can be read. */
 class WatchedDriver extends FakeDriver {
   onStep: (step: DriverStep) => void = () => {};
-  stepsStarted = 0;
-  readonly #started = new Map<DriverStep, number>();
+
+  /** why: device verbs started so far; the fake records a call as it starts. */
+  get stepsStarted(): number {
+    return this.calls.filter((call) => (DRIVER_STEPS as readonly string[]).includes(call.operation))
+      .length;
+  }
 
   /** why: the number `failOn` knows the next call of `step` by. */
   nextCall(step: DriverStep): number {
-    return (this.#started.get(step) ?? 0) + 1;
+    return this.calls.filter((call) => call.operation === step).length + 1;
   }
   #note(step: DriverStep): void {
-    this.#started.set(step, this.nextCall(step));
-    this.stepsStarted += 1;
     this.onStep(step);
-  }
-  override provision(...args: Parameters<FakeDriver["provision"]>) {
-    this.#note("provision");
-    return super.provision(...args);
   }
   override makeReady(...args: Parameters<FakeDriver["makeReady"]>) {
     this.#note("makeReady");
@@ -288,7 +287,7 @@ class LeaseWorld {
       latencyMs: LATENCY_MS,
       platform,
     });
-    driver.onStep = (step) => this.#onDriverStep(platform, step);
+    driver.onStep = (step) => this.#onDriverStep(step);
     return driver;
   }
 
@@ -387,6 +386,8 @@ class LeaseWorld {
     const number = this.#processes;
     const clock = this.#clock;
     const bus = new EventBus(clock);
+    // why: a provision is seen as the record it makes; only `DeviceProvisioner` asks a driver to provision.
+    bus.subscribe("device.provisioned", (event) => this.#onProvisioned(event.payload.driver));
     let nextId = number * 1_000;
     const registry = await loadTestRegistry({
       clock,
@@ -441,20 +442,7 @@ class LeaseWorld {
     this.#seeding = true;
     for (const spec of MODELS) {
       const driver = spec.platform === "ios" ? this.#driver : this.#android;
-      const made = await driver.provision({ ...spec, physical: false });
-      const ready = await driver.makeReady(made, { mode: "full", purpose: "prepare" });
-      const device = await registry.registerDevice({
-        driverData: made.driverData,
-        driverDeviceId: made.deviceId,
-        provisionDuration: 0,
-        spec: { ...spec, physical: false },
-      });
-      await registry.transitionDevice(
-        device.id,
-        "ready",
-        { event: "device.ready", payload: { bootDuration: 0, deviceId: device.id } },
-        ready.mode === undefined ? undefined : { mode: ready.mode },
-      );
+      await seedReady({ driver, registry }, { ...spec, physical: false }, "full", driver);
     }
     this.#seeding = false;
   }
@@ -564,14 +552,21 @@ class LeaseWorld {
     this.#grantedDevices.add(device);
   }
 
-  #onDriverStep(platform: "ios" | "android", step: DriverStep): void {
+  #onDriverStep(step: DriverStep): void {
     if (this.#seeding) return;
     if (this.#process === undefined) {
       this.violation ??= `the driver's ${step} was called with no worker running`;
       return;
     }
     this.#noteReturns(this.#process);
-    if (step !== "provision") return;
+  }
+
+  #onProvisioned(platform: string): void {
+    if (this.#seeding) return;
+    if (this.#process === undefined) {
+      this.violation ??= "a device was provisioned with no worker running";
+      return;
+    }
     const starting = this.#process.engine
       .waitingRequests()
       .some((entry) => entry.stage === "starting" && entry.spec.platform === platform);
@@ -643,7 +638,7 @@ class LeaseWorld {
         outcome = "done";
       },
       (failure: unknown) => {
-        outcome = { failure: failure instanceof Error ? failure.message : String(failure) };
+        outcome = { failure: errorMessage(failure) };
       },
     );
     for (let step = 0; step < STOP_STEPS && outcome === "running"; step += 1) {
