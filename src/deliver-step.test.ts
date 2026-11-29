@@ -846,6 +846,16 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     rounds: (s) => s.rounds,
   };
   const noPr = BUILD.replace("pr: 9", "pr: -");
+  const PRE_PR_REFACTOR = { ...PRE_PR, branch: "refactor/7", done: "refactor", mode: "refactor" };
+  const refactorNoPr = implementer("refactor")
+    .replace("task/7", "refactor/7")
+    .replace("pr: 9", "pr: -");
+  // why: what the call prints, for the events whose answer is the point of the row.
+  const SAID: Record<string, RegExp> = {
+    "a park before the PR": /^park: the build reported no PR$/,
+    "a refactor's park before the PR": /^park: the refactor reported no PR$/,
+    "--restart before the PR": /\nmode: build\n(?:decision: .*\n)*base: task\/6$/,
+  };
   const EVENTS: [
     string,
     Seed,
@@ -867,6 +877,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "a park before the PR",
       PRE_PR,
       (c) => c.run("7", "--report", c.file("b.txt", noPr)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "a refactor's park before the PR",
+      PRE_PR_REFACTOR,
+      (c) => c.run("7", "--report", c.file("r.txt", refactorNoPr)).stdout,
       { decisions: [], "last is the seeded one": false },
     ],
     [
@@ -919,7 +935,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it.each(EVENTS)(
     "as a command, keeps or resets each stored field and flag on %s",
     (event, seed, act, changed) => {
-      const c = command();
+      const c = command(seed.branch);
       const text = `State: ${JSON.stringify(seed)}\n`;
       if (seed.pr === null) c.seedPending(7, text);
       else c.seedStatus(text);
@@ -934,8 +950,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       expect(stored).not.toBeNull();
       expect(fields(stored)).toEqual({ ...fields(seed), ...changed });
       expect(c.pending(7) === null).toBe(seed.pr !== null || event === "the PR first seen");
-      if (event === "--restart before the PR")
-        expect(said).toMatch(/\nmode: build\n(?:decision: .*\n)*base: task\/6$/);
+      if (SAID[event] !== undefined) expect(said).toMatch(SAID[event]);
     },
   );
 
