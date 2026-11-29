@@ -10,10 +10,11 @@ loop ends with one review over all of them.
    output, and the daemon logs in its home. `scripts/slow-e2e.sh status`
    names the last run's log.
 2. **Fix only `reach`.** Each Evidence line starts with the class
-   `scripts/slow-e2e.sh triage` gave it. A line of another class: list it
-   under `open` as `<class>: <file> "<title>"`; a `base` one also gets a
-   `bug:new` issue naming the file, the title, the assertion and the
-   commit, unless the nightly run's issue names it. Change nothing for it.
+   `scripts/slow-e2e.sh triage` gave it. Change nothing for another class;
+   list it under `open` as `<class>: <file> "<title>"`, a `base` one as
+   `base fails: <file> "<title>" at <merge base> #<issue>`, the issue the
+   nightly run's, else a `bug:new` one you open naming the file, the
+   title, the assertion and the commit.
 3. **Two fixes for one test have failed: test what they assumed.** The
    fixes are yours in this run or an earlier run's (`git log
    <previous>..`), and the test still fails on the lane. Write, in one
