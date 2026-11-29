@@ -3,8 +3,9 @@
 // `read(file)` returns a file's text (`-` is stdin) or null when it cannot be read. The gh shim
 // calls it for every call of a session whose tool guard marked it a sub-agent's.
 //
-// Refused:
+// Refused (gh's arguments read by `gh-argv.mjs`, as gh reads them):
 //
+//   gh alias ..., and a first word that is neither a gh command nor an installed extension
 //   gh issue|pr edit ... --remove-label fast-track|fast-track-review   (any case, in a list)
 //   gh label <anything but list>
 //   gh api <write> on an issue's or the repository's labels, a write that sets `labels` by a
@@ -13,6 +14,11 @@
 //
 // A write is any method but GET; with no method gh sends GET, or POST when the call has fields
 // or `--input`. Every other call passes: label flags on `gh issue|pr edit` and `create`, and reads.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { flagValues, ghArgs, isBuiltIn } from "./gh-argv.mjs";
+
 export const FAST_TRACK_LABELS = new Set(["fast-track", "fast-track-review"]);
 
 const HOLD =
@@ -23,71 +29,45 @@ const OTHER =
   "`--remove-label <name>`, or `--label` on `gh issue|pr create`: the forms checked against the " +
   "fast-track hold (delivery rule 17). This call writes labels through REST, GraphQL or " +
   "`gh label`. Use one of those forms, or report what should change.";
-const API_VALUE_FLAGS = new Set([
-  "-X",
-  "--method",
-  "-H",
-  "--header",
-  "-f",
-  "-F",
-  "--field",
-  "--raw-field",
-  "--input",
-  "-q",
-  "--jq",
-  "-t",
-  "--template",
-  "--hostname",
-  "--cache",
-  "-p",
-  "--preview",
-]);
+const ALIAS =
+  "Refused: a sub-agent runs gh's own commands only: `gh alias` and an alias (`co` and the like) " +
+  "can stand for any call, which the label rules cannot read (delivery rule 17). Run the " +
+  "command the alias stands for.";
+
+// why: an extension (`gh stack`) is a program of its own, installed under gh's data folder.
+function isExtension(group) {
+  const data =
+    process.env.GH_DATA_DIR ??
+    path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"), "gh");
+  return /^[\w-]+$/.test(group) && fs.existsSync(path.join(data, "extensions", `gh-${group}`));
+}
 
 export function labelRefusal(argv, read) {
-  const [group, verb] = argv;
-  if ((group === "issue" || group === "pr") && verb === "edit")
-    return removesFastTrack(argv) ? HOLD : null;
-  if (group === "label") return verb === "list" ? null : OTHER;
-  if (group === "api") return apiWritesLabels(apiCall(argv.slice(1)), read) ? OTHER : null;
+  const args = ghArgs(argv);
+  if (args.group === undefined) return null;
+  if (args.group === "alias" || (!isBuiltIn(args.group) && !isExtension(args.group))) return ALIAS;
+  if ((args.group === "issue" || args.group === "pr") && args.verb === "edit")
+    return removesFastTrack(args) ? HOLD : null;
+  if (args.group === "label") return args.verb === "list" ? null : OTHER;
+  if (args.group === "api") return apiWritesLabels(apiCall(args), read) ? OTHER : null;
   return null;
 }
 
-function removesFastTrack(argv) {
-  const values = [];
-  argv.forEach((word, i) => {
-    if (word === "--remove-label") values.push(argv[i + 1] ?? "");
-    else if (word.startsWith("--remove-label=")) values.push(word.slice("--remove-label=".length));
-  });
-  return values
+function removesFastTrack(args) {
+  return flagValues(args, "--remove-label")
     .flatMap((v) => v.split(","))
     .some((v) => FAST_TRACK_LABELS.has(v.trim().toLowerCase()));
 }
 
-// why: gh's own reading of its flags: `-X POST`, `-XPOST`, `--method=POST`; `-f k=v`, `-fk=v`,
-// `--field=k=v`; the first other word is the path.
-function apiCall(words) {
-  const call = { method: undefined, fields: [], input: undefined, path: undefined };
-  for (let i = 0; i < words.length; i++) {
-    const [flag, value, used] = flagAt(words, i);
-    i += used;
-    if (flag === "-X" || flag === "--method") call.method = (value ?? "").toUpperCase();
-    else if (["-f", "-F", "--field", "--raw-field"].includes(flag))
-      call.fields.push({ flag, value: value ?? "" });
-    else if (flag === "--input") call.input = value;
-    else if (flag === undefined && call.path === undefined) call.path = words[i];
-  }
-  return call;
-}
-
-// why: [flag, its value, how many more words it took]; [undefined] for a word that is no flag.
-function flagAt(words, i) {
-  const word = words[i];
-  if (!word.startsWith("-") || word === "-") return [undefined, undefined, 0];
-  const eq = word.indexOf("=");
-  if (word.startsWith("--") && eq !== -1) return [word.slice(0, eq), word.slice(eq + 1), 0];
-  if (API_VALUE_FLAGS.has(word)) return [word, words[i + 1], 1];
-  if (/^-[XfFHqtp]./.test(word)) return [word.slice(0, 2), word.slice(2).replace(/^=/, ""), 0];
-  return [word, undefined, 0];
+function apiCall(args) {
+  return {
+    method: flagValues(args, "--method").at(-1)?.toUpperCase(),
+    fields: args.flags
+      .filter((f) => f.name === "--field" || f.name === "--raw-field")
+      .map((f) => ({ flag: f.name, value: f.value ?? "" })),
+    input: flagValues(args, "--input").at(-1),
+    path: args.positionals[0],
+  };
 }
 
 function apiWritesLabels(call, read) {

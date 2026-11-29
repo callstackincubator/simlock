@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -355,6 +362,10 @@ describe("gh-shim.mjs", () => {
       "-f",
       'query=mutation { deleteLabel(input: {id: "LA_x"}) { clientMutationId } }',
     ],
+    ["-R", "o/r", "issue", "edit", "5", "--remove-label", label],
+    ["--repo", "o/r", "label", "delete", label],
+    ["api", "-iXDELETE", `repos/o/r/issues/5/labels/${label}`],
+    ["--hostname", "github.com", "api", "-i", "-X", "DELETE", `repos/o/r/labels/${label}`],
   ];
 
   it.each([...LABEL_WRITES("fast-track"), ...LABEL_WRITES("fast-track-review")])(
@@ -367,6 +378,50 @@ describe("gh-shim.mjs", () => {
       expect(result.calls).toEqual([]);
     },
   );
+
+  it.each([
+    [["co", "5"]],
+    [["alias", "set", "rm-hold", "issue edit $1 --remove-label fast-track"]],
+    [["rm-hold", "5"]],
+  ])("refuses a sub-agent's alias %j, which could stand for any call", (args) => {
+    const result = shim(args, { agent: "implementer" });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("a sub-agent runs gh's own commands only");
+    expect(result.calls).toEqual([]);
+  });
+
+  it("lets a sub-agent run an installed extension, and the main session an alias", () => {
+    const data = mkdtempSync(join(tmpdir(), "gh-shim-data-"));
+    mkdirSync(join(data, "extensions", "gh-stack"), { recursive: true });
+    const gh = fakeGh();
+    const run = (args: string[], agent?: string) =>
+      spawnSync(process.execPath, [SHIM, ...args], {
+        encoding: "utf8",
+        env: {
+          ...gh.env,
+          GH_DATA_DIR: data,
+          ...(agent !== undefined && { SIMLOCK_GH_AGENT: agent }),
+        },
+      }).status;
+
+    expect(run(["stack", "sync"], "implementer")).toBe(0);
+    expect(run(["co", "5"])).toBe(0);
+  });
+
+  it.each([
+    [["-R", "o/r", "issue", "comment", "9", "--body", "Done."]],
+    [["--repo=o/r", "pr", "comment", "9", "-bDone."]],
+    [["api", "repos/o/r/issues/9/comments", "-fbody=Done."]],
+    [["api", "-if", "body=Done.", "repos/o/r/issues/9/comments"]],
+    [["api", "--field=body=Done.", "repos/o/r/issues/9/comments"]],
+  ])("refuses a body behind global or glued flags, %j, in any session", (args) => {
+    const result = shim(args);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ends with the line `*Written by an agent.*`");
+    expect(result.calls).toEqual([]);
+  });
 
   it("reads a payload or a query from a file, as gh would, before it judges the call", () => {
     const file = (text: string) => bodyFile(text);

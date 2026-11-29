@@ -18,17 +18,22 @@
 //
 // In a sub-agent's call (the tool guard exports `SIMLOCK_GH_AGENT` into each of them, and refuses
 // one that names it) the label rules of `gh-labels.mjs` apply too, on gh's real arguments.
+//
+// These checks stop the forms agents use, and mistakes; a call built to evade them (through a
+// script file or another interpreter, say) is stopped only at the merge gate: `pr-body-check.mjs`,
+// and the author check of PR #1944.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bodyDefects } from "./body-rules.mjs";
+import { ghArgs } from "./gh-argv.mjs";
 import { labelRefusal } from "./gh-labels.mjs";
 
 const SHIMS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "shims");
 const BODY_VERBS = new Set(["comment", "create", "edit", "close"]);
-const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+const FIELD_FLAGS = new Set(["--field", "--raw-field"]);
 // why: Linux cannot reopen a socket through `/dev/stdin`, and node's child stdin is one, so a
 // name of the shim's own stdin is read from the descriptor itself.
 const OWN_STDIN = new Set(["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]);
@@ -66,34 +71,30 @@ if (real.error !== undefined) {
 }
 process.exit(real.status ?? 1);
 
-// why: null when the call posts no body, or names a file this cannot read.
+// why: null when the call posts no body, or names a file this cannot read; the flags are read as
+// gh reads them (`gh-argv.mjs`), so `-R o/r` first or `-fbody=` glued changes nothing.
 function postedBody() {
-  const [group, verb] = argv;
-  if ((group === "issue" || group === "pr") && BODY_VERBS.has(verb)) return issueBody(verb);
-  return group === "api" ? apiBody() : null;
+  const args = ghArgs(argv);
+  if ((args.group === "issue" || args.group === "pr") && BODY_VERBS.has(args.verb))
+    return issueBody(args);
+  return args.group === "api" ? apiBody(args) : null;
 }
 
-function issueBody(verb) {
-  const inline = verb === "close" ? ["--comment", "-c"] : ["--body", "-b"];
-  const files = verb === "close" ? [] : ["--body-file", "-F"];
-  for (let i = 2; i < argv.length; i++) {
-    const [flag, value] = splitFlag(i);
-    if (inline.includes(flag)) return value ?? "";
-    if (files.includes(flag)) return fileText(value ?? "");
-  }
-  return null;
+function issueBody(args) {
+  const [inline, file] = args.verb === "close" ? ["--comment", null] : ["--body", "--body-file"];
+  const found = args.flags.find((f) => f.name === inline || f.name === file);
+  if (found === undefined) return null;
+  return found.name === file ? fileText(found.value ?? "") : (found.value ?? "");
 }
 
-function apiBody() {
-  for (let i = 1; i < argv.length; i++) {
-    const [flag, value] = splitFlag(i);
-    if (flag === "--input" && value !== undefined) {
-      const json = jsonBody(fileText(value));
+function apiBody(args) {
+  for (const f of args.flags) {
+    if (f.name === "--input" && f.value !== undefined) {
+      const json = jsonBody(fileText(f.value));
       if (json !== undefined) return json;
-    } else if (FIELD_FLAGS.has(flag) && (value ?? "").startsWith("body=")) {
-      const text = value.slice("body=".length);
-      const file = (flag === "-F" || flag === "--field") && text.startsWith("@");
-      return file ? fileText(text.slice(1)) : text;
+    } else if (FIELD_FLAGS.has(f.name) && (f.value ?? "").startsWith("body=")) {
+      const text = f.value.slice("body=".length);
+      return f.name === "--field" && text.startsWith("@") ? fileText(text.slice(1)) : text;
     }
   }
   return null;
@@ -152,14 +153,6 @@ function withCopies(word) {
       if (word.endsWith(`${lead}${from}`)) return `${word.slice(0, -from.length)}${to}`;
   }
   return word;
-}
-
-// why: `--flag value` and `--flag=value` are the same flag.
-function splitFlag(i) {
-  const word = argv[i];
-  const eq = word.indexOf("=");
-  if (word.startsWith("--") && eq !== -1) return [word.slice(0, eq), word.slice(eq + 1)];
-  return [word, argv[i + 1]];
 }
 
 // why: the folder may sit on PATH under another spelling (a symlink, a drive letter's case).
