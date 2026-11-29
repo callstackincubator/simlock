@@ -26,7 +26,9 @@ file>`. Act on what it prints, and on nothing else:
   <the option taken>`.
 - `finish:`: do its numbered lines in order (step 2, item 2); a `gate:`
   line or its last line starts the gate in the background.
-- `park:`: park (step 5) with that reason. `done:`: the PR merged.
+- `park:`: park (step 5) with that reason. Resumed after the maintainer
+  resolved it: `--restart`, with `--fix <line>` for a code change.
+- `done:`: the PR merged.
 - `note:`: run the command it names.
 - An error: do what it says, then run it again.
 

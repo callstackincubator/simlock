@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,6 +118,38 @@ function reviewed(hardwareLine = "hardware: none\n") {
   d.answer({ report: BUILD });
   d.answer({ report: implementer("audit", hardwareLine) });
   return { ...d, passed: d.next({ report: review("1", sha(1)) }) };
+}
+
+// why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
+// the two scripts' output are files in a folder of the case's own.
+function command(branch = "task/7", pr = "9", opened = false) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  const offline = ["--status-file", join(dir, "status.md"), "--state-dir", join(dir, "pending")];
+  offline.push("--branch", branch, "--shas-file", file("shas.txt", SHAS(sha(1))));
+  const run = (...args: string[]) => {
+    const triage = args.includes("--triage-file")
+      ? []
+      : ["--triage-file", file("none.txt", "none\n")];
+    // why: GitHub knows the PR once it is opened; offline, its Status file says so.
+    const known = opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
+    const out = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
+      { encoding: "utf8" },
+    );
+    return { status: out.status, stdout: out.stdout.trim(), stderr: out.stderr.trim() };
+  };
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+  return {
+    file,
+    run,
+    status: () => read(join(dir, "status.md")) ?? "",
+    pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
+  };
 }
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
@@ -691,47 +723,115 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   });
 
   it("as a command, reads the Status, the report and the scripts' output from files, and writes the Status back", () => {
-    const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-    const file = (name: string, text: string) => {
-      writeFileSync(join(dir, name), text);
-      return join(dir, name);
-    };
-    const run = (...args: string[]) => {
-      const offline = ["--status-file", join(dir, "status.md"), "--branch", "task/7"];
-      const out = spawnSync(
-        process.execPath,
-        [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline],
-        { encoding: "utf8" },
-      );
-      return { status: out.status, stdout: out.stdout.trim(), stderr: out.stderr.trim() };
-    };
-    const inputs = [
-      "--shas-file",
-      file("shas.txt", SHAS(sha(1))),
-      "--triage-file",
-      file("t", "none"),
-    ];
+    const c = command();
 
-    expect(run("7", "--base", "task/6").stdout.split("\n").slice(3)).toEqual([
+    expect(c.run("7", "--base", "task/6").stdout.split("\n").slice(3)).toEqual([
       "ledger: pr=- issue=7 stage=build round=- role=implementer lens=-",
       "issue: 7",
       "branch: task/7",
       "mode: build",
       "base: task/6",
     ]);
-    expect(run("7", "--report", file("build.txt", BUILD), ...inputs)).toMatchObject({
+    expect(c.run("7", "--report", c.file("build.txt", BUILD))).toMatchObject({
       status: 0,
       stdout: expect.stringContaining(`mode: audit\nbase-sha: ${BASE}`),
     });
-    expect(readFileSync(join(dir, "status.md"), "utf8")).toContain('"stacked":true');
-    expect(run("7", ...inputs).stdout).toContain("mode: audit");
-    expect(run("7", "--report", file("none.txt", "All done."))).toEqual({
+    expect(c.status()).toContain('"stacked":true');
+    expect(c.run("7").stdout).toContain("mode: audit");
+    expect(c.run("7", "--report", c.file("none.txt", "All done."))).toEqual({
       status: 1,
       stdout: "",
       stderr:
         "deliver-step: the report holds no report block: ask the agent for it with SendMessage; nothing was written",
     });
-    expect(run("task-7")).toMatchObject({ status: 2, stdout: "" });
+    expect(c.run("task-7")).toMatchObject({ status: 2, stdout: "" });
+  });
+
+  it("as a command, keeps the state of a delivery with no PR in its pending file, and hands it to the PR's Status", () => {
+    const c = command();
+
+    c.run("7", "--stacked");
+    expect(c.pending(7)).toContain('"stacked":true');
+    expect(c.status()).toBe("");
+    c.run("7", "--report", c.file("build.txt", BUILD));
+
+    expect(c.pending(7)).toBeNull();
+    expect(c.status()).toContain('"stacked":true');
+  });
+
+  it("as a command, refuses another issue's report on a delivery with no state yet, and writes nothing", () => {
+    const c = command();
+    const other = BUILD.replace(
+      "issue: 7  branch: task/7  pr: 9",
+      "issue: 8  branch: task/8  pr: 12",
+    );
+
+    expect(c.run("7", "--report", c.file("other.txt", other))).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining("the report is #8's (PR #12), not #7's (PR #none)"),
+    });
+    expect([c.pending(7), c.pending(8), c.status()]).toEqual([null, null, ""]);
+  });
+
+  it("as a command, sends an ADR PR's review fix run to its fix-check, with no audit", () => {
+    const c = command("feature/5-adr", "8", true);
+    const adr = (text: string) => text.replace("PR: #9", "PR: #8");
+    const fix = FIX.replace(
+      "issue: 7  branch: task/7  pr: 9",
+      "issue: 5  branch: feature/5-adr  pr: 8",
+    );
+
+    expect(c.run("8").stdout).toContain("round: 1");
+    c.run(
+      "8",
+      "--report",
+      c.file("r1.txt", adr(review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }))),
+    );
+
+    expect(c.run("8", "--report", c.file("fix.txt", fix)).stdout).toContain(
+      "ledger: pr=8 issue=5 stage=review round=fix-check role=reviewer lens=-",
+    );
+  });
+
+  it("as a command, drops the pending state of a delivery that parked before its PR, so a restart builds again", () => {
+    const c = command();
+    const noPr = BUILD.replace("pr: 9", "pr: -");
+    c.run("7");
+
+    expect(c.run("7", "--report", c.file("b.txt", noPr)).stdout).toBe(
+      "park: the build reported no PR",
+    );
+    expect(c.pending(7)).toBeNull();
+    expect(c.run("7").stdout).toContain("mode: build");
+  });
+
+  it("as a command, starts the budgets a park ended again on --restart: a red gate after its fix, an incomplete review", () => {
+    const c = command();
+    const red = "not merged: CI not green on PR #9: fail Unit tests;";
+    const reach = c.file("reach.txt", "reach src/a.test.ts > frees (CI run 5)\n");
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", AUDIT));
+    c.run("7", "--report", c.file("r1.txt", review("1", sha(1))));
+    c.run("7", "--report", c.file("g1.txt", red), "--triage-file", reach);
+    c.run("7", "--report", c.file("fix.txt", FIX));
+    c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
+
+    expect(c.run("7", "--report", c.file("g2.txt", red)).stdout).toBe(`park: ${red}`);
+    expect(c.run("7", "--restart", "--fix", "ci: the runner image").stdout).toContain(
+      "fixes:\n  ci: the runner image",
+    );
+    c.run("7", "--report", c.file("fix2.txt", FIX));
+    c.run("7", "--report", c.file("fc2.txt", review("fix-check", sha(1))));
+    expect(c.run("7", "--report", c.file("g3.txt", red), "--triage-file", reach).stdout).toContain(
+      "mode: fix",
+    );
+
+    const incomplete = review("fix-check", sha(1), { assessment: "incomplete — the build failed" });
+    c.run("7", "--report", c.file("fix3.txt", FIX));
+    expect(c.run("7", "--report", c.file("inc.txt", incomplete)).stdout).toMatch(
+      /^park: review fix-check is incomplete/,
+    );
+    expect(c.run("7", "--restart").stdout).toContain("round: fix-check");
   });
 
   it("exits 1 and writes nothing when the PR's Status cannot be read", () => {

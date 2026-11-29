@@ -9,6 +9,9 @@
 //                      issue with no PR, else the step the PR's `### Status` names again.
 //   --decision <text>  the choice taken on the `decide:` it printed for this report; the next
 //                      prompt carries it as a `decision:` line. Repeat it per choice.
+//   --restart          the maintainer resolved the park it printed: the budgets that ended it
+//                      (fix runs in a row, the gate's red runs and fix, lane failures, incomplete
+//                      reviews) start again, and an incomplete review runs again.
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
 //                      origin/<parent>` after a sync conflict); its check follows. Repeat it.
@@ -52,14 +55,16 @@
 // (`--base`, `--stacked`, or a PR based on a branch other than main) waits in its stack; sent
 // back from the stack's gate, it syncs and gates the stack's top PR.
 //
-// A report counts once per file: the same `--report` file again prints the same answer. A report
-// of another issue or PR is refused. Before the PR exists, the state is kept in this checkout's
-// git directory, under `deliver-step/<issue>.md`. A read that fails (the Status, pr-shas.sh,
-// ci-triage.mjs, GitHub) exits 1 and writes nothing.
+// A report counts once per file: the same `--report` file again prints the same answer. The
+// delivery is the one the command names, never the one a report claims: a report of another
+// issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
+// directory, under `deliver-step/<issue>.md` (`--state-dir <d>` moves it); it is deleted when the
+// PR's Status is first written, and when the delivery parks or ends before its PR exists. A read
+// that fails (the Status, pr-shas.sh, ci-triage.mjs, GitHub) exits 1 and writes nothing.
 //
 // Offline, for tests and replays: `--status-file <f>` holds the Status text in place of the PR
 // body, `--shas-file <f>` and `--triage-file <f>` the two scripts' output, `--branch <kind/n>`
-// the branch; then nothing is read from or written to GitHub. Exits 0 with an answer, 1 when it
+// and `--pr <m>` the branch and its PR; then nothing is read from or written to GitHub. Exits 0 with an answer, 1 when it
 // cannot read its inputs, 2 on a usage error. The repo is GH_REPO, else the origin remote's.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -790,6 +795,25 @@ function afterRedGate(state, env, refusal) {
   return { type: "gate", command, summary: "the gate again" };
 }
 
+// why: a park the maintainer resolved starts the budgets that ended it again: the fix runs in a
+// row, the gate's red runs and fix, the lane's failures, the incomplete reviews.
+function restarted(state) {
+  return {
+    ...state,
+    fixRuns: 0,
+    progress: true,
+    incomplete: {},
+    gate: { ...state.gate, red: 0, fixes: 0 },
+    lane: { ...state.lane, fails: 0 },
+  };
+}
+
+// why: restarted on an incomplete review, the review runs again.
+function again(state, env, restart) {
+  if (!restart || state.done !== "review" || state.complete) return null;
+  return reviewer(state, env, state.round, state.next?.trigger ?? "review");
+}
+
 const noPath = (state) => park(`no path from a \`mode: ${state.done}\` report`);
 
 // why: a fix run the orchestrator asks for itself (a Done when line unproven, a maintainer's
@@ -801,29 +825,29 @@ function askedFixRun(state, env, fixes) {
 }
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
+const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
+const digestOf = (source) =>
+  createHash("sha1")
+    .update(source ?? `${Date.now()}:${Math.random()}`)
+    .digest("hex")
+    .slice(0, 12);
+const planned = (state, env, restart) =>
+  undecided(state) ??
+  again(state, env, restart) ??
+  (PLAN[state.done ?? "start"] ?? noPath)(state, env);
+
 // why: a report is the same one again only when it comes from the same file (an agent's output
 // file, a gate run's output file): two runs that print the same text are two reports.
 export function step(before, input) {
-  const { report, source, lenses = null, decisions = [], fixes = [], env } = input;
-  let state = { ...before, decisions: [...before.decisions, ...decisions] };
-  const digest =
-    report === null
-      ? null
-      : createHash("sha1")
-          .update(source ?? `${Date.now()}:${Math.random()}`)
-          .digest("hex")
-          .slice(0, 12);
+  const { report, source, lenses = null, decisions = [], fixes = [], restart = false, env } = input;
+  const start = restart ? restarted(before) : before;
+  const digest = report === null ? null : digestOf(source);
   const fresh = report !== null && digest !== before.last;
-  if (fresh) {
-    state = ABSORB[report.kind](state, report, lenses, env.shas);
-    state = { ...state, last: digest, decisions };
-  }
-  const answer =
-    fixes.length > 0
-      ? askedFixRun(state, env, fixes)
-      : (undecided(state) ?? (PLAN[state.done ?? "start"] ?? noPath)(state, env));
-  const reran =
-    fresh && env.triage.stale === null ? env.triage.unknown.filter((l) => !l.startsWith("  ")) : [];
+  const state = fresh
+    ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
+    : { ...start, decisions: [...start.decisions, ...decisions] };
+  const answer = fixes.length > 0 ? askedFixRun(state, env, fixes) : planned(state, env, restart);
+  const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
   const { state: patch = {}, ...rest } = withDecisions(answer, state.decisions);
   return {
     state: { ...state, ...patch, unknown: [...new Set([...state.unknown, ...reran])] },
@@ -900,16 +924,21 @@ export function issueOf(branch) {
   );
 }
 
+// why: the delivery is the one the command names (its branch, from GitHub or `--branch`) or the
+// one its stored state names; never the one the report under check claims to be.
 function stateFrom(input, report) {
   const pr = input.pr ?? null;
   const stored = readState(input.status ?? "");
   if (stored !== null) return { ...stored, ...input.flags };
-  const branch = report?.branch ?? input.branch;
-  const adr = /^feature\/\d+-adr/.test(branch ?? "");
+  const branch = input.branch ?? null;
+  if (branch === null) throw new Error("no branch for this delivery: pass --branch <kind/n>");
+  const adr = /^feature\/\d+-adr/.test(branch);
   if (report === null && pr !== null && !adr)
     throw new Error(`#${pr} has no State line in its ### Status: pass the last report`);
   const issue = issueOf(branch) || Number(input.n);
-  return { ...newState({ issue, branch, pr, adr, stacked: adr }), ...input.flags };
+  // why: an ADR PR has no audit; its review fix runs go straight to their check.
+  const fresh = newState({ issue, branch, pr, adr, stacked: adr, audited: adr });
+  return { ...fresh, ...input.flags };
 }
 
 // why: an output file of another task's agent must not move this delivery or its PR's Status.
@@ -919,7 +948,7 @@ function owned(state, report) {
   const pr = report.pr ?? state.pr;
   if (issue === state.issue && (state.pr === null || pr === state.pr)) return;
   throw new Error(
-    `the report is #${issue}'s (PR #${pr}), not #${state.issue}'s (PR #${state.pr ?? "none"}): pass this issue's own report`,
+    `the report is #${issue}'s (PR #${pr ?? "none"}), not #${state.issue}'s (PR #${state.pr ?? "none"}): pass this issue's own report`,
   );
 }
 
@@ -937,18 +966,31 @@ export function answerTo(input) {
   const before = stateFrom(input, report);
   owned(before, report);
   const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
-  const pr = report?.pr ?? before.pr;
-  if (pr !== null && [env.shas.base, env.shas.head].includes("unknown"))
-    throw new Error(`pr-shas.sh could not read #${pr}'s commits: run this again`);
-  const asked = { decisions: input.decisions ?? [], fixes: input.fixes ?? [] };
-  const source = input.source ?? null;
-  const { state, answer } = step(stacking(before, env), { report, source, lenses, ...asked, env });
+  readable(report?.pr ?? before.pr, env.shas);
+  const asked = {
+    decisions: input.decisions ?? [],
+    fixes: input.fixes ?? [],
+    restart: input.restart ?? false,
+  };
+  const { state, answer } = step(stacking(before, env), {
+    report,
+    source: input.source ?? null,
+    lenses,
+    ...asked,
+    env,
+  });
   return {
     pr: state.pr,
     issue: state.issue,
     lines: [...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
+    ended: answer.type === "park" || answer.type === "done" || answer.park !== undefined,
   };
+}
+
+function readable(pr, shas) {
+  if (pr !== null && [shas.base, shas.head].includes("unknown"))
+    throw new Error(`pr-shas.sh could not read #${pr}'s commits: run this again`);
 }
 
 // why: a PR based on a branch other than main sits in a stack, whatever the flags said.
@@ -1000,6 +1042,8 @@ const fromFile = (name) => {
 
 // why: before an issue has a PR its state has no Status to live in; this checkout keeps it.
 function pendingFile(issue) {
+  const dir = option("--state-dir");
+  if (dir !== null) return join(dir, `${issue}.md`);
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
   return join(common.trim(), "deliver-step", `${issue}.md`);
 }
@@ -1019,32 +1063,38 @@ function ciTriage(pr) {
   return fail(`ci-triage.mjs ${pr} failed: ${said(out.stderr)}; run this again`);
 }
 
-function offline() {
-  return {
-    branch: option("--branch"),
-    pr: null,
-    status: fromFile("--status-file") ?? "",
-    shas: fromFile("--shas-file"),
-    triage: fromFile("--triage-file"),
-  };
-}
+// why: offline, the PR's Status and the two scripts' output are files; the rest is the same.
+const SOURCES = {
+  offline: {
+    where: () => ({ branch: option("--branch"), pr: Number(option("--pr")) || null }),
+    status: () => fromFile("--status-file") ?? "",
+    shas: () => fromFile("--shas-file"),
+    triage: () => fromFile("--triage-file"),
+  },
+  github: {
+    where: github,
+    status: prStatus,
+    shas: (pr) => prShas(String(pr)),
+    triage: ciTriage,
+  },
+};
+const inputsFrom = () => SOURCES[option("--status-file") === null ? "github" : "offline"];
 
-// why: offline every input is a file; else the PR is read through the scripts agents run by hand.
 function read(n, raw) {
-  if (option("--status-file") !== null) return offline();
-  const where = github(n);
+  const from = inputsFrom();
+  const where = from.where(n);
+  const issue = issueOf(where.branch) || Number(n);
   const reported = raw === null ? null : parseReport(readReport(raw).text);
-  const issue = issueOf(where.branch);
   const pending = existsSync(pendingFile(issue)) ? readFileSync(pendingFile(issue), "utf8") : "";
   const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
   if (pr === null) return { ...where, status: pending, shas: "", triage: "" };
-  const status = prStatus(pr);
+  const status = from.status(pr);
   return {
     branch: where.branch,
     pr,
     status: readState(status) === null ? pending : status,
-    shas: prShas(String(pr)),
-    triage: ciTriage(pr),
+    shas: from.shas(pr),
+    triage: from.triage(pr),
   };
 }
 
@@ -1055,22 +1105,29 @@ function rerunJobs(triage) {
   });
 }
 
+// why: the state lives in the PR's Status once the PR exists, in this checkout's pending file
+// before; a delivery that ended before its PR leaves nothing, so a restart starts afresh.
 function write(out) {
-  const statusFile = option("--status-file");
-  if (statusFile !== null) return writeFileSync(statusFile, `${out.status}\n`);
   const pending = pendingFile(out.issue);
   if (out.pr === null) {
+    if (out.ended) return rmSync(pending, { force: true });
     mkdirSync(dirname(pending), { recursive: true });
     return writeFileSync(pending, `${out.status}\n`);
   }
+  const statusFile = option("--status-file");
+  if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
+  else writeStatus(out.pr, out.status);
+  rmSync(pending, { force: true });
+}
+
+function writeStatus(pr, text) {
   const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
   const path = join(dir, "status.md");
-  writeFileSync(path, `${out.status}\n`);
-  const done = node("issue-body.mjs", String(out.pr), "--pr", "set-section", "### Status", path);
+  writeFileSync(path, `${text}\n`);
+  const done = node("issue-body.mjs", String(pr), "--pr", "set-section", "### Status", path);
   rmSync(dir, { recursive: true, force: true });
   if (done.status !== 0)
-    fail(`could not write ### Status of #${out.pr}: ${said(done.stderr)}; run it again`);
-  rmSync(pending, { force: true });
+    fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
 }
 
 function main() {
@@ -1080,7 +1137,12 @@ function main() {
   const file = option("--report");
   const raw = fromFile("--report");
   if (file !== null && raw === null) fail(`cannot read ${file}`);
-  const asked = { decisions: every("--decision"), fixes: every("--fix"), flags: flags() };
+  const asked = {
+    decisions: every("--decision"),
+    fixes: every("--fix"),
+    restart: argv.includes("--restart"),
+    flags: flags(),
+  };
   const source = file === null ? null : realpathSync(file);
   let inputs;
   let out;
@@ -1092,7 +1154,7 @@ function main() {
       `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,
     );
   }
-  const notes = option("--status-file") === null ? rerunJobs(inputs.triage) : [];
+  const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);
   console.log([...notes, ...out.lines].join("\n"));
 }
