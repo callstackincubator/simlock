@@ -365,27 +365,36 @@ function gateWord(s, answer) {
 
 const roundName = (r) => (r === "fix-check" ? "fix-check" : `round ${r}`);
 
+// why: what each mode's report adds to the state beside the fields every report sets.
+const BY_MODE = {
+  build: (state, r) => ({
+    progress: r.built === null || r.built > state.built,
+    built: r.built ?? state.built,
+  }),
+  refactor: (state, r) => ({ ...BY_MODE.build(state, r), audited: true }),
+  audit: (state, r) => ({
+    audited: true,
+    hardware: state.hardware === "" ? r.hardware : state.hardware,
+  }),
+  fix: (state) => ({ fixes: [], fixRuns: state.fixRuns + 1 }),
+  "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
+};
+
 const ABSORB = {
   implementer(state, r) {
-    const mode = r.mode;
-    const base = { ...state, done: mode, mode, issue: r.issue, branch: r.branch ?? state.branch };
-    const next = {
-      ...base,
+    return {
+      ...state,
+      done: r.mode,
+      mode: r.mode,
+      issue: r.issue,
+      branch: r.branch ?? state.branch,
       pr: r.pr ?? state.pr,
       complete: r.complete,
       assessment: r.assessment.slice(0, 200),
       open: specNeeds(r.open),
       remaining: r.remaining,
+      ...BY_MODE[r.mode]?.(state, r),
     };
-    if (mode === "build" || mode === "refactor") {
-      next.progress = r.built === null || r.built > state.built;
-      next.built = r.built ?? state.built;
-    }
-    if (mode === "audit" || mode === "refactor") next.audited = true;
-    if (mode === "audit" && r.hardware !== "" && state.hardware === "") next.hardware = r.hardware;
-    if (mode === "fix") Object.assign(next, { fixes: [], fixRuns: state.fixRuns + 1 });
-    if (mode === "hardware-fix") next.lane = laneAfterFix(state.lane, r.open);
-    return next;
   },
   review(state, r, lenses, shas) {
     const next = {
@@ -474,23 +483,24 @@ function identity(state) {
 }
 
 const STAGE_NAMES = { build: "implement", refactor: "implement", fix: "implement fix" };
-const startingPoint = (state) => (state.pr === null ? optional("base", state.base) : []);
+
+// why: the guard's ledger tag has no `refactor` stage; a refactor is the issue's build.
+const stageOf = (mode) => (mode === "refactor" ? "build" : mode);
+
+function pins(state, env, stage) {
+  if (stage !== "build") return shaLines(env.shas);
+  return state.pr === null ? optional("base", state.base) : [];
+}
 
 function implementer(state, env, mode, extra, summary) {
-  // why: the guard's ledger tag has no `refactor` stage; a refactor is the issue's build.
-  const stage = mode === "refactor" ? "build" : mode;
-  const pins = stage === "build" ? startingPoint(state) : shaLines(env.shas);
+  const stage = stageOf(mode);
+  const round = mode === "fix" ? state.round : null;
+  const head = [ledgerTag(state, stage, round), ...identity(state), `mode: ${mode}`];
   return {
     type: "spawn",
     agent: "implementer",
     description: `#${state.issue} ${STAGE_NAMES[mode] ?? mode}`,
-    prompt: [
-      ledgerTag(state, stage, mode === "fix" ? state.round : null),
-      ...identity(state),
-      `mode: ${mode}`,
-      ...pins,
-      ...extra,
-    ],
+    prompt: [...head, ...pins(state, env, stage), ...extra],
     summary,
   };
 }
@@ -799,29 +809,43 @@ export function newState(fields) {
   return { ...structuredClone(EMPTY), ...fields };
 }
 
+function reportOf(raw) {
+  if (raw === null) return { report: null, text: null, lenses: null };
+  const { text, lenses } = readReport(raw);
+  const report = parseReport(text);
+  if (report === null)
+    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
+  return { report, text, lenses };
+}
+
+function stateFrom(input, report) {
+  const pr = input.pr ?? null;
+  const stored = readState(input.status ?? "");
+  if (stored === null && report === null && pr !== null)
+    throw new Error(`#${pr} has no State line in its ### Status: pass the last report`);
+  if (stored !== null) return { ...stored, ...input.flags };
+  const branch = report?.branch ?? input.branch;
+  const issue = Number(/\/(\d+)$/.exec(branch ?? "")?.[1] ?? input.n);
+  return { ...newState({ issue, branch, pr }), ...input.flags };
+}
+
+function notesFor(env, pr) {
+  if (env.triage.inherited.length === 0) return [];
+  return [
+    `note: CI fails as on the base branch: run .agents/scripts/stack-sync.sh ${env.shas.top ?? pr}`,
+  ];
+}
+
 // why: everything between the reading and the writing: the Status text, the report file's text
 // and the two scripts' output in, the answer's lines and the new Status text out.
 export function answerTo(input) {
-  const { branch, pr = null, status = "", raw = null, decisions = [], fixes = [] } = input;
-  const { text, lenses } = raw === null ? { text: null, lenses: null } : readReport(raw);
-  const report = text === null ? null : parseReport(text);
-  if (raw !== null && report === null)
-    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
-  const stored = readState(status);
-  if (stored === null && report === null && pr !== null)
-    throw new Error(`#${pr} has no State line in its ### Status: pass the last report`);
-  const where = report?.branch ?? branch;
-  const first = { issue: Number(/\/(\d+)$/.exec(where ?? "")?.[1] ?? input.n), branch: where, pr };
-  const before = { ...(stored ?? newState(first)), ...input.flags };
+  const { report, text, lenses } = reportOf(input.raw ?? null);
+  const before = stateFrom(input, report);
   const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
-  const { state, answer } = step(before, { report, text, lenses, decisions, fixes, env });
-  const top = env.shas.top ?? state.pr;
-  const inherited = `note: CI fails as on the base branch: run .agents/scripts/stack-sync.sh ${top}`;
-  return {
-    pr: state.pr,
-    lines: [...(env.triage.inherited.length > 0 ? [inherited] : []), ...render(answer)],
-    status: state.pr === null ? null : statusText(state, answer),
-  };
+  const asked = { decisions: input.decisions ?? [], fixes: input.fixes ?? [] };
+  const { state, answer } = step(before, { report, text, lenses, ...asked, env });
+  const status = state.pr === null ? null : statusText(state, answer);
+  return { pr: state.pr, lines: [...notesFor(env, state.pr), ...render(answer)], status };
 }
 
 function github(n) {
