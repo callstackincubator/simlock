@@ -39,7 +39,12 @@ interface Spawn {
 
 // why: a reviewer run as Claude Code records it: its prompt, then one assistant line per tool
 // call, an Agent call for each agent it started, and a user line for each time it was sent back.
-function reviewerRun(round: string, spawns: readonly Spawn[], sentBack: readonly string[] = []) {
+function reviewerRun(
+  round: string,
+  spawns: readonly Spawn[],
+  sentBack: readonly string[] = [],
+  extra = "",
+) {
   const tag = (role: string) =>
     `ledger: pr=90 issue=77 stage=review round=${round} role=${role} lens=-`;
   const use = (name: string, input: object) => ({
@@ -47,7 +52,7 @@ function reviewerRun(round: string, spawns: readonly Spawn[], sentBack: readonly
     message: { content: [{ type: "tool_use", id: "t", name, input }] },
   });
   const lines = [
-    { type: "user", message: { content: `${tag("reviewer")}\npr: 90\nround: ${round}` } },
+    { type: "user", message: { content: `${tag("reviewer")}\npr: 90\nround: ${round}${extra}` } },
     use("Bash", { command: ".agents/scripts/review-inputs.sh 90" }),
     ...spawns.map((s) =>
       use("Agent", {
@@ -206,6 +211,29 @@ describe("report-guard.mjs", () => {
     expect(
       JSON.parse(stop("reviewer", report, reviewerRun(round, [{ type: "Explore", role: "-" }])))
         .reason,
+    ).toContain("ran no lens");
+  });
+
+  it("lets a round 1 or 2 stop once its run started a lens agent whose tag names no lens role", () => {
+    const [round, report] = NO_LENS["PR #1862, round 1, complete"];
+
+    expect(
+      stop("reviewer", report, reviewerRun(round, [{ type: "code-reviewer", role: "-" }])),
+    ).toBe("");
+  });
+
+  it("lets a self-check stop when the prompt prohibits sub-agents, and only then", () => {
+    const [round, report] = NO_LENS["PR #1862, round 1, complete"];
+    const banned = reviewerRun(round, [], [], "\nThe user prohibits sub-agents in this review.");
+
+    expect(stop("reviewer", report, banned)).toBe("");
+    expect(
+      JSON.parse(stop("reviewer", report.replace("self-check", "review"), banned)).reason,
+    ).toContain("ran no lens");
+    expect(
+      JSON.parse(
+        stop("reviewer", report, reviewerRun(round, [], [], "\nno lens agents ran last time")),
+      ).reason,
     ).toContain("ran no lens");
   });
 

@@ -21,13 +21,16 @@
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
 // calls it made. A fix-check may run no lens (REVIEW.md: every hunk mechanical). Sent back once
-// already, a report that still says incomplete may stop, so a run that cannot start a lens ends.
+// already, a report that still says incomplete may stop, so a run that cannot start a lens ends;
+// a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const OWED = "spawn the lenses this round owes";
+const DELEGATION_BAN =
+  /\b(?:prohibit\w*|forbid\w*|no|without|not use|never use|do not (?:use|start|spawn)|don't (?:use|start|spawn))\s+(?:any\s+)?(?:sub-?agents?|delegation)\b/i;
 const LENS_TYPES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const REPORT = {
   implementer: /^issue: \d+/m,
@@ -138,6 +141,8 @@ function lensDefect() {
   const run = reviewerRun();
   if (run === null || !["1", "2"].includes(run.round) || run.lenses > 0) return null;
   if (run.sentBack && /^Assessment: incomplete\b/m.test(message)) return null;
+  // why: a user who prohibits delegation gets the self-check reviewer.md asks for instead.
+  if (DELEGATION_BAN.test(run.prompt) && /\bself-check\b/i.test(message)) return null;
   return (
     `Round ${run.round} ran no lens: ${OWED} (REVIEW.md, "Routing"), each with its ledger ` +
     "tag, wait for them in the foreground, then report again. A round the coordinator alone " +
@@ -159,6 +164,7 @@ function reviewerRun() {
     .flatMap((r) => r.message?.content ?? [])
     .filter((b) => b.type === "tool_use" && (b.name === "Agent" || b.name === "Task"));
   return {
+    prompt,
     round: roundOf(prompt),
     lenses: calls.filter((b) => startsLens(b.input ?? {})).length,
     sentBack: records.some((r) => r.type === "user" && text(r.message?.content).includes(OWED)),
