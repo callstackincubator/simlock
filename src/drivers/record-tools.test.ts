@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { join as recordedPath } from "node:path/posix";
 
 import { describe, expect, it } from "vitest";
 
@@ -172,7 +173,7 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
       ).toMatch(/^Xcode \d/);
       // why: #1048: making a second AVD writes hw.device.hash2 back into the first one's config.ini.
       const second = calls.find(([, args]) => args.includes(SECOND_AVD))?.[1];
-      const firstConfig = join("<root>", `${AVD}.avd`, "config.ini");
+      const firstConfig = recordedPath("<root>", `${AVD}.avd`, "config.ini");
       expect(
         second === undefined
           ? "hw.device.hash2="

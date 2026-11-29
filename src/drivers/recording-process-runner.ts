@@ -1,4 +1,6 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
+// why: one separator on every host, so a recording names its files alike wherever it was made; Windows takes `/` too.
+import { join } from "node:path/posix";
 
 import type {
   BoundedRunOptions,
