@@ -7,7 +7,8 @@
 //   base      the last nightly run on main failed it too (its known list)
 //   load      the host was over 2 per core while it ran, or over 1 per core and it failed a
 //             withinBudget bound or a wait; `--no-load` skips this class (a rerun alone failed too)
-//   reach     the PR changed the test file or an e2e file it imports
+//   reach     the PR changed the test file (a changed helper or src file goes to the rerun:
+//             at the merge base the old code runs, so the rerun says whether the change broke it)
 //   base      it failed in a `--base-log` run at the merge base too
 //   reach     it passed in a `--base-log` run at the merge base
 //   unsorted  none of these; the next line, `  rerun at <merge base>: <command>`, is the run that
@@ -21,7 +22,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, normalize } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { failures, parseLog } from "./slow-lane-log.mjs";
@@ -102,23 +103,6 @@ export function classify(test, ctx) {
   );
 }
 
-const IMPORT = /(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
-
-export function readsOf(file, read) {
-  const seen = new Set();
-  const queue = [normalize(file)];
-  while (queue.length > 0) {
-    const next = queue.pop();
-    if (seen.has(next)) continue;
-    seen.add(next);
-    const text = read(next);
-    for (const m of text?.matchAll(IMPORT) ?? []) {
-      queue.push(normalize(join(dirname(next), m[1])).replace(/\.js$/, ".ts"));
-    }
-  }
-  return [...seen].map((p) => p.replaceAll("\\", "/"));
-}
-
 export function quoteTitle(name) {
   return `"${name.replaceAll(" > ", " ").replace(/[.*+?^${}()|[\]\\"]/g, "\\$&")}"`;
 }
@@ -128,8 +112,7 @@ export function triage(log, ctx) {
   if (failed.length === 0) return ["none"];
   const lines = [];
   for (const test of failed) {
-    const reads = new Set(readsOf(test.file, ctx.read));
-    const reached = ctx.changed.filter((path) => reads.has(path));
+    const reached = ctx.changed.filter((path) => path === test.file);
     const [kind, why] = classify(test, { ...ctx, log, reached });
     lines.push(`${kind} ${test.file} > ${test.name}: ${why}`);
     if (kind === "unsorted") {
@@ -196,8 +179,7 @@ function inputs(opts) {
   const host =
     opts.load && opts.cores ? { load: Number(opts.load), cores: Number(opts.cores) } : null;
   const baseLogs = opts.baseLogs.map((path) => parseLog(readFileSync(path, "utf8")));
-  const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : null);
-  return { base, changed, issues, known, host, baseLogs, read, noLoad: opts.noLoad };
+  return { base, changed, issues, known, host, baseLogs, noLoad: opts.noLoad };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
