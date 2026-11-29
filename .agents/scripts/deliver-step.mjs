@@ -44,8 +44,11 @@
 // again while its report lists `remaining` and built a cycle since the last; audit; review round
 // 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
 // 2, one fix-check and one more fix-check when no `Spec needs` is open; the slow lane when the
-// audit named `hardware` lines, with a hardware-fix run per failed lane run, six at most, and one
-// fix-check over the loop; then the gate. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
+// audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
+// `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
+// the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
+// none of the six: it passes when every Lines entry passed, else the first lane run reruns once in
+// full (it ran with --bail=1); a later run, or one with no classed Evidence line, parks. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
 // failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
 // the next fix run, or get one of their own. A round 1 or 2 that reports `Assessment: incomplete`
 // having started no lens runs once more. An implementer report that says it is incomplete, or a
@@ -460,9 +463,11 @@ const ABSORB = {
   },
   hardware(state, r) {
     const lane = { ...state.lane };
+    const own = r.result === "fail" && laneReach(r).length > 0;
     if (r.result === "pass" || r.result === "fail") lane.runs += 1;
-    if (r.result === "fail") lane.fails += 1;
-    if (r.result === "pass") lane.ok = true;
+    // why: a run that failed only on tests triage showed are not the PR's spends none of its six.
+    if (own) lane.fails += 1;
+    if (r.result === "pass" || (r.result === "fail" && !own && allPass(r))) lane.ok = true;
     return { ...state, done: "hardware", open: [], hw: r, lane };
   },
   gate(state, r) {
@@ -479,6 +484,20 @@ const ABSORB = {
       },
     };
   },
+};
+
+// why: the verifier starts each Evidence line with the class triage gave it; a line it could
+// not sort (`unsorted`) or one with no class may be the PR's, so it goes to the fix run too.
+const NOT_THE_PRS = /^(base|flaky|load)\b/;
+const laneReach = (hw) =>
+  hw.evidence.filter((l) => l.trim() !== "" && !/^none\b/i.test(l) && !NOT_THE_PRS.test(l));
+// why: a run stopped by --bail=1 leaves later lines `not covered` or `not run`; only `pass` proves one.
+const allPass = (hw) => {
+  const entries = hw.lines.split(/,\s*/).filter((e) => e.trim() !== "");
+  return (
+    entries.length > 0 &&
+    entries.every((e) => /\bpass\b/.test(e) && !/\b(fail|not covered|not run)\b/.test(e))
+  );
 };
 
 function laneAfterFix(lane, open) {
@@ -752,7 +771,8 @@ const PLAN = {
     const hw = state.hw;
     if (hw.result === "busy" || hw.result === "unavailable")
       return finish(state, env, `needs-hardware: the lane is ${hw.result} ${hw.detail}`.trim());
-    if (hw.result === "fail") return afterLaneFail(state, env);
+    if (hw.result === "fail" && laneReach(hw).length > 0) return afterLaneFail(state, env);
+    if (hw.result === "fail" && !allPass(hw)) return afterOthersFail(state);
     if (/not covered/.test(hw.lines) && state.lane.known.length > 0)
       return park(`a Done when line is unproven, its test fails without the PR: ${hw.lines}`);
     if (state.lane.fixes === 0) return finish(state, env);
@@ -771,9 +791,24 @@ const PLAN = {
   },
 };
 
+// why: the first lane run stops at its first failure (--bail=1), so a failure that is not the
+// PR's may hide the lines after it: that run reruns once in full; a later run, or one with no
+// classed Evidence line, parks.
+function afterOthersFail(state) {
+  const hw = state.hw;
+  const classes = [...new Set(hw.evidence.map((l) => NOT_THE_PRS.exec(l)?.[1]).filter(Boolean))];
+  if (classes.length === 0)
+    return park(`the lane run failed with no Evidence line to sort: ${hw.lines}`);
+  if (state.lane.runs === 1)
+    return { ...verifier(state), summary: "the lane again in full: its failures are not the PR's" };
+  return park(
+    `a Done when line is unproven, its failing tests are not the PR's (${classes.join(", ")}): ${hw.lines}`,
+  );
+}
+
 function afterLaneFail(state, env) {
   if (state.lane.fails >= LANE_RUNS) return park(`the slow lane failed ${state.lane.fails} times`);
-  const fixes = [...state.hw.evidence, `load: ${state.hw.ran}`];
+  const fixes = [...laneReach(state.hw), `load: ${state.hw.ran}`];
   const extra = [...optional("previous", state.commit), ...list("fixes", fixes)];
   return implementer(state, env, "hardware-fix", extra, "hardware-fix, then the lane again");
 }

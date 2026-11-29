@@ -5,7 +5,11 @@
 #   scripts/slow-e2e.sh --physical <files>          the phone lane (tag `physical`, no person)
 #   scripts/slow-e2e.sh --physical-manual <files>   the phone lane with a person (tag `physical-manual`)
 #   scripts/slow-e2e.sh status    the running lane: its tests so far, the one running, how long
-#                                 the log has been quiet; or the last run's log and exit code
+#                                 the log has been quiet; or the last run's log and exit code;
+#                                 then `failed:` for a suite or file that failed outside a
+#                                 test, and `not run: <reason>` for tests the run skipped
+#   scripts/slow-e2e.sh triage <log> ...   sorts a run's failed tests: reach, base, flaky, load
+#                                 (.agents/scripts/slow-lane-triage.mjs says how)
 #   scripts/slow-e2e.sh stop      stops the running lane and what it started, and frees the lock
 #   scripts/slow-e2e.sh clean     stops what earlier runs left behind (refused while a lane runs)
 #   scripts/slow-e2e.sh check     the checks a run starts with: clean and the worker lock (neither
@@ -52,6 +56,8 @@ min_free=${SIMLOCK_SLOW_MIN_FREE_GIB:-15}
 # why: the worker lock the daemon takes (ADR 0059); src/slow-e2e.test.ts keeps this default equal to defaultWorkerLockPath.
 worker_lock=${SIMLOCK_SLOW_WORKER_LOCK:-/tmp/simlock-$(id -u)/worker.lock}
 root=$(git rev-parse --show-toplevel)
+# why: the log readers are this script's own siblings, so a status from another checkout reads logs as this script writes them.
+agent_scripts=$(cd "$(dirname "$0")/../.agents/scripts" && pwd)
 
 # why: on Windows 11 `python3` is by default the Microsoft Store alias, which prints "Python was
 # not found" instead of a version; the first of the two that says "Python 3" is the interpreter.
@@ -59,14 +65,19 @@ py=python3
 case $(python3 --version 2>&1) in "Python 3"*) ;; *) py=python ;; esac
 
 helper() {
-  $py - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
+  SIMLOCK_SLOW_SCRIPTS="$agent_scripts" $py - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time
 lock, lane_tmp, root, min_free, worker_lock, tools, starter, command = sys.argv[1:9]
 flags = sys.argv[9:]
 
+# why: a lane log holds vitest's "❯" and "⎯", which Windows' default code page can neither read nor print.
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(errors="replace")
+
 def read(path, default=""):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().strip()
     except OSError:
         return default
@@ -218,6 +229,27 @@ def install_agent_device(version):
         shutil.rmtree(staging, ignore_errors=True)
     return None
 
+def ios_platform():
+    # why: the probe of hasIosRuntime (e2e/helpers/agent-device-targets.ts): a simctl that is there and fails is not a missing iOS, and the files fail on it.
+    if sys.platform != "darwin" or os.uname().machine != "arm64":
+        return "missing: not an Apple-silicon Mac"
+    if shutil.which("xcrun") is None:
+        return "missing: no xcrun on PATH"
+    try:
+        done = subprocess.run(["xcrun", "simctl", "list", "runtimes"], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return "unknown: xcrun simctl list runtimes gave no answer in 15 s"
+    if done.returncode != 0:
+        text = (done.stderr.strip() or f"exit {done.returncode}").splitlines()[0]
+        return "missing: no simctl" if 'unable to find utility "simctl"' in text else f"unknown: xcrun simctl list runtimes failed: {text}"
+    return "present" if "iOS" in done.stdout else "missing: xcrun simctl lists no iOS runtime"
+
+def android_platform():
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
+    def found(tool, sub):
+        return shutil.which(tool) or (sdk and shutil.which(tool, path=os.path.join(sdk, sub)))
+    return "present" if found("emulator", "emulator") and found("adb", "platform-tools") else "missing: no emulator and adb on PATH or under ANDROID_HOME"
+
 if command == "clean":
     if holder():
         print(f"busy: a slow-lane run holds the lock (pid {holder()}); stop it first", file=sys.stderr)
@@ -226,6 +258,11 @@ if command == "clean":
 
 elif command == "agent-device":
     print(agent_device_entry(pinned_agent_device() or "") or "")
+
+elif command == "platforms":
+    # why: a test file skips a platform it cannot find; the run log names what was missing, so its skipped tests read as not run, never as passed.
+    print(f"ios {ios_platform()}")
+    print(f"android {android_platform()}")
 
 elif command == "check":
     fix, dry = "--fix" in flags, "--dry-run" in flags
@@ -306,11 +343,16 @@ elif command == "status":
     for l in lines:
         if " SLOW ERROR " in l or " SLOW END failed " in l:
             print(l.split(" SLOW ", 1)[1])
+    sys.stdout.flush()
+    not_run = os.path.join(os.environ["SIMLOCK_SLOW_SCRIPTS"], "slow-lane-log.mjs")
+    if os.path.isfile(not_run) and shutil.which("node"):
+        subprocess.run(["node", not_run, "summary", log])
 EOF
 }
 
 case "${1:-}" in
   status | stop | clean | check) helper "$@"; exit $? ;;
+  triage) shift; exec node "$agent_scripts/slow-lane-triage.mjs" "$@" ;;
 esac
 
 script=test:e2e:slow
@@ -362,10 +404,11 @@ if [ -n "$agent_device" ]; then
 fi
 echo "$log" > "$lock.last"
 mkdir -p "$lane_tmp"
+platforms=$(helper platforms)
 
-SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py - "$lock" "$log" "$root" "$script" "$@" <<'EOF'
-import os, subprocess, sys
-lock, log, root, script, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
+SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py - "$lock" "$log" "$root" "$script" "$platforms" "$@" <<'EOF'
+import json, os, subprocess, sys, threading, time
+lock, log, root, script, platforms, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
 child = os.fork()
 if child != 0:
     # why: Written before this returns, so a second caller never sees a lock without a live pid.
@@ -377,7 +420,21 @@ os.setsid()
 null = os.open(os.devnull, os.O_RDWR)
 for fd in (0, 1, 2):
     os.dup2(null, fd)
+def stamp(text):
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())}.000Z SLOW {text}\n".encode()
+
+def sample_load(fd):
+    # why: triage reads the host load while a test ran; the 1-minute load average covers the minute before each line.
+    while True:
+        if hasattr(os, "getloadavg"):
+            os.write(fd, stamp(f"LOAD {os.getloadavg()[0]:.1f} on {os.cpu_count()} cores"))
+        time.sleep(60)
+
 with open(log, "w") as out:
+    os.write(out.fileno(), stamp("ARGS " + json.dumps(args)))
+    for line in platforms.splitlines():
+        os.write(out.fileno(), stamp(f"PLATFORM {line}"))
+    threading.Thread(target=sample_load, args=(out.fileno(),), daemon=True).start()
     code = subprocess.call(
         ["pnpm", "run", script, *args],
         cwd=root, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
