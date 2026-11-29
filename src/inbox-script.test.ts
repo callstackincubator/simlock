@@ -376,6 +376,15 @@ describe("inbox.mjs --digest", () => {
         issue(21, [], status("- **Gate:** waiting for the stack")),
         issue(22, [], status("Implement: done")),
         issue(25, [], status("Gate: not run")),
+        issue(26, [], {
+          ...mine,
+          pr: {
+            draft: false,
+            head: "task/26",
+            updatedAt: NOW,
+            body: "## Why\n\nThe `Gate:` part moved.\n\n### Status\nImplement: done  Gate: held, 9 files\n",
+          },
+        }),
         issue(23, [], {
           ...mine,
           pr: { draft: false, head: "bug/23", updatedAt: NOW, body: null },
@@ -384,8 +393,8 @@ describe("inbox.mjs --digest", () => {
       ],
     });
 
-    expect(lines.slice(2, 25)).toEqual([
-      "Held: 22",
+    expect(lines.slice(2, 26)).toEqual([
+      "Held: 23",
       "  #1 bug:new | One fix: no — two fixes fit | read the triage report: add bug:ready, or reply",
       "  #2 bug:new | every Fast track line is yes; the entry check did not run | read the triage report: add bug:ready, or reply",
       "  #3 task:blocked | Blocked on: an iPhone on USB | read the handoff, clear the blocker",
@@ -408,6 +417,7 @@ describe("inbox.mjs --digest", () => {
       "  #23 yours | no PR body found | ready, not merged: merge it, or read why the gate held it",
       "  #24 @reporter | opened by @reporter | review it",
       "  #25 yours | Gate: not run | ready, not merged: merge it, or read why the gate held it",
+      "  #26 yours | Gate: held, 9 files | ready, not merged: merge it, or read why the gate held it",
     ]);
   });
 
@@ -484,6 +494,12 @@ describe("inbox.mjs --digest", () => {
     expect(state([passedLater], [{ ...run("", "Website", "", ""), conclusion: null }])).toBe(
       "Red main: 0 of 1 runs on main pushes failed; main is green now but for Website: no finished push run of it was read",
     );
+    expect(
+      state(
+        [{ ...run("fffffff6", "CI", "", "2026-11-17T13:00:00Z"), conclusion: null }],
+        [passedLater],
+      ),
+    ).toBe("Red main: 0 of 0 runs on main pushes failed; main is green now");
     expect(state([], [{ ...run("", "Website", "", ""), conclusion: null }])).toBe(
       "Red main: 0 of 0 runs on main pushes failed; main's state is unknown: no finished run on main was read",
     );

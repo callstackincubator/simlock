@@ -73,7 +73,7 @@ const HANDOFF = /^## Handoff\b/;
 const BUG_BRANCH = /^bug\/(\d+)$/;
 // why: the Status line is `Implement: ...  Review: ...  Hardware: ...  Gate: ...`
 // (deliver SKILL.md), and some bodies bold the label.
-const GATE = /Gate:\**\s*(.+?)\s*$/m;
+const GATE = /(?:^|\s)\**Gate:\**\s*(.+?)\s*$/m;
 const DECISION = /^## Decision taken\b/;
 const SUMMARY_JOBS = /^(Quality|Console)$/;
 const HELD_SECTIONS = ["decide", "prs"];
@@ -270,7 +270,10 @@ function mainState(runs) {
     if (seen === undefined || run.createdAt > seen.createdAt) newest.set(run.workflow, run);
   }
   if (newest.size === 0) return "main's state is unknown: no finished run on main was read";
-  const unread = [...new Set(runs.filter((r) => r.conclusion === null).map((r) => r.workflow))];
+  // why: a run still in progress has no conclusion either; a workflow with a finished run is read.
+  const unread = [
+    ...new Set(runs.filter((r) => r.conclusion === null).map((r) => r.workflow)),
+  ].filter((workflow) => !newest.has(workflow));
   const red = [...newest.values()].filter((r) => r.conclusion === "failure");
   if (red.length > 0) {
     return `main is red now (${red.map((r) => `${r.workflow} at ${r.sha.slice(0, 7)}`).join(", ")})`;
