@@ -111,6 +111,8 @@ const TAG_ROLES = {
   "code-reviewer": "code",
   "claims-reviewer": "claims",
 };
+// why: a build, an audit or a hardware run belongs to no review round.
+const ROUNDLESS = new Set(["implementer", "hardware-verifier"]);
 const MODE_STAGES = {
   build: "build",
   audit: "audit",
@@ -287,27 +289,51 @@ function taggedPrompt(ctx) {
 // is replaced; any other first line is the prompt's own and stays under the tag.
 const TAG_LIKE = /^\[?\s*(?:ledger|deliver|delivery)\b/i;
 
+// why: each part is its text in the tag and, when the prompt does not give its value, the name
+// the refusal asks for; the text then holds the placeholder toolchain.md shows.
 function ledgerTag(type, prompt, first) {
-  const said = (key, line) =>
-    new RegExp(`\\b${key}=#?(${line.source})(?=\\s|$)`).exec(
-      TAG_LIKE.test(first) ? first : "",
-    )?.[1] ?? new RegExp(`^${key}:\\s*[\`#]?(${line.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
-  const pr = said("pr", /\d+/);
-  const issue = said("issue", /\d+/);
-  const stage = tagStage(type, prompt, first);
-  const round =
-    said("round", /1|2|fix-check/) ?? (LENSES.has(type) || type === "reviewer" ? undefined : "-");
-  const lens = type === "code-reviewer" ? (said("lens", /behaviour|tests|both/) ?? "-") : "-";
-  const missing = [
-    ...(pr === undefined && issue === undefined ? ["the PR or the issue number"] : []),
-    ...(stage === undefined ? ["the stage (the prompt's `mode:`)"] : []),
-    ...(round === undefined ? ["the round"] : []),
+  const said = tagReader(prompt, first);
+  const lens = type === "code-reviewer" ? said("lens", /behaviour|tests|both/) : undefined;
+  const parts = [
+    tagNumbers(said("pr", /\d+/), said("issue", /\d+/)),
+    tagPart(
+      "stage",
+      tagStage(type, prompt, first),
+      "<build|audit|fix|hardware-fix>",
+      "the stage (the prompt's `mode:`)",
+    ),
+    tagPart(
+      "round",
+      said("round", /1|2|fix-check/) ?? (ROUNDLESS.has(type) ? "-" : undefined),
+      "<1|2|fix-check>",
+      "the round",
+    ),
+    tagPart("role", TAG_ROLES[type]),
+    tagPart("lens", lens ?? "-"),
   ];
-  const line =
-    `ledger: pr=${pr ?? (issue === undefined ? "<M>" : "-")} issue=${issue ?? (pr === undefined ? "<N>" : "-")} ` +
-    `stage=${stage ?? "<build|audit|fix|hardware-fix>"} round=${round ?? "<1|2|fix-check>"} ` +
-    `role=${TAG_ROLES[type]} lens=${lens}`;
-  return { line, missing };
+  return {
+    line: `ledger: ${parts.map((part) => part.text).join(" ")}`,
+    missing: parts.flatMap((part) => part.missing),
+  };
+}
+
+// why: a wrong tag's own `key=value` comes first, then the prompt's `key: value` line.
+function tagReader(prompt, first) {
+  const tag = TAG_LIKE.test(first) ? first : "";
+  return (key, value) =>
+    new RegExp(`\\b${key}=#?(${value.source})(?=\\s|$)`).exec(tag)?.[1] ??
+    new RegExp(`^${key}:\\s*[\`#]?(${value.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
+}
+
+function tagNumbers(pr, issue) {
+  if (pr === undefined && issue === undefined)
+    return { text: "pr=<M> issue=<N>", missing: ["the PR or the issue number"] };
+  return { text: `pr=${pr ?? "-"} issue=${issue ?? "-"}`, missing: [] };
+}
+
+function tagPart(key, value, placeholder, name) {
+  if (value === undefined) return { text: `${key}=${placeholder}`, missing: [name] };
+  return { text: `${key}=${value}`, missing: [] };
 }
 
 function tagStage(type, prompt, first) {
