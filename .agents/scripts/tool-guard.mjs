@@ -33,8 +33,8 @@
 //              `:<ref>`, `--force`, `--delete`).
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
-//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes
-//              `fast-track` or `fast-track-review`; a
+//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes,
+//              replaces or renames `fast-track` or `fast-track-review` (or any label by GraphQL); a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
 //   body       any session runs `gh` by a path. The `gh` first on PATH (`.agents/shims/gh`, put
@@ -636,8 +636,10 @@ const GH_RULES = [
   {
     when: (c) => subAgent && removesFastTrack(c),
     reason:
-      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` or " +
-      "`fast-track-review` (delivery rule 17). Leave the label and report why the PR is held.",
+      "Refused: only the maintainer takes a bug off the fast track (delivery rule 17): a " +
+      "sub-agent never removes, replaces or renames `fast-track` or `fast-track-review`, nor " +
+      "removes labels through GraphQL. Leave the label and report why the PR is held; another " +
+      "label comes off with `gh issue edit <n> --remove-label <name>`.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -669,19 +671,68 @@ function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
 }
 
-// why: without the label the exit check has nothing to check, so removing it is the bypass:
-// `--remove-label`, or a REST call that deletes the label or replaces the issue's labels.
+// why: without the label the exit check has nothing to check, so removing it is the bypass, in
+// every form gh offers: a label edit, a REST call on the issue's labels or the issue, a GraphQL
+// mutation (it names labels by id, so any label removal there), or the label itself deleted or
+// renamed.
+const FAST_TRACK_REMOVALS = [
+  editRemovesFastTrack,
+  apiDropsIssueLabels,
+  graphqlDropsLabels,
+  labelCommandTouchesFastTrack,
+  apiTouchesFastTrackLabel,
+];
+const FAST_TRACK_LABEL = "fast-track(?:-review)?";
+
 function removesFastTrack(c) {
-  if ((c.group === "issue" || c.group === "pr") && c.verb === "edit") {
-    return flagValues(c.words, ["--remove-label"])
-      .flatMap((v) => v.split(","))
-      .some((v) => FAST_TRACK_LABELS.has(v.trim()));
-  }
+  return FAST_TRACK_REMOVALS.some((removal) => removal(c));
+}
+
+function editRemovesFastTrack(c) {
+  if ((c.group !== "issue" && c.group !== "pr") || c.verb !== "edit") return false;
+  return flagValues(c.words, ["--remove-label"])
+    .flatMap((v) => v.split(","))
+    .some((v) => FAST_TRACK_LABELS.has(v.trim()));
+}
+
+// why: a PUT on the labels, or a write to the issue that sets `labels`, replaces them all.
+function apiDropsIssueLabels(c) {
+  if (c.group !== "api") return false;
+  const at = apiPath(c.words);
+  if (new RegExp(`/issues/\\d+/labels(?:/${FAST_TRACK_LABEL})?$`).test(at))
+    return ["DELETE", "PUT"].includes(apiMethod(c.words));
+  return (
+    /\/(?:issues|pulls)\/\d+$/.test(at) &&
+    apiFields(c.words).some((f) => f.key === "labels" || f.key === "labels[]")
+  );
+}
+
+function graphqlDropsLabels(c) {
   return (
     c.group === "api" &&
-    c.words.some((w) => /\/issues\/\d+\/labels(?:\/fast-track(?:-review)?)?$/.test(w)) &&
-    c.words.some((w) => /(?:^|=|^-X)(?:DELETE|PUT)$/i.test(w))
+    apiPath(c.words) === "graphql" &&
+    c.words.some((w) => /\b(?:removeLabelsFromLabelable|clearLabelsFromLabelable)\b/.test(w))
   );
+}
+
+function labelCommandTouchesFastTrack(c) {
+  if (c.group !== "label" || (c.verb !== "delete" && c.verb !== "edit")) return false;
+  return FAST_TRACK_LABELS.has(c.words.slice(3).find((w) => !w.startsWith("-")) ?? "");
+}
+
+function apiTouchesFastTrackLabel(c) {
+  if (c.group !== "api") return false;
+  const named = new RegExp(`/labels/${FAST_TRACK_LABEL}$`).test(apiPath(c.words));
+  return named && !/\/issues\/\d+\/labels\//.test(apiPath(c.words)) && apiMethod(c.words) !== "GET";
+}
+
+// why: `-X DELETE`, `--method=DELETE` or `-XDELETE`; with no method gh sends GET, or POST when
+// the call has fields.
+function apiMethod(words) {
+  const glued = words.find((w) => /^-X\w+$/.test(w))?.slice(2);
+  const named = flagValues(words, ["-X", "--method"]).at(-1) ?? glued;
+  if (named !== undefined) return named.toUpperCase();
+  return apiFields(words).length > 0 ? "POST" : "GET";
 }
 
 function prCreate(c) {
