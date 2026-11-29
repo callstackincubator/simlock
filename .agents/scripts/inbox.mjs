@@ -2,7 +2,8 @@
 // The maintainer's inbox: every open issue and PR that waits on a person, not on an agent, with
 // the one action it needs, so nobody has to ask the repository what is waiting.
 //
-//   node .agents/scripts/inbox.mjs [--save] [--state <file>] [--input <file.json>]
+//   node .agents/scripts/inbox.mjs [--save] [--digest [--since <iso>]] [--state <file>]
+//                                  [--input <file.json>]
 //
 // The first line is `Inbox: <n> items, <a> new, <g> gone. Changed: yes|no`, compared with the
 // snapshot the last `--save` wrote (default: `inbox-state.json` in the clone's git directory, so
@@ -22,23 +23,50 @@
 //
 // A `task:draft` under a `feature:spec` feature is left out: its feature's line covers it.
 //
+// `--digest` prints the morning digest first, then a blank line and the list above. The digest
+// covers the time since `--since`, else since the last `--digest --save`, else the last 24
+// hours:
+//
+//   Merged with no person  the PRs merged in that time whose body ends with the agent footer
+//                          and that carry no comment or review a person wrote (one from an
+//                          account that is not a bot, without the footer): `#<n> +<a> -<d>,
+//                          <f> files | <title>`
+//   Held                   every `decide` and `prs` item: `#<n> <label> | <reason> | <action>`.
+//                          The reason is the `no` lines of a bug's triage report, the Blocked
+//                          on of a blocked issue's newest handoff, or a PR's `Gate:` line
+//   Decisions taken        each `## Decision taken` comment of that time: `#<n> | <question>
+//                          → <taken> | confirm or reverse`, and how many issues still mark one
+//                          pending
+//   Red main               the runs on `main` pushes of that time that failed, with their
+//                          failed jobs, and whether the newest run of a workflow is red now
+//
 // GitHub is read through `gh api`: the repository's REST endpoints, the search endpoint for the
-// pending decisions, and `user` for whose inbox it is. --input reads the same data from a file
-// instead: { now, me, issues: [{ number, title, state, labels, assignees, author, createdAt,
-// parent, pending, triaged, pr: null | { draft, head, updatedAt } }], runnable: { "<feature>":
-// [<task>] } }. `parent` is the number of the issue it is a sub-issue of, or null; `pending` is
-// how many decisions it marks pending.
+// pending decisions and the merged PRs, and `user` for whose inbox it is. --input reads the
+// same data from a file instead: { now, me, issues: [{ number, title, state, labels,
+// assignees, author, createdAt, parent, pending, triaged, report, handoff, pr: null | { draft,
+// head, updatedAt, body } }], runnable: { "<feature>": [<task>] } }. `parent` is the number of
+// the issue it is a sub-issue of, or null; `pending` is how many decisions it marks pending;
+// `report` and `handoff` are the newest triage report and `## Handoff` comment. The digest
+// reads three more keys: `since`, `merged: [{ number, title, additions, deletions, files,
+// body, notes: [{ bot, body }] }]` (`notes` are the PR's comments and reviews), `decisions:
+// [{ number, body }]` and `main: [{ sha, title, workflow, conclusion, createdAt, jobs }]`
+// (`jobs` the failed jobs' names).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { fastTrackFacts, writtenByAgent } from "./body-rules.mjs";
 import { repository } from "./cli-args.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const STATE_LABEL = /^(request|bug|feature|task|refactor):/;
+export const STATE_LABEL = /^(request|bug|feature|task|refactor):/;
 const PENDING = "(decided in delivery, pending the maintainer)";
 const TRIAGE_REPORT = /^## Reproduction\b/;
+const HANDOFF = /^## Handoff\b/;
+const DECISION = /^## Decision taken\b/;
+const SUMMARY_JOBS = /^(Quality|Console)$/;
+const HELD_SECTIONS = ["decide", "prs"];
 // why: an ADR PR stays open and ready at the bottom of its feature's stack until the feature
 // merges (delivery rule 15), so it waits on nobody.
 const ADR_BRANCH = /^feature\/\d+-adr/;
@@ -91,7 +119,7 @@ export function inboxItems(world) {
     const age = Math.floor((now - new Date(issue.createdAt).getTime()) / DAY_MS);
     const base = { number: issue.number, age, title: issue.title };
     const found = issue.pr ? prItem(issue, world.me, now) : issueItem(issue, world.runnable ?? {});
-    if (found !== null) items.push({ ...base, ...found });
+    if (found !== null) items.push({ ...base, ...found, reason: heldReason(issue) });
     const pending = issue.pending ?? 0;
     if (pending > 0) {
       const action = `confirm or reverse ${pending} decision${pending === 1 ? "" : "s"} delivery took`;
@@ -119,6 +147,112 @@ function issueItem(issue, runnable) {
   const rule = ISSUE_RULES.find(([applies]) => applies(issue));
   if (rule === undefined || rule[1] === null) return null;
   return { section: rule[1], label: issue.kindState ?? "no label", action: rule[2] };
+}
+
+const cut = (text, most) => {
+  const line = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > most ? `${line.slice(0, most - 1)}…` : line;
+};
+
+const HELD_REASONS = [
+  [(i) => i.pr && i.labels.includes("needs-hardware"), () => "needs the slow lane"],
+  [(i) => i.pr, (i) => cut(/^Gate: .*$/m.exec(i.pr.body ?? "")?.[0] ?? "no Gate line", 100)],
+  [(i) => i.kindState?.endsWith(":blocked"), (i) => blockedOn(i.handoff)],
+  [(i) => i.kindState === "bug:new", (i) => failedFacts(i.report)],
+  [() => true, () => "proposed"],
+];
+
+function heldReason(issue) {
+  return HELD_REASONS.find(([applies]) => applies(issue))[1](issue);
+}
+
+function blockedOn(handoff) {
+  const lines = String(handoff ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  const at = lines.findIndex((l) => /^\**Blocked on\b/i.test(l));
+  if (at === -1) return "no handoff says what blocks it";
+  const same = lines[at].replace(/^\**Blocked on:?\**:?\s*/i, "");
+  const text = same === "" ? (lines[at + 1] ?? "").replace(/^[-*] /, "") : same;
+  return `Blocked on: ${cut(text, 100)}`;
+}
+
+function failedFacts(report) {
+  const facts = fastTrackFacts(report) ?? [];
+  const held = facts.filter((fact) => !fact.yes);
+  if (facts.length === 0) return "the triage report has no Fast track lines";
+  if (held.length === 0) return "every Fast track line is yes; the entry check did not run";
+  return held.map((fact) => `${fact.name}: no — ${cut(fact.why, 80)}`).join("; ");
+}
+
+const byPerson = (note) => !note.bot && !writtenByAgent(note.body);
+const noPerson = (pr) => writtenByAgent(pr.body) && !pr.notes.some(byPerson);
+const minute = (iso) => `${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+function mergedLines(merged) {
+  const alone = merged.filter(noPerson);
+  const lines = [`Merged with no person: ${alone.length} of ${merged.length} merged PRs`];
+  for (const pr of alone) {
+    const files = `${pr.files} file${pr.files === 1 ? "" : "s"}`;
+    lines.push(`  #${pr.number} +${pr.additions} -${pr.deletions}, ${files} | ${pr.title}`);
+  }
+  return lines;
+}
+
+function heldLines(items) {
+  const held = items.filter((i) => HELD_SECTIONS.includes(i.section));
+  const lines = [`Held: ${held.length}`];
+  for (const i of held) lines.push(`  #${i.number} ${i.label} | ${i.reason} | ${i.action}`);
+  return lines;
+}
+
+const afterWord = (body, word) =>
+  new RegExp(`^\\**${word}\\b[^:\\n]*:\\**\\s*(.+)$`, "im").exec(body)?.[1];
+
+function decisionLines(decisions, items) {
+  const pending = items.filter((i) => i.section === "decisions").length;
+  const lines = [`Decisions taken: ${decisions.length} new, ${pending} issues mark one pending`];
+  for (const d of decisions) {
+    const question =
+      afterWord(d.body, "Question") ??
+      d.body.split("\n").find((l, at) => at > 0 && l.trim() !== "");
+    const taken = afterWord(d.body, "Taken") ?? "see the comment";
+    lines.push(`  #${d.number} | ${cut(question, 110)} → ${cut(taken, 80)} | confirm or reverse`);
+  }
+  return lines;
+}
+
+function mainLines(main) {
+  const finished = main.filter((r) => r.conclusion === "success" || r.conclusion === "failure");
+  const failed = finished.filter((r) => r.conclusion === "failure");
+  const newest = new Map();
+  for (const run of finished) {
+    const seen = newest.get(run.workflow);
+    if (seen === undefined || run.createdAt > seen.createdAt) newest.set(run.workflow, run);
+  }
+  const red = [...newest.values()].some((r) => r.conclusion === "failure");
+  const lines = [
+    `Red main: ${failed.length} of ${finished.length} runs on main pushes failed; main is ${red ? "red" : "green"} now`,
+  ];
+  for (const run of failed) {
+    const jobs = run.jobs.length > 0 ? run.jobs.join(", ") : "no failed job named";
+    lines.push(`  ${run.sha.slice(0, 7)} ${run.workflow}: ${jobs} | ${cut(run.title, 70)}`);
+  }
+  return lines;
+}
+
+export function digestReport(world, items) {
+  const since = world.since ?? new Date(new Date(world.now).getTime() - DAY_MS).toISOString();
+  return [
+    `Digest, ${minute(since)} to ${minute(world.now)}`,
+    ...mergedLines(world.merged ?? []),
+    ...heldLines(items),
+    ...decisionLines(world.decisions ?? [], items),
+    ...mainLines(world.main ?? []),
+  ].join("\n");
 }
 
 // why: with no snapshot (`previous` null) nothing is marked new, or a first run would mark it all.
@@ -150,13 +284,14 @@ function gh(path, fields = {}) {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
   });
-  // why: a list endpoint answers an array per page, the search endpoint an object with `items`.
-  return JSON.parse(out).flatMap((page) => page.items ?? page);
+  // why: a list endpoint answers an array per page; the search and Actions endpoints answer an
+  // object that holds the list.
+  return JSON.parse(out).flatMap((page) => page.items ?? page.workflow_runs ?? page.jobs ?? page);
 }
 
 const marks = (text) => (text ?? "").split(PENDING).length - 1;
 
-function fetchWorld(now) {
+function fetchWorld(now, since) {
   const repo = `repos/${repository()}`;
   const pulls = new Map(
     gh(`${repo}/pulls`, { state: "open", per_page: 100 }).map((p) => [p.number, p]),
@@ -181,8 +316,10 @@ function fetchWorld(now) {
       createdAt: i.created_at,
       parent: i.parent_issue_url ? Number(i.parent_issue_url.split("/").pop()) : null,
       pending: marked.has(i.number) ? pendingDecisions(repo, i) : 0,
-      triaged: labels.includes("bug:new") && i.comments > 0 && hasTriageReport(repo, i.number),
-      pr: pull ? { draft: pull.draft, head: pull.head.ref, updatedAt: pull.updated_at } : null,
+      ...reports(repo, i, labels),
+      pr: pull
+        ? { draft: pull.draft, head: pull.head.ref, updatedAt: pull.updated_at, body: pull.body }
+        : null,
     };
   });
   const features = issues.filter((i) => i.labels.includes("feature:planned")).map((i) => i.number);
@@ -192,7 +329,54 @@ function fetchWorld(now) {
     me,
     issues,
     runnable: Object.fromEntries(features.map(runnable)),
+    ...(since === null ? {} : fetchDigest(repo, since)),
   };
+}
+
+function fetchDigest(repo, since) {
+  const q = `repo:${repository()} is:pr is:merged merged:>=${since}`;
+  const merged = gh("search/issues", { q, per_page: 100 }).map((found) => {
+    const pr = JSON.parse(
+      execFileSync("gh", ["api", `${repo}/pulls/${found.number}`], { encoding: "utf8" }),
+    );
+    const notes = [
+      ...gh(`${repo}/issues/${pr.number}/comments`, { per_page: 100 }),
+      ...gh(`${repo}/pulls/${pr.number}/reviews`, { per_page: 100 }),
+    ].map((n) => ({ bot: n.user?.type === "Bot", body: n.body ?? "" }));
+    return {
+      number: pr.number,
+      title: pr.title,
+      additions: pr.additions,
+      deletions: pr.deletions,
+      files: pr.changed_files,
+      body: pr.body ?? "",
+      notes,
+    };
+  });
+  const decisions = gh(`${repo}/issues/comments`, { since, per_page: 100 })
+    .filter((c) => c.created_at >= since && DECISION.test(c.body ?? ""))
+    .map((c) => ({ number: Number(c.issue_url.split("/").pop()), body: c.body }));
+  const runs = gh(`${repo}/actions/runs`, {
+    branch: "main",
+    event: "push",
+    created: `>=${since}`,
+    per_page: 100,
+  });
+  const main = runs.map((run) => ({
+    sha: run.head_sha,
+    title: run.display_title,
+    workflow: run.name,
+    conclusion: run.conclusion,
+    createdAt: run.created_at,
+    jobs: run.conclusion === "failure" ? failedJobs(repo, run.id) : [],
+  }));
+  return { since, merged, decisions, main };
+}
+
+function failedJobs(repo, run) {
+  return gh(`${repo}/actions/runs/${run}/jobs`, { per_page: 100 })
+    .filter((job) => job.conclusion === "failure" && !SUMMARY_JOBS.test(job.name))
+    .map((job) => job.name);
 }
 
 function pendingDecisions(repo, issue) {
@@ -202,10 +386,17 @@ function pendingDecisions(repo, issue) {
   return comments.reduce((sum, c) => sum + marks(c.body), 0);
 }
 
-function hasTriageReport(repo, number) {
-  return gh(`${repo}/issues/${number}/comments`, { per_page: 100 }).some((c) =>
-    TRIAGE_REPORT.test(c.body ?? ""),
+// why: only a `bug:new` with comments and a blocked issue are read, or every run would read the
+// comments of every open issue.
+function reports(repo, issue, labels) {
+  const bug = labels.includes("bug:new") && issue.comments > 0;
+  if (!bug && !labels.some((l) => l.endsWith(":blocked"))) return { triaged: false };
+  const bodies = gh(`${repo}/issues/${issue.number}/comments`, { per_page: 100 }).map(
+    (c) => c.body ?? "",
   );
+  const report = bodies.findLast((body) => TRIAGE_REPORT.test(body)) ?? null;
+  const handoff = bodies.findLast((body) => HANDOFF.test(body)) ?? null;
+  return { triaged: bug && report !== null, report, handoff };
 }
 
 function runnable(feature) {
@@ -237,20 +428,27 @@ function main() {
   const { values: options } = parseArgs({
     options: {
       save: { type: "boolean", default: false },
+      digest: { type: "boolean", default: false },
+      since: { type: "string" },
       state: { type: "string" },
       input: { type: "string" },
     },
   });
+  const state = options.state ?? defaultState();
+  const saved = existsSync(state) ? JSON.parse(readFileSync(state, "utf8")) : {};
+  const now = new Date();
+  const since = options.since ?? saved.digestAt ?? new Date(now.getTime() - DAY_MS).toISOString();
   const world =
     options.input === undefined
-      ? fetchWorld(new Date())
+      ? fetchWorld(now, options.digest ? since : null)
       : JSON.parse(readFileSync(options.input, "utf8"));
-  const state = options.state ?? defaultState();
-  const previous = existsSync(state) ? JSON.parse(readFileSync(state, "utf8")).keys : null;
-  const report = inboxReport(inboxItems(world), previous);
+  const items = inboxItems(world);
+  const report = inboxReport(items, saved.keys ?? null);
+  if (options.digest) console.log(`${digestReport(world, items)}\n`);
   console.log(report.text);
-  if (options.save)
-    writeFileSync(state, `${JSON.stringify({ savedAt: world.now, keys: report.keys })}\n`);
+  if (!options.save) return;
+  const digestAt = options.digest ? world.now : saved.digestAt;
+  writeFileSync(state, `${JSON.stringify({ savedAt: world.now, keys: report.keys, digestAt })}\n`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();
