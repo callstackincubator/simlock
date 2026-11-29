@@ -256,19 +256,23 @@ describe("scripts/slow-e2e.sh", () => {
 
   // why: the log is what vitest really prints for a throwing beforeAll.
   it("status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it", () => {
-    const { lock, run } = machine();
+    const { lock, run, runWith } = machine();
     const real = laneVitestRun(HOOK_FAILS);
     const log = join(real.dir, "run.log");
     writeFileSync(log, real.log);
     writeFileSync(`${log}.exit`, `${real.exit}\n`);
     writeFileSync(`${lock}.last`, `${log}\n`);
-
-    expect(run("status").stdout.split("\n").slice(1)).toEqual([
+    const expected = [
       "tests: 1 passed, 0 failed, 1 skipped",
       "failed: e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): Error: daemon did not start",
       "not run: its suite failed: 1 test in e2e/slow-a.test.ts",
       "",
-    ]);
+    ];
+
+    expect(run("status").stdout.split("\n").slice(1)).toEqual(expected);
+    // why: a Python whose default encoding is not UTF-8 (Windows' code page; here an ASCII locale) must still read vitest's "❯" in the log.
+    const ascii = { LC_ALL: "en_US.US-ASCII", PYTHONUTF8: "0", PYTHONCOERCECLOCALE: "0" };
+    expect(runWith(ascii, "status").stdout.split("\n").slice(1)).toEqual(expected);
   });
 
   forks(

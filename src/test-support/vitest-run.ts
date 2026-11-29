@@ -48,11 +48,13 @@ export function laneVitestRun(
   return { dir, log: `${ran.stdout}${ran.stderr}`, exit: String(ran.status) };
 }
 
-// why: the lane's log is a file, so vitest prints no color unless the caller's environment forces it.
-function colorEnv(color: boolean): NodeJS.ProcessEnv {
+// why: the lane's logs carry no color: an agent starts it on a Mac, output to a file. A test's
+// environment can turn color on (the runner's outer vitest hands FORCE_COLOR to its workers).
+export function colorEnv(color: boolean): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env["FORCE_COLOR"];
   delete env["NO_COLOR"];
+  delete env["CI"];
   return color ? { ...env, FORCE_COLOR: "1" } : env;
 }
 

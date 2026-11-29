@@ -70,9 +70,14 @@ import json, os, re, shutil, signal, subprocess, sys, tempfile, time
 lock, lane_tmp, root, min_free, worker_lock, tools, starter, command = sys.argv[1:9]
 flags = sys.argv[9:]
 
+# why: a lane log holds vitest's "❯" and "⎯", which Windows' default code page can neither read nor print.
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(errors="replace")
+
 def read(path, default=""):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().strip()
     except OSError:
         return default

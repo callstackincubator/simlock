@@ -6,9 +6,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+// @ts-expect-error why: a plain script with no types
+import { parseLog } from "../.agents/scripts/slow-lane-log.mjs";
 import { BASH } from "./test-support/fake-command.js";
 import {
   COLLECT_FAILS,
+  colorEnv,
   HOOK_FAILS,
   laneVitestRun,
   PROGRESS_REPORTER,
@@ -34,7 +37,12 @@ function viaLaneScript(dir: string, command: string): string {
     `#!/bin/sh\nexec "${process.execPath}" "${VITEST}" run --project e2e --no-file-parallelism --reporter=default --reporter="${PROGRESS_REPORTER}" "$@"\n`,
   );
   chmodSync(script, 0o755);
-  const ran = spawnSync(BASH, ["-c", command], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+  const ran = spawnSync(BASH, ["-c", command], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: colorEnv(false),
+  });
   // why: the progress reporter prints the file with backslashes on Windows.
   return `${ran.stdout}${ran.stderr}`.replaceAll("\\", "/");
 }
@@ -231,9 +239,17 @@ describe("slow-lane-triage.mjs", () => {
       "SLOW END skipped 0s e2e/slow-a.test.ts > lease (iOS) > one",
       "SLOW END skipped 0s e2e/slow-a.test.ts > plain > ok",
     ]);
-    expect(rerun).toContain(
-      " FAIL  |e2e| e2e/slow-a.test.ts > lease (iOS)\nError: daemon did not start",
-    );
+    // why: read through the log reader, since vitest colors its output on Windows whatever the environment says.
+    const again = parseLog(rerun) as { tests: { scope?: string }[] };
+    expect(again.tests.filter((t) => t.scope !== undefined)).toEqual([
+      {
+        file: "e2e/slow-a.test.ts",
+        name: "lease (iOS)",
+        error: "Error: daemon did not start",
+        state: "failed",
+        scope: "suite",
+      },
+    ]);
   });
 
   it("reads the same failures from vitest's colored output, as a caller that forces color gets it", () => {
@@ -286,7 +302,12 @@ describe("slow-lane-triage.mjs", () => {
     const log = `2026-11-27T18:46:30.000Z SLOW END failed 1s e2e/slow-x.test.ts > ${name}\n`;
     const rerun = triage({ log }).lines[1]?.replace(/^ {2}rerun at abc123: /, "") ?? "";
 
-    const ran = spawnSync(BASH, ["-c", rerun], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+    const ran = spawnSync(BASH, ["-c", rerun], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: colorEnv(false),
+    });
 
     expect(ran.stdout.replaceAll("\\", "/").match(/SLOW END \w+ \d+s .*/g)).toEqual([
       `SLOW END passed 0s e2e/slow-x.test.ts > ${name}`,
