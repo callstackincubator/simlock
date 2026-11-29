@@ -510,8 +510,9 @@ function assignsPath(cmd) {
   return cmd.words.slice(0, cmd.words.length - words.length).some((w) => /^PATH\+?=/.test(w));
 }
 
-// why: the `gh` of a command after any wrappers, flags and assignments, and what it does: an
-// `issue`, `pr` or `label` call that is no read, or any `api` call but a plain read.
+// why: the `gh` of a command after any wrappers, flags and assignments, when it makes a call the
+// shim checks: a post or edit of an issue or PR (a body, a label flag), a `gh label` write, or an
+// api write that carries a body, labels, a GraphQL query or a payload. Cancelling a run is none.
 const GH_READS = new Set(["view", "list", "status", "diff", "checks", "checkout"]);
 function writesWithGh(cmd) {
   const at = cmd.words.findIndex((w) => path.basename(w) === "gh");
@@ -525,8 +526,14 @@ function writesWithGh(cmd) {
       /^(?:-X|--method)$/.test(w) ? rest[i + 1] : /^(?:-X=?|--method=)(\w+)$/.exec(w)?.[1],
     )
     .find((m) => m !== undefined);
-  if (method !== undefined) return method.toUpperCase() !== "GET" || rest.includes("--input");
-  return rest.some((w) => /^(?:-[fF]|--(?:field|raw-field|input))(?:$|.)/.test(w));
+  const sends = rest.some((w) => /^(?:-[fF]|--(?:field|raw-field|input))(?:$|.)/.test(w));
+  if ((method ?? (sends ? "POST" : "GET")).toUpperCase() === "GET" && !rest.includes("--input"))
+    return false;
+  return (
+    rest.includes("--input") ||
+    rest.some((w) => /^(?:-[fF])?(?:body|labels(?:\[\])?|query)=/i.test(w)) ||
+    rest.some((w) => !w.startsWith("-") && /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(w))
+  );
 }
 
 function changesDirectory(state, words, dynamic) {

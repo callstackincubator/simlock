@@ -644,6 +644,10 @@ describe("tool-guard.mjs", () => {
       "export PATH=/usr/local/bin:$PATH; gh pr view 9 --json body",
       "hash -p /opt/bin/gh gh; gh issue list --label flaky-test",
       "env -i gh api -X GET search/issues -f q=x",
+      // why: the one call the replay of 28 days refused before this rule named what the shim checks.
+      'gh api -X POST repos/o/r/actions/runs/1/cancel; export PATH="$(sh .agents/scripts/ensure-pnpm.sh):$PATH"',
+      "export PATH=/opt/bin:$PATH; gh api -X POST repos/o/r/actions/runs/1/rerun",
+      "export PATH=/opt/bin:$PATH; gh api repos/o/r/issues/5 -q '[.labels|map(.name)]'",
       "FOO=1 gh issue comment 9 --body-file /tmp/b.md",
       'echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md',
       "grep -n 'function gh' notes.md; gh issue comment 9 --body-file /tmp/b.md",
