@@ -68,7 +68,8 @@ the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
 1. Create a `feature:spec` issue, or take up a `request:new` one: the spec
    session creates the feature from it and links the two. The request
    closes when the feature ships.
-2. Run `spec-session`. It explores first, then asks you, in rounds, the
+2. The hourly spec brief posts round 1 on a `request:new` issue; answer
+   it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
    user sees, each with a recommended answer and an `Explain` option. It
    takes the small ones itself and lists them. It never asks you a fact:
@@ -79,9 +80,9 @@ the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
    meet. `spec-checker` agents check the tables against the code, and it
    fixes what they find. It asks you only about findings that need a
    decision.
-4. You approve once, from a short summary: the feature, each ADR, the
-   decisions it took itself, a table of the tasks with their rows and
-   Depends on. You can leave after this.
+4. You approve once, from a short summary (the feature, each ADR, its own
+   decisions, the tasks with their rows and Depends on), only when an ADR
+   or a finding needs a decision. You can leave after this.
 5. It writes the tasks, which only name the design's rows, has them
    checked, and sets them `task:ready` and the feature `feature:planned`.
    It comes back to you only for a finding that needs a decision. Move a

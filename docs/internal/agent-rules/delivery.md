@@ -76,7 +76,7 @@ is open, done means closed as completed.
    to a state an agent may act on. The one exception is the `refactor`
    routine, which may set `refactor:ready` on an issue it opened when rule
    18's three conditions hold. The maintainer's say on a task is
-   the spec session, which they sit through; they can move a task back to
+   their answers in the spec session or on the issue; they can move a task back to
    `task:draft` at any time. A `task:ready` task runs once every issue
    under its Depends on is closed, or is a task of the same feature whose
    PR passed review. Delivering a `feature:planned` feature means
@@ -163,9 +163,10 @@ is open, done means closed as completed.
    feature's design against the code before any task exists, and the
    tasks against the design before they get `task:ready`; the spec
    session fixes what they report, and the same checker rechecks only
-   what the fix changed. The maintainer approves the feature, its design
-   and its ADRs once, before the tasks are written; a later finding that
-   needs a decision goes back to them.
+   what the fix changed. Before the tasks are written the maintainer
+   approves the feature, its design and its ADRs once, when a new ADR or a
+   `Decision: yes` finding is left; otherwise the session posts its summary
+   and goes on. A later finding that needs a decision goes back to them.
 
 8. **Triage produces a report, not a fix.** An agent triaging a `bug:new`
    issue reproduces the bug as a failing test whose title states the claim
@@ -470,5 +471,5 @@ rules mechanically, so nobody has to remember them:
 
 `bug:new` → `bug:ready` is the maintainer's call once they have read the
 triage report, except for a bug the fast track passes (rule 17). A task
-needs none: the spec session the maintainer sits through sets
+needs none: the spec session, answered by the maintainer, sets
 `task:ready` once its check passes (rule 1).

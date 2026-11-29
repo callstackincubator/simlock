@@ -48,6 +48,8 @@ jobs:
 
   unit:
     name: Unit tests
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -67,6 +69,9 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Unit tests
         run: pnpm run test:unit
+      - name: Driver tests held to the recorded tool output
+        if: ${{ needs.changes.outputs.drivers != 'false' }}
+        run: pnpm run test:recording-diff
 
   # why: the Windows paths are otherwise tested only by passing `platform: "win32"` on Linux;
   # bash is Git Bash, which the repository's tooling needs on Windows (ADR 0087 section 6).
@@ -214,6 +219,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       console: ${{ steps.filter.outputs.console }}
+      drivers: ${{ steps.filter.outputs.drivers }}
       windows: ${{ steps.filter.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +234,7 @@ jobs:
             echo "console=true" >>"$GITHUB_OUTPUT"
             echo "browsers=all" >>"$GITHUB_OUTPUT"
             echo "windows=true" >>"$GITHUB_OUTPUT"
+            echo "drivers=true" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           # The daemon and the CLI the console fixtures start reach almost all of src/, so any
@@ -253,6 +260,8 @@ jobs:
           else
             echo "windows=false" >>"$GITHUB_OUTPUT"
           fi
+          if printf '%s\n' "$changed" | grep -q '^src/drivers/'; then drivers=true; else drivers=false; fi
+          echo "drivers=$drivers" >>"$GITHUB_OUTPUT"
 
   console-lane:
     name: Console (${{ matrix.shard }}/2)
