@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
+import { fakeGh, graphqlIssue } from "./test-support/fake-gh.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, ".agents", "scripts", "runnable.mjs");
@@ -95,29 +95,9 @@ describe("runnable.mjs", () => {
   });
 });
 
-// why: the fake answers the reads of the bug check: the open PRs over REST, as GitHub shapes
-// them, the issues over GraphQL, and for a claim one issue's time and its branch over REST.
-const FAKE_GH = String.raw`#!/usr/bin/env node
-const world = JSON.parse(require("node:fs").readFileSync(process.env.FAKE_GH_WORLD, "utf8"));
-const args = process.argv.slice(2);
-const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
-if (args[1] === "-X" && args[2] === "GET" && args[3] === "repos/o/r/pulls" && args.includes("state=open")) out(args.includes("page=1") ? world.pulls : []);
-const rest = /^repos\/o\/r\/(issues|branches)\/(.+)$/.exec(args[3] ?? "");
-if (rest !== null && rest[1] === "issues") out({ updated_at: world.issues[rest[2]].updatedAt ?? new Date().toISOString() });
-if (rest !== null) { process.stderr.write("gh: Branch not found (HTTP 404)\n"); process.exit(1); }
-if (args[1] === "graphql") {
-  const repository = {};
-  for (const [, n] of args[3].matchAll(/i(\d+): issue\(/g)) {
-    const issue = world.issues[n];
-    repository["i" + n] = { number: Number(n), state: issue.state, body: "", labels: { nodes: issue.labels.map((name) => ({ name })) }, assignees: { nodes: issue.assignees.map((login) => ({ login })) }, parent: null, subIssues: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } };
-  }
-  out({ data: { repository } });
-}
-process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\n");
-process.exit(9);
-`;
-
 const LONG_AGO = "2026-01-01T00:00:00Z";
+const NOW_REAL = new Date().toISOString();
+const NOT_FOUND = { $status: 404, $message: "Branch not found" };
 const newBug = { labels: ["bug:new"] };
 const claimed = { labels: ["bug:ready"], assignees: ["ann"] };
 
@@ -220,46 +200,46 @@ describe("runnable.mjs --bug", () => {
   });
 
   it(
-    "reads GitHub's open PRs: a fork's and a deleted fork's hold nothing, this repository's does",
-    { timeout: 30_000 },
+    "reads GitHub's open PRs, the claim's issue and its branch: a fork's PR holds nothing, and a claim holds while any of the three moved in 24 hours",
+    { timeout: 60_000 },
     () => {
-      const dir = mkdtempSync(join(tmpdir(), "runnable-gh-"));
-      writeFakeCommand(dir, "gh", FAKE_GH);
-      const pull = (number: number, ref: string, from: string | null) => ({
+      const pull = (number: number, ref: string, from: string | null, at = NOW_REAL) => ({
         number,
         head: { ref, repo: from === null ? null : { full_name: from } },
+        updated_at: at,
       });
-      const check = (pulls: unknown[], updatedAt?: string) => {
-        writeFileSync(
-          join(dir, "world.json"),
-          JSON.stringify({
-            pulls,
-            issues: {
-              20: { state: "OPEN", labels: ["bug:new"], assignees: [] },
-              21: { state: "OPEN", labels: ["bug:ready"], assignees: ["ann"], updatedAt },
-              22: { state: "CLOSED", labels: ["bug:new"], assignees: [] },
+      const check = (pulls: unknown[], issueAt = NOW_REAL, branch: unknown = NOT_FOUND) => {
+        const gh = fakeGh({
+          "repos/o/r/pulls?state=open": pulls,
+          "repos/o/r/issues/21": { updated_at: issueAt },
+          "repos/o/r/branches/bug/21": branch,
+          graphql: {
+            $issues: {
+              20: graphqlIssue(20, { labels: ["bug:new"] }),
+              21: graphqlIssue(21, { labels: ["bug:ready"], assignees: ["ann"] }),
+              22: graphqlIssue(22, { labels: ["bug:new"], state: "CLOSED" }),
             },
-          }),
-        );
-        return spawnSync(process.execPath, [SCRIPT, "--bug", "20"], {
+          },
+        });
+        const out = spawnSync(process.execPath, [SCRIPT, "--bug", "20"], {
           cwd: ROOT,
           encoding: "utf8",
-          env: {
-            ...process.env,
-            ...fakeCommandEnv(dir),
-            FAKE_GH_WORLD: join(dir, "world.json"),
-            GH_REPO: "o/r",
-          },
-        }).stdout;
+          env: gh.env,
+        });
+        return out.stdout || out.stderr;
       };
+      const branchAt = (date: string) => ({ commit: { commit: { committer: { date } } } });
+      const ours = pull(33, "bug/21", "o/r", LONG_AGO);
 
       expect(check([pull(31, "bug/22", "eve/r"), pull(32, "bug/21", null)])).toBe("run\n");
       expect(check([pull(31, "bug/22", "eve/r"), pull(33, "bug/21", "O/R")])).toMatch(
         /^held: PR #33 \(bug\/21\) is open and #21 is assigned to ann;/,
       );
-      expect(check([{ ...pull(33, "bug/21", "o/r"), updated_at: LONG_AGO }], LONG_AGO)).toBe(
-        "run\n",
-      );
+      expect(check([ours], LONG_AGO)).toBe("run\n");
+      expect(check([ours], LONG_AGO, branchAt(LONG_AGO))).toBe("run\n");
+      expect(check([ours], LONG_AGO, branchAt(NOW_REAL))).toMatch(/^held: PR #33/);
+      expect(check([ours], NOW_REAL)).toMatch(/^held: PR #33/);
+      expect(check([pull(33, "bug/21", "o/r")], LONG_AGO)).toMatch(/^held: PR #33/);
     },
   );
 });
@@ -408,4 +388,49 @@ describe("runnable.mjs --next", () => {
       "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
     );
   });
+});
+
+describe("runnable.mjs --start on GitHub", () => {
+  it(
+    "reads the open issues and each claim's branch: a claim whose branch moved counts toward the 3, a quiet one does not",
+    { timeout: 60_000 },
+    () => {
+      const rest = (number: number, labels: string[], assignees: string[], at = NOW_REAL) => ({
+        number,
+        labels: labels.map((name) => ({ name })),
+        assignees: assignees.map((login) => ({ login })),
+        parent_issue_url: null,
+        updated_at: at,
+      });
+      const start = (branch: unknown) => {
+        const gh = fakeGh({
+          "repos/o/r/issues?state=open": [
+            rest(10, ["task:ready"], ["ann"]),
+            rest(20, ["bug:ready"], ["ann"]),
+            rest(30, ["task:ready"], ["ann"], LONG_AGO),
+            rest(50, ["task:ready"], []),
+            { ...rest(60, [], []), pull_request: {} },
+          ],
+          "repos/o/r/pulls?state=open": [],
+          "repos/o/r/branches/task/10": NOT_FOUND,
+          "repos/o/r/branches/bug/20": NOT_FOUND,
+          "repos/o/r/branches/task/30": branch,
+          graphql: { $issues: { 50: graphqlIssue(50, { labels: ["task:ready"] }) } },
+        });
+        const out = spawnSync(process.execPath, [SCRIPT, "--start", "50"], {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: gh.env,
+        });
+        return { out: out.stdout || out.stderr, calls: gh.calls().map((c) => c.join(" ")) };
+      };
+      const moved = start({ commit: { commit: { committer: { date: NOW_REAL } } } });
+
+      expect(start(NOT_FOUND).out).toBe("run\n");
+      expect(moved.out).toBe(
+        "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
+      );
+      expect(moved.calls).toContain("api -X GET repos/o/r/branches/task/30");
+    },
+  );
 });
