@@ -519,21 +519,25 @@ function writesWithGh(cmd) {
   if (at === -1) return false;
   const [group, verb] = cmd.words.slice(at + 1);
   if (group === "issue" || group === "pr" || group === "label") return !GH_READS.has(verb);
-  if (group !== "api") return false;
-  const rest = cmd.words.slice(at + 2);
+  return group === "api" && apiSends(cmd.words.slice(at + 2));
+}
+
+// why: with no method gh sends GET, or POST when the call has fields or a payload.
+function apiSends(rest) {
   const method = rest
     .map((w, i) =>
       /^(?:-X|--method)$/.test(w) ? rest[i + 1] : /^(?:-X=?|--method=)(\w+)$/.exec(w)?.[1],
     )
     .find((m) => m !== undefined);
-  const sends = rest.some((w) => /^(?:-[fF]|--(?:field|raw-field|input))(?:$|.)/.test(w));
-  if ((method ?? (sends ? "POST" : "GET")).toUpperCase() === "GET" && !rest.includes("--input"))
-    return false;
-  return (
-    rest.includes("--input") ||
-    rest.some((w) => /^(?:-[fF])?(?:body|labels(?:\[\])?|query)=/i.test(w)) ||
-    rest.some((w) => !w.startsWith("-") && /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(w))
-  );
+  const input = rest.includes("--input");
+  const sends = input || rest.some((w) => /^(?:-[fF]|--(?:field|raw-field))(?:$|.)/.test(w));
+  if ((method ?? (sends ? "POST" : "GET")).toUpperCase() === "GET" && !input) return false;
+  return input || rest.some(namesBodyOrLabels);
+}
+
+function namesBodyOrLabels(word) {
+  if (/^(?:-[fF])?(?:body|labels(?:\[\])?|query)=/i.test(word)) return true;
+  return !word.startsWith("-") && /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(word);
 }
 
 function changesDirectory(state, words, dynamic) {
