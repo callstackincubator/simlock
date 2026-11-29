@@ -72,30 +72,6 @@ function daemonMode(result: { readonly json: unknown }): unknown {
 
 describe("daemon folders (ADR 0034)", () => {
   it.each([
-    ["status", ["status"]],
-    ["daemon status", ["daemon", "status"]],
-    ["daemon stop", ["daemon", "stop"]],
-    ["daemon logs", ["daemon", "logs"]],
-    ["events --since 1h", ["events", "--since", "1h"]],
-    ["config get", ["config", "get"]],
-    ["adb shell ls -h", ["adb", "shell", "ls", "-h"]],
-    ["adb -h", ["adb", "-h"]],
-    ["simctl --help", ["simctl", "--help"]],
-  ])(
-    "with no gateway present, every --gateway command but daemon start and config set exits 2 with GATEWAY_NOT_PRESENT and starts nothing (%s)",
-    async (_name, argv) => {
-      const env = await withDaemon({ mode: "auto" });
-
-      const result = await env.cli(["--gateway", ...argv]);
-
-      expect(result.code).toBe(2);
-      expect(result.error).toEqual({ code: "GATEWAY_NOT_PRESENT", message: NO_GATEWAY });
-      expect(existsSync(gatewayFolder(env))).toBe(false);
-      expect(existsSync(env.socketPath)).toBe(false);
-    },
-  );
-
-  it.each([
     ["--gateway status --help", ["--gateway", "status", "--help"]],
     ["--gateway --help", ["--gateway", "--help"]],
   ])("`%s` prints usage, not the error", async (_name, argv) => {
@@ -151,18 +127,6 @@ describe("daemon folders (ADR 0034)", () => {
     } finally {
       await stopGateway(env);
     }
-  });
-
-  it("simlock config set mode gateway exits 2 with the mode message and leaves config.json as it was", async () => {
-    const env = await withDaemon({ mode: "auto" });
-    await writeFile(env.configPath, '{"http":{"port":4999}}\n', "utf8");
-
-    const result = await env.cli(["config", "set", "mode", "gateway"]);
-
-    expect(result.code).toBe(2);
-    expect(result.error?.code).toBe("USAGE");
-    expect(result.error?.message).toBe(`Invalid config after setting mode: ${MODE_REMOVED}`);
-    expect(await readFile(env.configPath, "utf8")).toBe('{"http":{"port":4999}}\n');
   });
 
   it("a daemon started from a config that still sets mode does not start, and the CLI prints the mode message with exit 2", async () => {

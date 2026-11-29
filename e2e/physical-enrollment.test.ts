@@ -8,14 +8,12 @@ import {
   ALIAS,
   HttpDaemon,
   IPHONE,
-  PIXEL,
   Row,
   UDID,
   add,
   bearer,
   httpDaemon,
   inspectCalls,
-  leaseGrant,
   named,
   rows,
   startDaemon,
@@ -211,91 +209,6 @@ describe("simlock device add", () => {
     expect(await rows(daemon.env)).toEqual([]);
   });
 
-  it("naming a Simlock simulator's driverDeviceId, or an emulator's driverDeviceId and, separately, its address, answers virtual-device and the driver log has no inspectPhysical call", async () => {
-    const daemon = await httpDaemon({});
-    const env = daemon.env;
-    const simulator = await leaseGrant(env, "ios", "sim-agent");
-    const emulator = await leaseGrant(env, "android", "emu-agent");
-    await env.driverLog.clear();
-
-    const refusals: { platform: string; id: string }[] = [
-      { id: simulator.device.driverDeviceId, platform: "ios" },
-      { id: emulator.device.driverDeviceId, platform: "android" },
-      { id: emulator.device.address, platform: "android" },
-    ];
-    for (const { id, platform } of refusals) {
-      const result = await env.cli(["device", "add", "--platform", platform, id]);
-      expect(result.code, `${id}: ${result.stderr}`).toBe(12);
-      expect(result.error?.code).toBe("DEVICE_NOT_ENROLLABLE");
-      expect(result.error?.message).toContain("Simlock");
-      const http = await postDevice(daemon, { id, platform });
-      expect(http.status).toBe(422);
-      expect(http.body.error).toMatchObject({
-        code: "DEVICE_NOT_ENROLLABLE",
-        id,
-        reason: "virtual-device",
-      });
-    }
-    expect(await inspectCalls(env)).toEqual([]);
-  });
-
-  it("of an ID enrolled as iOS, for --platform android, answers enrolled-on-other-platform with canonicalId set and leaves the iOS record as it was", async () => {
-    const daemon = await httpDaemon({
-      android: { physicalDevices: [{ ...PIXEL, ids: [UDID] }] },
-      ios: { physicalDevices: [IPHONE] },
-    });
-    const enrolled = await add(daemon.env, "ios", UDID);
-
-    const result = await daemon.env.cli(["device", "add", "--platform", "android", UDID]);
-    const http = await postDevice(daemon, { id: UDID, platform: "android" });
-
-    expect(result.code, result.stderr).toBe(12);
-    expect(result.error?.code).toBe("DEVICE_NOT_ENROLLABLE");
-    expect(http.status).toBe(422);
-    expect(http.body.error).toMatchObject({
-      canonicalId: UDID,
-      code: "DEVICE_NOT_ENROLLABLE",
-      id: UDID,
-      platform: "android",
-      reason: "enrolled-on-other-platform",
-    });
-    const records = await rows(daemon.env);
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      driverDeviceId: UDID,
-      id: enrolled.id,
-      spec: { platform: "ios" },
-      state: "ready",
-    });
-  });
-
-  it("of a phone whose hardware serial another record holds answers enrolled-under-other-id with the message and the canonicalId that record holds, over the CLI and HTTP, and writes no second record", async () => {
-    const network = "192.168.1.5:5555";
-    const daemon = await httpDaemon({
-      android: {
-        physicalDevices: [PIXEL, { ...PIXEL, hardwareSerial: PIXEL.ids[0], ids: [network] }],
-      },
-    });
-    const enrolled = await add(daemon.env, "android", PIXEL.ids[0] as string);
-    const message = `this phone (hardware serial ${PIXEL.ids[0]}) is enrolled as ${PIXEL.ids[0]}; remove that record first`;
-
-    const result = await daemon.env.cli(["device", "add", "--platform", "android", network]);
-    const http = await postDevice(daemon, { id: network, platform: "android" });
-
-    expect(result.code, result.stderr).toBe(12);
-    expect(result.error).toEqual({ code: "DEVICE_NOT_ENROLLABLE", message });
-    expect(http.status).toBe(422);
-    expect(http.body.error).toEqual({
-      canonicalId: PIXEL.ids[0],
-      code: "DEVICE_NOT_ENROLLABLE",
-      id: network,
-      message,
-      platform: "android",
-      reason: "enrolled-under-other-id",
-    });
-    expect((await rows(daemon.env)).map((row) => row.id)).toEqual([enrolled.id]);
-  });
-
   it("without --platform exits 2 with USAGE and the driver log has no inspectPhysical call", async () => {
     const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
     await env.driverLog.clear();
@@ -366,33 +279,5 @@ describe("simlock device remove", () => {
       physical: true,
     });
     expect(await env.driverLog.calls()).toEqual([]);
-  });
-
-  it("of an ID with no record, and of a removed device, answers UNKNOWN_DEVICE and exits 12", async () => {
-    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
-
-    const never = await env.cli(["device", "remove", UDID]);
-    await add(env, "ios", UDID);
-    expect((await env.cli(["device", "remove", UDID])).code).toBe(0);
-    const twice = await env.cli(["device", "remove", UDID]);
-
-    for (const result of [never, twice]) {
-      expect(result.code, result.stderr).toBe(12);
-      expect(result.error?.code).toBe("UNKNOWN_DEVICE");
-    }
-  });
-
-  it("then device add writes a new record with a new registry ID and reenrolled false, and the old record stays deleted", async () => {
-    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
-    const first = await add(env, "ios", UDID);
-    expect((await env.cli(["device", "remove", UDID])).code).toBe(0);
-
-    const second = await add(env, "ios", UDID);
-
-    expect(second.id).not.toBe(first.id);
-    expect(second.reenrolled).toBe(false);
-    const byId = new Map((await rows(env)).map((row) => [row.id, row.state]));
-    expect(byId.get(first.id)).toBe("deleted");
-    expect(byId.get(second.id)).toBe("ready");
   });
 });

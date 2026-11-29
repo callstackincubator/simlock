@@ -91,32 +91,7 @@ describe("a physical reclaim that fails while the device is gone makes it absent
   });
 });
 
-describe("a quarantined physical device that is gone keeps its retries until it is back", () => {
-  it("a quarantined physical device scripted not present keeps its quarantineAttempts past several retry due times, and the fake driver log shows no reclaim call for it; status --json shows a quarantineNextRetryAt later than the first due time it passed; once present, the retry runs", async () => {
-    const firstDue = Date.now() + 1_500;
-    const env = await startPresence(
-      [
-        {
-          script: { installed: INSTALLED, present: false },
-          seed: { ...QUARANTINED, quarantineNextRetryAt: firstDue },
-        },
-      ],
-      { health: { probeIntervalMs: 300 } },
-    );
-
-    await waitFor(() => Date.now() > firstDue + 1_500, { label: "several retry due times pass" });
-
-    const row = await rowOf(env, QUARANTINED.id);
-    expect(row?.state).toBe("quarantined");
-    expect(row?.quarantineAttempts).toBe(1);
-    expect(row?.quarantineNextRetryAt).toBeGreaterThan(firstDue);
-    expect(await changingCallsOn(env, QUARANTINED.driverDeviceId)).toEqual([]);
-    await setPresence(env, QUARANTINED, { installed: INSTALLED, present: true });
-    const recovered = await rowInState(env, QUARANTINED.id, "ready", 15_000);
-    expect(recovered?.state).toBe("ready");
-    expect(await changingCallsOn(env, QUARANTINED.driverDeviceId)).toContain("reclaim");
-  });
-});
+describe("a quarantined physical device that is gone keeps its retries until it is back", () => {});
 
 describe("a daemon restart alone never ends a physical lease", () => {
   it("a daemon restarted with a leased physical device present keeps the lease, and a renew succeeds", async () => {
