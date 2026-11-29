@@ -17,6 +17,9 @@
 //               `skipIf(`/`runIf(`; exempt when the line reads a `SIMLOCK_` variable, a
 //               `skipIf`/`runIf` on `process.platform`, and one in an `e2e/slow-*` file (the
 //               slow lane gates itself on the machine)
+//   testing 7   in an `e2e/slow-*` file, starts a test whose body reads no real device (no `simctl`,
+//               `adb`, `devicectl`, `xcrun`, `emulator`, snapshot, screenshot or stream), unless a
+//               `why:` comment sits in the 3 lines above it
 //   testing 10  asserts what a failure also satisfies: `toBeInstanceOf(Error)`,
 //               `.not.toBe("pending")`, or `?.(` inside an `expect(...)` on its own line
 //   testing 6   adds a value import of a sibling internal file (`./x.js`, not index, testing,
@@ -43,6 +46,8 @@ const MESSAGES = {
   budget:
     "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)",
   skip: "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)",
+  device:
+    'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)',
   vacuous:
     "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)",
   internal:
@@ -76,6 +81,7 @@ const LINE_RULES = [
     breaks: (source, n) => boundsRealTime(source.codeLines, n),
   },
   { rule: "budget", applies: (file) => SLOW_LANE.test(file), breaks: boundsSlowTime },
+  { rule: "device", applies: (file) => SLOW_LANE.test(file), breaks: readsNoDevice },
   { rule: "skip", applies: () => true, breaks: skips },
   { rule: "vacuous", applies: () => true, breaks: vacuous },
 ];
@@ -163,6 +169,29 @@ function assignedFromClock(codeLines, n, name) {
     if (/^\s*(?:it|test)\b[\w.]*\s*\(/.test(codeLines[i - 1])) return false;
   }
   return false;
+}
+
+const DEVICE_READ = /\b(?:simctl|adb|devicectl|xcrun|emulator|snapshot|screenshot|stream)/i;
+
+// why: a test's body is its callback, after a curried table or condition (`it.each(rows)(...)`)
+// and its title; strings count (a tool's name is an argument), comments do not.
+function readsNoDevice(source, n) {
+  const start = /^\s*(?:it|test)\b[\w.]*\s*\(/.exec(source.codeLines[n - 1] ?? "");
+  if (start === null || hasWhyAbove(source.lines, source.codeLines, n - 1)) return false;
+  let open = source.starts[n - 1] + start[0].length - 1;
+  let end = closing(source.code, open);
+  if (source.code[end] === "(") [open, end] = [end, closing(source.code, end)];
+  const kinds = (source.kinds ??= maskWithKinds(source.text).kinds);
+  let body = "";
+  for (let i = afterTitle(source.code, open + 1); i < end; i++) {
+    body += kinds[i] === "comment" ? " " : source.text[i];
+  }
+  return !DEVICE_READ.test(body);
+}
+
+function afterTitle(code, at) {
+  const i = at + /^\s*/.exec(code.slice(at))[0].length;
+  return "\"'`".includes(code[i]) ? code.indexOf(code[i], i + 1) + 1 : at;
 }
 
 function skips(source, n) {

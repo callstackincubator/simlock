@@ -62,6 +62,8 @@ const BUDGET =
   "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)";
 const SKIP =
   "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)";
+const DEVICE =
+  'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)';
 const VACUOUS =
   "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)";
 const INTERNAL =
@@ -122,6 +124,7 @@ describe("test-lint.mjs", () => {
           "  expect(expired.timestamp).toBeLessThanOrEqual(",
           "    Math.max(lastRenewal + 20_000, answeredAt) + 5_000,",
           "  );",
+          "  await stream(device);",
           "});",
         ),
       },
@@ -135,9 +138,41 @@ describe("test-lint.mjs", () => {
           "  expect(exitedAt - startedAt).toBeGreaterThanOrEqual(20_000);",
           "  expect(held.length, 'sent nothing for 35_000 ms').toBeLessThan(count);",
           "  expect(seconds / 60).toBeLessThan(0.3);",
+          "  await stream(device);",
           "});",
         ),
         "e2e/lease.test.ts": file("expect(sizeBytes).toBeLessThan(5_000);"),
+      },
+    },
+    {
+      rule: "testing 7, a slow-lane test that reads no device",
+      before: {},
+      failing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('a stream in the title is no read', async () => {",
+          "  // nor is simctl in a comment",
+          "  expect(await env.cli(['status'])).toMatchObject({ code: 0 });",
+          "});",
+          "it.each([1, 2])('queues %i', { timeout: 1 }, async () => {",
+          "  expect(grants).toEqual([]);",
+          "});",
+        ),
+      },
+      expected: [1, 5].map((n) => `e2e/slow-ios.test.ts:${n}: ${DEVICE}`),
+      passing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('boots', async () => {",
+          "  await run('xcrun', ['simctl', 'bootstatus', udid]);",
+          "});",
+          "it.runIf(ios)('frames', async () => {",
+          "  expect(await streamOf(lease)).toHaveLength(3);",
+          "});",
+          "// why: proves the real launchd service, which reads no device",
+          "it('installs the service', async () => {",
+          "  expect(installed).toBe(true);",
+          "});",
+        ),
+        "e2e/lease.test.ts": file("it('queues', async () => {});"),
       },
     },
     {
