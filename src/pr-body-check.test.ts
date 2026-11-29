@@ -626,9 +626,13 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     const bundled = SEEN_BODY.replace("Closes #12", "Closes #12\nCloses #13");
     // why: the PR is #7 and its bugs #12 and #13, so a check reading the PR's own comments, or
     // only the branch's bug, reads the wrong thread.
-    const pr = (bug12: string[], bug13: string[], own: string[] = []) =>
+    const pr = (bug12: string[], bug13: string[], own: string[] = [], shas = true) =>
       fromGitHub(
-        { body: bundled, head: { ref: "bug/12", sha: head }, base: { sha: base } },
+        {
+          body: bundled,
+          head: { ref: "bug/12", ...(shas && { sha: head }) },
+          ...(shas && { base: { sha: base } }),
+        },
         {
           cwd: repo,
           comments: [ledger, ...own],
@@ -655,6 +659,12 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     });
     expect(pr([report("fakes")], [report("fakes")], [report("device")]).status).toBe(0);
     expect(pr(["Seen on: device"], []).status).toBe(0);
+    expect(pr([report("device")], [], [], false)).toEqual({
+      status: 0,
+      lines: [
+        "pr-body: warning: #12 was seen on device; the diff is unread, so its hardware test is unchecked",
+      ],
+    });
   });
 
   it("takes the repo from the origin remote when GH_REPO is unset", () => {
