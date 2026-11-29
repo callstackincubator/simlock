@@ -40,10 +40,11 @@
 //     `0 alive.`;
 //   - a routine's branch changed what its routine may not: `chore/garden-comments-*` is
 //     `comments-only`, `chore/audit-tests-*` and `chore/harden-tests-*` are `tests-only`;
-//   - the bug's last triage report (a comment with `## Root cause`, read on a `bug/<n>` branch
-//     with a PR number, or `--seen-on <v>`) says `Seen on: device` or `Seen on: tool output`, and
-//     the diff adds or changes no file under `e2e/slow-*` or a `fixtures/` folder, and the body
-//     has no `No hardware test: <reason>` line (testing rule 9).
+//   - on a `bug/<n>` branch with a PR number, the last triage report (a comment with `## Root
+//     cause`) of bug <n> or of another bug the body closes says `Seen on: device` or `Seen on:
+//     tool output` (or `--seen-on <v>` says so), and the diff adds or changes no file under
+//     `e2e/slow-*` or a `fixtures/` or `recordings/` folder of `src/`, and the body has no
+//     `No hardware test: <reason>` line (testing rule 9).
 //
 // The diff is read from this clone: a PR's base and head SHAs, or `--base <sha> --head <sha>`;
 // `--kind <kind>` gives the kind instead. A PR whose SHAs this clone lacks gets a warning in
@@ -72,7 +73,7 @@ const ROUNDS = /^Rounds: \d+\. Tokens: (?:[\d.]+M|n\/a)\.\s*$/m;
 
 const DELIVERY_BRANCH = /^(bug|feature|refactor|task)\/(\d+)$/;
 const SEEN_ON = /^Seen on: (device|tool output|fakes)\b/m;
-const HARDWARE_TEST = /^e2e\/slow-|(?:^|\/)fixtures\//;
+const HARDWARE_TEST = /^e2e\/slow-|^src\/(?:.+\/)?(?:fixtures|recordings)\//;
 const REFACTOR_BRANCH = /^refactor\/\d+$/;
 const ROUTINES = [
   [/^chore\/garden-comments-/, "comments-only"],
@@ -363,35 +364,41 @@ function checkDiff() {
 }
 
 function checkSeenOn() {
-  const seen = option("--seen-on", args) ?? seenOnFromTriage();
-  if (seen !== "device" && seen !== "tool output") return;
-  if (/^No hardware test: \S/m.test(prose)) return;
+  const flag = option("--seen-on", args);
+  const seen = (flag !== null ? [{ bug: "the bug", seen: flag }] : seenOnFromTriage()).filter(
+    (s) => s.seen === "device" || s.seen === "tool output",
+  );
+  if (seen.length === 0 || /^No hardware test: \S/m.test(prose)) return;
+  const said = seen.map((s) => `${s.bug} was seen on ${s.seen}`).join(", ");
   const files = changedFiles();
   if (files === null) {
-    warnings.push(
-      `the triage report says Seen on: ${seen}; the diff is unread, so its test is unchecked`,
-    );
+    warnings.push(`${said}; the diff is unread, so its hardware test is unchecked`);
   } else if (!files.some((f) => HARDWARE_TEST.test(f))) {
     failures.push(
-      `the triage report says Seen on: ${seen}: add a test under e2e/slow-* or a recorded fixture ` +
-        'in a fixtures/ folder, or a line "No hardware test: <reason>" (testing rule 9)',
+      `${said}: add a test under e2e/slow-*, a recorded fixture under a fixtures/ or recordings/ ` +
+        'folder of src/, or a line "No hardware test: <reason>" (testing rule 9)',
     );
   }
 }
 
-// why: the last report wins, as a later one supersedes the report above it.
+// why: a bundled PR (coding rule 3) closes other bugs too; each bug's last report wins, as a
+// later one supersedes the report above it.
 function seenOnFromTriage() {
   const bug = /^bug\/(\d+)$/.exec(branch);
-  if (prNumber === null || bug === null) return null;
-  const comments = apiOrNull(`issues/${bug[1]}/comments`, "-f", "per_page=100") ?? [];
-  const report = comments.filter((c) => /^## Root cause\s*$/m.test(c.body ?? "")).at(-1);
-  return SEEN_ON.exec((report?.body ?? "").replace(/\r/g, ""))?.[1] ?? null;
+  if (prNumber === null || bug === null) return [];
+  const bugs = [...new Set([Number(bug[1]), ...closes(prose)])];
+  return bugs.map((n) => {
+    const comments = apiOrNull(`issues/${n}/comments`, "-f", "per_page=100") ?? [];
+    const report = comments.filter((c) => /^## Root cause\s*$/m.test(c.body ?? "")).at(-1);
+    return { bug: `#${n}`, seen: SEEN_ON.exec((report?.body ?? "").replace(/\r/g, ""))?.[1] };
+  });
 }
 
+// why: a deleted fixture proves nothing, so deletions are left out.
 function changedFiles() {
   const base = mergeBase();
   if (base === null) return null;
-  return git(["diff", "--name-only", base, diffHead])
+  return git(["diff", "--name-only", "--diff-filter=d", base, diffHead])
     .split("\n")
     .filter((f) => f !== "");
 }
