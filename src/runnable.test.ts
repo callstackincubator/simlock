@@ -95,13 +95,16 @@ describe("runnable.mjs", () => {
   });
 });
 
-// why: the fake answers the two reads of the bug check: the open PRs over REST, as GitHub
-// shapes them, and the issues over GraphQL.
+// why: the fake answers the reads of the bug check: the open PRs over REST, as GitHub shapes
+// them, the issues over GraphQL, and for a claim one issue's time and its branch over REST.
 const FAKE_GH = String.raw`#!/usr/bin/env node
 const world = JSON.parse(require("node:fs").readFileSync(process.env.FAKE_GH_WORLD, "utf8"));
 const args = process.argv.slice(2);
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
 if (args[1] === "-X" && args[2] === "GET" && args[3] === "repos/o/r/pulls" && args.includes("state=open")) out(args.includes("page=1") ? world.pulls : []);
+const rest = /^repos\/o\/r\/(issues|branches)\/(.+)$/.exec(args[3] ?? "");
+if (rest !== null && rest[1] === "issues") out({ updated_at: world.issues[rest[2]].updatedAt ?? new Date().toISOString() });
+if (rest !== null) { process.stderr.write("gh: Branch not found (HTTP 404)\n"); process.exit(1); }
 if (args[1] === "graphql") {
   const repository = {};
   for (const [, n] of args[3].matchAll(/i(\d+): issue\(/g)) {
@@ -114,18 +117,21 @@ process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\n");
 process.exit(9);
 `;
 
+const LONG_AGO = "2026-01-01T00:00:00Z";
 const newBug = { labels: ["bug:new"] };
 const claimed = { labels: ["bug:ready"], assignees: ["ann"] };
 
-function bugCheck(world: Record<string, unknown>) {
+function check(mode: string[], world: Record<string, unknown>) {
   const file = join(mkdtempSync(join(tmpdir(), "runnable-")), "world.json");
   writeFileSync(file, JSON.stringify(world));
-  const result = spawnSync(process.execPath, [SCRIPT, "--bug", "20", "--world", file], {
+  const result = spawnSync(process.execPath, [SCRIPT, ...mode, "--world", file], {
     cwd: ROOT,
     encoding: "utf8",
   });
   return { status: result.status, out: result.stdout };
 }
+
+const bugCheck = (world: Record<string, unknown>) => check(["--bug", "20"], world);
 
 describe("runnable.mjs --bug", () => {
   it("lets an open, unassigned bug:new run when no PR is open", () => {
@@ -194,6 +200,25 @@ describe("runnable.mjs --bug", () => {
     expect(bugCheck({ 20: issue, ...liveClaim })).toEqual({ status: 1, out });
   });
 
+  it("does not hold it on a claim that went quiet for more than 24 hours", () => {
+    const claim = (updatedAt: string, pullAt: string, branchAt?: string) =>
+      bugCheck({
+        now: "2026-11-20T12:00:00Z",
+        20: newBug,
+        21: { ...claimed, updatedAt },
+        pulls: [{ number: 30, head: "bug/21", fork: false, updatedAt: pullAt }],
+        branches: branchAt === undefined ? {} : { "bug/21": branchAt },
+      });
+    const old = "2026-11-19T11:59:00Z";
+    const fresh = "2026-11-19T12:01:00Z";
+
+    expect(claim(old, old).out).toBe("run\n");
+    expect(claim(old, old, old).out).toBe("run\n");
+    expect(claim(fresh, old).status).toBe(1);
+    expect(claim(old, fresh).status).toBe(1);
+    expect(claim(old, old, fresh).status).toBe(1);
+  });
+
   it(
     "reads GitHub's open PRs: a fork's and a deleted fork's hold nothing, this repository's does",
     { timeout: 30_000 },
@@ -204,14 +229,14 @@ describe("runnable.mjs --bug", () => {
         number,
         head: { ref, repo: from === null ? null : { full_name: from } },
       });
-      const check = (pulls: unknown[]) => {
+      const check = (pulls: unknown[], updatedAt?: string) => {
         writeFileSync(
           join(dir, "world.json"),
           JSON.stringify({
             pulls,
             issues: {
               20: { state: "OPEN", labels: ["bug:new"], assignees: [] },
-              21: { state: "OPEN", labels: ["bug:ready"], assignees: ["ann"] },
+              21: { state: "OPEN", labels: ["bug:ready"], assignees: ["ann"], updatedAt },
               22: { state: "CLOSED", labels: ["bug:new"], assignees: [] },
             },
           }),
@@ -232,6 +257,155 @@ describe("runnable.mjs --bug", () => {
       expect(check([pull(31, "bug/22", "eve/r"), pull(33, "bug/21", "O/R")])).toMatch(
         /^held: PR #33 \(bug\/21\) is open and #21 is assigned to ann;/,
       );
+      expect(check([{ ...pull(33, "bug/21", "o/r"), updated_at: LONG_AGO }], LONG_AGO)).toBe(
+        "run\n",
+      );
     },
   );
+});
+
+const NOW = "2026-11-20T12:00:00Z";
+const QUIET = "2026-11-19T11:00:00Z";
+const task = (extra: object = {}) => ({ labels: ["task:ready"], ...extra });
+const taken = (extra: object = {}) => task({ assignees: ["ann"], ...extra });
+const start = (n: number, world: Record<string, unknown>) =>
+  check(["--start", String(n)], { now: NOW, ...world });
+
+describe("runnable.mjs --start", () => {
+  it.each([
+    [
+      "a planned feature with a runnable task",
+      { 50: { labels: ["feature:planned"], subIssues: [51] }, 51: task({ parent: 50 }) },
+    ],
+    [
+      "a ready task outside a feature whose Depends on is closed",
+      { 50: task({ body: depends(60) }), 60: { state: "closed" } },
+    ],
+    ["a ready refactor", { 50: { labels: ["refactor:ready"] } }],
+    ["a ready bug with no other bug claimed", { 50: { labels: ["bug:ready"] } }],
+  ])("lets %s run", (_, world) => {
+    expect(start(50, world)).toEqual({ status: 0, out: "run\n" });
+  });
+
+  it.each([
+    ["an issue that is closed", { 50: task({ state: "closed" }) }, "#50 is not an open issue"],
+    ["an issue someone took", { 50: taken() }, "#50 is assigned to ann"],
+    [
+      "an issue in another state",
+      { 50: { labels: ["task:draft", "os:windows"] } },
+      "#50 carries task:draft, os:windows, not feature:planned, task:ready, refactor:ready, bug:ready",
+    ],
+    [
+      "a feature's task",
+      { 50: task({ parent: 40 }), 40: { labels: ["feature:planned"], subIssues: [50] } },
+      "#50 is a task of #40; it starts with its feature",
+    ],
+    [
+      "a task whose Depends on is open",
+      { 50: task({ body: depends(60) }), 60: task() },
+      "#50 waits on #60",
+    ],
+    [
+      "a feature with no runnable task",
+      {
+        50: { labels: ["feature:planned"], subIssues: [51] },
+        51: { labels: ["task:draft"], parent: 50 },
+      },
+      "#50 has no runnable task; runnable.mjs 50 says why",
+    ],
+    [
+      "a feature with a task under a live claim",
+      {
+        50: { labels: ["feature:planned"], subIssues: [51, 52] },
+        51: taken({ parent: 50 }),
+        52: task({ parent: 50 }),
+      },
+      "#50 is being delivered: #51 assigned",
+    ],
+    [
+      "a fast-track bug",
+      { 50: { labels: ["bug:ready", "fast-track"] } },
+      "#50 carries fast-track; the run that triaged it delivers it, or the Bug sweep",
+    ],
+    [
+      "a ready bug while another bug is claimed",
+      {
+        50: { labels: ["bug:ready"] },
+        21: claimed,
+        pulls: [{ number: 30, head: "bug/21", fork: false }],
+      },
+      "PR #30 (bug/21) is open and #21 is assigned to ann; one bug at a time, run again when it merges",
+    ],
+  ])("holds %s", (_, world, why) => {
+    expect(start(50, world)).toEqual({ status: 1, out: `held: ${why}\n` });
+  });
+
+  it("holds the fourth delivery: a feature's claimed tasks count once, a quiet claim not at all", () => {
+    const feature = {
+      10: { labels: ["feature:planned"], subIssues: [11, 12] },
+      11: taken({ parent: 10 }),
+      12: taken({ parent: 10 }),
+    };
+    const two = { ...feature, 20: taken(), 50: task() };
+    const dead = taken({ updatedAt: QUIET });
+
+    expect(start(50, two)).toEqual({ status: 0, out: "run\n" });
+    expect(start(50, { ...two, 30: { labels: ["bug:new"], assignees: ["ann"] } })).toEqual({
+      status: 1,
+      out: "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
+    });
+    expect(start(50, { ...two, 30: dead })).toEqual({ status: 0, out: "run\n" });
+    expect(
+      start(50, {
+        ...two,
+        30: dead,
+        pulls: [{ number: 31, head: "task/30", fork: false, updatedAt: NOW }],
+      }).status,
+    ).toBe(1);
+  });
+
+  it("starts the lowest numbers when more wait than may start, skipping what is held", () => {
+    const world = {
+      10: taken(),
+      20: taken(),
+      40: { labels: ["refactor:ready"] },
+      45: task({ parent: 44 }),
+      44: { labels: ["feature:spec"], subIssues: [45] },
+      50: task(),
+    };
+
+    expect(start(40, world)).toEqual({ status: 0, out: "run\n" });
+    expect(start(50, world)).toEqual({
+      status: 1,
+      out: "held: 1 more delivery may start and #40 came first; run again when one ends\n",
+    });
+    expect(start(50, { ...world, 40: { labels: ["refactor:new"] } }).out).toBe("run\n");
+  });
+});
+
+describe("runnable.mjs --next", () => {
+  const next = (world: Record<string, unknown>) => check(["--next"], { now: NOW, ...world });
+
+  it("names the lowest number that may start", () => {
+    const world = {
+      40: task({ parent: 39 }),
+      39: { labels: ["feature:spec"] },
+      45: { labels: ["refactor:ready"] },
+      50: task(),
+    };
+
+    expect(next(world)).toEqual({ status: 0, out: "run #45\n" });
+  });
+
+  it("holds when nothing waits, and when three deliveries run", () => {
+    const busy = { 10: taken(), 20: taken(), 30: taken(), 50: task() };
+
+    expect(next({ 40: { labels: ["task:draft"] } })).toEqual({
+      status: 1,
+      out: "held: nothing waits to start\n",
+    });
+    expect(next(busy).out).toBe(
+      "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
+    );
+  });
 });
