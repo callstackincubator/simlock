@@ -69,6 +69,14 @@ const INTERNAL =
 const BOUND =
   'bound this wire input with .max(), .length() or .regex(), or say why it needs none in a "why:" comment right above (always-in-scope 8)';
 
+const FAKE =
+  "on Windows a fake command is a copy of node.exe: build it with writeFakeCommand(dir, name, source) and run the script with fakeCommandEnv(dir), both; a fake the script calls with an option first (pmset -g) never runs there, so keep that case off win32 with process.platform or give the script its input another way (Windows CI)";
+const CRLF =
+  "Git for Windows checks this repository out with CRLF, so a line the script quotes from a checked-out file ends in \\r there: set core.autocrlf true on the checkout here so this host sees it too, and trim the line in the script (Windows CI)";
+const IDENTITY =
+  "Windows CI's git has no identity, and a commit or merge refuses without one: give this git call -c user.name=t -c user.email=t@t (Windows CI)";
+const SCRIPT_LINE = 'const SCRIPT = join(ROOT, ".agents", "scripts", "metrics.mjs");';
+
 const LEASING_INDEX = { "src/leasing/index.ts": "export const leasing = 1;\n" };
 
 describe("test-lint.mjs", () => {
@@ -243,6 +251,93 @@ describe("test-lint.mjs", () => {
           "});",
         ),
         "src/contract/x.test.ts": file("const loose = z.string();"),
+      },
+    },
+    {
+      // why: PR #1919's first head: the script reads `pmset -g log`, and on Windows the fake
+      // pmset is node, which refuses `-g` before the fake's script runs.
+      rule: "Windows CI, a fake command",
+      before: {
+        ".agents/scripts/metrics.mjs": 'import { recordedSleep } from "./sleep.mjs";\n',
+        ".agents/scripts/sleep.mjs": 'export const SLEEP_LOG = ["pmset", "-g", "log"];\n',
+      },
+      failing: {
+        "src/lone.test.ts": file(SCRIPT_LINE, "const env = fakeCommandEnv(dir);"),
+        "src/metrics.test.ts": file(
+          SCRIPT_LINE,
+          "writeFakeCommand(",
+          "  dir,",
+          '  "pmset",',
+          "  SOURCE,",
+          ");",
+          "const env = fakeCommandEnv(dir);",
+        ),
+      },
+      expected: [`src/lone.test.ts:2: ${FAKE}`, `src/metrics.test.ts:2: ${FAKE}`],
+      passing: {
+        "src/metrics.test.ts": file(
+          SCRIPT_LINE,
+          'if (process.platform !== "win32") {',
+          '  writeFakeCommand(dir, "pmset", SOURCE);',
+          "}",
+          'writeFakeCommand(dir, "gh", SOURCE);',
+          "const env = fakeCommandEnv(dir);",
+        ),
+        "src/a/unrelated.test.ts": file('writeFakeCommand(dir, "pmset", SOURCE);'),
+      },
+    },
+    {
+      // why: PR #1924's first failing head: the script quotes the ADR's Status line, which a
+      // Windows checkout ends with `\r`, before the closing quote the test expects.
+      rule: "Windows CI, a quoted line of a checked-out file",
+      before: {},
+      failing: {
+        "src/flip.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+      },
+      expected: [`src/flip.test.ts:4: ${CRLF}`],
+      passing: {
+        "src/flip.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          'git(clone, "config", "core.autocrlf", "true");',
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+        "src/written.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+      },
+    },
+    {
+      // why: PR #1924 at 031fc6a4d3: two merges bypassed the file's git helper, which gave
+      // git its identity, and CI's git has none.
+      rule: "Windows CI, a git call with no identity",
+      before: {},
+      failing: {
+        "src/merge.test.ts": file(
+          SCRIPT_LINE,
+          'spawnSync("git", ["merge", "-q", "--no-ff", "main"], { cwd: dir });',
+          "execFileSync(",
+          '  "git",',
+          '  ["commit", "-qm", "x"],',
+          ");",
+        ),
+      },
+      expected: [2, 3].map((n) => `src/merge.test.ts:${n}: ${IDENTITY}`),
+      passing: {
+        "src/merge.test.ts": file(
+          SCRIPT_LINE,
+          'spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "merge", "main"]);',
+          'execFileSync("git", ["log", "-1"], { cwd: dir });',
+          'git(dir, "commit", "-qm", "through the helper");',
+        ),
       },
     },
   ])(
