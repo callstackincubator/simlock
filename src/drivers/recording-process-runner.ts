@@ -27,16 +27,22 @@ export interface ToolRecording {
   readonly calls: readonly RecordedCall[];
 }
 
+type RecorderFilesystem = Pick<
+  Filesystem,
+  "exists" | "mkdirp" | "readFile" | "readdir" | "writeFileAtomic"
+>;
+
 export interface RecordingProcessRunnerOptions {
   readonly inner: ProcessRunner;
-  readonly filesystem: Pick<Filesystem, "mkdirp" | "readFile" | "writeFileAtomic">;
+  readonly filesystem: RecorderFilesystem;
   readonly directory: string;
-  /** why: names the files a call that exited 0 wrote and a driver reads; absent: none are kept. */
+  /** why: names the files a call may have written that a driver reads; each one there when the call ends is kept. Absent: none are. */
   readonly written?: (
     command: string,
     args: readonly string[],
     options: ProcessRunOptions,
-  ) => readonly string[];
+    filesystem: RecorderFilesystem,
+  ) => Promise<readonly string[]>;
   /** why: text of this machine (a home folder, a device root) and the placeholder written in its place. */
   readonly scrub?: Readonly<Record<string, string>>;
 }
@@ -88,17 +94,28 @@ const VERSION_PROBES: Readonly<Record<string, VersionProbe>> = {
   xcrun: XCODE,
 };
 
-/** why: `avdmanager create avd` writes the AVD's `config.ini` under `ANDROID_AVD_HOME`, which the Android driver reads back (#1369); the recorder keeps it. */
-export function avdConfigWritten(
-  _command: string,
+/**
+ * why: the `config.ini` files the Android driver reads back. `avdmanager` rewrites every AVD's in
+ * `ANDROID_AVD_HOME`, not only the one it makes (#1048); an emulator may rewrite its own while it
+ * runs (#1369). Each is kept as it is when the call ends.
+ */
+export async function avdConfigWritten(
+  command: string,
   args: readonly string[],
   options: ProcessRunOptions,
-): readonly string[] {
+  filesystem: Pick<Filesystem, "readdir">,
+): Promise<readonly string[]> {
   const home = options.env?.["ANDROID_AVD_HOME"];
-  const name = args[args.indexOf("-n") + 1];
-  if (args[0] !== "create" || args[1] !== "avd" || home === undefined || name === undefined)
-    return [];
-  return [join(home, `${name}.avd`, "config.ini")];
+  if (home === undefined) return [];
+  const tool = toolName(command);
+  if (tool === "emulator" && args[0] === "-avd" && args[1] !== undefined) {
+    return [join(home, `${args[1]}.avd`, "config.ini")];
+  }
+  if (tool !== "avdmanager") return [];
+  return (await filesystem.readdir(home))
+    .filter((entry) => entry.endsWith(".avd"))
+    .sort()
+    .map((entry) => join(home, entry, "config.ini"));
 }
 
 /** why: `/sdk/platform-tools/adb.exe` and `adb` are one tool. */
@@ -186,7 +203,7 @@ export class RecordingProcessRunner implements ProcessRunner {
     const entry = this.#calls.get(tool) ?? { calls: [], command };
     this.#calls.set(tool, entry);
     const stderr = this.#clean(result.stderr);
-    const files = result.code === 0 ? await this.#filesWritten(command, args, options) : {};
+    const files = await this.#filesWritten(command, args, options);
     const call: RecordedCall = {
       argv: args.map((argument) => this.#clean(argument)),
       code: result.code,
@@ -205,8 +222,11 @@ export class RecordingProcessRunner implements ProcessRunner {
     options: ProcessRunOptions,
   ): Promise<Readonly<Record<string, string>>> {
     const files: Record<string, string> = {};
-    for (const path of this.#options.written?.(command, args, options) ?? []) {
-      files[this.#clean(path)] = this.#clean(await this.#options.filesystem.readFile(path));
+    const filesystem = this.#options.filesystem;
+    for (const path of (await this.#options.written?.(command, args, options, filesystem)) ?? []) {
+      if (await filesystem.exists(path)) {
+        files[this.#clean(path)] = this.#clean(await filesystem.readFile(path));
+      }
     }
     return files;
   }

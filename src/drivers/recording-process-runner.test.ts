@@ -81,15 +81,17 @@ describe("RecordingProcessRunner", () => {
     });
   });
 
-  it("keeps the config.ini an `avdmanager create avd` wrote under ANDROID_AVD_HOME", async () => {
+  it("keeps every AVD's config.ini in ANDROID_AVD_HOME as it is after an avdmanager call, the other AVDs' included", async () => {
     const filesystem = new MemoryFilesystem();
-    await filesystem.mkdirp("/root/simlock.avd");
-    await filesystem.writeFileAtomic("/root/simlock.avd/config.ini", "hw.device.name = pixel_6\n");
+    await filesystem.mkdirp("/root/first.avd");
+    await filesystem.mkdirp("/root/second.avd");
+    await filesystem.writeFileAtomic("/root/first.avd/config.ini", "hw.device.hash2=MD5:1\n");
+    await filesystem.writeFileAtomic("/root/second.avd/config.ini", "hw.device.name=pixel_6\n");
     const create = [
       "create",
       "avd",
       "-n",
-      "simlock",
+      "second",
       "-k",
       "system-images;android-35;default;arm64-v8a",
     ];
@@ -111,7 +113,14 @@ describe("RecordingProcessRunner", () => {
     await runner.flush();
 
     expect(await recordingOf(filesystem, "/recordings/avdmanager@20.0.json")).toMatchObject({
-      calls: [{ files: { "<root>/simlock.avd/config.ini": "hw.device.name = pixel_6\n" } }],
+      calls: [
+        {
+          files: {
+            "<root>/first.avd/config.ini": "hw.device.hash2=MD5:1\n",
+            "<root>/second.avd/config.ini": "hw.device.name=pixel_6\n",
+          },
+        },
+      ],
     });
   });
 });
