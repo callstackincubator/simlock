@@ -242,6 +242,8 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly #logPath: string | undefined;
   readonly #scriptPath: string | undefined;
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
+  // why: a device a previous daemon made is unknown to this process yet real on disk, so only one this process destroyed is refused.
+  readonly #destroyed = new Set<string>();
   readonly #specs = new Map<string, VirtualSpec>();
   readonly #sources: DriverSource[] = [];
   #lastKnownEstimateMs: FakeDriverPlatformScript["estimateMs"];
@@ -288,13 +290,17 @@ export class OutOfProcessFakeDriver implements Driver {
    * operation re-reads it, but synchronously: the port reads this as a property, once at start.
    */
   get defaultModels(): Readonly<Partial<Record<DeviceClass, readonly string[]>>> {
-    if (this.#scriptPath === undefined) return {};
+    return this.#readScriptNow()?.defaultModels ?? {};
+  }
+
+  #readScriptNow(): FakeDriverPlatformScript | undefined {
+    if (this.#scriptPath === undefined) return undefined;
     try {
       const parsed = JSON.parse(readFileSync(this.#scriptPath, "utf8")) as FakeDriverScript;
-      return parsed[this.platform]?.defaultModels ?? {};
+      return parsed[this.platform];
     } catch {
       // The same fallback as `readPlatformScript`: a missing or half-written file reads as unset.
-      return {};
+      return undefined;
     }
   }
 
@@ -494,6 +500,9 @@ export class OutOfProcessFakeDriver implements Driver {
     options: { readonly purpose: "prepare" | "recover"; readonly mode: "slim" | "full" },
   ): Promise<DriverDevice> {
     const script = await this.#beforeCall("makeReady", [device, options]);
+    if (this.#destroyed.has(device.deviceId)) {
+      throw new DriverCrashError(`Fake ${this.platform} device ${device.deviceId} was destroyed`);
+    }
     this.#devices.set(device.deviceId, "ready");
     const slims = script.slimmableOsVersions !== undefined;
     const slimmed =
@@ -582,6 +591,7 @@ export class OutOfProcessFakeDriver implements Driver {
   async destroy(device: VirtualDriverDevice): Promise<void> {
     await this.#beforeCall("destroy", [device]);
     this.#devices.delete(device.deviceId);
+    this.#destroyed.add(device.deviceId);
   }
 
   async listManaged(): Promise<DriverReality> {
@@ -594,14 +604,18 @@ export class OutOfProcessFakeDriver implements Driver {
       };
     }
 
+    const devices = [...this.#devices.entries()].map(([deviceId, status]) => ({
+      address: defaultAddress(deviceId),
+      deviceId,
+      driverData: { fakeDeviceId: deviceId },
+      runState: runStateFor(status),
+    }));
+    // why: both real drivers list every running device of theirs as a process too.
     return {
-      devices: [...this.#devices.entries()].map(([deviceId, status]) => ({
-        address: defaultAddress(deviceId),
-        deviceId,
-        driverData: { fakeDeviceId: deviceId },
-        runState: runStateFor(status),
-      })),
-      processes: [],
+      devices,
+      processes: devices
+        .filter((device) => device.runState === "running")
+        .map(({ runState: _runState, ...device }) => device),
     };
   }
 
@@ -683,8 +697,9 @@ export class OutOfProcessFakeDriver implements Driver {
     return this.#lastKnownEstimateMs?.[estimate.operation] ?? 0;
   }
 
+  // why: what `leaseEnvironment` gives a virtual device, as both real drivers answer; read now, since the daemon asks once, at start, before any call.
   virtualLeaseEnvironment(): Readonly<Record<string, string>> {
-    return {};
+    return this.#readScriptNow()?.leaseEnvironment ?? FAKE_LEASE_ENVIRONMENT[this.platform];
   }
 
   leaseEnvironment(
@@ -843,9 +858,9 @@ function runStateFor(status: "provisioned" | "ready" | "shutdown"): ObservedRunS
     case "ready":
       return "running";
     case "shutdown":
-      return "stopped";
+    // why: a device no boot has started is stopped to both real drivers: a new simulator is `Shutdown`, a new AVD has no emulator.
     case "provisioned":
-      return "transitioning";
+      return "stopped";
   }
 }
 

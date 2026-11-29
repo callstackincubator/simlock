@@ -37,6 +37,7 @@ import {
   withWindowsExtension,
 } from "./testing.js";
 import { sdk, home, buildDriver } from "./test-index.js";
+import { recorded } from "../test-recordings.js";
 
 const scopedOptions = { env: scopedEnv } as const;
 
@@ -369,19 +370,8 @@ describe("AndroidDriver", () => {
     ]);
   });
 
-  // why: emulator 36.1.9's `-help` lists every flag Simlock passes except -crash-report-mode, and it exits at `unknown option: -crash-report-mode` (#1199).
-  const usage = [
-    "Android Emulator usage: emulator [options] [-qemu args]",
-    "  options:",
-    "    -avd <name>                  use a specific android virtual device",
-    "    -port <port>                 TCP port that will be used for the console",
-    "    -no-snapshot-save            do not auto-save to snapshot on exit: abandon changed state",
-    "    -no-snapshot-load            do not auto-start from snapshot: perform a full boot",
-    "    -snapshot <name>             name of snapshot within storage file for auto-start and auto-save",
-    "    -grpc <port>                 TCP ports used for the gRPC bridge",
-    "    -grpc-use-token              Use the emulator console token for gRPC authentication.",
-    "",
-  ].join("\n");
+  // why: emulator 36.1.9's own `-help`, as recorded: it lists every flag Simlock passes except -crash-report-mode, and it exits at `unknown option: -crash-report-mode` (#1199).
+  const usage = recorded(binaries.emulator, ["-help"], "36.1.9.0").stdout;
 
   it.each([
     {
