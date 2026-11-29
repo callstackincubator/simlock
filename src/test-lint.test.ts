@@ -313,6 +313,15 @@ describe("test-lint.mjs", () => {
           "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
           '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
         ),
+        // why: a quoted line that more text follows inside the quote, and a line under 12
+        // fixed characters, are no CRLF trap; each case passes only while its rule holds.
+        "src/quoted.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# ${status} ADR\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          '["more text", `its Status is: "- **Status:** Proposed; narrows, then more"`],',
+          '["a short line", `the title is "# Proposed ADR"`],',
+        ),
       },
     },
     {
