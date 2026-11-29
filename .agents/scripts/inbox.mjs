@@ -95,14 +95,23 @@ const ISSUE_RULES = [
 ];
 
 const PR_RULES = [
-  [(p) => p.labels.includes("needs-hardware"), "run the slow lane: verify-hardware"],
+  [
+    (p) => p.labels.includes("needs-hardware"),
+    "run the slow lane: verify-hardware",
+    () => "needs the slow lane",
+  ],
   [
     (p) => p.pr.draft && p.mine && ROUTINE_BRANCH.test(p.pr.head) && p.idleDays >= STUCK_DRAFT_DAYS,
     "routine PR stuck in draft: finish or close it",
+    (p) => `in draft, quiet for ${Math.floor(p.idleDays)} days`,
   ],
   [(p) => p.pr.draft || ADR_BRANCH.test(p.pr.head), null],
-  [(p) => p.mine, "ready, not merged: merge it, or read why the gate held it"],
-  [() => true, "review it"],
+  [
+    (p) => p.mine,
+    "ready, not merged: merge it, or read why the gate held it",
+    (p) => cut(/^Gate: .*$/m.exec(p.pr.body ?? "")?.[0] ?? "its Status has no Gate line", 100),
+  ],
+  [() => true, "review it", (p) => `opened by @${p.author}`],
 ];
 
 const kindState = (issue) => issue?.labels.find((l) => STATE_LABEL.test(l));
@@ -119,7 +128,7 @@ export function inboxItems(world) {
     const age = Math.floor((now - new Date(issue.createdAt).getTime()) / DAY_MS);
     const base = { number: issue.number, age, title: issue.title };
     const found = issue.pr ? prItem(issue, world.me, now) : issueItem(issue, world.runnable ?? {});
-    if (found !== null) items.push({ ...base, ...found, reason: heldReason(issue) });
+    if (found !== null) items.push({ ...base, ...found });
     const pending = issue.pending ?? 0;
     if (pending > 0) {
       const action = `confirm or reverse ${pending} decision${pending === 1 ? "" : "s"} delivery took`;
@@ -135,7 +144,8 @@ function prItem(issue, me, now) {
   if (pr.state !== "open") return null;
   const rule = PR_RULES.find(([applies]) => applies(pr));
   if (rule[1] === null) return null;
-  return { section: "prs", label: pr.mine ? "yours" : `@${pr.author}`, action: rule[1] };
+  const label = pr.mine ? "yours" : `@${pr.author}`;
+  return { section: "prs", label, action: rule[1], reason: rule[2](pr) };
 }
 
 function issueItem(issue, runnable) {
@@ -146,7 +156,8 @@ function issueItem(issue, runnable) {
   }
   const rule = ISSUE_RULES.find(([applies]) => applies(issue));
   if (rule === undefined || rule[1] === null) return null;
-  return { section: rule[1], label: issue.kindState ?? "no label", action: rule[2] };
+  const reason = issueReason(issue);
+  return { section: rule[1], label: issue.kindState ?? "no label", action: rule[2], reason };
 }
 
 const cut = (text, most) => {
@@ -156,16 +167,12 @@ const cut = (text, most) => {
   return line.length > most ? `${line.slice(0, most - 1)}…` : line;
 };
 
-const HELD_REASONS = [
-  [(i) => i.pr && i.labels.includes("needs-hardware"), () => "needs the slow lane"],
-  [(i) => i.pr, (i) => cut(/^Gate: .*$/m.exec(i.pr.body ?? "")?.[0] ?? "no Gate line", 100)],
-  [(i) => i.kindState?.endsWith(":blocked"), (i) => blockedOn(i.handoff)],
-  [(i) => i.kindState === "bug:new", (i) => failedFacts(i.report)],
-  [() => true, () => "proposed"],
-];
-
-function heldReason(issue) {
-  return HELD_REASONS.find(([applies]) => applies(issue))[1](issue);
+// why: only a `decide` item's reason is printed, and those are blocked, a triaged bug, or a
+// proposed refactor.
+function issueReason(issue) {
+  if (issue.kindState?.endsWith(":blocked")) return blockedOn(issue.handoff);
+  if (issue.kindState === "bug:new") return failedFacts(issue.report);
+  return "proposed";
 }
 
 function blockedOn(handoff) {
@@ -209,19 +216,24 @@ function heldLines(items) {
   return lines;
 }
 
+// why: delivery writes `**Question:** ...`, `Question (review R3): ...` and `**Question.** ...`.
 const afterWord = (body, word) =>
-  new RegExp(`^\\**${word}\\b[^:\\n]*:\\**\\s*(.+)$`, "im").exec(body)?.[1];
+  new RegExp(`^\\**${word}\\b[^:.\\n]*[:.]\\**\\s*(.+)$`, "im").exec(body)?.[1];
+const plain = (text, most) => cut(String(text ?? "").replaceAll("**", ""), most);
+
+function decisionLine(decision) {
+  const lines = decision.body.split("\n").filter((l) => l.trim() !== "");
+  const question = afterWord(decision.body, "Question") ?? lines[1];
+  // why: some comments mark the option in place, `- **Leave them out (taken):** ...`.
+  const inPlace = /^[-*\d. ]*(.+?)\s*\(taken\)/im.exec(decision.body)?.[1];
+  const taken = afterWord(decision.body, "Taken") ?? inPlace ?? "see the comment";
+  return `  #${decision.number} | ${plain(question, 110)} → ${plain(taken, 80)} | confirm or reverse`;
+}
 
 function decisionLines(decisions, items) {
   const pending = items.filter((i) => i.section === "decisions").length;
   const lines = [`Decisions taken: ${decisions.length} new, ${pending} issues mark one pending`];
-  for (const d of decisions) {
-    const question =
-      afterWord(d.body, "Question") ??
-      d.body.split("\n").find((l, at) => at > 0 && l.trim() !== "");
-    const taken = afterWord(d.body, "Taken") ?? "see the comment";
-    lines.push(`  #${d.number} | ${cut(question, 110)} → ${cut(taken, 80)} | confirm or reverse`);
-  }
+  lines.push(...decisions.map(decisionLine));
   return lines;
 }
 

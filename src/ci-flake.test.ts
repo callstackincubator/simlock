@@ -34,7 +34,7 @@ function run(id: number, conclusion: string, jobs: unknown[], extra: object = {}
   };
 }
 
-function world(flaky: { number: number; title: string; body: string }[] = []) {
+function world(flaky: { number: number; title: string; body: string; closedAt?: string }[] = []) {
   nextJob = 100;
   const unit1 = job("Unit tests", "failure");
   const e2e1 = job("E2E (2/3)", "failure");
@@ -95,6 +95,32 @@ describe("ci-flake.mjs", () => {
     );
 
     expect(report.toFile.map((c: { file: string }) => c.file)).toEqual(["e2e/lease.test.ts"]);
+  });
+
+  it("counts only the runs after a closed flaky-test issue that names the file was closed", () => {
+    const fixed = (closedAt: string) =>
+      flakeReport(world([{ number: 41, title: "flaky: lease.test.ts", body: "", closedAt }]));
+    const files = (report: { toFile: { file: string; runs: unknown[] }[] }) =>
+      report.toFile.map((c) => `${c.file} ${c.runs.length}`);
+
+    expect(files(fixed("2026-11-10T09:00:00Z"))).toEqual([
+      "e2e/lease.test.ts 2",
+      "src/a/slow.test.ts 2",
+    ]);
+    expect(files(fixed("2026-11-10T11:00:00Z"))).toEqual(["src/a/slow.test.ts 2"]);
+    expect(fixed("2026-11-10T11:00:00Z").open).toBe(0);
+  });
+
+  it("names a Playwright test's file without its line and column", () => {
+    const spec = "e2e/console/fleet.spec.ts:12:3 › fleet › lists workers";
+    const base = world();
+    const tests = Object.fromEntries(Object.keys(base.tests).map((id) => [id, [spec]]));
+
+    const report = flakeReport({ ...base, tests });
+
+    expect(report.toFile.map((c: { file: string }) => c.file)).toEqual([
+      "e2e/console/fleet.spec.ts",
+    ]);
   });
 
   it("files only what fits under 8 open flaky-test issues, and names the rest", () => {

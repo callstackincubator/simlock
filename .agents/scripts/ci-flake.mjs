@@ -13,28 +13,31 @@
 //   Would file: one line per `flaky-test` issue it would open
 //
 // A test file gets an issue when its tests failed in two or more of those runs and no open
-// `flaky-test` issue names the file (by base name, as ci-triage.mjs matches). At most 8
-// `flaky-test` issues are open at once: it opens only as many as fit, worst first. Without
-// `--file` it opens nothing. A new issue carries `bug:new` and `flaky-test`.
+// `flaky-test` issue names the file (by base name, as ci-triage.mjs matches). A run from before
+// a closed `flaky-test` issue that names the file was closed does not count: that flake was
+// fixed. At most 8 `flaky-test` issues are open at once: it opens only as many as fit, worst
+// first. Without `--file` it opens nothing. A new issue carries `bug:new` and `flaky-test`.
 //
 // A run counts by its last attempt. GitHub is read through `gh api`: the workflow's runs of the
 // window, the jobs of each finished `main` push and of each rerun, and the log of each failed
 // job. `--dump` writes what was read; `--input` reads that file instead: { from, to, runs: [{
 // id, sha, event, branch, conclusion, attempt, createdAt, jobs: [{ id, name, conclusion }],
 // earlier: [the same, for the attempts before the last] }], tests: { "<job id>": ["<file> >
-// <title>"] }, flaky: [{ number, title, body }] }. The repo is GH_REPO, else the origin remote.
-import { execFileSync } from "node:child_process";
+// <title>"] }, flaky: [{ number, title, body, closedAt }] } (`closedAt` null while open). The
+// repo is GH_REPO, else the origin remote.
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { repository } from "./cli-args.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_CAP = 8;
 const MIN_RUNS = 2;
 const TOP = 10;
+const PARALLEL = 8;
 const SUMMARY_JOBS = /^(Quality|Console)$/;
 // why: GitHub's stored logs spell the escape byte as the two characters `^[`.
 const ANSI = new RegExp(`(?:${String.fromCharCode(27)}|\\^\\[)\\[[0-9;]*m`, "g");
@@ -45,7 +48,8 @@ const group = (job) => job.replace(/ \(\d+\/\d+\)$/, "");
 const finished = (run) => run.conclusion === "success" || run.conclusion === "failure";
 const onMain = (run) => run.event === "push" && run.branch === "main";
 const percent = (part, all) => (all === 0 ? "0.0" : ((100 * part) / all).toFixed(1));
-const fileOf = (test) => test.split(" > ")[0].split(" ")[0];
+// why: Playwright names a test `<file>:<line>:<column> › <title>`.
+const fileOf = (test) => test.split(" ")[0].replace(/:\d+:\d+$/, "");
 const baseName = (file) => file.split("/").pop();
 
 export function testsIn(log) {
@@ -98,7 +102,8 @@ function failingTests(mainRuns, passes, tests) {
   const note = (run, job) => {
     for (const test of tests[job.id] ?? []) {
       const entry = seen.get(test) ?? { test, runs: new Map() };
-      entry.runs.set(run.id, { id: run.id, sha: run.sha.slice(0, 7), job: job.name });
+      const at = run.createdAt;
+      entry.runs.set(run.id, { id: run.id, sha: run.sha.slice(0, 7), job: job.name, at });
       seen.set(test, entry);
     }
   };
@@ -112,20 +117,36 @@ function failingTests(mainRuns, passes, tests) {
 }
 
 function candidates(failing, flaky) {
-  const byFile = new Map();
+  const files = new Map();
   for (const entry of failing) {
     const file = fileOf(entry.test);
-    const found = byFile.get(file) ?? { file, tests: [], runs: new Map() };
-    found.tests.push(entry.test);
-    for (const run of entry.runs) found.runs.set(run.id, run);
-    byFile.set(file, found);
+    files.set(file, [...(files.get(file) ?? []), entry]);
   }
-  const named = (file) => flaky.some((i) => `${i.title}\n${i.body ?? ""}`.includes(baseName(file)));
-  return [...byFile.values()]
-    .map((c) => ({ ...c, runs: [...c.runs.values()] }))
-    .filter((c) => c.runs.length >= MIN_RUNS && !named(c.file))
+  return [...files]
+    .map(([file, entries]) => candidate(file, entries, flaky))
+    .filter((c) => c !== null && c.runs.length >= MIN_RUNS)
     .sort((a, b) => b.runs.length - a.runs.length || a.file.localeCompare(b.file));
 }
+
+function candidate(file, entries, flaky) {
+  const named = flaky.filter((i) => `${i.title}\n${i.body ?? ""}`.includes(baseName(file)));
+  if (named.some(isOpen)) return null;
+  const fixedAt =
+    named
+      .map((i) => i.closedAt)
+      .sort()
+      .at(-1) ?? "";
+  const runs = new Map();
+  const tests = [];
+  for (const entry of entries) {
+    const after = entry.runs.filter((run) => run.at > fixedAt);
+    if (after.length > 0) tests.push(entry.test);
+    for (const run of after) runs.set(run.id, run);
+  }
+  return { file, tests, runs: [...runs.values()] };
+}
+
+const isOpen = (issue) => issue.closedAt === null || issue.closedAt === undefined;
 
 export function flakeReport(world) {
   const main = world.runs.filter((r) => onMain(r) && finished(r));
@@ -133,7 +154,8 @@ export function flakeReport(world) {
   const passes = rerunPasses(world.runs);
   const failing = failingTests(main, passes, world.tests ?? {});
   const all = candidates(failing, world.flaky);
-  const room = Math.max(0, OPEN_CAP - world.flaky.length);
+  const open = world.flaky.filter(isOpen).length;
+  const room = Math.max(0, OPEN_CAP - open);
   return {
     from: world.from,
     to: world.to,
@@ -142,7 +164,7 @@ export function flakeReport(world) {
     jobs: jobRates(main),
     passes,
     failing,
-    open: world.flaky.length,
+    open,
     toFile: all.slice(0, room),
     overCap: all.slice(room),
   };
@@ -223,48 +245,63 @@ function filingLines(report, filed) {
   return lines;
 }
 
-function gh(args) {
-  return execFileSync("gh", args, {
-    encoding: "utf8",
-    maxBuffer: 512 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+const GH = { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 };
+const gh = promisify(execFile);
+
+// why: a window is some 500 reads, and one at a time they take half an hour.
+async function each(items, work) {
+  const queue = [...items];
+  const next = async () => {
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await work(item);
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, next));
 }
 
-function pages(path, fields) {
+async function pages(path, fields) {
   const args = Object.entries(fields).flatMap(([k, v]) => ["-f", `${k}=${v}`]);
-  return JSON.parse(gh(["api", "-X", "GET", "--paginate", "--slurp", path, ...args]));
+  const { stdout } = await gh(
+    "gh",
+    ["api", "-X", "GET", "--paginate", "--slurp", path, ...args],
+    GH,
+  );
+  return JSON.parse(stdout);
 }
 
-function jobsOf(repo, id, attempt) {
+async function jobsOf(repo, id, attempt) {
   const path =
     attempt === null
       ? `${repo}/actions/runs/${id}/jobs`
       : `${repo}/actions/runs/${id}/attempts/${attempt}/jobs`;
-  return pages(path, { per_page: 100 })
+  const found = await pages(path, { per_page: 100 });
+  return found
     .flatMap((page) => page.jobs)
     .map((j) => ({ id: j.id, name: j.name, conclusion: j.conclusion }));
 }
 
-function logOf(repo, job) {
+async function logOf(repo, job) {
   try {
     // why: gh refuses to print a log's colour codes unless told to.
-    return gh(["api", "--allow-escape-sequences", `${repo}/actions/jobs/${job}/logs`]);
+    const args = ["api", "--allow-escape-sequences", `${repo}/actions/jobs/${job}/logs`];
+    return (await gh("gh", args, GH)).stdout;
   } catch {
     return "";
   }
 }
 
 // why: GitHub lists at most 1,000 runs for one query, so the window is read a day at a time.
-function listRuns(repo, from, to) {
-  const runs = [];
+async function listRuns(repo, from, to) {
+  const days = [];
   for (let day = Date.parse(from.slice(0, 10)); day < Date.parse(to); day += DAY_MS) {
-    const created = new Date(day).toISOString().slice(0, 10);
-    const found = pages(`${repo}/actions/workflows/ci.yml/runs`, { created, per_page: 100 });
-    runs.push(...found.flatMap((page) => page.workflow_runs));
+    days.push(new Date(day).toISOString().slice(0, 10));
   }
+  const runs = [];
+  await each(days, async (created) => {
+    const found = await pages(`${repo}/actions/workflows/ci.yml/runs`, { created, per_page: 100 });
+    runs.push(...found.flatMap((page) => page.workflow_runs));
+  });
   return runs
     .filter((r) => r.created_at >= from && r.created_at < to)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map((r) => ({
       id: r.id,
       sha: r.head_sha,
@@ -278,27 +315,37 @@ function listRuns(repo, from, to) {
     }));
 }
 
-function fetchWorld(from, to) {
-  const repo = `repos/${repository()}`;
-  const runs = listRuns(repo, from, to);
-  const tests = {};
-  const read = (job) => {
-    tests[job.id] = testsIn(logOf(repo, job.id));
-  };
-  for (const run of runs) {
-    const main = onMain(run) && finished(run);
-    const rerun = run.attempt > 1 && run.conclusion === "success";
-    if (main || rerun) run.jobs = jobsOf(repo, run.id, null);
-    if (main) failedJobs(run.jobs).forEach(read);
-    if (!rerun) continue;
-    for (let attempt = 1; attempt < run.attempt; attempt++) {
-      run.earlier.push(...jobsOf(repo, run.id, attempt));
-    }
-    failedJobs(run.earlier).forEach(read);
+async function readJobs(repo, run) {
+  const rerun = run.attempt > 1 && run.conclusion === "success";
+  if (!rerun && !(onMain(run) && finished(run))) return [];
+  run.jobs = await jobsOf(repo, run.id, null);
+  if (!rerun) return failedJobs(run.jobs);
+  for (let attempt = 1; attempt < run.attempt; attempt++) {
+    run.earlier.push(...(await jobsOf(repo, run.id, attempt)));
   }
-  const flaky = pages(`${repo}/issues`, { labels: "flaky-test", state: "open", per_page: 100 })
-    .flat()
-    .map((i) => ({ number: i.number, title: i.title, body: i.body ?? "" }));
+  return failedJobs(run.earlier);
+}
+
+async function fetchWorld(from, to) {
+  const repo = `repos/${repository()}`;
+  const runs = await listRuns(repo, from, to);
+  const failed = [];
+  await each(runs, async (run) => failed.push(...(await readJobs(repo, run))));
+  const tests = {};
+  await each(failed, async (job) => {
+    tests[job.id] = testsIn(await logOf(repo, job.id));
+  });
+  const labelled = await pages(`${repo}/issues`, {
+    labels: "flaky-test",
+    state: "all",
+    per_page: 100,
+  });
+  const flaky = labelled.flat().map((i) => ({
+    number: i.number,
+    title: i.title,
+    body: i.body ?? "",
+    closedAt: i.closed_at,
+  }));
   return { from, to, runs, tests, flaky };
 }
 
@@ -310,23 +357,27 @@ function fileIssues(report) {
     const { title, body } = issueFor(candidate, report);
     const path = join(tmpdir(), `ci-flake-${process.pid}-${candidate.runs[0].id}.md`);
     writeFileSync(path, body);
-    const url = gh([
-      "issue",
-      "create",
-      "--title",
-      title,
-      "--body-file",
-      path,
-      "--label",
-      "bug:new",
-      "--label",
-      "flaky-test",
-    ]).trim();
+    const url = execFileSync(
+      "gh",
+      [
+        "issue",
+        "create",
+        "--title",
+        title,
+        "--body-file",
+        path,
+        "--label",
+        "bug:new",
+        "--label",
+        "flaky-test",
+      ],
+      GH,
+    ).trim();
     return Number(url.split("/").pop());
   });
 }
 
-function main() {
+async function main() {
   const { values: options } = parseArgs({
     options: {
       days: { type: "string", default: "28" },
@@ -347,7 +398,7 @@ function main() {
   const from = new Date(end.getTime() - days * DAY_MS).toISOString();
   const world =
     options.input === undefined
-      ? fetchWorld(from, end.toISOString())
+      ? await fetchWorld(from, end.toISOString())
       : JSON.parse(readFileSync(options.input, "utf8"));
   if (options.dump !== undefined) writeFileSync(options.dump, JSON.stringify(world));
   const report = flakeReport(world);
@@ -355,4 +406,4 @@ function main() {
   console.log(reportText(report, filed));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

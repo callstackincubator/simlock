@@ -236,11 +236,13 @@ describe("inbox.mjs --digest", () => {
         }),
         issue(9, [], pr(false, "fix/x")),
         issue(10, ["request:new"]),
+        issue(11, [], { ...mine, ...pr(false, "bug/11") }),
+        issue(12, [], { ...mine, ...pr(true, "chore/audit-tests", "2026-11-10T12:00:00Z") }),
       ],
     });
 
-    expect(lines.slice(2, 12)).toEqual([
-      "Held: 9",
+    expect(lines.slice(2, 14)).toEqual([
+      "Held: 11",
       "  #1 bug:new | One fix: no — two fixes fit | read the triage report: add bug:ready, or reply",
       "  #2 bug:new | every Fast track line is yes; the entry check did not run | read the triage report: add bug:ready, or reply",
       "  #3 task:blocked | Blocked on: an iPhone on USB | read the handoff, clear the blocker",
@@ -249,7 +251,9 @@ describe("inbox.mjs --digest", () => {
       "  #6 refactor:new | proposed | set refactor:ready, or close it",
       "  #7 yours | needs the slow lane | run the slow lane: verify-hardware",
       "  #8 yours | Gate: held, 300 lines | ready, not merged: merge it, or read why the gate held it",
-      "  #9 @reporter | no Gate line | review it",
+      "  #9 @reporter | opened by @reporter | review it",
+      "  #11 yours | its Status has no Gate line | ready, not merged: merge it, or read why the gate held it",
+      "  #12 yours | in draft, quiet for 8 days | routine PR stuck in draft: finish or close it",
     ]);
   });
 
@@ -269,14 +273,19 @@ describe("inbox.mjs --digest", () => {
           body: "## Decision taken\n\nQuestion (review R3): which root?\n\nTaken: B.\n",
         },
         { number: 42, body: "## Decision taken\n\nThe spec is silent on the order.\n" },
+        {
+          number: 43,
+          body: "## Decision taken\n\n**Question.** Fix them here too?\n\n- **Leave them out (taken):** as today.\n- **Fix them:** one line.\n",
+        },
       ],
     });
 
-    expect(lines.slice(3, 7)).toEqual([
-      "Decisions taken: 3 new, 2 issues mark one pending",
+    expect(lines.slice(3, 8)).toEqual([
+      "Decisions taken: 4 new, 2 issues mark one pending",
       "  #40 | does a failed request plan again? → 1. It is closest to today. | confirm or reverse",
       "  #41 | which root? → B. | confirm or reverse",
       "  #42 | The spec is silent on the order. → see the comment | confirm or reverse",
+      "  #43 | Fix them here too? → Leave them out | confirm or reverse",
     ]);
   });
 
