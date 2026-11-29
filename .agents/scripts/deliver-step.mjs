@@ -473,21 +473,22 @@ function identity(state) {
   ];
 }
 
+const STAGE_NAMES = { build: "implement", refactor: "implement", fix: "implement fix" };
+const startingPoint = (state) => (state.pr === null ? optional("base", state.base) : []);
+
 function implementer(state, env, mode, extra, summary) {
   // why: the guard's ledger tag has no `refactor` stage; a refactor is the issue's build.
   const stage = mode === "refactor" ? "build" : mode;
-  const round = mode === "fix" ? state.round : null;
+  const pins = stage === "build" ? startingPoint(state) : shaLines(env.shas);
   return {
     type: "spawn",
     agent: "implementer",
-    description: `#${state.issue} ${mode === "build" || mode === "refactor" ? "implement" : mode === "fix" ? "implement fix" : mode}`,
+    description: `#${state.issue} ${STAGE_NAMES[mode] ?? mode}`,
     prompt: [
-      ledgerTag(state, stage, round),
+      ledgerTag(state, stage, mode === "fix" ? state.round : null),
       ...identity(state),
       `mode: ${mode}`,
-      ...(stage === "build"
-        ? optional("base", state.pr === null ? state.base : null)
-        : shaLines(env.shas)),
+      ...pins,
       ...extra,
     ],
     summary,
@@ -728,12 +729,15 @@ function askedFixRun(state, env, fixes) {
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
 export function step(before, input) {
-  const { report, lenses = null, decisions = [], fixes = [], env } = input;
+  const { report, text, lenses = null, decisions = [], fixes = [], env } = input;
   let state = { ...before, decisions: [...before.decisions, ...decisions] };
   const digest =
     report === null
       ? null
-      : createHash("sha1").update(JSON.stringify(report)).digest("hex").slice(0, 12);
+      : createHash("sha1")
+          .update(text ?? JSON.stringify(report))
+          .digest("hex")
+          .slice(0, 12);
   const fresh = report !== null && digest !== before.last;
   if (fresh) {
     state = ABSORB[report.kind](state, report, lenses, env.shas);
@@ -755,12 +759,11 @@ export function step(before, input) {
 // why: a choice the orchestrator took is spec for the stage that starts next (delivery rule 3).
 function withDecisions(answer, decisions) {
   if (answer.type !== "spawn" || decisions.length === 0) return answer;
-  const at = answer.prompt.findIndex((l) => /^(?:mode|round|pr|branch): /.test(l));
+  const stage = answer.prompt.findIndex((l) => /^(?:mode|round): /.test(l));
+  const at = stage === -1 ? answer.prompt.findIndex((l) => l.startsWith("branch: ")) : stage;
   const lines = decisions.map((d) => `decision: ${d}`);
-  return {
-    ...answer,
-    prompt: [...answer.prompt.slice(0, at + 1), ...lines, ...answer.prompt.slice(at + 1)],
-  };
+  const prompt = [...answer.prompt.slice(0, at + 1), ...lines, ...answer.prompt.slice(at + 1)];
+  return { ...answer, prompt };
 }
 
 export function render(answer) {
@@ -792,6 +795,35 @@ function run(cmd, args) {
 
 const node = (script, ...args) => run(process.execPath, [join(HERE, script), ...args]);
 
+export function newState(fields) {
+  return { ...structuredClone(EMPTY), ...fields };
+}
+
+// why: everything between the reading and the writing: the Status text, the report file's text
+// and the two scripts' output in, the answer's lines and the new Status text out.
+export function answerTo(input) {
+  const { branch, pr = null, status = "", raw = null, decisions = [], fixes = [] } = input;
+  const { text, lenses } = raw === null ? { text: null, lenses: null } : readReport(raw);
+  const report = text === null ? null : parseReport(text);
+  if (raw !== null && report === null)
+    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
+  const stored = readState(status);
+  if (stored === null && report === null && pr !== null)
+    throw new Error(`#${pr} has no State line in its ### Status: pass the last report`);
+  const where = report?.branch ?? branch;
+  const first = { issue: Number(/\/(\d+)$/.exec(where ?? "")?.[1] ?? input.n), branch: where, pr };
+  const before = { ...(stored ?? newState(first)), ...input.flags };
+  const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
+  const { state, answer } = step(before, { report, text, lenses, decisions, fixes, env });
+  const top = env.shas.top ?? state.pr;
+  const inherited = `note: CI fails as on the base branch: run .agents/scripts/stack-sync.sh ${top}`;
+  return {
+    pr: state.pr,
+    lines: [...(env.triage.inherited.length > 0 ? [inherited] : []), ...render(answer)],
+    status: state.pr === null ? null : statusText(state, answer),
+  };
+}
+
 function github(n) {
   const nwo = repository();
   const api = (path) =>
@@ -808,58 +840,6 @@ function github(n) {
   return { pr: open[0]?.number ?? null, branch };
 }
 
-function target(n, offline) {
-  const given = option("--branch");
-  if (offline) return { pr: null, branch: given };
-  return github(n);
-}
-
-// why: sh scripts start through Git Bash on Windows, which has no shebang.
-function shas(pr) {
-  const file = option("--shas-file");
-  if (file !== null) return parseShas(readFileSync(file, "utf8"));
-  if (pr === null) return parseShas("");
-  const script = join(HERE, "pr-shas.sh");
-  const out =
-    process.platform === "win32" ? run("bash", [script, String(pr)]) : run(script, [String(pr)]);
-  return parseShas(out.stdout);
-}
-
-function triage(pr, notes) {
-  const file = option("--triage-file");
-  if (file !== null) return parseTriage(readFileSync(file, "utf8"));
-  if (pr === null) return parseTriage("");
-  const out = parseTriage(node("ci-triage.mjs", String(pr)).stdout);
-  for (const id of out.reruns) {
-    const rerun = run("gh", ["run", "rerun", id, "--failed"]);
-    notes.push(
-      `note: ${rerun.status === 0 ? "re-ran" : "could not re-run"} the failed jobs of run ${id}`,
-    );
-  }
-  return out;
-}
-
-function statusOf(pr, file) {
-  if (file !== null) return existsSync(file) ? readFileSync(file, "utf8") : "";
-  if (pr === null) return "";
-  return node("issue-body.mjs", String(pr), "--pr", "get-section", "### Status").stdout;
-}
-
-function writeStatus(pr, file, text) {
-  if (file !== null) return writeFileSync(file, `${text}\n`);
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const path = join(dir, "status.md");
-  writeFileSync(path, `${text}\n`);
-  const out = node("issue-body.mjs", String(pr), "--pr", "set-section", "### Status", path);
-  rmSync(dir, { recursive: true, force: true });
-  if (out.status !== 0)
-    fail(`could not write ### Status of #${pr}: ${out.stderr.trim()}; run it again`);
-}
-
-export function newState(fields) {
-  return { ...structuredClone(EMPTY), ...fields };
-}
-
 // why: before the PR exists nothing holds these, so a flag given on any call is taken.
 function flags() {
   const base = option("--base");
@@ -873,54 +853,78 @@ function flags() {
   return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null));
 }
 
-function firstState(n, where) {
-  if (where.branch === null) fail("a first step offline needs --branch <kind/n>", 2);
-  const issue = Number(/\/(\d+)$/.exec(where.branch)?.[1] ?? n);
-  return newState({ issue, branch: where.branch, pr: where.pr });
+// why: sh scripts start through Git Bash on Windows, which has no shebang.
+function prShas(pr) {
+  const script = join(HERE, "pr-shas.sh");
+  const args = process.platform === "win32" ? ["bash", [script, pr]] : [script, [pr]];
+  return run(...args).stdout;
 }
 
-function given() {
-  const argv = process.argv.slice(2);
-  if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
-  const every = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1] ?? ""] : []));
-  const asked = { n: argv[0], decisions: every("--decision"), fixes: every("--fix") };
-  const file = option("--report");
-  if (file === null) return { ...asked, report: null, lenses: null };
-  const { text, lenses } = readReport(readFileSync(file, "utf8"));
-  const report = parseReport(text);
-  if (report === null)
-    fail(`${file} holds no report block: ask the agent for it with SendMessage, then run again`);
-  return { ...asked, report, lenses };
-}
+const fromFile = (name) => {
+  const file = option(name);
+  return file !== null && existsSync(file) ? readFileSync(file, "utf8") : null;
+};
 
-function stateBefore(n, report, statusFile) {
-  const where = target(n, statusFile !== null);
-  const pr = report?.pr ?? where.pr;
-  const stored = readState(statusOf(pr, statusFile));
-  if (stored !== null) return { ...stored, ...flags() };
-  if (report === null && pr !== null)
-    fail(`#${pr} has no State line in its ### Status: pass the last stage's report with --report`);
-  return { ...firstState(n, { branch: report?.branch ?? where.branch, pr }), ...flags() };
-}
-
-function surroundings(pr) {
-  const notes = [];
-  const env = { shas: shas(pr), triage: triage(pr, notes) };
-  if (env.triage.inherited.length > 0) {
-    const top = env.shas.top ?? pr;
-    notes.push(`note: CI fails as on the base branch: run .agents/scripts/stack-sync.sh ${top}`);
+// why: offline every input is a file; else the PR is read through the scripts agents run by hand.
+function read(n, raw) {
+  const statusFile = option("--status-file");
+  if (statusFile !== null) {
+    const files = { shas: fromFile("--shas-file"), triage: fromFile("--triage-file") };
+    return {
+      branch: option("--branch"),
+      pr: null,
+      status: fromFile("--status-file") ?? "",
+      ...files,
+    };
   }
-  return { env, notes };
+  const where = github(n);
+  const pr = where.pr ?? (raw === null ? null : (parseReport(readReport(raw).text)?.pr ?? null));
+  if (pr === null) return { ...where, status: "", shas: "", triage: "" };
+  return {
+    branch: where.branch,
+    pr,
+    status: node("issue-body.mjs", String(pr), "--pr", "get-section", "### Status").stdout,
+    shas: prShas(String(pr)),
+    triage: node("ci-triage.mjs", String(pr)).stdout,
+  };
+}
+
+function rerunJobs(triage) {
+  return parseTriage(triage ?? "").reruns.map((id) => {
+    const done = run("gh", ["run", "rerun", id, "--failed"]).status === 0;
+    return `note: ${done ? "re-ran" : "could not re-run"} the failed jobs of run ${id}`;
+  });
+}
+
+function write(pr, text) {
+  const statusFile = option("--status-file");
+  if (statusFile !== null) return writeFileSync(statusFile, `${text}\n`);
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
+  const path = join(dir, "status.md");
+  writeFileSync(path, `${text}\n`);
+  const out = node("issue-body.mjs", String(pr), "--pr", "set-section", "### Status", path);
+  rmSync(dir, { recursive: true, force: true });
+  if (out.status !== 0)
+    fail(`could not write ### Status of #${pr}: ${out.stderr.trim()}; run it again`);
 }
 
 function main() {
-  const { n, report, lenses, decisions, fixes } = given();
-  const statusFile = option("--status-file");
-  const before = stateBefore(n, report, statusFile);
-  const { env, notes } = surroundings(before.pr ?? report?.pr ?? null);
-  const { state, answer } = step(before, { report, lenses, decisions, fixes, env });
-  if (state.pr !== null) writeStatus(state.pr, statusFile, statusText(state, answer));
-  console.log([...notes, ...render(answer)].join("\n"));
+  const argv = process.argv.slice(2);
+  if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
+  const every = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1] ?? ""] : []));
+  const raw = fromFile("--report");
+  if (option("--report") !== null && raw === null) fail(`cannot read ${option("--report")}`);
+  const inputs = read(argv[0], raw);
+  const asked = { decisions: every("--decision"), fixes: every("--fix"), flags: flags() };
+  let out;
+  try {
+    out = answerTo({ n: argv[0], raw, ...inputs, ...asked });
+  } catch (error) {
+    fail(error.message);
+  }
+  const notes = option("--status-file") === null ? rerunJobs(inputs.triage) : [];
+  if (out.status !== null) write(out.pr, out.status);
+  console.log([...notes, ...out.lines].join("\n"));
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();
