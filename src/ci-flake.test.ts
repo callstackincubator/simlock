@@ -46,7 +46,8 @@ function run(
 type Flaky = { number: number; title: string; body: string; closedAt?: string | null };
 
 // why: lease.test.ts fails on main on 11-24 and on a PR's rerun on 11-26, slow.test.ts on main on
-// 11-24 and 11-25, so a date between them tells a fixed flake from a live one.
+// 11-24 and 11-25, so a date between them tells a fixed flake from a live one. The Console job's
+// log was never read and the rerun's Unit tests log named no test.
 function world(flaky: Flaky[] = []) {
   nextJob = 100;
   const unit1 = job("Unit tests", "failure");
@@ -54,6 +55,7 @@ function world(flaky: Flaky[] = []) {
   const unit2 = job("Unit tests", "failure");
   const install = job("Console (1/2)", "failure");
   const earlier = job("E2E (1/3)", "failure");
+  const rerunUnit = job("Unit tests", "failure");
   const once = job("Unit tests (Windows) (3/3)", "failure");
   return {
     from: "2026-11-01T00:00:00.000Z",
@@ -81,7 +83,7 @@ function world(flaky: Flaky[] = []) {
         event: "pull_request",
         branch: "task/9",
         attempt: 2,
-        earlier: [earlier, job("Quality", "failure")],
+        earlier: [earlier, rerunUnit, job("Unit tests", "failure"), job("Quality", "failure")],
       }),
       run(6, "failure", "2026-11-26T11:00:00Z", [once], {
         event: "pull_request",
@@ -98,8 +100,8 @@ function world(flaky: Flaky[] = []) {
       [unit1.id]: [SLOW],
       [e2e1.id]: [LEASE],
       [unit2.id]: [SLOW],
-      [install.id]: [],
       [earlier.id]: [RENEW],
+      [rerunUnit.id]: [],
       [once.id]: [ONCE],
     },
     flaky,
@@ -119,8 +121,8 @@ describe("ci-flake.mjs", () => {
       "  Unit tests (Windows) 1/1 100.0%",
       "  Unit tests 2/4 50.0%",
       "  E2E 1/4 25.0%",
-      "Reruns that passed: 1 runs (E2E 1)",
-      "Failed jobs whose log names no test: 1 (Console 1)",
+      "Reruns that passed: 1 runs (E2E 1, Unit tests 1)",
+      "Failed jobs whose log names no test: 3 (Unit tests 2, Console 1)",
       "Top failing tests:",
       `  2 ${SLOW}`,
       `  1 ${LEASE}`,
@@ -132,12 +134,14 @@ describe("ci-flake.mjs", () => {
     ]);
   });
 
-  it("says so when the window holds no finished run on main", () => {
+  it("says so when the window holds no finished run on main, and no failed job", () => {
     const report = flakeReport({ ...world(), runs: [] });
 
-    expect(reportText(report, null).split("\n")[0]).toBe(
+    expect(reportText(report, null).split("\n").slice(0, 3)).toEqual([
       "CI on main pushes, 2026-11-01 to 2026-11-29: no finished run",
-    );
+      "Reruns that passed: 0 runs",
+      "Failed jobs whose log names no test: none",
+    ]);
   });
 
   it("files nothing for a test file an open flaky-test issue names", () => {
@@ -204,6 +208,19 @@ describe("ci-flake.mjs", () => {
     expect(body).toContain("- CI run 1 at 1abcdef, job `E2E (2/3)`");
     expect(body).toContain("- CI run 5 at 5abcdef, job `E2E (1/3)`");
     expect(body.trimEnd().endsWith("*Written by an agent.*")).toBe(true);
+  });
+
+  it("lists no title for a failure named by its file alone, as vitest names a file that failed to load", () => {
+    const base = world();
+    const [e2e] = Object.entries(base.tests).find(([, tests]) => tests.includes(LEASE)) ?? [];
+    const report = flakeReport({
+      ...base,
+      tests: { ...base.tests, [String(e2e)]: [LEASE, "e2e/lease.test.ts"] },
+    });
+
+    const { body } = issueFor(report.toFile[0], report);
+
+    expect(body).toContain("Tests:\n\n- lease > ends\n- lease > renews\n\nRuns:");
   });
 
   it("names a Playwright test's file without its line and column, and its title after the file", () => {

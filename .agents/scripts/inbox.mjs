@@ -40,7 +40,8 @@
 //                          pending
 //   Red main               the runs on `main` pushes of that time that failed, with their
 //                          failed jobs, and whether main is red now: red when the newest
-//                          finished push run of any workflow failed, whenever it ran
+//                          finished push run of any active workflow failed, whenever it ran
+//                          (a workflow none of whose last 60 push runs finished is named)
 //
 // GitHub is read through `gh api`: the repository's REST endpoints, the search endpoint for the
 // pending decisions and the merged PRs, and `user` for whose inbox it is. --input reads the
@@ -52,8 +53,8 @@
 // reads three more keys: `since`, `merged: [{ number, title, additions, deletions, files,
 // body, notes: [{ bot, body }] }]` (`notes` are the PR's comments and reviews), `decisions:
 // [{ number, body }]`, `main: [{ sha, title, workflow, conclusion, createdAt, jobs }]` (`jobs`
-// the failed jobs' names) and `newest`: the newest finished push runs on main, in the shape of
-// `main`, from any time.
+// the failed jobs' names) and `newest`: the newest finished push run on main of each active
+// workflow, in the shape of `main`, from any time (`conclusion` null when none was found).
 //
 // A PR from `bug/<n>` whose issue carries `fast-track-review` (an outsider's bug: the fast track
 // fixes it, the maintainer merges) is listed under prs once it is out of draft.
@@ -72,7 +73,7 @@ const HANDOFF = /^## Handoff\b/;
 const BUG_BRANCH = /^bug\/(\d+)$/;
 // why: the Status line is `Implement: ...  Review: ...  Hardware: ...  Gate: ...`
 // (deliver SKILL.md), and some bodies bold the label.
-const GATE = /(?:^|\s)\**Gate:\**\s*(.+?)\s*$/m;
+const GATE = /Gate:\**\s*(.+?)\s*$/m;
 const DECISION = /^## Decision taken\b/;
 const SUMMARY_JOBS = /^(Quality|Console)$/;
 const HELD_SECTIONS = ["decide", "prs"];
@@ -196,7 +197,8 @@ function issueReason(issue) {
 function blockedOn(handoff) {
   if (handoff === null || handoff === undefined) return "no handoff found";
   const text = handoffPart(handoff, "Blocked on");
-  if (text === null || text === "") return "the newest handoff has no Blocked on part";
+  if (text === null) return "the newest handoff has no Blocked on part";
+  if (text === "") return "the newest handoff's Blocked on part is empty";
   return `Blocked on: ${cut(text, 100)}`;
 }
 
@@ -268,9 +270,15 @@ function mainState(runs) {
     if (seen === undefined || run.createdAt > seen.createdAt) newest.set(run.workflow, run);
   }
   if (newest.size === 0) return "main's state is unknown: no finished run on main was read";
+  const unread = [...new Set(runs.filter((r) => r.conclusion === null).map((r) => r.workflow))];
   const red = [...newest.values()].filter((r) => r.conclusion === "failure");
-  if (red.length === 0) return "main is green now";
-  return `main is red now (${red.map((r) => `${r.workflow} at ${r.sha.slice(0, 7)}`).join(", ")})`;
+  if (red.length > 0) {
+    return `main is red now (${red.map((r) => `${r.workflow} at ${r.sha.slice(0, 7)}`).join(", ")})`;
+  }
+  if (unread.length > 0) {
+    return `main is green now but for ${unread.join(", ")}: no finished push run of it was read`;
+  }
+  return "main is green now";
 }
 
 function mainLines(main, newest) {
@@ -328,7 +336,9 @@ function gh(path, fields = {}) {
   });
   // why: a list endpoint answers an array per page; the search and Actions endpoints answer an
   // object that holds the list.
-  return JSON.parse(out).flatMap((page) => page.items ?? page.workflow_runs ?? page.jobs ?? page);
+  return JSON.parse(out).flatMap(
+    (page) => page.items ?? page.workflow_runs ?? page.jobs ?? page.workflows ?? page,
+  );
 }
 
 const marks = (text) => (text ?? "").split(PENDING).length - 1;
@@ -415,35 +425,52 @@ function fetchDigest(repo, since) {
   return { since, merged, decisions, main, newest: newestRuns(repo) };
 }
 
-// why: one page of the newest finished runs holds the newest of every workflow; --paginate
-// would read every run main ever had.
+// why: a path-filtered workflow may have run hundreds of pushes ago, so each active workflow is
+// read on its own, newest first, until a run finished; one with no push run on main is left out.
 function newestRuns(repo) {
-  const out = execFileSync(
-    "gh",
-    [
-      "api",
-      "-X",
-      "GET",
-      `${repo}/actions/runs`,
-      "-f",
-      "branch=main",
-      "-f",
-      "event=push",
-      "-f",
-      "status=completed",
-      "-f",
-      "per_page=50",
-    ],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  return JSON.parse(out).workflow_runs.map((run) => ({
-    sha: run.head_sha,
-    title: run.display_title,
-    workflow: run.name,
-    conclusion: run.conclusion,
-    createdAt: run.created_at,
-    jobs: [],
-  }));
+  const workflows = gh(`${repo}/actions/workflows`, { per_page: 100 });
+  return workflows
+    .filter((workflow) => workflow.state === "active")
+    .map((workflow) => newestFinished(repo, workflow))
+    .filter((run) => run !== null);
+}
+
+const NEWEST_PAGES = 3;
+const NEWEST_PAGE = 20;
+
+function newestFinished(repo, workflow) {
+  for (let page = 1; page <= NEWEST_PAGES; page++) {
+    const runs = api(`${repo}/actions/workflows/${workflow.id}/runs`, {
+      branch: "main",
+      event: "push",
+      status: "completed",
+      per_page: NEWEST_PAGE,
+      page,
+    }).workflow_runs;
+    if (page === 1 && runs.length === 0) return null;
+    const run = runs.find(finished);
+    if (run !== undefined) return runRow(run);
+    if (runs.length < NEWEST_PAGE) break;
+  }
+  return { workflow: workflow.name, conclusion: null, createdAt: "", sha: "", title: "", jobs: [] };
+}
+
+const runRow = (run) => ({
+  sha: run.head_sha,
+  title: run.display_title,
+  workflow: run.name,
+  conclusion: run.conclusion,
+  createdAt: run.created_at,
+  jobs: [],
+});
+
+function api(path, fields) {
+  const args = Object.entries(fields).flatMap(([k, v]) => ["-f", `${k}=${v}`]);
+  const out = execFileSync("gh", ["api", "-X", "GET", path, ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return JSON.parse(out);
 }
 
 function failedJobs(repo, run) {

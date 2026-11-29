@@ -188,6 +188,120 @@ function digest(world: Record<string, unknown>) {
   return digestReport(full, inboxItems(full)).split("\n");
 }
 
+const SINCE = "2026-11-17T08:00:00Z";
+const WORKFLOW_RUNS = (id: number) => `repos/o/r/actions/workflows/${id}/runs`;
+const PUSH_RUNS = "branch=main&event=push";
+const finishedRun = (sha: string, name: string, conclusion: string, created_at: string) => ({
+  head_sha: sha,
+  display_title: `commit ${sha}`,
+  name,
+  conclusion,
+  created_at,
+});
+const cancelled = (name: string, n: number) =>
+  Array.from({ length: n }, () =>
+    finishedRun("0000000", name, "cancelled", "2026-11-16T00:00:00Z"),
+  );
+
+function liveDigest(workflows: unknown[], runs: Record<string, unknown>) {
+  const since = SINCE;
+  const gh = fakeGh({
+    "repos/o/r/pulls?state=open": [],
+    "repos/o/r/issues?state=open": [
+      {
+        number: 3,
+        title: "t3",
+        state: "open",
+        labels: [{ name: "bug:blocked" }],
+        assignees: [],
+        user: { login: "ann" },
+        created_at: TWO_DAYS_AGO,
+        comments: 1,
+        body: "",
+      },
+      {
+        number: 4,
+        title: "t4",
+        state: "open",
+        labels: [{ name: "bug:new" }],
+        assignees: [],
+        user: { login: "ann" },
+        created_at: TWO_DAYS_AGO,
+        comments: 2,
+        body: "",
+      },
+    ],
+    "repos/o/r/issues/4/comments": [
+      { body: REPORT("no — the first report") },
+      { body: `Supersedes the report above.\n\n${REPORT("no — the second report")}` },
+    ],
+    "repos/o/r/issues/3/comments": [
+      {
+        body: "## Handoff\n\n**Done:** a\n\n**Not done:** b\n\n**Findings:** c\n\n**Blocked on:** a phone",
+      },
+    ],
+    'search/issues?q=repo:o/r is:issue "pending the maintainer"': { items: [] },
+    [`search/issues?q=repo:o/r is:pr is:merged merged:>=${since}`]: { items: [{ number: 8 }] },
+    "repos/o/r/pulls/8": {
+      number: 8,
+      title: "fix 8",
+      additions: 5,
+      deletions: 1,
+      changed_files: 2,
+      body: `x${FOOTER}`,
+    },
+    "repos/o/r/issues/8/comments": [{ user: { type: "Bot" }, body: "Walkthrough" }],
+    "repos/o/r/pulls/8/reviews": [],
+    [`repos/o/r/issues/comments?since=${since}`]: [
+      {
+        created_at: "2026-11-17T09:00:00Z",
+        issue_url: "https://api.github.com/repos/o/r/issues/8",
+        body: "## Decision taken\n\n**Question:** a?\n\n**Taken:** b.",
+      },
+      {
+        created_at: "2026-11-16T09:00:00Z",
+        issue_url: "https://api.github.com/repos/o/r/issues/7",
+        body: "## Decision taken\n\n**Question:** old?",
+      },
+    ],
+    [`repos/o/r/actions/runs?branch=main&created=>=${since}&event=push`]: {
+      workflow_runs: [
+        {
+          id: 70,
+          head_sha: "abcdef12",
+          display_title: "fix 8",
+          name: "CI",
+          conclusion: "failure",
+          created_at: "2026-11-17T09:30:00Z",
+        },
+      ],
+    },
+    "repos/o/r/actions/runs/70/jobs": {
+      jobs: [
+        { name: "E2E (1/3)", conclusion: "failure" },
+        { name: "Quality", conclusion: "failure" },
+        { name: "Unit tests", conclusion: "success" },
+      ],
+    },
+    user: { login: "maintainer" },
+    "repos/o/r/actions/workflows": { workflows },
+    ...runs,
+  });
+  const out = spawnSync(
+    process.execPath,
+    [
+      SCRIPT,
+      "--digest",
+      "--since",
+      since,
+      "--state",
+      join(mkdtempSync(join(tmpdir(), "inbox-")), "s.json"),
+    ],
+    { cwd: ROOT, encoding: "utf8", env: gh.env },
+  );
+  return { stderr: out.stderr, lines: (out.stdout.split("\n\n")[0] ?? "").split("\n").slice(1) };
+}
+
 describe("inbox.mjs --digest", () => {
   it("lists the merged PRs an agent wrote that no person commented on or reviewed", () => {
     const lines = digest({
@@ -237,6 +351,16 @@ describe("inbox.mjs --digest", () => {
         issue(5, ["bug:blocked"], { handoff: handoff("- **Blocked on:** a quiet machine") }),
         issue(6, ["bug:blocked"], { handoff: handoff("Blocked on: disk") }),
         issue(7, ["bug:blocked"], { handoff: `## Handoff\n\nDone: all of it${FOOTER}` }),
+        issue(8, ["bug:blocked"], {
+          handoff: handoff("**Blocked on**\n- the maintainer picks A or B"),
+        }),
+        issue(14, ["bug:blocked"], { handoff: handoff("**Blocked on:**") }),
+        issue(15, ["bug:blocked"], {
+          handoff: `## Handoff\n\n**Blocked on:** a phone\n\n**Done:** a\n\n**Findings:** c${FOOTER}`,
+        }),
+        issue(16, ["bug:blocked"], {
+          handoff: handoff("**Blocked on:** the gate\n\n```\nheld: 300 lines\n```"),
+        }),
         issue(9, ["bug:blocked"]),
         issue(10, ["bug:new"], { triaged: true, report: superseded }),
         issue(11, ["bug:new"], { triaged: true, report: `## Reproduction\n\nx${FOOTER}` }),
@@ -251,6 +375,7 @@ describe("inbox.mjs --digest", () => {
         ),
         issue(21, [], status("- **Gate:** waiting for the stack")),
         issue(22, [], status("Implement: done")),
+        issue(25, [], status("Gate: not run")),
         issue(23, [], {
           ...mine,
           pr: { draft: false, head: "bug/23", updatedAt: NOW, body: null },
@@ -259,8 +384,8 @@ describe("inbox.mjs --digest", () => {
       ],
     });
 
-    expect(lines.slice(2, 20)).toEqual([
-      "Held: 17",
+    expect(lines.slice(2, 25)).toEqual([
+      "Held: 22",
       "  #1 bug:new | One fix: no — two fixes fit | read the triage report: add bug:ready, or reply",
       "  #2 bug:new | every Fast track line is yes; the entry check did not run | read the triage report: add bug:ready, or reply",
       "  #3 task:blocked | Blocked on: an iPhone on USB | read the handoff, clear the blocker",
@@ -268,16 +393,21 @@ describe("inbox.mjs --digest", () => {
       "  #5 bug:blocked | Blocked on: a quiet machine | read the handoff, clear the blocker",
       "  #6 bug:blocked | Blocked on: disk | read the handoff, clear the blocker",
       "  #7 bug:blocked | the newest handoff has no Blocked on part | read the handoff, clear the blocker",
+      "  #8 bug:blocked | Blocked on: the maintainer picks A or B | read the handoff, clear the blocker",
       "  #9 bug:blocked | no handoff found | read the handoff, clear the blocker",
       "  #10 bug:new | One fix: no — the new one | read the triage report: add bug:ready, or reply",
       "  #11 bug:new | the triage report has no Fast track lines | read the triage report: add bug:ready, or reply",
       "  #12 bug:new | no triage report found | read the triage report: add bug:ready, or reply",
       "  #13 refactor:new | proposed | set refactor:ready, or close it",
+      "  #14 bug:blocked | the newest handoff's Blocked on part is empty | read the handoff, clear the blocker",
+      "  #15 bug:blocked | Blocked on: a phone | read the handoff, clear the blocker",
+      "  #16 bug:blocked | Blocked on: the gate | read the handoff, clear the blocker",
       "  #20 yours | Gate: held, 300 lines | ready, not merged: merge it, or read why the gate held it",
       "  #21 yours | Gate: waiting for the stack | ready, not merged: merge it, or read why the gate held it",
       "  #22 yours | its Status has no Gate part | ready, not merged: merge it, or read why the gate held it",
       "  #23 yours | no PR body found | ready, not merged: merge it, or read why the gate held it",
       "  #24 @reporter | opened by @reporter | review it",
+      "  #25 yours | Gate: not run | ready, not merged: merge it, or read why the gate held it",
     ]);
   });
 
@@ -351,6 +481,12 @@ describe("inbox.mjs --digest", () => {
     expect(state([], [run("eeeeeee5", "CI", "failure", "2026-11-10T09:00:00Z")])).toBe(
       "Red main: 0 of 0 runs on main pushes failed; main is red now (CI at eeeeeee)",
     );
+    expect(state([passedLater], [{ ...run("", "Website", "", ""), conclusion: null }])).toBe(
+      "Red main: 0 of 1 runs on main pushes failed; main is green now but for Website: no finished push run of it was read",
+    );
+    expect(state([], [{ ...run("", "Website", "", ""), conclusion: null }])).toBe(
+      "Red main: 0 of 0 runs on main pushes failed; main's state is unknown: no finished run on main was read",
+    );
     expect(state([])).toBe(
       "Red main: 0 of 0 runs on main pushes failed; main's state is unknown: no finished run on main was read",
     );
@@ -394,115 +530,30 @@ describe("inbox.mjs --digest", () => {
     });
   });
 
-  it("reads the digest from GitHub: merged PRs with their notes, the decisions, the runs on main and their failed jobs", () => {
-    const since = "2026-11-17T08:00:00Z";
-    const gh = fakeGh({
-      "repos/o/r/pulls?state=open": [],
-      "repos/o/r/issues?state=open": [
-        {
-          number: 3,
-          title: "t3",
-          state: "open",
-          labels: [{ name: "bug:blocked" }],
-          assignees: [],
-          user: { login: "ann" },
-          created_at: TWO_DAYS_AGO,
-          comments: 1,
-          body: "",
-        },
-        {
-          number: 4,
-          title: "t4",
-          state: "open",
-          labels: [{ name: "bug:new" }],
-          assignees: [],
-          user: { login: "ann" },
-          created_at: TWO_DAYS_AGO,
-          comments: 2,
-          body: "",
-        },
-      ],
-      "repos/o/r/issues/4/comments": [
-        { body: REPORT("no — the first report") },
-        { body: `Supersedes the report above.\n\n${REPORT("no — the second report")}` },
-      ],
-      "repos/o/r/issues/3/comments": [
-        {
-          body: "## Handoff\n\n**Done:** a\n\n**Not done:** b\n\n**Findings:** c\n\n**Blocked on:** a phone",
-        },
-      ],
-      'search/issues?q=repo:o/r is:issue "pending the maintainer"': { items: [] },
-      [`search/issues?q=repo:o/r is:pr is:merged merged:>=${since}`]: { items: [{ number: 8 }] },
-      "repos/o/r/pulls/8": {
-        number: 8,
-        title: "fix 8",
-        additions: 5,
-        deletions: 1,
-        changed_files: 2,
-        body: `x${FOOTER}`,
-      },
-      "repos/o/r/issues/8/comments": [{ user: { type: "Bot" }, body: "Walkthrough" }],
-      "repos/o/r/pulls/8/reviews": [],
-      [`repos/o/r/issues/comments?since=${since}`]: [
-        {
-          created_at: "2026-11-17T09:00:00Z",
-          issue_url: "https://api.github.com/repos/o/r/issues/8",
-          body: "## Decision taken\n\n**Question:** a?\n\n**Taken:** b.",
-        },
-        {
-          created_at: "2026-11-16T09:00:00Z",
-          issue_url: "https://api.github.com/repos/o/r/issues/7",
-          body: "## Decision taken\n\n**Question:** old?",
-        },
-      ],
-      [`repos/o/r/actions/runs?branch=main&created=>=${since}&event=push`]: {
-        workflow_runs: [
-          {
-            id: 70,
-            head_sha: "abcdef12",
-            display_title: "fix 8",
-            name: "CI",
-            conclusion: "failure",
-            created_at: "2026-11-17T09:30:00Z",
-          },
-        ],
-      },
-      "repos/o/r/actions/runs/70/jobs": {
-        jobs: [
-          { name: "E2E (1/3)", conclusion: "failure" },
-          { name: "Quality", conclusion: "failure" },
-          { name: "Unit tests", conclusion: "success" },
-        ],
-      },
-      "repos/o/r/actions/runs?branch=main&event=push&status=completed": {
-        workflow_runs: [
-          {
-            head_sha: "abcdef12",
-            display_title: "fix 8",
-            name: "CI",
-            conclusion: "failure",
-            created_at: "2026-11-17T09:30:00Z",
-          },
-        ],
-      },
-      user: { login: "maintainer" },
-    });
-
-    const out = spawnSync(
-      process.execPath,
+  it("reads the digest from GitHub: merged PRs with their notes, the decisions, the runs on main and their failed jobs, and each active workflow's newest finished push run", () => {
+    const { stderr, lines } = liveDigest(
       [
-        SCRIPT,
-        "--digest",
-        "--since",
-        since,
-        "--state",
-        join(mkdtempSync(join(tmpdir(), "inbox-")), "s.json"),
+        { id: 1, name: "CI", state: "active" },
+        { id: 2, name: "Labels", state: "active" },
+        { id: 3, name: "Issue state", state: "active" },
+        { id: 4, name: "Release", state: "disabled_manually" },
       ],
-      { cwd: ROOT, encoding: "utf8", env: gh.env },
+      {
+        [`${WORKFLOW_RUNS(1)}?${PUSH_RUNS}&page=1&status=completed`]: {
+          workflow_runs: [finishedRun("9999999a", "CI", "success", "2026-11-17T10:00:00Z")],
+        },
+        [`${WORKFLOW_RUNS(2)}?${PUSH_RUNS}&page=1&status=completed`]: {
+          workflow_runs: cancelled("Labels", 20),
+        },
+        [`${WORKFLOW_RUNS(2)}?${PUSH_RUNS}&page=2&status=completed`]: {
+          workflow_runs: [finishedRun("1111111b", "Labels", "failure", "2026-10-01T10:00:00Z")],
+        },
+        [`${WORKFLOW_RUNS(3)}?${PUSH_RUNS}&page=1&status=completed`]: { workflow_runs: [] },
+      },
     );
 
-    expect(out.stderr).toBe("");
-    expect((out.stdout.split("\n\n")[0] ?? "").split("\n").slice(1)).toEqual([
+    expect(stderr).toBe("");
+    expect(lines).toEqual([
       "Merged with no person: 1 of 1 merged PRs",
       "  #8 +5 -1, 2 files | fix 8",
       "Held: 2",
@@ -510,8 +561,44 @@ describe("inbox.mjs --digest", () => {
       "  #4 bug:new | One fix: no — the second report | read the triage report: add bug:ready, or reply",
       "Decisions taken: 1 new, 0 issues mark one pending",
       "  #8 | a? → b. | confirm or reverse",
-      "Red main: 1 of 1 runs on main pushes failed; main is red now (CI at abcdef1)",
+      "Red main: 1 of 1 runs on main pushes failed; main is red now (Labels at 1111111)",
       "  abcdef1 CI: E2E (1/3) | fix 8",
     ]);
+  }, 30_000);
+
+  it("names a workflow none of whose last 60 push runs finished, or whose runs ran out before one did, and leaves out one that never ran on a push", () => {
+    const pages = (id: number, name: string, sizes: number[]) =>
+      Object.fromEntries(
+        sizes.map((n, at) => [
+          `${WORKFLOW_RUNS(id)}?${PUSH_RUNS}&page=${at + 1}&status=completed`,
+          { workflow_runs: cancelled(name, n) },
+        ]),
+      );
+    const { stderr, lines } = liveDigest(
+      [
+        { id: 1, name: "CI", state: "active" },
+        { id: 3, name: "Issue state", state: "active" },
+        { id: 5, name: "Website", state: "active" },
+        { id: 6, name: "Docs", state: "active" },
+        { id: 7, name: "Pages", state: "active" },
+      ],
+      {
+        [`${WORKFLOW_RUNS(1)}?${PUSH_RUNS}&page=1&status=completed`]: {
+          workflow_runs: [finishedRun("9999999a", "CI", "success", "2026-11-17T10:00:00Z")],
+        },
+        [`${WORKFLOW_RUNS(3)}?${PUSH_RUNS}&page=1&status=completed`]: { workflow_runs: [] },
+        ...pages(5, "Website", [20, 20, 20]),
+        ...pages(6, "Docs", [20, 3]),
+        ...pages(7, "Pages", [20, 20]),
+        [`${WORKFLOW_RUNS(7)}?${PUSH_RUNS}&page=3&status=completed`]: {
+          workflow_runs: [finishedRun("7777777c", "Pages", "success", "2026-10-01T10:00:00Z")],
+        },
+      },
+    );
+
+    expect(stderr).toBe("");
+    expect(lines.at(-2)).toBe(
+      "Red main: 1 of 1 runs on main pushes failed; main is green now but for Website, Docs: no finished push run of it was read",
+    );
   }, 30_000);
 });
