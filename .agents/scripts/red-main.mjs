@@ -22,8 +22,10 @@
 //                                 that names the bug, then reopens the fast-track bug as
 //                                 `bug:blocked` with one comment, so no sweep fixes it again
 //                                 while the revert waits. Nothing here merges it: the
-//                                 maintainer does. Each write is skipped when an earlier run
-//                                 made it, so running it again finishes what a failure left
+//                                 maintainer does. A comment on the filed bug records the
+//                                 revert PR and each bug reopened; a later run goes on only from
+//                                 that record, so it finishes what a failure left and never
+//                                 redoes what the maintainer undid
 //
 // `--dry-run` prints the same lines with `would` and changes nothing. While agents are paused
 // (paused.mjs) it does nothing. Runs on the maintainer's machine only: the revert is a GraphQL
@@ -36,6 +38,8 @@ import { repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
 
 const TITLE = "main is red: ";
+const MARK = /<!-- red-main revert-of=(\d+) pr=(\d+) reopened=([\d,]*) -->/;
+let me = null;
 const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
 const FOOTER = "*Written by an agent.*";
 const REVERT =
@@ -205,28 +209,64 @@ function fastTrackMerge(r, commits, broken) {
 }
 
 function undo(r, merged, bug) {
-  let pr;
-  try {
-    pr = revertPr(r, merged, bug);
-  } catch (error) {
-    return `; the revert of #${merged.number} could not be prepared (${firstLine(error)}): run red-main again, or revert it by hand`;
-  }
-  const left = [];
-  for (const n of merged.tracked) {
+  let state = progress(bug, merged.number);
+  if (state === null) {
+    let pr;
     try {
-      reopen(n, r, merged, pr);
+      pr = revertPr(r, merged, bug);
     } catch (error) {
-      left.push(`#${n} (${firstLine(error)})`);
+      return `; the revert of #${merged.number} could not be prepared (${firstLine(error)}): run red-main again, or revert it by hand`;
     }
+    state = { id: null, pr, reopened: [] };
   }
-  const ready = `; the revert of #${merged.number} is ready as #${pr}, for the maintainer to merge`;
-  if (left.length > 0) {
-    return `${ready}; reopening ${left.join(", ")} as bug:blocked failed: run red-main again, or do it by hand`;
+  const ready = `; the revert of #${merged.number} is ready as #${state.pr}, for the maintainer to merge`;
+  const left = merged.tracked.filter((n) => !state.reopened.includes(n));
+  if (state.id !== null && left.length === 0) {
+    return `; an earlier run prepared the revert of #${merged.number} as #${state.pr} and reopened ${state.reopened.map((n) => `#${n}`).join(", ")}; nothing left`;
+  }
+  const failed = [];
+  try {
+    if (state.id === null) record(bug, merged, state);
+    for (const n of left) {
+      try {
+        reopen(n, r, merged, state.pr);
+        state.reopened.push(n);
+        record(bug, merged, state);
+      } catch (error) {
+        failed.push(`#${n} (${firstLine(error)})`);
+      }
+    }
+  } catch (error) {
+    return `${ready}; recording it on #${bug} failed (${firstLine(error)}): run red-main again`;
+  }
+  if (failed.length > 0) {
+    return `${ready}; reopening ${failed.join(", ")} as bug:blocked failed: run red-main again, or do it by hand`;
   }
   return `${ready}; ${merged.tracked.map((n) => `#${n}`).join(", ")} reopened as bug:blocked`;
 }
 
-// why: a run whose reopen failed after the revert PR was made finds that PR by its first line.
+// why: what an earlier run did, as it recorded it on the filed bug in a comment of its own
+// account; re-reading the revert PR or the bugs would redo what the maintainer undid.
+function progress(bug, of) {
+  me ??= run("gh", ["api", "user", "-q", ".login"]).trim();
+  const comments = api("GET", `issues/${bug}/comments`, "-f", "per_page=100");
+  for (const c of comments.toReversed()) {
+    const m = MARK.exec(c.body ?? "");
+    if (m === null || c.user?.login !== me || m[1] !== String(of)) continue;
+    return { id: c.id, pr: m[2], reopened: m[3] === "" ? [] : m[3].split(",") };
+  }
+  return null;
+}
+
+function record(bug, merged, state) {
+  const reopened = state.reopened.map((n) => `#${n}`).join(", ") || "none yet";
+  const text = `red-main: the revert of #${merged.number} is #${state.pr}, for the maintainer to merge. Reopened as \`bug:blocked\`: ${reopened}.\n\n<!-- red-main revert-of=${merged.number} pr=${state.pr} reopened=${state.reopened.join(",")} -->\n\n${FOOTER}`;
+  if (state.id === null) {
+    state.id = api("POST", `issues/${bug}/comments`, "-f", `body=${text}`).id;
+  } else api("PATCH", `issues/comments/${state.id}`, "-f", `body=${text}`);
+}
+
+// why: a run that made the revert PR and then failed to record it finds that PR by its first line.
 function revertPr(r, merged, bug) {
   const first = `Reverts #${merged.number} (`;
   for (let page = 1; ; page++) {
