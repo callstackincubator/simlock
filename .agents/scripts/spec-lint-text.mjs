@@ -1,5 +1,5 @@
-import { prose, tables } from "./spec-body.mjs";
-import { PATH_LINE, PLAIN_PATH_LINE, STOP } from "./spec-lint-patterns.mjs";
+import { prose, section, splitBody, tables } from "./spec-body.mjs";
+import { PATH_LINE, PLAIN_PATH_LINE, REGISTRY } from "./spec-lint-patterns.mjs";
 
 export function text(s) {
   return s === undefined ? "" : prose(s.lines).join("\n").trim();
@@ -59,10 +59,6 @@ export function namedPaths(lines) {
   );
 }
 
-export function taskNumbers(cell) {
-  return [...(cell ?? "").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-}
-
 // why: Existing code says `none` under its Commit and Searches lines, so the word is looked for
 // on a line of its own, never inside a sentence.
 export function isNone(s) {
@@ -76,26 +72,48 @@ export function bare(cell) {
   return cell.replaceAll("`", "").trim();
 }
 
-export function words(s) {
-  return new Set(
-    s
-      .replace(/([a-z])([A-Z])/g, "$1 $2")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((w) => w.length > 2 && !STOP.has(w))
-      .map((w) => w.replace(/(ing|ed|es|s)$/, "")),
+export function touched(body) {
+  const s = section(splitBody(body), "Modules touched", 3);
+  const found = text(s).matchAll(/`([\w@.-]+(?:\/[\w@.*-]+)+)\/?(?::[\d-]+)?`/g);
+  return [...new Set([...found].map((m) => m[1].replace(/(\/\*+)+$/, "")))].filter(
+    (p) => !REGISTRY.test(p),
   );
 }
 
-function shared(a, b) {
-  return [...a].filter((w) => b.has(w)).length;
+// why: a task may name a file from its module (`warm-pool/policy.ts`), so either path may be a
+// tail of the other or of a file under it.
+const within = (x, y) => x === y || x.startsWith(`${y}/`) || `/${x}`.includes(`/${y}/`);
+const tail = (x, y) => x.endsWith(`/${y}`) || within(x, y);
+
+export function overlaps(a, b) {
+  return a.some((x) => b.some((y) => tail(x, y) || tail(y, x)));
 }
 
-// why: a line may spell out the cases its row only names ("object rows of Examples"), so it
-// passes when it holds most of the row's Behaviour words, or most of the shorter of the two.
-export function overlap(line, row) {
-  const byBehaviour =
-    row.behaviour.size === 0 ? 0 : shared(row.behaviour, line) / row.behaviour.size;
-  const shorter = Math.min(line.size, row.words.size);
-  return Math.max(byBehaviour, shorter === 0 ? 0 : shared(line, row.words) / shorter);
+const tokens = (command) => command.trim().split(/\s+/);
+const startsWith = (c, l) => l.length <= c.length && l.every((t, i) => t === c[i]);
+
+export function toolchainCommands(raw) {
+  const all = raw.replace(/\r/g, "");
+  const start = all.indexOf("\n## Checks agents never run\n");
+  const never = start === -1 ? "" : all.slice(start, all.indexOf("\n- **", start));
+  const spans = (t) =>
+    [...t.matchAll(/`(pnpm [^`]+)`/g)].flatMap((m) =>
+      m[1].split("&&").map((part) => tokens(part.replace(/<.*$/, ""))),
+    );
+  return { never: spans(never), listed: spans(all.replace(never, "")) };
+}
+
+const longest = (c, list) =>
+  Math.max(0, ...list.filter((l) => startsWith(c, l)).map((l) => l.length));
+
+// why: CI runs the checks agents never run, so a line may name one bare (`pnpm check` passes),
+// but with arguments it asks someone to run it by hand. toolchain.md names some of them again
+// in prose, so a listed form counts only when it is longer than the never-run one
+// (`pnpm test:console --project=chromium`).
+export function commandFault(command, { never, listed }) {
+  const c = tokens(command);
+  const refused = longest(c, never);
+  if (longest(c, listed) > refused) return null;
+  if (refused === 0) return "is no command of toolchain.md";
+  return refused === c.length ? null : "is a check agents never run";
 }
