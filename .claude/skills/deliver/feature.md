@@ -16,13 +16,11 @@ and a `B` line (a missing number, a cycle) parks the feature.
 
 - **Before the first build**: the feature's ADR branches fork from an old
   `main`, so run `.agents/scripts/stack-sync.sh <the top ADR PR>` to merge
-  `main` forward into them, then start `reviewer` on each open ADR PR
-  (round 1, in the background) while the first task builds. An ADR PR
-  passes review the way a task's does (`deliver-step.mjs <its PR>`,
-  ADR-only counts) and must be ready before the stack merges; its review
-  never waits for the gate to refuse.
+  `main` forward into them, then `deliver-step.mjs <each open ADR PR>`: it
+  starts round 1 while the first task builds. An ADR PR must be ready
+  before the stack merges; its review never waits for the gate to refuse.
 - A task's first `deliver-step.mjs` gets `--base <branch of the stack's top
-  PR>`; with no PR yet, `--stacked` (it starts from `main`). As soon as the build reports
+  PR>`, or `--stacked` when the stack has no PR yet (it starts from `main`). As soon as the build reports
   its draft PR, `gh stack link <PR below> <M>` (PR numbers, bottom to top;
   none below yet: nothing to link): the stack is linked at build time, so
   every later sync sees the whole chain.

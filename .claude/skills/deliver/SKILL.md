@@ -250,6 +250,8 @@ gh issue comment <N> --body-file <file>
 gh issue edit <N> --remove-assignee @me
 ```
 
+A fast-track hold: Blocked on is the gate's `held:` line and "the maintainer
+merges the PR, or removes the label the `held:` line names"; the PR stays ready.
 Blocked on is not "nothing": move the issue to `<kind>:blocked`. A PR parked
 as `needs-hardware` stays open and ready; the maintainer verifies it or
 re-runs this skill on a machine that can run the slow lane.
