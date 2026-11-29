@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { NodeFilesystem, NodeProcessRunner } from "../ports/index.js";
-import { RecordingProcessRunner } from "./recording-process-runner.js";
+import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 import { RECORDINGS_DIRECTORY } from "./test-recordings.js";
 
 const AVD = "simlock";
@@ -69,8 +69,7 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
           [root]: "<root>",
           ...(sdk === undefined ? {} : { [sdk]: "<sdk>" }),
         },
-        written: (_command, args) =>
-          args[0] === "create" && args[1] === "avd" ? [join(root, `${AVD}.avd`, "config.ini")] : [],
+        written: avdConfigWritten,
       });
 
       try {

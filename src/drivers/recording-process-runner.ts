@@ -32,12 +32,16 @@ export interface RecordingProcessRunnerOptions {
   readonly filesystem: Pick<Filesystem, "mkdirp" | "readFile" | "writeFileAtomic">;
   readonly directory: string;
   /** why: names the files a call that exited 0 wrote and a driver reads; absent: none are kept. */
-  readonly written?: (command: string, args: readonly string[]) => readonly string[];
+  readonly written?: (
+    command: string,
+    args: readonly string[],
+    options: ProcessRunOptions,
+  ) => readonly string[];
   /** why: text of this machine (a home folder, a device root) and the placeholder written in its place. */
   readonly scrub?: Readonly<Record<string, string>>;
 }
 
-export const UNVERSIONED = "unversioned";
+const UNVERSIONED = "unversioned";
 
 const VERSION_TIMEOUT_MS = 30_000;
 // why: an emulator prints its whole boot log; a recording keeps the start, which holds every line a driver reads.
@@ -84,6 +88,19 @@ const VERSION_PROBES: Readonly<Record<string, VersionProbe>> = {
   xcrun: XCODE,
 };
 
+/** why: `avdmanager create avd` writes the AVD's `config.ini` under `ANDROID_AVD_HOME`, which the Android driver reads back (#1369); the recorder keeps it. */
+export function avdConfigWritten(
+  _command: string,
+  args: readonly string[],
+  options: ProcessRunOptions,
+): readonly string[] {
+  const home = options.env?.["ANDROID_AVD_HOME"];
+  const name = args[args.indexOf("-n") + 1];
+  if (args[0] !== "create" || args[1] !== "avd" || home === undefined || name === undefined)
+    return [];
+  return [join(home, `${name}.avd`, "config.ini")];
+}
+
 /** why: `/sdk/platform-tools/adb.exe` and `adb` are one tool. */
 export function toolName(command: string): string {
   return basename(command.replaceAll("\\", "/"))
@@ -117,14 +134,14 @@ export class RecordingProcessRunner implements ProcessRunner {
     options: BoundedRunOptions,
   ): Promise<ProcessResult> {
     const result = await this.#options.inner.run(command, args, options);
-    await this.#record(command, args, result);
+    await this.#record(command, args, options, result);
     return result;
   }
 
   spawn(command: string, args: readonly string[], options?: ProcessRunOptions): ProcessHandle {
     const handle = this.#options.inner.spawn(command, args, options);
     const recorded = handle.wait().then(
-      (result) => this.#record(command, args, result),
+      (result) => this.#record(command, args, options ?? {}, result),
       // why: a child that could not be waited on printed nothing to record; its caller sees the error.
       () => {},
     );
@@ -159,12 +176,17 @@ export class RecordingProcessRunner implements ProcessRunner {
     return written;
   }
 
-  async #record(command: string, args: readonly string[], result: ProcessResult): Promise<void> {
+  async #record(
+    command: string,
+    args: readonly string[],
+    options: ProcessRunOptions,
+    result: ProcessResult,
+  ): Promise<void> {
     const tool = toolName(command);
     const entry = this.#calls.get(tool) ?? { calls: [], command };
     this.#calls.set(tool, entry);
     const stderr = this.#clean(result.stderr);
-    const files = result.code === 0 ? await this.#filesWritten(command, args) : {};
+    const files = result.code === 0 ? await this.#filesWritten(command, args, options) : {};
     const call: RecordedCall = {
       argv: args.map((argument) => this.#clean(argument)),
       code: result.code,
@@ -180,9 +202,10 @@ export class RecordingProcessRunner implements ProcessRunner {
   async #filesWritten(
     command: string,
     args: readonly string[],
+    options: ProcessRunOptions,
   ): Promise<Readonly<Record<string, string>>> {
     const files: Record<string, string> = {};
-    for (const path of this.#options.written?.(command, args) ?? []) {
+    for (const path of this.#options.written?.(command, args, options) ?? []) {
       files[this.#clean(path)] = this.#clean(await this.#options.filesystem.readFile(path));
     }
     return files;
@@ -221,6 +244,6 @@ export class RecordingProcessRunner implements ProcessRunner {
   }
 }
 
-export function recordingFileName(tool: string, version: string): string {
+function recordingFileName(tool: string, version: string): string {
   return `${`${tool}@${version}`.replaceAll(/[^A-Za-z0-9._@-]/g, "_")}.json`;
 }

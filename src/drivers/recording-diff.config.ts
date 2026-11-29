@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file -- a person or the nightly lane names it with `vitest run --config`; no module imports a config.
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";

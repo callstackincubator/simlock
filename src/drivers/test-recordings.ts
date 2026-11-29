@@ -7,7 +7,7 @@ import { type RecordedCall, toolName, type ToolRecording } from "./recording-pro
 
 export const RECORDINGS_DIRECTORY = fileURLToPath(new URL("./recordings", import.meta.url));
 
-export interface RecordedAnswer extends RecordedCall {
+interface RecordedAnswer extends RecordedCall {
   readonly tool: string;
   readonly version: string;
 }
@@ -24,7 +24,7 @@ export function loadRecordings(directory: string = RECORDINGS_DIRECTORY): readon
  * why: Two calls are the same call when they differ only in what one machine or one run chose: a
  * folder, a simulator's UDID, an emulator's serial. A recording holds a real run's, a test made-up ones.
  */
-export function callKey(command: string, args: readonly string[]): string {
+function callKey(command: string, args: readonly string[]): string {
   return [toolName(command), ...args.map(placeholderFor)].join(" ");
 }
 
@@ -38,7 +38,7 @@ function placeholderFor(argument: string): string {
 }
 
 /** why: every recorded answer to a call, newest tool version first. */
-export function recordedAnswers(
+function recordedAnswers(
   recordings: readonly ToolRecording[],
   command: string,
   args: readonly string[],
@@ -69,20 +69,6 @@ export function recorded(
     );
   }
   return { code: answer.code, stderr: answer.stderr ?? "", stdout: answer.stdout };
-}
-
-/** why: a file the newest recorded tool wrote in answer to a call, by the file's name. */
-export function recordedFile(command: string, args: readonly string[], name: string): string {
-  const files = recordedAnswers(loadRecordings(), command, args).flatMap((answer) =>
-    Object.entries(answer.files ?? {}),
-  );
-  const found = files.find(([path]) => path.endsWith(`/${name}`));
-  if (found === undefined) {
-    throw new Error(
-      `No recording of ${name} written by \`${callKey(command, args)}\` under src/drivers/recordings`,
-    );
-  }
-  return found[1];
 }
 
 interface Shape {
@@ -161,7 +147,7 @@ function parsed(text: string): { readonly value: unknown } | undefined {
  * values; what it may not do is name a key the tool never prints, or give a key another type.
  * `real` is every recorded answer to the same call; a key any of them prints is one the tool prints.
  */
-export function shapeDiff(handWritten: string, real: readonly string[]): readonly string[] {
+function shapeDiff(handWritten: string, real: readonly string[]): readonly string[] {
   const realValues = real.flatMap((text) => parsed(text) ?? []);
   if (realValues.length === 0) return [];
   const handValue = parsed(handWritten);
@@ -171,7 +157,7 @@ export function shapeDiff(handWritten: string, real: readonly string[]): readonl
 }
 
 /** why: the options a tool's own help lists, and whether each takes a value, read from lines like `    -port <port>   TCP port`. */
-export function listedOptions(help: string): ReadonlyMap<string, boolean> {
+function listedOptions(help: string): ReadonlyMap<string, boolean> {
   const options = new Map<string, boolean>();
   for (const match of help.matchAll(/^\s+(-[\w-]+)( <[^>]+>)?(?:\s{2,}|$)/gm)) {
     options.set(String(match[1]), match[2] !== undefined);
@@ -180,7 +166,7 @@ export function listedOptions(help: string): ReadonlyMap<string, boolean> {
 }
 
 /** why: an option the tool's help does not list makes the real tool exit at once (#1297), which no scripted run shows. */
-export function unlistedOptions(args: readonly string[], help: string): readonly string[] {
+function unlistedOptions(args: readonly string[], help: string): readonly string[] {
   const listed = listedOptions(help);
   if (listed.size === 0) return [];
   const unlisted: string[] = [];

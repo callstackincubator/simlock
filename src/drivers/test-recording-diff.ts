@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-file -- the setup file `recording-diff.config.ts` names; vitest loads it by path, no module imports it.
 import { afterEach, expect } from "vitest";
 
 import {
