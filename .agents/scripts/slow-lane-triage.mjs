@@ -16,7 +16,7 @@
 //   unsorted  none of these; the next line, `  rerun at <merge base>: <command>`, is the run that
 //             sorts it (from a worktree at the merge base, then pass its log as --base-log)
 //
-// Only `reach` gets a fix run. Prints `none` when nothing failed. The merge base is
+// `reach` and `unsorted` get a fix run; `unsorted` is sorted there first. Prints `none` when nothing failed. The merge base is
 // `git merge-base origin/main HEAD` unless `--base <sha>`; `--changed <file>` (one path a line)
 // replaces the PR's diff, `--flaky <json>` the `gh issue list` answer and `--known <json>` the
 // nightly's list, for replays. The load comes from the log's `SLOW LOAD` and `SLOW BUDGET` lines;

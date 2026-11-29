@@ -47,8 +47,8 @@
 // audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
 // `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
 // the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
-// none of the six: it passes when every Lines entry passed, else the first such run runs once more
-// in full (it ran with --bail=1) and a later one parks, naming the classes. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
+// none of the six: it passes when every Lines entry passed, else the first lane run reruns once in
+// full (it ran with --bail=1); a later run, or one with no classed Evidence line, parks. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
 // failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
 // the next fix run, or get one of their own. A round 1 or 2 that reports `Assessment: incomplete`
 // having started no lens runs once more. An implementer report that says it is incomplete, or a
@@ -792,7 +792,8 @@ const PLAN = {
 };
 
 // why: the first lane run stops at its first failure (--bail=1), so a failure that is not the
-// PR's may hide the lines after it: the lane runs once more in full before anything parks.
+// PR's may hide the lines after it: that run reruns once in full; a later run, or one with no
+// classed Evidence line, parks.
 function afterOthersFail(state) {
   const hw = state.hw;
   const classes = [...new Set(hw.evidence.map((l) => NOT_THE_PRS.exec(l)?.[1]).filter(Boolean))];

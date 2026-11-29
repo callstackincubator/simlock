@@ -270,11 +270,11 @@ is open, done means closed as completed.
     rerun the failing tests on the lane, then the whole lane again, until it
     passes or six lane runs have failed. The lane script's `triage` classes
     each failure; only `reach` or `unsorted` starts the loop. Another gets no
-    fix; a line it leaves unproven runs once more in full, then parks. After two fixes for one test have failed
-    on the lane, the fix run first tests what they assumed; an expectation of the
+    fix; a line it leaves unproven reruns once in full on the first lane run;
+    a later run, or one with no class, parks. After two fixes for one test have failed on
+    the lane, the fix run first tests what they assumed; an expectation of the
     spec that does not hold on the machine is a `spec needs`, not another
-    fix. The loop's fixes are commits on the
-    PR's branch, even for code an earlier PR of the stack added, with no
+    fix. The loop's fixes are commits on the PR's branch, even for code an earlier PR of the stack added, with no
     review and no new PR in between; once the lane passes, one fix check
     reviews every commit the loop added. The lane needs nobody's leave: it
     runs when the lock is free, unless the delivery run was started with
