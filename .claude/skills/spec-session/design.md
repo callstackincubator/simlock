@@ -1,8 +1,8 @@
 # Stage 4: design
 
 Write the feature from `docs/internal/templates/feature.md`, have it
-checked against the code, and get the maintainer's one approval. No task
-body exists until this stage is done.
+checked against the code, and settle the approval. No task body exists
+until this stage is done.
 
 ## Write
 
@@ -43,8 +43,7 @@ Then, on the draft file:
 
 ## Post
 
-Open questions must be empty first: ask them in one round. Then, without
-asking:
+Open questions must be empty first: ask them in one round. Then:
 
 ```bash
 gh issue edit <N> --body-file <file>
@@ -78,8 +77,7 @@ nothing.
 
 ## Approve once
 
-Ask the maintainer once, with `AskUserQuestion`, above a summary this
-short:
+Post this summary as a comment on the feature:
 
 ```
 #<feature> <title>: <link>
@@ -93,9 +91,14 @@ Decided in the session: <each one, a line>
 Check: ready | <n> open findings, one line each
 ```
 
-The options: approve; approve and accept the open findings listed; or
-change something, which reopens the interview for that point and the
-check for the rows it changes. On approval, set every ADR the feature
-links to _Accepted — not yet implemented_ on its PR branch. An accepted
-ADR's PR stays open: it is the bottom of the feature's stack (delivery
-rule 15).
+- No new ADR, no `Decision: yes` finding and none open: head it
+  `Design settled: nothing left to decide.` and go on to stage 5.
+- Otherwise offer: approve; approve and accept the open findings listed;
+  or change something, which reopens the interview for that point and the
+  check for the rows it changes. Attended, ask with `AskUserQuestion`;
+  unattended, head the comment `Approve?`, end with the choices and end
+  the run.
+
+On approval, set every ADR the feature links to _Accepted — not yet
+implemented_ on its PR branch. An accepted ADR's PR stays open: it is the
+bottom of the feature's stack (delivery rule 15).
