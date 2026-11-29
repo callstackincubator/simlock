@@ -9,19 +9,11 @@ loop ends with one review over all of them.
 1. **Read the failure first.** The log's `SLOW ERROR` line, the test's own
    output, and the daemon logs in its home. `scripts/slow-e2e.sh status`
    names the last run's log.
-2. **Is it this PR's?** An Evidence line ending `(file not changed by the
-   PR)` is a test the PR did not write. Before looking for a cause, run it
-   once at the merge base: `.agents/scripts/worktree.sh --detach
-   <merge-base> --prepare`, build there, then `scripts/slow-e2e.sh <file>
-   -t "<title>" --bail=1` from that folder. It fails there on the same
-   assertion: it is not yours. Open a `bug:new` issue naming the file, the
-   title, the assertion and the commit, list the test under `open` as
-   `base fails: <file> "<title>" at <merge-base> #<issue>`, and change
-   nothing for it. It passes there: it is yours. A test that timed out
-   in a run whose load was above the core count: run it alone once, at
-   the head, before anything else. It passes: list it under `open` as
-   `passed alone: <file> "<title>", load <n> in the failed run` and
-   change nothing for it.
+2. **Fix only `reach`.** Each Evidence line starts with the class
+   `scripts/slow-e2e.sh triage` gave it. A line of another class: list it
+   under `open` as `<class>: <file> "<title>"`; a `base` one also gets a
+   `bug:new` issue naming the file, the title, the assertion and the
+   commit, unless the nightly run's issue names it. Change nothing for it.
 3. **Two fixes for one test have failed: test what they assumed.** The
    fixes are yours in this run or an earlier run's (`git log
    <previous>..`), and the test still fails on the lane. Write, in one
