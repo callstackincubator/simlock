@@ -117,6 +117,7 @@ with the missing scope/reason. Budget exhaustion is incomplete coverage,
 not a defect and not F0/pass. Stop, preserve findings and escalate the
 missing assessment. The coordinator and PR body also carry Assessment;
 no incomplete assessment may be marked ready or merged.
+A round 1 or 2 incomplete with no lens started runs once more (`deliver-step.mjs`).
 
 ## Measurement
 

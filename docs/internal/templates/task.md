@@ -1,6 +1,6 @@
 <!--
 Task spec. A spec session writes this as a sub-issue of a feature, after
-the feature's design is checked and approved. The design lives in the
+the feature's design is checked and settled. The design lives in the
 parent: a task names the parent's rows it delivers and never restates
 one. "Depends on" sets only the order of delivery.
 -->
@@ -19,11 +19,8 @@ Commit <sha>.
 
 ### Rows
 
-<!-- The parent's rows this task delivers, by id, one line per table:
-"Behaviours: B3, B4", "Stored state: S2", "Interfaces: I5, I6", and
-"Existing code: X4, X7" for the rows it must handle. The rows are the
-spec. A detail no row holds goes into the parent's row first, never only
-here. -->
+<!-- `spec-body.mjs task-skeleton` fills this from the parent. A detail no
+row holds goes into the parent's row first, never only here. -->
 
 ### Facts
 
@@ -65,11 +62,8 @@ the claims review. Delete this section when nothing is retired. -->
 ### Tests
 
 <!-- First, one line: the seam the tests drive and an existing test file
-to model them on. Then one line per Behaviours row this task delivers,
-starting with its id, in the row's words with its cases: "- B3: an
-operator removes a baseline: unused; in use; unknown". About ten lines;
-never a line for a row of another task or for "as today" (name the
-existing test in prose instead). -->
+to model them on. The skeleton fills one line per Behaviours row; never
+add one for another task's row or for "as today". -->
 
 - ...
 
@@ -84,7 +78,7 @@ real simulator or emulator says so and names the slow-lane test that proves it. 
 
 ## Depends on
 
-<!-- One issue per line: the task of every Stored state or Interfaces row
-this task uses. Leave empty if none. -->
+<!-- The skeleton fills the task of each row this task uses. Another
+line: `#<n> because: <symbol or file>`. -->
 
 - #NNN

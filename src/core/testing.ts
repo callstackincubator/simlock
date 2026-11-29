@@ -38,6 +38,7 @@ export { readyTransitionUpdate } from "./driver.js";
 export { FakeDeviceTcp } from "./fake-device-tcp.js";
 export { FakeInputFactory } from "./fake-device-input.js";
 export { FakeDriver, fakeDeviceDataTable } from "./fake-driver.js";
+export { driverContract, type DriverContractSubject } from "./test-driver-contract.js";
 export type { FakeDriverOptions } from "./fake-driver.js";
 export { QuarantineCoordinator } from "./quarantine-coordinator.js";
 
