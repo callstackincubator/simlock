@@ -189,13 +189,13 @@ session, work `deliver` may start, and decisions delivery took that are
 still marked pending. `--save` records the list, and the next run marks
 what is new.
 
-Two scheduled tasks in T3 Code use it, so you do not have to ask. **Inbox**
-runs it every hour in one thread, labels reports that arrived with no
-label `bug:new` or `request:new`, and posts only when the list changed;
-reply there with the numbers to start, and it opens one thread per item.
-**Bug sweep** runs `deliver` every hour on the oldest unassigned
-`bug:ready` that carries `fast-track`, else on the oldest `bug:new` that
-has no triage report, one bug at a time.
+T3 Code tasks use it. **Inbox** (hourly) labels unlabelled reports `bug:new`
+or `request:new`, posts 08-16 on a change and at 08 the `--digest`; reply
+with numbers to start them. **Start ready work** runs `deliver` on each new
+`feature:planned`, `*:ready`, and **Start sweep** hourly on what it held,
+while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
+`deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
+oldest untriaged `bug:new`, one bug at a time.
 
 ## Watching the pipeline
 
@@ -207,7 +207,7 @@ weeks' rejected findings, to read when a review's confirmation rate drops. `deli
 <date>` prints the per-PR counters the process review judges delivery
 changes by (CI lines sent to fix runs, stack syncs, empty builds, fix runs
 that changed nothing, tests per Tests line), and `instruction-reads.mjs`
-how often each role opens each rule, brief and manual. Change one thing in
+how often each role opens each rule, brief and manual; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
 Weekly routines keep the suite and the reviews in shape: `harden-tests`,
