@@ -38,12 +38,12 @@ export interface ModelFailure<Operation> {
 }
 
 /** why: the variable a person sets to rerun one seed, the one a failure report names. */
-export const MODEL_SEED_VARIABLE = "SIMLOCK_MODEL_SEED";
+const MODEL_SEED_VARIABLE = "SIMLOCK_MODEL_SEED";
 
 const SHRINK_RUN_LIMIT = 400;
 
 /** why: mulberry32: 32 bits of state, the same numbers on every platform and Node version. */
-export function seededRandom(seed: number): Random {
+function seededRandom(seed: number): Random {
   let state = seed >>> 0;
   const next = (): number => {
     state = (state + 0x6d2b79f5) >>> 0;

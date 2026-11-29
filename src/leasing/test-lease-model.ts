@@ -352,42 +352,28 @@ class LeaseWorld {
   }
 
   #act(operation: LeaseOperation): void {
+    if (operation.kind === "advance") this.#clock.current.advance(operation.ms);
+    else if (operation.kind === "fail-driver") this.#failDriver(operation.step);
+    else if (operation.kind === "fail-grant-write") this.#failGrantWrite = true;
+    else if (operation.kind === "kill") this.#kill();
+    else this.#ask(operation);
+  }
+
+  /** why: what a requester asks of the worker; with no worker running there is nobody to ask. */
+  #ask(operation: LeaseOperation): void {
     const process = this.#process;
-    switch (operation.kind) {
-      case "request":
-        if (process !== undefined) this.#request(process, operation);
-        return;
-      case "cancel":
-        if (process !== undefined) this.#cancel(process, REQUESTERS[operation.requester]!);
-        return;
-      case "release": {
-        const lease = this.#heldLease(REQUESTERS[operation.requester]!);
-        if (process !== undefined && lease !== undefined) {
-          void process.engine.release(lease, "explicit").catch(noop);
-        }
-        return;
-      }
-      case "advance":
-        this.#clock.current.advance(operation.ms);
-        return;
-      case "fail-driver":
-        if (operation.step === "destroy") this.#reaperOwed = true;
-        this.#driver.failOn(
-          operation.step,
-          this.#driver.nextCall(operation.step),
-          new Error(INJECTED(operation.step)),
-        );
-        return;
-      case "fail-grant-write":
-        this.#failGrantWrite = true;
-        return;
-      case "kill":
-        this.#kill();
-        return;
-      case "stop":
-      case "start":
-        return;
+    if (process === undefined) return;
+    if (operation.kind === "request") this.#request(process, operation);
+    else if (operation.kind === "cancel") this.#cancel(process, REQUESTERS[operation.requester]!);
+    else if (operation.kind === "release") {
+      const lease = this.#heldLease(REQUESTERS[operation.requester]!);
+      if (lease !== undefined) void process.engine.release(lease, "explicit").catch(noop);
     }
+  }
+
+  #failDriver(step: DriverStep): void {
+    if (step === "destroy") this.#reaperOwed = true;
+    this.#driver.failOn(step, this.#driver.nextCall(step), new Error(INJECTED(step)));
   }
 
   #request(process: WorkerProcess, operation: LeaseOperation & { kind: "request" }): void {
@@ -568,37 +554,32 @@ class LeaseWorld {
     }
     const process = this.#process;
     if (process === undefined) return undefined;
-    const snapshot = process.registry.snapshot;
-    const leases = snapshot.leases;
-    const leasedDevices = new Set(leases.map((lease) => lease.deviceId));
-    if (leasedDevices.size !== leases.length) return "one device is leased twice";
-    const holders = new Set(leases.map((lease) => lease.requesterId));
-    if (holders.size !== leases.length) return "one requester holds two leases";
-    for (const lease of leases) {
-      const device = snapshot.devices.find((candidate) => candidate.id === lease.deviceId);
-      if (device?.state !== "leased") {
-        return `lease ${lease.id} is on a device in state ${String(device?.state)}`;
-      }
-    }
-    const leased = snapshot.devices.filter((device) => device.state === "leased");
-    if (leased.length !== leases.length) return "a device is leased with no lease";
-    const kept = snapshot.virtualDevices.filter((device) => device.state !== "deleted");
-    if (kept.length > MAX_DEVICES) {
-      return `${String(kept.length)} devices exist, over the limit of ${String(MAX_DEVICES)}`;
-    }
+    const { snapshot } = process.registry;
+    return (
+      leasesBroken(snapshot) ??
+      devicesBroken(snapshot) ??
+      this.#queueBroken(process) ??
+      (quiet ? this.#answersBroken(process) : undefined)
+    );
+  }
+
+  #queueBroken(process: WorkerProcess): string | undefined {
     const waiting = process.engine.waitingRequests();
     // why: a waiter taken from the line to start a device keeps its place, so the depth counts it too.
     const queued = waiting.filter((entry) => entry.stage === "queued").length;
     const depth = process.engine.queueDepth;
-    if (depth < queued || depth > waiting.length) {
-      return `queue depth is ${String(depth)} with ${String(queued)} requests queued and ${String(waiting.length)} waiting`;
-    }
-    if (!quiet) return undefined;
+    if (depth >= queued && depth <= waiting.length) return undefined;
+    return `queue depth is ${String(depth)} with ${String(queued)} requests queued and ${String(waiting.length)} waiting`;
+  }
+
+  /** why: every request without an answer is one the worker lists as waiting, and every cancel kept its word. */
+  #answersBroken(process: WorkerProcess): string | undefined {
+    const waiting = process.engine.waitingRequests().length;
     const pending = this.#requests.filter(
       (request) => request.process === process.number && request.outcome === "pending",
-    );
-    if (pending.length !== waiting.length) {
-      return `${String(pending.length)} requests have no answer yet, and the worker lists ${String(waiting.length)} as waiting`;
+    ).length;
+    if (pending !== waiting) {
+      return `${String(pending)} requests have no answer yet, and the worker lists ${String(waiting)} as waiting`;
     }
     return this.#cancelBroken(process);
   }
@@ -630,39 +611,69 @@ class LeaseWorld {
     await this.start();
     // why: a start that failed on a driver failure the sequence left armed has used it up.
     if (this.#process === undefined) await this.start();
-    if (this.violation !== undefined) return this.violation;
     const process = this.#process;
-    if (process === undefined) return "the worker could not start";
+    if (process === undefined) return this.violation ?? "the worker could not start";
     const rounds = this.#strict ? STRICT_DRAIN_ROUNDS : DRAIN_ROUNDS;
     for (let round = 0; round < rounds; round += 1) {
-      for (const lease of this.#liveLeases()) {
-        void process.engine.release(lease.id, "explicit").catch(noop);
-      }
-      if (this.#reaperOwed) this.#quarantineStalled(process);
-      await quiet();
-      // why: short steps first, for what the sequence left running; then long ones, for the request `LeaseModelOptions.strict` names, which only a later timer wakes.
-      for (let step = 0; step < 10; step += 1) {
-        this.#clock.current.advance(round < STRICT_DRAIN_ROUNDS ? 100 : 1_000);
-        await quiet();
-      }
+      await this.#drainRound(process, round);
       const broken = this.violation ?? this.check(true);
       if (broken !== undefined) return broken;
       if (this.#atRest(process)) break;
     }
-    const lost = this.#requests.filter((request) => request.outcome === "pending");
-    if (lost.length > 0) {
-      return `the request of ${lost[0]!.requester} was never answered, with every lease released`;
+    return this.#endBroken(process);
+  }
+
+  async #drainRound(process: WorkerProcess, round: number): Promise<void> {
+    for (const lease of this.#liveLeases()) {
+      void process.engine.release(lease.id, "explicit").catch(noop);
+    }
+    if (this.#reaperOwed) this.#quarantineStalled(process);
+    await quiet();
+    // why: short steps first, for what the sequence left running; then long ones, for the request `LeaseModelOptions.strict` names, which only a later timer wakes.
+    for (let step = 0; step < 10; step += 1) {
+      this.#clock.current.advance(round < STRICT_DRAIN_ROUNDS ? 100 : 1_000);
+      await quiet();
+    }
+  }
+
+  #endBroken(process: WorkerProcess): string | undefined {
+    const lost = this.#requests.find((request) => request.outcome === "pending");
+    if (lost !== undefined) {
+      return `the request of ${lost.requester} was never answered, with every lease released`;
     }
     if (this.#liveLeases().length > 0) return "a lease outlived its release";
-    const stuck = process.registry.snapshot.virtualDevices.filter(
+    const stuck = process.registry.snapshot.virtualDevices.find(
       (device) =>
         device.state === "reclaiming" || (device.state === "provisioning" && !this.#reaperOwed),
     );
-    if (stuck.length > 0) {
-      return `device ${stuck[0]!.id} stayed ${stuck[0]!.state} with nothing left to run`;
-    }
-    return undefined;
+    if (stuck === undefined) return undefined;
+    return `device ${stuck.id} stayed ${stuck.state} with nothing left to run`;
   }
+}
+
+type Snapshot = WorkerProcess["registry"]["snapshot"];
+
+function leasesBroken(snapshot: Snapshot): string | undefined {
+  const { devices, leases } = snapshot;
+  if (new Set(leases.map((lease) => lease.deviceId)).size !== leases.length) {
+    return "one device is leased twice";
+  }
+  if (new Set(leases.map((lease) => lease.requesterId)).size !== leases.length) {
+    return "one requester holds two leases";
+  }
+  for (const lease of leases) {
+    const state = devices.find((candidate) => candidate.id === lease.deviceId)?.state;
+    if (state !== "leased") return `lease ${lease.id} is on a device in state ${String(state)}`;
+  }
+  return undefined;
+}
+
+function devicesBroken(snapshot: Snapshot): string | undefined {
+  const leased = snapshot.devices.filter((device) => device.state === "leased").length;
+  if (leased !== snapshot.leases.length) return "a device is leased with no lease";
+  const kept = snapshot.virtualDevices.filter((device) => device.state !== "deleted").length;
+  if (kept <= MAX_DEVICES) return undefined;
+  return `${String(kept)} devices exist, over the limit of ${String(MAX_DEVICES)}`;
 }
 
 function noop(): void {}
