@@ -55,6 +55,8 @@ min_free=${SIMLOCK_SLOW_MIN_FREE_GIB:-15}
 # why: the worker lock the daemon takes (ADR 0059); src/slow-e2e.test.ts keeps this default equal to defaultWorkerLockPath.
 worker_lock=${SIMLOCK_SLOW_WORKER_LOCK:-/tmp/simlock-$(id -u)/worker.lock}
 root=$(git rev-parse --show-toplevel)
+# why: the log readers are this script's own siblings, so a status from another checkout reads logs as this script writes them.
+agent_scripts=$(cd "$(dirname "$0")/../.agents/scripts" && pwd)
 
 # why: on Windows 11 `python3` is by default the Microsoft Store alias, which prints "Python was
 # not found" instead of a version; the first of the two that says "Python 3" is the interpreter.
@@ -62,7 +64,7 @@ py=python3
 case $(python3 --version 2>&1) in "Python 3"*) ;; *) py=python ;; esac
 
 helper() {
-  $py - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
+  SIMLOCK_SLOW_SCRIPTS="$agent_scripts" $py - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time
 lock, lane_tmp, root, min_free, worker_lock, tools, starter, command = sys.argv[1:9]
 flags = sys.argv[9:]
@@ -336,7 +338,7 @@ elif command == "status":
         if " SLOW ERROR " in l or " SLOW END failed " in l:
             print(l.split(" SLOW ", 1)[1])
     sys.stdout.flush()
-    not_run = os.path.join(root, ".agents", "scripts", "slow-lane-log.mjs")
+    not_run = os.path.join(os.environ["SIMLOCK_SLOW_SCRIPTS"], "slow-lane-log.mjs")
     if os.path.isfile(not_run) and shutil.which("node"):
         subprocess.run(["node", not_run, "not-run", log])
 EOF
@@ -344,7 +346,7 @@ EOF
 
 case "${1:-}" in
   status | stop | clean | check) helper "$@"; exit $? ;;
-  triage) shift; exec node "$root/.agents/scripts/slow-lane-triage.mjs" "$@" ;;
+  triage) shift; exec node "$agent_scripts/slow-lane-triage.mjs" "$@" ;;
 esac
 
 script=test:e2e:slow

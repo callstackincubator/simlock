@@ -178,6 +178,44 @@ function idleNode(env: NodeJS.ProcessEnv, group = false): number {
 
 const alive = (pid: number) => spawnSync("kill", ["-0", String(pid)]).status === 0;
 
+const APPLE_SILICON = process.platform === "darwin" && process.arch === "arm64";
+
+// why: a lane run on a host whose xcrun is `xcrun` and whose Android tools are fakes; its pnpm
+// prints the progress lines of one iOS test the file skipped and one Android test that passed.
+function laneWith({ dir, runWith }: ReturnType<typeof machine>, xcrun: string) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(dir, "tmp"), { recursive: true });
+  writeFakeCommand(bin, "xcrun", xcrun);
+  writeFakeCommand(bin, "emulator", "#!/bin/sh\n");
+  writeFakeCommand(bin, "adb", "#!/bin/sh\n");
+  writeFakeCommand(
+    bin,
+    "pnpm",
+    [
+      "#!/bin/sh",
+      "echo '2026-11-29T02:00:00.000Z SLOW END skipped 0s e2e/slow-ios-smoke.test.ts > iOS smoke > boots a simulator'",
+      "echo '2026-11-29T02:00:01.000Z SLOW START e2e/slow-android-smoke.test.ts > Android smoke > boots'",
+      "echo '2026-11-29T02:01:00.000Z SLOW END passed 59s e2e/slow-android-smoke.test.ts > Android smoke > boots'",
+      "",
+    ].join("\n"),
+  );
+  const env = {
+    ...fakeCommandEnv(bin),
+    TMPDIR: join(dir, "tmp"),
+    ANDROID_HOME: "",
+    ANDROID_SDK_ROOT: "",
+  };
+  return {
+    env,
+    run: async () => {
+      const log = runWith(env, "e2e/slow-ios-smoke.test.ts").stdout.trim();
+      await until(() => existsSync(`${log}.exit`));
+      return { log, status: runWith(env, "status").stdout };
+    },
+  };
+}
+
 describe("scripts/slow-e2e.sh", () => {
   it("status says idle before any run", () => {
     const { run } = machine();
@@ -212,6 +250,57 @@ describe("scripts/slow-e2e.sh", () => {
       ].join("\n"),
     );
   });
+
+  forks(
+    "a run logs the platforms the host lacks, and status prints a test skipped for one as not run with the reason, never as passed",
+    async () => {
+      const host = machine();
+      const lane = laneWith(
+        host,
+        "#!/bin/sh\nprintf '== Runtimes ==\\ntvOS 27.0 (27.0 - 24J5)\\n'\n",
+      );
+
+      const { log, status } = await lane.run();
+
+      expect(readFileSync(log, "utf8")).toMatch(
+        APPLE_SILICON
+          ? /SLOW PLATFORM ios missing: xcrun simctl lists no iOS runtime\n.*SLOW PLATFORM android present\n/
+          : /SLOW PLATFORM ios missing: not an Apple-silicon Mac\n.*SLOW PLATFORM android present\n/,
+      );
+      expect(status.split("\n").slice(1)).toEqual([
+        "tests: 1 passed, 0 failed, 1 skipped",
+        `not run: ios missing (${APPLE_SILICON ? "xcrun simctl lists no iOS runtime" : "not an Apple-silicon Mac"}): 1 test in e2e/slow-ios-smoke.test.ts`,
+        "",
+      ]);
+      expect(host.runWith(lane.env, "status").status).toBe(0);
+    },
+  );
+
+  it.runIf(process.platform === "darwin" && process.arch === "arm64")(
+    "on a Mac, an xcrun with no simctl is a missing iOS, and a simctl that is there and fails is not: its skipped tests are skipped by their file",
+    async () => {
+      const noSimctl = laneWith(
+        machine(),
+        "#!/bin/sh\necho 'xcrun: error: unable to find utility \"simctl\", not a developer tool or in PATH' >&2\nexit 72\n",
+      );
+      expect((await noSimctl.run()).status).toContain(
+        "not run: ios missing (no simctl): 1 test in e2e/slow-ios-smoke.test.ts",
+      );
+
+      const failing = laneWith(
+        machine(),
+        "#!/bin/sh\necho 'CoreSimulatorService connection became invalid' >&2\nexit 1\n",
+      );
+      const { log, status } = await failing.run();
+
+      expect(readFileSync(log, "utf8")).toContain(
+        "SLOW PLATFORM ios unknown: xcrun simctl list runtimes failed: CoreSimulatorService connection became invalid\n",
+      );
+      expect(status).toContain(
+        "not run: skipped by its file on this machine: 1 test in e2e/slow-ios-smoke.test.ts",
+      );
+    },
+  );
 
   forks(
     "clean stops a process whose environment names the lane's home, removes the home, and leaves other processes alone",
