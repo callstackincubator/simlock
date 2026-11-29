@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `node .agents/scripts/test-lint.mjs [--base <ref>] [--head <ref>] [<files>...]`: the mechanical
-// half of testing rules 5, 6 and 10 and of always-in-scope 8, on the lines <head> (default the
+// half of testing rules 5, 6, 7 and 10 and of always-in-scope 8, on the lines <head> (default the
 // working tree) adds since it left <base> (default origin/main). In a test file (`*.test.ts`,
 // `*.test.tsx`), an added line fails when it
 //
@@ -82,7 +82,13 @@ const LINE_RULES = [
     breaks: (source, n) => boundsRealTime(source.codeLines, n),
   },
   { rule: "budget", applies: (file) => SLOW_LANE.test(file), breaks: boundsSlowTime },
-  { rule: "device", applies: (file) => SLOW_LANE.test(file), breaks: readsNoDevice },
+  // why: a bare `it(` line removed anywhere would excuse any new slow test, so moves are judged.
+  {
+    rule: "device",
+    applies: (file) => SLOW_LANE.test(file),
+    breaks: readsNoDevice,
+    judgesMoved: true,
+  },
   { rule: "skip", applies: () => true, breaks: skips },
   { rule: "vacuous", applies: () => true, breaks: vacuous },
 ];
@@ -105,12 +111,12 @@ function testFindings(changed, split) {
   const rules = LINE_RULES.filter((entry) => entry.applies(source.file));
   const out = [...source.added]
     .sort((a, b) => a - b)
-    .filter((n) => !takeMovedLine(split.removed, source.lines[n - 1]))
-    .flatMap((n) =>
-      rules
-        .filter((entry) => entry.breaks(source, n))
-        .map((entry) => ({ path: source.file, line: n, rule: entry.rule })),
-    );
+    .flatMap((n) => {
+      const moved = takeMovedLine(split.removed, source.lines[n - 1]);
+      return rules
+        .filter((entry) => (!moved || entry.judgesMoved) && entry.breaks(source, n))
+        .map((entry) => ({ path: source.file, line: n, rule: entry.rule }));
+    });
   const internal = internalImportLine(source, split.imported);
   if (internal !== undefined) out.push({ path: source.file, line: internal, rule: "internal" });
   return out;
@@ -221,6 +227,8 @@ function bodyEnd(codeLines, first, indent) {
   for (let i = first + 1; i < codeLines.length; i++) {
     const m = /^([ \t]*)(\S)/.exec(codeLines[i]);
     if (m === null || m[1].length > indent) continue;
+    // why: `): Promise<T> {` closes a wrapped signature and opens the body, so the body goes on.
+    if (")]".includes(m[2]) && /(?:[{([]|=>)\s*$/.test(codeLines[i])) continue;
     return ")]}".includes(m[2]) ? i : i - 1;
   }
   return codeLines.length - 1;

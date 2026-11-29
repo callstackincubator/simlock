@@ -167,6 +167,15 @@ describe("test-lint.mjs", () => {
           "it.runIf(ios)('frames', async () => {",
           "  expect(await streamOf(lease)).toHaveLength(3);",
           "});",
+          "async function leaseAdb(",
+          "  serial: string,",
+          "): Promise<string> {",
+          "  const ignored = serial;",
+          "  return run('adb', ['devices']);",
+          "}",
+          "it('reads through a helper with a wrapped signature', async () => {",
+          "  expect(await leaseAdb('x')).toBe('x');",
+          "});",
           "async function udids() {",
           "  return run('xcrun', ['simctl', 'list']);",
           "}",
@@ -398,10 +407,11 @@ describe("test-lint.mjs", () => {
     expect(lint(repo(before, after))).toEqual({ status: 1, lines: [`${line}: ${BOUND}`] });
   });
 
-  it("testing 5, 6 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds", () => {
+  it("testing 5, 6, 7 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds, and a slow test that reads no device even when the diff removes the same line", () => {
     const dir = repo(
       {
         ...LEASING_INDEX,
+        "e2e/queue.test.ts": file("it(", "  'queues',", "  async () => {},", ");"),
         "src/leasing/queue.test.ts": file(
           'import { admit } from "./queue.js";',
           "it('admits', () => {});",
@@ -419,6 +429,8 @@ describe("test-lint.mjs", () => {
           "it('rejects', () => { expect(admit()).rejects.toBeInstanceOf(Error); });",
           "it.skip('plans', () => {});",
         ),
+        "e2e/queue.test.ts": file("// emptied"),
+        "e2e/slow-queue.test.ts": file("it(", "  'leases',", "  async () => {},", ");"),
       },
     );
 
@@ -426,6 +438,7 @@ describe("test-lint.mjs", () => {
 
     expect(result.status).toBe(1);
     expect(result.lines).toEqual([
+      `e2e/slow-queue.test.ts:1: ${DEVICE}`,
       `src/leasing/queue-rejects.test.ts:4: ${SKIP}`,
       `src/leasing/queue-rejects.test.ts:2: ${INTERNAL}`,
     ]);
