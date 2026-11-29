@@ -25,17 +25,34 @@ export function write(name: string, text: string): string {
   return file;
 }
 
-export function lint(args: string[]) {
+function run(script: string, args: string[]) {
   try {
-    const stdout = execFileSync(process.execPath, [SCRIPT, ...args], {
+    const stdout = execFileSync(process.execPath, [script, ...args], {
       cwd: ROOT,
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    return { status: 0, lines: stdout.split("\n").filter((l) => l !== "") };
+    return { status: 0, stdout, stderr: "" };
   } catch (error) {
-    const failed = error as { status: number; stdout: string };
-    return { status: failed.status, lines: failed.stdout.split("\n").filter((l) => l !== "") };
+    return error as { status: number; stdout: string; stderr: string };
   }
+}
+
+export function lint(args: string[]) {
+  const { status, stdout } = run(SCRIPT, args);
+  return { status, lines: stdout.split("\n").filter((l) => l !== "") };
+}
+
+export function skeleton(body: string, task: string) {
+  const world = write("world.json", JSON.stringify({ 200: { body } }));
+  const { status, stdout, stderr } = run(join(ROOT, ".agents", "scripts", "spec-body.mjs"), [
+    "task-skeleton",
+    "200",
+    task,
+    "--world",
+    world,
+  ]);
+  return { status, stdout, stderr: stderr.trim() };
 }
 
 export function lintTask(body: string, parent: string | null = FEATURE) {

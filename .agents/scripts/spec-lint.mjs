@@ -61,6 +61,7 @@ import {
   bullets,
   cells,
   dependsOn,
+  designRows,
   graph,
   IS_FOOTER,
   issues,
@@ -71,6 +72,7 @@ import {
   splitBody,
   stripComments,
   tables,
+  taskNumbers,
 } from "./spec-body.mjs";
 import {
   CANNOT_SPLIT,
@@ -94,7 +96,6 @@ import {
   namedPaths,
   pathRefs,
   squash,
-  taskNumbers,
   text,
 } from "./spec-lint-text.mjs";
 
@@ -476,30 +477,6 @@ function checkOwnBehaviours() {
   const rows = behaviourRows(parent);
   if (rows === null) return;
   checkTaskRows({ number, body }, rows);
-}
-
-function designRows(p) {
-  const out = [];
-  for (const [name, prefix] of DESIGN) {
-    const s = section(p, name, 2);
-    for (const table of s === undefined ? [] : tables(s.lines)) {
-      if (table.header[0] !== "Id") continue;
-      const at = (start) => table.header.findIndex((h) => h.startsWith(start));
-      for (const row of table.rows) {
-        out.push({
-          id: row[0],
-          name,
-          prefix,
-          taskCell: row[at("Task")] ?? "",
-          tasks: taskNumbers(row[at("Task")]),
-          users: taskNumbers(row[at("Used by")]),
-          usedCell: row[at("Used by")] ?? "",
-          step: row[at("Schema step")] ?? null,
-        });
-      }
-    }
-  }
-  return out;
 }
 
 function checkRows(design) {

@@ -1,6 +1,14 @@
 // What `spec-lint.mjs` and `runnable.mjs` share: reading a feature or task body as GitHub holds
-// it, splitting it by heading, and walking the Depends on graph of a feature's tasks. Not run on
-// its own.
+// it, splitting it by heading, and walking the Depends on graph of a feature's tasks.
+//
+// `node .agents/scripts/spec-body.mjs task-skeleton <feature> <task> [--world <f>]` prints the
+// task template with what the feature's design tables already say filled in. <task> is the
+// name the Task cells use: `T2` before the task is posted, its issue number after. Filled in:
+// `Part of`, Rows (each row whose Task cell names the task, and each Existing code row whose
+// Handled by names the task or one of its rows, or every one when the feature has one task),
+// one Tests line per Behaviours row, and Depends on (the task of each Stored state or
+// Interfaces row whose Used by names the task). Exit 1 when no Behaviours row names the task,
+// 2 on a usage error.
 //
 // An issue is `{ number, state, labels, assignees, parent, body, subIssues, prs }`: `state` is
 // `open` or `closed`, `labels` and `assignees` are names, `parent` a number or null, `subIssues`
@@ -9,6 +17,10 @@
 // issue }`) without touching GitHub; a number GitHub does not know is absent from the result.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { DESIGN, ROOT } from "./spec-lint-patterns.mjs";
 
 export const IS_FOOTER = /^[*_]Written by an agent\.[*_]$/;
 
@@ -251,4 +263,106 @@ export function graph(tasks, known) {
 
 export function printFinding(f) {
   console.log(`${f.level} ${f.issue ?? "-"} ${f.section}: ${f.text}`);
+}
+
+export function taskNumbers(cell) {
+  return [...(cell ?? "").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+}
+
+export function designRows(p) {
+  const out = [];
+  for (const [name, prefix] of DESIGN) {
+    const s = section(p, name, 2);
+    for (const table of s === undefined ? [] : tables(s.lines)) {
+      if (table.header[0] !== "Id") continue;
+      const at = (start) => table.header.findIndex((h) => h.startsWith(start));
+      for (const row of table.rows) {
+        out.push({
+          id: row[0],
+          name,
+          prefix,
+          taskCell: row[at("Task")] ?? "",
+          tasks: taskNumbers(row[at("Task")]),
+          users: taskNumbers(row[at("Used by")]),
+          usedCell: row[at("Used by")] ?? "",
+          step: row[at("Schema step")] ?? null,
+          handledCell: row[at("Handled by")] ?? "",
+          line: [row[at("Behaviour")], row[at("Cases")]].filter(Boolean).join(": "),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const names = (cell, task) => new RegExp(`(?<![\\w#])${task}(?!\\d)`).test(cell);
+
+function skeletonParts(rows, task) {
+  const own = rows.filter((r) => names(r.taskCell, task));
+  const ids = new Set(own.map((r) => r.id));
+  const alone = own.length === rows.filter((r) => r.prefix !== "X").length;
+  const handles = (r) =>
+    alone ||
+    names(r.handledCell, task) ||
+    (r.handledCell.match(/\b[BSI]\d+\b/g) ?? []).some((id) => ids.has(id));
+  const mine = [...own, ...rows.filter((r) => r.prefix === "X" && handles(r))];
+  const providers = rows
+    .filter((r) => "SI".includes(r.prefix) && names(r.usedCell, task) && !ids.has(r.id))
+    .map((r) => r.taskCell.replaceAll("`", "").trim());
+  return {
+    rows: DESIGN.map(([name, prefix]) => [name, mine.filter((r) => r.prefix === prefix)])
+      .filter(([, list]) => list.length > 0)
+      .map(([name, list]) => `- ${name}: ${list.map((r) => r.id).join(", ")}`),
+    tests: own
+      .filter((r) => r.prefix === "B")
+      .map((r) => `- ${r.id}: ${r.line.replaceAll("\\|", "|")}`),
+    depends: [...new Set(providers)].map((t) => `- ${t}`),
+  };
+}
+
+export function taskSkeleton(feature, task) {
+  const parts = skeletonParts(designRows(splitBody(feature.body)), task);
+  if (parts.tests.length === 0) return null;
+  const template = readFileSync(join(ROOT, "docs", "internal", "templates", "task.md"), "utf8");
+  const fill = (text, pattern, lines) => {
+    if (!pattern.test(text)) throw new Error(`task.md no longer matches ${pattern}`);
+    return text.replace(pattern, (_all, head) => `${head}${lines.join("\n")}`);
+  };
+  let out = template.replace(/\r/g, "").replace(/^<!--[\s\S]*?-->\n+/, "");
+  out = fill(out, /(Part of )#NNN\./, [`#${feature.number}.`]);
+  out = fill(out, /(### Rows\n\n)<!--[\s\S]*?-->/, parts.rows);
+  out = fill(out, /(### Tests\n\n<!--[\s\S]*?-->\n\n)- \.\.\./, parts.tests);
+  return fill(out, /(## Depends on\n\n)<!--[\s\S]*?-->\n\n- #NNN\n/, [
+    ...parts.depends,
+    ...(parts.depends.length > 0 ? [""] : []),
+  ]);
+}
+
+function main(argv) {
+  const at = argv.indexOf("--world");
+  const world = at === -1 ? null : readWorld(argv.splice(at, 2)[1] ?? null);
+  const [command, number, name] = argv;
+  const task = /^\d+$/.test(name ?? "") ? `#${name}` : name;
+  if (
+    command !== "task-skeleton" ||
+    !/^\d+$/.test(number ?? "") ||
+    !/^(T|#)\d+$/.test(task ?? "")
+  ) {
+    console.error("usage: spec-body.mjs task-skeleton <feature> <T<n> | issue> [--world <f>]");
+    return 2;
+  }
+  const feature = issues([Number(number)], world).get(Number(number));
+  const out = feature === undefined ? null : taskSkeleton(feature, task);
+  if (out === null) {
+    console.error(
+      `spec-body: no Behaviours row of #${number} names ${task}; name it in a Task cell`,
+    );
+    return 1;
+  }
+  process.stdout.write(out);
+  return 0;
+}
+
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
+  process.exitCode = main(process.argv.slice(2));
 }

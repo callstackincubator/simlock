@@ -59,10 +59,6 @@ export function namedPaths(lines) {
   );
 }
 
-export function taskNumbers(cell) {
-  return [...(cell ?? "").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-}
-
 // why: Existing code says `none` under its Commit and Searches lines, so the word is looked for
 // on a line of its own, never inside a sentence.
 export function isNone(s) {
