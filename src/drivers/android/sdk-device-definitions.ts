@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { inflateRawSync } from "node:zlib";
+import { crc32, inflateRawSync } from "node:zlib";
 
 import type { Filesystem } from "../../ports/index.js";
 
@@ -16,34 +16,83 @@ const LOCAL_FILE_HEADER = 0x04034b50;
 const STORED = 0;
 const DEFLATED = 8;
 
-/** why: the bounds of one read: bytes read from one jar, and bytes its definitions decompress to, in total. */
+/** why: the bounds of one read: bytes read from one jar, bytes its definitions decompress to in total, and the time the whole read may take. */
 export interface SdkDefinitionLimits {
   readonly jarBytes: number;
   readonly definitionBytes: number;
+  readonly timeoutMs: number;
 }
 
 const DEFAULT_LIMITS: SdkDefinitionLimits = {
-  jarBytes: 32 * 1024 ** 2,
   definitionBytes: 16 * 1024 ** 2,
+  jarBytes: 32 * 1024 ** 2,
+  timeoutMs: 2_000,
 };
 
+type Deprecation = ReadonlyMap<string, boolean>;
+
 /**
- * why: Reads which SDK device definitions are deprecated, keyed by the id `avdmanager list device`
- * prints for them (`<d:id>`, else `<d:name>`). Tries each candidate jar in turn and answers from
- * the first that yields definitions; `undefined` when none does, and the caller then omits
- * `legacy` rather than guessing.
+ * why: Which SDK device definitions are deprecated, keyed by the id `avdmanager list device` prints
+ * for them (`<d:id>`, else `<d:name>`). Each read tries the candidate jars in turn and answers from
+ * the first that yields definitions, or `undefined` when none does or the read passes its time
+ * bound; the caller then omits `legacy` rather than guessing. Only a successful read is kept, keyed
+ * by the jar's path, size and modification time, so a failed one is tried again and an SDK update
+ * is read anew.
  */
-export async function readSdkDeviceDeprecation(
-  filesystem: Filesystem,
-  avdmanager: string,
-  limits: SdkDefinitionLimits = DEFAULT_LIMITS,
-): Promise<ReadonlyMap<string, boolean> | undefined> {
-  for (const path of await candidateJars(filesystem, avdmanager)) {
-    const bytes = await readBounded(filesystem, path, limits.jarBytes);
-    const deprecation = bytes === undefined ? undefined : deprecationOf(bytes, limits);
-    if (deprecation !== undefined) return deprecation;
+export class SdkDeviceDefinitions {
+  readonly #avdmanager: string;
+  readonly #filesystem: Filesystem;
+  readonly #limits: SdkDefinitionLimits;
+  #kept: { readonly key: string; readonly deprecation: Deprecation } | undefined;
+
+  constructor(
+    filesystem: Filesystem,
+    avdmanager: string,
+    limits: SdkDefinitionLimits = DEFAULT_LIMITS,
+  ) {
+    this.#avdmanager = avdmanager;
+    this.#filesystem = filesystem;
+    this.#limits = limits;
   }
-  return undefined;
+
+  async deprecation(): Promise<Deprecation | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), this.#limits.timeoutMs);
+      timer.unref();
+    });
+    try {
+      return await Promise.race([this.#read(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #read(): Promise<Deprecation | undefined> {
+    for (const path of await candidateJars(this.#filesystem, this.#avdmanager)) {
+      const key = await this.#keyOf(path);
+      if (key === undefined) continue;
+      if (this.#kept?.key === key) return this.#kept.deprecation;
+      const bytes = await readBounded(this.#filesystem, path, this.#limits.jarBytes);
+      const deprecation = bytes === undefined ? undefined : deprecationOf(bytes, this.#limits);
+      if (deprecation !== undefined) {
+        this.#kept = { deprecation, key };
+        return deprecation;
+      }
+    }
+    return undefined;
+  }
+
+  async #keyOf(path: string): Promise<string | undefined> {
+    try {
+      const stat = await this.#filesystem.stat(path);
+      return stat.kind === "file"
+        ? JSON.stringify([path, stat.size, stat.modifiedAtMs])
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 }
 
 /**
@@ -66,10 +115,7 @@ async function candidateJars(filesystem: Filesystem, avdmanager: string): Promis
   ];
 }
 
-function deprecationOf(
-  jar: Buffer,
-  limits: SdkDefinitionLimits,
-): ReadonlyMap<string, boolean> | undefined {
+function deprecationOf(jar: Buffer, limits: SdkDefinitionLimits): Deprecation | undefined {
   try {
     const deprecation = new Map<string, boolean>();
     let budget = limits.definitionBytes;
@@ -140,6 +186,7 @@ interface ZipEntry {
   readonly localOffset: number;
   readonly method: number;
   readonly compressedSize: number;
+  readonly crc: number;
 }
 
 /** why: where each device definition file of a zip archive is; throws on a malformed archive. */
@@ -157,6 +204,7 @@ function definitionEntries(zip: Buffer): ZipEntry[] {
     if (DEFINITION_ENTRY.test(name)) {
       entries.push({
         compressedSize: zip.readUInt32LE(offset + 20),
+        crc: zip.readUInt32LE(offset + 16),
         localOffset: zip.readUInt32LE(offset + 42),
         method: zip.readUInt16LE(offset + 10),
       });
@@ -174,22 +222,25 @@ function endOfCentralDirectory(zip: Buffer): number {
   throw new Error("zip end of central directory not found");
 }
 
-/** why: one entry's bytes; throws once they would pass what is left of the read's budget. */
+/** why: one entry's bytes, checked against its CRC-32; throws once they would pass what is left of the read's budget. */
 function entryBytes(zip: Buffer, entry: ZipEntry, budget: number): Buffer {
-  const { compressedSize, localOffset, method } = entry;
+  const { compressedSize, crc, localOffset, method } = entry;
   if (zip.readUInt32LE(localOffset) !== LOCAL_FILE_HEADER) {
     throw new Error("zip local file header signature mismatch");
   }
   const start =
     localOffset + 30 + zip.readUInt16LE(localOffset + 26) + zip.readUInt16LE(localOffset + 28);
   const data = zip.subarray(start, start + compressedSize);
+  let bytes: Buffer;
   if (method === STORED) {
-    if (data.length > budget) throw new Error("device definitions pass the decompressed bound");
-    return data;
+    bytes = data;
+  } else if (method === DEFLATED) {
+    // why: one byte past the budget is enough to know it is passed; zlib throws beyond that.
+    bytes = inflateRawSync(data, { maxOutputLength: budget + 1 });
+  } else {
+    throw new Error(`zip compression method ${method} is not supported`);
   }
-  if (method === DEFLATED) {
-    // why: `maxOutputLength` makes zlib throw a RangeError instead of growing past the budget.
-    return inflateRawSync(data, { maxOutputLength: Math.max(1, budget) });
-  }
-  throw new Error(`zip compression method ${method} is not supported`);
+  if (bytes.length > budget) throw new Error("device definitions pass the decompressed bound");
+  if (crc32(bytes) !== crc) throw new Error("zip entry CRC-32 mismatch");
+  return bytes;
 }

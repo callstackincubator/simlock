@@ -2,17 +2,27 @@ import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem } from "../../ports/index.js";
 
-import { readSdkDeviceDeprecation } from "./sdk-device-definitions.js";
+import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import { ANDROID_SDK_ROOT as sdk, deviceDefinitionsJar, writeFileBytes } from "./testing.js";
 
 const cmdlineTools = `${sdk}/cmdline-tools/latest`;
 const avdmanager = `${cmdlineTools}/bin/avdmanager`;
-const limits = { definitionBytes: 1000, jarBytes: 4096 };
+const coreJar = `${cmdlineTools}/lib/sdklib/sdklib.core.jar`;
+const toolsJar = `${cmdlineTools}/lib/sdklib/tools.sdklib.jar`;
+const limits = { definitionBytes: 1000, jarBytes: 4096, timeoutMs: 1_000 };
 
 const device = (id: string, deprecated = false) =>
   `<d:device deprecated="${deprecated}"><d:name>${id} name</d:name><d:id>${id}</d:id></d:device>`;
 const validJar = deviceDefinitionsJar({ "nexus.xml": device("pixel_5", true) });
 const expected = new Map([["pixel_5", true]]);
+
+/** why: a stored entry whose bytes no longer match its CRC-32, while its XML still parses. */
+function crcBrokenJar(): Buffer {
+  const jar = deviceDefinitionsJar({ "nexus.xml": device("pixel_7", true) }, ["nexus.xml"]);
+  const at = jar.indexOf("pixel_7 name");
+  jar.write("pixel_8 name", at);
+  return jar;
+}
 
 /** why: a file whose stat size understates what its read streams, as one that grows mid-read does. */
 class UnderstatedFilesystem extends MemoryFilesystem {
@@ -22,41 +32,66 @@ class UnderstatedFilesystem extends MemoryFilesystem {
   }
 }
 
-async function planted(
+/** why: a jar whose open never answers, as one on a stalled mount does; it counts the opens. */
+class StalledFilesystem extends MemoryFilesystem {
+  opens = 0;
+  override async openFile(): ReturnType<MemoryFilesystem["openFile"]> {
+    this.opens += 1;
+    return new Promise(() => {});
+  }
+}
+
+class CountingFilesystem extends MemoryFilesystem {
+  opens = 0;
+  override async openFile(path: string): ReturnType<MemoryFilesystem["openFile"]> {
+    this.opens += 1;
+    return super.openFile(path);
+  }
+}
+
+async function planted<Fs extends MemoryFilesystem>(
   files: Readonly<Record<string, Buffer>>,
-  filesystem = new MemoryFilesystem(),
-): Promise<MemoryFilesystem> {
-  for (const [path, bytes] of Object.entries(files)) await writeFileBytes(filesystem, path, bytes);
+  filesystem: Fs,
+): Promise<Fs> {
+  for (const [path, bytes] of Object.entries(files)) {
+    if (await filesystem.exists(path)) await filesystem.rm(path);
+    await writeFileBytes(filesystem, path, bytes);
+  }
   return filesystem;
 }
 
-describe("readSdkDeviceDeprecation", () => {
+const read = async (
+  files: Readonly<Record<string, Buffer>>,
+  tool = avdmanager,
+  filesystem: MemoryFilesystem = new MemoryFilesystem(),
+) => new SdkDeviceDefinitions(await planted(files, filesystem), tool, limits).deprecation();
+
+// why: pure logic with many cases (candidate jars, archive bounds, CRCs, the time bound, what is
+// kept) that the catalog's surface, which only shows `legacy` present or absent, cannot tell apart.
+describe("SdkDeviceDefinitions", () => {
   it.each([
     {
-      avdmanager: `${sdk}/tools/bin/avdmanager`,
       case: "an sdklib jar straight in the legacy tools package's lib",
       files: { [`${sdk}/tools/lib/sdklib-26.0.0.jar`]: validJar },
+      tool: `${sdk}/tools/bin/avdmanager`,
     },
     {
-      avdmanager,
       case: "tools.sdklib.jar after a corrupt sdklib.core.jar",
-      files: {
-        [`${cmdlineTools}/lib/sdklib/sdklib.core.jar`]: Buffer.from("not a zip archive"),
-        [`${cmdlineTools}/lib/sdklib/tools.sdklib.jar`]: validJar,
-      },
+      files: { [coreJar]: Buffer.from("not a zip archive"), [toolsJar]: validJar },
+      tool: avdmanager,
     },
     {
-      avdmanager,
       case: "tools.sdklib.jar after a sdklib.core.jar with no device definitions",
-      files: {
-        [`${cmdlineTools}/lib/sdklib/sdklib.core.jar`]: deviceDefinitionsJar({}),
-        [`${cmdlineTools}/lib/sdklib/tools.sdklib.jar`]: validJar,
-      },
+      files: { [coreJar]: deviceDefinitionsJar({}), [toolsJar]: validJar },
+      tool: avdmanager,
     },
-  ])("answers from $case", async ({ avdmanager: tool, files }) => {
-    await expect(readSdkDeviceDeprecation(await planted(files), tool, limits)).resolves.toEqual(
-      expected,
-    );
+    {
+      case: "tools.sdklib.jar after a sdklib.core.jar whose entry fails its CRC-32",
+      files: { [coreJar]: crcBrokenJar(), [toolsJar]: validJar },
+      tool: avdmanager,
+    },
+  ])("answers from $case", async ({ files, tool }) => {
+    await expect(read(files, tool)).resolves.toEqual(expected);
   });
 
   const twoEntries = {
@@ -85,28 +120,55 @@ describe("readSdkDeviceDeprecation", () => {
       jar: deviceDefinitionsJar(twoEntries, ["a.xml", "b.xml"]),
     },
   ])("answers nothing for $case", async ({ filesystem, jar }) => {
-    const files = { [`${cmdlineTools}/lib/sdklib/sdklib.core.jar`]: jar };
-
-    await expect(
-      readSdkDeviceDeprecation(await planted(files, filesystem), avdmanager, limits),
-    ).resolves.toBeUndefined();
+    await expect(read({ [coreJar]: jar }, avdmanager, filesystem)).resolves.toBeUndefined();
   });
 
-  it("reads each of the same two definitions when they fit definitionBytes together", async () => {
-    const files = {
-      [`${cmdlineTools}/lib/sdklib/sdklib.core.jar`]: deviceDefinitionsJar({
-        "a.xml": device("pixel_5").padEnd(400),
-        "b.xml": device("pixel_6", true).padEnd(400),
-      }),
-    };
+  it.each([
+    { bytes: limits.definitionBytes, answer: new Map([["pixel_5", false]]) },
+    { bytes: limits.definitionBytes + 1, answer: undefined },
+  ])(
+    "with definitions of $bytes bytes against a bound of 1000 answers $answer",
+    async ({ bytes, answer }) => {
+      // why: the first entry spends the whole budget, so the second is the one byte past it, or nothing.
+      const jar = deviceDefinitionsJar({
+        "a.xml": device("pixel_5").padEnd(limits.definitionBytes),
+        "b.xml": "".padEnd(bytes - limits.definitionBytes),
+      });
 
-    await expect(
-      readSdkDeviceDeprecation(await planted(files), avdmanager, limits),
-    ).resolves.toEqual(
-      new Map([
-        ["pixel_5", false],
-        ["pixel_6", true],
-      ]),
+      await expect(read({ [coreJar]: jar })).resolves.toEqual(answer);
+    },
+  );
+
+  it("answers nothing once the read passes its time bound, and starts a new read on the next call", async () => {
+    const filesystem = await planted({ [coreJar]: validJar }, new StalledFilesystem());
+    const definitions = new SdkDeviceDefinitions(filesystem, avdmanager, {
+      ...limits,
+      timeoutMs: 10,
+    });
+
+    await expect(definitions.deprecation()).resolves.toBeUndefined();
+    await expect(definitions.deprecation()).resolves.toBeUndefined();
+    expect(filesystem.opens).toBe(2);
+  });
+
+  it("keeps only a successful read, until the jar's size or modification time changes", async () => {
+    const filesystem = await planted(
+      { [coreJar]: Buffer.from("not a zip") },
+      new CountingFilesystem(),
     );
+    const definitions = new SdkDeviceDefinitions(filesystem, avdmanager, limits);
+
+    await expect(definitions.deprecation()).resolves.toBeUndefined();
+    await planted({ [coreJar]: validJar }, filesystem);
+    await expect(definitions.deprecation()).resolves.toEqual(expected);
+    const opensAfterSuccess = filesystem.opens;
+    await expect(definitions.deprecation()).resolves.toEqual(expected);
+    expect(filesystem.opens).toBe(opensAfterSuccess);
+
+    await planted(
+      { [coreJar]: deviceDefinitionsJar({ "a.xml": device("pixel_9_pro", true) }) },
+      filesystem,
+    );
+    await expect(definitions.deprecation()).resolves.toEqual(new Map([["pixel_9_pro", true]]));
   });
 });

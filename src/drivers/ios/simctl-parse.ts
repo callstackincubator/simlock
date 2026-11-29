@@ -136,8 +136,11 @@ function versionIntOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+/** why: simctl packs a version into 32 bits (unbounded is 0xFFFFFFFF); anything outside is not simctl's word. */
 function isVersionInt(value: unknown): boolean {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xff_ff_ff_ff
+  );
 }
 
 function parseSupportedDeviceTypeIds(value: unknown): ReadonlySet<string> {

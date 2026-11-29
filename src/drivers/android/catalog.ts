@@ -22,7 +22,7 @@ import {
 } from "./device-profile-source.js";
 import { fits } from "./image-fit.js";
 import { LibraryDeviceProfileSource } from "./profiles/index.js";
-import { readSdkDeviceDeprecation } from "./sdk-device-definitions.js";
+import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import {
   AndroidImageTagMissingError,
   compareApiLevels,
@@ -65,8 +65,7 @@ export interface CatalogOptions extends ProfileSourceInputs {
 export class Catalog {
   readonly #avdmanager: string;
   readonly #avdmanagerDevices: AvdmanagerDeviceList;
-  readonly #filesystem: Filesystem;
-  #sdkDeprecation: Promise<ReadonlyMap<string, boolean> | undefined> | undefined;
+  readonly #sdkDefinitions: SdkDeviceDefinitions;
   readonly #deviceProfiles: DeviceProfileRegistry;
   readonly #profileSources: ReturnType<typeof defaultDeviceProfileSources> | undefined;
   readonly #resolvedProfiles = new Map<string, DeviceProfile>();
@@ -74,7 +73,7 @@ export class Catalog {
 
   constructor(options: CatalogOptions) {
     this.#avdmanager = options.avdmanager;
-    this.#filesystem = options.filesystem;
+    this.#sdkDefinitions = new SdkDeviceDefinitions(options.filesystem, options.avdmanager);
     this.#systemImages = options.systemImages;
     this.#avdmanagerDevices = new AvdmanagerDeviceList({
       avdmanager: options.avdmanager,
@@ -131,7 +130,7 @@ export class Catalog {
     const [{ catalog, modelProfiles }, images, deprecation] = await Promise.all([
       this.#deviceProfiles.catalogWithProfiles(),
       this.#systemImages.installedImages(),
-      this.#readSdkDeprecation(),
+      this.#sdkDefinitions.deprecation(),
     ]);
     const { customModels, modelAliases, modelClasses, models } = catalog;
     const runtimes = installedApiLevels(images);
@@ -159,12 +158,6 @@ export class Catalog {
       models: [...models],
       runtimes,
     };
-  }
-
-  /** why: read once per driver: the definitions change only with the cmdline-tools install. */
-  #readSdkDeprecation(): Promise<ReadonlyMap<string, boolean> | undefined> {
-    this.#sdkDeprecation ??= readSdkDeviceDeprecation(this.#filesystem, this.#avdmanager);
-    return this.#sdkDeprecation;
   }
 
   /** why: the profile `resolveSpec` chose for this model name, else the one the registry resolves now. */
