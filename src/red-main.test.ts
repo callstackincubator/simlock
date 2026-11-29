@@ -185,21 +185,33 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     expect(result).toEqual({ status: 0, out: "red-main: main is green\n", calls: "" });
   });
 
-  it("reruns the failed jobs of a run where only flaky tests failed, once", () => {
-    const main = { ...BROKEN, logs: { 9: fails(FLAKY) } };
-    const first = script("red-main.mjs", main);
-    const second = script("red-main.mjs", {
-      ...main,
-      runs: [{ id: 9, sha: "c2", conclusion: "failure", attempt: 2 }, ...main.runs.slice(1)],
-    });
+  it("reruns the failed jobs of a run's first try when what was pushed reaches no failed test", () => {
+    const result = script("red-main.mjs", { ...BROKEN, logs: { 9: fails(FLAKY) + fails(QUEUE) } });
 
-    expect(first).toEqual({
+    expect(result).toEqual({
       status: 0,
-      out: "red-main: run 9 reran its failed jobs: only flaky tests failed (1)\n",
+      out: "red-main: run 9 reran its failed jobs: what was pushed reaches no failed test (1 flaky, 1 unknown)\n",
       calls: "rerun 9\n",
     });
-    expect(second.calls).toBe("");
-    expect(second.out).toContain("failed on flaky tests only, again (attempt 2)");
+  });
+
+  it("on a second try leaves a run that failed on flaky tests only, and files a bug for one with an unknown failure", () => {
+    const again = (log: string): Main => ({
+      ...BROKEN,
+      logs: { 9: log },
+      runs: [{ id: 9, sha: "c2", conclusion: "failure", attempt: 2 }, ...BROKEN.runs.slice(1)],
+    });
+    const flaky = script("red-main.mjs", again(fails(FLAKY)));
+    const unknown = script("red-main.mjs", again(fails(FLAKY) + fails(QUEUE)));
+
+    expect(flaky).toEqual({
+      status: 0,
+      out: "red-main: run 9 failed on flaky tests only, again (attempt 2); left to their flaky-test issues\n",
+      calls: "",
+    });
+    expect(unknown.out).toBe("red-main: run 9 filed #77 naming c2\n");
+    expect(unknown.calls).toContain(`title=main is red: ${QUEUE}\n`);
+    expect(unknown.calls).not.toContain("rerun");
   });
 
   it("files a bug:new naming the commits since green and each failure, and asks for the revert of the one fast-track merge whose diff reaches a failed test", () => {
@@ -239,10 +251,6 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     ["the bug was set ready by the maintainer", { labels: { 30: ["bug:ready"] } }],
     ["the merge was a task's", { merged: { c2: { number: 40, ref: "task/30" } } }],
     ["the commit merged no pull request", { merged: {} }],
-    [
-      "no failed test is reached by the diff",
-      { pushed: { "c1..c2": { files: ["docs/internal/DELIVERY.md"], commits: ["c2"] } } },
-    ],
     [
       "more than one commit was pushed since green",
       { pushed: { "c1..c2": { files: ["src/leasing/lease.ts"], commits: ["c15", "c2"] } } },
@@ -297,7 +305,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     });
     expect(flaky).toEqual({
       status: 0,
-      out: "red-main: run 9 would rerun its failed jobs: only flaky tests failed (1)\n",
+      out: "red-main: run 9 would rerun its failed jobs: what was pushed reaches no failed test (1 flaky, 0 unknown)\n",
       calls: "",
     });
   });

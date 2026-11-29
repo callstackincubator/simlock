@@ -6,10 +6,12 @@
 // It sorts the failures with `ci-triage.mjs --branch main` and prints one line per failed run,
 // `red-main: run <id> <what it did>`, or `red-main: main is green`:
 //
-//   only `flaky` tests failed     reruns the failed jobs, once; a run that already had a second
-//                                 attempt is left to the tests' `flaky-test` issues
-//   anything else                 opens a `bug:new` issue titled `main is red: <first failure>`
-//                                 that names the last green commit, every commit pushed since
+//   no failure is `reach`, and    reruns the failed jobs
+//   it is the run's first try
+//   only `flaky` tests failed,    left to the tests' `flaky-test` issues
+//   on a second try
+//   anything else: a `reach`, or  opens a `bug:new` issue titled `main is red: <first failure>`
+//   an `unknown` on a second try  that names the last green commit, every commit pushed since
 //                                 and each failure with its class. An open issue with that title
 //                                 start, that green commit and one of the failures is the same
 //                                 breakage: nothing is filed twice
@@ -69,7 +71,15 @@ function failedRuns() {
 
 function react(r) {
   const broken = r.tests.filter((t) => t.cls !== "flaky");
-  if (broken.length === 0) return rerun(r);
+  const attempt = api("GET", `actions/runs/${r.id}`).run_attempt;
+  if (attempt === 1 && !broken.some((t) => t.cls === "reach")) return rerun(r, broken);
+  if (broken.length === 0) {
+    return `failed on flaky tests only, again (attempt ${attempt}); left to their flaky-test issues`;
+  }
+  return file(r, broken);
+}
+
+function file(r, broken) {
   const known = openIssues().find(
     (i) =>
       i.title.startsWith(TITLE) &&
@@ -99,13 +109,11 @@ function react(r) {
   return `filed #${bug} ${named}${guilty === null ? "" : revert(r, guilty, bug)}`;
 }
 
-function rerun(r) {
-  const attempt = api("GET", `actions/runs/${r.id}`).run_attempt;
-  if (attempt > 1) {
-    return `failed on flaky tests only, again (attempt ${attempt}); left to their flaky-test issues`;
-  }
+// why: a failure the pushed diff does not reach is far more often a test that fails now and
+// then than a break, and a second try tells the two apart for the price of one job.
+function rerun(r, broken) {
   if (!dryRun) run("gh", ["run", "rerun", r.id, "--failed", "-R", nwo]);
-  return `${dryRun ? "would rerun" : "reran"} its failed jobs: only flaky tests failed (${r.tests.length})`;
+  return `${dryRun ? "would rerun" : "reran"} its failed jobs: what was pushed reaches no failed test (${r.tests.length - broken.length} flaky, ${broken.length} unknown)`;
 }
 
 function openIssues() {
