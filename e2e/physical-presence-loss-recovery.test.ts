@@ -91,8 +91,6 @@ describe("a physical reclaim that fails while the device is gone makes it absent
   });
 });
 
-describe("a quarantined physical device that is gone keeps its retries until it is back", () => {});
-
 describe("a daemon restart alone never ends a physical lease", () => {
   it("a daemon restarted with a leased physical device present keeps the lease, and a renew succeeds", async () => {
     const env = await startPresence([{ script: { present: true }, seed: LEASED }], {
