@@ -12,11 +12,12 @@
 //     or any run whose rerun passed
 //   Would file: one line per `flaky-test` issue it would open
 //
-// A test file gets an issue when its tests failed in two or more of those runs and no open
-// `flaky-test` issue names the file (by base name, as ci-triage.mjs matches). A run from before
-// a closed `flaky-test` issue that names the file was closed does not count: that flake was
-// fixed. At most 8 `flaky-test` issues are open at once: it opens only as many as fit, worst
-// first. Without `--file` it opens nothing. A new issue carries `bug:new` and `flaky-test`.
+// A test file gets an issue when its tests failed in two or more of those runs, one of them in
+// the window's last 7 days, and no open `flaky-test` issue names the file (by base name, as
+// ci-triage.mjs matches). A run from before a closed `flaky-test` issue that names the file
+// was closed does not count: that flake was fixed. At most 8 `flaky-test` issues are open at
+// once: it opens only as many as fit, the most failures in the last 7 days first. Without
+// `--file` it opens nothing. A new issue carries `bug:new` and `flaky-test`.
 //
 // A run counts by its last attempt. GitHub is read through `gh api`: the workflow's runs of the
 // window, the jobs of each finished `main` push and of each rerun, and the log of each failed
@@ -36,6 +37,7 @@ import { repository } from "./cli-args.mjs";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_CAP = 8;
 const MIN_RUNS = 2;
+const RECENT_DAYS = 7;
 const TOP = 10;
 const PARALLEL = 8;
 const SUMMARY_JOBS = /^(Quality|Console)$/;
@@ -116,7 +118,8 @@ function failingTests(mainRuns, passes, tests) {
     .sort((a, b) => b.runs.length - a.runs.length || a.test.localeCompare(b.test));
 }
 
-function candidates(failing, flaky) {
+function candidates(failing, flaky, to) {
+  const recentFrom = new Date(Date.parse(to) - RECENT_DAYS * DAY_MS).toISOString();
   const files = new Map();
   for (const entry of failing) {
     const file = fileOf(entry.test);
@@ -125,7 +128,12 @@ function candidates(failing, flaky) {
   return [...files]
     .map(([file, entries]) => candidate(file, entries, flaky))
     .filter((c) => c !== null && c.runs.length >= MIN_RUNS)
-    .sort((a, b) => b.runs.length - a.runs.length || a.file.localeCompare(b.file));
+    .map((c) => ({ ...c, recent: c.runs.filter((run) => run.at >= recentFrom).length }))
+    .filter((c) => c.recent > 0)
+    .sort(
+      (a, b) =>
+        b.recent - a.recent || b.runs.length - a.runs.length || a.file.localeCompare(b.file),
+    );
 }
 
 function candidate(file, entries, flaky) {
@@ -153,7 +161,7 @@ export function flakeReport(world) {
   const failed = main.filter((r) => r.conclusion === "failure");
   const passes = rerunPasses(world.runs);
   const failing = failingTests(main, passes, world.tests ?? {});
-  const all = candidates(failing, world.flaky);
+  const all = candidates(failing, world.flaky, world.to);
   const open = world.flaky.filter(isOpen).length;
   const room = Math.max(0, OPEN_CAP - open);
   return {

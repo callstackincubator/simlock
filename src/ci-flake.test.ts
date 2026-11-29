@@ -27,7 +27,7 @@ function run(id: number, conclusion: string, jobs: unknown[], extra: object = {}
     branch: "main",
     conclusion,
     attempt: 1,
-    createdAt: "2026-11-10T10:00:00Z",
+    createdAt: "2026-11-25T10:00:00Z",
     jobs,
     earlier: [],
     ...extra,
@@ -103,12 +103,27 @@ describe("ci-flake.mjs", () => {
     const files = (report: { toFile: { file: string; runs: unknown[] }[] }) =>
       report.toFile.map((c) => `${c.file} ${c.runs.length}`);
 
-    expect(files(fixed("2026-11-10T09:00:00Z"))).toEqual([
+    expect(files(fixed("2026-11-25T09:00:00Z"))).toEqual([
       "e2e/lease.test.ts 2",
       "src/a/slow.test.ts 2",
     ]);
-    expect(files(fixed("2026-11-10T11:00:00Z"))).toEqual(["src/a/slow.test.ts 2"]);
-    expect(fixed("2026-11-10T11:00:00Z").open).toBe(0);
+    expect(files(fixed("2026-11-25T11:00:00Z"))).toEqual(["src/a/slow.test.ts 2"]);
+    expect(fixed("2026-11-25T11:00:00Z").open).toBe(0);
+  });
+
+  it("files nothing for a file that last failed more than 7 days before the window's end, and puts the most recent failures first", () => {
+    const base = world();
+    const recent = (...ids: number[]) =>
+      base.runs.map((r) => ({
+        ...r,
+        createdAt: ids.includes(r.id) ? "2026-11-22T01:00:00Z" : "2026-11-21T23:00:00Z",
+      }));
+    const files = (runs: unknown[]) =>
+      flakeReport({ ...base, runs }).toFile.map((c: { file: string }) => c.file);
+
+    expect(files(recent())).toEqual([]);
+    expect(files(recent(2))).toEqual(["src/a/slow.test.ts"]);
+    expect(files(recent(1, 2))).toEqual(["src/a/slow.test.ts", "e2e/lease.test.ts"]);
   });
 
   it("names a Playwright test's file without its line and column", () => {
