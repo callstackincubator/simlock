@@ -34,7 +34,7 @@
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
 //              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes
-//              `fast-track`; a
+//              `fast-track` or `fast-track-review`; a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
 //   body       any session runs `gh` by a path. The `gh` first on PATH (`.agents/shims/gh`, put
@@ -121,6 +121,8 @@ const MODE_STAGES = {
   refactor: "build",
 };
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
+// why: `fast-track-review` is an outsider's fast-tracked bug, which only the maintainer merges.
+const FAST_TRACK_LABELS = new Set(["fast-track", "fast-track-review"]);
 const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
 const FAST_TRACK_AUTHORS = new Set(["bug-triager", "implementer"]);
@@ -634,8 +636,8 @@ const GH_RULES = [
   {
     when: (c) => subAgent && removesFastTrack(c),
     reason:
-      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` " +
-      "(delivery rule 17). Leave the label and report why the PR is held.",
+      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` or " +
+      "`fast-track-review` (delivery rule 17). Leave the label and report why the PR is held.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -673,11 +675,11 @@ function removesFastTrack(c) {
   if ((c.group === "issue" || c.group === "pr") && c.verb === "edit") {
     return flagValues(c.words, ["--remove-label"])
       .flatMap((v) => v.split(","))
-      .some((v) => v.trim() === "fast-track");
+      .some((v) => FAST_TRACK_LABELS.has(v.trim()));
   }
   return (
     c.group === "api" &&
-    c.words.some((w) => /\/issues\/\d+\/labels(?:\/fast-track)?$/.test(w)) &&
+    c.words.some((w) => /\/issues\/\d+\/labels(?:\/fast-track(?:-review)?)?$/.test(w)) &&
     c.words.some((w) => /(?:^|=|^-X)(?:DELETE|PUT)$/i.test(w))
   );
 }
