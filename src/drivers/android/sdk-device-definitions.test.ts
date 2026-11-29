@@ -59,7 +59,10 @@ describe("readSdkDeviceDeprecation", () => {
     );
   });
 
-  const twoEntries = { "a.xml": device("pixel_5").padEnd(600), "b.xml": device("pixel_6").padEnd(600) };
+  const twoEntries = {
+    "a.xml": device("pixel_5").padEnd(600),
+    "b.xml": device("pixel_6").padEnd(600),
+  };
   it.each([
     {
       case: "a jar whose stat size passes jarBytes",
@@ -97,7 +100,9 @@ describe("readSdkDeviceDeprecation", () => {
       }),
     };
 
-    await expect(readSdkDeviceDeprecation(await planted(files), avdmanager, limits)).resolves.toEqual(
+    await expect(
+      readSdkDeviceDeprecation(await planted(files), avdmanager, limits),
+    ).resolves.toEqual(
       new Map([
         ["pixel_5", false],
         ["pixel_6", true],
