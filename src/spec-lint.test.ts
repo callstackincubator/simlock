@@ -61,9 +61,9 @@ describe("spec-lint.mjs on a task", () => {
       "a template comment",
       swap(
         "## Out of scope\n",
-        "## Out of scope\n\n<!-- One issue per line: the task of every Stored state or Interfaces row\nthis task uses. Leave empty if none. -->\n",
+        "## Out of scope\n\n<!-- The skeleton fills the task of each row this task uses. Another\nline: `#<n> because: <symbol or file>`. -->\n",
       ),
-      'B 100 body: template comment "One issue per line: the task of every St…" is still there; delete it',
+      'B 100 body: template comment "The skeleton fills the task of each row …" is still there; delete it',
     ],
     [
       "no footer",

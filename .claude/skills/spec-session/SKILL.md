@@ -1,6 +1,6 @@
 ---
 name: spec-session
-description: Run a spec session on an issue with the maintainer — explore, interview, write the design and check it against the code, get one approval, then write the tasks and set them ready. Use when the user says "spec session for #N", "spec #N", "split #N into tasks" or "revise the spec of #N".
+description: Run a spec session on an issue — explore, ask the maintainer on the issue, write the design and check it against the code, get one approval when something is left to decide, then write the tasks and set them ready. `brief` posts only the first round of questions on a request. Use when the user says "spec session for #N", "spec #N", "spec brief #N", "split #N into tasks" or "revise the spec of #N".
 model: opus
 effort: medium
 ---
@@ -13,13 +13,13 @@ one session. Rules: `docs/internal/agent-rules/delivery.md` 3 to 7.
 Five stages, in order. Start a stage only when the one before it is done,
 and read its file when it starts, not earlier.
 
-| Stage        | Read                           | Done when                                                                              |
-| ------------ | ------------------------------ | -------------------------------------------------------------------------------------- |
-| 1. Load      | below                          | the issue, its request and the comments after its last edit are read                   |
-| 2. Explore   | `docs/internal/EXPLORATION.md` | today's flow is drawn from lines you opened                                            |
-| 3. Interview | `interview.md`                 | no decision is open, and every claim about today has a source                          |
-| 4. Design    | `design.md`                    | the feature is posted, the lint and the design check pass, and the maintainer approved |
-| 5. Tasks     | `tasks.md`                     | every task is `task:ready` and the feature `feature:planned`                           |
+| Stage        | Read                           | Done when                                                                                                   |
+| ------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| 1. Load      | below                          | the issue, its request and the comments after its last edit are read                                        |
+| 2. Explore   | `docs/internal/EXPLORATION.md` | today's flow is drawn from lines you opened                                                                 |
+| 3. Interview | `interview.md`                 | no decision is open, and every claim about today has a source                                               |
+| 4. Design    | `design.md`                    | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
+| 5. Tasks     | `tasks.md`                     | every task is `task:ready` and the feature `feature:planned`                                                |
 
 Two rules hold in every stage:
 
@@ -44,13 +44,13 @@ Argument: an issue number, optionally `revise`.
 - `revise`, on a feature or a task: reconcile (stage 1), then interview
   only for the amendments. A changed row goes through the design check
   again before any task that names it is touched.
+- `brief`, on a `request:new` issue: stages 1 and 2 without the stub
+  feature, then post round 1 on the request (`interview.md`) and stop.
+  Runs unattended. Skip an issue that already has a `Spec brief` comment.
 
-An issue written before the design tables (a feature with `## Shared
-values`, a task with `## In short`) is moved to today's templates when a
-session takes it up: each design fact goes to a row of the feature, which
-passes stage 4 before its tasks are rewritten.
-
-A person is always present. Nothing runs this skill unattended.
+Every question and the approval go on the issue as a comment, never in a
+dialog. After posting one, end the run: the maintainer's reply starts the
+next.
 
 ## 1. Load
 
@@ -79,7 +79,9 @@ discussion.
 after `lastEditedAt` (or `createdAt`), decide whether it changes the spec.
 List one item per proposed change: the comment's author and URL, and the
 section it touches. Ask the maintainer to accept or reject each, in the
-first interview round.
+first interview round. A reply to a `Spec brief` or `Spec questions`
+comment answers that round: write each answer in, and ask only what it
+leaves open.
 
 **A `request:new` issue.** Write a stub feature: `Request: #<request>` as
 its first line, the Problem in the reporter's words.
