@@ -14,12 +14,17 @@ import { config } from "./test-create-leasing.js";
 import { createTestEngine, type TestEngine } from "./testing.js";
 
 const REQUESTERS = ["agent-0", "agent-1", "agent-2"] as const;
-const MODELS = ["iPhone 16", "iPhone SE"] as const;
+const MODELS = [
+  { model: "iPhone 16", osVersion: "26.5", platform: "ios" },
+  { model: "iPhone SE", osVersion: "26.5", platform: "ios" },
+  { model: "Pixel 9", osVersion: "36", platform: "android" },
+] as const;
 const WAITS = ["no-wait", "wait", 50, 300, 1_500] as const;
 const ADVANCES = [1, 20, 60, 150, 400, 1_200, 6_000] as const;
 const TURNS = [0, 1, 2, 5] as const;
 const DRIVER_STEPS = ["provision", "makeReady", "shutdown", "destroy"] as const;
-const MAX_DEVICES = 2;
+/** why: Android has room for one device, so an Android request at the head of the line can hold back an iOS one behind it. */
+const MAX_DEVICES = { android: 1, ios: 2 } as const;
 const LEASE_TTL_MS = 5_000;
 const LATENCY_MS = { destroy: 60, makeReady: 200, provision: 100, shutdown: 40 };
 const QUARANTINE = {
@@ -87,7 +92,7 @@ export function describeLeaseOperation(operation: LeaseOperation): string {
         typeof operation.wait === "number"
           ? `timeout ${String(operation.wait)} ms`
           : operation.wait;
-      return `${REQUESTERS[operation.requester]!} requests ${MODELS[operation.model]!} (${wait})${turns}`;
+      return `${REQUESTERS[operation.requester]!} requests ${MODELS[operation.model]!.model} (${wait})${turns}`;
     }
     case "cancel":
       return `${REQUESTERS[operation.requester]!} cancels its waiting request${turns}`;
@@ -96,7 +101,7 @@ export function describeLeaseOperation(operation: LeaseOperation): string {
     case "advance":
       return `the clock advances ${String(operation.ms)} ms${turns}`;
     case "fail-driver":
-      return `the driver's next ${operation.step} fails`;
+      return `the iOS driver's next ${operation.step} fails`;
     case "fail-grant-write":
       return "the next state.db write that stores a lease fails";
     case "stop":
@@ -168,6 +173,8 @@ interface TrackedRequest {
   /** why: how many device verbs the driver had started when the request was made. */
   readonly stepsBefore: number;
   cancel?: "cancelled" | "not-cancellable";
+  /** why: the model failed the state.db write of this request's grant: `ALLOWANCES.failedLeaseWrite`. */
+  writeFailed?: true;
   outcome: "pending" | "granted" | "refused";
   grant?: LeaseGrant;
   error?: string;
@@ -179,15 +186,27 @@ interface WorkerProcess {
   readonly registry: Awaited<ReturnType<typeof loadTestRegistry>>;
 }
 
+/**
+ * why: what the worker is known to do wrong on `main` today; the model allows each, so it stays
+ * green, and `LeaseModelOptions.strict` takes them away to show the bug from its seed. The
+ * leasing manual lists them under Known gaps.
+ */
+export const ALLOWANCES = {
+  /** why: A request whose lease write failed waits beside its ready device, past its deadline too, for an unrelated wake. */
+  failedLeaseWrite: 1,
+  /** why: A start fails when the driver's shutdown fails on a device a killed worker left reclaiming. */
+  failedRecoveryShutdown: 2,
+  /** why: A release that begins in the turn a stop begins reclaims its device after the stop. */
+  releaseAtStop: 3,
+  /** why: Device work that ends without a grant (a failed provision or eviction, an eviction behind a newer request, a no-wait refusal) can leave a waiter that could plan now unwoken. */
+  wakeAfterDeviceWork: 4,
+} as const;
+
+type Allowance = (typeof ALLOWANCES)[keyof typeof ALLOWANCES];
+
 export interface LeaseModelOptions {
-  /**
-   * why: the model allows what the worker is known to do wrong today, so it stays green on `main`;
-   * strict takes each allowance away, to show the bug from its seed:
-   * - a request whose lease write failed waits, beside its ready device, for an unrelated event;
-   * - a start fails when the driver's shutdown fails on a device a killed worker left reclaiming;
-   * - a release that begins in the turn a stop begins reclaims its device after the stop.
-   */
-  readonly strict?: boolean | undefined;
+  /** why: the allowances taken away. */
+  readonly strict?: ReadonlySet<number> | undefined;
   readonly trace?: ((line: string) => void) | undefined;
 }
 
@@ -200,13 +219,17 @@ export async function runLeaseSequence(
   operations: readonly LeaseOperation[],
   options: LeaseModelOptions = {},
 ): Promise<string | undefined> {
-  const world = new LeaseWorld(await emptyState(), options.strict === true);
+  const world = new LeaseWorld(await emptyState(), options.strict ?? new Set());
   try {
     await world.start();
     for (const operation of operations) {
       await world.apply(operation);
       options.trace?.(`${describeLeaseOperation(operation)}: ${world.describe()}`);
-      const broken = world.violation ?? world.check(operation.turns === undefined);
+      const quietPoint = operation.turns === undefined;
+      const broken =
+        world.violation ??
+        world.check(quietPoint) ??
+        (quietPoint ? await world.probeWake() : undefined);
       if (broken !== undefined) return broken;
     }
     const broken = await world.drain();
@@ -245,31 +268,51 @@ class LeaseWorld {
   #stepsAtStop: number | undefined;
   /** why: a device a killed worker was provisioning, or one whose boot and destroy both failed, is left to the cleanup reaper, which this model does not run. */
   #reaperOwed = false;
+  #seeding = false;
+  /** why: device work ended without a grant since the line was last empty: `ALLOWANCES.wakeAfterDeviceWork`. */
+  #unwoken = false;
+  /** why: each waiting request's stage at the last check, to see one come back to the line. */
+  #stages = new Map<string, { readonly stage: string; readonly requesterId: string }>();
   violation: string | undefined;
 
   readonly #state: StateDatabase;
-  readonly #strict: boolean;
+  readonly #strict: ReadonlySet<number>;
+  /** why: the second driver; the driver failures a sequence injects go to the iOS one. */
+  readonly #android: WatchedDriver;
 
-  constructor(state: StateDatabase, strict: boolean) {
-    this.#strict = strict;
-    this.#driver = new WatchedDriver({
-      availableOsVersions: ["26.5"],
+  #watchedDriver(platform: "ios" | "android", osVersion: string): WatchedDriver {
+    const driver = new WatchedDriver({
+      availableOsVersions: [osVersion],
       clock: this.#clock,
-      knownModels: [...MODELS],
+      knownModels: MODELS.filter((spec) => spec.platform === platform).map((spec) => spec.model),
       latencyMs: LATENCY_MS,
-      platform: "ios",
+      platform,
     });
-    this.#driver.onStep = (step) => this.#onDriverStep(step);
+    driver.onStep = (step) => this.#onDriverStep(platform, step);
+    return driver;
+  }
+
+  /** why: device verbs started on either driver. */
+  get #stepsStarted(): number {
+    return this.#driver.stepsStarted + this.#android.stepsStarted;
+  }
+
+  constructor(state: StateDatabase, strict: ReadonlySet<number>) {
+    this.#strict = strict;
+    this.#driver = this.#watchedDriver("ios", "26.5");
+    this.#android = this.#watchedDriver("android", "36");
     // why: a commit that throws after its rows are written rolls back, as a failed state.db write does.
     this.#state = {
       close: () => {},
       database: state.database,
       transaction: (work) =>
         state.transaction(() => {
-          const leasesBefore = this.#leaseRows();
+          const leasesBefore = this.#leaseHolders();
           const result = work();
-          if (this.#failGrantWrite && this.#leaseRows() > leasesBefore) {
+          const added = this.#leaseHolders().filter((holder) => !leasesBefore.includes(holder));
+          if (this.#failGrantWrite && added.length > 0) {
             this.#failGrantWrite = false;
+            this.#markWriteFailed(added);
             throw new Error("model: state.db write failed");
           }
           return result;
@@ -277,9 +320,60 @@ class LeaseWorld {
     };
   }
 
-  #leaseRows(): number {
-    const row = this.#state.database.prepare("SELECT COUNT(*) AS count FROM leases").get();
-    return Number(row?.["count"]);
+  #leaseHolders(): string[] {
+    return this.#state.database
+      .prepare("SELECT requester_id FROM leases")
+      .all()
+      .map((row) => String(row["requester_id"]));
+  }
+
+  #markWriteFailed(requesters: readonly string[]): void {
+    for (const request of this.#requests) {
+      if (request.outcome === "pending" && requesters.includes(request.requester)) {
+        request.writeFailed = true;
+      }
+    }
+  }
+
+  #allows(allowance: Allowance): boolean {
+    return !this.#strict.has(allowance);
+  }
+
+  /** why: `ALLOWANCES.failedLeaseWrite`. */
+  #excused(): boolean {
+    return (
+      this.#allows(ALLOWANCES.failedLeaseWrite) &&
+      this.#requests.some((request) => request.outcome === "pending" && request.writeFailed)
+    );
+  }
+
+  /** why: `ALLOWANCES.failedLeaseWrite` and `ALLOWANCES.wakeAfterDeviceWork`: a waiter left for an unrelated wake. */
+  #mayNeedWake(): boolean {
+    return this.#excused() || (this.#allows(ALLOWANCES.wakeAfterDeviceWork) && this.#unwoken);
+  }
+
+  /**
+   * why: at a quiet point a queue wake has nothing to do: every event that could move a waiter has
+   * already woken the queue. One that moves something shows a wake that was lost.
+   */
+  async probeWake(): Promise<string | undefined> {
+    const process = this.#process;
+    if (process === undefined || this.#excused()) return undefined;
+    if (this.#allows(ALLOWANCES.wakeAfterDeviceWork) && this.#unwoken) return undefined;
+    const before = this.#fingerprint(process);
+    process.engine.leasing.corePorts.notifyAvailability();
+    await quiet();
+    const after = this.#fingerprint(process);
+    if (after === before) return undefined;
+    return `a queue wake at a quiet point moved the worker, so a wake was lost: ${before} became ${after}`;
+  }
+
+  #fingerprint(process: WorkerProcess): string {
+    const waiting = process.engine
+      .waitingRequests()
+      .map((entry) => `${entry.requesterId} ${entry.stage}`);
+    const answered = this.#requests.filter((request) => request.outcome !== "pending").length;
+    return `[waiting ${list(waiting)}; answered ${String(answered)}; driver steps ${String(this.#stepsStarted)}]`;
   }
 
   close(): void {
@@ -303,7 +397,7 @@ class LeaseWorld {
     const base = config({ defaultTtlMs: LEASE_TTL_MS }, false, undefined, {
       quarantine: QUARANTINE,
     });
-    const drivers = [this.#driver];
+    const drivers = [this.#driver, this.#android];
     const wiring = testComponentWiring({ clock, drivers, eventBus: bus, registry });
     const engine = createTestEngine({
       ...wiring,
@@ -313,9 +407,9 @@ class LeaseWorld {
         capacity: {
           config: {
             limits: {
-              android: { maxDevices: 1, maxRunning: 1 },
-              ios: { maxDevices: MAX_DEVICES, maxRunning: MAX_DEVICES },
-              maxRunning: MAX_DEVICES + 1,
+              android: { maxDevices: MAX_DEVICES.android, maxRunning: MAX_DEVICES.android },
+              ios: { maxDevices: MAX_DEVICES.ios, maxRunning: MAX_DEVICES.ios },
+              maxRunning: MAX_DEVICES.android + MAX_DEVICES.ios,
             },
             ramBudget: { androidBytesPerDevice: 4 * 1024 ** 3, iosBytesPerDevice: 1024 ** 3 },
           },
@@ -329,21 +423,48 @@ class LeaseWorld {
       state: testStateOf(registry),
       systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * 1024 ** 3 }),
     });
+    if (number === 1) await this.#runClockUntil("seeding ready devices", this.#seedReady(registry));
     this.#process = { engine, number, registry };
     this.#stepsAtStop = undefined;
     const failure = await this.#runClockUntil("a worker start", engine.convergeRunningCapacity());
     if (failure === undefined) return;
-    // why: allowed today (`LeaseModelOptions.strict`): the process exits, and the next start runs the recovery again.
-    if (!this.#strict && failure === INJECTED("shutdown")) {
+    // why: `ALLOWANCES.failedRecoveryShutdown`: the process exits, and the next start runs the recovery again.
+    if (this.#allows(ALLOWANCES.failedRecoveryShutdown) && failure === INJECTED("shutdown")) {
       engine.dispose();
       this.#clock.dropTimers();
       this.#process = undefined;
     } else this.violation ??= `a worker start failed: ${failure}`;
   }
 
+  /** why: the first worker starts with one ready device of each model, so grants of a ready device happen without a failure first. */
+  async #seedReady(registry: WorkerProcess["registry"]): Promise<void> {
+    this.#seeding = true;
+    for (const spec of MODELS) {
+      const driver = spec.platform === "ios" ? this.#driver : this.#android;
+      const made = await driver.provision({ ...spec, physical: false });
+      const ready = await driver.makeReady(made, { mode: "full", purpose: "prepare" });
+      const device = await registry.registerDevice({
+        driverData: made.driverData,
+        driverDeviceId: made.deviceId,
+        provisionDuration: 0,
+        spec: { ...spec, physical: false },
+      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        { event: "device.ready", payload: { bootDuration: 0, deviceId: device.id } },
+        ready.mode === undefined ? undefined : { mode: ready.mode },
+      );
+    }
+    this.#seeding = false;
+  }
+
   async apply(operation: LeaseOperation): Promise<void> {
-    // why: a kill lands where the process waits on a timer or a driver, so nothing of it runs afterwards; a stop of a quiet worker is the allowance `LeaseModelOptions.strict` names.
-    if (operation.kind === "kill" || (operation.kind === "stop" && !this.#strict)) await quiet();
+    // why: a kill lands where the process waits on a timer or a driver, so nothing of it runs afterwards; a stop of a quiet worker is `ALLOWANCES.releaseAtStop`.
+    const quietFirst =
+      operation.kind === "kill" ||
+      (operation.kind === "stop" && this.#allows(ALLOWANCES.releaseAtStop));
+    if (quietFirst) await quiet();
     this.#act(operation);
     if (operation.kind === "stop") await this.#stop();
     if (operation.kind === "start") await this.start();
@@ -382,10 +503,10 @@ class LeaseWorld {
       outcome: "pending",
       process: process.number,
       requester,
-      stepsBefore: this.#driver.stepsStarted,
+      stepsBefore: this.#stepsStarted,
     };
     this.#requests.push(tracked);
-    const spec = { model: MODELS[operation.model]!, osVersion: "26.5", platform: "ios" as const };
+    const spec = MODELS[operation.model]!;
     process.engine
       .request(spec, {
         ownerId: requester,
@@ -428,7 +549,7 @@ class LeaseWorld {
       if (cancel === "cancelled" && request.outcome !== "refused") {
         return `a cancel answered cancelled and the request of ${request.requester} is ${request.outcome}`;
       }
-      if (cancel === "not-cancellable" && this.#driver.stepsStarted === request.stepsBefore) {
+      if (cancel === "not-cancellable" && this.#stepsStarted === request.stepsBefore) {
         return `a cancel was refused as not-cancellable for the request of ${request.requester}, which no device work was started for`;
       }
     }
@@ -443,17 +564,19 @@ class LeaseWorld {
     this.#grantedDevices.add(device);
   }
 
-  #onDriverStep(step: DriverStep): void {
+  #onDriverStep(platform: "ios" | "android", step: DriverStep): void {
+    if (this.#seeding) return;
     if (this.#process === undefined) {
       this.violation ??= `the driver's ${step} was called with no worker running`;
       return;
     }
+    this.#noteReturns(this.#process);
     if (step !== "provision") return;
     const starting = this.#process.engine
       .waitingRequests()
-      .filter((entry) => entry.stage === "starting");
-    if (starting.length === 0) {
-      this.violation ??= "a device was provisioned while no request was starting one";
+      .some((entry) => entry.stage === "starting" && entry.spec.platform === platform);
+    if (!starting) {
+      this.violation ??= `a ${platform} device was provisioned while no ${platform} request was starting one`;
     }
   }
 
@@ -490,7 +613,7 @@ class LeaseWorld {
     await quiet();
     this.#abandonRequests(process);
     this.#process = undefined;
-    this.#stepsAtStop = this.#driver.stepsStarted;
+    this.#stepsAtStop = this.#stepsStarted;
   }
 
   #kill(): void {
@@ -549,17 +672,39 @@ class LeaseWorld {
 
   /** why: the invariants that hold at every instant, and with `quiet` the ones that hold once the process has nothing left to run. */
   check(quiet: boolean): string | undefined {
-    if (this.#stepsAtStop !== undefined && this.#driver.stepsStarted !== this.#stepsAtStop) {
+    if (this.#stepsAtStop !== undefined && this.#stepsStarted !== this.#stepsAtStop) {
       return "the driver was called after the worker stopped";
     }
     const process = this.#process;
     if (process === undefined) return undefined;
+    this.#noteReturns(process);
     const { snapshot } = process.registry;
     return (
       leasesBroken(snapshot) ??
       devicesBroken(snapshot) ??
       this.#queueBroken(process) ??
       (quiet ? this.#answersBroken(process) : undefined)
+    );
+  }
+
+  /** why: a request leaves `starting` without a grant: back in line, or refused. */
+  #noteReturns(process: WorkerProcess): void {
+    const waiting = process.engine.waitingRequests();
+    if (waiting.length === 0) this.#unwoken = false;
+    const now = new Map(waiting.map((entry) => [entry.id, entry]));
+    for (const [id, before] of this.#stages) {
+      if (before.stage !== "starting") continue;
+      const after = now.get(id);
+      if (after?.stage === "queued" || (after === undefined && this.#refused(before.requesterId))) {
+        this.#unwoken = true;
+      }
+    }
+    this.#stages = now;
+  }
+
+  #refused(requester: string): boolean {
+    return (
+      this.#requests.findLast((request) => request.requester === requester)?.outcome === "refused"
     );
   }
 
@@ -613,10 +758,12 @@ class LeaseWorld {
     if (this.#process === undefined) await this.start();
     const process = this.#process;
     if (process === undefined) return this.violation ?? "the worker could not start";
-    const rounds = this.#strict ? STRICT_DRAIN_ROUNDS : DRAIN_ROUNDS;
+    const wakes =
+      this.#allows(ALLOWANCES.failedLeaseWrite) || this.#allows(ALLOWANCES.wakeAfterDeviceWork);
+    const rounds = wakes ? DRAIN_ROUNDS : STRICT_DRAIN_ROUNDS;
     for (let round = 0; round < rounds; round += 1) {
       await this.#drainRound(process, round);
-      const broken = this.violation ?? this.check(true);
+      const broken = this.violation ?? this.check(true) ?? (await this.probeWake());
       if (broken !== undefined) return broken;
       if (this.#atRest(process)) break;
     }
@@ -628,9 +775,10 @@ class LeaseWorld {
       void process.engine.release(lease.id, "explicit").catch(noop);
     }
     if (this.#reaperOwed) this.#quarantineStalled(process);
-    // why: the unrelated event the first allowance of `LeaseModelOptions.strict` waits for.
-    if (!this.#strict && round >= STRICT_DRAIN_ROUNDS)
+    // why: the unrelated wake `#mayNeedWake` allows.
+    if (round >= STRICT_DRAIN_ROUNDS && this.#mayNeedWake()) {
       process.engine.leasing.corePorts.notifyAvailability();
+    }
     await quiet();
     for (let step = 0; step < 10; step += 1) {
       this.#clock.current.advance(round < STRICT_DRAIN_ROUNDS ? 100 : 1_000);
@@ -673,9 +821,15 @@ function leasesBroken(snapshot: Snapshot): string | undefined {
 function devicesBroken(snapshot: Snapshot): string | undefined {
   const leased = snapshot.devices.filter((device) => device.state === "leased").length;
   if (leased !== snapshot.leases.length) return "a device is leased with no lease";
-  const kept = snapshot.virtualDevices.filter((device) => device.state !== "deleted").length;
-  if (kept <= MAX_DEVICES) return undefined;
-  return `${String(kept)} devices exist, over the limit of ${String(MAX_DEVICES)}`;
+  for (const platform of ["android", "ios"] as const) {
+    const kept = snapshot.virtualDevices.filter(
+      (device) => device.state !== "deleted" && device.spec.platform === platform,
+    ).length;
+    if (kept > MAX_DEVICES[platform]) {
+      return `${String(kept)} ${platform} devices exist, over the limit of ${String(MAX_DEVICES[platform])}`;
+    }
+  }
+  return undefined;
 }
 
 function noop(): void {}
