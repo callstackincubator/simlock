@@ -338,24 +338,27 @@ export function taskSkeleton(feature, task) {
   ]);
 }
 
-function main(argv) {
+function skeletonArgs(argv) {
   const at = argv.indexOf("--world");
-  const world = at === -1 ? null : readWorld(argv.splice(at, 2)[1] ?? null);
-  const [command, number, name] = argv;
-  const task = /^\d+$/.test(name ?? "") ? `#${name}` : name;
-  if (
-    command !== "task-skeleton" ||
-    !/^\d+$/.test(number ?? "") ||
-    !/^(T|#)\d+$/.test(task ?? "")
-  ) {
+  const worldFile = at === -1 ? null : argv.splice(at, 2)[1];
+  const [command, number = "", name = ""] = argv;
+  const task = /^\d+$/.test(name) ? `#${name}` : name;
+  const ok = command === "task-skeleton" && /^\d+$/.test(number) && /^(T|#)\d+$/.test(task);
+  if (!ok || worldFile === undefined) return null;
+  return { number: Number(number), task, world: readWorld(worldFile) };
+}
+
+function main(argv) {
+  const args = skeletonArgs(argv);
+  if (args === null) {
     console.error("usage: spec-body.mjs task-skeleton <feature> <T<n> | issue> [--world <f>]");
     return 2;
   }
-  const feature = issues([Number(number)], world).get(Number(number));
-  const out = feature === undefined ? null : taskSkeleton(feature, task);
+  const feature = issues([args.number], args.world).get(args.number);
+  const out = feature === undefined ? null : taskSkeleton(feature, args.task);
   if (out === null) {
     console.error(
-      `spec-body: no Behaviours row of #${number} names ${task}; name it in a Task cell`,
+      `spec-body: no Behaviours row of #${args.number} names ${args.task}; name it in a Task cell`,
     );
     return 1;
   }
