@@ -21,6 +21,7 @@ type CatalogOutput = z.infer<(typeof OPERATIONS)["catalog.get"]["output"]>;
 type StatusCapacity = NonNullable<StatusOutput["capacity"]>;
 type PlatformCatalog = CatalogOutput["platforms"][number];
 type CatalogImage = NonNullable<PlatformCatalog["images"]>[number];
+type ModelDetail = NonNullable<PlatformCatalog["modelDetails"]>[string];
 
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 
@@ -182,7 +183,7 @@ function sumRamBudget(
  * another having a runtime does not make the pair leasable anywhere.
  *
  * `modelClasses` is the union over workers; when two class one model differently, the first
- * worker in id order wins. `customModels` lists a model when any worker that lists it marks it custom, and is absent when
+ * worker in id order wins; `modelDetails` the same. `customModels` lists a model when any worker that lists it marks it custom, and is absent when
  * none does. `modelAliases` is the union per model, deduplicated ignoring case. `images` is the union by
  * runtime, tag, and ABI, and is absent when no worker reports the field at all. Each worker's
  * lists fit the contract's bounds but their union may not, so both are cut to those bounds after
@@ -209,6 +210,7 @@ interface CatalogBucket {
   readonly modelRuntimes: Map<string, Set<string>>;
   readonly modelAliases: Map<string, Map<string, string>>;
   readonly modelClasses: Map<string, DeviceClass>;
+  readonly modelDetails: Map<string, ModelDetail>;
   images: Map<string, CatalogImage> | undefined;
   readonly customModels: Set<string>;
   readonly slimCategories: Set<string>;
@@ -251,6 +253,7 @@ function addCatalogEntry(
   byPlatform.set(entry.platform, bucket);
   addNames(bucket, entry, workerId);
   addModelClasses(bucket.modelClasses, entry);
+  addModelDetails(bucket.modelDetails, entry);
   addCustomModels(bucket.customModels, entry);
   bucket.phonesOnly &&= entry.virtualDevices === false;
   for (const category of entry.slimCategories ?? []) bucket.slimCategories.add(category);
@@ -278,6 +281,7 @@ function emptyBucket(): CatalogBucket {
     images: undefined,
     modelAliases: new Map<string, Map<string, string>>(),
     modelClasses: new Map<string, DeviceClass>(),
+    modelDetails: new Map<string, ModelDetail>(),
     modelRuntimes: new Map<string, Set<string>>(),
     models: new Map<string, string[]>(),
     runtimes: new Map<string, string[]>(),
@@ -323,6 +327,13 @@ function addAliases(
 function addModelClasses(index: Map<string, DeviceClass>, entry: PlatformCatalog): void {
   for (const [model, deviceClass] of Object.entries(entry.modelClasses)) {
     if (entry.models.includes(model) && !index.has(model)) index.set(model, deviceClass);
+  }
+}
+
+/** why: like `addModelClasses`: the first worker in id order that gives a model it lists a detail keeps it. */
+function addModelDetails(index: Map<string, ModelDetail>, entry: PlatformCatalog): void {
+  for (const [model, detail] of Object.entries(entry.modelDetails ?? {})) {
+    if (entry.models.includes(model) && !index.has(model)) index.set(model, detail);
   }
 }
 
@@ -401,6 +412,15 @@ function renderPlatform(platform: Platform, bucket: CatalogBucket): PlatformCata
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .slice(0, CATALOG_LIST_LIMITS.aliasedModels),
     ),
+    ...(bucket.modelDetails.size === 0
+      ? {}
+      : {
+          modelDetails: Object.fromEntries(
+            [...bucket.modelDetails]
+              .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+              .slice(0, CATALOG_LIST_LIMITS.aliasedModels),
+          ),
+        }),
     modelRuntimes: Object.fromEntries(
       [...bucket.modelRuntimes].map(([model, paired]) => [model, [...paired].sort()]),
     ),

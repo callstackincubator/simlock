@@ -153,6 +153,50 @@ describe("aggregateCatalog", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(catalog)).not.toThrow();
   });
 
+  it("carries the connected workers' model details, keeping the first worker's in id order, dropping a name the worker does not list, and omitting the field when no worker sends one", () => {
+    const detailed = (modelDetails: Record<string, { id: string; legacy?: boolean }>) => ({
+      ...iosOnB,
+      modelDetails,
+    });
+    const id = (name: string) => `com.apple.CoreSimulator.SimDeviceType.${name}`;
+
+    // why: Listed with the later id first, so the answer cannot come from input order.
+    const catalog = aggregateCatalog([
+      view({
+        catalog: [
+          detailed({
+            "iPad Pro": { id: id("iPad-Pro"), legacy: false },
+            "iPhone 17": { id: id("iPhone-17"), legacy: true },
+          }),
+        ],
+        id: "wrk_b",
+      }),
+      view({
+        catalog: [
+          detailed({
+            Ghost: { id: id("Ghost") },
+            "iPhone 17": { id: id("iPhone-17"), legacy: false },
+          }),
+        ],
+        id: "wrk_a",
+      }),
+      view({
+        catalog: [detailed({ "iPad Pro": { id: id("Other") } })],
+        connection: "disconnected",
+        id: "wrk_0",
+      }),
+    ]);
+
+    expect(catalog.platforms[0]?.modelDetails).toEqual({
+      "iPad Pro": { id: id("iPad-Pro"), legacy: false },
+      "iPhone 17": { id: id("iPhone-17"), legacy: false },
+    });
+    expect(() => OPERATIONS["catalog.get"].output.parse(catalog)).not.toThrow();
+    expect(
+      aggregateCatalog([view({ catalog: [iosOnA], id: "wrk_a" })]).platforms[0],
+    ).not.toHaveProperty("modelDetails");
+  });
+
   it("drops a model class for a name the worker does not list", () => {
     const catalog = aggregateCatalog([
       view({

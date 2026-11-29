@@ -53,6 +53,7 @@ Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model. A devices.xml name the library shadows is advisory `device-profile-hidden`.
 - The sdkmanager catalog is never read.
+- A model's catalog `legacy` is the `deprecated` attribute of the SDK device definition with its id, read from the jar beside `avdmanager` (`lib/sdklib/sdklib.core.jar`, else `tools.sdklib.jar`): `avdmanager list device` does not print it. No readable jar, a custom profile or an id the definitions lack gives no `legacy`. A missing system image or Play Store never makes a model legacy.
 - Existing devices are not re-checked for fit.
 - A component is an API level. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`: licence consent is never implied by download permission.
 

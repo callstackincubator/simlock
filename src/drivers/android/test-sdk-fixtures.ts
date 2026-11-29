@@ -1,4 +1,5 @@
-import { resolve, win32 } from "node:path";
+import { dirname, resolve, win32 } from "node:path";
+import { deflateRawSync } from "node:zlib";
 import {
   MemoryFilesystem,
   NodeSqliteOpener,
@@ -121,6 +122,66 @@ export const pixelDevices = `Available devices:\nid: 0 or "pixel_5"\n    Name: P
 export const twoPixelDevices =
   `Available devices:\nid: 0 or "pixel_5"\n    Name: Pixel 5\n    OEM : Google\n` +
   `---------\nid: 1 or "pixel_9"\n    Name: Pixel 9\n    OEM : Google\n`;
+
+/**
+ * why: a zip holding SDK device definition files at the path the cmdline-tools jar keeps them, the
+ * stored ones uncompressed and the rest deflated, so a test plants it where `avdmanager`'s lib is.
+ */
+export function deviceDefinitionsJar(
+  files: Readonly<Record<string, string>>,
+  stored: readonly string[] = [],
+): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [file, xml] of Object.entries(files)) {
+    const name = Buffer.from(`com/android/sdklib/devices/${file}`);
+    const raw = Buffer.from(xml);
+    const method = stored.includes(file) ? 0 : 8;
+    const data = method === 0 ? raw : deflateRawSync(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, data);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+export async function writeFileBytes(
+  filesystem: MemoryFilesystem,
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  await filesystem.mkdirp(dirname(path));
+  await filesystem.writeFileStream(
+    path,
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    }),
+  );
+}
 
 export async function writeDevicesXml(
   filesystem: MemoryFilesystem,

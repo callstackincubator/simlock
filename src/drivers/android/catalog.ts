@@ -3,6 +3,7 @@ import {
   type DeviceClass,
   type DriverCatalogEntry,
   type DriverCatalogImage,
+  type DriverModelDetail,
   type ExactDeviceRequest,
   type VirtualSpec,
 } from "../../core/index.js";
@@ -21,6 +22,7 @@ import {
 } from "./device-profile-source.js";
 import { fits } from "./image-fit.js";
 import { LibraryDeviceProfileSource } from "./profiles/index.js";
+import { readSdkDeviceDeprecation } from "./sdk-device-definitions.js";
 import {
   AndroidImageTagMissingError,
   compareApiLevels,
@@ -63,6 +65,8 @@ export interface CatalogOptions extends ProfileSourceInputs {
 export class Catalog {
   readonly #avdmanager: string;
   readonly #avdmanagerDevices: AvdmanagerDeviceList;
+  readonly #filesystem: Filesystem;
+  #sdkDeprecation: Promise<ReadonlyMap<string, boolean> | undefined> | undefined;
   readonly #deviceProfiles: DeviceProfileRegistry;
   readonly #profileSources: ReturnType<typeof defaultDeviceProfileSources> | undefined;
   readonly #resolvedProfiles = new Map<string, DeviceProfile>();
@@ -70,6 +74,7 @@ export class Catalog {
 
   constructor(options: CatalogOptions) {
     this.#avdmanager = options.avdmanager;
+    this.#filesystem = options.filesystem;
     this.#systemImages = options.systemImages;
     this.#avdmanagerDevices = new AvdmanagerDeviceList({
       avdmanager: options.avdmanager,
@@ -123,9 +128,10 @@ export class Catalog {
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
-    const [{ catalog, modelProfiles }, images] = await Promise.all([
+    const [{ catalog, modelProfiles }, images, deprecation] = await Promise.all([
       this.#deviceProfiles.catalogWithProfiles(),
       this.#systemImages.installedImages(),
+      this.#readSdkDeprecation(),
     ]);
     const { customModels, modelAliases, modelClasses, models } = catalog;
     const runtimes = installedApiLevels(images);
@@ -137,6 +143,13 @@ export class Catalog {
         .sort(compareCatalogImages),
       modelAliases,
       modelClasses,
+      modelDetails: Object.fromEntries(
+        models.flatMap((model) => {
+          const profile = modelProfiles.get(model);
+          const detail = profile === undefined ? undefined : modelDetail(profile, deprecation);
+          return detail === undefined ? [] : [[model, detail]];
+        }),
+      ),
       modelRuntimes: Object.fromEntries(
         models.map((model) => {
           const profile = modelProfiles.get(model);
@@ -146,6 +159,12 @@ export class Catalog {
       models: [...models],
       runtimes,
     };
+  }
+
+  /** why: read once per driver: the definitions change only with the cmdline-tools install. */
+  #readSdkDeprecation(): Promise<ReadonlyMap<string, boolean> | undefined> {
+    this.#sdkDeprecation ??= readSdkDeviceDeprecation(this.#filesystem, this.#avdmanager);
+    return this.#sdkDeprecation;
   }
 
   /** why: the profile `resolveSpec` chose for this model name, else the one the registry resolves now. */
@@ -191,6 +210,22 @@ export class Catalog {
     }
     return apiLevel;
   }
+}
+
+/**
+ * why: a library profile is a copy of the SDK definition with its id, and a built-in one is that
+ * definition, so both take `legacy` from the definition's `deprecated` attribute. A custom profile
+ * keeps the id `avdmanager` lists for it but has no SDK definition, so no `legacy`; a devices.xml
+ * profile `avdmanager` never listed has no id at all, so no entry.
+ */
+function modelDetail(
+  profile: DeviceProfile,
+  deprecation: ReadonlyMap<string, boolean> | undefined,
+): DriverModelDetail | undefined {
+  if (profile.kind === "properties") return undefined;
+  const id = profile.kind === "library" ? profile.id : profile.avdmanagerId;
+  const legacy = profile.kind === "builtin" && profile.custom ? undefined : deprecation?.get(id);
+  return legacy === undefined ? { id } : { id, legacy };
 }
 
 function fittingApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {

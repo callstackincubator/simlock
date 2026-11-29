@@ -198,6 +198,23 @@ export class SimulatorCatalog {
           return deviceClass === undefined ? [] : [[deviceType.name, deviceClass]];
         }),
       ),
+      modelDetails: Object.fromEntries(
+        models.flatMap((model) => {
+          const deviceType = findDeviceType(catalog, model);
+          return deviceType === undefined
+            ? []
+            : [
+                [
+                  model,
+                  {
+                    id: deviceType.identifier,
+                    // why: a bounded `maxRuntimeVersion` is simctl saying no later runtime will support the device type.
+                    legacy: !isUnboundedMax(deviceType.maxRuntimeVersion),
+                  },
+                ],
+              ];
+        }),
+      ),
       modelRuntimes: Object.fromEntries(
         models.map((model) => [model, pairedVersions(catalog, findDeviceType(catalog, model))]),
       ),

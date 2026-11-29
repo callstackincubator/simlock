@@ -310,6 +310,9 @@ describe("IosSimctlDriver", () => {
         defaultRuntime: undefined,
         modelAliases: {},
         modelClasses: {},
+        modelDetails: {
+          "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16", legacy: false },
+        },
         modelRuntimes: { "iPhone 16": [] },
         models: ["iPhone 16"],
         runtimes: [],
@@ -327,6 +330,17 @@ describe("IosSimctlDriver", () => {
       defaultRuntime: "26.5",
       modelAliases: {},
       modelClasses: {},
+      modelDetails: {
+        "iPhone 15 Pro": {
+          id: "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro",
+          legacy: false,
+        },
+        "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16", legacy: false },
+        "iPhone 17 Pro": {
+          id: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+          legacy: false,
+        },
+      },
       modelRuntimes: {
         "iPhone 15 Pro": ["18.4", "26.5"],
         "iPhone 16": ["18.4", "26.5"],
@@ -426,6 +440,21 @@ describe("IosSimctlDriver", () => {
         "iPad Pro": ["26.0"],
         "iPad mini": ["26.0"],
         "iPhone 8": [],
+      });
+    });
+
+    it("gives each model its device type identifier, and marks it legacy exactly when simctl bounds its maxRuntimeVersion", async () => {
+      const driver = await createDriver(pairingRunner());
+
+      const catalog = await driver.listCatalog();
+
+      const id = (name: string) => `com.apple.CoreSimulator.SimDeviceType.${name}`;
+      expect(catalog.modelDetails).toEqual({
+        "iPhone 16": { id: id("iPhone-16"), legacy: false },
+        "iPhone XS": { id: id("iPhone-XS"), legacy: true },
+        "iPad Pro": { id: id("iPad-Pro"), legacy: false },
+        "iPad mini": { id: id("iPad-mini"), legacy: false },
+        "iPhone 8": { id: id("iPhone-8"), legacy: false },
       });
     });
 
