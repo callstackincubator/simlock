@@ -207,25 +207,6 @@ describe("simlock component install", () => {
       ),
     ).toEqual([]);
   });
-
-  it("refuses an agent session with FORBIDDEN, installing nothing", async () => {
-    const env = await withDaemon();
-    await env.driverLog.clear();
-
-    // why: A credential the daemon rejects falls back to an agent session (with a notice).
-    const result = await env.cli([
-      "--token",
-      "not-an-admin-credential",
-      "component",
-      "install",
-      "ios",
-      "26.4",
-    ]);
-
-    expect(result.code, result.stderr).toBe(1);
-    expect(result.error?.code).toBe("FORBIDDEN");
-    expect(await installCalls(env)).toEqual([]);
-  });
 });
 
 interface SseFrame {

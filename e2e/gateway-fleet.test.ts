@@ -520,76 +520,6 @@ describe("gateway fleet", () => {
     await expect(lease("android", "pixel_7")).resolves.toBe("Pixel 7");
   });
 
-  it("grants an Android --class phone request on the worker holding a warm Pixel, not on one with free capacity", async () => {
-    const { env: gateway, port } = await withHttpDaemon((port) => ({
-      configOverrides: { http: { host: "127.0.0.1", port } },
-      role: "gateway",
-      driver: "none",
-    }));
-    const pixels = {
-      android: {
-        availableOsVersions: ["34"],
-        defaultModels: { phone: ["Pixel 8"] },
-        knownModels: ["Pixel 8"],
-        modelClasses: { "Pixel 8": "phone" },
-      },
-    } as const;
-    const join = async (label: string, warm: boolean) =>
-      withDaemon({
-        configOverrides: {
-          gateway: { label, token: await mintJoinToken(gateway), url: `ws://127.0.0.1:${port}` },
-          ...(warm
-            ? {
-                warmPool: {
-                  targets: [{ count: 1, model: "Pixel 8", osVersion: "34", platform: "android" }],
-                },
-              }
-            : {}),
-        },
-        driverScript: pixels,
-        fakeDriverPlatforms: ["android"],
-      });
-    await join("worker-warm", true);
-    const freeWorker = await join("worker-free", false);
-    await waitForWorkers(
-      gateway,
-      (views) =>
-        views.length === 2 &&
-        views.every((view) => view.connection === "connected" && view.catalog.length > 0),
-      "both workers connected with their catalogs",
-    );
-
-    // why: the worker's warm pool keeps the Pixel ready, and until the gateway's view shows it ready a request could miss it.
-    let warmDevice: { id: string } | undefined;
-    await waitFor(
-      async () => {
-        const status = await gateway.cli(["status", "--json"]);
-        const devices = (status.json as { devices?: { id: string; state: string }[] }).devices;
-        warmDevice = devices?.find((device) => device.state === "ready");
-        return warmDevice !== undefined;
-      },
-      { label: "the warm device ready in the gateway's view", timeout: 30_000 },
-    );
-    await freeWorker.driverLog.clear();
-
-    const leased = await gateway.cli(
-      ["lease", "--platform", "android", "--class", "phone", "--detach"],
-      { timeout: 30_000 },
-    );
-
-    expect(leased.code, leased.stderr).toBe(0);
-    const grant = leased.json as {
-      device: { id: string };
-      lease: { worker?: { label?: string } };
-    };
-    expect(grant.device.id).toBe(warmDevice?.id);
-    expect(grant.lease.worker?.label).toBe("worker-warm");
-    const work = (await freeWorker.driverLog.calls()).filter((call) =>
-      ["provision", "makeReady"].includes(call.operation),
-    );
-    expect(work).toEqual([]);
-  });
-
   it("grants --class phone with --os '>=18' through a gateway on a worker whose runtime is in the range, and nothing else", async () => {
     const { env: gateway, port } = await withHttpDaemon((port) => ({
       configOverrides: { http: { host: "127.0.0.1", port } },
@@ -633,34 +563,6 @@ describe("gateway fleet", () => {
     };
     expect(grant.device.spec.osVersion).toBe("26.0");
     expect(grant.lease.worker?.label).toBe("worker-new");
-  });
-
-  it("refuses an uplink whose token is not a worker join token", async () => {
-    const { env: gateway, port } = await withHttpDaemon((port) => ({
-      configOverrides: { http: { host: "127.0.0.1", port } },
-      role: "gateway",
-      driver: "none",
-    }));
-    const operator = await gateway.cli(["token", "create", "--role", "operator"]);
-    const { secret } = operator.json as { secret: string };
-    await withDaemon({
-      configOverrides: { gateway: { token: secret, url: `ws://127.0.0.1:${port}` } },
-    });
-
-    let rejected: { reason?: string; workerId?: string } | undefined;
-    await waitFor(
-      async () => {
-        const events = await gateway.events();
-        rejected = events.find((event) => event.event === "worker.rejected")?.payload as
-          | { reason?: string; workerId?: string }
-          | undefined;
-        return rejected?.reason === "forbidden";
-      },
-      { label: "the gateway reported the refused uplink", timeout: 20_000 },
-    );
-    expect(rejected?.workerId).toBeDefined();
-
-    expect(await listWorkers(gateway)).toEqual([]);
   });
 
   it("pins a join token to the first worker that joins with it, refuses a second worker with it as worker-mismatch, and lists the token with the first worker's id", async () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `node .agents/scripts/test-lint.mjs [--base <ref>] [--head <ref>] [<files>...]`: the mechanical
-// half of testing rules 5, 6 and 10 and of always-in-scope 8, on the lines <head> (default the
+// half of testing rules 5, 6, 7 and 10 and of always-in-scope 8, on the lines <head> (default the
 // working tree) adds since it left <base> (default origin/main). In a test file (`*.test.ts`,
 // `*.test.tsx`), an added line fails when it
 //
@@ -17,6 +17,10 @@
 //               `skipIf(`/`runIf(`; exempt when the line reads a `SIMLOCK_` variable, a
 //               `skipIf`/`runIf` on `process.platform`, and one in an `e2e/slow-*` file (the
 //               slow lane gates itself on the machine)
+//   testing 7   in an `e2e/slow-*` file, starts a test whose body reads no real device (no `simctl`,
+//               `adb`, `devicectl`, `xcrun`, `emulator`, snapshot, screenshot, stream or `"real"`
+//               driver, itself or through a helper of the file), unless a `why:` comment sits in
+//               the 3 lines above it
 //   testing 10  asserts what a failure also satisfies: `toBeInstanceOf(Error)`,
 //               `.not.toBe("pending")`, or `?.(` inside an `expect(...)` on its own line
 //   testing 6   adds a value import of a sibling internal file (`./x.js`, not index, testing,
@@ -43,6 +47,8 @@ const MESSAGES = {
   budget:
     "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)",
   skip: "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)",
+  device:
+    'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)',
   vacuous:
     "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)",
   internal:
@@ -76,6 +82,13 @@ const LINE_RULES = [
     breaks: (source, n) => boundsRealTime(source.codeLines, n),
   },
   { rule: "budget", applies: (file) => SLOW_LANE.test(file), breaks: boundsSlowTime },
+  // why: a bare `it(` line removed anywhere would excuse any new slow test, so moves are judged.
+  {
+    rule: "device",
+    applies: (file) => SLOW_LANE.test(file),
+    breaks: readsNoDevice,
+    judgesMoved: true,
+  },
   { rule: "skip", applies: () => true, breaks: skips },
   { rule: "vacuous", applies: () => true, breaks: vacuous },
 ];
@@ -98,12 +111,12 @@ function testFindings(changed, split) {
   const rules = LINE_RULES.filter((entry) => entry.applies(source.file));
   const out = [...source.added]
     .sort((a, b) => a - b)
-    .filter((n) => !takeMovedLine(split.removed, source.lines[n - 1]))
-    .flatMap((n) =>
-      rules
-        .filter((entry) => entry.breaks(source, n))
-        .map((entry) => ({ path: source.file, line: n, rule: entry.rule })),
-    );
+    .flatMap((n) => {
+      const moved = takeMovedLine(split.removed, source.lines[n - 1]);
+      return rules
+        .filter((entry) => (!moved || entry.judgesMoved) && entry.breaks(source, n))
+        .map((entry) => ({ path: source.file, line: n, rule: entry.rule }));
+    });
   const internal = internalImportLine(source, split.imported);
   if (internal !== undefined) out.push({ path: source.file, line: internal, rule: "internal" });
   return out;
@@ -163,6 +176,67 @@ function assignedFromClock(codeLines, n, name) {
     if (/^\s*(?:it|test)\b[\w.]*\s*\(/.test(codeLines[i - 1])) return false;
   }
   return false;
+}
+
+const DEVICE_READ =
+  /\b(?:simctl|adb|devicectl|xcrun|emulator|snapshot|screenshot|stream)|["']real["']/i;
+
+// why: a test's body is its callback, after a curried table or condition (`it.each(rows)(...)`)
+// and its title; strings count (a tool's name, `driver: "real"`), comments do not, and so does a
+// call to a helper of the file that reads a device.
+function readsNoDevice(source, n) {
+  const start = /^\s*(?:it|test)\b[\w.]*\s*\(/.exec(source.codeLines[n - 1] ?? "");
+  if (start === null || hasWhyAbove(source.lines, source.codeLines, n - 1)) return false;
+  let open = source.starts[n - 1] + start[0].length - 1;
+  let end = closing(source.code, open);
+  if (source.code[end] === "(") [open, end] = [end, closing(source.code, end)];
+  const { plain, helpers } = deviceHelpers(source);
+  return !readsDevice(plain.slice(afterTitle(source.code, open + 1), end), helpers);
+}
+
+function readsDevice(text, helpers) {
+  return (
+    DEVICE_READ.test(text) || helpers.some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text))
+  );
+}
+
+// why: the file's functions whose body reads a device or calls one that does, worked out once per
+// file. A body runs to the next line at its own indent or less, closing bracket included.
+function deviceHelpers(source) {
+  if (source.device !== undefined) return source.device;
+  const { kinds } = maskWithKinds(source.text);
+  const plain = source.text.split("").map((ch, i) => (kinds[i] === "comment" ? " " : ch));
+  const defined = source.codeLines.flatMap((line, i) => {
+    const m = /^([ \t]*)(?:async\s+)?(?:function\s+(\w+)|const\s+(\w+)\s*=)/.exec(line);
+    if (m === null) return [];
+    const last = bodyEnd(source.codeLines, i, m[1].length);
+    const body = plain.slice(source.starts[i], source.starts[last + 1]).join("");
+    return [{ name: m[2] ?? m[3], body }];
+  });
+  const helpers = [];
+  for (let grew = true; grew;) {
+    const found = defined.filter((d) => !helpers.includes(d.name) && readsDevice(d.body, helpers));
+    helpers.push(...found.map((d) => d.name));
+    grew = found.length > 0;
+  }
+  source.device = { helpers, plain: plain.join("") };
+  return source.device;
+}
+
+function bodyEnd(codeLines, first, indent) {
+  for (let i = first + 1; i < codeLines.length; i++) {
+    const m = /^([ \t]*)(\S)/.exec(codeLines[i]);
+    if (m === null || m[1].length > indent) continue;
+    // why: `): Promise<T> {` or `}: Opts): T => {` closes a wrapped signature and opens the body.
+    if (")]}".includes(m[2]) && /(?:[{([]|=>)\s*$/.test(codeLines[i])) continue;
+    return ")]}".includes(m[2]) ? i : i - 1;
+  }
+  return codeLines.length - 1;
+}
+
+function afterTitle(code, at) {
+  const i = at + /^\s*/.exec(code.slice(at))[0].length;
+  return "\"'`".includes(code[i]) ? code.indexOf(code[i], i + 1) + 1 : at;
 }
 
 function skips(source, n) {

@@ -62,6 +62,8 @@ const BUDGET =
   "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)";
 const SKIP =
   "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)";
+const DEVICE =
+  'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)';
 const VACUOUS =
   "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)";
 const INTERNAL =
@@ -122,6 +124,7 @@ describe("test-lint.mjs", () => {
           "  expect(expired.timestamp).toBeLessThanOrEqual(",
           "    Math.max(lastRenewal + 20_000, answeredAt) + 5_000,",
           "  );",
+          "  await stream(device);",
           "});",
         ),
       },
@@ -135,9 +138,73 @@ describe("test-lint.mjs", () => {
           "  expect(exitedAt - startedAt).toBeGreaterThanOrEqual(20_000);",
           "  expect(held.length, 'sent nothing for 35_000 ms').toBeLessThan(count);",
           "  expect(seconds / 60).toBeLessThan(0.3);",
+          "  await stream(device);",
           "});",
         ),
         "e2e/lease.test.ts": file("expect(sizeBytes).toBeLessThan(5_000);"),
+      },
+    },
+    {
+      rule: "testing 7, a slow-lane test that reads no device",
+      before: {},
+      failing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('a stream in the title is no read', async () => {",
+          "  // nor is simctl in a comment",
+          "  expect(await env.cli(['status'])).toMatchObject({ code: 0 });",
+          "});",
+          "it.each([1, 2])('queues %i', { timeout: 1 }, async () => {",
+          "  expect(grants).toEqual([]);",
+          "});",
+        ),
+      },
+      expected: [1, 5].map((n) => `e2e/slow-ios.test.ts:${n}: ${DEVICE}`),
+      passing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('boots', async () => {",
+          "  await run('xcrun', ['simctl', 'bootstatus', udid]);",
+          "});",
+          "it.runIf(ios)('frames', async () => {",
+          "  expect(await streamOf(lease)).toHaveLength(3);",
+          "});",
+          "async function leaseAdb(",
+          "  serial: string,",
+          "): Promise<string> {",
+          "  const ignored = serial;",
+          "  return run('adb', ['devices']);",
+          "}",
+          "it('reads through a helper with a wrapped signature', async () => {",
+          "  expect(await leaseAdb('x')).toBe('x');",
+          "});",
+          "async function serialOf({",
+          "  name,",
+          "}: { name: string }): Promise<string> {",
+          "  return run('adb', ['-s', name, 'get-serialno']);",
+          "}",
+          "const serialAgain = async ({",
+          "  name,",
+          "}: { name: string }): Promise<string> => {",
+          "  return serialOf({ name });",
+          "};",
+          "it('reads through helpers with a wrapped destructured signature', async () => {",
+          "  expect(await serialAgain({ name: 'x' })).toBe('x');",
+          "});",
+          "async function udids() {",
+          "  return run('xcrun', ['simctl', 'list']);",
+          "}",
+          "const booted = async () => (await udids()).filter(Boolean);",
+          "it('reads through a helper', async () => {",
+          "  expect(await booted()).toHaveLength(1);",
+          "});",
+          "it('leases on a real driver', async () => {",
+          "  await withDaemon({ driver: 'real' });",
+          "});",
+          "// why: proves the real launchd service, which reads no device",
+          "it('installs the service', async () => {",
+          "  expect(installed).toBe(true);",
+          "});",
+        ),
+        "e2e/lease.test.ts": file("it('queues', async () => {});"),
       },
     },
     {
@@ -353,10 +420,11 @@ describe("test-lint.mjs", () => {
     expect(lint(repo(before, after))).toEqual({ status: 1, lines: [`${line}: ${BOUND}`] });
   });
 
-  it("testing 5, 6 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds", () => {
+  it("testing 5, 6, 7 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds, and a slow test that reads no device even when the diff removes the same line", () => {
     const dir = repo(
       {
         ...LEASING_INDEX,
+        "e2e/queue.test.ts": file("it(", "  'queues',", "  async () => {},", ");"),
         "src/leasing/queue.test.ts": file(
           'import { admit } from "./queue.js";',
           "it('admits', () => {});",
@@ -374,6 +442,8 @@ describe("test-lint.mjs", () => {
           "it('rejects', () => { expect(admit()).rejects.toBeInstanceOf(Error); });",
           "it.skip('plans', () => {});",
         ),
+        "e2e/queue.test.ts": file("// emptied"),
+        "e2e/slow-queue.test.ts": file("it(", "  'leases',", "  async () => {},", ");"),
       },
     );
 
@@ -381,6 +451,7 @@ describe("test-lint.mjs", () => {
 
     expect(result.status).toBe(1);
     expect(result.lines).toEqual([
+      `e2e/slow-queue.test.ts:1: ${DEVICE}`,
       `src/leasing/queue-rejects.test.ts:4: ${SKIP}`,
       `src/leasing/queue-rejects.test.ts:2: ${INTERNAL}`,
     ]);
