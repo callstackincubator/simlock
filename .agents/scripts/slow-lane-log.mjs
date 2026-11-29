@@ -1,24 +1,81 @@
 #!/usr/bin/env node
-// `node .agents/scripts/slow-lane-log.mjs not-run <log>`: one line per reason a slow-lane run left
-// tests unrun, `not run: <reason>: <n> tests in <files>`; nothing when every test ran.
+// `node .agents/scripts/slow-lane-log.mjs summary <log>`: one `failed: <file> > <suite>: <error>`
+// line per failure that is no test's (a suite's hook, a file's collection, the run), then one
+// `not run: <reason>: <n> tests in <files>` line per reason the run left tests unrun.
 // `scripts/slow-e2e.sh status` prints these lines after its counts.
 //
 // The module reads a lane log: the progress reporter's `SLOW START|END|ERROR` lines, the
 // `SLOW BUDGET` lines of withinBudget, and the lines the lane script writes itself: `SLOW ARGS`
 // (the run's arguments, a JSON array), `SLOW PLATFORM <ios|android> present|missing: <why>|unknown: <why>`
-// and `SLOW LOAD <1-minute load> on <cores> cores` once a minute.
-import { readFileSync } from "node:fs";
+// and `SLOW LOAD <1-minute load> on <cores> cores` once a minute. A suite whose hook failed and a
+// file that failed to load name no failed test: vitest's own ` FAIL  <file> > <suite>` and
+// ` FAIL  <file> [ <file> ]` lines make them failures, and a run that exited non-zero with no
+// failure in its log is one failure of the run.
+import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const STAMP = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) SLOW (\w+) ?(.*)$/;
+const SUITE_FAIL = /^\s*FAIL\s+(\S+\.test\.ts)(?: > (.*?)| \[ .* \])\s*$/;
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
-export function parseLog(text) {
+export function parseLog(text, { exit } = {}) {
   const log = { args: [], platforms: {}, loads: [], budgets: [], tests: [] };
-  for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
+  const lines = text.replaceAll("\r\n", "\n").replace(ANSI, "").split("\n");
+  const suites = [];
+  lines.forEach((line, i) => {
     const match = STAMP.exec(line);
     if (match !== null) READERS[match[2]]?.(log, Date.parse(match[1]), match[3]);
+    const failed = SUITE_FAIL.exec(line);
+    if (failed !== null)
+      suites.push({ file: failed[1], name: failed[2] ?? "", error: nextLine(lines, i) });
+  });
+  for (const suite of suites) addSuite(log, suite);
+  if (exit !== undefined && exit !== "0" && failures(log).length === 0) {
+    const last =
+      lines
+        .filter((l) => l.trim() !== "" && STAMP.exec(l) === null)
+        .at(-1)
+        ?.trim() ?? "";
+    log.tests.push({
+      file: "",
+      name: "",
+      state: "failed",
+      scope: "run",
+      error: `the run exited ${exit} and its log names no failed test; its last line: ${last}`,
+    });
   }
   return log;
+}
+
+function nextLine(lines, i) {
+  return (
+    lines
+      .slice(i + 1)
+      .find((l) => l.trim() !== "")
+      ?.trim() ?? ""
+  );
+}
+
+// why: vitest lists a failed test under its Failed Tests in the same FAIL form; only a name no failed test has is a suite.
+function addSuite(log, suite) {
+  if (log.tests.some((t) => t.file === suite.file && t.name === suite.name && t.state === "failed"))
+    return;
+  if (
+    log.tests.some((t) => t.scope !== undefined && t.file === suite.file && t.name === suite.name)
+  )
+    return;
+  const scope = suite.name === "" ? "file" : "suite";
+  log.tests.push({ ...suite, state: "failed", scope });
+}
+
+/** why: a suite failure's tests show as skipped; they did not run because it failed. */
+function underFailed(log, test) {
+  return log.tests.some(
+    (s) =>
+      s.scope !== undefined &&
+      s.file === test.file &&
+      (s.name === "" || test.name.startsWith(`${s.name} > `)),
+  );
 }
 
 const READERS = {
@@ -68,6 +125,19 @@ const READERS = {
   },
 };
 
+/** why: the exit code makes a run that failed outside any test a failure. */
+export function readLog(path) {
+  const exit = existsSync(`${path}.exit`) ? readFileSync(`${path}.exit`, "utf8").trim() : undefined;
+  return parseLog(readFileSync(path, "utf8"), { exit });
+}
+
+/** why: a suite's, a file's or the run's failure has no test title of its own. */
+export function label(test) {
+  if (test.scope === "run") return "the run";
+  if (test.scope === "file") return `${test.file} (collecting the file)`;
+  return `${test.file} > ${test.name}${test.scope === "suite" ? " (a hook of the suite)" : ""}`;
+}
+
 export function failures(log) {
   return log.tests.filter((test) => test.state === "failed");
 }
@@ -109,6 +179,7 @@ export function notRun(log) {
 }
 
 function skipReason(log, test, ran, bailedAt) {
+  if (underFailed(log, test)) return "its suite failed";
   if (bailedAt !== undefined && test.end >= bailedAt) return null;
   if (filteredOut(log.args, test)) return null;
   const platform = platformOf(test);
@@ -125,7 +196,8 @@ function filteredOut(args, test) {
   const at = args.indexOf("-t");
   if (at === -1 || args[at + 1] === undefined) return false;
   try {
-    return !new RegExp(args[at + 1]).test(test.name.replaceAll(" > ", " "));
+    // why: vitest matches -t against the test's names joined with " > ", as the reporter prints them.
+    return !new RegExp(args[at + 1]).test(test.name);
   } catch {
     return !test.name.includes(args[at + 1]);
   }
@@ -147,9 +219,13 @@ export function notRunLines(log) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [command, path] = process.argv.slice(2);
-  if (command !== "not-run" || path === undefined) {
-    console.error("usage: slow-lane-log.mjs not-run <log>");
+  if (command !== "summary" || path === undefined) {
+    console.error("usage: slow-lane-log.mjs summary <log>");
     process.exit(64);
   }
-  for (const line of notRunLines(parseLog(readFileSync(path, "utf8")))) console.log(line);
+  const log = readLog(path);
+  for (const test of failures(log).filter((t) => t.scope !== undefined)) {
+    console.log(`failed: ${label(test)}: ${test.error}`);
+  }
+  for (const line of notRunLines(log)) console.log(line);
 }

@@ -6,7 +6,8 @@
 #   scripts/slow-e2e.sh --physical-manual <files>   the phone lane with a person (tag `physical-manual`)
 #   scripts/slow-e2e.sh status    the running lane: its tests so far, the one running, how long
 #                                 the log has been quiet; or the last run's log and exit code;
-#                                 then `not run: <reason>` for tests the run skipped
+#                                 then `failed:` for a suite or file that failed outside a
+#                                 test, and `not run: <reason>` for tests the run skipped
 #   scripts/slow-e2e.sh triage <log> ...   sorts a run's failed tests: reach, base, flaky, load
 #                                 (.agents/scripts/slow-lane-triage.mjs says how)
 #   scripts/slow-e2e.sh stop      stops the running lane and what it started, and frees the lock
@@ -340,7 +341,7 @@ elif command == "status":
     sys.stdout.flush()
     not_run = os.path.join(os.environ["SIMLOCK_SLOW_SCRIPTS"], "slow-lane-log.mjs")
     if os.path.isfile(not_run) and shutil.which("node"):
-        subprocess.run(["node", not_run, "not-run", log])
+        subprocess.run(["node", not_run, "summary", log])
 EOF
 }
 

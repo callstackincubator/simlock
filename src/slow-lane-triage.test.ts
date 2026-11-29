@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,10 @@ const SCRIPT = join(
   "scripts",
   "slow-lane-triage.mjs",
 );
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const VITEST = join(ROOT, "node_modules", "vitest", "vitest.mjs");
+const REPORTER = join(ROOT, "e2e", "progress-reporter.ts");
 
 const FILE = "e2e/slow-ios-foldable.test.ts";
 const TITLE = "iOS foldable simulator stream > a viewer of a leased Duo sees the cover folded";
@@ -35,6 +39,7 @@ interface Case {
   readonly flaky?: readonly { number: number; title: string; body: string }[];
   readonly known?: readonly { file: string; name: string; commit: string; issue: number }[];
   readonly baseLog?: string;
+  readonly exit?: string;
   readonly extra?: readonly string[];
 }
 
@@ -45,6 +50,7 @@ function triage(c: Case) {
     writeFileSync(file, text);
     return file;
   };
+  if (c.exit !== undefined) writeFileSync(join(dir, "run.log.exit"), `${c.exit}\n`);
   const args = [
     SCRIPT,
     path("run.log", c.log),
@@ -123,6 +129,7 @@ describe("slow-lane-triage.mjs", () => {
 
     expect(triage({ log, changed: [FILE] }).lines).toEqual([
       `load ${FILE} > ${TITLE}: load 131.9 on 12 cores, over 2 per core`,
+      `  rerun alone at the head: scripts/slow-e2e.sh ${FILE} -t '^iOS foldable simulator stream > a viewer of a leased Duo sees the cover folded$' --bail=1`,
     ]);
     expect(triage({ log, changed: [FILE], extra: ["--no-load"] }).lines).toEqual([
       `reach ${FILE} > ${TITLE}: the PR changed ${FILE}`,
@@ -164,9 +171,96 @@ describe("slow-lane-triage.mjs", () => {
   it("leaves a test the PR did not change and no rerun sorted as unsorted, with the rerun that sorts it", () => {
     expect(triage({ log: laneLog("boom") }).lines).toEqual([
       `unsorted ${FILE} > ${TITLE}: the PR did not change its file; run it at the merge base`,
-      `  rerun at abc123: scripts/slow-e2e.sh ${FILE} -t "iOS foldable simulator stream a viewer of a leased Duo sees the cover folded" --bail=1`,
+      `  rerun at abc123: scripts/slow-e2e.sh ${FILE} -t '^iOS foldable simulator stream > a viewer of a leased Duo sees the cover folded$' --bail=1`,
     ]);
   });
+
+  it("matches a flaky-test issue that shortens the title with an ellipsis in its middle and names the file by its stem", () => {
+    const log = [
+      "2026-11-27T18:46:30.000Z SLOW END failed 150s e2e/slow-android-stream.test.ts > Android screen stream (real emulator) > streams a leased emulator's screen as meta, an avcC description and an H.264 key frame, leaves no server, keeps a still screen open 15 s past the silence bound with a key frame at least every 5.5 s, and ends when its lease is released",
+      "2026-11-27T18:46:30.000Z SLOW ERROR fewer than 4 key frames",
+      "",
+    ].join("\n");
+    const flaky = [
+      {
+        number: 1762,
+        title:
+          "flaky: slow-android-stream still-screen key frames stay fewer than 4 after the first 15 s",
+        body: 'e2e/slow-android-stream.test.ts, "streams a leased emulator\'s screen as meta, an avcC description and an H.264 key frame, … keeps a still screen open 15 s past the silence bound with a key frame at least every 5.5 s, …" fails',
+      },
+    ];
+
+    expect(triage({ log, flaky }).lines[0]).toMatch(/^flaky .*: #1762 names it$/);
+  });
+
+  it("a suite whose beforeAll failed and a file that failed to load are failures, not none, each with a rerun that selects it", () => {
+    const log = [
+      "2026-11-27T18:46:30.000Z SLOW END skipped 0s e2e/slow-a.test.ts > suite a > one",
+      "",
+      " FAIL  e2e/slow-a.test.ts > suite a",
+      "Error: hook broke",
+      " FAIL  e2e/slow-b.test.ts [ e2e/slow-b.test.ts ]",
+      "Error: collect broke",
+      "",
+    ].join("\n");
+
+    expect(triage({ log }).lines).toEqual([
+      "unsorted e2e/slow-a.test.ts > suite a (a hook of the suite): the PR did not change its file; run it at the merge base",
+      "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-a.test.ts -t '^suite a > ' --bail=1",
+      "unsorted e2e/slow-b.test.ts (collecting the file): the PR did not change its file; run it at the merge base",
+      "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-b.test.ts --bail=1",
+    ]);
+  });
+
+  it("a run that exited non-zero with no failure in its log is one failure of the run, rerun with the run's arguments", () => {
+    const log = laneLog("", { state: "passed" }) + "Error: Cannot find module dist/cli/main.js\n";
+
+    expect(triage({ log, exit: "1" }).lines).toEqual([
+      "unsorted the run: the PR did not change its file; run it at the merge base",
+      `  rerun at abc123: scripts/slow-e2e.sh ${FILE} --bail=1`,
+    ]);
+  });
+
+  // why: proves on vitest itself that the printed rerun's -t, through the shell, picks the failed test and not one whose title starts with it.
+  it.skipIf(process.platform === "win32")(
+    "the printed rerun, run through sh, selects exactly the failed test of a real vitest file",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "slow-rerun-"));
+      const name = "agent-device (iOS) > x > it's $1 [a] (b)";
+      mkdirSync(join(dir, "e2e"));
+      mkdirSync(join(dir, "scripts"));
+      writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+      writeFileSync(join(dir, "vitest.config.js"), "export default {};");
+      writeFileSync(
+        join(dir, "e2e", "slow-x.test.ts"),
+        [
+          'import { describe, it } from "vitest";',
+          'describe("agent-device (iOS) > x", () => {',
+          '  it("it\'s $1 [a] (b)", () => {});',
+          '  it("it\'s $1 [a] (b) and more", () => {});',
+          "});",
+          'describe("other", () => { it("it\'s $1 [a] (b)", () => {}); });',
+          "",
+        ].join("\n"),
+      );
+      const script = join(dir, "scripts", "slow-e2e.sh");
+      writeFileSync(
+        script,
+        `#!/bin/sh\nexec "${process.execPath}" "${VITEST}" run --root "${dir}" --reporter="${REPORTER}" "$@"\n`,
+      );
+      chmodSync(script, 0o755);
+      const log = `2026-11-27T18:46:30.000Z SLOW END failed 1s e2e/slow-x.test.ts > ${name}\n`;
+      const rerun = triage({ log }).lines[1]?.replace(/^ {2}rerun at abc123: /, "") ?? "";
+
+      const ran = spawnSync("sh", ["-c", rerun], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+
+      expect(ran.stdout.match(/SLOW END \w+ \d+s .*/g)).toEqual([
+        `SLOW END passed 0s e2e/slow-x.test.ts > ${name}`,
+        "SLOW END skipped 0s e2e/slow-x.test.ts > agent-device (iOS) > x > it's $1 [a] (b) and more",
+        "SLOW END skipped 0s e2e/slow-x.test.ts > other > it's $1 [a] (b)",
+      ]);
+    },
+  );
 
   it("exits 64 with its usage on an unknown flag", () => {
     const result = triage({ log: laneLog("boom"), extra: ["--nope"] });
