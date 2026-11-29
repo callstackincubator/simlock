@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { fakeGh } from "./test-support/fake-gh.js";
+
 // @ts-expect-error why: a plain script with no types
 import { digestReport, inboxItems, inboxReport } from "../.agents/scripts/inbox.mjs";
 
@@ -211,50 +213,92 @@ describe("inbox.mjs --digest", () => {
     ]);
   });
 
-  it("gives each held item its reason and its one action", () => {
+  it("gives each held item its reason and its one action, from each form a writer uses", () => {
     const mine = { author: "maintainer" };
-    const handoff = "## Handoff\n\n**Done:** a\n\n**Blocked on:** an iPhone on USB\n";
-    const bulleted = "## Handoff\n\n**Blocked on**\n- the maintainer picks A or B\n";
+    const handoff = (blocked: string) =>
+      `## Handoff\n\n**Done:** a\n\n**Not done:** b\n\n**Findings:** c\n\n${blocked}${FOOTER}`;
+    const status = (line: string) => ({
+      ...mine,
+      pr: {
+        draft: false,
+        head: "task/8",
+        updatedAt: NOW,
+        body: `## Why\n\nx\n\n### Status\n${line}\n`,
+      },
+    });
+    const superseded = `Supersedes the report above.\n\n${REPORT("no — the new one")}`;
 
     const lines = digest({
       issues: [
         issue(1, ["bug:new"], { triaged: true, report: REPORT("no — two fixes fit") }),
         issue(2, ["bug:new"], { triaged: true, report: REPORT("yes") }),
-        issue(3, ["task:blocked"], { handoff }),
-        issue(4, ["bug:blocked"], { handoff: bulleted }),
-        issue(5, ["bug:blocked"]),
-        issue(6, ["refactor:new"]),
-        issue(7, ["needs-hardware"], { ...mine, ...pr(true, "task/7") }),
-        issue(8, [], {
+        issue(3, ["task:blocked"], { handoff: handoff("**Blocked on:** an iPhone on USB") }),
+        issue(4, ["bug:blocked"], { handoff: handoff("### Blocked on\n\nthe maintainer picks A") }),
+        issue(5, ["bug:blocked"], { handoff: handoff("- **Blocked on:** a quiet machine") }),
+        issue(6, ["bug:blocked"], { handoff: handoff("Blocked on: disk") }),
+        issue(7, ["bug:blocked"], { handoff: `## Handoff\n\nDone: all of it${FOOTER}` }),
+        issue(9, ["bug:blocked"]),
+        issue(10, ["bug:new"], { triaged: true, report: superseded }),
+        issue(11, ["bug:new"], { triaged: true, report: `## Reproduction\n\nx${FOOTER}` }),
+        issue(12, ["bug:new"], { triaged: true, report: null }),
+        issue(13, ["refactor:new"]),
+        issue(
+          20,
+          [],
+          status(
+            "Implement: done (5/5 green)  Review: passed  Hardware: n/a  Gate: held, 300 lines",
+          ),
+        ),
+        issue(21, [], status("- **Gate:** waiting for the stack")),
+        issue(22, [], status("Implement: done")),
+        issue(23, [], {
           ...mine,
-          pr: {
-            draft: false,
-            head: "bug/8",
-            updatedAt: NOW,
-            body: "### Status\n\nGate: held, 300 lines\n",
-          },
+          pr: { draft: false, head: "bug/23", updatedAt: NOW, body: null },
         }),
-        issue(9, [], pr(false, "fix/x")),
-        issue(10, ["request:new"]),
-        issue(11, [], { ...mine, ...pr(false, "bug/11") }),
-        issue(12, [], { ...mine, ...pr(true, "chore/audit-tests", "2026-11-10T12:00:00Z") }),
+        issue(24, [], pr(false, "fix/x")),
       ],
     });
 
-    expect(lines.slice(2, 14)).toEqual([
-      "Held: 11",
+    expect(lines.slice(2, 20)).toEqual([
+      "Held: 17",
       "  #1 bug:new | One fix: no — two fixes fit | read the triage report: add bug:ready, or reply",
       "  #2 bug:new | every Fast track line is yes; the entry check did not run | read the triage report: add bug:ready, or reply",
       "  #3 task:blocked | Blocked on: an iPhone on USB | read the handoff, clear the blocker",
-      "  #4 bug:blocked | Blocked on: the maintainer picks A or B | read the handoff, clear the blocker",
-      "  #5 bug:blocked | no handoff says what blocks it | read the handoff, clear the blocker",
-      "  #6 refactor:new | proposed | set refactor:ready, or close it",
-      "  #7 yours | needs the slow lane | run the slow lane: verify-hardware",
-      "  #8 yours | Gate: held, 300 lines | ready, not merged: merge it, or read why the gate held it",
-      "  #9 @reporter | opened by @reporter | review it",
-      "  #11 yours | its Status has no Gate line | ready, not merged: merge it, or read why the gate held it",
-      "  #12 yours | in draft, quiet for 8 days | routine PR stuck in draft: finish or close it",
+      "  #4 bug:blocked | Blocked on: the maintainer picks A | read the handoff, clear the blocker",
+      "  #5 bug:blocked | Blocked on: a quiet machine | read the handoff, clear the blocker",
+      "  #6 bug:blocked | Blocked on: disk | read the handoff, clear the blocker",
+      "  #7 bug:blocked | the newest handoff has no Blocked on part | read the handoff, clear the blocker",
+      "  #9 bug:blocked | no handoff found | read the handoff, clear the blocker",
+      "  #10 bug:new | One fix: no — the new one | read the triage report: add bug:ready, or reply",
+      "  #11 bug:new | the triage report has no Fast track lines | read the triage report: add bug:ready, or reply",
+      "  #12 bug:new | no triage report found | read the triage report: add bug:ready, or reply",
+      "  #13 refactor:new | proposed | set refactor:ready, or close it",
+      "  #20 yours | Gate: held, 300 lines | ready, not merged: merge it, or read why the gate held it",
+      "  #21 yours | Gate: waiting for the stack | ready, not merged: merge it, or read why the gate held it",
+      "  #22 yours | its Status has no Gate part | ready, not merged: merge it, or read why the gate held it",
+      "  #23 yours | no PR body found | ready, not merged: merge it, or read why the gate held it",
+      "  #24 @reporter | opened by @reporter | review it",
     ]);
+  });
+
+  it("lists a ready PR whose bug carries fast-track-review as one the maintainer merges", () => {
+    const items = inboxItems({
+      now: NOW,
+      me: "maintainer",
+      issues: [
+        issue(5, ["bug:blocked", "fast-track", "fast-track-review"]),
+        issue(6, ["bug:blocked", "fast-track"]),
+        issue(30, [], { author: "maintainer", ...pr(false, "bug/5") }),
+        issue(31, [], { author: "maintainer", ...pr(true, "bug/5") }),
+        issue(32, [], { author: "maintainer", ...pr(false, "bug/6") }),
+      ],
+    });
+
+    expect(
+      items
+        .filter((i: { section: string }) => i.section === "prs")
+        .map((i: { number: number; reason: string }) => `${i.number}: ${i.reason}`),
+    ).toEqual(["30: outsider's bug: you merge", "32: no PR body found"]);
   });
 
   it("gives each new decision as its question and the option taken, and counts the issues that still mark one pending", () => {
@@ -289,54 +333,53 @@ describe("inbox.mjs --digest", () => {
     ]);
   });
 
-  it("names each failed run on main with its failed jobs, and says red only while a workflow's newest run failed", () => {
-    const red = digest({
-      main: [
-        run("aaaaaaa1", "CI", "failure", "2026-11-17T10:00:00Z", ["E2E (2/3)", "Unit tests"]),
-        run("bbbbbbb2", "CI", "success", "2026-11-17T09:00:00Z"),
-        run("ccccccc3", "CI", "cancelled", "2026-11-17T11:00:00Z"),
-        run("ddddddd4", "Website", "success", "2026-11-17T10:00:00Z"),
-      ],
-    });
-    const green = digest({
-      main: [
-        run("aaaaaaa1", "CI", "failure", "2026-11-17T10:00:00Z"),
-        run("eeeeeee5", "CI", "success", "2026-11-17T12:00:00Z"),
-      ],
-    });
+  it("calls main red while the newest finished run of any workflow failed, whenever it ran", () => {
+    const state = (main: unknown[], newest: unknown[] = []) => digest({ main, newest })[4];
+    const failed = run("aaaaaaa1", "CI", "failure", "2026-11-17T10:00:00Z", ["E2E (2/3)"]);
+    const passedLater = run("bbbbbbb2", "CI", "success", "2026-11-17T11:00:00Z");
+    const website = run("ccccccc3", "Website", "failure", "2026-11-17T09:00:00Z");
 
-    expect(red.slice(4)).toEqual([
-      "Red main: 1 of 3 runs on main pushes failed; main is red now",
-      "  aaaaaaa CI: E2E (2/3), Unit tests | commit aaaaaaa1",
-    ]);
-    expect(green.slice(4)).toEqual([
+    expect(state([failed, passedLater])).toBe(
       "Red main: 1 of 2 runs on main pushes failed; main is green now",
-      "  aaaaaaa CI: no failed job named | commit aaaaaaa1",
+    );
+    expect(state([passedLater, failed, run("d", "CI", "cancelled", "2026-11-17T12:00:00Z")])).toBe(
+      "Red main: 1 of 2 runs on main pushes failed; main is green now",
+    );
+    expect(state([failed, passedLater, website])).toBe(
+      "Red main: 2 of 3 runs on main pushes failed; main is red now (Website at ccccccc)",
+    );
+    expect(state([], [run("eeeeeee5", "CI", "failure", "2026-11-10T09:00:00Z")])).toBe(
+      "Red main: 0 of 0 runs on main pushes failed; main is red now (CI at eeeeeee)",
+    );
+    expect(state([])).toBe(
+      "Red main: 0 of 0 runs on main pushes failed; main's state is unknown: no finished run on main was read",
+    );
+    expect(digest({ main: [failed] }).slice(5)).toEqual([
+      "  aaaaaaa CI: E2E (2/3) | commit aaaaaaa1",
     ]);
   });
 
-  it("prints the digest above the list, and --save records when it ran without losing it on a later plain save", () => {
+  it("prints the digest above the list, and a plain --save keeps the time of the last --digest --save", () => {
     const dir = mkdtempSync(join(tmpdir(), "inbox-"));
-    const input = join(dir, "world.json");
     const state = join(dir, "state.json");
-    writeFileSync(
-      input,
-      JSON.stringify({
-        now: NOW,
+    const script = (now: string, ...args: string[]) => {
+      const input = join(dir, `${now.slice(0, 13)}.json`);
+      const world = {
+        now,
         since: TWO_DAYS_AGO,
         me: "maintainer",
         issues: [issue(7, ["request:new"])],
         merged: [merged(1)],
-      }),
-    );
-    const script = (...args: string[]) =>
-      spawnSync(process.execPath, [SCRIPT, "--input", input, "--state", state, ...args], {
+      };
+      writeFileSync(input, JSON.stringify(world));
+      return spawnSync(process.execPath, [SCRIPT, "--input", input, "--state", state, ...args], {
         cwd: ROOT,
         encoding: "utf8",
       }).stdout.split("\n");
+    };
 
-    const out = script("--digest", "--save");
-    script("--save");
+    const out = script(NOW, "--digest", "--save");
+    script("2026-11-18T13:00:00Z", "--save");
 
     expect(out.slice(0, 3)).toEqual([
       "Digest, 2026-11-16 12:00 UTC to 2026-11-18 12:00 UTC",
@@ -345,9 +388,130 @@ describe("inbox.mjs --digest", () => {
     ]);
     expect(out.slice(6, 8)).toEqual(["", "Inbox: 1 items, 0 new, 0 gone. Changed: no"]);
     expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({
-      savedAt: NOW,
+      savedAt: "2026-11-18T13:00:00Z",
       keys: ["session#7"],
       digestAt: NOW,
     });
   });
+
+  it("reads the digest from GitHub: merged PRs with their notes, the decisions, the runs on main and their failed jobs", () => {
+    const since = "2026-11-17T08:00:00Z";
+    const gh = fakeGh({
+      "repos/o/r/pulls?state=open": [],
+      "repos/o/r/issues?state=open": [
+        {
+          number: 3,
+          title: "t3",
+          state: "open",
+          labels: [{ name: "bug:blocked" }],
+          assignees: [],
+          user: { login: "ann" },
+          created_at: TWO_DAYS_AGO,
+          comments: 1,
+          body: "",
+        },
+        {
+          number: 4,
+          title: "t4",
+          state: "open",
+          labels: [{ name: "bug:new" }],
+          assignees: [],
+          user: { login: "ann" },
+          created_at: TWO_DAYS_AGO,
+          comments: 2,
+          body: "",
+        },
+      ],
+      "repos/o/r/issues/4/comments": [
+        { body: REPORT("no — the first report") },
+        { body: `Supersedes the report above.\n\n${REPORT("no — the second report")}` },
+      ],
+      "repos/o/r/issues/3/comments": [
+        {
+          body: "## Handoff\n\n**Done:** a\n\n**Not done:** b\n\n**Findings:** c\n\n**Blocked on:** a phone",
+        },
+      ],
+      'search/issues?q=repo:o/r is:issue "pending the maintainer"': { items: [] },
+      [`search/issues?q=repo:o/r is:pr is:merged merged:>=${since}`]: { items: [{ number: 8 }] },
+      "repos/o/r/pulls/8": {
+        number: 8,
+        title: "fix 8",
+        additions: 5,
+        deletions: 1,
+        changed_files: 2,
+        body: `x${FOOTER}`,
+      },
+      "repos/o/r/issues/8/comments": [{ user: { type: "Bot" }, body: "Walkthrough" }],
+      "repos/o/r/pulls/8/reviews": [],
+      [`repos/o/r/issues/comments?since=${since}`]: [
+        {
+          created_at: "2026-11-17T09:00:00Z",
+          issue_url: "https://api.github.com/repos/o/r/issues/8",
+          body: "## Decision taken\n\n**Question:** a?\n\n**Taken:** b.",
+        },
+        {
+          created_at: "2026-11-16T09:00:00Z",
+          issue_url: "https://api.github.com/repos/o/r/issues/7",
+          body: "## Decision taken\n\n**Question:** old?",
+        },
+      ],
+      [`repos/o/r/actions/runs?branch=main&created=>=${since}&event=push`]: {
+        workflow_runs: [
+          {
+            id: 70,
+            head_sha: "abcdef12",
+            display_title: "fix 8",
+            name: "CI",
+            conclusion: "failure",
+            created_at: "2026-11-17T09:30:00Z",
+          },
+        ],
+      },
+      "repos/o/r/actions/runs/70/jobs": {
+        jobs: [
+          { name: "E2E (1/3)", conclusion: "failure" },
+          { name: "Quality", conclusion: "failure" },
+          { name: "Unit tests", conclusion: "success" },
+        ],
+      },
+      "repos/o/r/actions/runs?branch=main&event=push&status=completed": {
+        workflow_runs: [
+          {
+            head_sha: "abcdef12",
+            display_title: "fix 8",
+            name: "CI",
+            conclusion: "failure",
+            created_at: "2026-11-17T09:30:00Z",
+          },
+        ],
+      },
+      user: { login: "maintainer" },
+    });
+
+    const out = spawnSync(
+      process.execPath,
+      [
+        SCRIPT,
+        "--digest",
+        "--since",
+        since,
+        "--state",
+        join(mkdtempSync(join(tmpdir(), "inbox-")), "s.json"),
+      ],
+      { cwd: ROOT, encoding: "utf8", env: gh.env },
+    );
+
+    expect(out.stderr).toBe("");
+    expect((out.stdout.split("\n\n")[0] ?? "").split("\n").slice(1)).toEqual([
+      "Merged with no person: 1 of 1 merged PRs",
+      "  #8 +5 -1, 2 files | fix 8",
+      "Held: 2",
+      "  #3 bug:blocked | Blocked on: a phone | read the handoff, clear the blocker",
+      "  #4 bug:new | One fix: no — the second report | read the triage report: add bug:ready, or reply",
+      "Decisions taken: 1 new, 0 issues mark one pending",
+      "  #8 | a? → b. | confirm or reverse",
+      "Red main: 1 of 1 runs on main pushes failed; main is red now (CI at abcdef1)",
+      "  abcdef1 CI: E2E (1/3) | fix 8",
+    ]);
+  }, 30_000);
 });

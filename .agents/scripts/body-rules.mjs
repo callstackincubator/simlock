@@ -18,7 +18,9 @@
 // For fast-track.mjs: `FAST_TRACK`, the facts a triage report answers under `## Fast track`, in
 // order; `fastTrackFacts(text)`, null when `text` is not a triage report, else its Fast track
 // lines as `{ name, yes, why }` (none when the section is missing or a line is out of shape);
-// `writtenByAgent(text)`, whether the body ends with the footer.
+// `writtenByAgent(text)`, whether the body ends with the footer; `handoffPart(text, name)`, the
+// text of one of a handoff's four parts on one line, read as the check above reads its labels
+// (null when the part is missing).
 const FOOTER = /^[*_]Written by an agent\.[*_]$/;
 const HANDOFF = ["Done", "Not done", "Findings", "Blocked on"];
 const TRIAGE = [
@@ -99,16 +101,34 @@ function specUpdated(_, filled) {
   ];
 }
 
-function handoff(lines) {
+// why: a label is a heading, emphasised or followed by a colon; prose may start "Done when".
+const HANDOFF_LABEL =
+  /^(?:- )?(#{2,6}\s+)?(\*\*|__|\*|_)?(Done|Not done|Findings|Blocked on)(?:\*\*|__|\*|_)?(:)?(?:\*\*|__)?(?=\s|$)/;
+
+function handoffLabels(lines) {
   const found = [];
-  for (const l of lines) {
-    // why: a label is a heading, emphasised or followed by a colon; prose may start "Done when".
-    const label =
-      /^(?:- )?(#{2,6}\s+)?(\*\*|__|\*|_)?(Done|Not done|Findings|Blocked on)(?:\*\*|__|\*|_)?(:)?(?:\*\*|__)?(?=\s|$)/.exec(
-        l.trim(),
-      );
-    if (label !== null && (label[1] || label[2] || label[4])) found.push(label[3]);
-  }
+  lines.forEach((l, at) => {
+    const label = HANDOFF_LABEL.exec(l.trim());
+    if (label === null || !(label[1] || label[2] || label[4])) return;
+    found.push({ name: label[3], at, rest: l.trim().slice(label[0].length) });
+  });
+  return found;
+}
+
+export function handoffPart(raw, name) {
+  const lines = withoutCode(String(raw ?? "").replace(/\r/g, "")).split("\n");
+  const labels = handoffLabels(lines);
+  const at = labels.findIndex((l) => l.name === name);
+  if (at === -1) return null;
+  const end = labels[at + 1]?.at ?? lines.length;
+  return [labels[at].rest, ...lines.slice(labels[at].at + 1, end)]
+    .map((l) => l.trim().replace(/^[-*] /, ""))
+    .filter((l) => l !== "" && !FOOTER.test(l))
+    .join(" ");
+}
+
+function handoff(lines) {
+  const found = handoffLabels(lines).map((l) => l.name);
   const out = [];
   if (found.join("|") !== HANDOFF.join("|")) {
     out.push(

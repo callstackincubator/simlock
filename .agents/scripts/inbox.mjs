@@ -32,13 +32,15 @@
 //                          account that is not a bot, without the footer): `#<n> +<a> -<d>,
 //                          <f> files | <title>`
 //   Held                   every `decide` and `prs` item: `#<n> <label> | <reason> | <action>`.
-//                          The reason is the `no` lines of a bug's triage report, the Blocked
-//                          on of a blocked issue's newest handoff, or a PR's `Gate:` line
+//                          The reason is the `no` lines of a bug's newest triage report, the
+//                          Blocked on of a blocked issue's newest handoff, or what a PR's
+//                          Status says after `Gate:`
 //   Decisions taken        each `## Decision taken` comment of that time: `#<n> | <question>
 //                          → <taken> | confirm or reverse`, and how many issues still mark one
 //                          pending
 //   Red main               the runs on `main` pushes of that time that failed, with their
-//                          failed jobs, and whether the newest run of a workflow is red now
+//                          failed jobs, and whether main is red now: red when the newest
+//                          finished push run of any workflow failed, whenever it ran
 //
 // GitHub is read through `gh api`: the repository's REST endpoints, the search endpoint for the
 // pending decisions and the merged PRs, and `user` for whose inbox it is. --input reads the
@@ -49,21 +51,28 @@
 // `report` and `handoff` are the newest triage report and `## Handoff` comment. The digest
 // reads three more keys: `since`, `merged: [{ number, title, additions, deletions, files,
 // body, notes: [{ bot, body }] }]` (`notes` are the PR's comments and reviews), `decisions:
-// [{ number, body }]` and `main: [{ sha, title, workflow, conclusion, createdAt, jobs }]`
-// (`jobs` the failed jobs' names).
+// [{ number, body }]`, `main: [{ sha, title, workflow, conclusion, createdAt, jobs }]` (`jobs`
+// the failed jobs' names) and `newest`: the newest finished push runs on main, in the shape of
+// `main`, from any time.
+//
+// A PR from `bug/<n>` whose issue carries `fast-track-review` (an outsider's bug: the fast track
+// fixes it, the maintainer merges) is listed under prs once it is out of draft.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { fastTrackFacts, writtenByAgent } from "./body-rules.mjs";
+import { fastTrackFacts, handoffPart, writtenByAgent } from "./body-rules.mjs";
 import { repository } from "./cli-args.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const STATE_LABEL = /^(request|bug|feature|task|refactor):/;
 const PENDING = "(decided in delivery, pending the maintainer)";
-const TRIAGE_REPORT = /^## Reproduction\b/;
 const HANDOFF = /^## Handoff\b/;
+const BUG_BRANCH = /^bug\/(\d+)$/;
+// why: the Status line is `Implement: ...  Review: ...  Hardware: ...  Gate: ...`
+// (deliver SKILL.md), and some bodies bold the label.
+const GATE = /(?:^|\s)\**Gate:\**\s*(.+?)\s*$/m;
 const DECISION = /^## Decision taken\b/;
 const SUMMARY_JOBS = /^(Quality|Console)$/;
 const HELD_SECTIONS = ["decide", "prs"];
@@ -107,9 +116,14 @@ const PR_RULES = [
   ],
   [(p) => p.pr.draft || ADR_BRANCH.test(p.pr.head), null],
   [
+    (p) => p.outsider,
+    "ready, not merged: merge it, or read why the gate held it",
+    () => "outsider's bug: you merge",
+  ],
+  [
     (p) => p.mine,
     "ready, not merged: merge it, or read why the gate held it",
-    (p) => cut(/^Gate: .*$/m.exec(p.pr.body ?? "")?.[0] ?? "its Status has no Gate line", 100),
+    (p) => gateReason(p.pr.body),
   ],
   [() => true, "review it", (p) => `opened by @${p.author}`],
 ];
@@ -127,7 +141,9 @@ export function inboxItems(world) {
     const issue = { ...raw, kindState: kindState(raw), parentState };
     const age = Math.floor((now - new Date(issue.createdAt).getTime()) / DAY_MS);
     const base = { number: issue.number, age, title: issue.title };
-    const found = issue.pr ? prItem(issue, world.me, now) : issueItem(issue, world.runnable ?? {});
+    const found = issue.pr
+      ? prItem(issue, world.me, now, byNumber)
+      : issueItem(issue, world.runnable ?? {});
     if (found !== null) items.push({ ...base, ...found });
     const pending = issue.pending ?? 0;
     if (pending > 0) {
@@ -138,9 +154,11 @@ export function inboxItems(world) {
   return items.sort((a, b) => b.age - a.age || a.number - b.number);
 }
 
-function prItem(issue, me, now) {
+function prItem(issue, me, now, byNumber) {
   const idleDays = (now - new Date(issue.pr.updatedAt).getTime()) / DAY_MS;
-  const pr = { ...issue, mine: issue.author === me, idleDays };
+  const fixes = byNumber.get(Number(BUG_BRANCH.exec(issue.pr.head)?.[1]));
+  const outsider = fixes?.labels.includes("fast-track-review") ?? false;
+  const pr = { ...issue, mine: issue.author === me, idleDays, outsider };
   if (pr.state !== "open") return null;
   const rule = PR_RULES.find(([applies]) => applies(pr));
   if (rule[1] === null) return null;
@@ -176,23 +194,25 @@ function issueReason(issue) {
 }
 
 function blockedOn(handoff) {
-  const lines = String(handoff ?? "")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "");
-  const at = lines.findIndex((l) => /^\**Blocked on\b/i.test(l));
-  if (at === -1) return "no handoff says what blocks it";
-  const same = lines[at].replace(/^\**Blocked on:?\**:?\s*/i, "");
-  const text = same === "" ? (lines[at + 1] ?? "").replace(/^[-*] /, "") : same;
+  if (handoff === null || handoff === undefined) return "no handoff found";
+  const text = handoffPart(handoff, "Blocked on");
+  if (text === null || text === "") return "the newest handoff has no Blocked on part";
   return `Blocked on: ${cut(text, 100)}`;
 }
 
 function failedFacts(report) {
+  if (report === null || report === undefined) return "no triage report found";
   const facts = fastTrackFacts(report) ?? [];
   const held = facts.filter((fact) => !fact.yes);
   if (facts.length === 0) return "the triage report has no Fast track lines";
   if (held.length === 0) return "every Fast track line is yes; the entry check did not run";
   return held.map((fact) => `${fact.name}: no — ${cut(fact.why, 80)}`).join("; ");
+}
+
+function gateReason(body) {
+  if (body === null || body === undefined) return "no PR body found";
+  const gate = GATE.exec(body);
+  return gate === null ? "its Status has no Gate part" : cut(`Gate: ${gate[1]}`, 100);
 }
 
 const byPerson = (note) => !note.bot && !writtenByAgent(note.body);
@@ -237,17 +257,27 @@ function decisionLines(decisions, items) {
   return lines;
 }
 
-function mainLines(main) {
-  const finished = main.filter((r) => r.conclusion === "success" || r.conclusion === "failure");
-  const failed = finished.filter((r) => r.conclusion === "failure");
+const finished = (run) => run.conclusion === "success" || run.conclusion === "failure";
+
+// why: a window with no push to main says nothing about main, so its state comes from the
+// newest finished run of each workflow, whenever it ran.
+function mainState(runs) {
   const newest = new Map();
-  for (const run of finished) {
+  for (const run of runs.filter(finished)) {
     const seen = newest.get(run.workflow);
     if (seen === undefined || run.createdAt > seen.createdAt) newest.set(run.workflow, run);
   }
-  const red = [...newest.values()].some((r) => r.conclusion === "failure");
+  if (newest.size === 0) return "main's state is unknown: no finished run on main was read";
+  const red = [...newest.values()].filter((r) => r.conclusion === "failure");
+  if (red.length === 0) return "main is green now";
+  return `main is red now (${red.map((r) => `${r.workflow} at ${r.sha.slice(0, 7)}`).join(", ")})`;
+}
+
+function mainLines(main, newest) {
+  const done = main.filter(finished);
+  const failed = done.filter((r) => r.conclusion === "failure");
   const lines = [
-    `Red main: ${failed.length} of ${finished.length} runs on main pushes failed; main is ${red ? "red" : "green"} now`,
+    `Red main: ${failed.length} of ${done.length} runs on main pushes failed; ${mainState([...main, ...newest])}`,
   ];
   for (const run of failed) {
     const jobs = run.jobs.length > 0 ? run.jobs.join(", ") : "no failed job named";
@@ -263,7 +293,7 @@ export function digestReport(world, items) {
     ...mergedLines(world.merged ?? []),
     ...heldLines(items),
     ...decisionLines(world.decisions ?? [], items),
-    ...mainLines(world.main ?? []),
+    ...mainLines(world.main ?? [], world.newest ?? []),
   ].join("\n");
 }
 
@@ -382,7 +412,38 @@ function fetchDigest(repo, since) {
     createdAt: run.created_at,
     jobs: run.conclusion === "failure" ? failedJobs(repo, run.id) : [],
   }));
-  return { since, merged, decisions, main };
+  return { since, merged, decisions, main, newest: newestRuns(repo) };
+}
+
+// why: one page of the newest finished runs holds the newest of every workflow; --paginate
+// would read every run main ever had.
+function newestRuns(repo) {
+  const out = execFileSync(
+    "gh",
+    [
+      "api",
+      "-X",
+      "GET",
+      `${repo}/actions/runs`,
+      "-f",
+      "branch=main",
+      "-f",
+      "event=push",
+      "-f",
+      "status=completed",
+      "-f",
+      "per_page=50",
+    ],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  return JSON.parse(out).workflow_runs.map((run) => ({
+    sha: run.head_sha,
+    title: run.display_title,
+    workflow: run.name,
+    conclusion: run.conclusion,
+    createdAt: run.created_at,
+    jobs: [],
+  }));
 }
 
 function failedJobs(repo, run) {
@@ -406,7 +467,8 @@ function reports(repo, issue, labels) {
   const bodies = gh(`${repo}/issues/${issue.number}/comments`, { per_page: 100 }).map(
     (c) => c.body ?? "",
   );
-  const report = bodies.findLast((body) => TRIAGE_REPORT.test(body)) ?? null;
+  // why: a re-triage report opens with "Supersedes the report above."; fastTrackFacts knows both.
+  const report = bodies.findLast((body) => fastTrackFacts(body) !== null) ?? null;
   const handoff = bodies.findLast((body) => HANDOFF.test(body)) ?? null;
   return { triaged: bug && report !== null, report, handoff };
 }
