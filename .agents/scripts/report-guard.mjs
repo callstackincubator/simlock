@@ -12,13 +12,23 @@
 // findings to the reviewers. Unless its Assessment is incomplete, an implementer's `cycles
 // <b>/<t>` with b < t lists the t - b Tests lines not built under `remaining`, or an `open` line
 // `spec needs: ...`; an audit's `donewhen <k>/<n>` or `covered <c>/<f>` short of its total has an
-// `open` line per missing one. A reviewer's `Rerun:` is `round 2`, `fix-check` or `none`; its
-// Spec, Code and Claims review counts are each `<n> findings (<b> blocking)` or `skipped`; and
-// its `Findings file:` exists (relative paths from the agent's cwd). Other agents stop freely.
-// Claude Code ends the turn anyway after eight blocks in a row.
+// `open` line per missing one. A reviewer's `Rerun:` starts with `round 2`, `fix-check` or `none`;
+// its Spec, Code and Claims review counts each start with `<n> findings (<b> blocking)` or
+// `skipped`; and the first path after `Findings file:` exists (relative paths from the agent's
+// cwd); words after any of the three are not read. A report that names no path needs one only
+// when its Assessment is complete.
+//
+// A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
+// lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
+// calls it made. A fix-check may run no lens (REVIEW.md: every hunk mechanical). Sent back once
+// already, a report that still says incomplete may stop, so a run that cannot start a lens ends.
+// Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
+const OWED = "spawn the lenses this round owes";
+const LENS_TYPES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const REPORT = {
   implementer: /^issue: \d+/m,
   reviewer: /^PR: #\d+\s+Round:/m,
@@ -45,6 +55,8 @@ if (!shape.test(message)) {
       "still running, wait for it in the foreground. Then finish the work and end with the " +
       "report block your instructions define, and nothing after it.",
   );
+} else if (input.agent_type === "reviewer" && lensDefect() !== null) {
+  block(lensDefect());
 } else if (
   input.agent_type === "reviewer" &&
   !/^Assessment: (complete|incomplete)\b/m.test(message)
@@ -120,14 +132,91 @@ function auditCount(name, what) {
   };
 }
 
+// why: a round 1 or 2 nobody but the coordinator read is not the blind review, yet such reports
+// came back as complete (PR #1862 round 1) and as incomplete, which parks the delivery.
+function lensDefect() {
+  const run = reviewerRun();
+  if (run === null || !["1", "2"].includes(run.round) || run.lenses > 0) return null;
+  if (run.sentBack && /^Assessment: incomplete\b/m.test(message)) return null;
+  return (
+    `Round ${run.round} ran no lens: ${OWED} (REVIEW.md, "Routing"), each with its ledger ` +
+    "tag, wait for them in the foreground, then report again. A round the coordinator alone " +
+    "read is not a review, whatever its Assessment says."
+  );
+}
+
+// why: null when the run's transcript cannot be read, and then nothing is known about its lenses.
+function reviewerRun() {
+  let records;
+  try {
+    records = fs.readFileSync(transcriptPath(), "utf8").split("\n").map(record).filter(Boolean);
+  } catch {
+    return null;
+  }
+  const prompt = text(records.find((r) => r.type === "user")?.message?.content);
+  const calls = records
+    .filter((r) => r.type === "assistant")
+    .flatMap((r) => r.message?.content ?? [])
+    .filter((b) => b.type === "tool_use" && (b.name === "Agent" || b.name === "Task"));
+  return {
+    round: roundOf(prompt),
+    lenses: calls.filter((b) => startsLens(b.input ?? {})).length,
+    sentBack: records.some((r) => r.type === "user" && text(r.message?.content).includes(OWED)),
+  };
+}
+
+function transcriptPath() {
+  const named = input.agent_transcript_path;
+  if (typeof named === "string") return named.replace(/^~(?=\/|$)/, os.homedir());
+  const session = String(input.transcript_path ?? "").replace(/\.jsonl$/, "");
+  return path.join(
+    session,
+    "subagents",
+    `agent-${String(input.agent_id).replace(/^agent-/, "")}.jsonl`,
+  );
+}
+
+function record(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+function text(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+}
+
+// why: the prompt's ledger tag names the round; the report's own `Round:` stands in for it.
+function roundOf(prompt) {
+  const first = prompt.replace(/^\s+/, "").split("\n")[0];
+  return (
+    /\bround=(\S+)/.exec(first)?.[1] ??
+    /^round:\s*`?([\w-]+)/m.exec(prompt)?.[1] ??
+    /^PR: #\d+\s+Round:\s*([\w-]+)/m.exec(message)?.[1] ??
+    ""
+  );
+}
+
+// why: a lens is a lens agent, or any agent whose prompt's tag gives it a lens's role.
+function startsLens(call) {
+  const first = String(call.prompt ?? "")
+    .replace(/^\s+/, "")
+    .split("\n")[0];
+  return LENS_TYPES.has(call.subagent_type) || /\brole=(?:spec|code|claims)\b/.test(first);
+}
+
 function rerunDefect() {
-  if (/^Rerun: (?:round 2|fix-check|none)\s*$/m.test(message)) return null;
-  return "Your report's `Rerun:` line is `round 2`, `fix-check` or `none`. Report again with it.";
+  if (/^Rerun:\s*(?:round 2|fix-check|none)(?![\w-])/m.test(message)) return null;
+  return "Your report's `Rerun:` line starts with `round 2`, `fix-check` or `none`. Report again with it.";
 }
 
 function lensCountsDefect() {
   const lens = ["Spec", "Code", "Claims"].find(
-    (l) => !/^(?:\d+ findings? \(\d+ blocking\)|skipped)$/.test(lensCount(l)),
+    (l) => !/^(?:\d+ findings? \(\d+ blocking\)|skipped)(?![\w-])/.test(lensCount(l)),
   );
   if (lens === undefined) return null;
   return (
@@ -144,10 +233,15 @@ function lensCount(lens) {
   return value ?? "";
 }
 
+// why: the path is the first word after the key, or the whole line when the path has spaces; a
+// first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
 function findingsFileDefect() {
-  const file = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
-  const needed = file !== "" || /^Assessment: complete\b/m.test(message);
-  if (!needed || (file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file)))) return null;
+  const value = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
+  const first = /^[`'"]?([^\s`'"]+)/.exec(value)?.[1] ?? "";
+  const onDisk = (file) => file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file));
+  if (onDisk(first) || onDisk(value)) return null;
+  const named = /\.\w+$|[\\/].*[\\/]/.test(first);
+  if (!named && !/^Assessment: complete\b/m.test(message)) return null;
   return (
     "Your report's `Findings file:` names no file on disk. Write the findings file REVIEW.md " +
     '"Measurement" describes and report its path.'
