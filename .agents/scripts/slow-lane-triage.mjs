@@ -111,8 +111,7 @@ function fromBase(test, baseLogs) {
 export function classify(test, ctx) {
   const issue = flakyIssue(test, ctx.issues);
   if (issue) return ["flaky", `#${issue.number} names it`];
-  // why: a run that failed outside any test names no test, so no nightly entry can stand for it.
-  const known = test.scope === "run" ? undefined : ctx.known.find((k) => same(k, test));
+  const known = ctx.known.find((k) => same(k, test));
   if (known)
     return [
       "base",

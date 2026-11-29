@@ -255,24 +255,21 @@ describe("scripts/slow-e2e.sh", () => {
   });
 
   // why: the log is what vitest really prints for a throwing beforeAll.
-  it.skipIf(process.platform === "win32")(
-    "status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it",
-    () => {
-      const { lock, run } = machine();
-      const real = laneVitestRun(HOOK_FAILS);
-      const log = join(real.dir, "run.log");
-      writeFileSync(log, real.log);
-      writeFileSync(`${log}.exit`, `${real.exit}\n`);
-      writeFileSync(`${lock}.last`, `${log}\n`);
+  it("status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it", () => {
+    const { lock, run } = machine();
+    const real = laneVitestRun(HOOK_FAILS);
+    const log = join(real.dir, "run.log");
+    writeFileSync(log, real.log);
+    writeFileSync(`${log}.exit`, `${real.exit}\n`);
+    writeFileSync(`${lock}.last`, `${log}\n`);
 
-      expect(run("status").stdout.split("\n").slice(1)).toEqual([
-        "tests: 1 passed, 0 failed, 1 skipped",
-        "failed: e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): Error: daemon did not start",
-        "not run: its suite failed: 1 test in e2e/slow-a.test.ts",
-        "",
-      ]);
-    },
-  );
+    expect(run("status").stdout.split("\n").slice(1)).toEqual([
+      "tests: 1 passed, 0 failed, 1 skipped",
+      "failed: e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): Error: daemon did not start",
+      "not run: its suite failed: 1 test in e2e/slow-a.test.ts",
+      "",
+    ]);
+  });
 
   forks(
     "a run logs the platforms the host lacks, and status prints a test skipped for one as not run with the reason, never as passed",

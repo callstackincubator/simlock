@@ -294,7 +294,9 @@ export function issueText(test, night) {
     "",
     "### Logs and evidence",
     "",
-    "Until this is fixed, `scripts/slow-e2e.sh triage` classes this test `base` on a PR whose run fails it.",
+    test.scope === "run"
+      ? "The run failed outside any test, so the known list does not carry it: on a PR, `scripts/slow-e2e.sh triage` sorts such a failure by a rerun at the merge base."
+      : "Until this is fixed, `scripts/slow-e2e.sh triage` classes this test `base` on a PR whose run fails it.",
     "",
     marker,
     "",

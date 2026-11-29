@@ -80,6 +80,12 @@ function underFailed(log, test) {
   );
 }
 
+// why: the progress reporter prints a Windows path with backslashes; a PR's diff and vitest's own FAIL lines use slashes.
+function posix(rest) {
+  const at = rest.indexOf(" > ");
+  return at === -1 ? rest : rest.slice(0, at).replaceAll("\\", "/") + rest.slice(at);
+}
+
 const READERS = {
   ARGS: (log, _t, rest) => {
     try {
@@ -108,13 +114,13 @@ const READERS = {
     log.loads.push({ t, load: +load, cores: +cores });
   },
   START: (log, t, rest) => {
-    const [file, ...name] = rest.split(" > ");
+    const [file, ...name] = posix(rest).split(" > ");
     log.tests.push({ file, name: name.join(" > "), state: "running", start: t, end: null });
   },
   END: (log, t, rest) => {
     const match = /^(\w+) \d+s (.*)$/.exec(rest);
     if (match === null) return;
-    const [file, ...name] = match[2].split(" > ");
+    const [file, ...name] = posix(match[2]).split(" > ");
     const full = name.join(" > ");
     const open = log.tests.findLast((x) => x.file === file && x.name === full && x.end === null);
     const test = open ?? { file, name: full, start: t };

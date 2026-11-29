@@ -350,6 +350,10 @@ describe("slow-lane-nightly.mjs", () => {
 
     expect(result.stdout).toContain("<!-- slow-nightly: the run of e2e/slow-ios-smoke.test.ts -->");
     expect(result.stdout).toContain(
+      "The run failed outside any test, so the known list does not carry it: on a PR, `scripts/slow-e2e.sh triage` sorts such a failure by a rerun at the merge base.",
+    );
+    expect(result.stdout).not.toContain("classes this test `base`");
+    expect(result.stdout).toContain(
       "<!-- slow-nightly: the run of e2e/slow-android-smoke.test.ts -->",
     );
     expect(
