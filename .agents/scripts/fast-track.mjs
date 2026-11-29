@@ -17,8 +17,10 @@
 // issue whose author cannot write to the repo also gets `fast-track-review`, and the line ends
 // ` and fast-track-review (reported by <login>, ...)`: an agent fixes it, the maintainer merges.
 //
-// Exit has nothing to check, and exits 0, unless issue <n> carries `fast-track` or
-// `fast-track-review`. `fast-track-review` always holds. With `fast-track`, PR <m>
+// Exit holds PR <m>, whatever the labels say, when issue <n>'s author cannot write to the repo
+// (read from GitHub at that moment): the maintainer merges it by hand. Otherwise it has nothing to
+// check, and exits 0, unless the issue carries `fast-track` or `fast-track-review`.
+// `fast-track-review` always holds. With `fast-track`, PR <m>
 // passes when it changes at most MAX_LINES lines in at most MAX_FILES files, touches no path in
 // surface-paths.mjs (a surface file, the protocol version, an ADR), has no `## Decision taken`
 // comment, and fewer than MAX_A_DAY merged PRs fixed a `fast-track` bug in the 24 hours before
@@ -131,6 +133,15 @@ function factHolds(facts) {
 }
 
 function exitCheck() {
+  // why: a label can be taken off in more ways than any guard sees; who wrote the issue cannot.
+  if (!canWrite(issue)) {
+    held(
+      [
+        `its reporter ${issue.user?.login ?? "(unknown)"} cannot write to the repo, so the maintainer merges PR #${pr}`,
+      ],
+      " The maintainer merges it by hand.",
+    );
+  }
   const kept = ["fast-track-review", "fast-track"].filter((l) => labels.includes(l));
   if (kept.length === 0) {
     console.log(`fast-track: #${number} was not fast-tracked; nothing to check`);

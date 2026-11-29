@@ -45,6 +45,8 @@ describe("tool-guard.mjs and fast-track-review", () => {
     const result = asSubAgent(command);
 
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("fast-track");
+    expect(result.stderr).toContain(
+      "never removes, replaces or renames `fast-track` or `fast-track-review`",
+    );
   });
 });

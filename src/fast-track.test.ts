@@ -302,6 +302,18 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
     expect(alone.out).toContain("Remove the fast-track-review label from #5 to let it merge.");
   });
 
+  it.each([
+    ["with fast-track-review removed", ["bug:ready", "fast-track"]],
+    ["set ready by hand", ["bug:ready"]],
+  ])("holds the fix of an outsider's bug %s: who wrote it is read from GitHub", (_, labels) => {
+    const result = fastTrack({ reporter: "eve", labels }, "--pr", "9");
+
+    expect(result.status).toBe(1);
+    expect(result.out).toBe(
+      "fast-track: #5 held: its reporter eve cannot write to the repo, so the maintainer merges PR #9. The maintainer merges it by hand.\n",
+    );
+  });
+
   it("holds the ninth fix of a fast-tracked bug in 24 hours, and passes the eighth", () => {
     const day = (count: number): Merged[] => [
       { ref: "bug/100", hoursAgo: 25 },

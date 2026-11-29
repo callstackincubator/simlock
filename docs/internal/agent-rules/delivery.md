@@ -313,7 +313,7 @@ is open, done means closed as completed.
     config, the error table, the MCP tools, an HTTP source, the client
     exports, the event map), the protocol version or an ADR, or carries a
     `## Decision taken` comment, or is the ninth fast-track fix merged in
-    24 hours; it always refuses a `fast-track-review` bug's fix. A fix elsewhere, a console screen or a
+    24 hours; it always refuses the fix of an issue whose author cannot write to the repo, whatever its labels. A fix elsewhere, a console screen or a
     command's output included, is not held for its path.
     An `Assumption:` line is a minor decision and passes. A held PR stays
     open and ready: the maintainer merges it, or removes `fast-track` and

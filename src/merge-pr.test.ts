@@ -55,6 +55,7 @@ interface Fleet {
   readonly paused?: string;
   readonly fastTrackMergesToday?: number;
   readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
+  readonly issueAuthors?: Readonly<Record<number, string>>;
   readonly duringChecks?: Late;
   // why: the file whose presence makes the head move: `gated` once its checks were read,
   // `mergeable-reads` once GitHub was asked whether it merges.
@@ -184,10 +185,16 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     changed_files: 1,
   };
 } else if (fleet.bug !== null && path === "repos/o/r/issues/" + fleet.bug.number) {
-  value = { state: "open", assignees: [], labels: fleet.bug.labels.map((name) => ({ name })) };
+  value = { state: "open", user: { login: "ann" }, assignees: [], labels: fleet.bug.labels.map((name) => ({ name })) };
 } else if (/^repos\\/o\\/r\\/issues\\/\\d+$/.test(path)) {
   const n = path.split("/").pop();
-  value = { state: "open", assignees: [], labels: ({ ...fleet.issueLabels, ...late.issueLabels }[n] ?? []).map((name) => ({ name })) };
+  value = { state: "open", user: { login: fleet.issueAuthors[n] ?? "ann" }, assignees: [], labels: ({ ...fleet.issueLabels, ...late.issueLabels }[n] ?? []).map((name) => ({ name })) };
+} else if (/^repos\\/o\\/r\\/collaborators\\/\\w+\\/permission$/.test(path)) {
+  if (path.split("/")[4] !== "ann") {
+    process.stderr.write("gh: Not Found (HTTP 404)\\n");
+    process.exit(1);
+  }
+  value = { permission: "write" };
 } else if (fleet.bug !== null && path === "repos/o/r/issues/" + fleet.target + "/comments") {
   value = page([]);
 } else if (path === "repos/o/r/commits/abc" + pr + "/check-runs") {
@@ -264,6 +271,7 @@ function fleetFile(fleet: Fleet) {
     paused: f.paused ?? null,
     mergesToday: f.fastTrackMergesToday ?? 0,
     issueLabels: f.issueLabels ?? {},
+    issueAuthors: f.issueAuthors ?? {},
     movedAfter: f.movedAfter ?? "never",
     late: f.duringChecks ?? {},
   };
@@ -400,6 +408,11 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     expect(bundled.merged).toBe(false);
     expect(bundled.output).toContain("fast-track: #6 held: its reporter cannot write to the repo");
     expect(bundled.output).toContain("not merged: PR #7 is held by the fast track");
+    const outsider = gate({ body, issueLabels: { 6: ["bug:ready"] }, issueAuthors: { 6: "eve" } });
+    expect(outsider.merged).toBe(false);
+    expect(outsider.output).toContain(
+      "fast-track: #6 held: its reporter eve cannot write to the repo",
+    );
   });
 
   it.each([
