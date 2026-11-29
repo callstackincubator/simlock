@@ -1,9 +1,8 @@
-// fallow-ignore-file unused-file -- a person or the nightly lane names it with `vitest run --config`; no module imports a config.
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
-// why: `pnpm exec vitest run --config src/drivers/recording-diff.config.ts` runs the driver tests
+// why: `pnpm run test:recording-diff` runs the driver tests
 // with every scripted answer held to the recordings under `recordings/`; a test whose hand-written
 // output the real tool would not print fails, naming the call and the difference.
 export default defineConfig({

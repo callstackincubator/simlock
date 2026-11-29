@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type {
   Driver,
@@ -28,11 +28,6 @@ export interface DriverContractOptions {
     readonly allowed: readonly string[];
     readonly refused: readonly string[];
   };
-  /**
-   * why: cases this implementation is known to fail, by title, each with what it does instead. Such
-   * a case must fail: once the implementation is fixed its entry is deleted, or the run is red.
-   */
-  readonly diverges?: Readonly<Record<string, string>>;
   /** why: one bound for every case and hook; a real boot needs minutes. */
   readonly timeoutMs?: number;
   readonly tags?: readonly string[];
@@ -48,9 +43,6 @@ const ABSENT_PHONE = "simlock-contract-absent-phone";
 export function driverContract(name: string, options: DriverContractOptions): void {
   const timeoutMs = options.timeoutMs ?? 20_000;
   const suite = { tags: [...(options.tags ?? [])], timeout: timeoutMs };
-  const diverges = options.diverges ?? {};
-  const it: typeof test = ((title: string, run: () => unknown) =>
-    title in diverges ? test.fails(title, run) : test(title, run)) as typeof test;
 
   describe(`driver contract: ${name}`, suite, () => {
     let subject: DriverContractSubject | undefined;

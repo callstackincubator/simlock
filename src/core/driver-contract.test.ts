@@ -20,18 +20,6 @@ const PASSTHROUGH = {
   ios: { allowed: ["list"], refused: ["delete", "all"], tool: "simctl" },
 } as const;
 
-// why: `e2e/` is another change's; each entry is what `e2e/fake-driver/fake-driver.ts` does where both real drivers do what the title says.
-const OUT_OF_PROCESS_DIVERGES = {
-  "cannot be made ready once destroyed":
-    "makeReady of an unknown device answers ready and lists it",
-  "has the lease environment every virtual device of the driver has, with no empty value":
-    "virtualLeaseEnvironment answers {} while a virtual device's environment has keys",
-  "is made ready under the same id with an address, and listed as running with a process":
-    "listManaged answers no process for a running device",
-  "is provisioned with an id and listed as stopped before its first boot":
-    "a device no boot has started is listed as transitioning",
-} as const;
-
 for (const platform of ["ios", "android"] as const) {
   driverContract(`FakeDriver (${platform})`, {
     make: async () => ({
@@ -63,7 +51,6 @@ for (const platform of ["ios", "android"] as const) {
         request: { model: MODEL[platform], platform },
       };
     },
-    diverges: OUT_OF_PROCESS_DIVERGES,
     missingOsVersion: "99.0",
     passthrough: PASSTHROUGH[platform],
   });
