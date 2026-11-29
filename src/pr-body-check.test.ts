@@ -533,6 +533,92 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     );
   });
 
+  it("holds a bug seen on a device or in tool output to a slow test, a recorded fixture or a No hardware test line", () => {
+    const repo = mkdtempSync(join(tmpdir(), "pr-body-seen-"));
+    const git = (...a: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+        cwd: repo,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q");
+    writeFileSync(join(repo, "base"), "1\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    const headWith = (file: string) => {
+      git("checkout", "-q", "--detach", base);
+      mkdirSync(join(repo, dirname(file)), { recursive: true });
+      writeFileSync(join(repo, file), "x\n");
+      git("add", ".");
+      git("commit", "-qm", file);
+      return git("rev-parse", "HEAD");
+    };
+    const unit = headWith("src/drivers/ios/simctl-parse.test.ts");
+    const slow = headWith("e2e/slow-ios-input.test.ts");
+    const fixture = headWith("src/drivers/ios/fixtures/simctl-list-runtimes.json");
+    const ran = "0 blocking, 0 fixed, 0 notes";
+    const body = valid.replace(
+      COUNTS,
+      `Spec review: ${ran}. Code review: ${ran}. Claims review: ${ran}.`,
+    );
+    const reason = body.replace(
+      "Closes #12",
+      "Closes #12\n\nNo hardware test: the lane has no iPad runtime.",
+    );
+    const run = (seen: string, head: string, text = body) => {
+      const file = join(repo, "body.md");
+      writeFileSync(file, text);
+      const argv = [SCRIPT, "--body-file", file, "--branch", "bug/12", "--seen-on", seen];
+      try {
+        execFileSync(process.execPath, [...argv, "--base", base, "--head", head], {
+          cwd: repo,
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_ACTIONS: "" },
+        });
+        return [];
+      } catch (error) {
+        return (error as { stdout: string }).stdout.split("\n").filter((l) => l !== "");
+      }
+    };
+    const held = (seen: string) => [
+      `pr-body: the triage report says Seen on: ${seen}: add a test under e2e/slow-* or a recorded fixture ` +
+        'in a fixtures/ folder, or a line "No hardware test: <reason>" (testing rule 9)',
+    ];
+
+    expect(run("device", unit)).toEqual(held("device"));
+    expect(run("tool output", unit)).toEqual(held("tool output"));
+    expect(run("device", slow)).toEqual([]);
+    expect(run("tool output", fixture)).toEqual([]);
+    expect(run("device", unit, reason)).toEqual([]);
+    expect(run("fakes", unit)).toEqual([]);
+  });
+
+  it("reads Seen on from the bug's last triage report on a bug branch", () => {
+    const ran = "0 blocking, 0 fixed, 0 notes";
+    const body = valid.replace(
+      COUNTS,
+      `Spec review: ${ran}. Code review: ${ran}. Claims review: ${ran}.`,
+    );
+    const ledger = `## Review ledger\n\nRound 1: ${"a".repeat(40)}\n\`\`\`json\n{"findings": []}\n\`\`\``;
+    const report = (seen: string) => `## Reproduction\n\nSeen on: ${seen}\n\n## Root cause\n\nx`;
+    const bug = (...comments: string[]) =>
+      fromGitHub(
+        { body, head: { ref: "bug/7" } },
+        { comments: [ledger, ...comments], routes: LONE_ISSUE },
+      );
+
+    expect(bug(report("fakes"), report("device"))).toEqual({
+      status: 0,
+      lines: [
+        expect.stringContaining(
+          "warning: the triage report says Seen on: device; the diff is unread",
+        ),
+      ],
+    });
+    expect(bug(report("device"), report("fakes"))).toEqual({ status: 0, lines: [] });
+    expect(bug("Seen on: device")).toEqual({ status: 0, lines: [] });
+  });
+
   it("takes the repo from the origin remote when GH_REPO is unset", () => {
     const bare = `## Review\n\n${COUNTS}\nRounds: 1. Tokens: 1.0M.\n\n${FOOTER}\n`;
     const result = fromGitHub({ body: bare, head: { ref: "chore/x" } }, { origin: true });
