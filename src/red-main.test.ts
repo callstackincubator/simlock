@@ -63,6 +63,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 const [, , method, path] = args;
 const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 if (method === "POST" && at === "issues") { wrote("issue " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ number: 77 }); }
+if ((method === "PATCH" || method === "POST") && /^issues\/\d+(\/labels|\/comments)?$/.test(at)) { wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({}); }
 if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\n"); process.exit(9); }
 if (at === "actions/variables/AGENTS_PAUSED") main.paused === undefined ? missing() : out(main.paused + "\n");
 if (at === "actions/runs" && line.includes("branch=main") && line.includes("event=push")) out({ workflow_runs: runs.filter((x) => x.event === "push") });
@@ -245,7 +246,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     const result = script("red-main.mjs", BROKEN);
 
     expect(result.out).toBe(
-      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge\n",
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 is reopened as bug:blocked\n",
     );
     expect(result.calls).toBe(
       [
@@ -266,7 +267,12 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
         "revert PR_40",
         "Reverts #40 (c2): CI run 9 on `main` failed right after it, in a test its diff reaches. Bug: #77.",
         "",
-        "Prepared by `red-main.mjs`. The maintainer merges it, or closes it once #77 has a fix; a merge reopens #30.",
+        "Prepared by `red-main.mjs`, which reopened #30 as `bug:blocked`. The maintainer merges it, or closes it once #77 has a fix, and moves #30 on.",
+        "",
+        FOOTER,
+        "PATCH issues/30 state=open",
+        "POST issues/30/labels labels[]=bug:blocked",
+        "POST issues/30/comments body=Reopened: CI run 9 on `main` failed right after its fix #40 merged. The revert is #88; this bug stays `bug:blocked` until the maintainer merges or closes it.",
         "",
         FOOTER,
         "",
@@ -331,7 +337,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
 
     expect(broken).toEqual({
       status: 0,
-      out: `red-main: run 9 would file "main is red: ${LEASE}" naming c2, and would prepare a revert of #40\n`,
+      out: `red-main: run 9 would file "main is red: ${LEASE}" naming c2, and would prepare a revert of #40 and reopen #30 as bug:blocked\n`,
       calls: "",
     });
     expect(first).toEqual({

@@ -18,7 +18,10 @@
 //   ... and one commit was pushed since the green run, it merged a `bug/<n>` PR whose bug
 //   carries `fast-track`, and one of those tests is `reach`
 //                                 also asks GitHub for the revert of that PR, as a ready PR
-//                                 that names the bug. Nothing here merges it: the maintainer does
+//                                 that names the bug, then reopens the fast-track bug as
+//                                 `bug:blocked` with one comment, so no sweep fixes it again
+//                                 while the revert waits. Nothing here merges it: the
+//                                 maintainer does
 //
 // `--dry-run` prints the same lines with `would` and changes nothing. While agents are paused
 // (paused.mjs) it does nothing. Runs on the maintainer's machine only: the revert is a GraphQL
@@ -124,7 +127,7 @@ function file(r, broken) {
   const guilty = fastTrackMerge(r, commits, broken);
   const named = `naming ${commits.map((c) => short(c.sha)).join(", ")}`;
   if (dryRun) {
-    return `would file "${title(broken)}" ${named}${guilty === null ? "" : `, and would prepare a revert of #${guilty.number}`}`;
+    return `would file "${title(broken)}" ${named}${guilty === null ? "" : `, and would prepare a revert of #${guilty.number} and reopen #${guilty.head.ref.slice(4)} as bug:blocked`}`;
   }
   const bug = api(
     "POST",
@@ -169,10 +172,11 @@ function fastTrackMerge(r, commits, broken) {
 }
 
 function revert(r, merged, bug) {
+  const fixed = merged.head.ref.slice(4);
   const text = [
     `Reverts #${merged.number} (${short(r.head)}): CI run ${r.id} on \`main\` failed right after it, in a test its diff reaches. Bug: #${bug}.`,
     "",
-    `Prepared by \`red-main.mjs\`. The maintainer merges it, or closes it once #${bug} has a fix; a merge reopens #${merged.head.ref.slice(4)}.`,
+    `Prepared by \`red-main.mjs\`, which reopened #${fixed} as \`bug:blocked\`. The maintainer merges it, or closes it once #${bug} has a fix, and moves #${fixed} on.`,
     "",
     FOOTER,
   ].join("\n");
@@ -189,13 +193,21 @@ function revert(r, merged, bug) {
       "--jq",
       ".data.revertPullRequest.revertPullRequest.number",
     ]);
-    return `; the revert of #${merged.number} is ready as #${made.trim()}, for the maintainer to merge`;
+    reopen(fixed, r, merged, made.trim());
+    return `; the revert of #${merged.number} is ready as #${made.trim()}, for the maintainer to merge; #${fixed} is reopened as bug:blocked`;
   } catch (error) {
     const said = String(error.stderr ?? error.message)
       .trim()
       .split("\n")[0];
     return `; the revert of #${merged.number} could not be prepared (${said}): revert it by hand`;
   }
+}
+
+function reopen(fixed, r, merged, pr) {
+  api("PATCH", `issues/${fixed}`, "-f", "state=open");
+  api("POST", `issues/${fixed}/labels`, "-f", "labels[]=bug:blocked");
+  const said = `Reopened: CI run ${r.id} on \`main\` failed right after its fix #${merged.number} merged. The revert is #${pr}; this bug stays \`bug:blocked\` until the maintainer merges or closes it.\n\n${FOOTER}`;
+  api("POST", `issues/${fixed}/comments`, "-f", `body=${said}`);
 }
 
 function title(broken) {
