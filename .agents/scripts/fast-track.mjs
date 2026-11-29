@@ -21,9 +21,10 @@
 // `fast-track-review`. `fast-track-review` always holds. With `fast-track`, PR <m>
 // passes when it changes at most MAX_LINES lines in at most MAX_FILES files, touches no path in
 // surface-paths.mjs (a surface file, the protocol version, an ADR), has no `## Decision taken`
-// comment, and fewer than MAX_A_DAY fixes of `fast-track` bugs merged in the 24 hours before;
+// comment, and fewer than MAX_A_DAY merged PRs fixed a `fast-track` bug in the 24 hours before
+// (its `bug/<n>` branch or a `Closes #<n>` in its body);
 // otherwise the same `held:` line and exit
-// 1. `merge-pr.sh` runs it on every PR from a `bug/<n>` branch. The maintainer lets a held PR
+// 1. `merge-pr.sh` runs it for every bug a PR fixes, before CI and again right before the merge. The maintainer lets a held PR
 // through by removing the label the line names, or merges it by hand.
 //
 // Both stop with the same `held:` line while agents are paused (paused.mjs).
@@ -40,6 +41,7 @@ import { surfaceHits } from "./surface-paths.mjs";
 const MAX_LINES = 250;
 const MAX_FILES = 8;
 const MAX_A_DAY = 8;
+const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // why: a comment counts as an agent's, and a report as real, only from an account that can
 // write to the repo; anyone can type the footer or a report's headings into a comment, and
@@ -172,12 +174,14 @@ function fixHolds() {
 function dayHolds() {
   const since = Date.now() - DAY_MS;
   const today = [];
-  for (const bug of mergedBugsSince(since)) {
+  for (const bugs of mergedSince(since)) {
     if (today.length === MAX_A_DAY) break;
-    const fixed = api("GET", `issues/${bug}`);
-    if (fixed.labels.some((l) => (typeof l === "string" ? l : l.name) === "fast-track")) {
-      today.push(`#${bug}`);
-    }
+    const tracked = bugs.find((bug) =>
+      api("GET", `issues/${bug}`).labels.some(
+        (l) => (typeof l === "string" ? l : l.name) === "fast-track",
+      ),
+    );
+    if (tracked !== undefined) today.push(`#${tracked}`);
   }
   if (today.length < MAX_A_DAY) return [];
   return [
@@ -185,8 +189,10 @@ function dayHolds() {
   ];
 }
 
-function mergedBugsSince(since) {
-  const bugs = [];
+// why: a PR fixes the bug its `bug/<n>` branch names and every issue its body closes (coding
+// rule 3 lets one bug PR close several), so one merge counts once for any of them.
+function mergedSince(since) {
+  const merged = [];
   for (let page = 1; ; page++) {
     const batch = api(
       "GET",
@@ -196,10 +202,14 @@ function mergedBugsSince(since) {
       ),
     );
     for (const p of batch) {
-      const bug = /^bug\/(\d+)$/.exec(p.head.ref)?.[1];
-      if (bug !== undefined && Date.parse(p.merged_at ?? "") >= since) bugs.push(bug);
+      if (!(Date.parse(p.merged_at ?? "") >= since)) continue;
+      const bugs = new Set([
+        ...(/^bug\/(\d+)$/.exec(p.head.ref)?.slice(1) ?? []),
+        ...[...(p.body ?? "").matchAll(CLOSES)].map((m) => m[1]),
+      ]);
+      if (bugs.size > 0) merged.push([...bugs]);
     }
-    if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) return bugs;
+    if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) return merged;
   }
 }
 

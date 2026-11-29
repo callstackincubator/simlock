@@ -38,6 +38,7 @@ interface Merged {
   readonly ref: string;
   readonly hoursAgo?: number;
   readonly labels?: readonly string[];
+  readonly closes?: number;
 }
 
 // why: the fake answers the REST calls the script makes on issue 5 and PR 9, and records every
@@ -59,8 +60,8 @@ if (method === "GET" && at === "actions/variables/AGENTS_PAUSED") {
 }
 if (method === "GET" && at === "issues/5") out({ state: world.state, user: { login: world.reporter }, labels: world.labels.map((name) => ({ name })), assignees: world.assignees.map((login) => ({ login })) });
 const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
-if (method === "GET" && at === "pulls") out(page(world.merged.map((m) => ({ head: { ref: m.ref }, merged_at: m.hoursAgo === undefined ? null : ago(m.hoursAgo), updated_at: ago(m.hoursAgo ?? 1) }))));
-const fixed = world.merged.find((m) => "issues/" + m.ref.slice(4) === at);
+if (method === "GET" && at === "pulls") out(page(world.merged.map((m) => ({ head: { ref: m.ref }, body: m.closes === undefined ? null : "Closes #" + m.closes, merged_at: m.hoursAgo === undefined ? null : ago(m.hoursAgo), updated_at: ago(m.hoursAgo ?? 1) }))));
+const fixed = world.merged.find((m) => "issues/" + (m.closes ?? m.ref.slice(4)) === at);
 if (method === "GET" && fixed !== undefined) out({ labels: (fixed.labels ?? ["fast-track"]).map((name) => ({ name })) });
 if (method === "GET" && at === "issues/5/comments") out(page(world.comments.map((c) => (typeof c === "string" ? { body: c, user: { login: "ann" }, author_association: "MEMBER" } : { body: c.body, user: { login: c.by }, author_association: "MEMBER" }))));
 const who = /^collaborators\/(.+)\/permission$/.exec(at);
@@ -317,6 +318,18 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
       "8 fast-track fixes merged in the last 24 hours (#200, #201, #202, #203, #204, #205, #206, #207), the most a day takes. " +
         "Remove the fast-track label from #5",
     );
+  });
+
+  it("counts a merge whose body closes a fast-track bug, whatever its branch", () => {
+    const day = (closed: string[]): Merged[] => [
+      ...Array.from({ length: 7 }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: i + 1 })),
+      { ref: "chore/x", hoursAgo: 1, closes: 300, labels: closed },
+    ];
+
+    expect(fastTrack({ ...tracked, merged: day(["bug:ready"]) }, "--pr", "9").status).toBe(0);
+    const ninth = fastTrack({ ...tracked, merged: day(["fast-track"]) }, "--pr", "9");
+    expect(ninth.status).toBe(1);
+    expect(ninth.out).toContain("(#200, #201, #202, #203, #204, #205, #206, #300)");
   });
 
   it("does not count merges for a bug the maintainer set ready", () => {

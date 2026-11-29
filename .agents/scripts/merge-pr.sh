@@ -5,11 +5,13 @@
 #
 # A PR in a stack (a feature's task PRs, delivery rule 15) is merged with every PR below it, so
 # every one of them must pass the gates; `gh stack merge` then merges them bottom to top, all or
-# nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label; from a
-# `bug/<n>` branch, fast-track.mjs's exit check passes (delivery rule 17); its body
+# nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label;
+# fast-track.mjs's exit check passes for every bug it fixes, the one its `bug/<n>` branch names and
+# each its body closes (delivery rule 17); its body
 # passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
 # the agent footer); every CI check passed or was skipped; from a `refactor/<n>` branch,
-# refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. Waits up to 30 minutes for pending checks. Prints the first gate
+# refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. The gates before CI,
+# and whether agents are paused (paused.mjs), are read again right before the merge. Waits up to 30 minutes for pending checks. Prints the first gate
 # that fails and exits 1, or exits 2 when checks are still pending at the deadline. While it
 # waits it prints one line per poll to stderr, `merge-pr: #<pr> pending <n> check(s) (<up to 3
 # names>), <m> min waited`, and `merge-pr: #<pr> re-running the failed jobs of run <id>: <jobs>`
@@ -58,7 +60,9 @@ paged() {
 
 poll=${MERGE_PR_POLL_SECONDS:-30}
 
-paused=$(GH_REPO=$nwo node "$(dirname "$0")/paused.mjs") || fail "$paused"
+unpaused() { paused=$(GH_REPO=$nwo node "$(dirname "$0")/paused.mjs") || fail "$paused"; }
+unpaused
+closing='(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
 
 # why: each line is `<bucket> <link> <name>` in the buckets `gh pr checks` printed, so a red
 # check reads as it did before the port to REST; `-` stands for a missing link.
@@ -120,14 +124,25 @@ rerunnable_runs() {
     done | sort -u
 }
 
-gates() {
+# why: the gates a person or the fast track can change while CI runs (a label, the day's merges, the
+# body); they run before the CI wait and again right before the merge.
+holds() {
   [ "$(pull .state)" = open ] || fail "PR #$pr is not open"
   [ "$(pull '.draft | tostring')" = false ] || fail "PR #$pr is still a draft"
   pull '.labels[].name' | grep -qx needs-hardware && fail "PR #$pr is labelled needs-hardware"
-  bug=$(pull .head.ref | sed -n 's#^bug/\([0-9][0-9]*\)$#\1#p')
-  [ -z "$bug" ] || node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
-    fail "PR #$pr is held by the fast track (above)"
+  fixes=$({
+    pull .head.ref | sed -n 's#^bug/\([0-9][0-9]*\)$#\1#p'
+    pull '.body // ""' | grep -oiE "$closing" | grep -oE '[0-9]+$' || true
+  } | sort -u)
+  for bug in $fixes; do
+    node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
+      fail "PR #$pr is held by the fast track (above)"
+  done
   node "$(dirname "$0")/pr-body-check.mjs" "$pr" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+}
+
+gates() {
+  holds
 
   red_checks
   if [ -n "$bad" ]; then
@@ -168,7 +183,6 @@ gates() {
 # why: a feature's ADRs flip to Accepted when it closes (delivery rule 10), and the stack that
 # closes its last open sub-issue is the last chance to see that they did.
 adr_status() {
-  closing='(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
   closed=$(for p in $members; do api "pulls/$p" -q '.body // ""' | grep -oiE "$closing" || true; done |
     grep -oE '[0-9]+$' | sort -u)
   issue=$(api "pulls/$target" -q '.body // ""' | grep -oiE "$closing" | grep -oE '[0-9]+$' | head -n 1 || true)
@@ -198,6 +212,8 @@ members=$(echo "$stack" | sed "/^$target\$/q")
 [ -n "$members" ] || members=$target
 adr_status
 for pr in $members; do gates; done
+for pr in $members; do holds; done
+unpaused
 
 if [ "$members" = "$target" ]; then
   if ! out=$(gh api -X PUT "repos/$nwo/pulls/$target/merge" -f merge_method=squash 2>&1); then

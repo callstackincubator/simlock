@@ -54,6 +54,15 @@ interface Fleet {
   readonly bug?: Bug;
   readonly paused?: string;
   readonly fastTrackMergesToday?: number;
+  readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
+  readonly duringChecks?: Late;
+}
+
+// why: what changes while the gate waits for CI: read once the head's check runs were.
+interface Late {
+  readonly labels?: readonly string[];
+  readonly paused?: string;
+  readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
 }
 
 // why: the bug a PR from `bug/<number>` fixes, as fast-track.mjs reads it: the issue's labels
@@ -133,6 +142,7 @@ const page = (items) => {
   return items.slice((p - 1) * 100, p * 100);
 };
 let value;
+const late = fs.existsSync(d + "/gated") ? fleet.late : {};
 const pr = (path.match(/^repos\\/o\\/r\\/(?:pulls|commits)\\/(?:abc)?(\\d+)/) ?? [])[1];
 if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" && fields.merge_method === "squash") {
   if (fleet.refusedAsStacked) {
@@ -144,11 +154,12 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
 } else if (method !== "GET") {
   fail();
 } else if (path === "repos/o/r/actions/variables/AGENTS_PAUSED") {
-  if (fleet.paused === null) {
+  const paused = late.paused ?? fleet.paused;
+  if (paused === null) {
     process.stderr.write("gh: Not Found (HTTP 404)\\n");
     process.exit(1);
   }
-  value = { value: fleet.paused };
+  value = { value: paused };
 } else if (path === "repos/o/r/pulls" && fields.state === "closed") {
   const now = new Date().toISOString();
   value = page(Array.from({ length: fleet.mergesToday }, (_, i) => ({ head: { ref: "bug/" + (900 + i) }, merged_at: now, updated_at: now })));
@@ -161,7 +172,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
   value = {
     state: fleet.state,
     draft: fleet.draft,
-    labels: fleet.labels.map((name) => ({ name })),
+    labels: (late.labels ?? fleet.labels).map((name) => ({ name })),
     body: fleet.body,
     head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: "abc" + pr },
     mergeable: fleet.mergeable[Math.min(asked, fleet.mergeable.length - 1)],
@@ -171,6 +182,9 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
   };
 } else if (fleet.bug !== null && path === "repos/o/r/issues/" + fleet.bug.number) {
   value = { state: "open", assignees: [], labels: fleet.bug.labels.map((name) => ({ name })) };
+} else if (/^repos\\/o\\/r\\/issues\\/\\d+$/.test(path)) {
+  const n = path.split("/").pop();
+  value = { state: "open", assignees: [], labels: ({ ...fleet.issueLabels, ...late.issueLabels }[n] ?? []).map((name) => ({ name })) };
 } else if (fleet.bug !== null && path === "repos/o/r/issues/" + fleet.target + "/comments") {
   value = page([]);
 } else if (path === "repos/o/r/commits/abc" + pr + "/check-runs") {
@@ -246,6 +260,8 @@ function fleetFile(fleet: Fleet) {
     bug: f.bug ?? null,
     paused: f.paused ?? null,
     mergesToday: f.fastTrackMergesToday ?? 0,
+    issueLabels: f.issueLabels ?? {},
+    late: f.duringChecks ?? {},
   };
 }
 
@@ -370,6 +386,39 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     expect(ninth.output).toContain("8 fast-track fixes merged in the last 24 hours");
     expect(ninth.output).toContain("not merged: PR #7 is held by the fast track");
   });
+
+  it("holds a PR whose body closes a fast-track-review bug, whatever its branch", () => {
+    const body = `Closes #6\n\n${VALID_BODY}`;
+
+    expect(gate({ body, issueLabels: { 6: ["bug:ready"] } }).merged).toBe(true);
+    const bundled = gate({ body, issueLabels: { 6: ["bug:ready", "fast-track-review"] } });
+    expect(bundled.merged).toBe(false);
+    expect(bundled.output).toContain("fast-track: #6 held: its reporter cannot write to the repo");
+    expect(bundled.output).toContain("not merged: PR #7 is held by the fast track");
+  });
+
+  it.each([
+    ["is labelled needs-hardware", { labels: ["needs-hardware"] }, "is labelled needs-hardware"],
+    [
+      "closes a bug that became fast-track-review",
+      { issueLabels: { 6: ["fast-track-review"] } },
+      "is held by the fast track",
+    ],
+    [
+      "finds agents paused",
+      { paused: "main is red" },
+      "not merged: agents are paused: main is red",
+    ],
+  ] satisfies [string, Late, string][])(
+    "merges nothing when, during the CI wait, the PR %s",
+    (_, duringChecks: Late, why) => {
+      const closes = duringChecks.issueLabels === undefined ? "" : "Closes #6\n\n";
+      const result = gate({ body: `${closes}${VALID_BODY}`, runReadsInProgress: 1, duringChecks });
+
+      expect(result.merged).toBe(false);
+      expect(result.output).toContain(why);
+    },
+  );
 
   it("merges nothing while agents are paused, before it reads the PR", () => {
     const result = gate({ paused: "main is red" });
