@@ -8,8 +8,8 @@
 //
 //   the run's first try           reruns the failed jobs, whatever failed
 //   a later try, and no test      files nothing: what failed did not fail twice, or has an open
-//   failed in both tries outside  `flaky-test` issue (a failed job whose log names no test
-//   a `flaky-test` issue          counts as failed in both)
+//   failed in both tries outside  `flaky-test` issue (for a failed job whose log names no test,
+//   a `flaky-test` issue          the job failed in both)
 //   a later try, and such a test  opens a `bug:new` issue titled `main is red: <first such test>`
 //                                 that names the last green commit, every commit pushed since
 //                                 and each failure with its class. An open issue with that title
@@ -76,7 +76,7 @@ function react(r) {
   if (attempt === 1) return rerun(r);
   const before = failedBefore(r.id, attempt);
   const broken = r.tests.filter(
-    (t) => t.cls !== "flaky" && (t.test.startsWith("job ") || before.has(t.test)),
+    (t) => t.cls !== "flaky" && before.has(t.test.replace(/ \(log unavailable: .*\)$/, "")),
   );
   if (broken.length === 0) {
     return `failed again (attempt ${attempt}), but no test failed in both tries outside a flaky-test issue; nothing filed`;
@@ -84,9 +84,11 @@ function react(r) {
   return file(r, broken);
 }
 
-// why: a rerun runs only the failed jobs, so a job that fails on a later try failed before too,
-// but its tests may not be the same ones.
+// why: the failed jobs (as `job <name>`, the way ci-failures.mjs names a job whose log names no
+// test) and the failed tests of the try before, to match against this try's.
 function failedBefore(id, attempt) {
+  const jobs = api("GET", `actions/runs/${id}/attempts/${attempt - 1}/jobs`, "-f", "per_page=100");
+  const failed = jobs.jobs.filter((j) => j.conclusion === "failure").map((j) => `job ${j.name}`);
   const log = run("gh", [
     "run",
     "view",
@@ -97,7 +99,7 @@ function failedBefore(id, attempt) {
     "-R",
     nwo,
   ]);
-  const tests = new Set();
+  const tests = new Set(failed);
   for (const line of log.split("\n")) {
     const plain = line.replace(ANSI, "");
     if (!/ FAIL |\) \[[a-z]+\] › /.test(plain)) continue;

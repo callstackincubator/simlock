@@ -27,6 +27,7 @@ interface Main {
   readonly runs: readonly Run[];
   readonly logs?: Readonly<Record<number, string>>;
   readonly before?: Readonly<Record<number, string>>;
+  readonly jobsBefore?: readonly string[];
   readonly flaky?: readonly { title: string; body: string }[];
   readonly pushed?: Readonly<Record<string, { files: string[]; commits: string[] }>>;
   readonly merged?: Readonly<Record<string, { number: number; ref: string }>>;
@@ -66,6 +67,7 @@ if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\
 if (at === "actions/variables/AGENTS_PAUSED") main.paused === undefined ? missing() : out(main.paused + "\n");
 if (at === "actions/runs" && line.includes("branch=main") && line.includes("event=push")) out({ workflow_runs: runs.filter((x) => x.event === "push") });
 if ((r = /^actions\/runs\/(\d+)$/.exec(at))) out(runs.find((x) => String(x.id) === r[1]));
+if (/^actions\/runs\/\d+\/attempts\/1\/jobs$/.test(at)) out({ jobs: main.jobsBefore.map((name) => ({ name, conclusion: "failure" })) });
 if (at === "issues" && line.includes("labels=flaky-test")) out(main.flaky);
 if (at === "issues" && line.includes("state=open")) out(line.includes("page=1") ? main.open : []);
 if ((r = /^issues\/(\d+)$/.exec(at))) out({ labels: (main.labels[r[1]] ?? []).map((name) => ({ name })) });
@@ -92,6 +94,7 @@ function script(name: string, main: Main, ...args: string[]) {
   const filled = {
     logs: {},
     before: {},
+    jobsBefore: ["Static checks"],
     flaky: [],
     pushed: {},
     merged: {},
@@ -221,6 +224,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     const other = script("red-main.mjs", again(fails(QUEUE), fails(LEASE)));
     const twice = script("red-main.mjs", again(fails(QUEUE) + fails(LEASE), fails(QUEUE)));
     const job = script("red-main.mjs", again("", ""));
+    const newJob = script("red-main.mjs", { ...again("", ""), jobsBefore: ["Unit tests"] });
 
     for (const nothing of [flaky, other]) {
       expect(nothing).toEqual({
@@ -234,6 +238,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     expect(twice.calls).not.toContain("rerun");
     expect(job.out).toBe("red-main: run 9 filed #77 naming c2\n");
     expect(job.calls).toContain("title=main is red: job Static checks\n");
+    expect(newJob.out).toContain("no test failed in both tries");
   });
 
   it("files a bug:new naming the commits since green and each failure, and asks for the revert of the one fast-track merge whose diff reaches a failed test", () => {
