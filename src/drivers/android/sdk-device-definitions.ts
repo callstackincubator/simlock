@@ -33,23 +33,25 @@ export async function readSdkDeviceDeprecation(
     const path = join(libDirectory, jar);
     const bytes = await readBounded(filesystem, path);
     if (bytes === undefined) continue;
-    try {
-      const deprecation = new Map<string, boolean>();
-      for (const xml of definitionEntries(bytes)) {
-        for (const [id, deprecated] of parseDeviceDeprecation(xml)) {
-          if (!deprecation.has(id)) deprecation.set(id, deprecated);
-        }
-      }
-      return deprecation.size === 0 ? undefined : deprecation;
-    } catch {
-      return undefined;
-    }
+    return deprecationOf(bytes);
   }
   return undefined;
 }
 
+function deprecationOf(jar: Buffer): ReadonlyMap<string, boolean> | undefined {
+  try {
+    const deprecation = new Map<string, boolean>();
+    for (const [id, deprecated] of definitionEntries(jar).flatMap(parseDeviceDeprecation)) {
+      if (!deprecation.has(id)) deprecation.set(id, deprecated);
+    }
+    return deprecation.size === 0 ? undefined : deprecation;
+  } catch {
+    return undefined;
+  }
+}
+
 /** why: one `[id, deprecated]` pair per `<d:device>` element; the id is `<d:id>`, else `<d:name>`, as `avdmanager` prints it. */
-export function parseDeviceDeprecation(xml: string): Array<readonly [string, boolean]> {
+function parseDeviceDeprecation(xml: string): Array<readonly [string, boolean]> {
   const pairs: Array<readonly [string, boolean]> = [];
   for (const match of xml.matchAll(/<d:device(\s[^>]*)?>([\s\S]*?)<\/d:device>/g)) {
     const attributes = match[1] ?? "";
