@@ -146,14 +146,9 @@ describe("an event's payload", () => {
 
 describe("an event's time", () => {
   it("is its time of day on the browser's clock face", () => {
-    const zone = process.env.TZ;
-    process.env.TZ = "Asia/Kolkata";
-    try {
-      expect(timeOfDay(T0)).toBe("17:00:00");
-    } finally {
-      if (zone === undefined) delete process.env.TZ;
-      else process.env.TZ = zone;
-    }
+    // why: built from local parts, so it holds in any zone without setting process.env.TZ, which a worker thread ignores.
+    expect(timeOfDay(new Date(2026, 9, 2, 17, 0, 0).getTime())).toBe("17:00:00");
+    expect(timeOfDay(new Date(2026, 9, 2, 3, 4, 5).getTime())).toBe("03:04:05");
   });
 });
 
