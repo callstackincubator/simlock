@@ -6,6 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import {
+  COLLECT_FAILS,
+  HOOK_FAILS,
+  laneVitestRun,
+  PROGRESS_REPORTER,
+  VITEST,
+} from "./test-support/vitest-run.js";
+
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -14,9 +22,20 @@ const SCRIPT = join(
   "slow-lane-triage.mjs",
 );
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const VITEST = join(ROOT, "node_modules", "vitest", "vitest.mjs");
-const REPORTER = join(ROOT, "e2e", "progress-reporter.ts");
+const REPORTER = PROGRESS_REPORTER;
+
+// why: runs a printed rerun through sh as an agent would, with the lane script standing in for vitest in the lane's project.
+function viaLaneScript(dir: string, command: string): string {
+  mkdirSync(join(dir, "scripts"), { recursive: true });
+  const script = join(dir, "scripts", "slow-e2e.sh");
+  writeFileSync(
+    script,
+    `#!/bin/sh\nexec "${process.execPath}" "${VITEST}" run --project e2e --no-file-parallelism --reporter=default --reporter="${PROGRESS_REPORTER}" "$@"\n`,
+  );
+  chmodSync(script, 0o755);
+  const ran = spawnSync("sh", ["-c", command], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+  return `${ran.stdout}${ran.stderr}`;
+}
 
 const FILE = "e2e/slow-ios-foldable.test.ts";
 const TITLE = "iOS foldable simulator stream > a viewer of a leased Duo sees the cover folded";
@@ -193,24 +212,45 @@ describe("slow-lane-triage.mjs", () => {
     expect(triage({ log, flaky }).lines[0]).toMatch(/^flaky .*: #1762 names it$/);
   });
 
-  it("a suite whose beforeAll failed and a file that failed to load are failures, not none, each with a rerun that selects it", () => {
-    const log = [
-      "2026-11-27T18:46:30.000Z SLOW END skipped 0s e2e/slow-a.test.ts > suite a > one",
-      "",
-      " FAIL  e2e/slow-a.test.ts > suite a",
-      "Error: hook broke",
-      " FAIL  e2e/slow-b.test.ts [ e2e/slow-b.test.ts ]",
-      "Error: collect broke",
-      "",
-    ].join("\n");
+  // why: the log is what vitest really prints for a throwing beforeAll and a file that fails to load.
+  it.skipIf(process.platform === "win32")(
+    "a suite whose beforeAll failed and a file that failed to load are failures, not none, each with a rerun that selects it",
+    () => {
+      const run = laneVitestRun({ ...HOOK_FAILS, ...COLLECT_FAILS });
 
-    expect(triage({ log }).lines).toEqual([
-      "unsorted e2e/slow-a.test.ts > suite a (a hook of the suite): the PR did not change its file; run it at the merge base",
-      "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-a.test.ts -t '^suite a > ' --bail=1",
-      "unsorted e2e/slow-b.test.ts (collecting the file): the PR did not change its file; run it at the merge base",
-      "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-b.test.ts --bail=1",
-    ]);
-  });
+      const lines = triage({ log: run.log, exit: run.exit }).lines;
+
+      expect(lines).toEqual([
+        "unsorted e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): the PR did not change its file; run it at the merge base",
+        "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-a.test.ts -t '^lease \\(iOS\\) > ' --bail=1",
+        "unsorted e2e/slow-b.test.ts (loading the file, or a hook outside its suites): the PR did not change its file; run it at the merge base",
+        "  rerun at abc123: scripts/slow-e2e.sh e2e/slow-b.test.ts --bail=1",
+      ]);
+      const rerun = viaLaneScript(run.dir, lines[1]?.replace(/^ {2}rerun at abc123: /, "") ?? "");
+      expect(rerun.match(/SLOW END \w+ \d+s .*/g)).toEqual([
+        "SLOW END skipped 0s e2e/slow-a.test.ts > lease (iOS) > one",
+        "SLOW END skipped 0s e2e/slow-a.test.ts > plain > ok",
+      ]);
+      expect(rerun).toContain(
+        " FAIL  |e2e| e2e/slow-a.test.ts > lease (iOS)\nError: daemon did not start",
+      );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reads the same failures from vitest's colored output, as a caller that forces color gets it",
+    () => {
+      const run = laneVitestRun({ ...HOOK_FAILS, ...COLLECT_FAILS }, { color: true });
+
+      expect(run.log).toContain("\u001b[");
+      expect(
+        triage({ log: run.log, exit: run.exit }).lines.filter((l) => !l.startsWith(" ")),
+      ).toEqual([
+        "unsorted e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): the PR did not change its file; run it at the merge base",
+        "unsorted e2e/slow-b.test.ts (loading the file, or a hook outside its suites): the PR did not change its file; run it at the merge base",
+      ]);
+    },
+  );
 
   it("a run that exited non-zero with no failure in its log is one failure of the run, rerun with the run's arguments", () => {
     const log = laneLog("", { state: "passed" }) + "Error: Cannot find module dist/cli/main.js\n";

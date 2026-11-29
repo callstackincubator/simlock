@@ -16,6 +16,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { defaultWorkerLockPath } from "./ports/index.js";
 import { fakeCommandEnv, scriptCommand, writeFakeCommand } from "./test-support/fake-command.js";
+// @ts-expect-error why: a plain script with no types
+import { parseLog } from "../.agents/scripts/slow-lane-log.mjs";
+import { HOOK_FAILS, laneVitestRun } from "./test-support/vitest-run.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "slow-e2e.sh");
 const PINNED = "0.21.28";
@@ -251,28 +254,25 @@ describe("scripts/slow-e2e.sh", () => {
     );
   });
 
-  it("status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it", () => {
-    const { dir, lock, run } = machine();
-    const log = join(dir, "run.log");
-    writeFileSync(
-      log,
-      [
-        "2026-10-14T09:00:00.000Z SLOW END skipped 0s e2e/a.test.ts > lease > one",
-        " FAIL  e2e/a.test.ts > lease",
-        "Error: daemon did not start",
-        "",
-      ].join("\n"),
-    );
-    writeFileSync(`${log}.exit`, "1\n");
-    writeFileSync(`${lock}.last`, `${log}\n`);
+  // why: the log is what vitest really prints for a throwing beforeAll.
+  it.skipIf(process.platform === "win32")(
+    "status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it",
+    () => {
+      const { lock, run } = machine();
+      const real = laneVitestRun(HOOK_FAILS);
+      const log = join(real.dir, "run.log");
+      writeFileSync(log, real.log);
+      writeFileSync(`${log}.exit`, `${real.exit}\n`);
+      writeFileSync(`${lock}.last`, `${log}\n`);
 
-    expect(run("status").stdout.split("\n").slice(1)).toEqual([
-      "tests: 0 passed, 0 failed, 1 skipped",
-      "failed: e2e/a.test.ts > lease (a hook of the suite): Error: daemon did not start",
-      "not run: its suite failed: 1 test in e2e/a.test.ts",
-      "",
-    ]);
-  });
+      expect(run("status").stdout.split("\n").slice(1)).toEqual([
+        "tests: 1 passed, 0 failed, 1 skipped",
+        "failed: e2e/slow-a.test.ts > lease (iOS) (a hook of the suite): Error: daemon did not start",
+        "not run: its suite failed: 1 test in e2e/slow-a.test.ts",
+        "",
+      ]);
+    },
+  );
 
   forks(
     "a run logs the platforms the host lacks, and status prints a test skipped for one as not run with the reason, never as passed",
@@ -296,6 +296,16 @@ describe("scripts/slow-e2e.sh", () => {
         "",
       ]);
       expect(host.runWith(lane.env, "status").status).toBe(0);
+      const parsed = parseLog(readFileSync(log, "utf8")) as {
+        args: string[];
+        loads: unknown[];
+        platforms: Record<string, unknown>;
+      };
+      expect([parsed.args, parsed.loads.length > 0, parsed.platforms["android"]]).toEqual([
+        ["e2e/slow-ios-smoke.test.ts"],
+        true,
+        { state: "present", why: "" },
+      ]);
     },
   );
 

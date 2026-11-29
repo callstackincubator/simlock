@@ -268,7 +268,7 @@ export function contractLines(contract) {
 export function issueText(test, night) {
   const short = (test.name.split(" > ").at(-1) || label(test)).slice(0, 60);
   const base = test.file.replace(/^.*\//, "");
-  const marker = `<!-- ${MARKER} ${test.file} > ${test.name} -->`;
+  const marker = `<!-- ${MARKER} ${label(test)} -->`;
   const sha = night.commit.slice(0, 9);
   const title = `slow lane on main: ${base} "${short}" fails`;
   const body = [
@@ -314,7 +314,9 @@ function nightOf(statePath) {
       continue;
     }
     const log = readLog(entry.log);
-    for (const test of failures(log)) tests.push({ ...test, log: entry.log, args: log.args });
+    // why: each nightly run is one file, so a failure of the run is that file's, with its own issue.
+    for (const test of failures(log))
+      tests.push({ ...test, file: test.file || entry.file, log: entry.log, args: log.args });
     notRun.push(...notRunLines(log));
   }
   const date = statePath.replace(/^.*\//, "").slice(0, 10);
@@ -410,13 +412,20 @@ export function report(statePath, apply) {
   }
   const errors = [];
   const issues = night.tests.length > 0 ? searchIssues(errors) : [];
-  const known = night.tests.map((test) => ({
-    file: test.file,
-    name: test.name,
-    error: test.error,
-    commit: night.commit,
+  const filed = night.tests.map((test) => ({
+    test,
     issue: fileOrNote(test, night, issues, apply, errors),
   }));
+  // why: a run's failure names no test; as a known entry it would make any crashed PR run `base`.
+  const known = filed
+    .filter(({ test }) => test.scope !== "run")
+    .map(({ test, issue }) => ({
+      file: test.file,
+      name: test.name,
+      error: test.error,
+      commit: night.commit,
+      issue,
+    }));
   for (const error of errors) console.log(error);
   if (errors.length > 0) process.exitCode = 1;
   for (const line of [...night.notRun, ...night.contract]) console.log(line);

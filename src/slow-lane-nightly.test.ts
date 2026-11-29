@@ -326,4 +326,37 @@ describe("slow-lane-nightly.mjs", () => {
       expect([readFileSync(lane, "utf8"), existsSync(worktree)]).toEqual(["clean\n", false]);
     },
   );
+  it("a run that failed outside any test gets an issue keyed by its file, one per file, and no known-list entry", () => {
+    const { dir, bin, calls, known, run } = night();
+    fakeGh(bin, calls, []);
+    const files = ["e2e/slow-ios-smoke.test.ts", "e2e/slow-android-smoke.test.ts"].map(
+      (file, i) => {
+        const log = join(dir, `run-${i}.log`);
+        writeFileSync(
+          log,
+          `2026-11-29T02:00:00.000Z SLOW ARGS ["${file}"]\nError: Cannot find module dist/cli/main.js\n`,
+        );
+        writeFileSync(`${log}.exit`, "1\n");
+        return { file, log, status: "exit 1" };
+      },
+    );
+    const state = join(dir, "2026-11-29T0200.json");
+    writeFileSync(
+      state,
+      JSON.stringify({ commit: "3e2b72a1ceaf65e6d4cc13f0a9269daa72d39a9f", worktree: dir, files }),
+    );
+
+    const result = run(dir, "report", state, "--apply");
+
+    expect(result.stdout).toContain("<!-- slow-nightly: the run of e2e/slow-ios-smoke.test.ts -->");
+    expect(result.stdout).toContain(
+      "<!-- slow-nightly: the run of e2e/slow-android-smoke.test.ts -->",
+    );
+    expect(
+      readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((l) => l.startsWith("issue create")),
+    ).toHaveLength(2);
+    expect(JSON.parse(readFileSync(known, "utf8"))).toMatchObject({ tests: [] });
+  });
 });

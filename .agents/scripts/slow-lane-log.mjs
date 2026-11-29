@@ -8,14 +8,16 @@
 // `SLOW BUDGET` lines of withinBudget, and the lines the lane script writes itself: `SLOW ARGS`
 // (the run's arguments, a JSON array), `SLOW PLATFORM <ios|android> present|missing: <why>|unknown: <why>`
 // and `SLOW LOAD <1-minute load> on <cores> cores` once a minute. A suite whose hook failed and a
-// file that failed to load name no failed test: vitest's own ` FAIL  <file> > <suite>` and
-// ` FAIL  <file> [ <file> ]` lines make them failures, and a run that exited non-zero with no
+// file that failed to load name no failed test: vitest's own ` FAIL  |e2e| <file> > <suite>` and
+// ` FAIL  |e2e| <file> [ <file> ]` lines make them failures, and a run that exited non-zero with no
 // failure in its log is one failure of the run.
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const STAMP = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) SLOW (\w+) ?(.*)$/;
-const SUITE_FAIL = /^\s*FAIL\s+(\S+\.test\.ts)(?: > (.*?)| \[ .* \])\s*$/;
+// why: vitest names the project of a config with projects, as the lane's has: ` FAIL  |e2e| e2e/x.test.ts > suite`, or ` FAIL   e2e  e2e/x.test.ts > suite` once colors are stripped.
+const SUITE_FAIL =
+  /^\s*FAIL\s+(?:\|[^|]*\|\s+|\S+\s+(?=\S+\.test\.ts))?(\S+\.test\.ts)(?: > (.*?)| \[ .* \])\s*$/;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 export function parseLog(text, { exit } = {}) {
@@ -133,8 +135,8 @@ export function readLog(path) {
 
 /** why: a suite's, a file's or the run's failure has no test title of its own. */
 export function label(test) {
-  if (test.scope === "run") return "the run";
-  if (test.scope === "file") return `${test.file} (collecting the file)`;
+  if (test.scope === "run") return test.file ? `the run of ${test.file}` : "the run";
+  if (test.scope === "file") return `${test.file} (loading the file, or a hook outside its suites)`;
   return `${test.file} > ${test.name}${test.scope === "suite" ? " (a hook of the suite)" : ""}`;
 }
 
