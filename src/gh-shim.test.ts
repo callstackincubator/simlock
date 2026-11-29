@@ -513,7 +513,11 @@ describe("gh-shim.mjs", () => {
   });
 
   it("applies no label rule to a call outside a sub-agent", () => {
-    for (const args of LABEL_WRITES("fast-track")) {
+    // why: on Windows the fake gh is a copy of node, which reads a first `-R` as its own option.
+    const reachable = LABEL_WRITES("fast-track").filter(
+      (args) => process.platform !== "win32" || !args[0]?.startsWith("-"),
+    );
+    for (const args of reachable) {
       expect(shim(args)).toMatchObject({ status: 0, calls: [{ args }] });
     }
   });
