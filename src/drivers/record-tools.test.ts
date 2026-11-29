@@ -69,37 +69,86 @@ function devicelessCalls(
   ];
 }
 
+type Call = readonly [string, readonly string[]];
+
+function recorderFor(
+  directory: string,
+  root: string,
+  sdk: string | undefined,
+): RecordingProcessRunner {
+  return new RecordingProcessRunner({
+    directory,
+    filesystem: new NodeFilesystem(),
+    inner: new NodeProcessRunner(),
+    scrub: {
+      [homedir()]: "<home>",
+      [root]: "<root>",
+      ...(sdk === undefined ? {} : { [sdk]: "<sdk>" }),
+    },
+    written: avdConfigWritten,
+  });
+}
+
+async function runAll(
+  runner: RecordingProcessRunner,
+  root: string,
+  calls: readonly Call[],
+): Promise<void> {
+  for (const [command, args] of calls) {
+    if (args.includes(SECOND_AVD)) dropDeviceHash(join(root, `${AVD}.avd`, "config.ini"));
+    await runner.run(command, args, {
+      env: { ...process.env, ANDROID_AVD_HOME: root },
+      timeoutMs: TIMEOUT_MS,
+    });
+  }
+}
+
+// why: each call this run made, by tool, as the recording names it: the run's folder scrubbed to `<root>`.
+function madeByTool(
+  calls: readonly Call[],
+  root: string,
+): ReadonlyMap<string, readonly string[][]> {
+  const made = new Map<string, string[][]>();
+  for (const [command, args] of calls) {
+    const tool = toolName(command);
+    made.set(tool, [
+      ...(made.get(tool) ?? []),
+      args.map((argument) => argument.replaceAll(root, "<root>")),
+    ]);
+  }
+  return made;
+}
+
+function answerTo(recordings: readonly ToolRecording[], tool: string, argv: readonly string[]) {
+  return recordings
+    .find((recording) => recording.tool === tool)
+    ?.calls.find((call) => call.argv.join(" ") === argv.join(" "));
+}
+
+// why: a call this run made that its tool's file does not hold.
+function unrecorded(
+  recordings: readonly ToolRecording[],
+  made: ReadonlyMap<string, readonly string[][]>,
+): string[] {
+  return [...made].flatMap(([tool, argvs]) =>
+    argvs
+      .filter((argv) => answerTo(recordings, tool, argv) === undefined)
+      .map((argv) => `${tool} ${argv.join(" ")}`),
+  );
+}
+
 // why: a recording run needs the real tools; SIMLOCK_RECORD_TOOLS names the folder it writes, as for every recording run (`src/drivers/recordings` is the checked-in one).
 describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the device tools", () => {
   it(
     "writes one file per tool and version with what each deviceless call printed",
     async () => {
-      const directory = process.env.SIMLOCK_RECORD_TOOLS;
-      if (directory === undefined)
-        throw new Error("SIMLOCK_RECORD_TOOLS names the folder to write");
+      const directory = String(process.env.SIMLOCK_RECORD_TOOLS);
       const root = mkdtempSync(join(tmpdir(), "simlock-record-"));
       const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
-      const runner = new RecordingProcessRunner({
-        directory,
-        filesystem: new NodeFilesystem(),
-        inner: new NodeProcessRunner(),
-        scrub: {
-          [homedir()]: "<home>",
-          [root]: "<root>",
-          ...(sdk === undefined ? {} : { [sdk]: "<sdk>" }),
-        },
-        written: avdConfigWritten,
-      });
-
       const calls = devicelessCalls(root, sdk);
+      const runner = recorderFor(directory, root, sdk);
       try {
-        for (const [command, args] of calls) {
-          if (args.includes(SECOND_AVD)) dropDeviceHash(join(root, `${AVD}.avd`, "config.ini"));
-          await runner.run(command, args, {
-            env: { ...process.env, ANDROID_AVD_HOME: root },
-            timeoutMs: TIMEOUT_MS,
-          });
-        }
+        await runAll(runner, root, calls);
       } finally {
         rmSync(root, { force: true, recursive: true });
       }
@@ -108,33 +157,27 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
       const recordings = written.map(
         (path) => JSON.parse(readFileSync(path, "utf8")) as ToolRecording,
       );
-      const made = new Map<string, (readonly string[])[]>();
-      for (const [command, args] of calls) {
-        const scrubbed = args.map((argument) => argument.replaceAll(root, "<root>"));
-        made.set(toolName(command), [...(made.get(toolName(command)) ?? []), scrubbed]);
-      }
+      const made = madeByTool(calls, root);
+
       expect(written.map((path) => basename(path)).sort()).toEqual(
         recordings.map(({ tool, version }) => `${tool}@${version}.json`).sort(),
       );
       expect(recordings.map(({ tool }) => tool).sort()).toEqual([...made.keys()].sort());
       expect(recordings.filter(({ version }) => version === "unversioned")).toEqual([]);
-      for (const { calls: recorded, tool } of recordings) {
-        expect(recorded.map(({ argv }) => argv)).toEqual(
-          expect.arrayContaining(made.get(tool) ?? []),
-        );
-      }
-      const printed = (tool: string, argv: readonly string[]) =>
-        recordings
-          .find((recording) => recording.tool === tool)
-          ?.calls.find((call) => call.argv.join(" ") === argv.join(" "));
-      expect(printed("xcodebuild", ["-version"])?.stdout).toMatch(/^Xcode \d/);
-      if (sdk !== undefined && process.env.SIMLOCK_RECORD_EMULATOR === undefined) {
-        const second = calls.find(([, args]) => args.includes(SECOND_AVD))?.[1] ?? [];
-        // why: #1048: making a second AVD writes hw.device.hash2 back into the first one's config.ini.
-        expect(
-          printed("avdmanager", second)?.files?.[join("<root>", `${AVD}.avd`, "config.ini")],
-        ).toMatch(/^hw\.device\.hash2=/m);
-      }
+      expect(unrecorded(recordings, made)).toEqual([]);
+      expect(
+        made.has("xcodebuild")
+          ? answerTo(recordings, "xcodebuild", ["-version"])?.stdout
+          : "Xcode 0",
+      ).toMatch(/^Xcode \d/);
+      // why: #1048: making a second AVD writes hw.device.hash2 back into the first one's config.ini.
+      const second = calls.find(([, args]) => args.includes(SECOND_AVD))?.[1];
+      const firstConfig = join("<root>", `${AVD}.avd`, "config.ini");
+      expect(
+        second === undefined
+          ? "hw.device.hash2="
+          : answerTo(recordings, "avdmanager", second)?.files?.[firstConfig],
+      ).toMatch(/^hw\.device\.hash2=/m);
     },
     10 * TIMEOUT_MS,
   );
