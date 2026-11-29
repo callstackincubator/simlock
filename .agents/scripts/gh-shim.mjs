@@ -29,6 +29,9 @@ import { labelRefusal } from "./gh-labels.mjs";
 const SHIMS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "shims");
 const BODY_VERBS = new Set(["comment", "create", "edit", "close"]);
 const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
+// why: Linux cannot reopen a socket through `/dev/stdin`, and node's child stdin is one, so a
+// name of the shim's own stdin is read from the descriptor itself.
+const OWN_STDIN = new Set(["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]);
 
 const argv = process.argv.slice(2);
 // why: gh reads stdin itself unless the body comes from it, so it is read here only then.
@@ -134,7 +137,7 @@ function readText(file) {
 
 // why: a pipe or a device gives its bytes once; reading it here would leave gh an empty body.
 function copied(file) {
-  const bytes = fs.readFileSync(file);
+  const bytes = fs.readFileSync(OWN_STDIN.has(file) ? 0 : file);
   const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gh-shim-")), "body");
   fs.writeFileSync(copy, bytes);
   copies.set(file, copy);
