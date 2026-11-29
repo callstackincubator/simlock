@@ -628,14 +628,52 @@ describe("tool-guard.mjs", () => {
     "command -p gh issue comment 9 --body x",
     "env -i HOME=$HOME gh issue comment 9 --body x",
     "env -u PATH gh api -X DELETE repos/o/r/labels/fast-track",
+    // why: the lens check at e4119220c (R2): quoting, `--flag=` and combined short flags.
+    'export "PATH=/opt/bin:$PATH"; gh issue comment 9 --body x',
+    "export PATH=/opt/bin; gh api --input=p.json repos/o/r/issues/9",
+    "PATH=/opt/bin gh api --field=body=x repos/o/r/issues/9/comments",
+    "export PATH=/opt/bin; gh api -if body=x repos/o/r/issues/9/comments",
+    "export PATH=/opt/bin; gh -R o/r issue comment 9 --body x",
+    'command "-p" gh issue comment 9 --body x',
+    "comm'and' -p gh issue comment 9 --body x",
+    'eval "gh(){ /opt/homebrew/bin/gh $@; }"; gh issue comment 9 --body x',
   ])("refuses any session's gh write that may not reach the shim: %s", (command) => {
     for (const agentId of [null, "a1"]) {
       const result = bash(command, agentId);
 
       expect(result.status).toBe(2);
       expect(result.stderr).toMatch(
-        /Refused: this call .* and writes with `gh`|run `gh` by its name/,
+        /Refused: this call .* and writes with `gh`|run `gh` by its name|`eval` runs text|function named `gh`/,
       );
+    }
+  });
+
+  // why: the lens check at e4119220c (R2): code a sub-agent's call would run that the guard
+  // cannot read first; refused whatever it runs.
+  it.each([
+    'eval "$CMD"',
+    '"ev"al gh label delete fast-track',
+    "cat > /tmp/x.sh <<'EOF'\ngh label delete fast-track\nEOF\nsource /tmp/x.sh",
+    "printf 'gh label delete fast-track\\n' > s.sh; . s.sh",
+    "echo x | tee run.sh >/dev/null; source run.sh",
+    '"gh"() { :; }',
+    'function "gh" { :; }',
+    "g\\h () { :; }",
+  ])("refuses a sub-agent call whose code the guard cannot read first: %s", (command) => {
+    const result = bash(command, "a1", "implementer");
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/`eval` runs text|and then sources it|function named `gh`/);
+  });
+
+  it("lets a sub-agent name eval or gh() as data, and source a file the call did not write", () => {
+    for (const command of [
+      "grep -n 'eval' src/a.ts",
+      "source .venv/bin/activate && pytest",
+      "cat > notes.md <<'EOF'\nNever eval a body; a gh() function skips the shim.\nEOF",
+      'echo "eval is refused"',
+    ]) {
+      expect(bash(command, "a1", "implementer")).toEqual(OK);
     }
   });
 
@@ -684,6 +722,10 @@ describe("tool-guard.mjs", () => {
     "SIMLOCK_GH_AGENT= gh label delete fast-track",
     "export SIMLOCK_GH_AGENT=; node .agents/scripts/fast-track.mjs 5",
     "bash -c 'unset SIMLOCK_GH_AGENT; gh label delete fast-track'",
+    // why: the lens check at e4119220c (R20): the name pieced together by quoting.
+    'unset SIMLOCK_GH_AGEN""T; gh label delete fast-track',
+    "unset 'SIMLOCK_GH'_AGENT; gh label delete fast-track",
+    "unset SIMLOCK_GH_AGEN\\T; gh label delete fast-track",
   ])("refuses a sub-agent call that names the shim's mark: %s", (command) => {
     const result = bash(command, "a1", "reviewer");
 

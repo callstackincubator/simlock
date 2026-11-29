@@ -46,11 +46,19 @@ export function labelRefusal(argv, read) {
   const args = ghArgs(argv);
   if (args.group === undefined) return null;
   if (args.group === "alias" || (!isBuiltIn(args.group) && !isExtension(args.group))) return ALIAS;
-  if ((args.group === "issue" || args.group === "pr") && args.verb === "edit")
-    return removesFastTrack(args) ? HOLD : null;
-  if (args.group === "label") return args.verb === "list" ? null : OTHER;
-  if (args.group === "api") return apiWritesLabels(apiCall(args), read) ? OTHER : null;
-  return null;
+  return (GROUP_RULES[args.group] ?? (() => null))(args, read);
+}
+
+// why: one rule per command that can write labels; every other command passes.
+const GROUP_RULES = {
+  issue: editRule,
+  pr: editRule,
+  label: (args) => (args.verb === "list" ? null : OTHER),
+  api: (args, read) => (apiWritesLabels(apiCall(args), read) ? OTHER : null),
+};
+
+function editRule(args) {
+  return args.verb === "edit" && removesFastTrack(args) ? HOLD : null;
 }
 
 function removesFastTrack(args) {

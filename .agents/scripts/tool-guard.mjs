@@ -70,6 +70,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -477,8 +478,12 @@ function commandRules(raw) {
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
 // could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
 // gate's `pr-body-check.mjs` is the backstop for a body, PR #1944's author check for the hold.
+// why: a definition starts a command: the call's start, after `;`, `&`, `|`, `(`, `{` or a line,
+// or inside `eval`; a `function gh` that grep looks for is an argument.
+const GH_FUNCTION = /(?:^|[;&|({\n]|\beval)\s*(?:function\s+gh\b|gh\s*\(\s*\))/;
+
 const SHIM_BYPASSES = [
-  [/(?:^|[\s;&|({])(?:function\s+gh\b|gh\s*\(\s*\))/, "defines a function named `gh`"],
+  [GH_FUNCTION, "defines a function named `gh`"],
   [/\balias\s+(?:-\S+\s+)*gh=/, "defines an alias named `gh`"],
   [/\bcommand\s+-[a-zA-Z]*p/, "runs `command -p`"],
   [
@@ -489,9 +494,53 @@ const SHIM_BYPASSES = [
   [/\b(?:export|declare|typeset|readonly|local)\b[^;&|\n]*\bPATH\b/, "sets PATH"],
 ];
 
+// why: a sub-agent's code the guard cannot read before it runs: `eval`, a file the same call wrote
+// and then sources, or a function named `gh`. A heredoc body is data and stays out of it.
+function evasionRules(raw, commands) {
+  const written = new Set();
+  for (const cmd of commands) {
+    const { words } = commandWords(cmd);
+    evasionStep(path.basename(words[0] ?? ""), words, written);
+    for (const r of cmd.redirects) if (r.op === ">" || r.op === ">>") written.add(r.target);
+    if (path.basename(words[0] ?? "") === "tee")
+      for (const w of words.slice(1)) if (!w.startsWith("-")) written.add(w);
+  }
+  if (GH_FUNCTION.test(unquoted(withoutHeredocs(raw)))) {
+    refuse(
+      "Refused: this defines a function named `gh`, which would run in place of `.agents/shims/gh`, " +
+        "the `gh` that checks a body and a sub-agent's labels (delivery rules 12 and 17).",
+    );
+  }
+}
+
+function evasionStep(name, words, written) {
+  if ((name === "source" || name === ".") && written.has(words[1])) {
+    refuse(
+      `Refused: this call writes \`${words[1]}\` and then sources it, so the guard cannot read ` +
+        "what runs. Run the commands themselves.",
+    );
+  }
+  if (name === "eval") {
+    refuse(
+      "Refused: `eval` runs text the guard cannot read before it runs. Run the command itself.",
+    );
+  }
+}
+
+// why: the command as the shell reads its words: quotes dropped and backslash escapes resolved,
+// so `"PATH=x"` or `AGEN""T` read as written once quoting is gone.
+function unquoted(command) {
+  return command.replace(/\\(.)/gs, "$1").replace(/["']/g, "");
+}
+
+function withoutHeredocs(command) {
+  return command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, "$3");
+}
+
 function shimRules(raw, commands) {
+  if (subAgent) evasionRules(raw, commands);
   if (!commands.some(writesWithGh)) return;
-  const shell = code(raw);
+  const shell = unquoted(withoutHeredocs(raw));
   const found =
     SHIM_BYPASSES.find(([re]) => re.test(shell))?.[1] ??
     (commands.some(assignsPath) ? "sets PATH" : undefined);
@@ -517,27 +566,24 @@ const GH_READS = new Set(["view", "list", "status", "diff", "checks", "checkout"
 function writesWithGh(cmd) {
   const at = cmd.words.findIndex((w) => path.basename(w) === "gh");
   if (at === -1) return false;
-  const [group, verb] = cmd.words.slice(at + 1);
-  if (group === "issue" || group === "pr" || group === "label") return !GH_READS.has(verb);
-  return group === "api" && apiSends(cmd.words.slice(at + 2));
+  const gh = ghArgs(cmd.words.slice(at + 1));
+  if (gh.group === "issue" || gh.group === "pr" || gh.group === "label")
+    return !GH_READS.has(gh.verb);
+  return gh.group === "api" && apiSends(gh);
 }
 
 // why: with no method gh sends GET, or POST when the call has fields or a payload.
-function apiSends(rest) {
-  const method = rest
-    .map((w, i) =>
-      /^(?:-X|--method)$/.test(w) ? rest[i + 1] : /^(?:-X=?|--method=)(\w+)$/.exec(w)?.[1],
-    )
-    .find((m) => m !== undefined);
-  const input = rest.includes("--input");
-  const sends = input || rest.some((w) => /^(?:-[fF]|--(?:field|raw-field))(?:$|.)/.test(w));
-  if ((method ?? (sends ? "POST" : "GET")).toUpperCase() === "GET" && !input) return false;
-  return input || rest.some(namesBodyOrLabels);
-}
-
-function namesBodyOrLabels(word) {
-  if (/^(?:-[fF])?(?:body|labels(?:\[\])?|query)=/i.test(word)) return true;
-  return !word.startsWith("-") && /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(word);
+function apiSends(gh) {
+  const input = ghFlagValues(gh, "--input").length > 0;
+  const fields = ghFlagValues(gh, "--field", "--raw-field");
+  const method =
+    ghFlagValues(gh, "--method").at(-1) ?? (input || fields.length > 0 ? "POST" : "GET");
+  if (method.toUpperCase() === "GET" && !input) return false;
+  return (
+    input ||
+    fields.some((f) => /^(?:body|labels(?:\[\])?|query)=/i.test(f)) ||
+    /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(gh.positionals[0] ?? "")
+  );
 }
 
 function changesDirectory(state, words, dynamic) {
@@ -1118,7 +1164,7 @@ if (tool === "Bash") {
 // why: the gh shim cannot tell a sub-agent's shell from the main session's, so each sub-agent
 // call exports the mark first; a call that names it (to unset or change it) is refused.
 function agentMark() {
-  if (/SIMLOCK_GH_AGENT/.test(args.command ?? "")) {
+  if (/SIMLOCK_GH_AGENT/.test(unquoted(args.command ?? ""))) {
     refuse(
       "Refused: this names `SIMLOCK_GH_AGENT`, which marks a sub-agent's `gh` calls for the label " +
         "rules (delivery rule 17). The tool guard sets it on every call; leave it alone.",

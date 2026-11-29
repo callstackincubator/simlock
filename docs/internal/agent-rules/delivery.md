@@ -315,7 +315,7 @@ is open, done means closed as completed.
     open and ready: the maintainer merges it, or removes `fast-track` and
     lets the gate through. The orchestrator runs the script, never the
     agent that wrote the report or the fix, and no sub-agent removes
-    `fast-track` (the tool guard refuses both).
+    `fast-track` (the tool guard refuses the first, the gh shim the second).
 
 18. **A refactor changes structure, never behaviour, and needs no spec.**
     *Kind.* A refactor issue is `refactor:new`, `refactor:ready` or
