@@ -22,7 +22,10 @@ const FAKE_GH = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 let stdin = "";
 try { stdin = fs.readFileSync(0, "utf8"); } catch {}
-fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ args: process.argv.slice(2), stdin }) + "\n");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ args, stdin }) + "\n");
+const named = args[args.indexOf("--body-file") + 1];
+if (args.includes("--body-file") && named !== "-" && fs.existsSync(named)) fs.writeFileSync(process.env.FAKE_GH_LOG + ".body", fs.readFileSync(named));
 process.stdout.write("posted\n");
 process.exit(Number(process.env.FAKE_GH_EXIT ?? 0));
 `;
@@ -32,11 +35,12 @@ interface Call {
   readonly stdin: string;
 }
 
-function fakeGh(): { env: NodeJS.ProcessEnv; calls: () => Call[] } {
+function fakeGh(): { env: NodeJS.ProcessEnv; calls: () => Call[]; bodyFile: () => string | null } {
   const dir = mkdtempSync(join(tmpdir(), "gh-shim-"));
   writeFakeCommand(dir, "gh", FAKE_GH);
   const log = join(dir, "calls.jsonl");
   return {
+    bodyFile: () => (existsSync(`${log}.body`) ? readFileSync(`${log}.body`, "utf8") : null),
     env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_LOG: log },
     calls: () =>
       existsSync(log)
@@ -296,7 +300,7 @@ describe("gh-shim.mjs", () => {
     expect(gh.calls()).toEqual([{ args: ["issue", "comment", "9", "--body", good], stdin: "" }]);
   });
 
-  it("says so when the only gh on PATH is the shim itself", () => {
+  it("says so when no gh but the shim is on PATH, and posts nothing", () => {
     const empty = mkdtempSync(join(tmpdir(), "gh-shim-none-"));
     const result = spawnSync(process.execPath, [SHIM, "pr", "view", "9"], {
       encoding: "utf8",
@@ -304,6 +308,42 @@ describe("gh-shim.mjs", () => {
     });
 
     expect(result.status).toBe(127);
-    expect(result.stderr).toMatch(/^gh: /);
+    expect(result.stderr).toBe(
+      `gh: no gh on PATH besides ${join(SCRIPTS, "..", "shims")} (ENOENT)\n`,
+    );
   });
+
+  // why: a pipe gives its bytes once; Windows' node opens neither /dev/stdin nor a `<(...)` name.
+  it.skipIf(process.platform === "win32")(
+    "hands gh the same bytes of a body read from /dev/stdin or a <(...) pipe, which it read to check",
+    () => {
+      const good = `Done.\n\n${FOOTER}\n`;
+      const viaStdin = fakeGh();
+      const fromDevice = spawnSync(
+        process.execPath,
+        [SHIM, "issue", "comment", "9", "--body-file", "/dev/stdin"],
+        { encoding: "utf8", input: good, env: viaStdin.env },
+      );
+      const viaPipe = fakeGh();
+      const fromPipe = spawnSync(
+        BASH,
+        ["-c", `"$NODE" "$SHIM" issue comment 9 --body-file <(printf '%s' "$GOOD")`],
+        { encoding: "utf8", env: { ...viaPipe.env, NODE: process.execPath, SHIM, GOOD: good } },
+      );
+      const bad = fakeGh();
+      const refused = spawnSync(
+        process.execPath,
+        [SHIM, "issue", "comment", "9", "--body-file", "/dev/stdin"],
+        { encoding: "utf8", input: "Done.\n", env: bad.env },
+      );
+
+      expect(fromDevice.status).toBe(0);
+      expect(viaStdin.bodyFile()).toBe(good);
+      expect(viaStdin.calls()[0]?.args.at(-1)).not.toBe("/dev/stdin");
+      expect(fromPipe.status).toBe(0);
+      expect(viaPipe.bodyFile()).toBe(good);
+      expect(refused.status).toBe(1);
+      expect(bad.calls()).toEqual([]);
+    },
+  );
 });

@@ -11,9 +11,12 @@
 //                                     body=@<file>, --input <file> whose JSON has a string `body`
 //
 // A defect prints `Refused: ...` on stderr and exits 1; nothing is posted. Every other call, and
-// one whose body file this cannot read, goes to gh unchanged, which reports its own errors.
+// one whose body file this cannot read, goes to gh unchanged, which reports its own errors. A
+// body that can be read only once (stdin, `/dev/stdin`, a `<(...)` pipe) is read here and handed
+// to gh as the same bytes: on stdin, or as a copy in a file that replaces the pipe's name.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bodyDefects } from "./body-rules.mjs";
@@ -25,6 +28,7 @@ const FIELD_FLAGS = new Set(["-f", "-F", "--field", "--raw-field"]);
 const argv = process.argv.slice(2);
 // why: gh reads stdin itself unless the body comes from it, so it is read here only then.
 let stdin;
+const copies = new Map();
 const body = postedBody();
 const defects = body === null ? [] : bodyDefects(body);
 if (defects.length > 0) {
@@ -34,17 +38,16 @@ if (defects.length > 0) {
   );
   process.exit(1);
 }
-if (process.env.SIMLOCK_GH_SHIM === SHIMS) {
-  process.stderr.write(`gh: ${SHIMS} is on PATH twice under two names; no other gh found\n`);
-  process.exit(127);
-}
-const real = spawnSync("gh", argv, {
+const real = spawnSync("gh", argv.map(withCopies), {
   stdio: [stdin === undefined ? "inherit" : "pipe", "inherit", "inherit"],
   ...(stdin !== undefined && { input: stdin }),
-  env: { ...process.env, PATH: pathWithoutShims(), SIMLOCK_GH_SHIM: SHIMS },
+  env: { ...process.env, PATH: pathWithoutShims() },
 });
+for (const copy of copies.values()) fs.rmSync(path.dirname(copy), { recursive: true, force: true });
 if (real.error !== undefined) {
-  process.stderr.write(`gh: ${real.error.message}\n`);
+  process.stderr.write(
+    `gh: no gh on PATH besides ${SHIMS} (${real.error.code ?? real.error.message})\n`,
+  );
   process.exit(127);
 }
 process.exit(real.status ?? 1);
@@ -95,12 +98,35 @@ function jsonBody(text) {
 
 function fileText(file) {
   try {
-    if (file !== "-") return fs.readFileSync(file, "utf8");
-    stdin = fs.readFileSync(0);
-    return stdin.toString("utf8");
+    if (file === "-") {
+      stdin = fs.readFileSync(0);
+      return stdin.toString("utf8");
+    }
+    if (fs.statSync(file).isFile() && !/^\/(?:dev|proc)\//.test(file))
+      return fs.readFileSync(file, "utf8");
+    return copied(file);
   } catch {
     return null;
   }
+}
+
+// why: a pipe or a device gives its bytes once; reading it here would leave gh an empty body.
+function copied(file) {
+  const bytes = fs.readFileSync(file);
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gh-shim-")), "body");
+  fs.writeFileSync(copy, bytes);
+  copies.set(file, copy);
+  return bytes.toString("utf8");
+}
+
+// why: the pipe's name as a value, `--flag=<name>`, or `body=@<name>`.
+function withCopies(word) {
+  for (const [from, to] of copies) {
+    if (word === from) return to;
+    for (const lead of ["=", "=@"])
+      if (word.endsWith(`${lead}${from}`)) return `${word.slice(0, -from.length)}${to}`;
+  }
+  return word;
 }
 
 // why: `--flag value` and `--flag=value` are the same flag.
