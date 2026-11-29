@@ -338,7 +338,7 @@ describe("gh-shim.mjs", () => {
     [
       "api",
       "-X=DELETE",
-      `/repos/o/r/issues/5/labels/${encodeURIComponent(label).replace("-", "%2D")}?x=1`,
+      `/repos/o/r/issues/5/labels/${encodeURIComponent(label).replaceAll("-", "%2D")}?x=1`,
     ],
     ["api", "--method", "PUT", "repos/o/r/issues/5/labels", "-f", "labels[]=bug:blocked"],
     ["api", "repos/o/r/issues/5", "-F", "labels[]"],
