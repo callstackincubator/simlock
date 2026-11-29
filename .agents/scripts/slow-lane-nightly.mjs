@@ -23,7 +23,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { failures, label, notRunLines, readLog } from "./slow-lane-log.mjs";
@@ -321,7 +321,7 @@ function nightOf(statePath) {
       tests.push({ ...test, file: test.file || entry.file, log: entry.log, args: log.args });
     notRun.push(...notRunLines(log));
   }
-  const date = statePath.replace(/^.*\//, "").slice(0, 10);
+  const date = basename(statePath).slice(0, 10);
   return {
     commit: state.commit,
     date,
