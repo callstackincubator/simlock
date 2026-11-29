@@ -650,20 +650,129 @@ describe("tool-guard.mjs", () => {
   );
 
   it.each([
-    "implementer",
-    "reviewer",
-    "hardware-verifier",
-    "spec-reviewer",
-    "code-reviewer",
-    "claims-reviewer",
-  ])("refuses to start a %s whose prompt does not begin with the ledger tag", (type) => {
-    const result = agent(
-      { subagent_type: type, prompt: "issue: 966\nmode: build", run_in_background: false },
-      type.endsWith("-reviewer") ? "a1" : null,
-    );
+    [
+      "implementer",
+      "issue: 966",
+      "ledger: pr=- issue=966 stage=<build|audit|fix|hardware-fix> round=- role=implementer lens=-`, with the stage (the prompt's `mode:`) filled in",
+    ],
+    [
+      "implementer",
+      "mode: build",
+      "ledger: pr=<M> issue=<N> stage=build round=- role=implementer lens=-`, with the PR or the issue number filled in",
+    ],
+    [
+      "reviewer",
+      "pr: 975",
+      "ledger: pr=975 issue=- stage=review round=<1|2|fix-check> role=reviewer lens=-`, with the round filled in",
+    ],
+    [
+      "hardware-verifier",
+      "Check the release.",
+      "ledger: pr=<M> issue=<N> stage=hardware round=- role=hardware-verifier lens=-`, with the PR or the issue number filled in",
+    ],
+    [
+      "spec-reviewer",
+      "inputs: /tmp/x",
+      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=spec lens=-`, with the PR or the issue number and the round filled in",
+    ],
+    [
+      "code-reviewer",
+      "Your full prompt is in the file /tmp/p.md\nlens: both",
+      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=code lens=both`",
+    ],
+    [
+      "claims-reviewer",
+      "pr: 975\nreplay: true",
+      "ledger: pr=975 issue=- stage=replay round=<1|2|fix-check> role=claims lens=-`, with the round filled in",
+    ],
+  ])(
+    "refuses a %s whose prompt neither begins with the ledger tag nor says what it holds, and prints the line for that agent",
+    (type, prompt, line) => {
+      const result = agent(
+        { subagent_type: type, prompt, run_in_background: false },
+        type.endsWith("-reviewer") ? "a1" : null,
+      );
 
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("first line is the ledger tag");
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`For this ${type} it is \`${line}`);
+    },
+  );
+
+  // why: the first lines the orchestrator wrote in the replay passes of 2026-11-28 (before-1 #48,
+  // before-2 #77, after-1 #103) and in real deliveries; each was refused, most of them twice.
+  it.each([
+    [
+      "[ledger #48 implement]",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "[ledger #48 implement build]",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: deliver #48 implement build",
+      "task/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "[delivery #1 #48 implement build]",
+      "task/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=975 issue=48 stage=implement-fix round=- role=implementer lens=-",
+      "bug/48",
+      "fix",
+      "ledger: pr=975 issue=48 stage=fix round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
+      "refactor/48",
+      "refactor",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+  ])("puts the ledger tag in place of an implementer's `%s`", (first, branch, mode, tag) => {
+    const rest = `issue: 48\nbranch: ${branch}\nmode: ${mode}`;
+    const brief = readFileSync(join(ROOT, ".agents", "briefs", `implement-${mode}.md`), "utf8");
+
+    const result = answered({
+      tool_name: "Agent",
+      tool_input: { subagent_type: "implementer", prompt: `${first}\n${rest}` },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}\nbrief:\n${brief}`);
+    expect(result.additionalContext).toContain(`first line to \`${tag}\``);
+  });
+
+  it("puts the ledger tag above a prompt that has none, from its type and its own lines", () => {
+    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
+
+    expect(sent("reviewer", "pr: #975\nissue: 966\nround: fix-check")).toBe(
+      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check\nprotocol:\n${protocol}`,
+    );
+    expect(sent("hardware-verifier", "pr: 975")).toMatch(
+      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975\n/,
+    );
+    expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
+      "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
+    );
+  });
+
+  it("leaves a prompt alone whose first line is the tag", () => {
+    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
   });
 
   it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {

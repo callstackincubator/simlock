@@ -19,7 +19,9 @@
 //
 //   prompt     a stage or lens agent (`implementer`, `reviewer`, `hardware-verifier`,
 //              `spec-reviewer`, `code-reviewer`, `claims-reviewer`) is started without the ledger
-//              tag as its prompt's first line (toolchain.md, "Review measurement"); an
+//              tag as its prompt's first line (toolchain.md, "Review measurement") and the prompt
+//              does not say what the tag holds (see repair); the refusal prints the line for that
+//              agent and stage. An
 //              `implementer` without a `mode:` line; a stage agent with a `model`; a `code-reviewer`
 //              off Opus on a diff that touches a strict area (REVIEW.md, "Routing"), outside a
 //              replay; or a sub-agent starts a helper that is not `run_in_background: false`.
@@ -48,6 +50,9 @@
 //              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
 //              `timeout: 600000` (the default 120 s moves a two-minute run to the background);
 //              its `tsc --noEmit` on a project `pnpm typecheck` compiles becomes `pnpm typecheck`.
+//              A stage or lens agent's prompt gets its ledger tag as the first line, in place
+//              of a wrong one, when the agent's type and the prompt's `mode:`, `round:`, `pr:`
+//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value.
 //
 //   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
 //              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
@@ -98,6 +103,23 @@ const STRICT_AREAS = [
   /^src\/core\/cleanup\//,
   /^src\/core\/(?:registry|serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|device-root|physical-enrollment|startup-converger)\.ts$/,
 ];
+// why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
+// implementer's stage is its mode, and a refactor is tagged as a build.
+const TAG_ROLES = {
+  implementer: "implementer",
+  reviewer: "reviewer",
+  "hardware-verifier": "hardware-verifier",
+  "spec-reviewer": "spec",
+  "code-reviewer": "code",
+  "claims-reviewer": "claims",
+};
+const MODE_STAGES = {
+  build: "build",
+  audit: "audit",
+  fix: "fix",
+  "hardware-fix": "hardware-fix",
+  refactor: "build",
+};
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
 const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
@@ -202,13 +224,6 @@ const AGENT_RULES = [
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
       "it ends.",
   },
-  {
-    when: (c) => (STAGES.has(c.type) || LENSES.has(c.type)) && !LEDGER.test(firstLine(c.prompt)),
-    reason:
-      "Refused: the prompt's first line is the ledger tag (toolchain.md, \"Review " +
-      'measurement"): `ledger: pr=<M> issue=<N> stage=<stage> round=<r> role=<role> ' +
-      "lens=<lens>`, `-` for a key that does not apply yet. Start the agent again with it.",
-  },
 ];
 // why: a model that pastes a brief pays for it twice and paraphrases it; the hook adds the file's
 // own bytes to the prompt the agent receives, and the caller's context keeps the short one.
@@ -238,10 +253,69 @@ const RULE_TEXT = {
 function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(ctx.prompt);
-  const text = PROMPT_TEXT[ctx.type]?.(ctx.prompt) ?? "";
-  if (text === "") return;
-  answer({ updatedInput: { ...args, prompt: `${ctx.prompt.trimEnd()}\n${text}` } });
+  const tagged = taggedPrompt(ctx);
+  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
+  if (text === "" && tagged.note === undefined) return;
+  const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
+  answer({
+    updatedInput: { ...args, prompt },
+    ...(tagged.note !== undefined && { additionalContext: tagged.note }),
+  });
+}
+
+// why: a refused spawn costs the orchestrator a turn, and its second try was refused again in 19
+// of 44 cases (transcripts 2026-11-01 to 28); the prompt's own lines usually say what the tag holds.
+function taggedPrompt(ctx) {
+  const first = firstLine(ctx.prompt);
+  if (TAG_ROLES[ctx.type] === undefined || LEDGER.test(first)) return { prompt: ctx.prompt };
+  const tag = ledgerTag(ctx.type, ctx.prompt, first);
+  if (tag.missing.length > 0) {
+    refuse(
+      'Refused: the prompt\'s first line is the ledger tag (toolchain.md, "Review measurement"). ' +
+        `For this ${ctx.type} it is \`${tag.line}\`, with ${tag.missing.join(" and ")} filled ` +
+        "in. Start the agent again with that line first.",
+    );
+  }
+  const body = ctx.prompt.replace(/^\s+/, "");
+  const rest = TAG_LIKE.test(first) ? body.slice(first.length).replace(/^\n/, "") : body;
+  return {
+    prompt: `${tag.line}\n${rest}`,
+    note: `The tool guard set this prompt's first line to \`${tag.line}\`, the ledger tag for this ${ctx.type}; write that line yourself next time.`,
+  };
+}
+
+// why: a first line that tried to be the tag (`[ledger #48 implement]`, `ledger: ... stage=implement`)
+// is replaced; any other first line is the prompt's own and stays under the tag.
+const TAG_LIKE = /^\[?\s*(?:ledger|deliver|delivery)\b/i;
+
+function ledgerTag(type, prompt, first) {
+  const said = (key, line) =>
+    new RegExp(`\\b${key}=#?(${line.source})(?=\\s|$)`).exec(
+      TAG_LIKE.test(first) ? first : "",
+    )?.[1] ?? new RegExp(`^${key}:\\s*[\`#]?(${line.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
+  const pr = said("pr", /\d+/);
+  const issue = said("issue", /\d+/);
+  const stage = tagStage(type, prompt, first);
+  const round =
+    said("round", /1|2|fix-check/) ?? (LENSES.has(type) || type === "reviewer" ? undefined : "-");
+  const lens = type === "code-reviewer" ? (said("lens", /behaviour|tests|both/) ?? "-") : "-";
+  const missing = [
+    ...(pr === undefined && issue === undefined ? ["the PR or the issue number"] : []),
+    ...(stage === undefined ? ["the stage (the prompt's `mode:`)"] : []),
+    ...(round === undefined ? ["the round"] : []),
+  ];
+  const line =
+    `ledger: pr=${pr ?? (issue === undefined ? "<M>" : "-")} issue=${issue ?? (pr === undefined ? "<N>" : "-")} ` +
+    `stage=${stage ?? "<build|audit|fix|hardware-fix>"} round=${round ?? "<1|2|fix-check>"} ` +
+    `role=${TAG_ROLES[type]} lens=${lens}`;
+  return { line, missing };
+}
+
+function tagStage(type, prompt, first) {
+  if (type === "implementer") return MODE_STAGES[/^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1]];
+  if (type === "hardware-verifier") return "hardware";
+  return /\bstage=replay\b/.test(first) || /^replay:\s*true\b/m.test(prompt) ? "replay" : "review";
 }
 
 function answer(output) {
