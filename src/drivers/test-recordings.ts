@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ProcessResult } from "../ports/index.js";
 import { type RecordedCall, toolName, type ToolRecording } from "./recording-process-runner.js";
 
-export const RECORDINGS_DIRECTORY = fileURLToPath(new URL("./recordings", import.meta.url));
+const RECORDINGS_DIRECTORY = fileURLToPath(new URL("./recordings", import.meta.url));
 
 interface RecordedAnswer extends RecordedCall {
   readonly tool: string;
