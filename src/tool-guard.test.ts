@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,16 +41,28 @@ function bash(
 // why: what the hook answers on stdout when it changes a call or adds context to it.
 function answered(input: object): {
   status: number | null;
-  updatedInput?: Record<string, unknown>;
+  updatedInput?: Record<string, unknown> | undefined;
   additionalContext?: string;
 } {
   const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
   const output = result.stdout === "" ? {} : JSON.parse(result.stdout).hookSpecificOutput;
   return {
     status: result.status,
-    updatedInput: output.updatedInput,
+    updatedInput: unmarked(input, output.updatedInput),
     additionalContext: output.additionalContext,
   };
+}
+
+// why: every sub-agent Bash call comes back with the gh shim's mark as its first line (a test of
+// its own checks it); the repairs are judged on the rest, and a call changed only by the mark is
+// one the guard left alone.
+const MARK = /^export SIMLOCK_GH_AGENT=[\w.-]+\n/;
+function unmarked(input: object, updated?: Record<string, unknown>) {
+  if (updated === undefined || typeof updated["command"] !== "string") return updated;
+  const command = updated["command"].replace(MARK, "");
+  const rest = { ...updated, command };
+  const toolInput = (input as { tool_input?: Record<string, unknown> }).tool_input ?? {};
+  return JSON.stringify(rest) === JSON.stringify({ ...toolInput }) ? undefined : rest;
 }
 
 // why: a push's target depends on the branch, its upstream and `push.default`, so each case
@@ -578,73 +590,6 @@ describe("tool-guard.mjs", () => {
     expect(bash(command, null)).toEqual(OK);
   });
 
-  // why: every way gh removes a label, replaces an issue's labels, or deletes or renames the
-  // label itself (PR #1944's case list and its review).
-  const EDITS = (label: string) => [
-    `gh issue edit 5 --remove-label ${label}`,
-    `gh issue edit 5 --add-label bug:blocked --remove-label bug:ready,${label}`,
-    `gh pr edit 9 --remove-label ${label}`,
-    `gh issue edit 5 --remove-label=${label.toUpperCase()}`,
-  ];
-  // why: PR #1944's case list and the review of PR #1950, round 1 (R4): every way gh writes labels
-  // besides a label edit, the spellings that got past a check that matched exact names included.
-  const OTHER_WRITES = (label: string) => [
-    `gh api -X DELETE repos/o/r/issues/5/labels/${label}`,
-    `gh api --method DELETE repos/o/r/issues/5/labels/${label}`,
-    `gh api -X=DELETE repos/o/r/issues/5/labels/${label}`,
-    `gh api -X DELETE repos/o/r/issues/5/labels/${label.toUpperCase()}`,
-    `gh api -X DELETE repos/o/r/issues/5/labels/${encodeURIComponent(label).replace("-", "%2D")}`,
-    `gh api -X DELETE repos/o/r/issues/5/labels/${label}?x=1`,
-    "gh api --method PUT repos/o/r/issues/5/labels -f labels[]=bug:blocked",
-    "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:blocked",
-    "gh api -X POST repos/o/r/issues/9/labels -f 'labels[]=bug:ready'",
-    'gh api -X PATCH repos/o/r/issues/5 -F "labels[]"',
-    "gh api -X PATCH repos/o/r/issues/5 -flabels[]=bug:blocked",
-    "gh api -X PATCH repos/o/r/issues/5 --input payload.json",
-    `gh api graphql -f query='mutation { removeLabelsFromLabelable(input: { labelableId: "I_5", labelIds: ["LA_x"] }) { clientMutationId } }'`,
-    `gh api graphql -f query='mutation { clearLabelsFromLabelable(input: { labelableId: "I_5" }) { clientMutationId } }'`,
-    `gh api graphql -f query='mutation { updateIssue(input: { id: "I_5", labelIds: [] }) { clientMutationId } }'`,
-    `gh api graphql -f query='mutation { deleteLabel(input: { id: "LA_x" }) { clientMutationId } }'`,
-    "gh api graphql -F query=@mutation.graphql",
-    `gh label delete ${label}`,
-    `gh label edit ${label} --name x`,
-    `gh label edit --name x ${label}`,
-    `gh api -X DELETE repos/o/r/labels/${label}`,
-    `gh api -X PATCH repos/o/r/labels/${label} -f new_name=x`,
-  ];
-
-  it.each([...EDITS("fast-track"), ...EDITS("fast-track-review")])(
-    "refuses a sub-agent that takes a bug off the fast track: %s",
-    (command) => {
-      const result = bash(command, "a1", "implementer");
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain("only the maintainer takes a bug off the fast track");
-    },
-  );
-
-  it.each([...OTHER_WRITES("fast-track"), ...OTHER_WRITES("fast-track-review")])(
-    "refuses a sub-agent that writes labels another way than a label edit: %s",
-    (command) => {
-      const result = bash(command, "a1", "implementer");
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain("a sub-agent changes labels only with");
-      expect(result.stderr).toContain("fast-track hold");
-    },
-  );
-
-  it("refuses a labels PATCH that sets a work label as a label write", () => {
-    const result = bash(
-      "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:ready",
-      "a1",
-      "implementer",
-    );
-
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("a sub-agent changes labels only with");
-  });
-
   // why: the label calls delivery stages made in the 28 days to 2026-11-29 (transcripts): a label
   // edit, a label on create, and reads.
   it.each([
@@ -666,35 +611,125 @@ describe("tool-guard.mjs", () => {
     expect(bash(command, "a1", "reviewer")).toEqual(OK);
   });
 
-  it("lets the main session write labels in every form", () => {
-    for (const command of [
-      ...EDITS("fast-track"),
-      ...OTHER_WRITES("fast-track-review").filter((c) => !c.includes("bug:blocked")),
-    ]) {
-      expect(bash(command, null)).toEqual(OK);
-    }
-  });
-
-  // why: the review of PR #1950, round 1 (R2): a PATH set before gh skips the shim on PATH.
+  // why: the shim reads a sub-agent's labels on gh's real arguments; the guard keeps only the
+  // refusal of a gh that may not be the shim (review of PR #1950, round 2, R2).
   it.each([
     "PATH=/usr/local/bin:$PATH gh issue comment 9 --body Done.",
     "export PATH=/usr/local/bin:$PATH; gh issue comment 9 --body-file /tmp/b.md",
     "PATH=/opt/gh/bin; gh pr edit 9 --body x",
     "env PATH=/usr/bin gh api repos/o/r/issues/9/comments -f body=x",
-  ])("refuses any session's gh post after a PATH change: %s", (command) => {
+    "declare -x PATH=/opt/bin; gh issue comment 9 --body x",
+    "typeset -x PATH=/opt/bin; gh issue comment 9 --body x",
+    "readonly PATH=/opt/bin; gh label delete fast-track",
+    "hash -p /opt/homebrew/bin/gh gh; gh issue comment 9 --body x",
+    'gh() { /opt/homebrew/bin/gh "$@"; }; gh issue comment 9 --body x',
+    'function gh { command gh "$@"; }; gh pr edit 9 --body x',
+    "alias gh=/opt/homebrew/bin/gh; gh issue comment 9 --body x",
+    "command -p gh issue comment 9 --body x",
+    "env -i HOME=$HOME gh issue comment 9 --body x",
+    "env -u PATH gh api -X DELETE repos/o/r/labels/fast-track",
+  ])("refuses any session's gh write that may not reach the shim: %s", (command) => {
     for (const agentId of [null, "a1"]) {
       const result = bash(command, agentId);
 
       expect(result.status).toBe(2);
-      expect(result.stderr).toContain("changes PATH before it posts with `gh`");
+      expect(result.stderr).toMatch(
+        /Refused: this call .* and writes with `gh`|run `gh` by its name/,
+      );
     }
   });
 
-  it("lets gh read after a PATH change, and post with the session's PATH", () => {
-    expect(bash("export PATH=/usr/local/bin:$PATH; gh pr view 9 --json body", "a1")).toEqual(OK);
-    expect(bash("FOO=1 gh issue comment 9 --body-file /tmp/b.md", "a1")).toEqual(OK);
-    expect(bash('echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md', "a1")).toEqual(OK);
+  it("lets a gh read run in such a call, and a write run in a call that changes none of it", () => {
+    for (const command of [
+      "export PATH=/usr/local/bin:$PATH; gh pr view 9 --json body",
+      "hash -p /opt/bin/gh gh; gh issue list --label flaky-test",
+      "env -i gh api -X GET search/issues -f q=x",
+      "FOO=1 gh issue comment 9 --body-file /tmp/b.md",
+      'echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md',
+      "grep -n 'function gh' notes.md; gh issue comment 9 --body-file /tmp/b.md",
+    ]) {
+      expect(bash(command, "a1")).toEqual(OK);
+    }
   });
+
+  it("starts every sub-agent call with the shim's mark, and no main-session call", () => {
+    const run = (agentId: string | null, agentType = "implementer") => {
+      const result = spawnSync("node", [SCRIPT], {
+        input: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: "gh pr view 9", timeout: 600000 },
+          ...(agentId !== null && { agent_id: agentId, agent_type: agentType }),
+        }),
+        encoding: "utf8",
+      });
+      return result.stdout === ""
+        ? null
+        : JSON.parse(result.stdout).hookSpecificOutput.updatedInput.command;
+    };
+
+    expect(run("a1")).toBe("export SIMLOCK_GH_AGENT=implementer\ngh pr view 9");
+    expect(run("a1", "bug triager; rm -rf /")).toBe(
+      "export SIMLOCK_GH_AGENT=bug_triager__rm_-rf__\ngh pr view 9",
+    );
+    expect(run(null)).toBeNull();
+  });
+
+  it.each([
+    "unset SIMLOCK_GH_AGENT; gh label delete fast-track",
+    "env -u SIMLOCK_GH_AGENT gh label delete fast-track",
+    "SIMLOCK_GH_AGENT= gh label delete fast-track",
+    "export SIMLOCK_GH_AGENT=; node .agents/scripts/fast-track.mjs 5",
+    "bash -c 'unset SIMLOCK_GH_AGENT; gh label delete fast-track'",
+  ])("refuses a sub-agent call that names the shim's mark: %s", (command) => {
+    const result = bash(command, "a1", "reviewer");
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("names `SIMLOCK_GH_AGENT`");
+  });
+
+  // why: the guard's mark and the shim's rule as one chain: the marked call runs in a shell whose
+  // `gh` is the shim, and the fake gh behind it is never reached.
+  it.skipIf(process.platform === "win32")(
+    "refuses a sub-agent's label delete through the mark the guard sets, and the main session's runs",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "tool-guard-chain-"));
+      writeFileSync(
+        join(dir, "gh"),
+        `#!/bin/sh\necho reached >> "${slashed(join(dir, "log"))}"\n`,
+        {
+          mode: 0o755,
+        },
+      );
+      const shims = join(ROOT, ".agents", "shims");
+      const through = (agentId: string | null) => {
+        const out = spawnSync("node", [SCRIPT], {
+          input: JSON.stringify({
+            tool_name: "Bash",
+            tool_input: { command: "gh label delete fast-track --yes", timeout: 600000 },
+            ...(agentId !== null && { agent_id: agentId, agent_type: "implementer" }),
+          }),
+          encoding: "utf8",
+        }).stdout;
+        const command =
+          out === ""
+            ? "gh label delete fast-track --yes"
+            : JSON.parse(out).hookSpecificOutput.updatedInput.command;
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          PATH: `${shims}:${dir}:${process.env["PATH"]}`,
+        };
+        delete env["SIMLOCK_GH_AGENT"];
+        return spawnSync("bash", ["-c", command], { encoding: "utf8", env });
+      };
+
+      const sub = through("a1");
+      expect(sub.status).toBe(1);
+      expect(sub.stderr).toContain("a sub-agent changes labels only with");
+      expect(existsSync(join(dir, "log"))).toBe(false);
+      expect(through(null).status).toBe(0);
+      expect(readFileSync(join(dir, "log"), "utf8")).toBe("reached\n");
+    },
+  );
 
   it("refuses the slow lane's pnpm scripts in a sub-agent, and slow-e2e.sh outside its two agents", () => {
     expect(bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr).toContain(

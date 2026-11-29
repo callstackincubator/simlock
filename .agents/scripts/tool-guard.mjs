@@ -33,15 +33,14 @@
 //              `:<ref>`, `--force`, `--delete`).
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
-//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, removes
-//              `fast-track` or `fast-track-review`, or writes labels by any other form than a
-//              `gh issue|pr edit` or `create` label flag (REST, GraphQL, `gh label`); a
+//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`; a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
-//   body       any session runs `gh` by a path, or posts with `gh` after changing PATH in the
-//              same call. The `gh` first on PATH (`.agents/shims/gh`, put
-//              there by `session-env.sh`) checks a posted body against `body-rules.mjs` when
-//              the call runs, so the guard reads no body from the shell text.
+//   shim       any session runs `gh` by a path, or writes with `gh` in a call that sets PATH,
+//              defines a `gh` function or alias, or runs `command -p`, `env -i`/`-u` or
+//              `hash -p`; a sub-agent names `SIMLOCK_GH_AGENT`. The `gh` first on PATH
+//              (`.agents/shims/gh`, put there by `session-env.sh`) checks a posted body, and a
+//              sub-agent's labels (`gh-labels.mjs`), on gh's real arguments when the call runs.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
@@ -53,7 +52,8 @@
 //              its `tsc --noEmit` on a project `pnpm typecheck` compiles becomes `pnpm typecheck`.
 //              A stage or lens agent's prompt gets its ledger tag as the first line, in place
 //              of a wrong one, when the agent's type and the prompt's `mode:`, `round:`, `pr:`
-//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value.
+//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value. Every
+//              sub-agent call starts with `export SIMLOCK_GH_AGENT=<agent type>`, for the shim.
 //
 //   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
 //              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
@@ -123,8 +123,6 @@ const MODE_STAGES = {
   refactor: "build",
 };
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
-// why: `fast-track-review` is an outsider's fast-tracked bug, which only the maintainer merges.
-const FAST_TRACK_LABELS = new Set(["fast-track", "fast-track-review"]);
 const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
 const FAST_TRACK_AUTHORS = new Set(["bug-triager", "implementer"]);
@@ -466,29 +464,69 @@ function inputsPatch(prompt) {
 }
 
 function commandRules(raw) {
-  const state = { dir: cwd, pathChanged: false };
-  for (const cmd of parseShell(raw)) {
+  const commands = parseShell(raw);
+  shimRules(raw, commands);
+  const state = { dir: cwd };
+  for (const cmd of commands) {
     const { words, dynamic } = commandWords(cmd);
-    const lead = cmd.words.slice(0, cmd.words.length - words.length);
-    if (setsPath(cmd.words, words)) state.pathChanged = true;
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(
-        { ...state, pathChanged: state.pathChanged || lead.some(isPathWord) },
-        words,
-        dynamic,
-      );
+      commandStep(state, words, dynamic);
   }
 }
 
-// why: `PATH=...` alone or after `export` changes it for the rest of the call; before a program
-// it changes it for that program only (the caller checks those words itself).
-function setsPath(all, words) {
-  if (words.length === 0) return all.some(isPathWord);
-  return path.basename(words[0]) === "export" && words.slice(1).some(isPathWord);
+// why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
+// could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
+// gate's `pr-body-check.mjs` is the backstop for a body, PR #1944's author check for the hold.
+const SHIM_BYPASSES = [
+  [/(?:^|[\s;&|({])(?:function\s+gh\b|gh\s*\(\s*\))/, "defines a function named `gh`"],
+  [/\balias\s+(?:-\S+\s+)*gh=/, "defines an alias named `gh`"],
+  [/\bcommand\s+-[a-zA-Z]*p/, "runs `command -p`"],
+  [
+    /\benv\b[^;&|\n]*?\s(?:-[a-zA-Z]*[iu]\b|--ignore-environment|--unset)/,
+    "clears the environment with `env`",
+  ],
+  [/\bhash\s+-[a-zA-Z]*p/, "runs `hash -p`"],
+  [/\b(?:export|declare|typeset|readonly|local)\b[^;&|\n]*\bPATH\b/, "sets PATH"],
+];
+
+function shimRules(raw, commands) {
+  if (!commands.some(writesWithGh)) return;
+  const shell = code(raw);
+  const found =
+    SHIM_BYPASSES.find(([re]) => re.test(shell))?.[1] ??
+    (commands.some(assignsPath) ? "sets PATH" : undefined);
+  if (found === undefined) return;
+  refuse(
+    `Refused: this call ${found} and writes with \`gh\`, so the \`gh\` that runs may not be ` +
+      "`.agents/shims/gh`, which checks a body and a sub-agent's labels (delivery rules 12 and " +
+      "17). Run `gh` by its name, with the session's PATH, in a call that changes none of this.",
+  );
 }
 
-function isPathWord(word) {
-  return /^PATH\+?=/.test(word);
+// why: `PATH=...` before a program (`env` too) or standing alone; a quoted `"PATH=x"` that a
+// program prints is no assignment.
+function assignsPath(cmd) {
+  const { words } = commandWords(cmd);
+  return cmd.words.slice(0, cmd.words.length - words.length).some((w) => /^PATH\+?=/.test(w));
+}
+
+// why: the `gh` of a command after any wrappers, flags and assignments, and what it does: an
+// `issue`, `pr` or `label` call that is no read, or any `api` call but a plain read.
+const GH_READS = new Set(["view", "list", "status", "diff", "checks", "checkout"]);
+function writesWithGh(cmd) {
+  const at = cmd.words.findIndex((w) => path.basename(w) === "gh");
+  if (at === -1) return false;
+  const [group, verb] = cmd.words.slice(at + 1);
+  if (group === "issue" || group === "pr" || group === "label") return !GH_READS.has(verb);
+  if (group !== "api") return false;
+  const rest = cmd.words.slice(at + 2);
+  const method = rest
+    .map((w, i) =>
+      /^(?:-X|--method)$/.test(w) ? rest[i + 1] : /^(?:-X=?|--method=)(\w+)$/.exec(w)?.[1],
+    )
+    .find((m) => m !== undefined);
+  if (method !== undefined) return method.toUpperCase() !== "GET" || rest.includes("--input");
+  return rest.some((w) => /^(?:-[fF]|--(?:field|raw-field|input))(?:$|.)/.test(w));
 }
 
 function changesDirectory(state, words, dynamic) {
@@ -630,13 +668,6 @@ function rewritesRemote(word) {
 
 const GH_RULES = [
   {
-    when: (c) => c.pathChanged && postsWithGh(c),
-    reason:
-      "Refused: this call changes PATH before it posts with `gh`, so the `gh` that checks a body " +
-      "(`.agents/shims/gh`, first on the session's PATH) may not be the one that runs (delivery " +
-      "rule 12). Post with the session's PATH: drop the PATH change.",
-  },
-  {
     when: (c) => c.words[0] !== "gh",
     reason: (c) =>
       `Refused: run \`gh\` by its name, not as \`${c.words[0]}\`: the \`gh\` first on PATH checks ` +
@@ -653,25 +684,11 @@ const GH_RULES = [
       "and labelled as work an agent may take (delivery rules 1 and 2).",
   },
   {
-    when: (c) => subAgent && writesLabelsElsewhere(c),
-    reason:
-      "Refused: a sub-agent changes labels only with `gh issue|pr edit <n> --add-label <name>` " +
-      "or `--remove-label <name>`, or `--label` on `gh issue|pr create`: the forms the guard " +
-      "reads against the fast-track hold (delivery rule 17). This call writes labels through " +
-      "REST, GraphQL or `gh label`. Use one of those forms, or report what should change.",
-  },
-  {
     when: (c) => subAgent && workLabel(c) !== undefined,
     reason: (c) =>
       `Refused: agents never label their way into work (delivery rule 1): \`${workLabel(c)}\` is the ` +
       "maintainer's or the spec session's to set. Leave the label as it is and say in your " +
       "report what should change.",
-  },
-  {
-    when: (c) => subAgent && removesFastTrack(c),
-    reason:
-      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` or " +
-      "`fast-track-review` (delivery rule 17). Leave the label and report why the PR is held.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -701,67 +718,6 @@ const GH_RULES = [
 
 function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
-}
-
-// why: without the label the exit check has nothing to check, so removing it is the bypass.
-function removesFastTrack(c) {
-  if ((c.group !== "issue" && c.group !== "pr") || c.verb !== "edit") return false;
-  return flagValues(c.words, ["--remove-label"])
-    .flatMap((v) => v.split(","))
-    .some((v) => FAST_TRACK_LABELS.has(v.trim().toLowerCase()));
-}
-
-// why: the guard reads a label edit; every other way to write labels (REST on an issue's or the
-// repository's labels, a write that sets an issue's labels or sends a payload it cannot read, a
-// GraphQL mutation, `gh label`) could lift the fast-track hold, and no delivery stage used one in
-// the 28 days to 2026-11-29. Defence in depth: the gate recomputes the hold itself.
-function writesLabelsElsewhere(c) {
-  if (c.group === "label") return c.verb !== "list";
-  if (c.group !== "api") return false;
-  const at = apiTarget(c.words);
-  if (at === "graphql") return graphqlWritesLabels(c.words);
-  if (apiMethod(c.words) === "GET" && !c.words.includes("--input")) return false;
-  return (
-    /(?:^|\/)labels(?:\/|$)/.test(at) ||
-    c.words.some((w) => /^(?:-[fF]|--(?:raw-)?field=)?labels(?:\[\])?(?:=|$)/i.test(w)) ||
-    (/\/(?:issues|pulls)\/\d+$/.test(at) && c.words.includes("--input"))
-  );
-}
-
-// why: a query from a file or stdin cannot be read, so it counts as one that writes labels.
-function graphqlWritesLabels(words) {
-  if (words.includes("--input") || words.some((w) => /^(?:-F|--field=)?query=@/.test(w)))
-    return true;
-  return words.some((w) => /\bmutation\b/i.test(w) && /label/i.test(w));
-}
-
-// why: the path as GitHub reads it: decoded, without its query string, in lower case.
-function apiTarget(words) {
-  const raw = apiPath(words).split("?")[0];
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    // why: a stray `%` stays as it is, and the path is judged as written.
-  }
-  return decoded.toLowerCase().replace(/^\/+/, "");
-}
-
-// why: `-X DELETE`, `--method=DELETE` or `-XDELETE`; with no method gh sends GET, or POST when
-// the call has fields.
-function apiMethod(words) {
-  const glued = words.map((w) => /^-X=?([A-Za-z]+)$/.exec(w)?.[1]).find(Boolean);
-  const named = flagValues(words, ["-X", "--method"]).at(-1) ?? glued;
-  if (named !== undefined) return named.toUpperCase();
-  return apiFields(words).length > 0 ? "POST" : "GET";
-}
-
-function postsWithGh(c) {
-  if (c.group === "api") return true;
-  return (
-    (c.group === "issue" || c.group === "pr") &&
-    ["comment", "create", "edit", "close", "review"].includes(c.verb)
-  );
 }
 
 function prCreate(c) {
@@ -1134,9 +1090,30 @@ const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 if (tool === "Agent" || tool === "Task") agentRules();
 
 if (tool === "Bash") {
+  const mark = subAgent ? agentMark() : null;
   const call = subAgent ? stageCall(args.command ?? "") : { input: args, notes: [] };
   commandRules(call.input.command ?? "");
-  if (call.notes.length > 0)
+  if (subAgent) {
+    const marked = { ...call.input, command: `${mark}\n${call.input.command ?? ""}` };
+    answer({
+      updatedInput: marked,
+      ...(call.notes.length > 0 && { additionalContext: call.notes.join(" ") }),
+    });
+  } else if (call.notes.length > 0) {
     answer({ updatedInput: call.input, additionalContext: call.notes.join(" ") });
+  }
+}
+
+// why: the gh shim cannot tell a sub-agent's shell from the main session's, so each sub-agent
+// call exports the mark first; a call that names it (to unset or change it) is refused.
+function agentMark() {
+  if (/SIMLOCK_GH_AGENT/.test(args.command ?? "")) {
+    refuse(
+      "Refused: this names `SIMLOCK_GH_AGENT`, which marks a sub-agent's `gh` calls for the label " +
+        "rules (delivery rule 17). The tool guard sets it on every call; leave it alone.",
+    );
+  }
+  const type = String(input.agent_type ?? "agent").replace(/[^\w.-]/g, "_");
+  return `export SIMLOCK_GH_AGENT=${type}`;
 }
 process.exit(0);
