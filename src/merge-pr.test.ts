@@ -247,6 +247,11 @@ function fleetFile(fleet: Fleet) {
     stacks: [],
     runsByPr: {},
     target: 7,
+    fastTrackMergesToday: 0,
+    issueLabels: {},
+    issueAuthors: {},
+    movedAfter: "never",
+    duringChecks: {},
     ...fleet,
   };
   return {
@@ -269,11 +274,11 @@ function fleetFile(fleet: Fleet) {
     feature: f.feature ?? null,
     bug: f.bug ?? null,
     paused: f.paused ?? null,
-    mergesToday: f.fastTrackMergesToday ?? 0,
-    issueLabels: f.issueLabels ?? {},
-    issueAuthors: f.issueAuthors ?? {},
-    movedAfter: f.movedAfter ?? "never",
-    late: f.duringChecks ?? {},
+    mergesToday: f.fastTrackMergesToday,
+    issueLabels: f.issueLabels,
+    issueAuthors: f.issueAuthors,
+    movedAfter: f.movedAfter,
+    late: f.duringChecks,
   };
 }
 
