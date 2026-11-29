@@ -168,7 +168,7 @@ function fixHolds() {
 }
 
 // why: a wrong report shape or a bad day could send many fixes to main before anyone looks;
-// the window's busiest day had 4.
+// the busiest 24 hours of November 2026 had 5.
 function dayHolds() {
   const since = Date.now() - DAY_MS;
   const today = [];
