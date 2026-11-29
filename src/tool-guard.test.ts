@@ -524,7 +524,6 @@ describe("tool-guard.mjs", () => {
     "gh issue edit 9 --add-label x,feature:planned",
     "gh issue edit 9 --add-label refactor:ready --remove-label refactor:new",
     "gh issue create --title x --label task:ready --body-file b.md",
-    "gh api -X POST repos/o/r/issues/9/labels -f 'labels[]=bug:ready'",
   ])("refuses a sub-agent's label into work: %s", (command) => {
     const result = bash(command, "a1", "bug-triager");
 
@@ -581,22 +580,40 @@ describe("tool-guard.mjs", () => {
 
   // why: every way gh removes a label, replaces an issue's labels, or deletes or renames the
   // label itself (PR #1944's case list and its review).
-  const REMOVALS = (label: string) => [
+  const EDITS = (label: string) => [
     `gh issue edit 5 --remove-label ${label}`,
     `gh issue edit 5 --add-label bug:blocked --remove-label bug:ready,${label}`,
     `gh pr edit 9 --remove-label ${label}`,
+    `gh issue edit 5 --remove-label=${label.toUpperCase()}`,
+  ];
+  // why: PR #1944's case list and the review of PR #1950, round 1 (R4): every way gh writes labels
+  // besides a label edit, the spellings that got past a check that matched exact names included.
+  const OTHER_WRITES = (label: string) => [
     `gh api -X DELETE repos/o/r/issues/5/labels/${label}`,
     `gh api --method DELETE repos/o/r/issues/5/labels/${label}`,
+    `gh api -X=DELETE repos/o/r/issues/5/labels/${label}`,
+    `gh api -X DELETE repos/o/r/issues/5/labels/${label.toUpperCase()}`,
+    `gh api -X DELETE repos/o/r/issues/5/labels/${encodeURIComponent(label).replace("-", "%2D")}`,
+    `gh api -X DELETE repos/o/r/issues/5/labels/${label}?x=1`,
     "gh api --method PUT repos/o/r/issues/5/labels -f labels[]=bug:blocked",
+    "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:blocked",
+    "gh api -X POST repos/o/r/issues/9/labels -f 'labels[]=bug:ready'",
+    'gh api -X PATCH repos/o/r/issues/5 -F "labels[]"',
+    "gh api -X PATCH repos/o/r/issues/5 -flabels[]=bug:blocked",
+    "gh api -X PATCH repos/o/r/issues/5 --input payload.json",
     `gh api graphql -f query='mutation { removeLabelsFromLabelable(input: { labelableId: "I_5", labelIds: ["LA_x"] }) { clientMutationId } }'`,
     `gh api graphql -f query='mutation { clearLabelsFromLabelable(input: { labelableId: "I_5" }) { clientMutationId } }'`,
-    "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:blocked",
+    `gh api graphql -f query='mutation { updateIssue(input: { id: "I_5", labelIds: [] }) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation { deleteLabel(input: { id: "LA_x" }) { clientMutationId } }'`,
+    "gh api graphql -F query=@mutation.graphql",
     `gh label delete ${label}`,
-    `gh api -X DELETE repos/o/r/labels/${label}`,
     `gh label edit ${label} --name x`,
+    `gh label edit --name x ${label}`,
+    `gh api -X DELETE repos/o/r/labels/${label}`,
+    `gh api -X PATCH repos/o/r/labels/${label} -f new_name=x`,
   ];
 
-  it.each([...REMOVALS("fast-track"), ...REMOVALS("fast-track-review")])(
+  it.each([...EDITS("fast-track"), ...EDITS("fast-track-review")])(
     "refuses a sub-agent that takes a bug off the fast track: %s",
     (command) => {
       const result = bash(command, "a1", "implementer");
@@ -606,7 +623,18 @@ describe("tool-guard.mjs", () => {
     },
   );
 
-  it("refuses a labels PATCH that sets a work label, by the work-label rule first", () => {
+  it.each([...OTHER_WRITES("fast-track"), ...OTHER_WRITES("fast-track-review")])(
+    "refuses a sub-agent that writes labels another way than a label edit: %s",
+    (command) => {
+      const result = bash(command, "a1", "implementer");
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("a sub-agent changes labels only with");
+      expect(result.stderr).toContain("fast-track hold");
+    },
+  );
+
+  it("refuses a labels PATCH that sets a work label as a label write", () => {
     const result = bash(
       "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:ready",
       "a1",
@@ -614,29 +642,58 @@ describe("tool-guard.mjs", () => {
     );
 
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("agents never label their way into work");
+    expect(result.stderr).toContain("a sub-agent changes labels only with");
   });
 
-  it("lets the main session remove fast-track, and a sub-agent remove another label", () => {
-    expect(bash("gh issue edit 5 --remove-label fast-track", null)).toEqual(OK);
-    expect(bash("gh issue edit 5 --remove-label fast-track-review", null)).toEqual(OK);
+  // why: the label calls delivery stages made in the 28 days to 2026-11-29 (transcripts): a label
+  // edit, a label on create, and reads.
+  it.each([
+    "gh issue edit 1051 --add-label bug:needs-info --remove-label bug:new --remove-assignee @me",
+    "gh issue edit 1580 --add-label bug:new --remove-label bug:blocked",
+    "gh issue edit 5 --remove-label fast-track-reviewed",
+    "gh pr edit 1217 --add-label bug:new",
+    "gh issue create --label bug:new --label flaky-test --title x --body-file /tmp/b.md",
+    "gh issue view 1719 --json labels,assignees --jq '{labels:[.labels[].name]}'",
+    "gh issue list --search label:task:draft,task:ready --limit 100 --json number,title,body",
+    "gh label list --limit 100",
+    "gh api repos/o/r/issues/1409/timeline --jq '.[] | select(.event==\"labeled\")'",
+    "gh api repos/o/r/issues/1733/sub_issues --jq '.[] | {labels:[.labels[].name]}'",
+    "gh api -X GET search/issues -f q='repo:o/r label:fast-track' -f per_page=30",
+    "gh api repos/o/r/labels/fast-track-review",
+    "gh api -X PATCH repos/o/r/issues/5 -f title=x",
+    `gh api graphql -f query='query { repository(owner: "o", name: "r") { issue(number: 5) { labels(first: 9) { nodes { name } } } } }'`,
+  ])("lets a sub-agent make the label call delivery stages make: %s", (command) => {
+    expect(bash(command, "a1", "reviewer")).toEqual(OK);
+  });
+
+  it("lets the main session write labels in every form", () => {
     for (const command of [
-      "gh label delete bug:stale",
-      "gh label edit fast-track-reviewed --name x",
-      "gh api -X DELETE repos/o/r/labels/bug:new",
-      "gh api repos/o/r/labels/fast-track-review",
-      "gh api -X PATCH repos/o/r/issues/5 -f title=x",
-      'gh api graphql -f query="{ viewer { login } }"',
+      ...EDITS("fast-track"),
+      ...OTHER_WRITES("fast-track-review").filter((c) => !c.includes("bug:blocked")),
     ]) {
-      expect(bash(command, "a1", "reviewer")).toEqual(OK);
+      expect(bash(command, null)).toEqual(OK);
     }
-    expect(bash("gh issue edit 5 --remove-label fast-track-reviewed", "a1", "reviewer")).toEqual(
-      OK,
-    );
-    expect(bash("gh issue edit 5 --remove-label bug:new", "a1", "bug-triager")).toEqual(OK);
-    expect(bash("gh api -X DELETE repos/o/r/issues/5/labels/bug:new", "a1", "reviewer")).toEqual(
-      OK,
-    );
+  });
+
+  // why: the review of PR #1950, round 1 (R2): a PATH set before gh skips the shim on PATH.
+  it.each([
+    "PATH=/usr/local/bin:$PATH gh issue comment 9 --body Done.",
+    "export PATH=/usr/local/bin:$PATH; gh issue comment 9 --body-file /tmp/b.md",
+    "PATH=/opt/gh/bin; gh pr edit 9 --body x",
+    "env PATH=/usr/bin gh api repos/o/r/issues/9/comments -f body=x",
+  ])("refuses any session's gh post after a PATH change: %s", (command) => {
+    for (const agentId of [null, "a1"]) {
+      const result = bash(command, agentId);
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("changes PATH before it posts with `gh`");
+    }
+  });
+
+  it("lets gh read after a PATH change, and post with the session's PATH", () => {
+    expect(bash("export PATH=/usr/local/bin:$PATH; gh pr view 9 --json body", "a1")).toEqual(OK);
+    expect(bash("FOO=1 gh issue comment 9 --body-file /tmp/b.md", "a1")).toEqual(OK);
+    expect(bash('echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md', "a1")).toEqual(OK);
   });
 
   it("refuses the slow lane's pnpm scripts in a sub-agent, and slow-e2e.sh outside its two agents", () => {

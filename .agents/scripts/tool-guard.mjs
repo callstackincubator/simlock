@@ -33,11 +33,13 @@
 //              `:<ref>`, `--force`, `--delete`).
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
-//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes,
-//              replaces or renames `fast-track` or `fast-track-review` (or any label by GraphQL); a
+//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, removes
+//              `fast-track` or `fast-track-review`, or writes labels by any other form than a
+//              `gh issue|pr edit` or `create` label flag (REST, GraphQL, `gh label`); a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
-//   body       any session runs `gh` by a path. The `gh` first on PATH (`.agents/shims/gh`, put
+//   body       any session runs `gh` by a path, or posts with `gh` after changing PATH in the
+//              same call. The `gh` first on PATH (`.agents/shims/gh`, put
 //              there by `session-env.sh`) checks a posted body against `body-rules.mjs` when
 //              the call runs, so the guard reads no body from the shell text.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
@@ -464,12 +466,29 @@ function inputsPatch(prompt) {
 }
 
 function commandRules(raw) {
-  const state = { dir: cwd };
+  const state = { dir: cwd, pathChanged: false };
   for (const cmd of parseShell(raw)) {
     const { words, dynamic } = commandWords(cmd);
+    const lead = cmd.words.slice(0, cmd.words.length - words.length);
+    if (setsPath(cmd.words, words)) state.pathChanged = true;
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(state, words, dynamic);
+      commandStep(
+        { ...state, pathChanged: state.pathChanged || lead.some(isPathWord) },
+        words,
+        dynamic,
+      );
   }
+}
+
+// why: `PATH=...` alone or after `export` changes it for the rest of the call; before a program
+// it changes it for that program only (the caller checks those words itself).
+function setsPath(all, words) {
+  if (words.length === 0) return all.some(isPathWord);
+  return path.basename(words[0]) === "export" && words.slice(1).some(isPathWord);
+}
+
+function isPathWord(word) {
+  return /^PATH\+?=/.test(word);
 }
 
 function changesDirectory(state, words, dynamic) {
@@ -611,6 +630,13 @@ function rewritesRemote(word) {
 
 const GH_RULES = [
   {
+    when: (c) => c.pathChanged && postsWithGh(c),
+    reason:
+      "Refused: this call changes PATH before it posts with `gh`, so the `gh` that checks a body " +
+      "(`.agents/shims/gh`, first on the session's PATH) may not be the one that runs (delivery " +
+      "rule 12). Post with the session's PATH: drop the PATH change.",
+  },
+  {
     when: (c) => c.words[0] !== "gh",
     reason: (c) =>
       `Refused: run \`gh\` by its name, not as \`${c.words[0]}\`: the \`gh\` first on PATH checks ` +
@@ -627,6 +653,14 @@ const GH_RULES = [
       "and labelled as work an agent may take (delivery rules 1 and 2).",
   },
   {
+    when: (c) => subAgent && writesLabelsElsewhere(c),
+    reason:
+      "Refused: a sub-agent changes labels only with `gh issue|pr edit <n> --add-label <name>` " +
+      "or `--remove-label <name>`, or `--label` on `gh issue|pr create`: the forms the guard " +
+      "reads against the fast-track hold (delivery rule 17). This call writes labels through " +
+      "REST, GraphQL or `gh label`. Use one of those forms, or report what should change.",
+  },
+  {
     when: (c) => subAgent && workLabel(c) !== undefined,
     reason: (c) =>
       `Refused: agents never label their way into work (delivery rule 1): \`${workLabel(c)}\` is the ` +
@@ -636,10 +670,8 @@ const GH_RULES = [
   {
     when: (c) => subAgent && removesFastTrack(c),
     reason:
-      "Refused: only the maintainer takes a bug off the fast track (delivery rule 17): a " +
-      "sub-agent never removes, replaces or renames `fast-track` or `fast-track-review`, nor " +
-      "removes labels through GraphQL. Leave the label and report why the PR is held; another " +
-      "label comes off with `gh issue edit <n> --remove-label <name>`.",
+      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` or " +
+      "`fast-track-review` (delivery rule 17). Leave the label and report why the PR is held.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -671,68 +703,65 @@ function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
 }
 
-// why: without the label the exit check has nothing to check, so removing it is the bypass, in
-// every form gh offers: a label edit, a REST call on the issue's labels or the issue, a GraphQL
-// mutation (it names labels by id, so any label removal there), or the label itself deleted or
-// renamed.
-const FAST_TRACK_REMOVALS = [
-  editRemovesFastTrack,
-  apiDropsIssueLabels,
-  graphqlDropsLabels,
-  labelCommandTouchesFastTrack,
-  apiTouchesFastTrackLabel,
-];
-const FAST_TRACK_LABEL = "fast-track(?:-review)?";
-
+// why: without the label the exit check has nothing to check, so removing it is the bypass.
 function removesFastTrack(c) {
-  return FAST_TRACK_REMOVALS.some((removal) => removal(c));
-}
-
-function editRemovesFastTrack(c) {
   if ((c.group !== "issue" && c.group !== "pr") || c.verb !== "edit") return false;
   return flagValues(c.words, ["--remove-label"])
     .flatMap((v) => v.split(","))
-    .some((v) => FAST_TRACK_LABELS.has(v.trim()));
+    .some((v) => FAST_TRACK_LABELS.has(v.trim().toLowerCase()));
 }
 
-// why: a PUT on the labels, or a write to the issue that sets `labels`, replaces them all.
-function apiDropsIssueLabels(c) {
+// why: the guard reads a label edit; every other way to write labels (REST on an issue's or the
+// repository's labels, a write that sets an issue's labels or sends a payload it cannot read, a
+// GraphQL mutation, `gh label`) could lift the fast-track hold, and no delivery stage used one in
+// the 28 days to 2026-11-29. Defence in depth: the gate recomputes the hold itself.
+function writesLabelsElsewhere(c) {
+  if (c.group === "label") return c.verb !== "list";
   if (c.group !== "api") return false;
-  const at = apiPath(c.words);
-  if (new RegExp(`/issues/\\d+/labels(?:/${FAST_TRACK_LABEL})?$`).test(at))
-    return ["DELETE", "PUT"].includes(apiMethod(c.words));
+  const at = apiTarget(c.words);
+  if (at === "graphql") return graphqlWritesLabels(c.words);
+  if (apiMethod(c.words) === "GET" && !c.words.includes("--input")) return false;
   return (
-    /\/(?:issues|pulls)\/\d+$/.test(at) &&
-    apiFields(c.words).some((f) => f.key === "labels" || f.key === "labels[]")
+    /(?:^|\/)labels(?:\/|$)/.test(at) ||
+    c.words.some((w) => /^(?:-[fF]|--(?:raw-)?field=)?labels(?:\[\])?(?:=|$)/i.test(w)) ||
+    (/\/(?:issues|pulls)\/\d+$/.test(at) && c.words.includes("--input"))
   );
 }
 
-function graphqlDropsLabels(c) {
-  return (
-    c.group === "api" &&
-    apiPath(c.words) === "graphql" &&
-    c.words.some((w) => /\b(?:removeLabelsFromLabelable|clearLabelsFromLabelable)\b/.test(w))
-  );
+// why: a query from a file or stdin cannot be read, so it counts as one that writes labels.
+function graphqlWritesLabels(words) {
+  if (words.includes("--input") || words.some((w) => /^(?:-F|--field=)?query=@/.test(w)))
+    return true;
+  return words.some((w) => /\bmutation\b/i.test(w) && /label/i.test(w));
 }
 
-function labelCommandTouchesFastTrack(c) {
-  if (c.group !== "label" || (c.verb !== "delete" && c.verb !== "edit")) return false;
-  return FAST_TRACK_LABELS.has(c.words.slice(3).find((w) => !w.startsWith("-")) ?? "");
-}
-
-function apiTouchesFastTrackLabel(c) {
-  if (c.group !== "api") return false;
-  const named = new RegExp(`/labels/${FAST_TRACK_LABEL}$`).test(apiPath(c.words));
-  return named && !/\/issues\/\d+\/labels\//.test(apiPath(c.words)) && apiMethod(c.words) !== "GET";
+// why: the path as GitHub reads it: decoded, without its query string, in lower case.
+function apiTarget(words) {
+  const raw = apiPath(words).split("?")[0];
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // why: a stray `%` stays as it is, and the path is judged as written.
+  }
+  return decoded.toLowerCase().replace(/^\/+/, "");
 }
 
 // why: `-X DELETE`, `--method=DELETE` or `-XDELETE`; with no method gh sends GET, or POST when
 // the call has fields.
 function apiMethod(words) {
-  const glued = words.find((w) => /^-X\w+$/.test(w))?.slice(2);
+  const glued = words.map((w) => /^-X=?([A-Za-z]+)$/.exec(w)?.[1]).find(Boolean);
   const named = flagValues(words, ["-X", "--method"]).at(-1) ?? glued;
   if (named !== undefined) return named.toUpperCase();
   return apiFields(words).length > 0 ? "POST" : "GET";
+}
+
+function postsWithGh(c) {
+  if (c.group === "api") return true;
+  return (
+    (c.group === "issue" || c.group === "pr") &&
+    ["comment", "create", "edit", "close", "review"].includes(c.verb)
+  );
 }
 
 function prCreate(c) {
