@@ -16,30 +16,29 @@ whose prerequisites are settled.
 
 ## Rounds
 
-- One round is one comment on the issue, headed `Spec brief` for round 1
-  of a `brief` and `Spec questions (round <n>)` after. It asks the whole
-  frontier, the decisions most others hang on first. Two questions never
-  share a round when one's answer could change the other.
-- Round 1 opens with the problem in two lines (who it hurts, what happens
-  today), today's flow (the stage 2 diagram), and what the redundancy
-  check found: an existing feature, an open or closed issue asking the
-  same, or nothing.
+- One round asks the whole frontier, the decisions most others hang on
+  first: one `AskUserQuestion` call of up to four questions, or, unattended,
+  one comment headed `Spec brief` (round 1 of a `brief`) or
+  `Spec questions (round <n>)`. Two questions never share a round when
+  one's answer could change the other.
+- The first round opens with the problem in two lines: who it hurts and
+  what happens today. A comment adds today's flow and the redundancy
+  check: an existing feature or an issue asking the same, or none.
 - Ask a decision only when it is expensive to reverse, changes scope, or
   changes what a user sees. Decide the others yourself and say so in the
   round's text; they go under Decisions (`Decided in the session: ...`).
 - Ask nothing a rule, an accepted ADR or the code's handling of the same
   case already answers: adopt it and say so.
-- Number each question. Lettered options, your recommendation first and
-  marked `(recommended)`, worded so that picking it is the "yes". Each
-  option says what it costs and where it changes things: this repo,
-  another tool, or both. One decision per question, about five lines.
-- End the comment with how to answer: `1a, 2b`, free text, or
-  `explain <n>`. On `explain <n>`, post what the problem is and, for each
-  option, what changes, what a user would see and what it costs, each with
-  a picture (a Mermaid diagram, a before-and-after of a command's output,
-  or a short snippet). Then ask it again. The other answers stand.
-- A question with no answer in the reply stays open; ask it again in the
-  next round.
+- Every question carries your recommendation: its option first, marked
+  `(Recommended)`, worded so that picking it is the "yes". Each option
+  says what it costs and where it changes things: this repo, another tool,
+  or both. One decision per question, about five lines. A comment numbers
+  the questions and letters the options.
+- The last option is `Explain` (a comment: answer `1a, 2b`, free text or
+  `explain <n>`). On it, write the problem and, per option, what changes,
+  what a user sees and what it costs, with a picture (a Mermaid diagram,
+  a before-and-after of a command's output, a snippet); ask it again.
+- A question a reply leaves unanswered stays open for the next round.
 - An answer that sounds like good practice ("it should be robust") is not
   yet a decision. Ask what they would pick if nobody had to approve it.
 - Write each answer into the feature at once: replace the text it

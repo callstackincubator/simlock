@@ -1,6 +1,6 @@
 ---
 name: spec-session
-description: Run a spec session on an issue — explore, ask the maintainer on the issue, write the design and check it against the code, get one approval when something is left to decide, then write the tasks and set them ready. `brief` posts only the first round of questions on a request. Use when the user says "spec session for #N", "spec #N", "spec brief #N", "split #N into tasks" or "revise the spec of #N".
+description: Run a spec session on an issue — explore, ask the maintainer (on the issue when unattended), write the design and check it against the code, get one approval when something is left to decide, then write the tasks and set them ready. `brief` posts only the first round of questions on a request. Use when the user says "spec session for #N", "spec #N", "spec brief #N", "split #N into tasks" or "revise the spec of #N".
 model: opus
 effort: medium
 ---
@@ -48,9 +48,10 @@ Argument: an issue number, optionally `revise`.
   feature, then post round 1 on the request (`interview.md`) and stop.
   Runs unattended. Skip an issue that already has a `Spec brief` comment.
 
-Every question and the approval go on the issue as a comment, never in a
-dialog. After posting one, end the run: the maintainer's reply starts the
-next.
+- `brief` or any unattended run: questions and the summary go on the
+  issue as comments, never a dialog; then end the run.
+- Attended: never ask again what the issue answers; ask the rest, and an
+  approval still needed, with `AskUserQuestion`.
 
 ## 1. Load
 
@@ -80,8 +81,7 @@ after `lastEditedAt` (or `createdAt`), decide whether it changes the spec.
 List one item per proposed change: the comment's author and URL, and the
 section it touches. Ask the maintainer to accept or reject each, in the
 first interview round. A reply to a `Spec brief` or `Spec questions`
-comment answers that round: write each answer in, and ask only what it
-leaves open.
+comment answers its round.
 
 **A `request:new` issue.** Write a stub feature: `Request: #<request>` as
 its first line, the Problem in the reporter's words.

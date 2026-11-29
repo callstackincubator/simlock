@@ -6,10 +6,8 @@ only for a finding that needs a decision.
 
 ## Write
 
-One body per task, in dependency order, each started from
-`node .agents/scripts/spec-body.mjs task-skeleton <feature> T<n>`: it
-fills Part of, Rows, one Tests line per Behaviours row and the Depends on
-the rows give. Keep those; fill the rest.
+One body per task, in dependency order, started from the task skeleton
+(`toolchain.md`), which fills Part of, Rows, Tests ids and Depends on.
 
 - Rows: add an Existing code row the task must handle that its Handled by
   cell does not name.
@@ -57,8 +55,7 @@ post it with a `Spec updated: ...` comment.
 ## Set ready
 
 When the lint is clean and the check says `Verdict: ready` or the
-maintainer accepted what is left. Never start `deliver`: that is the
-maintainer's.
+maintainer accepted what is left (never start `deliver`):
 
 ```bash
 gh issue edit <task> --add-label task:ready --remove-label task:draft
@@ -67,5 +64,5 @@ gh issue edit <feature> --add-label feature:planned --remove-label feature:spec
 
 Post on the feature, and end with, the task table (number, what it
 delivers, Depends on), the chain line of
-`node .agents/scripts/runnable.mjs <feature>`, and every decision taken
-since the design was settled.
+`node .agents/scripts/runnable.mjs <feature>`, and every decision since
+the design was settled.
