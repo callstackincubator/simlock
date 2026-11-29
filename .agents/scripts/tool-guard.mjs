@@ -501,9 +501,7 @@ function evasionRules(raw, commands) {
   for (const cmd of commands) {
     const { words } = commandWords(cmd);
     evasionStep(path.basename(words[0] ?? ""), words, written);
-    for (const r of cmd.redirects) if (r.op === ">" || r.op === ">>") written.add(r.target);
-    if (path.basename(words[0] ?? "") === "tee")
-      for (const w of words.slice(1)) if (!w.startsWith("-")) written.add(w);
+    noteWrites(cmd, words, written);
   }
   if (GH_FUNCTION.test(unquoted(withoutHeredocs(raw)))) {
     refuse(
@@ -511,6 +509,13 @@ function evasionRules(raw, commands) {
         "the `gh` that checks a body and a sub-agent's labels (delivery rules 12 and 17).",
     );
   }
+}
+
+// why: the files a command writes: its `>` and `>>` targets, and `tee`'s.
+function noteWrites(cmd, words, written) {
+  for (const r of cmd.redirects) if (r.op === ">" || r.op === ">>") written.add(r.target);
+  if (path.basename(words[0] ?? "") !== "tee") return;
+  for (const w of words.slice(1)) if (!w.startsWith("-")) written.add(w);
 }
 
 function evasionStep(name, words, written) {
