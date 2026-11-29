@@ -251,6 +251,13 @@ describe("report-guard.mjs", () => {
       "words after a count",
       REVIEWER.replace("2 findings (1 blocking)", "2 findings (1 blocking), both fixed"),
     ],
+    [
+      "words in the bracket after the blocking count",
+      REVIEWER.replace(
+        "2 findings (1 blocking)",
+        "2 findings (1 blocking after synthesis, 1 duplicate of R3)",
+      ),
+    ],
     ["words after skipped", REVIEWER.replace("review: skipped", "review: skipped (no issue)")],
     [
       "words after the findings file",
@@ -263,6 +270,19 @@ describe("report-guard.mjs", () => {
         "Assessment: complete",
         "Assessment: incomplete — no lens could start",
       ).replace("findings.json", "none written (no findings; n/a)"),
+    ],
+    [
+      "no findings file on a round 2 that found nothing",
+      REVIEWER.replace(
+        REVIEWS,
+        SKIPPED.replace("Code review: skipped", "Code review: 0 findings (0 blocking)"),
+      ).replace("findings.json", "none (no new findings; the earlier rounds' file stands)"),
+    ],
+    [
+      "no findings file on a fix-check that found nothing",
+      REVIEWER.replace("Round: 2", "Round: fix-check")
+        .replace(REVIEWS, SKIPPED)
+        .replace("findings.json", "not written"),
     ],
   ])("lets a reviewer report with %s stop", (_, report) => {
     expect(stop("reviewer", report)).toBe("");
@@ -278,6 +298,23 @@ describe("report-guard.mjs", () => {
     [
       "no findings file and a complete assessment",
       REVIEWER.replace("findings.json", "none written (no findings)"),
+      "`Findings file:`",
+    ],
+    [
+      "no findings file on a round 1 that found nothing",
+      REVIEWER.replace("Round: 2", "Round: 1")
+        .replace(REVIEWS, SKIPPED)
+        .replace("findings.json", "none"),
+      "`Findings file:`",
+    ],
+    [
+      "no findings file on a fix-check that found one",
+      REVIEWER.replace("Round: 2", "Round: fix-check")
+        .replace(
+          REVIEWS,
+          SKIPPED.replace("Claims review: skipped", "Claims review: 1 findings (0 blocking)"),
+        )
+        .replace("findings.json", "none"),
       "`Findings file:`",
     ],
     [

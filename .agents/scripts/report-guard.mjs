@@ -13,10 +13,10 @@
 // <b>/<t>` with b < t lists the t - b Tests lines not built under `remaining`, or an `open` line
 // `spec needs: ...`; an audit's `donewhen <k>/<n>` or `covered <c>/<f>` short of its total has an
 // `open` line per missing one. A reviewer's `Rerun:` starts with `round 2`, `fix-check` or `none`;
-// its Spec, Code and Claims review counts each start with `<n> findings (<b> blocking)` or
+// its Spec, Code and Claims review counts each start with `<n> findings (<b> blocking` or
 // `skipped`; and the first path after `Findings file:` exists (relative paths from the agent's
 // cwd); words after any of the three are not read. A report that names no path needs one only
-// when its Assessment is complete.
+// when its Assessment is complete and it is no round 2 or fix-check that found nothing.
 //
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
@@ -216,7 +216,7 @@ function rerunDefect() {
 
 function lensCountsDefect() {
   const lens = ["Spec", "Code", "Claims"].find(
-    (l) => !/^(?:\d+ findings? \(\d+ blocking\)|skipped)(?![\w-])/.test(lensCount(l)),
+    (l) => !/^(?:\d+ (?:new )?findings? \(\d+ blocking\b|skipped(?![\w-]))/.test(lensCount(l)),
   );
   if (lens === undefined) return null;
   return (
@@ -241,10 +241,20 @@ function findingsFileDefect() {
   const onDisk = (file) => file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file));
   if (onDisk(first) || onDisk(value)) return null;
   const named = /\.\w+$|[\\/].*[\\/]/.test(first);
-  if (!named && !/^Assessment: complete\b/m.test(message)) return null;
+  if (!named && (!/^Assessment: complete\b/m.test(message) || cleanLaterCheck())) return null;
   return (
     "Your report's `Findings file:` names no file on disk. Write the findings file REVIEW.md " +
     '"Measurement" describes and report its path.'
+  );
+}
+
+// why: a round 2 or fix-check that found nothing adds nothing to the findings file the earlier
+// check wrote, which the orchestrator already holds.
+function cleanLaterCheck() {
+  const round = /^PR: #\d+\s+Round:\s*([\w-]+)/m.exec(message)?.[1];
+  if (round !== "2" && round !== "fix-check") return false;
+  return ["Spec", "Code", "Claims"].every((l) =>
+    /^(?:0 findings? \(0 blocking\)|skipped)(?![\w-])/.test(lensCount(l)),
   );
 }
 
