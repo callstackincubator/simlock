@@ -10,6 +10,8 @@
 // Interfaces row whose Used by names the task). Exit 1 when no Behaviours row names the task,
 // 2 on a usage error.
 //
+// `openTasks(world)` is every open issue with a `task:` label, of any feature.
+//
 // An issue is `{ number, state, labels, assignees, parent, body, subIssues, prs }`: `state` is
 // `open` or `closed`, `labels` and `assignees` are names, `parent` a number or null, `subIssues`
 // numbers, `prs` the open PRs that close it as `{ number, draft }`. `issues(numbers, world)`
@@ -114,6 +116,23 @@ function fromGitHub(wanted) {
   return found;
 }
 
+const isOpenTask = (i) => i.state === "open" && i.labels.some((l) => l.startsWith("task:"));
+
+export function openTasks(world) {
+  if (world !== null) {
+    return Object.keys(world)
+      .map((n) => normalise(Number(n), world[n]))
+      .filter(isOpenTask);
+  }
+  const [owner, repo] = nwo().split("/");
+  const labels = '["task:draft","task:ready","task:blocked"]';
+  const reply = JSON.parse(
+    graphql(`query{ repository(owner:"${owner}",name:"${repo}"){
+      issues(first:100, states:OPEN, labels:${labels}){ nodes{ ${FIELDS} } } } }`),
+  );
+  return (reply.data?.repository?.issues.nodes ?? []).map(fromGraphql);
+}
+
 export function stripComments(text) {
   return text.replace(/<!--[\s\S]*?-->/g, "");
 }
@@ -190,13 +209,16 @@ export function tables(lines) {
   return out;
 }
 
-export function dependsOn(body) {
+export function dependsLines(body) {
   const s = section(splitBody(body), "Depends on", 2);
   if (s === undefined) return [];
   return bullets(s.lines)
-    .map((b) => /^#(\d+)\b/.exec(b))
-    .filter((m) => m !== null)
-    .map((m) => Number(m[1]));
+    .map((line) => ({ line, number: Number(/^#(\d+)\b/.exec(line)?.[1]) }))
+    .filter((d) => !Number.isNaN(d.number));
+}
+
+export function dependsOn(body) {
+  return dependsLines(body).map((d) => d.number);
 }
 
 const finding = (level, issue, text) => ({ level, issue, section: "Depends on", text });
@@ -287,6 +309,7 @@ export function designRows(p) {
           usedCell: row[at("Used by")] ?? "",
           step: row[at("Schema step")] ?? null,
           handledCell: row[at("Handled by")] ?? "",
+          text: row.join(" | "),
           line: [row[at("Behaviour")], row[at("Cases")]].filter(Boolean).join(": "),
         });
       }

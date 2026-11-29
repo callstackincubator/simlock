@@ -1,5 +1,5 @@
-import { prose, tables } from "./spec-body.mjs";
-import { PATH_LINE, PLAIN_PATH_LINE } from "./spec-lint-patterns.mjs";
+import { prose, section, splitBody, tables } from "./spec-body.mjs";
+import { PATH_LINE, PLAIN_PATH_LINE, REGISTRY } from "./spec-lint-patterns.mjs";
 
 export function text(s) {
   return s === undefined ? "" : prose(s.lines).join("\n").trim();
@@ -70,4 +70,45 @@ export function isNone(s) {
 
 export function bare(cell) {
   return cell.replaceAll("`", "").trim();
+}
+
+export function touched(body) {
+  const s = section(splitBody(body), "Modules touched", 3);
+  const found = text(s).matchAll(/`([\w@.-]+(?:\/[\w@.*-]+)+)\/?(?::[\d-]+)?`/g);
+  return [...new Set([...found].map((m) => m[1].replace(/(\/\*+)+$/, "")))].filter(
+    (p) => !REGISTRY.test(p),
+  );
+}
+
+// why: a task may name a file from its module (`warm-pool/policy.ts`), so either path may be a
+// tail of the other or of a file under it.
+const within = (x, y) => x === y || x.startsWith(`${y}/`) || `/${x}`.includes(`/${y}/`);
+const tail = (x, y) => x.endsWith(`/${y}`) || within(x, y);
+
+export function overlaps(a, b) {
+  return a.some((x) => b.some((y) => tail(x, y) || tail(y, x)));
+}
+
+const tokens = (command) => command.trim().split(/\s+/);
+const startsWith = (c, l) => l.length <= c.length && l.every((t, i) => t === c[i]);
+
+export function toolchainCommands(raw) {
+  const all = raw.replace(/\r/g, "");
+  const start = all.indexOf("\n## Checks agents never run\n");
+  const never = start === -1 ? "" : all.slice(start, all.indexOf("\n- **", start));
+  const spans = (t) =>
+    [...t.matchAll(/`(pnpm [^`]+)`/g)].flatMap((m) =>
+      m[1].split("&&").map((part) => tokens(part.replace(/<.*$/, ""))),
+    );
+  return { never: spans(never), listed: spans(all.replace(never, "")) };
+}
+
+// why: CI runs the checks agents never run, so a line may name one bare (`pnpm check` passes),
+// but with arguments it asks someone to run it by hand.
+export function commandFault(command, { never, listed }) {
+  const c = tokens(command);
+  if (listed.some((l) => startsWith(c, l))) return null;
+  const refused = never.find((n) => startsWith(c, n));
+  if (refused === undefined) return "is no command of toolchain.md";
+  return refused.length === c.length ? null : "is a check agents never run";
 }

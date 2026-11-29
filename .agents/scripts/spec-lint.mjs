@@ -60,11 +60,13 @@ import { join } from "node:path";
 import {
   bullets,
   cells,
+  dependsLines,
   dependsOn,
   designRows,
   graph,
   IS_FOOTER,
   issues,
+  openTasks,
   printFinding,
   prose,
   readWorld,
@@ -75,6 +77,8 @@ import {
   taskNumbers,
 } from "./spec-body.mjs";
 import {
+  BECAUSE,
+  BUMP,
   CANNOT_SPLIT,
   CODE_PATH,
   DESIGN,
@@ -91,12 +95,16 @@ import {
 } from "./spec-lint-patterns.mjs";
 import {
   bare,
+  commandFault,
   isNone,
   lacksMermaid,
   namedPaths,
+  overlaps,
   pathRefs,
   squash,
   text,
+  toolchainCommands,
+  touched,
 } from "./spec-lint-text.mjs";
 
 const trees = new Map();
@@ -262,6 +270,7 @@ function lintTask() {
   checkModuleCount();
   checkTests(sha);
   checkHardware(sha);
+  checkCommands();
   checkOwnBehaviours();
 }
 
@@ -463,6 +472,25 @@ function checkHardware(sha) {
   }
 }
 
+function checkCommands() {
+  const done = section(parsed, "Done when", 2);
+  if (done === undefined) return;
+  const known = toolchainCommands(
+    readFileSync(join(ROOT, "docs", "internal", "agent-rules", "toolchain.md"), "utf8"),
+  );
+  const named = text(done).matchAll(/`(pnpm [^`]+)`/g);
+  for (const command of [...named].flatMap((m) => m[1].split("&&")).map((c) => c.trim())) {
+    const fault = commandFault(command, known);
+    if (fault !== null) {
+      add(
+        "B",
+        "Done when",
+        `\`${command}\` ${fault}; name a command from toolchain.md's "Tests agents run"`,
+      );
+    }
+  }
+}
+
 function checkOwnBehaviours() {
   if (number === null) return;
   const parentBody =
@@ -518,7 +546,9 @@ function lintFeature() {
   const subs = [...issues(self.subIssues, world).values()];
   checkBehaviours(subs);
   checkHandOffs(subs);
-  checkGraph(subs);
+  const known = checkGraph(subs);
+  checkEdgeReasons(subs, known);
+  checkProtocolPairs(subs);
 }
 
 function checkIds(s, name, prefix) {
@@ -621,12 +651,6 @@ function checkDesign() {
 function checkHandOffs(subs) {
   if (subs.length === 0) return;
   const byNumber = new Map(subs.map((t) => [t.number, t]));
-  const reaches = (from, to, seen = new Set()) => {
-    if (seen.has(from)) return false;
-    seen.add(from);
-    const deps = dependsOn(byNumber.get(from)?.body ?? "");
-    return deps.includes(to) || deps.some((d) => reaches(d, to, seen));
-  };
   for (const row of designRows(parsed).filter((r) => r.prefix === "S" || r.prefix === "I")) {
     if (row.tasks.length !== 1 || !byNumber.has(row.tasks[0])) {
       add(
@@ -639,7 +663,7 @@ function checkHandOffs(subs) {
     const [provider] = row.tasks;
     if (byNumber.get(provider).state !== "open") continue;
     for (const user of row.users.filter((u) => u !== provider && byNumber.has(u))) {
-      if (!reaches(user, provider)) {
+      if (!reaches(user, provider, byNumber)) {
         add(
           "B",
           "Depends on",
@@ -739,9 +763,79 @@ function checkBehaviours(subs) {
 
 function checkGraph(tasks) {
   const deps = tasks.filter((t) => t.state === "open").flatMap((t) => dependsOn(t.body));
-  const result = graph(tasks, issues(deps, world));
+  const known = issues(deps, world);
+  const result = graph(tasks, known);
   findings.push(...result.findings);
   if (result.chain !== null && tasks.length > 0) {
     add("N", "Depends on", `chain ${result.chain} of ${tasks.length} tasks`);
+  }
+  return known;
+}
+
+// why: delivery builds a task only after everything under its Depends on, so a line that no
+// row and no shared file explains holds a task back for a reason nobody can check.
+function checkEdgeReasons(subs, known) {
+  const byNumber = new Map([...known, ...subs.map((t) => [t.number, t])]);
+  const rows = designRows(parsed).filter((r) => r.prefix === "S" || r.prefix === "I");
+  const files = (n) => touched(byNumber.get(n).body);
+  const explained = (task, dep) =>
+    BECAUSE.test(dep.line) ||
+    rows.some((r) => r.tasks.includes(dep.number) && r.users.includes(task.number)) ||
+    (bumps(task, parsed) && bumps(byNumber.get(dep.number), parsed)) ||
+    files(task.number).length === 0 ||
+    files(dep.number).length === 0 ||
+    overlaps(files(task.number), files(dep.number));
+  for (const task of subs.filter((t) => t.state === "open")) {
+    const open = dependsLines(task.body).filter((d) => byNumber.get(d.number)?.state === "open");
+    for (const dep of open.filter((d) => !explained(task, d))) {
+      add(
+        "B",
+        "Depends on",
+        `#${dep.number} provides no row #${task.number} uses and shares no file under Modules touched; add \`because: <symbol or file>\` to the line, or drop it`,
+        task.number,
+      );
+    }
+  }
+}
+
+function reaches(from, to, byNumber, seen = new Set()) {
+  if (seen.has(from)) return false;
+  seen.add(from);
+  const deps = dependsOn(byNumber.get(from)?.body ?? "");
+  return deps.includes(to) || deps.some((d) => reaches(d, to, byNumber, seen));
+}
+
+// why: every contract shape change moves the one protocol version (toolchain.md, Contract
+// shapes), so of two tasks built side by side the second to merge fails the bump check.
+function bumps(task, parent) {
+  return designRows(parent).some((r) => r.tasks.includes(task.number) && BUMP.test(r.text));
+}
+
+function checkProtocolPairs(subs) {
+  const own = new Set(subs.map((t) => t.number));
+  const mine = subs.filter((t) => t.state === "open" && bumps(t, parsed));
+  if (mine.length === 0) return;
+  const others = openTasks(world).filter((t) => !own.has(t.number) && t.parent !== null);
+  const parents = issues(
+    others.map((t) => t.parent),
+    world,
+  );
+  const outside = others.filter(
+    (t) =>
+      !t.labels.includes("task:draft") && bumps(t, splitBody(parents.get(t.parent)?.body ?? "")),
+  );
+  const byNumber = new Map([...others, ...subs].map((t) => [t.number, t]));
+  for (const task of mine) {
+    const rivals = [...mine.filter((t) => t.number > task.number), ...outside];
+    for (const rival of rivals) {
+      if (reaches(task.number, rival.number, byNumber)) continue;
+      if (reaches(rival.number, task.number, byNumber)) continue;
+      add(
+        "B",
+        "Depends on",
+        `#${task.number} and #${rival.number} both bump the protocol and neither depends on the other; put one under the other's Depends on`,
+        task.number,
+      );
+    }
   }
 }
