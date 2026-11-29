@@ -36,6 +36,10 @@ interface Main {
   readonly paused?: string;
   readonly pausedFromRead?: number;
   readonly revertRefused?: string;
+  readonly openIssue?: readonly number[];
+  readonly openPulls?: readonly { number: number; body: string }[];
+  readonly bugComments?: Readonly<Record<number, readonly string[]>>;
+  readonly refused?: readonly string[];
 }
 
 const FAKE_GH = String.raw`#!/usr/bin/env node
@@ -55,7 +59,8 @@ if (line.startsWith("run list --branch main --limit 100 --json")) out(runs.map((
 if ((r = /^run view (\d+) --log-failed$/.exec(line))) out(main.logs[r[1]] ?? "");
 if ((r = /^run view (\d+) --attempt 1 --log-failed -R o\/r$/.exec(line))) out(main.before[r[1]] ?? "");
 if ((r = /^run view (\d+) --json jobs$/.exec(line))) out({ jobs: [{ name: "Static checks", conclusion: "failure" }] });
-if ((r = /^run rerun (\d+) --failed -R o\/r$/.exec(line))) { wrote("rerun " + r[1]); out(""); }
+const refused = (what) => (main.refused ?? []).includes(what) && (process.stderr.write("gh: Server Error (HTTP 502)\n"), process.exit(1));
+if ((r = /^run rerun (\d+) --failed -R o\/r$/.exec(line))) { refused("rerun"); wrote("rerun " + r[1]); out(""); }
 if (args[0] === "api" && args[1] === "graphql") {
   if (main.revertRefused !== undefined) { process.stderr.write(main.revertRefused + "\n"); process.exit(1); }
   wrote("revert " + field("id") + "\n" + field("body"));
@@ -64,7 +69,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 const [, , method, path] = args;
 const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 if (method === "POST" && at === "issues") { wrote("issue " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ number: 77 }); }
-if ((method === "PATCH" || method === "POST") && /^issues\/\d+(\/labels|\/comments)?$/.test(at)) { wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({}); }
+if ((method === "PATCH" || method === "POST") && /^issues\/\d+(\/labels|\/comments)?$/.test(at)) { refused(method + " " + at); wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({}); }
 if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\n"); process.exit(9); }
 if (at === "actions/variables/AGENTS_PAUSED") {
   const reads = fs.existsSync(d + "/pause-reads") ? Number(fs.readFileSync(d + "/pause-reads", "utf8")) : 0;
@@ -76,7 +81,9 @@ if ((r = /^actions\/runs\/(\d+)$/.exec(at))) out(runs.find((x) => String(x.id) =
 if (/^actions\/runs\/\d+\/attempts\/1\/jobs$/.test(at)) out({ jobs: main.jobsBefore.map((name) => ({ name, conclusion: "failure" })) });
 if (at === "issues" && line.includes("labels=flaky-test")) out(main.flaky);
 if (at === "issues" && line.includes("state=open")) out(line.includes("page=1") ? main.open : []);
-if ((r = /^issues\/(\d+)$/.exec(at))) out({ labels: (main.labels[r[1]] ?? []).map((name) => ({ name })) });
+if ((r = /^issues\/(\d+)$/.exec(at))) out({ state: (main.openIssue ?? []).includes(Number(r[1])) ? "open" : "closed", labels: (main.labels[r[1]] ?? []).map((name) => ({ name })) });
+if ((r = /^issues\/(\d+)\/comments$/.exec(at))) out(((main.bugComments ?? {})[r[1]] ?? []).map((body) => ({ body })));
+if (at === "pulls" && line.includes("state=open")) out(line.includes("page=1") ? main.openPulls ?? [] : []);
 if ((r = /^compare\/(\w+)\.\.\.(\w+)$/.exec(at))) {
   const pushed = main.pushed[r[1] + ".." + r[2]];
   out({ files: pushed.files.map((filename) => ({ filename })), commits: pushed.commits.map((sha) => ({ sha, commit: { message: "fix: " + sha + "\n\nbody" } })) });
@@ -272,7 +279,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
         "revert PR_40",
         "Reverts #40 (c2): CI run 9 on `main` failed right after it, in a test its diff reaches. Bug: #77.",
         "",
-        "Prepared by `red-main.mjs`, which reopened #30 as `bug:blocked`. The maintainer merges it, or closes it once #77 has a fix, and moves #30 on.",
+        "Prepared by `red-main.mjs` for the fix of #30. The maintainer merges it, or closes it once #77 has a fix.",
         "",
         FOOTER,
         "PATCH issues/30 state=open",
@@ -308,6 +315,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     const filed = (body: string) => [{ number: 60, title: `main is red: ${LEASE}`, body }];
     const same = script("red-main.mjs", {
       ...BROKEN,
+      labels: { 30: ["bug:ready"] },
       open: filed(`The last green run was at c1.\n- reach \`${LEASE}\``),
     });
     const earlier = script("red-main.mjs", {
@@ -328,7 +336,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
 
     expect(result.status).toBe(0);
     expect(result.out).toBe(
-      "red-main: run 9 filed #77 naming c2; the revert of #40 could not be prepared (gh: merge conflict): revert it by hand\n",
+      "red-main: run 9 filed #77 naming c2; the revert of #40 could not be prepared (gh: merge conflict): run red-main again, or revert it by hand\n",
     );
   });
 
@@ -364,6 +372,61 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     );
     expect(result.calls).toContain("PATCH issues/30 state=open\n");
     expect(result.calls).not.toContain("issues/31");
+  });
+
+  it("names the revert PR when reopening the bug fails, and a second run finishes only the steps left", () => {
+    const failed = script("red-main.mjs", { ...BROKEN, refused: ["POST issues/30/labels"] });
+
+    expect(failed.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; " +
+        "reopening #30 (gh: Server Error (HTTP 502)) as bug:blocked failed: run red-main again, or do it by hand\n",
+    );
+    expect(failed.calls).toContain("PATCH issues/30 state=open\n");
+    const again = {
+      ...BROKEN,
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      openPulls: [{ number: 88, body: "Reverts #40 (c2): CI run 9 on `main` failed." }],
+      openIssue: [30],
+    };
+    const second = script("red-main.mjs", again);
+    expect(second.out).toBe(
+      "red-main: run 9 is #77, still open; nothing filed; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened as bug:blocked\n",
+    );
+    expect(second.calls).toBe(
+      "POST issues/30/labels labels[]=bug:blocked\n" +
+        "POST issues/30/comments body=Reopened: CI run 9 on `main` failed right after its fix #40 merged. The revert is #88; this bug stays `bug:blocked` until the maintainer merges or closes it.\n\n" +
+        `${FOOTER}\n`,
+    );
+    const third = script("red-main.mjs", {
+      ...again,
+      labels: { 30: ["fast-track", "bug:blocked"] },
+      bugComments: {
+        30: [
+          "Reopened: CI run 9 on `main` failed right after its fix #40 merged. The revert is #88.",
+        ],
+      },
+    });
+    expect(third.calls).toBe("");
+  });
+
+  it("reports a run whose write failed, goes on with the next run, and exits 1", () => {
+    const result = script("red-main.mjs", {
+      ...BROKEN,
+      runs: [{ id: 9, sha: "c2", conclusion: "failure" }, ...BROKEN.runs.slice(1)],
+      refused: ["rerun"],
+    });
+
+    expect(result).toEqual({
+      status: 1,
+      out: "red-main: run 9 stopped: gh: Server Error (HTTP 502); run red-main again\n",
+      calls: "",
+    });
   });
 
   it("writes nothing when agents are paused while it sorts the failures", () => {

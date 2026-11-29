@@ -11,8 +11,9 @@
 # passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
 # the agent footer); every CI check passed or was skipped; from a `refactor/<n>` branch,
 # refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. The gates before CI,
-# and whether agents are paused (paused.mjs), are read again right before the merge, which names
-# the head SHA CI passed; a PR that got a commit meanwhile is not merged. Waits up to 30 minutes for pending checks. Prints the first gate
+# and whether agents are paused (paused.mjs), are read again right before the merge; a PR whose
+# head is not the commit its checks were read on is not merged. A single PR's merge names that
+# SHA; `gh stack merge` takes none, so a stack's merge is unpinned after that last comparison. Waits up to 30 minutes for pending checks. Prints the first gate
 # that fails and exits 1, or exits 2 when checks are still pending at the deadline. While it
 # waits it prints one line per poll to stderr, `merge-pr: #<pr> pending <n> check(s) (<up to 3
 # names>), <m> min waited`, and `merge-pr: #<pr> re-running the failed jobs of run <id>: <jobs>`
@@ -67,8 +68,8 @@ closing='(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space
 
 # why: each line is `<bucket> <link> <name>` in the buckets `gh pr checks` printed, so a red
 # check reads as it did before the port to REST; `-` stands for a missing link.
+# Reads the checks of $sha, which the caller sets.
 checks() {
-  sha=$(pull .head.sha)
   paged "commits/$sha/check-runs" '.check_runs[] | (if .status != "completed" then "pending"
     elif .conclusion == "success" or .conclusion == "neutral" then "pass"
     elif .conclusion == "skipped" then "skipping" elif .conclusion == "cancelled" then "cancel"
@@ -83,6 +84,7 @@ red_checks() {
   started=$(date +%s)
   deadline=$((started + 1800))
   while :; do
+    sha=$(pull .head.sha)
     all=$(checks)
     checks=$(printf '%s' "$all" | sed 's/^\([^ ]*\) [^ ]* /\1 /')
     [ -n "$checks" ] || fail "PR #$pr has no CI checks"
@@ -154,14 +156,14 @@ gates() {
         jobs=$(echo "$all" | grep -e '^fail ' -e '^cancel ' | grep "/actions/runs/$run/" |
           sed 's/^[^ ]* [^ ]* //' | paste -sd , - | sed 's/,/, /g')
         echo "merge-pr: #$pr re-running the failed jobs of run $run: $jobs" >&2
-        gh run rerun "$run" --failed
+        gh run rerun "$run" --failed || fail "could not re-run the failed jobs of run $run (above); run the gate again"
       done
       sleep "$poll"
       red_checks
     fi
   fi
   [ -z "$bad" ] || fail "CI not green on PR #$pr: $(echo "$bad" | tr '\n' ';')"
-  green="$green $pr=$(pull .head.sha)"
+  green="$green $pr=$sha"
 
   # why: last of the PR's own gates, since it prepares two worktrees and runs the mutants.
   if pull .head.ref | grep -qE '^refactor/[0-9]+$'; then

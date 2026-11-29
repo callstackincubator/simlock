@@ -35,6 +35,10 @@ describe("tool-guard.mjs and fast-track-review", () => {
     "gh api -X DELETE repos/o/r/issues/5/labels/fast-track-review",
     "gh api --method DELETE repos/o/r/issues/5/labels/fast-track-review",
     "gh api --method PUT repos/o/r/issues/5/labels -f labels[]=bug:blocked",
+    "gh api -X PATCH repos/o/r/issues/5 -f labels[]=bug:ready",
+    "gh label delete fast-track-review --yes",
+    "gh api -X DELETE repos/o/r/labels/fast-track-review",
+    "gh label edit fast-track-review --name x",
     `gh api graphql -f query='mutation { removeLabelsFromLabelable(input: { labelableId: "I_5", labelIds: ["LA_review"] }) { clientMutationId } }'`,
     `gh api graphql -f query='mutation { clearLabelsFromLabelable(input: { labelableId: "I_5" }) { clientMutationId } }'`,
   ])("refuses a sub-agent that lifts the outsider hold: %s", (command) => {

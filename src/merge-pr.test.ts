@@ -56,7 +56,9 @@ interface Fleet {
   readonly fastTrackMergesToday?: number;
   readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
   readonly duringChecks?: Late;
-  readonly movedAfterMergeable?: boolean;
+  // why: the file whose presence makes the head move: `gated` once its checks were read,
+  // `mergeable-reads` once GitHub was asked whether it merges.
+  readonly movedAfter?: "gated" | "mergeable-reads";
 }
 
 // why: what changes while the gate waits for CI: read once the head's check runs were.
@@ -175,7 +177,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     draft: fleet.draft,
     labels: (late.labels ?? fleet.labels).map((name) => ({ name })),
     body: fleet.body,
-    head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: fleet.movedAfterMergeable && fs.existsSync(d + "/mergeable-reads") ? "abc" + pr + "9" : "abc" + pr },
+    head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: fs.existsSync(d + "/" + fleet.movedAfter) ? "abc" + pr + "9" : "abc" + pr },
     mergeable: fleet.mergeable[Math.min(asked, fleet.mergeable.length - 1)],
     additions: fleet.bug === null ? 0 : fleet.bug.lines,
     deletions: 0,
@@ -262,7 +264,7 @@ function fleetFile(fleet: Fleet) {
     paused: f.paused ?? null,
     mergesToday: f.fastTrackMergesToday ?? 0,
     issueLabels: f.issueLabels ?? {},
-    movedAfterMergeable: f.movedAfterMergeable ?? false,
+    movedAfter: f.movedAfter ?? "never",
     late: f.duringChecks ?? {},
   };
 }
@@ -423,11 +425,13 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     },
   );
 
-  it("merges the head SHA CI passed, and nothing when the PR got a commit after CI", () => {
+  it("merges the head SHA whose checks it read, and nothing when the PR got a commit after that read", () => {
     expect(gate()).toMatchObject({ merged: true, mergedSha: "abc7" });
-    const moved = gate({ movedAfterMergeable: true });
-    expect(moved.merged).toBe(false);
-    expect(moved.output).toContain("not merged: PR #7 got a new commit while the gate ran");
+    for (const movedAfter of ["gated", "mergeable-reads"] as const) {
+      const moved = gate({ movedAfter });
+      expect(moved.merged, movedAfter).toBe(false);
+      expect(moved.output).toContain("not merged: PR #7 got a new commit while the gate ran");
+    }
   });
 
   it("merges nothing while agents are paused, before it reads the PR", () => {
