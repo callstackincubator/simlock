@@ -172,6 +172,8 @@ export const CATALOG_LIST_LIMITS = {
 const catalogModelDetailSchema = z.object({
   id: z.string().min(1).max(CATALOG_NAME_MAX),
   legacy: z.boolean().optional(),
+  /** why: iOS only: the modes that serve this model, absent when both do, like the entry's own `modes` (ADR 0082 §4). */
+  modes: z.array(deviceModeSchema).min(1).max(2).optional(),
 });
 
 const catalogImageSchema = z.object({

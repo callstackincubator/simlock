@@ -129,6 +129,32 @@ describe("aggregateCatalog", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(split)).not.toThrow();
   });
 
+  it("merges each model's modes over the workers that list it, and leaves them out once one of those serves both", () => {
+    const worker = (models: string[], modes?: ("slim" | "full")[]) => ({
+      ...iosOnA,
+      modelDetails: Object.fromEntries(
+        models.map((model) => [model, { id: model, ...(modes === undefined ? {} : { modes }) }]),
+      ),
+      modelRuntimes: Object.fromEntries(models.map((model) => [model, ["26.0"]])),
+      models,
+      ...(modes === undefined ? {} : { modes }),
+    });
+
+    const catalog = aggregateCatalog([
+      view({ catalog: [worker(["iPhone 17", "iPad Pro", "iPhone 16"], ["slim"])], id: "wrk_a" }),
+      view({ catalog: [worker(["iPhone 17", "iPhone 16"], ["full"])], id: "wrk_b" }),
+      view({ catalog: [worker(["iPhone 16"])], id: "wrk_c" }),
+    ]);
+
+    expect(catalog.platforms[0]?.modelDetails).toStrictEqual({
+      "iPad Pro": { id: "iPad Pro", modes: ["slim"] },
+      "iPhone 16": { id: "iPhone 16" },
+      "iPhone 17": { id: "iPhone 17", modes: ["full", "slim"] },
+    });
+    expect(catalog.platforms[0]).not.toHaveProperty("modes");
+    expect(() => OPERATIONS["catalog.get"].output.parse(catalog)).not.toThrow();
+  });
+
   it("carries the union of the connected workers' model classes, and keeps the class of the first worker in id order when two disagree", () => {
     const classed = (modelClasses: Record<string, "phone" | "tablet" | "tv">) => ({
       ...iosOnB,
