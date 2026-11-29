@@ -11,7 +11,8 @@
 //                      prompt carries it as a `decision:` line. Repeat it per choice.
 //   --restart          the maintainer resolved the park it printed: the budgets that ended it
 //                      (fix runs in a row, the gate's red runs and fix, lane failures, incomplete
-//                      reviews) start again, and an incomplete review runs again.
+//                      reviews) start again; an incomplete review runs again, and a delivery
+//                      with no PR builds again.
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
 //                      origin/<parent>` after a sync conflict); its check follows. Repeat it.
@@ -59,7 +60,7 @@
 // delivery is the one the command names, never the one a report claims: a report of another
 // issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
 // directory, under `deliver-step/<issue>.md` (`--state-dir <d>` moves it); it is deleted when the
-// PR's Status is first written, and when the delivery parks or ends before its PR exists. A read
+// PR's Status is first written. A park keeps every flag; `--restart` resets only its budgets. A read
 // that fails (the Status, pr-shas.sh, ci-triage.mjs, GitHub) exits 1 and writes nothing.
 //
 // Offline, for tests and replays: `--status-file <f>` holds the Status text in place of the PR
@@ -808,9 +809,12 @@ function restarted(state) {
   };
 }
 
-// why: restarted on an incomplete review, the review runs again.
+// why: restarted before its PR exists, the delivery builds again with its flags; restarted on an
+// incomplete review, the review runs again.
 function again(state, env, restart) {
-  if (!restart || state.done !== "review" || state.complete) return null;
+  if (!restart) return null;
+  if (state.pr === null) return PLAN.start(state, env);
+  if (state.done !== "review" || state.complete) return null;
   return reviewer(state, env, state.round, state.next?.trigger ?? "review");
 }
 
@@ -984,7 +988,6 @@ export function answerTo(input) {
     issue: state.issue,
     lines: [...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
-    ended: answer.type === "park" || answer.type === "done" || answer.park !== undefined,
   };
 }
 
@@ -1106,11 +1109,10 @@ function rerunJobs(triage) {
 }
 
 // why: the state lives in the PR's Status once the PR exists, in this checkout's pending file
-// before; a delivery that ended before its PR leaves nothing, so a restart starts afresh.
+// before; a park keeps it, so a restart still knows the delivery's flags.
 function write(out) {
   const pending = pendingFile(out.issue);
   if (out.pr === null) {
-    if (out.ended) return rmSync(pending, { force: true });
     mkdirSync(dirname(pending), { recursive: true });
     return writeFileSync(pending, `${out.status}\n`);
   }

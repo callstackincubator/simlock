@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error why: a plain script with no types
-import { answerTo } from "../.agents/scripts/deliver-step.mjs";
+import { answerTo, readState } from "../.agents/scripts/deliver-step.mjs";
 import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", ".agents", "scripts");
@@ -147,6 +147,11 @@ function command(branch = "task/7", pr = "9", opened = false) {
   return {
     file,
     run,
+    seedStatus: (text: string) => writeFileSync(join(dir, "status.md"), text),
+    seedPending: (issue: number, text: string) => {
+      mkdirSync(join(dir, "pending"), { recursive: true });
+      writeFileSync(join(dir, "pending", `${issue}.md`), text);
+    },
     status: () => read(join(dir, "status.md")) ?? "",
     pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
   };
@@ -793,17 +798,146 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  it("as a command, drops the pending state of a delivery that parked before its PR, so a restart builds again", () => {
-    const c = command();
-    const noPr = BUILD.replace("pr: 9", "pr: -");
-    c.run("7");
+  // why: every flag and every field the script stores, against every event a delivery meets; a
+  // cell is the field's value after the event. `same` is the seeded value, kept.
+  const SEED = {
+    issue: 7,
+    branch: "task/7",
+    pr: 9,
+    base: "task/6",
+    stacked: true,
+    also: "8",
+    noHardware: true,
+    hardware: "3",
+    decisions: ["the seeded choice"],
+    fixRuns: 1,
+    progress: false,
+    incomplete: { "fix-check": 1 },
+    gate: { red: 1, fixes: 1, refusal: "not merged: CI not green on PR #9: x", merged: null },
+    lane: { runs: 2, fails: 2, fixes: 0, ok: false, known: [] },
+    unknown: ["src/u.test.ts > u (CI run 4)"],
+    last: "seeded",
+    rounds: [`1:${sha(1)}`],
+    done: "review",
+    mode: "fix",
+    round: "1",
+    commit: sha(1),
+    rerun: "fix-check",
+    audited: true,
+    built: 2,
+  };
+  const PRE_PR = { ...SEED, pr: null, done: "build", mode: "build", round: null, rounds: [] };
+  type Seed = typeof SEED | typeof PRE_PR;
+  const FIELDS: Record<string, (s: Seed) => unknown> = {
+    base: (s) => s.base,
+    stacked: (s) => s.stacked,
+    also: (s) => s.also,
+    noHardware: (s) => s.noHardware,
+    hardware: (s) => s.hardware,
+    decisions: (s) => s.decisions,
+    fixRuns: (s) => s.fixRuns,
+    progress: (s) => s.progress,
+    incomplete: (s) => s.incomplete,
+    "gate.red": (s) => s.gate.red,
+    "gate.fixes": (s) => s.gate.fixes,
+    "lane.fails": (s) => s.lane.fails,
+    unknown: (s) => s.unknown,
+    "last is the seeded one": (s) => s.last === "seeded",
+    rounds: (s) => s.rounds,
+  };
+  const noPr = BUILD.replace("pr: 9", "pr: -");
+  const EVENTS: [
+    string,
+    Seed,
+    (c: ReturnType<typeof command>) => string,
+    Record<string, unknown>,
+  ][] = [
+    [
+      "a new report",
+      SEED,
+      (c) => c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(2)))).stdout,
+      {
+        decisions: [],
+        fixRuns: 0,
+        "last is the seeded one": false,
+        rounds: [`1:${sha(1)}`, `fix-check:review:${sha(2)}`],
+      },
+    ],
+    [
+      "a park before the PR",
+      PRE_PR,
+      (c) => c.run("7", "--report", c.file("b.txt", noPr)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "--decision",
+      SEED,
+      (c) => c.run("7", "--decision", "a second choice").stdout,
+      { decisions: ["the seeded choice", "a second choice"] },
+    ],
+    ["--fix", SEED, (c) => c.run("7", "--fix", "ci: the runner image").stdout, {}],
+    [
+      "--restart",
+      SEED,
+      (c) => c.run("7", "--restart").stdout,
+      {
+        fixRuns: 0,
+        progress: true,
+        incomplete: {},
+        "gate.red": 0,
+        "gate.fixes": 0,
+        "lane.fails": 0,
+      },
+    ],
+    [
+      "--restart before the PR",
+      PRE_PR,
+      (c) => c.run("7", "--restart").stdout,
+      {
+        fixRuns: 0,
+        progress: true,
+        incomplete: {},
+        "gate.red": 0,
+        "gate.fixes": 0,
+        "lane.fails": 0,
+      },
+    ],
+    [
+      "the PR first seen",
+      PRE_PR,
+      (c) => c.run("7", "--report", c.file("b.txt", BUILD)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "the delivery ends",
+      SEED,
+      (c) => c.run("7", "--report", c.file("g.txt", "merged #9\n")).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+  ];
 
-    expect(c.run("7", "--report", c.file("b.txt", noPr)).stdout).toBe(
-      "park: the build reported no PR",
-    );
-    expect(c.pending(7)).toBeNull();
-    expect(c.run("7").stdout).toContain("mode: build");
-  });
+  it.each(EVENTS)(
+    "as a command, keeps or resets each stored field and flag on %s",
+    (event, seed, act, changed) => {
+      const c = command();
+      const text = `State: ${JSON.stringify(seed)}\n`;
+      if (seed.pr === null) c.seedPending(7, text);
+      else c.seedStatus(text);
+
+      const said = act(c);
+      const stored = readState(
+        seed.pr === null && event !== "the PR first seen" ? (c.pending(7) ?? "") : c.status(),
+      );
+      const fields = (s: Seed) =>
+        Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f(s)]));
+
+      expect(stored).not.toBeNull();
+      expect(fields(stored)).toEqual({ ...fields(seed), ...changed });
+      expect(c.pending(7) === null).toBe(seed.pr !== null || event === "the PR first seen");
+      if (event === "--restart before the PR")
+        expect(said).toMatch(/\nmode: build\n(?:decision: .*\n)*base: task\/6$/);
+    },
+  );
 
   it("as a command, starts the budgets a park ended again on --restart: a red gate after its fix, an incomplete review", () => {
     const c = command();
