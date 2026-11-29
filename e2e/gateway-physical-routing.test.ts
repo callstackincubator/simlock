@@ -152,6 +152,12 @@ async function granted(gateway: TestEnv, agent: string, extra: readonly string[]
   return result.json as Grant;
 }
 
+async function dispatchedEvents(gateway: TestEnv): Promise<unknown[]> {
+  return (await gateway.events())
+    .filter((entry) => entry.event === "request.dispatched")
+    .map((entry) => entry.payload);
+}
+
 function expectFailure(result: CliResult, code: string, exit: number): void {
   expect(result.error, result.stderr).toMatchObject({ code });
   expect(result.code).toBe(exit);
@@ -235,6 +241,49 @@ function stdoutOf(frames: readonly SseFrame[]): string {
 }
 
 describe("a gateway routes a physical request by the enrolled devices its workers report", () => {
+  it("--physical --class tablet with only iPhones enrolled fails at once with UNKNOWN_MODEL, exit 12, and the worker's message, and no worker is asked", async () => {
+    const { gateway } = await startFleet([{ ios: [IPHONE], label: "worker-b" }]);
+
+    const result = await lease(gateway, "agent-1", ["--physical", "--class", "tablet"]);
+
+    expectFailure(result, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
+    expect(result.error?.message).toBe("no enrolled physical device can match ios class tablet");
+    expect(await dispatchedEvents(gateway)).toEqual([]);
+  });
+
+  it('--physical --device "iPhone 15 Pro" --os ">=18 <19" is granted the device matching both; with --os ">=17 <18", and with --os 18, and only an iOS 18.4 device enrolled, it fails at once with UNKNOWN_MODEL, and the --os 18 message names the range form', async () => {
+    const { gateway } = await startFleet([{ ios: [IPHONE], label: "worker-a" }]);
+
+    const matching = await granted(gateway, "agent-1", [
+      "--physical",
+      "--device",
+      "iPhone 15 Pro",
+      "--os",
+      ">=18 <19",
+    ]);
+    expect(matching.device.driverDeviceId).toBe(UDID);
+    expect((await gateway.cli(["release", matching.lease.id], FAST)).code).toBe(0);
+
+    const below = await lease(gateway, "agent-2", [
+      "--physical",
+      "--device",
+      "iPhone 15 Pro",
+      "--os",
+      ">=17 <18",
+    ]);
+    expectFailure(below, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
+    const exact = await lease(gateway, "agent-3", [
+      "--physical",
+      "--device",
+      "iPhone 15 Pro",
+      "--os",
+      "18",
+    ]);
+    expectFailure(exact, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
+    expect(exact.error?.message).toContain('--os ">=18 <19"');
+    expect(await dispatchedEvents(gateway)).toHaveLength(1);
+  });
+
   it("--physical --no-wait while the only enrolled match is leased fails with NO_CAPACITY, exit 11", async () => {
     const { gateway } = await startFleet([{ ios: [IPHONE], label: "worker-a" }]);
     await granted(gateway, "agent-1", ["--physical"]);

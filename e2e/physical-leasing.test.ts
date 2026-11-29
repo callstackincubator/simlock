@@ -357,6 +357,43 @@ describe("a physical lease request: grant", () => {
   });
 });
 
+describe("a physical lease request nothing could match", () => {
+  it("exits with UNKNOWN_MODEL at once, records lease.rejected unresolvable-spec, and never queues: with no iPhone enrolled", async () => {
+    const env = await startWith({ ios: [IPHONE_A] });
+    const accepted = await granted(env, physical("agent-first"));
+    await release(env, accepted);
+    expect((await env.cli(["device", "remove", UDID_A])).code).toBe(0);
+
+    const refused = await env.cli(physical("agent-none", "--detach"), { timeout: 15_000 });
+
+    expect(refused.code, refused.stderr).toBe(12);
+    expect(refused.error?.code).toBe("UNKNOWN_MODEL");
+    const rejected = await named(env, "lease.rejected");
+    expect(rejected.map((entry) => (entry.payload as { reason: string }).reason)).toEqual([
+      "unresolvable-spec",
+    ]);
+    expect(await named(env, "lease.queued")).toEqual([]);
+  });
+
+  it("exits with UNKNOWN_MODEL at once, records lease.rejected unresolvable-spec, and never queues: with --class tablet and only iPhones enrolled", async () => {
+    const env = await startWith({ ios: [IPHONE_A] });
+    const accepted = await granted(env, physical("agent-phone"));
+    await release(env, accepted);
+
+    const refused = await env.cli(physical("agent-tablet", "--class", "tablet", "--detach"), {
+      timeout: 15_000,
+    });
+
+    expect(refused.code, refused.stderr).toBe(12);
+    expect(refused.error?.code).toBe("UNKNOWN_MODEL");
+    const rejected = await named(env, "lease.rejected");
+    expect(rejected.map((entry) => (entry.payload as { reason: string }).reason)).toEqual([
+      "unresolvable-spec",
+    ]);
+    expect(await named(env, "lease.queued")).toEqual([]);
+  });
+});
+
 describe("a physical lease request that waits", () => {
   it("two agents asking for the same single device: one is granted, the other is queued and granted after the first releases and the reclaim ends", async () => {
     const env = await startWith({ ios: [IPHONE_A] });
@@ -589,6 +626,32 @@ describe("a waiting physical request in the queue views", () => {
     expect(status.waiting).toHaveLength(1);
     expect(status.waiting[0]?.requesterId).toBe("agent-b");
     expect(status.waiting[0]?.spec.physical).toBe(true);
+  });
+
+  it("a physical request queued behind two simulator requests has queuePosition 1 in status --json and in lease.queued; status --json shows queueDepth 2 and physicalQueueDepth 1; its queue.changed carries physical: true and depth 1", async () => {
+    const env = await startWith({ ios: [IPHONE_A] }, { config: ONE_DEVICE });
+    await granted(env, ["lease", "--platform", "ios", "--agent-id", "sim-holder"]);
+    await granted(env, physical("agent-holder"));
+    const first = env.cliBackground(["lease", "--platform", "ios", "--agent-id", "sim-1"]);
+    await queuedAt(first, 1);
+    const second = env.cliBackground(["lease", "--platform", "ios", "--agent-id", "sim-2"]);
+    await queuedAt(second, 2);
+
+    const waiter = env.cliBackground(physical("agent-phone"));
+    await queuedAt(waiter, 1);
+
+    const status = await statusJson(env);
+    expect(status.queueDepth).toBe(2);
+    expect(status.physicalQueueDepth).toBe(1);
+    const entry = status.waiting.find((request) => request.requesterId === "agent-phone");
+    expect(entry?.queuePosition).toBe(1);
+    expect(entry?.spec.physical).toBe(true);
+    const queued = await named(env, "lease.queued");
+    expect(queued.map((event) => event.payload)).toContainEqual(
+      expect.objectContaining({ requestId: entry?.id, queuePosition: 1 }),
+    );
+    const changed = await named(env, "queue.changed");
+    expect(changed.map((event) => event.payload)).toContainEqual({ depth: 1, physical: true });
   });
 });
 

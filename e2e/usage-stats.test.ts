@@ -4,6 +4,7 @@ import { mintJoinToken, waitFor, withDaemon, withHttpDaemon } from "./helpers/in
 import type { RecordedEvent } from "./helpers/events.js";
 
 const LEASE_ARGS = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;
+const DAY = 24 * 3_600_000;
 
 interface Figures {
   readonly requests: number;
@@ -100,6 +101,25 @@ describe("simlock stats", () => {
     expect(again.code).toBe(0);
     expect(again.stdout).toBe(result.stdout);
   }, 240_000);
+
+  it("simlock stats words a window longer than 90 days as BAD_REQUEST with exit 2, a window that ends before the oldest row as HISTORY_NOT_KEPT with exit 12, and a time with no zone as a usage error", async () => {
+    const env = await withDaemon();
+    const longer = await env.cli(["stats", "--since", "91d"]);
+    const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+    const early = await env.cli(["stats", "--from", ago(100), "--to", ago(95)]);
+    const zoneless = await env.cli(["stats", "--from", "2026-10-15"]);
+
+    expect(longer.code).toBe(2);
+    expect(longer.stderr).toContain('"code":"BAD_REQUEST"');
+    expect(longer.stderr).toContain("the window must not be longer than 90 days");
+    expect(early.code).toBe(12);
+    expect(early.stderr).toContain('"code":"HISTORY_NOT_KEPT"');
+    expect(early.stderr).toContain("The history does not reach back to the end of that window");
+    expect(zoneless.code).toBe(2);
+    expect(zoneless.stderr).toContain(
+      "Invalid time: 2026-10-15 (use ISO 8601 with Z or an offset)",
+    );
+  });
 
   it("on a gateway with two workers, simlock stats --json has fleet totals and one entry per worker, and each worker's own covers itself only", async () => {
     const { env: gateway, port } = await withHttpDaemon((port) => ({

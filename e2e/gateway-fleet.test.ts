@@ -84,6 +84,35 @@ function iosModels(json: unknown): readonly string[] {
   return platforms.find((entry) => entry.platform === "ios")?.models ?? [];
 }
 
+function firstWorkerLabel(workers: readonly WorkerView[]): string {
+  const first = [...workers].sort((left, right) => (left.id < right.id ? -1 : 1))[0];
+  return first?.label ?? "";
+}
+
+function iosEntryOf(views: readonly WorkerView[], label: string) {
+  return views
+    .find((view) => view.label === label)
+    ?.catalog.find((entry) => entry.platform === "ios");
+}
+
+function xcodeOf(views: readonly WorkerView[], label: string) {
+  return views
+    .find((view) => view.label === label)
+    ?.host?.tools.find((tool) => tool.name === "xcode");
+}
+
+function expectSameView(
+  actual: readonly WorkerView[],
+  expected: readonly WorkerView[],
+  label: string,
+): void {
+  const view = actual.find((candidate) => candidate.label === label);
+  const reference = expected.find((candidate) => candidate.label === label);
+  expect(view?.host).toBeDefined();
+  expect(view?.host).toEqual(reference?.host);
+  expect(view?.catalog).toEqual(reference?.catalog);
+}
+
 describe("gateway fleet", () => {
   it("two workers join, status aggregates them, a kill disconnects one, drain flags the other", async () => {
     // why: `driver: "none"`: a gateway starts no drivers and warns about every worker-only key in
@@ -210,6 +239,166 @@ describe("gateway fleet", () => {
     await held.waitForExit(15_000);
 
     await workerB.cli(["daemon", "stop"]);
+  });
+
+  it("shows each worker's own pairings, other names, and images in the worker list and their union in the catalog", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const url = `ws://127.0.0.1:${port}`;
+    const installed = ["18.4", "26.0"];
+    await withDaemon({
+      configOverrides: { gateway: { label: "worker-a", token: await mintJoinToken(gateway), url } },
+      driverScript: {
+        ios: {
+          availableOsVersions: installed,
+          images: [{ abi: "arm64", runtime: "26.0", tag: "default" }],
+          knownModels: ["iPhone 16"],
+          modelAliases: { "iPhone 16": ["iphone-16-a"] },
+          modelClasses: { "iPhone 16": "phone" },
+          modelRuntimes: { "iPhone 16": ["18.4"] },
+          toolVersions: [{ build: "16F6", name: "xcode", version: "16.4" }],
+        },
+      },
+    });
+    await withDaemon({
+      configOverrides: { gateway: { label: "worker-b", token: await mintJoinToken(gateway), url } },
+      driverScript: {
+        ios: {
+          availableOsVersions: installed,
+          images: [
+            { abi: "arm64", runtime: "26.0", tag: "default" },
+            { abi: "x86_64", runtime: "26.0", tag: "default" },
+          ],
+          knownModels: ["iPhone 16"],
+          modelAliases: { "iPhone 16": ["iphone-16-b"] },
+          modelClasses: { "iPhone 16": "tablet" },
+          modelRuntimes: { "iPhone 16": ["26.0"] },
+          toolVersions: [{ build: "17A324", name: "xcode", version: "26.0" }],
+        },
+      },
+    });
+
+    const workers = await waitForWorkers(
+      gateway,
+      (views) =>
+        views.length === 2 &&
+        views.every((view) => view.connection === "connected" && view.catalog.length > 0),
+      "both workers connected with their catalogs",
+    );
+    const entryOf = (label: string) => iosEntryOf(workers, label);
+    expect(entryOf("worker-a")).toMatchObject({
+      images: [{ abi: "arm64", runtime: "26.0", tag: "default" }],
+      modelAliases: { "iPhone 16": ["iphone-16-a"] },
+      modelClasses: { "iPhone 16": "phone" },
+      modelRuntimes: { "iPhone 16": ["18.4"] },
+    });
+    expect(entryOf("worker-b")).toMatchObject({
+      images: [
+        { abi: "arm64", runtime: "26.0", tag: "default" },
+        { abi: "x86_64", runtime: "26.0", tag: "default" },
+      ],
+      modelAliases: { "iPhone 16": ["iphone-16-b"] },
+      modelClasses: { "iPhone 16": "tablet" },
+      modelRuntimes: { "iPhone 16": ["26.0"] },
+    });
+
+    const withTools = await waitForWorkers(
+      gateway,
+      (views) =>
+        xcodeOf(views, "worker-a") !== undefined && xcodeOf(views, "worker-b") !== undefined,
+      "both workers report their tool versions",
+    );
+    expect(xcodeOf(withTools, "worker-a")).toEqual({
+      build: "16F6",
+      name: "xcode",
+      platform: "ios",
+      version: "16.4",
+    });
+    expect(xcodeOf(withTools, "worker-b")).toMatchObject({ version: "26.0" });
+    for (const view of withTools) {
+      expect(view.host).toMatchObject({ arch: expect.any(String), os: expect.any(String) });
+    }
+    const operator = await gateway.cli(["token", "create", "--role", "operator"]);
+    const response = await fetch(`http://127.0.0.1:${port}/v1/workers`, {
+      headers: { authorization: `Bearer ${(operator.json as { secret: string }).secret}` },
+    });
+    expect(response.status).toBe(200);
+    const overHttp = ((await response.json()) as { workers: WorkerView[] }).workers;
+    for (const label of ["worker-a", "worker-b"]) expectSameView(overHttp, withTools, label);
+    expect(xcodeOf(overHttp, "worker-a")?.version).toBe("16.4");
+    expect(xcodeOf(overHttp, "worker-b")?.version).toBe("26.0");
+
+    const catalog = await gateway.cli(["catalog", "--json"]);
+    expect(catalog.code).toBe(0);
+    const ios = (catalog.json as { platforms: WorkerView["catalog"] }).platforms.find(
+      (entry) => entry.platform === "ios",
+    );
+    expect(ios?.modelRuntimes).toEqual({ "iPhone 16": ["18.4", "26.0"] });
+    expect(ios?.modelAliases).toEqual({ "iPhone 16": ["iphone-16-a", "iphone-16-b"] });
+    const classOfLabel: Record<string, string | undefined> = {
+      "worker-a": "phone",
+      "worker-b": "tablet",
+    };
+    expect(ios?.modelClasses).toEqual({ "iPhone 16": classOfLabel[firstWorkerLabel(workers)] });
+    expect(ios?.images).toEqual([
+      { abi: "arm64", runtime: "26.0", tag: "default" },
+      { abi: "x86_64", runtime: "26.0", tag: "default" },
+    ]);
+  });
+
+  it("shows each worker's own custom models in the worker list, and marks a model custom in the catalog when any worker does", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const url = `ws://127.0.0.1:${port}`;
+    await withDaemon({
+      configOverrides: { gateway: { label: "worker-a", token: await mintJoinToken(gateway), url } },
+      driverScript: {
+        android: {
+          availableOsVersions: ["35"],
+          customModels: ["My Tablet"],
+          knownModels: ["Pixel 8", "My Tablet"],
+        },
+      },
+    });
+    await withDaemon({
+      configOverrides: { gateway: { label: "worker-b", token: await mintJoinToken(gateway), url } },
+      driverScript: {
+        android: { availableOsVersions: ["35"], knownModels: ["Pixel 8", "My Tablet"] },
+      },
+    });
+
+    const workers = await waitForWorkers(
+      gateway,
+      (views) =>
+        views.length === 2 &&
+        views.every((view) => view.connection === "connected" && view.catalog.length > 0),
+      "both workers connected with their catalogs",
+    );
+    const androidOf = (label: string) =>
+      workers
+        .find((view) => view.label === label)
+        ?.catalog.find((entry) => entry.platform === "android");
+    expect(androidOf("worker-a")?.customModels).toEqual(["My Tablet"]);
+    expect(androidOf("worker-b")?.models).toEqual(["Pixel 8", "My Tablet"]);
+    expect(androidOf("worker-b")).not.toHaveProperty("customModels");
+
+    const catalog = await gateway.cli(["catalog", "--json"]);
+    expect(catalog.code).toBe(0);
+    const android = (catalog.json as { platforms: WorkerView["catalog"] }).platforms.find(
+      (entry) => entry.platform === "android",
+    );
+    expect(android?.customModels).toEqual(["My Tablet"]);
+
+    const human = await gateway.cli(["catalog"]);
+    expect(human.code).toBe(0);
+    expect(human.stdout).toContain("    My Tablet (custom): 35");
+    expect(human.stdout).toContain("    Pixel 8: 35");
   });
 
   it("gives a request with a mode that mode on either worker, and a request with none the default of the worker it landed on", async () => {

@@ -49,6 +49,23 @@ describe("a requester may hold up to lease.maxPerRequester leases", () => {
     expect(setValue.json).toBe(3);
   });
 
+  it("with lease.maxPerRequester 2, one agent id holds two leases and its third request is refused with exit 13, naming the limit and the earlier lease, and lease.rejected already-leased", async () => {
+    const env = await startWith(2);
+
+    const first = await leaseAs(env, "a");
+    const second = await leaseAs(env, "a");
+    const third = await env.cli([...LEASE_ARGS, "--agent-id", "a", "--detach"]);
+
+    expect(second.id).not.toBe(first.id);
+    expect(third.code).toBe(13);
+    expect(third.error).toMatchObject({ code: "REQUESTER_ALREADY_LEASED" });
+    expect(third.error?.message).toBe(
+      `Requester a already holds 2 leases and lease.maxPerRequester is 2; release one (\`simlock release ${first.id}\`) before requesting another device`,
+    );
+    const rejected = (await env.events()).filter((event) => event.event === "lease.rejected");
+    expect(rejected.map((event) => event.payload)).toMatchObject([{ reason: "already-leased" }]);
+  });
+
   it("HTTP answers 409 REQUESTER_ALREADY_LEASED to the third lease request of one token at lease.maxPerRequester 2", async () => {
     const { env, port } = await withHttpDaemon((port) => ({
       configOverrides: configWith(2, { http: { enabled: true, host: "127.0.0.1", port } }),

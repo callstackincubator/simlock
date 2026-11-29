@@ -6,6 +6,7 @@ import type { FakeDriverScript } from "./fake-driver/types.js";
 
 const FAST = { timeout: 20_000 };
 const EXIT_NO_CAPACITY = 11;
+const EXIT_UNSERVABLE = 12;
 
 interface WorkerView {
   readonly id: string;
@@ -102,6 +103,117 @@ function expectFailure(result: CliResult, code: string, exit: number): void {
 }
 
 describe("a gateway fails a request no worker can serve at once", () => {
+  it("fails a request for a model, a runtime, or a platform no worker has, and lets the same requester ask again", async () => {
+    const { gateway, join } = await startGateway();
+    await join("worker-a", {
+      ios: {
+        ...IPHONE_17,
+        availableOsVersions: ["26.0", "27.0"],
+        modelRuntimes: { "iPhone 17": ["26.0"] },
+      },
+    });
+    await waitForWorkers(gateway, ["worker-a"]);
+
+    expectFailure(
+      await lease(gateway, "agent-1", "iPhone 99", ["--detach"]),
+      "UNKNOWN_MODEL",
+      EXIT_UNSERVABLE,
+    );
+    expectFailure(
+      await lease(gateway, "agent-1", "iPhone 99", ["--detach"]),
+      "UNKNOWN_MODEL",
+      EXIT_UNSERVABLE,
+    );
+
+    const runtime = [
+      "--platform",
+      "ios",
+      "--device",
+      "iPhone 17",
+      "--os",
+      "99.0",
+      "--agent-id",
+      "agent-1",
+    ];
+    const missing = await gateway.cli(["lease", ...runtime, "--detach"], FAST);
+    expectFailure(missing, "RUNTIME_MISSING", EXIT_UNSERVABLE);
+    const download = await gateway.cli(["lease", ...runtime, "--detach", "--allow-download"], FAST);
+    expectFailure(download, "RUNTIME_MISSING", EXIT_UNSERVABLE);
+
+    const unpaired = await gateway.cli(
+      [
+        "lease",
+        "--platform",
+        "ios",
+        "--device",
+        "iPhone 17",
+        "--os",
+        "27.0",
+        "--agent-id",
+        "agent-1",
+        "--detach",
+      ],
+      FAST,
+    );
+    expectFailure(unpaired, "RUNTIME_MISSING", EXIT_UNSERVABLE);
+
+    const android = await gateway.cli(
+      [
+        "lease",
+        "--platform",
+        "android",
+        "--device",
+        "Pixel 8",
+        "--agent-id",
+        "agent-1",
+        "--detach",
+      ],
+      FAST,
+    );
+    expectFailure(android, "NO_DRIVER", EXIT_UNSERVABLE);
+
+    const granted = await lease(gateway, "agent-1", "iPhone 17", ["--detach"]);
+    expect(granted.code, granted.stderr).toBe(0);
+    const { lease: held } = granted.json as { lease: { id: string } };
+    expect((await gateway.cli(["release", held.id], FAST)).code).toBe(0);
+  });
+
+  it("fails a class or range request nothing in the fleet can serve at once, with the code a single worker gives", async () => {
+    const { gateway, join } = await startGateway();
+    await join("worker-a", {
+      ios: {
+        availableOsVersions: ["18.4", "26.0"],
+        defaultModels: { phone: ["iPhone 17"] },
+        knownModels: ["iPhone 17"],
+        modelClasses: { "iPhone 17": "phone" },
+      },
+    });
+    await waitForWorkers(gateway, ["worker-a"]);
+    const ask = (...args: string[]) =>
+      gateway.cli(
+        ["lease", "--platform", "ios", ...args, "--agent-id", "agent-1", "--detach"],
+        FAST,
+      );
+
+    const watch = await ask("--class", "watch");
+    expectFailure(watch, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
+    expect(watch.stderr).toContain("watch");
+    expectFailure(
+      await ask("--class", "phone", "--os", "<=17"),
+      "RUNTIME_MISSING",
+      EXIT_UNSERVABLE,
+    );
+    expectFailure(
+      await ask("--class", "phone", "--os", "<=17", "--allow-download"),
+      "RUNTIME_MISSING",
+      EXIT_UNSERVABLE,
+    );
+    const granted = await ask();
+    expect(granted.code, granted.stderr).toBe(0);
+    const { lease: held } = granted.json as { lease: { id: string } };
+    expect((await gateway.cli(["release", held.id], FAST)).code).toBe(0);
+  });
+
   it("fails the HTTP POST of a request no worker can serve, with allowDownload too", async () => {
     const { baseUrl, gateway, join } = await startGateway();
     await join("worker-a", { ios: IPHONE_17 });

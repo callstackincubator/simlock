@@ -107,4 +107,19 @@ describe("device add through a gateway", () => {
       { label: "the gateway lists the enrolled device on w1" },
     );
   });
+
+  it("answers device add and device remove with UNSUPPORTED_IN_GATEWAY_MODE and exit 2, saying to run the command on the worker the device is plugged into, and no worker's driver log has an inspectPhysical call", async () => {
+    const { gateway, worker } = await fleet();
+    await worker.driverLog.clear();
+
+    const added = await gateway.cli(["device", "add", "--platform", "ios", UDID]);
+    const removed = await gateway.cli(["device", "remove", UDID]);
+
+    for (const result of [added, removed]) {
+      expect(result.code, result.stderr).toBe(2);
+      expect(result.error?.code).toBe("UNSUPPORTED_IN_GATEWAY_MODE");
+      expect(result.error?.message).toContain("worker the device is plugged into");
+    }
+    expect(await inspectCalls(worker)).toEqual([]);
+  });
 });
