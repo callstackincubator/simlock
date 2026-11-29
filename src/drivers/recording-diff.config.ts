@@ -12,7 +12,9 @@ export default defineConfig({
     hookTimeout: 20_000,
     include: ["src/drivers/**/*.test.ts"],
     root: fileURLToPath(new URL("../..", import.meta.url)),
-    setupFiles: ["src/test-support/git-bash-env.ts", "src/drivers/test-recording-diff.ts"],
+    setupFiles: ["../test-support/git-bash-env.ts", "./test-recording-diff.ts"].map((path) =>
+      fileURLToPath(new URL(path, import.meta.url)),
+    ),
     tags: [
       { name: "slow" },
       { name: "ios" },
