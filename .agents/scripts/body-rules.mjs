@@ -1,5 +1,5 @@
 // `bodyDefects(text)`: what delivery rules 2, 8 and 12 say about a body or comment an agent
-// posts, for the tool guard to refuse before it is posted. One sentence per defect, naming the
+// posts, for the gh shim (gh-shim.mjs) to refuse as it is posted. One sentence per defect, naming the
 // rule; an empty list when the body passes. Words are counted outside code blocks, without
 // headings and the footer line.
 //
