@@ -47,6 +47,7 @@ export function createPart(
 ): Catalog {
   return new Catalog({
     avdmanager: options.avdmanager ?? avdmanager,
+    clock: new FakeClock(),
     avdmanagerEnv: () => ({ ANDROID_HOME: sdk }),
     deviceProfileSources: options.deviceProfileSources,
     env: { ANDROID_HOME: sdk, ...options.extraEnv },

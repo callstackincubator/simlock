@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { MemoryFilesystem } from "../../ports/index.js";
+import { FakeClock, MemoryFilesystem } from "../../ports/index.js";
 
 import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import { ANDROID_SDK_ROOT as sdk, deviceDefinitionsJar, writeFileBytes } from "./testing.js";
@@ -64,7 +64,13 @@ const read = async (
   files: Readonly<Record<string, Buffer>>,
   tool = avdmanager,
   filesystem: MemoryFilesystem = new MemoryFilesystem(),
-) => new SdkDeviceDefinitions(await planted(files, filesystem), tool, limits).deprecation();
+) =>
+  new SdkDeviceDefinitions(
+    await planted(files, filesystem),
+    new FakeClock(),
+    tool,
+    limits,
+  ).deprecation();
 
 // why: pure logic with many cases (candidate jars, archive bounds, CRCs, the time bound, what is
 // kept) that the catalog's surface, which only shows `legacy` present or absent, cannot tell apart.
@@ -141,14 +147,21 @@ describe("SdkDeviceDefinitions", () => {
 
   it("answers nothing once the read passes its time bound, and starts a new read on the next call", async () => {
     const filesystem = await planted({ [coreJar]: validJar }, new StalledFilesystem());
-    const definitions = new SdkDeviceDefinitions(filesystem, avdmanager, {
-      ...limits,
-      timeoutMs: 10,
-    });
+    const clock = new FakeClock();
+    const definitions = new SdkDeviceDefinitions(filesystem, clock, avdmanager, limits);
 
-    await expect(definitions.deprecation()).resolves.toBeUndefined();
-    await expect(definitions.deprecation()).resolves.toBeUndefined();
-    expect(filesystem.opens).toBe(2);
+    for (const opens of [1, 2]) {
+      let settled = false;
+      const answer = definitions.deprecation().finally(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => expect(filesystem.opens).toBe(opens));
+      clock.advance(limits.timeoutMs - 1);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      clock.advance(1);
+      await expect(answer).resolves.toBeUndefined();
+    }
   });
 
   it("keeps only a successful read, until the jar's size or modification time changes", async () => {
@@ -156,7 +169,7 @@ describe("SdkDeviceDefinitions", () => {
       { [coreJar]: Buffer.from("not a zip") },
       new CountingFilesystem(),
     );
-    const definitions = new SdkDeviceDefinitions(filesystem, avdmanager, limits);
+    const definitions = new SdkDeviceDefinitions(filesystem, new FakeClock(), avdmanager, limits);
 
     await expect(definitions.deprecation()).resolves.toBeUndefined();
     await planted({ [coreJar]: validJar }, filesystem);

@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 
-import type { Filesystem } from "../../ports/index.js";
+import type { Clock, Filesystem, TimerHandle } from "../../ports/index.js";
 
 /**
  * why: `avdmanager list device` prints a profile's id, name, OEM and tag, but drops the
@@ -41,30 +41,32 @@ type Deprecation = ReadonlyMap<string, boolean>;
  */
 export class SdkDeviceDefinitions {
   readonly #avdmanager: string;
+  readonly #clock: Clock;
   readonly #filesystem: Filesystem;
   readonly #limits: SdkDefinitionLimits;
   #kept: { readonly key: string; readonly deprecation: Deprecation } | undefined;
 
   constructor(
     filesystem: Filesystem,
+    clock: Clock,
     avdmanager: string,
     limits: SdkDefinitionLimits = DEFAULT_LIMITS,
   ) {
     this.#avdmanager = avdmanager;
+    this.#clock = clock;
     this.#filesystem = filesystem;
     this.#limits = limits;
   }
 
   async deprecation(): Promise<Deprecation | undefined> {
-    let timer: NodeJS.Timeout | undefined;
+    let timer: TimerHandle | undefined;
     const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), this.#limits.timeoutMs);
-      timer.unref();
+      timer = this.#clock.setTimer(this.#limits.timeoutMs, () => resolve(undefined));
     });
     try {
       return await Promise.race([this.#read(), timeout]);
     } finally {
-      clearTimeout(timer);
+      if (timer !== undefined) this.#clock.cancel(timer);
     }
   }
 

@@ -7,7 +7,7 @@ import {
   type ExactDeviceRequest,
   type VirtualSpec,
 } from "../../core/index.js";
-import { type Filesystem, type ProcessRunner } from "../../ports/index.js";
+import { type Clock, type Filesystem, type ProcessRunner } from "../../ports/index.js";
 import type { SystemImage } from "./data.js";
 import {
   AvdmanagerDeviceList,
@@ -52,6 +52,7 @@ export interface ProfileSourceInputs {
 
 export interface CatalogOptions extends ProfileSourceInputs {
   readonly avdmanager: string;
+  readonly clock: Clock;
   /** why: the environment every scoped call carries; an unscoped `avdmanager` would read the user's `~/.android`. */
   readonly avdmanagerEnv: () => NodeJS.ProcessEnv;
   readonly deviceProfileSources?: readonly DeviceProfileSource[] | undefined;
@@ -73,7 +74,11 @@ export class Catalog {
 
   constructor(options: CatalogOptions) {
     this.#avdmanager = options.avdmanager;
-    this.#sdkDefinitions = new SdkDeviceDefinitions(options.filesystem, options.avdmanager);
+    this.#sdkDefinitions = new SdkDeviceDefinitions(
+      options.filesystem,
+      options.clock,
+      options.avdmanager,
+    );
     this.#systemImages = options.systemImages;
     this.#avdmanagerDevices = new AvdmanagerDeviceList({
       avdmanager: options.avdmanager,
