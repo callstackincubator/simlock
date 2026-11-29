@@ -458,6 +458,36 @@ describe("IosSimctlDriver", () => {
       });
     });
 
+    it("gives no legacy to a device type whose maxRuntimeVersion simctl leaves out or sends as a non-number", async () => {
+      const { maxRuntimeVersion: _dropped, ...uncapped } = deviceType("iPhone-16", "iPhone 16");
+      const driver = await createDriver(
+        new ScriptedProcessRunner([
+          {
+            match: listInvocation,
+            result: {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                devicetypes: [
+                  uncapped,
+                  { ...deviceType("iPhone-XS", "iPhone XS"), maxRuntimeVersion: "18.99.0" },
+                ],
+                runtimes: [runtime("26.0", "23A339", true, ["iPhone-16", "iPhone-XS"])],
+              }),
+            },
+          },
+        ]),
+      );
+
+      const catalog = await driver.listCatalog();
+
+      expect(catalog.modelDetails).toStrictEqual({
+        "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16" },
+        "iPhone XS": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-XS" },
+      });
+      expect(catalog.modelRuntimes).toEqual({ "iPhone 16": ["26.0"], "iPhone XS": ["26.0"] });
+    });
+
     it("resolveSpec accepts every listed pair and refuses every unlisted pair of a listed model and an installed runtime", async () => {
       const models = ["iPhone 16", "iPhone XS", "iPad Pro", "iPad mini", "iPhone 8"];
       const installed = ["18.4", "26.0"];

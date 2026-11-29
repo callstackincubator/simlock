@@ -6,12 +6,9 @@ import type { Filesystem } from "../../ports/index.js";
 /**
  * why: `avdmanager list device` prints a profile's id, name, OEM and tag, but drops the
  * `deprecated` attribute of the SDK's own device definitions. Those definitions ship inside the
- * cmdline-tools jar beside `avdmanager`, so they are read from there, read-only.
+ * sdklib jar of the tools package `avdmanager` belongs to, so they are read from there, read-only.
  */
-const DEFINITION_JARS = ["sdklib.core.jar", "tools.sdklib.jar"] as const;
 const DEFINITION_ENTRY = /^com\/android\/sdklib\/devices\/[^/]+\.xml$/;
-const MAX_JAR_BYTES = 64 * 1024 ** 2;
-const MAX_ENTRY_BYTES = 8 * 1024 ** 2;
 const MAX_ZIP_COMMENT_BYTES = 0xffff;
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_ENTRY = 0x02014b50;
@@ -19,30 +16,69 @@ const LOCAL_FILE_HEADER = 0x04034b50;
 const STORED = 0;
 const DEFLATED = 8;
 
+/** why: the bounds of one read: bytes read from one jar, and bytes its definitions decompress to, in total. */
+export interface SdkDefinitionLimits {
+  readonly jarBytes: number;
+  readonly definitionBytes: number;
+}
+
+const DEFAULT_LIMITS: SdkDefinitionLimits = {
+  jarBytes: 32 * 1024 ** 2,
+  definitionBytes: 16 * 1024 ** 2,
+};
+
 /**
  * why: Reads which SDK device definitions are deprecated, keyed by the id `avdmanager list device`
- * prints for them (`<d:id>`, else `<d:name>`). Answers `undefined` when the jar is absent,
- * oversized or unreadable: the caller then omits `legacy` rather than guessing.
+ * prints for them (`<d:id>`, else `<d:name>`). Tries each candidate jar in turn and answers from
+ * the first that yields definitions; `undefined` when none does, and the caller then omits
+ * `legacy` rather than guessing.
  */
 export async function readSdkDeviceDeprecation(
   filesystem: Filesystem,
   avdmanager: string,
+  limits: SdkDefinitionLimits = DEFAULT_LIMITS,
 ): Promise<ReadonlyMap<string, boolean> | undefined> {
-  const libDirectory = join(dirname(avdmanager), "..", "lib", "sdklib");
-  for (const jar of DEFINITION_JARS) {
-    const path = join(libDirectory, jar);
-    const bytes = await readBounded(filesystem, path);
-    if (bytes === undefined) continue;
-    return deprecationOf(bytes);
+  for (const path of await candidateJars(filesystem, avdmanager)) {
+    const bytes = await readBounded(filesystem, path, limits.jarBytes);
+    const deprecation = bytes === undefined ? undefined : deprecationOf(bytes, limits);
+    if (deprecation !== undefined) return deprecation;
   }
   return undefined;
 }
 
-function deprecationOf(jar: Buffer): ReadonlyMap<string, boolean> | undefined {
+/**
+ * why: `<package>/bin/avdmanager`, where the package is `cmdline-tools/<version>`, whose jars sit in
+ * `lib/sdklib/`, or the legacy `tools`, whose `sdklib*.jar` sit straight in `lib/` (as
+ * `AvdmanagerDeviceList` keys them).
+ */
+async function candidateJars(filesystem: Filesystem, avdmanager: string): Promise<string[]> {
+  const lib = join(dirname(dirname(avdmanager)), "lib");
+  let legacy: string[];
+  try {
+    legacy = (await filesystem.readdir(lib)).filter((name) => /^sdklib.*\.jar$/.test(name)).sort();
+  } catch {
+    legacy = [];
+  }
+  return [
+    join(lib, "sdklib", "sdklib.core.jar"),
+    join(lib, "sdklib", "tools.sdklib.jar"),
+    ...legacy.map((name) => join(lib, name)),
+  ];
+}
+
+function deprecationOf(
+  jar: Buffer,
+  limits: SdkDefinitionLimits,
+): ReadonlyMap<string, boolean> | undefined {
   try {
     const deprecation = new Map<string, boolean>();
-    for (const [id, deprecated] of definitionEntries(jar).flatMap(parseDeviceDeprecation)) {
-      if (!deprecation.has(id)) deprecation.set(id, deprecated);
+    let budget = limits.definitionBytes;
+    for (const entry of definitionEntries(jar)) {
+      const xml = entryBytes(jar, entry, budget);
+      budget -= xml.length;
+      for (const [id, deprecated] of parseDeviceDeprecation(xml.toString("utf8"))) {
+        if (!deprecation.has(id)) deprecation.set(id, deprecated);
+      }
     }
     return deprecation.size === 0 ? undefined : deprecation;
   } catch {
@@ -68,16 +104,27 @@ function textOf(body: string, tag: string): string | undefined {
   return text === undefined || text === "" ? undefined : text;
 }
 
-async function readBounded(filesystem: Filesystem, path: string): Promise<Buffer | undefined> {
+/** why: counts the bytes as they arrive, so a file that grows past its stat size still stops at the bound. */
+async function readBounded(
+  filesystem: Filesystem,
+  path: string,
+  maxBytes: number,
+): Promise<Buffer | undefined> {
   try {
     const file = await filesystem.openFile(path);
     try {
-      if (file.size === 0 || file.size > MAX_JAR_BYTES) return undefined;
+      if (file.size === 0 || file.size > maxBytes) return undefined;
       const chunks: Uint8Array[] = [];
+      let total = 0;
       const reader = file.read().getReader();
       for (;;) {
         const piece = await reader.read();
         if (piece.done) break;
+        total += piece.value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          return undefined;
+        }
         chunks.push(piece.value);
       }
       return Buffer.concat(chunks);
@@ -89,27 +136,32 @@ async function readBounded(filesystem: Filesystem, path: string): Promise<Buffer
   }
 }
 
-/** why: the device definition files of a zip archive, decompressed; throws on a malformed archive. */
-function definitionEntries(zip: Buffer): string[] {
+interface ZipEntry {
+  readonly localOffset: number;
+  readonly method: number;
+  readonly compressedSize: number;
+}
+
+/** why: where each device definition file of a zip archive is; throws on a malformed archive. */
+function definitionEntries(zip: Buffer): ZipEntry[] {
   const end = endOfCentralDirectory(zip);
   const count = zip.readUInt16LE(end + 10);
   let offset = zip.readUInt32LE(end + 16);
-  const entries: string[] = [];
+  const entries: ZipEntry[] = [];
   for (let index = 0; index < count; index += 1) {
     if (zip.readUInt32LE(offset) !== CENTRAL_DIRECTORY_ENTRY) {
       throw new Error("zip central directory entry signature mismatch");
     }
-    const method = zip.readUInt16LE(offset + 10);
-    const compressedSize = zip.readUInt32LE(offset + 20);
-    const size = zip.readUInt32LE(offset + 24);
     const nameLength = zip.readUInt16LE(offset + 28);
-    const extraLength = zip.readUInt16LE(offset + 30);
-    const commentLength = zip.readUInt16LE(offset + 32);
-    const localOffset = zip.readUInt32LE(offset + 42);
     const name = zip.toString("utf8", offset + 46, offset + 46 + nameLength);
-    offset += 46 + nameLength + extraLength + commentLength;
-    if (!DEFINITION_ENTRY.test(name) || size > MAX_ENTRY_BYTES) continue;
-    entries.push(entryText(zip, localOffset, method, compressedSize));
+    if (DEFINITION_ENTRY.test(name)) {
+      entries.push({
+        compressedSize: zip.readUInt32LE(offset + 20),
+        localOffset: zip.readUInt32LE(offset + 42),
+        method: zip.readUInt16LE(offset + 10),
+      });
+    }
+    offset += 46 + nameLength + zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32);
   }
   return entries;
 }
@@ -122,21 +174,22 @@ function endOfCentralDirectory(zip: Buffer): number {
   throw new Error("zip end of central directory not found");
 }
 
-function entryText(
-  zip: Buffer,
-  localOffset: number,
-  method: number,
-  compressedSize: number,
-): string {
+/** why: one entry's bytes; throws once they would pass what is left of the read's budget. */
+function entryBytes(zip: Buffer, entry: ZipEntry, budget: number): Buffer {
+  const { compressedSize, localOffset, method } = entry;
   if (zip.readUInt32LE(localOffset) !== LOCAL_FILE_HEADER) {
     throw new Error("zip local file header signature mismatch");
   }
   const start =
     localOffset + 30 + zip.readUInt16LE(localOffset + 26) + zip.readUInt16LE(localOffset + 28);
   const data = zip.subarray(start, start + compressedSize);
-  if (method === STORED) return data.toString("utf8");
+  if (method === STORED) {
+    if (data.length > budget) throw new Error("device definitions pass the decompressed bound");
+    return data;
+  }
   if (method === DEFLATED) {
-    return inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES }).toString("utf8");
+    // why: `maxOutputLength` makes zlib throw a RangeError instead of growing past the budget.
+    return inflateRawSync(data, { maxOutputLength: Math.max(1, budget) });
   }
   throw new Error(`zip compression method ${method} is not supported`);
 }

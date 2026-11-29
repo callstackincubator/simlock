@@ -206,11 +206,14 @@ export class SimulatorCatalog {
             : [
                 [
                   model,
-                  {
-                    id: deviceType.identifier,
-                    // why: a bounded `maxRuntimeVersion` is simctl saying no later runtime will support the device type.
-                    legacy: !isUnboundedMax(deviceType.maxRuntimeVersion),
-                  },
+                  // why: a bounded `maxRuntimeVersion` is simctl saying no later runtime will support the
+                  // device type; without one simctl says nothing, so there is no `legacy`.
+                  deviceType.maxRuntimeVersionListed
+                    ? {
+                        id: deviceType.identifier,
+                        legacy: !isUnboundedMax(deviceType.maxRuntimeVersion),
+                      }
+                    : { id: deviceType.identifier },
                 ],
               ];
         }),
