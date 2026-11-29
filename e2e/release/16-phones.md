@@ -15,10 +15,10 @@ Needs: an iPhone or Android phone on USB. None attached: BLOCKED. Docs: `worker/
 
 ## Must see
 
-1. Models and OS versions for both platforms and a `physicalDevices` array.
-2. The same phones as step 1, each once, with platform, model, OS, class and state.
-3. The phone shows `leased`, and no entry names who holds it.
-4. The phones are gone from `status`.
+- Step 1: Models and OS versions for both platforms and a `physicalDevices` array.
+- Step 2: The same phones as step 1, each once, with platform, model, OS, class and state.
+- Step 3: The phone shows `leased`, and no entry names who holds it.
+- Step 4: The phones are gone from `status`.
 
 ## Failure
 

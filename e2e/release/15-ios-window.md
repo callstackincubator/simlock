@@ -17,11 +17,11 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 
 ## Must see
 
-1. iOS off; `doctor` names the conflict between `headless: false` and the device set; `driver.root-rejected` carries it; Android still granted.
-2. Starts.
-3. DeviceHub runs, selects the leased UDID, and shows it; the frontmost app is unchanged.
-4. Granted, headless.
-5. iOS works on `simlock` again, at once or after the advice; the advice names the right direction and leaves no record that `$SL` cannot clear.
+- Step 1: iOS off; `doctor` names the conflict between `headless: false` and the device set; `driver.root-rejected` carries it; Android still granted.
+- Step 2: Starts.
+- Step 3: DeviceHub runs, selects the leased UDID, and shows it; the frontmost app is unchanged.
+- Step 4: Granted, headless.
+- Step 5: iOS works on `simlock` again, at once or after the advice; the advice names the right direction and leaves no record that `$SL` cannot clear.
 
 ## Failure
 

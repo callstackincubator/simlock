@@ -16,10 +16,10 @@ Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config.test.ts`,
 
 ## Must see
 
-1. Every key answers, defaults included; the dump lists driver defaults.
-2. Both leases exit 1 with `PROVISION_FAILED`; `lease.rejected` has reason `boot-timeout`; no tablet seed or device is left.
-3. `PROVISION_FAILED`, reason `boot-timeout`; no emulator process left.
-4. The device shows as deleted, then is gone from `status` within 90 s.
+- Step 1: Every key answers, defaults included; the dump lists driver defaults.
+- Step 2: Both leases exit 1 with `PROVISION_FAILED`; `lease.rejected` has reason `boot-timeout`; no tablet seed or device is left.
+- Step 3: `PROVISION_FAILED`, reason `boot-timeout`; no emulator process left.
+- Step 4: The device shows as deleted, then is gone from `status` within 90 s.
 
 ## Failure
 

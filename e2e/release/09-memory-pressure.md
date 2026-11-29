@@ -17,9 +17,9 @@ Needs: iOS. Docs: `worker/capacity.mdx`, `reference/configuration.mdx` ("memoryP
 
 ## Must see
 
-1. Step `warming-paused`; the warm pool starts nothing and sheds a ready device; an event for the step change.
-2. Step `new-devices-paused`; `NO_CAPACITY` exit 11; `QUEUE_TIMEOUT` exit 10; the request names memory as its reason.
-3. Step back to normal; the lease is granted.
+- Step 1: Step `warming-paused`; the warm pool starts nothing and sheds a ready device; an event for the step change.
+- Step 2: Step `new-devices-paused`; `NO_CAPACITY` exit 11; `QUEUE_TIMEOUT` exit 10; the request names memory as its reason.
+- Step 3: Step back to normal; the lease is granted.
 
 ## Failure
 

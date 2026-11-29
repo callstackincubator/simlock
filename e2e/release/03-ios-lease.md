@@ -18,14 +18,14 @@ Fast tests (do not widen): `src/drivers/ios/index.test.ts`.
 
 ## Must see
 
-1. A booted simulator on the newest installed runtime.
-2. `m1`.
-3. A is in `$SL simctl list`, not in the bare list; `list` and `status` show the label.
-4. A is gone within 60 s; B is not A and has no marker; B's grant is not slower than A's.
-5. Mode slim; a `device.slimmed` event; managed labels listed as disabled; one boot in the log.
-6. Mode slim with the except list; more services than step 5.
-7. Each refused with the code `reference/cli.mdx` gives.
-8. Volume state `0`; no "Could not silence" warning.
+- Step 1: A booted simulator on the newest installed runtime.
+- Step 2: `m1`.
+- Step 3: A is in `$SL simctl list`, not in the bare list; `list` and `status` show the label.
+- Step 4: A is gone within 60 s; B is not A and has no marker; B's grant is not slower than A's.
+- Step 5: Mode slim; a `device.slimmed` event; managed labels listed as disabled; one boot in the log.
+- Step 6: Mode slim with the except list; more services than step 5.
+- Step 7: Each refused with the code `reference/cli.mdx` gives.
+- Step 8: Volume state `0`; no "Could not silence" warning.
 
 ## Failure
 

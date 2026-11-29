@@ -20,13 +20,13 @@ Fast tests (do not widen): `src/daemon/dispatcher-baselines.test.ts`.
 
 ## Must see
 
-1. The bad name is `BAD_REQUEST` and the lease still holds; the save names platform, model, OS, mode and size and ends the lease; `list` shows version 1 and the note.
-2. New UDIDs, each with the marker.
-3. `rc-b1` learned, with one ready, booted copy.
-4. A fast grant from the ready copy; remove answers `BASELINE_IN_USE` naming the lease.
-5. Every answer is success, `DEVICE_BUSY` or `BASELINE_IN_USE`; never `INTERNAL`.
-6. `UNKNOWN_BASELINE`, at once.
-7. The refill waits about `warmPool.refillDelayMs` (default 60 s) after the grant.
+- Step 1: The bad name is `BAD_REQUEST` and the lease still holds; the save names platform, model, OS, mode and size and ends the lease; `list` shows version 1 and the note.
+- Step 2: New UDIDs, each with the marker.
+- Step 3: `rc-b1` learned, with one ready, booted copy.
+- Step 4: A fast grant from the ready copy; remove answers `BASELINE_IN_USE` naming the lease.
+- Step 5: Every answer is success, `DEVICE_BUSY` or `BASELINE_IN_USE`; never `INTERNAL`.
+- Step 6: `UNKNOWN_BASELINE`, at once.
+- Step 7: The refill waits about `warmPool.refillDelayMs` (default 60 s) after the grant.
 
 ## Failure
 

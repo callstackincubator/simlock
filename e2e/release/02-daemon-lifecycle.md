@@ -16,13 +16,13 @@ Fast tests (do not widen): `e2e/daemon-restart.test.ts`, `src/daemon/server.test
 
 ## Must see
 
-1. Each stop exits 0 and says nothing runs; no INTERNAL, no ENOENT.
-2. Every final `status` says running.
-3. The stop waits for the boot; the lease ends in a grant or a documented error, never a hang;
-   `list` and `status` answer `DAEMON_STOPPING`, as `errors.mdx` says, not `DAEMON_CONNECTION_LOST`.
-4. No orphan or stalled device; no booted simulator without a record.
-5. The second worker does not reach running; its refusal names the first worker's pid, folder and the stop command.
-6. Homes are `700`, `admin.token` `600`.
+- Step 1: Each stop exits 0 and says nothing runs; no INTERNAL, no ENOENT.
+- Step 2: Every final `status` says running.
+- Step 3: The stop waits for the boot; the lease ends in a grant or a documented error, never a hang;
+  `list` and `status` answer `DAEMON_STOPPING`, as `errors.mdx` says, not `DAEMON_CONNECTION_LOST`.
+- Step 4: No orphan or stalled device; no booted simulator without a record.
+- Step 5: The second worker does not reach running; its refusal names the first worker's pid, folder and the stop command.
+- Step 6: Homes are `700`, `admin.token` `600`.
 
 ## Failure
 

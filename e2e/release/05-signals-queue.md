@@ -18,11 +18,11 @@ Fast tests (do not widen): `src/cli/lease-connect-signal.test.ts`, `e2e/contenti
 
 ## Must see
 
-1. B is listed with a reason while it waits; after the signal it exits 0 at once and its request is gone; events show it cancelled.
-2. C's request is cancelled and C exits.
-3. Each run exits within 2 s of its one signal; no request of `rc-d` is left.
-4. No grant to B, C or D.
-5. E exits 0 and its lease is released.
+- Step 1: B is listed with a reason while it waits; after the signal it exits 0 at once and its request is gone; events show it cancelled.
+- Step 2: C's request is cancelled and C exits.
+- Step 3: Each run exits within 2 s of its one signal; no request of `rc-d` is left.
+- Step 4: No grant to B, C or D.
+- Step 5: E exits 0 and its lease is released.
 
 ## Failure
 

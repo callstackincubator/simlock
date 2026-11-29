@@ -18,11 +18,11 @@ Fast tests (do not widen): `ui/src/screens/leases/leases.test.tsx`.
 
 ## Must see
 
-1. `rc-console` with the version, platform, model, OS, size and note that `$SL baseline list` gives.
-2. The drawer and the device page name the baseline and its version.
-3. Frames arrive and the app opens.
-4. The stream ends within 30 s and says the lease ended; the tap does nothing; the worker stays running.
-5. No errors.
+- Step 1: `rc-console` with the version, platform, model, OS, size and note that `$SL baseline list` gives.
+- Step 2: The drawer and the device page name the baseline and its version.
+- Step 3: Frames arrive and the app opens.
+- Step 4: The stream ends within 30 s and says the lease ended; the tap does nothing; the worker stays running.
+- Step 5: No errors.
 
 ## Failure
 

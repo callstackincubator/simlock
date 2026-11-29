@@ -20,10 +20,10 @@ Fast tests (do not widen): `src/cli/reference.test.ts`.
 
 ## Must see
 
-1. A movie longer than 0 s; no `recordVideo` process left.
-2. No `log stream` or `simctl spawn` child left.
-3. Each refused with the code and exit that `cli.mdx` and `errors.mdx` give for it.
-4. Neither value crosses: the simulator does not see the Mac's, the Mac does not see the simulator's.
+- Step 1: A movie longer than 0 s; no `recordVideo` process left.
+- Step 2: No `log stream` or `simctl spawn` child left.
+- Step 3: Each refused with the code and exit that `cli.mdx` and `errors.mdx` give for it.
+- Step 4: Neither value crosses: the simulator does not see the Mac's, the Mac does not see the simulator's.
 
 ## Failure
 

@@ -20,12 +20,12 @@ Fast tests (do not widen): `e2e/gateway-smoke.test.ts`, `e2e/gateway-fleet.test.
 
 ## Must see
 
-1. The worker connected with its memory step and agent-device; the baseline listed; the lease granted from it at once, not `UNKNOWN_BASELINE`.
-2. The new lease is listed.
-3. Granted on the worker; `CAPABILITY_MISSING` at once.
-4. Each exits on one signal; nothing of `rc-x` waits on either side; no ghost grant.
-5. The worker shows the except list; `USAGE`, exit 2.
-6. Both freed; the list is empty.
+- Step 1: The worker connected with its memory step and agent-device; the baseline listed; the lease granted from it at once, not `UNKNOWN_BASELINE`.
+- Step 2: The new lease is listed.
+- Step 3: Granted on the worker; `CAPABILITY_MISSING` at once.
+- Step 4: Each exits on one signal; nothing of `rc-x` waits on either side; no ghost grant.
+- Step 5: The worker shows the except list; `USAGE`, exit 2.
+- Step 6: Both freed; the list is empty.
 
 ## Failure
 

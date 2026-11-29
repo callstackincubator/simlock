@@ -15,13 +15,13 @@ Fast tests (do not widen): `src/drivers/android/index.test.ts`, `src/drivers/and
 
 ## Must see
 
-1. Android available; every Android check passes on this machine's emulator.
-2. A grant with the label in `$SL list`.
-3. `1`.
-4. `snapshot list` runs; `snapshot save` and the other serial are refused by Simlock.
-5. No `/sdcard/m1`; the second grant is faster than a cold boot; `seed.settle-*` events as `events.mdx` describes.
-6. Success, or says the seed is already settled.
-7. No emulator from this scenario is left.
+- Step 1: Android available; every Android check passes on this machine's emulator.
+- Step 2: A grant with the label in `$SL list`.
+- Step 3: `1`.
+- Step 4: `snapshot list` runs; `snapshot save` and the other serial are refused by Simlock.
+- Step 5: No `/sdcard/m1`; the second grant is faster than a cold boot; `seed.settle-*` events as `events.mdx` describes.
+- Step 6: Success, or says the seed is already settled.
+- Step 7: No emulator from this scenario is left.
 
 ## Failure
 

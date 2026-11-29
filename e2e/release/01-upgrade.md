@@ -18,11 +18,11 @@ Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `reference/cli.mdx`
 
 ## Must see
 
-1. Exit 0, says no daemon runs.
-2. The daemon starts on the old home: no migration error in `daemon.log`; `doctor` passes and names
-   the pinned agent-device version.
-3. Every lease reuses its seed: no new seed make in events or the log, and each grant is faster than in step 2.
-4. 200; the leases from step 2 are still in the history.
+- Step 1: Exit 0, says no daemon runs.
+- Step 3: The daemon starts on the old home: no migration error in `daemon.log`; `doctor` passes and names
+  the pinned agent-device version.
+- Step 4: Every lease reuses its seed: no new seed make in events or the log, and each grant is faster than in step 2.
+- Step 5: 200; the leases from step 2 are still in the history.
 
 ## Failure
 

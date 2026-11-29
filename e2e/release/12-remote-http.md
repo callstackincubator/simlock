@@ -20,13 +20,13 @@ Fast tests (do not widen): `e2e/http-api.test.ts`.
 
 ## Must see
 
-1. The first is refused and names `--allow-insecure-http`; the other three work.
-2. 201 with the size; 206 and 100 matching bytes; the same sha256; `.hidden` is 400; DELETE 204; then 404.
-3. The same contents.
-4. The command reads the file; the inline one is `BAD_REQUEST`.
-5. The server's page; the tunnel exits 0.
-6. 404 or `UNKNOWN_LEASE`: the folder is gone.
-7. The emulator is listed and answers; after SIGTERM adb drops it; iOS gets `TUNNEL_UNSUPPORTED`.
+- Step 1: The first is refused and names `--allow-insecure-http`; the other three work.
+- Step 3: 201 with the size; 206 and 100 matching bytes; the same sha256; `.hidden` is 400; DELETE 204; then 404.
+- Step 4: The same contents.
+- Step 5: The command reads the file; the inline one is `BAD_REQUEST`.
+- Step 6: The server's page; the tunnel exits 0.
+- Step 7: 404 or `UNKNOWN_LEASE`: the folder is gone.
+- Step 8: The emulator is listed and answers; after SIGTERM adb drops it; iOS gets `TUNNEL_UNSUPPORTED`.
 
 ## Failure
 

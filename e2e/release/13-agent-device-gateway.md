@@ -17,11 +17,11 @@ Fast tests (do not widen): `src/agent-device/gateway-front-restart.test.ts`.
 
 ## Must see
 
-1. Both open.
-2. No "duplicate request id" and no error.
-3. Recovers on the same lease.
-4. Both leases end.
-5. No lease on either side.
+- Step 1: Both open.
+- Step 2: No "duplicate request id" and no error.
+- Step 3: Recovers on the same lease.
+- Step 4: Both leases end.
+- Step 5: No lease on either side.
 
 ## Failure
 

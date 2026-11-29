@@ -20,13 +20,13 @@ Fast tests (do not widen): `src/agent-device/edge-request-rules.test.ts`, `src/a
 
 ## Must see
 
-1. Every step works as written.
-2. `devices` lists the leased device; `status` shows the lease held under agent-device's id.
-3. Slim in the reply and in `status`; rc-s2 cannot drive rc-s1's device.
-4. `snapshot` recovers (give the seconds); never "does not match tenant/run scope"; the same lease id.
-5. Recovers on the same lease.
-6. The lease ends, the device is deleted, the session folder is gone.
-7. The close after the restart ends the lease.
+- Step 1: Every step works as written.
+- Step 2: `devices` lists the leased device; `status` shows the lease held under agent-device's id.
+- Step 3: Slim in the reply and in `status`; rc-s2 cannot drive rc-s1's device.
+- Step 4: `snapshot` recovers (give the seconds); never "does not match tenant/run scope"; the same lease id.
+- Step 5: Recovers on the same lease.
+- Step 6: The lease ends, the device is deleted, the session folder is gone.
+- Step 7: The close after the restart ends the lease.
 
 ## Failure
 
