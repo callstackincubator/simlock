@@ -18,8 +18,9 @@
 //               `skipIf`/`runIf` on `process.platform`, and one in an `e2e/slow-*` file (the
 //               slow lane gates itself on the machine)
 //   testing 7   in an `e2e/slow-*` file, starts a test whose body reads no real device (no `simctl`,
-//               `adb`, `devicectl`, `xcrun`, `emulator`, snapshot, screenshot or stream), unless a
-//               `why:` comment sits in the 3 lines above it
+//               `adb`, `devicectl`, `xcrun`, `emulator`, snapshot, screenshot, stream or `"real"`
+//               driver, itself or through a helper of the file), unless a `why:` comment sits in
+//               the 3 lines above it
 //   testing 10  asserts what a failure also satisfies: `toBeInstanceOf(Error)`,
 //               `.not.toBe("pending")`, or `?.(` inside an `expect(...)` on its own line
 //   testing 6   adds a value import of a sibling internal file (`./x.js`, not index, testing,
@@ -171,22 +172,58 @@ function assignedFromClock(codeLines, n, name) {
   return false;
 }
 
-const DEVICE_READ = /\b(?:simctl|adb|devicectl|xcrun|emulator|snapshot|screenshot|stream)/i;
+const DEVICE_READ =
+  /\b(?:simctl|adb|devicectl|xcrun|emulator|snapshot|screenshot|stream)|["']real["']/i;
 
 // why: a test's body is its callback, after a curried table or condition (`it.each(rows)(...)`)
-// and its title; strings count (a tool's name is an argument), comments do not.
+// and its title; strings count (a tool's name, `driver: "real"`), comments do not, and so does a
+// call to a helper of the file that reads a device.
 function readsNoDevice(source, n) {
   const start = /^\s*(?:it|test)\b[\w.]*\s*\(/.exec(source.codeLines[n - 1] ?? "");
   if (start === null || hasWhyAbove(source.lines, source.codeLines, n - 1)) return false;
   let open = source.starts[n - 1] + start[0].length - 1;
   let end = closing(source.code, open);
   if (source.code[end] === "(") [open, end] = [end, closing(source.code, end)];
-  const kinds = (source.kinds ??= maskWithKinds(source.text).kinds);
-  let body = "";
-  for (let i = afterTitle(source.code, open + 1); i < end; i++) {
-    body += kinds[i] === "comment" ? " " : source.text[i];
+  const { plain, helpers } = deviceHelpers(source);
+  return !readsDevice(plain.slice(afterTitle(source.code, open + 1), end), helpers);
+}
+
+function readsDevice(text, helpers) {
+  return (
+    DEVICE_READ.test(text) || helpers.some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text))
+  );
+}
+
+// why: the file's functions whose body reads a device or calls one that does, worked out once per
+// file. A body runs to the next line at its own indent or less, closing bracket included.
+function deviceHelpers(source) {
+  if (source.device !== undefined) return source.device;
+  const { kinds } = maskWithKinds(source.text);
+  const plain = source.text.split("").map((ch, i) => (kinds[i] === "comment" ? " " : ch));
+  const defined = source.codeLines.flatMap((line, i) => {
+    const m = /^([ \t]*)(?:async\s+)?(?:function\s+(\w+)|const\s+(\w+)\s*=)/.exec(line);
+    if (m === null) return [];
+    const last = bodyEnd(source.codeLines, i, m[1].length);
+    const body = plain.slice(source.starts[i], source.starts[last + 1]).join("");
+    return [{ name: m[2] ?? m[3], body }];
+  });
+  const helpers = [];
+  for (let grew = true; grew;) {
+    const found = defined.filter((d) => !helpers.includes(d.name) && readsDevice(d.body, helpers));
+    helpers.push(...found.map((d) => d.name));
+    grew = found.length > 0;
   }
-  return !DEVICE_READ.test(body);
+  source.device = { helpers, plain: plain.join("") };
+  return source.device;
+}
+
+function bodyEnd(codeLines, first, indent) {
+  for (let i = first + 1; i < codeLines.length; i++) {
+    const m = /^([ \t]*)(\S)/.exec(codeLines[i]);
+    if (m === null || m[1].length > indent) continue;
+    return ")]}".includes(m[2]) ? i : i - 1;
+  }
+  return codeLines.length - 1;
 }
 
 function afterTitle(code, at) {
