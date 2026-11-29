@@ -71,20 +71,18 @@ describe("the recording diff", () => {
     ]);
   });
 
-  it("finds nothing in the answer the tool itself printed, nor in a call no recording answers", () => {
+  it("finds nothing in a hand-written answer that leaves keys out or gives one null", () => {
     const args = ["simctl", "list", "-j", "devicetypes", "runtimes"];
+    const handWritten = JSON.stringify({
+      runtimes: [{ identifier: "com.apple.CoreSimulator.SimRuntime.iOS-26-5", version: null }],
+    });
 
-    expect([
-      ...answerDiff(recordings, { args, command: "xcrun" }, recorded("xcrun", args)),
-      ...answerDiff(
+    expect(
+      answerDiff(
         recordings,
-        { args: ["simctl", "io", "booted", "screenshot"], command: "xcrun" },
-        {
-          code: 0,
-          stderr: "",
-          stdout: "{}",
-        },
+        { args, command: "xcrun" },
+        { code: 0, stderr: "", stdout: handWritten },
       ),
-    ]).toEqual([]);
+    ).toEqual([]);
   });
 });

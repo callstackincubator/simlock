@@ -1,11 +1,16 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { NodeFilesystem, NodeProcessRunner } from "../ports/index.js";
-import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
+import {
+  avdConfigWritten,
+  RecordingProcessRunner,
+  toolName,
+  type ToolRecording,
+} from "./recording-process-runner.js";
 
 const AVD = "simlock";
 const SECOND_AVD = "simlock_second";
@@ -86,8 +91,9 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
         written: avdConfigWritten,
       });
 
+      const calls = devicelessCalls(root, sdk);
       try {
-        for (const [command, args] of devicelessCalls(root, sdk)) {
+        for (const [command, args] of calls) {
           if (args.includes(SECOND_AVD)) dropDeviceHash(join(root, `${AVD}.avd`, "config.ini"));
           await runner.run(command, args, {
             env: { ...process.env, ANDROID_AVD_HOME: root },
@@ -98,7 +104,37 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
         rmSync(root, { force: true, recursive: true });
       }
 
-      expect(await runner.flush()).not.toEqual([]);
+      const written = await runner.flush();
+      const recordings = written.map(
+        (path) => JSON.parse(readFileSync(path, "utf8")) as ToolRecording,
+      );
+      const made = new Map<string, (readonly string[])[]>();
+      for (const [command, args] of calls) {
+        const scrubbed = args.map((argument) => argument.replaceAll(root, "<root>"));
+        made.set(toolName(command), [...(made.get(toolName(command)) ?? []), scrubbed]);
+      }
+      expect(written.map((path) => basename(path)).sort()).toEqual(
+        recordings.map(({ tool, version }) => `${tool}@${version}.json`).sort(),
+      );
+      expect(recordings.map(({ tool }) => tool).sort()).toEqual([...made.keys()].sort());
+      expect(recordings.filter(({ version }) => version === "unversioned")).toEqual([]);
+      for (const { calls: recorded, tool } of recordings) {
+        expect(recorded.map(({ argv }) => argv)).toEqual(
+          expect.arrayContaining(made.get(tool) ?? []),
+        );
+      }
+      const printed = (tool: string, argv: readonly string[]) =>
+        recordings
+          .find((recording) => recording.tool === tool)
+          ?.calls.find((call) => call.argv.join(" ") === argv.join(" "));
+      expect(printed("xcodebuild", ["-version"])?.stdout).toMatch(/^Xcode \d/);
+      if (sdk !== undefined && process.env.SIMLOCK_RECORD_EMULATOR === undefined) {
+        const second = calls.find(([, args]) => args.includes(SECOND_AVD))?.[1] ?? [];
+        // why: #1048: making a second AVD writes hw.device.hash2 back into the first one's config.ini.
+        expect(
+          printed("avdmanager", second)?.files?.[join("<root>", `${AVD}.avd`, "config.ini")],
+        ).toMatch(/^hw\.device\.hash2=/m);
+      }
     },
     10 * TIMEOUT_MS,
   );

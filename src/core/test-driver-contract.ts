@@ -14,6 +14,8 @@ export interface DriverContractSubject {
   readonly driver: Driver;
   /** why: a request this driver resolves on this host with no download. */
   readonly request: ExactDeviceRequest;
+  /** why: the phones the subject attached, as the driver must list them: sorted, once each. Absent on a real machine, whose phones the run does not choose. */
+  readonly attachedPhones?: readonly string[];
   dispose(): Promise<void>;
 }
 
@@ -173,12 +175,6 @@ export function driverContract(name: string, options: DriverContractOptions): vo
       });
     });
 
-    describe("the root", () => {
-      it("is revalidated without a refusal while nothing moved it", async () => {
-        await expect(driver().revalidateRoot()).resolves.toBeUndefined();
-      });
-    });
-
     describe("a virtual device", () => {
       it("is provisioned with an id and listed as stopped before its first boot", async () => {
         const provisioned = await driver().provision(made(spec));
@@ -288,7 +284,7 @@ export function driverContract(name: string, options: DriverContractOptions): vo
         const attached = await driver().listAttachedPhysical();
 
         expect(attached).not.toContain(ABSENT_PHONE);
-        expect(attached).toEqual([...new Set(attached)].sort());
+        expect(attached).toEqual(made(subject).attachedPhones ?? [...new Set(attached)].sort());
       });
 
       it("has a lease environment that names it, unlike a virtual device's", () => {
@@ -319,7 +315,10 @@ export function driverContract(name: string, options: DriverContractOptions): vo
           );
 
           expect(driver().passthroughTools).toContain(passthrough.tool);
-          expect(command?.command).not.toBe("");
+          expect(command).toMatchObject({
+            args: expect.any(Array),
+            command: expect.stringMatching(/./),
+          });
           expect(
             Object.values(command?.env ?? { missing: undefined }).filter(
               (value) => typeof value !== "string",

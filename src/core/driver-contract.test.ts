@@ -14,6 +14,15 @@ import { driverContract } from "./test-driver-contract.js";
 vi.mock("../../dist/core/index.js", () => import("./index.js"));
 vi.mock("../../dist/ports/index.js", () => import("../ports/index.js"));
 
+// why: listed out of order, one phone twice under two ids, and one not attached, so a driver must filter, sort and drop the repeat.
+const PHONES = [
+  { ids: ["phone-b"] },
+  { ids: ["phone-a"] },
+  { ids: ["phone-b", "phone-b-usb"] },
+  { ids: ["phone-gone"] },
+] as const;
+const ATTACHED_PHONES = ["phone-a", "phone-b"];
+
 const MODEL: Readonly<Record<Platform, string>> = { android: "Pixel 9", ios: "iPhone 16" };
 const PASSTHROUGH = {
   android: { allowed: ["devices"], refused: ["kill-server"], tool: "adb" },
@@ -22,16 +31,22 @@ const PASSTHROUGH = {
 
 for (const platform of ["ios", "android"] as const) {
   driverContract(`FakeDriver (${platform})`, {
-    make: async () => ({
-      dispose: async () => {},
-      driver: new FakeDriver({
+    make: async () => {
+      const driver = new FakeDriver({
         availableOsVersions: ["17.0", "18.0"],
         clock: new FakeClock(),
         knownModels: [MODEL[platform]],
+        physicalDevices: PHONES,
         platform,
-      }),
-      request: { model: MODEL[platform], platform },
-    }),
+      });
+      for (const id of ["phone-a", "phone-b", "phone-b-usb"]) driver.setPhysicalPresence(id, true);
+      return {
+        attachedPhones: ATTACHED_PHONES,
+        dispose: async () => {},
+        driver,
+        request: { model: MODEL[platform], platform },
+      };
+    },
     missingOsVersion: "99.0",
   });
 
@@ -42,10 +57,17 @@ for (const platform of ["ios", "android"] as const) {
       writeFileSync(
         scriptPath,
         JSON.stringify({
-          [platform]: { availableOsVersions: ["17.0", "18.0"], knownModels: [MODEL[platform]] },
+          [platform]: {
+            availableOsVersions: ["17.0", "18.0"],
+            knownModels: [MODEL[platform]],
+            physicalDevices: PHONES.map((phone) =>
+              phone.ids[0] === "phone-gone" ? { ...phone, present: false } : phone,
+            ),
+          },
         }),
       );
       return {
+        attachedPhones: ATTACHED_PHONES,
         dispose: async () => rmSync(home, { force: true, recursive: true }),
         driver: await outOfProcessFake(platform, scriptPath),
         request: { model: MODEL[platform], platform },

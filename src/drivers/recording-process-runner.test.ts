@@ -185,7 +185,15 @@ describe("RecordingProcessRunner", () => {
 
     const child = runner.spawn("emulator", ["-avd", "simlock"]);
 
-    expect(await runner.flush()).toEqual([]);
+    // why: a flush that waits on the running child would never settle; the timer turns that into a wrong value, not a test timeout.
+    expect(
+      await Promise.race([
+        runner.flush(),
+        new Promise((resolve) =>
+          setTimeout(() => resolve("flush waited on the running child"), 1_000),
+        ),
+      ]),
+    ).toEqual([]);
     child.kill("SIGTERM");
     await child.wait();
     await new Promise((resolve) => setImmediate(resolve));

@@ -106,9 +106,15 @@ async function subject(platform: Platform, model: string): Promise<DriverContrac
         // why: a seed the provision made is a simulator or an AVD of its own; it goes before its folder.
         for (const source of await driver.listSources()) await driver.destroySource(source.id);
       } finally {
-        await driver.dispose?.();
-        await runner.flush?.();
-        rmSync(home, { force: true, recursive: true });
+        try {
+          await driver.dispose?.();
+        } finally {
+          try {
+            await runner.flush?.();
+          } finally {
+            rmSync(home, { force: true, recursive: true });
+          }
+        }
       }
     },
     driver,
