@@ -251,6 +251,29 @@ describe("scripts/slow-e2e.sh", () => {
     );
   });
 
+  it("status of a run whose suite hook failed prints the suite as failed and its tests as not run because of it", () => {
+    const { dir, lock, run } = machine();
+    const log = join(dir, "run.log");
+    writeFileSync(
+      log,
+      [
+        "2026-10-14T09:00:00.000Z SLOW END skipped 0s e2e/a.test.ts > lease > one",
+        " FAIL  e2e/a.test.ts > lease",
+        "Error: daemon did not start",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(`${log}.exit`, "1\n");
+    writeFileSync(`${lock}.last`, `${log}\n`);
+
+    expect(run("status").stdout.split("\n").slice(1)).toEqual([
+      "tests: 0 passed, 0 failed, 1 skipped",
+      "failed: e2e/a.test.ts > lease (a hook of the suite): Error: daemon did not start",
+      "not run: its suite failed: 1 test in e2e/a.test.ts",
+      "",
+    ]);
+  });
+
   forks(
     "a run logs the platforms the host lacks, and status prints a test skipped for one as not run with the reason, never as passed",
     async () => {

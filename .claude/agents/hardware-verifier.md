@@ -55,9 +55,8 @@ only its output and each failing test's assertion, not the whole log.
 ## 4. Sort each failure
 
 From the PR's worktree, `scripts/slow-e2e.sh triage <log> --load <load>
---cores <n>` prints a class per failed test. `load`: run it alone once at
-the head (`-t "<title>"`); it fails again: triage that log with
-`--no-load`. `unsorted`: run its printed `rerun` from
+--cores <n>` prints a class per failed test. `load`: run its printed rerun
+once at the head; it fails again: triage that log with `--no-load`. `unsorted`: run its printed `rerun` from
 `.agents/scripts/worktree.sh --detach <merge base> --prepare`, then triage
 again with `--base-log <that log>`. A rerun's lane is busy: keep the class.
 

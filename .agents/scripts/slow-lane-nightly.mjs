@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { failures, notRunLines, parseLog } from "./slow-lane-log.mjs";
-import { knownPath, quoteTitle } from "./slow-lane-triage.mjs";
+import { failures, label, notRunLines, readLog } from "./slow-lane-log.mjs";
+import { knownPath, rerunCommand } from "./slow-lane-triage.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE_WAIT_MS = 120 * 60_000;
@@ -41,10 +41,10 @@ const CONTRACT = [
     args: ["exec", "vitest", "run", "--project", "unit", "--tags-filter=slow", CONTRACT_TEST],
   },
   {
-    env: { SIMLOCK_RECORD_TOOLS: "1" },
+    env: { SIMLOCK_RECORD_TOOLS: RECORDINGS },
     args: ["exec", "vitest", "run", "--project", "unit", "src/drivers/record-tools.test.ts"],
   },
-  { env: {}, args: ["exec", "vitest", "run", "--config", "src/drivers/recording-diff.config.ts"] },
+  { env: {}, args: ["run", "test:recording-diff"] },
 ];
 const shown = (step) =>
   [...Object.entries(step.env).map(([k, v]) => `${k}=${v}`), "pnpm", ...step.args].join(" ");
@@ -103,7 +103,7 @@ function start(root, apply) {
   }
   mkdirSync(stateDir(), { recursive: true });
   const state = join(stateDir(), `${new Date().toISOString().slice(0, 16).replace(":", "")}.json`);
-  writeFileSync(state, JSON.stringify({ commit: sha, worktree, files: [] }, null, 2));
+  writeFileSync(state, JSON.stringify({ commit: sha, main: root, worktree, files: [] }, null, 2));
   const out = openSync(state.replace(/\.json$/, ".txt"), "a");
   const child = spawn(
     process.execPath,
@@ -128,10 +128,7 @@ async function waitForExit(log, root) {
   return "timeout";
 }
 
-async function runAll(statePath, apply) {
-  const state = JSON.parse(readFileSync(statePath, "utf8"));
-  const root = state.worktree;
-  const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
+async function laneRuns(state, root, save) {
   let stop = null;
   for (const file of laneFiles(root)) {
     if (stop !== null) {
@@ -157,11 +154,44 @@ async function runAll(statePath, apply) {
     });
     save();
   }
-  state.contract = stop === null ? contractStep(root, statePath) : { status: `not run: ${stop}` };
-  save();
-  report(statePath, apply);
-  console.log(laneScript(root, ["clean"]).stdout.trim());
-  run("git", ["worktree", "remove", "--force", root], dirname(root));
+  return stop;
+}
+
+// why: whatever fails on the way, the night's simulators and its prepared worktree must not outlive it.
+async function runAll(statePath, apply) {
+  const state = JSON.parse(readFileSync(statePath, "utf8"));
+  const root = state.worktree;
+  const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
+  try {
+    const stop = await laneRuns(state, root, save);
+    state.contract = stop === null ? contractStep(root, statePath) : { status: `not run: ${stop}` };
+    save();
+    report(statePath, apply);
+  } finally {
+    const cleaned = laneScript(root, ["clean"]);
+    console.log(
+      cleaned.status === 0
+        ? (cleaned.stdout ?? "").trim()
+        : `clean did not run: ${cleaned.error?.message ?? (cleaned.stderr ?? "").trim()}`,
+    );
+    removeWorktree(state);
+  }
+}
+
+export function removeWorktree(state) {
+  const removed = run("git", [
+    "-C",
+    state.main ?? state.worktree,
+    "worktree",
+    "remove",
+    "--force",
+    state.worktree,
+  ]);
+  console.log(
+    removed.status === 0
+      ? `removed ${state.worktree}`
+      : `the worktree ${state.worktree} stays: ${(removed.stderr ?? "").trim()}`,
+  );
 }
 
 const laneLock = () => process.env.SIMLOCK_SLOW_LOCK ?? "/tmp/simlock-slow-e2e.lock";
@@ -236,7 +266,7 @@ export function contractLines(contract) {
 }
 
 export function issueText(test, night) {
-  const short = test.name.split(" > ").at(-1).slice(0, 60);
+  const short = (test.name.split(" > ").at(-1) || label(test)).slice(0, 60);
   const base = test.file.replace(/^.*\//, "");
   const marker = `<!-- ${MARKER} ${test.file} > ${test.name} -->`;
   const sha = night.commit.slice(0, 9);
@@ -244,7 +274,7 @@ export function issueText(test, night) {
   const body = [
     "### What happened",
     "",
-    `The nightly slow-lane run on \`main\` at \`${sha}\` (${night.date}) failed \`${test.file}\` > "${test.name}":`,
+    `The nightly slow-lane run on \`main\` at \`${sha}\` (${night.date}) failed ${label(test)}:`,
     "",
     "```",
     test.error || "(no error line in the log)",
@@ -256,7 +286,7 @@ export function issueText(test, night) {
     "",
     "### How to reproduce",
     "",
-    `From a worktree at \`${sha}\`: \`scripts/slow-e2e.sh ${test.file} -t ${quoteTitle(test.name)} --bail=1\`.`,
+    `From a worktree at \`${sha}\`: \`${rerunCommand(test, { args: test.args ?? [] })}\`.`,
     "",
     "### Environment",
     "",
@@ -283,8 +313,8 @@ function nightOf(statePath) {
       notRun.push(`not run: ${entry.status}: ${entry.file}`);
       continue;
     }
-    const log = parseLog(readFileSync(entry.log, "utf8"));
-    for (const test of failures(log)) tests.push({ ...test, log: entry.log });
+    const log = readLog(entry.log);
+    for (const test of failures(log)) tests.push({ ...test, log: entry.log, args: log.args });
     notRun.push(...notRunLines(log));
   }
   const date = statePath.replace(/^.*\//, "").slice(0, 10);
@@ -318,7 +348,19 @@ function openNightlyIssues() {
   return JSON.parse(out);
 }
 
+// why: one gh call that fails costs that test's issue, not the known list or the rest of the night.
+function fileOrNote(test, night, issues, apply, errors) {
+  try {
+    return file(test, night, issues, apply);
+  } catch (error) {
+    errors.push(`gh failed for ${label(test)}: ${String(error.message ?? error).split("\n")[0]}`);
+    return null;
+  }
+}
+
 function file(test, night, issues, apply) {
+  if (issues === null)
+    throw new Error("the search for open nightly issues failed, so none is filed");
   const text = issueText(test, night);
   const open = issues.find((issue) => issue.body.includes(text.marker));
   if (open !== undefined) {
@@ -338,7 +380,25 @@ function file(test, night, issues, apply) {
 function gh(args, body) {
   const path = join(tmpdir(), `slow-lane-nightly-${process.pid}.md`);
   writeFileSync(path, body);
-  return execFileSync("gh", [...args, path], { encoding: "utf8" });
+  try {
+    return execFileSync("gh", [...args, path], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } finally {
+    rmSync(path, { force: true });
+  }
+}
+
+function searchIssues(errors) {
+  try {
+    return openNightlyIssues();
+  } catch (error) {
+    errors.push(
+      `gh failed searching open nightly issues: ${String(error.message ?? error).split("\n")[0]}`,
+    );
+    return null;
+  }
 }
 
 export function report(statePath, apply) {
@@ -348,14 +408,17 @@ export function report(statePath, apply) {
       `${entry.file}: ${entry.status}${entry.minutes === undefined ? "" : `, ${entry.minutes} min`}`,
     );
   }
-  const issues = night.tests.length > 0 ? openNightlyIssues() : [];
+  const errors = [];
+  const issues = night.tests.length > 0 ? searchIssues(errors) : [];
   const known = night.tests.map((test) => ({
     file: test.file,
     name: test.name,
     error: test.error,
     commit: night.commit,
-    issue: file(test, night, issues, apply),
+    issue: fileOrNote(test, night, issues, apply, errors),
   }));
+  for (const error of errors) console.log(error);
+  if (errors.length > 0) process.exitCode = 1;
   for (const line of [...night.notRun, ...night.contract]) console.log(line);
   const list = { commit: night.commit, date: night.date, tests: known };
   if (!apply) {

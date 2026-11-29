@@ -1,5 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,6 +113,7 @@ function repo(dir: string, files: Record<string, string>): string {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
+    if (path.endsWith(".sh")) chmodSync(join(root, path), 0o755);
   }
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
   git("init", "-q");
@@ -142,10 +150,10 @@ describe("slow-lane-nightly.mjs", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(
-      `would open: slow lane on main: slow-ios-foldable.test.ts "a viewer of a leased Duo sees the cover folded" fails\n### What happened\n\nThe nightly slow-lane run on \`main\` at \`3e2b72a1c\` (2026-11-29) failed \`${FOLD}\` > "${FOLD_TEST}":\n\n\`\`\`\nexpected { height: 720 } to match object { height: 506 }\n\`\`\``,
+      `would open: slow lane on main: slow-ios-foldable.test.ts "a viewer of a leased Duo sees the cover folded" fails\n### What happened\n\nThe nightly slow-lane run on \`main\` at \`3e2b72a1c\` (2026-11-29) failed ${FOLD} > ${FOLD_TEST}:\n\n\`\`\`\nexpected { height: 720 } to match object { height: 506 }\n\`\`\``,
     );
     expect(result.stdout).toContain(
-      `From a worktree at \`3e2b72a1c\`: \`scripts/slow-e2e.sh ${FOLD} -t "iOS foldable a viewer of a leased Duo sees the cover folded" --bail=1\`.`,
+      `From a worktree at \`3e2b72a1c\`: \`scripts/slow-e2e.sh ${FOLD} -t '^iOS foldable > a viewer of a leased Duo sees the cover folded$' --bail=1\`.`,
     );
     expect(result.stdout).toContain(
       [
@@ -199,7 +207,6 @@ describe("slow-lane-nightly.mjs", () => {
     const root = repo(dir, {
       "scripts/slow-e2e.sh": "#!/bin/sh\necho 'running: pid 4242, log /tmp/x.log'\n",
     });
-    execFileSync("chmod", ["+x", join(root, "scripts", "slow-e2e.sh")]);
 
     const result = run(root, "start");
 
@@ -220,7 +227,6 @@ describe("slow-lane-nightly.mjs", () => {
         "src/drivers/driver-contract-real.test.ts": "",
         "src/drivers/recordings/simctl.json": "{}\n",
       });
-      execFileSync("chmod", ["+x", join(root, "scripts", "slow-e2e.sh")]);
       const seen = join(dir, "pnpm-calls.txt");
       writeFakeCommand(
         bin,
@@ -241,8 +247,8 @@ describe("slow-lane-nightly.mjs", () => {
       expect(readFileSync(seen, "utf8").replaceAll(` ${pid} `, " <pid> ")).toBe(
         [
           "src/drivers/recordings <pid> exec vitest run --project unit --tags-filter=slow src/drivers/driver-contract-real.test.ts",
-          "1 <pid> exec vitest run --project unit src/drivers/record-tools.test.ts",
-          " <pid> exec vitest run --config src/drivers/recording-diff.config.ts",
+          "src/drivers/recordings <pid> exec vitest run --project unit src/drivers/record-tools.test.ts",
+          " <pid> run test:recording-diff",
           "",
         ].join("\n"),
       );
@@ -260,7 +266,6 @@ describe("slow-lane-nightly.mjs", () => {
       "scripts/slow-e2e.sh": "#!/bin/sh\n",
       "src/drivers/driver-contract-real.test.ts": "",
     });
-    execFileSync("chmod", ["+x", join(root, "scripts", "slow-e2e.sh")]);
     mkdirSync(env.SIMLOCK_SLOW_LOCK);
     writeFileSync(join(env.SIMLOCK_SLOW_LOCK, "pid"), String(process.pid));
     const state = join(dir, "2026-11-29T0200.json");
@@ -271,4 +276,54 @@ describe("slow-lane-nightly.mjs", () => {
     expect(result.stdout).toContain("not run: driver contract: the lane was busy\n");
     expect(readFileSync(join(env.SIMLOCK_SLOW_LOCK, "pid"), "utf8")).toBe(String(process.pid));
   });
+  unix(
+    "after the night the prepared worktree is removed from the main checkout and the lane is cleaned",
+    () => {
+      const { dir, bin, calls, run } = night();
+      fakeGh(bin, calls, []);
+      const lane = join(dir, "lane-calls.txt");
+      const main = repo(dir, { "scripts/slow-e2e.sh": `#!/bin/sh\necho "$*" >> "${lane}"\n` });
+      const worktree = join(dir, "night");
+      execFileSync("git", ["worktree", "add", "-q", "--detach", worktree], { cwd: main });
+      const state = join(dir, "2026-11-29T0200.json");
+      writeFileSync(state, JSON.stringify({ commit: "abc", main, worktree, files: [] }));
+
+      const result = run(worktree, "run", state);
+
+      expect(result.stdout).toContain(`removed ${worktree}\n`);
+      expect(existsSync(worktree)).toBe(false);
+      expect(
+        execFileSync("git", ["worktree", "list"], { cwd: main, encoding: "utf8" }),
+      ).not.toContain(worktree);
+      expect(readFileSync(lane, "utf8")).toBe("clean\n");
+    },
+  );
+
+  unix(
+    "a gh call that fails costs that test's issue only: the known list is written, the lane cleaned, the worktree removed, and the exit is 1",
+    () => {
+      const { dir, bin, known, run } = night();
+      writeFakeCommand(
+        bin,
+        "gh",
+        '#!/bin/sh\nif [ "$2" = list ]; then echo "[]"; exit 0; fi\necho "HTTP 502" >&2\nexit 1\n',
+      );
+      const lane = join(dir, "lane-calls.txt");
+      const main = repo(dir, { "scripts/slow-e2e.sh": `#!/bin/sh\necho "$*" >> "${lane}"\n` });
+      const worktree = join(dir, "night");
+      execFileSync("git", ["worktree", "add", "-q", "--detach", worktree], { cwd: main });
+      const state = twoFileNight(dir);
+      const parsed = JSON.parse(readFileSync(state, "utf8")) as Record<string, unknown>;
+      writeFileSync(state, JSON.stringify({ ...parsed, main, worktree }));
+
+      const result = run(worktree, "run", state, "--apply");
+
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(`gh failed for ${FOLD} > ${FOLD_TEST}: `);
+      expect(JSON.parse(readFileSync(known, "utf8"))).toMatchObject({
+        tests: [{ file: FOLD, name: FOLD_TEST, issue: null }],
+      });
+      expect([readFileSync(lane, "utf8"), existsSync(worktree)]).toEqual(["clean\n", false]);
+    },
+  );
 });

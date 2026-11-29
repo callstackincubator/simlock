@@ -245,6 +245,7 @@ Tests that start real simulators or emulators. Run them only through
 - `scripts/slow-e2e.sh status`: the running test, the counts so far, how
   long the log has been quiet, and each failure. `scripts/slow-e2e.sh stop`
   ends the running lane and what it started.
+- `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
   root (untracked): the variables below. The script reads it; nobody
   passes them by hand.
