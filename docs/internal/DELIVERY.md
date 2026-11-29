@@ -223,6 +223,9 @@ the label it came from.
 `main` takes changes only through a PR whose Quality, Fallow and Console
 checks passed. It is a GitHub ruleset that binds agents and you alike.
 
+**Red main**, a T3 task on each failed push run of `main`, runs `red-main.mjs`: a rerun first, then a `bug:new` and, for one `fast-track` merge, a ready revert PR you merge.
+`gh variable set AGENTS_PAUSED --body "<why>"` stops every claim, fast track and merge; `gh variable delete AGENTS_PAUSED` resumes.
+
 A release is cut by hand from the Release workflow
 (`.github/workflows/release.yml`): Actions → Release → Run workflow on
 `main`, choosing `feature` (the next 0.X), `patch` (the next 0.X.Y) or
