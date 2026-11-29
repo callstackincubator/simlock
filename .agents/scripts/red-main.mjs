@@ -6,17 +6,17 @@
 // It sorts the failures with `ci-triage.mjs --branch main` and prints one line per failed run,
 // `red-main: run <id> <what it did>`, or `red-main: main is green`:
 //
-//   no failure is `reach`, and    reruns the failed jobs
-//   it is the run's first try
-//   only `flaky` tests failed,    left to the tests' `flaky-test` issues
-//   on a second try
-//   anything else: a `reach`, or  opens a `bug:new` issue titled `main is red: <first failure>`
-//   an `unknown` on a second try  that names the last green commit, every commit pushed since
+//   the run's first try           reruns the failed jobs, whatever failed
+//   a later try, and no test      files nothing: what failed did not fail twice, or has an open
+//   failed in both tries outside  `flaky-test` issue (a failed job whose log names no test
+//   a `flaky-test` issue          counts as failed in both)
+//   a later try, and such a test  opens a `bug:new` issue titled `main is red: <first such test>`
+//                                 that names the last green commit, every commit pushed since
 //                                 and each failure with its class. An open issue with that title
-//                                 start, that green commit and one of the failures is the same
+//                                 start, that green commit and one of those tests is the same
 //                                 breakage: nothing is filed twice
 //   ... and one commit was pushed since the green run, it merged a `bug/<n>` PR whose bug
-//   carries `fast-track`, and a failure is `reach`
+//   carries `fast-track`, and one of those tests is `reach`
 //                                 also asks GitHub for the revert of that PR, as a ready PR
 //                                 that names the bug. Nothing here merges it: the maintainer does
 //
@@ -47,6 +47,8 @@ const run = (cmd, args) =>
 const api = (method, at, ...extra) =>
   JSON.parse(run("gh", ["api", "-X", method, `repos/${nwo}/${at}`, ...extra]));
 const short = (sha) => sha.slice(0, 9);
+// why: GitHub's stored logs spell the escape byte as the two characters `^[`.
+const ANSI = new RegExp(`(?:${String.fromCharCode(27)}|\\^\\[)\\[[0-9;]*m`, "g");
 
 const runs = failedRuns();
 if (runs.length === 0) console.log("red-main: main is green");
@@ -70,13 +72,39 @@ function failedRuns() {
 }
 
 function react(r) {
-  const broken = r.tests.filter((t) => t.cls !== "flaky");
   const attempt = api("GET", `actions/runs/${r.id}`).run_attempt;
-  if (attempt === 1 && !broken.some((t) => t.cls === "reach")) return rerun(r, broken);
+  if (attempt === 1) return rerun(r);
+  const before = failedBefore(r.id, attempt);
+  const broken = r.tests.filter(
+    (t) => t.cls !== "flaky" && (t.test.startsWith("job ") || before.has(t.test)),
+  );
   if (broken.length === 0) {
-    return `failed on flaky tests only, again (attempt ${attempt}); left to their flaky-test issues`;
+    return `failed again (attempt ${attempt}), but no test failed in both tries outside a flaky-test issue; nothing filed`;
   }
   return file(r, broken);
+}
+
+// why: a rerun runs only the failed jobs, so a job that fails on a later try failed before too,
+// but its tests may not be the same ones.
+function failedBefore(id, attempt) {
+  const log = run("gh", [
+    "run",
+    "view",
+    id,
+    "--attempt",
+    String(attempt - 1),
+    "--log-failed",
+    "-R",
+    nwo,
+  ]);
+  const tests = new Set();
+  for (const line of log.split("\n")) {
+    const plain = line.replace(ANSI, "");
+    if (!/ FAIL |\) \[[a-z]+\] › /.test(plain)) continue;
+    const test = /(?:e2e|src|ui)\/[\w./-]+\.(?:test|spec)\.tsx?.*/.exec(plain);
+    if (test !== null) tests.add(test[0].trim());
+  }
+  return tests;
 }
 
 function file(r, broken) {
@@ -109,11 +137,11 @@ function file(r, broken) {
   return `filed #${bug} ${named}${guilty === null ? "" : revert(r, guilty, bug)}`;
 }
 
-// why: a failure the pushed diff does not reach is far more often a test that fails now and
-// then than a break, and a second try tells the two apart for the price of one job.
-function rerun(r, broken) {
+// why: in the four weeks to 2026-11-29, 4 of the 6 failures the push reached were followed by a
+// green run; a second try tells a break from a flake for the price of the failed jobs.
+function rerun(r) {
   if (!dryRun) run("gh", ["run", "rerun", r.id, "--failed", "-R", nwo]);
-  return `${dryRun ? "would rerun" : "reran"} its failed jobs: what was pushed reaches no failed test (${r.tests.length - broken.length} flaky, ${broken.length} unknown)`;
+  return `${dryRun ? "would rerun" : "reran"} its failed jobs: a first try is always tried again (${r.tests.length} failed)`;
 }
 
 function openIssues() {

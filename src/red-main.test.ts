@@ -20,11 +20,13 @@ interface Run {
   readonly attempt?: number;
 }
 
-// why: `main` as the two scripts read it: its runs newest first, each failed run's log, the
+// why: `main` as the two scripts read it: its runs newest first, each failed run's log and its
+// previous try's (`before`), the
 // commits and files between two SHAs, the PR that merged a commit, and the issues.
 interface Main {
   readonly runs: readonly Run[];
   readonly logs?: Readonly<Record<number, string>>;
+  readonly before?: Readonly<Record<number, string>>;
   readonly flaky?: readonly { title: string; body: string }[];
   readonly pushed?: Readonly<Record<string, { files: string[]; commits: string[] }>>;
   readonly merged?: Readonly<Record<string, { number: number; ref: string }>>;
@@ -49,6 +51,7 @@ const runs = main.runs.map(shape);
 let r;
 if (line.startsWith("run list --branch main --limit 100 --json")) out(runs.map((x) => ({ databaseId: x.id, workflowName: x.name, headSha: x.head_sha, conclusion: x.conclusion, createdAt: x.created_at })));
 if ((r = /^run view (\d+) --log-failed$/.exec(line))) out(main.logs[r[1]] ?? "");
+if ((r = /^run view (\d+) --attempt 1 --log-failed -R o\/r$/.exec(line))) out(main.before[r[1]] ?? "");
 if ((r = /^run view (\d+) --json jobs$/.exec(line))) out({ jobs: [{ name: "Static checks", conclusion: "failure" }] });
 if ((r = /^run rerun (\d+) --failed -R o\/r$/.exec(line))) { wrote("rerun " + r[1]); out(""); }
 if (args[0] === "api" && args[1] === "graphql") {
@@ -86,7 +89,16 @@ const FLAKY = "e2e/gateway.test.ts > a gateway fails fast";
 
 function script(name: string, main: Main, ...args: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "red-main-"));
-  const filled = { logs: {}, flaky: [], pushed: {}, merged: {}, labels: {}, open: [], ...main };
+  const filled = {
+    logs: {},
+    before: {},
+    flaky: [],
+    pushed: {},
+    merged: {},
+    labels: {},
+    open: [],
+    ...main,
+  };
   writeFileSync(join(dir, "main.json"), JSON.stringify(filled));
   writeFakeCommand(dir, "gh", FAKE_GH);
   const result = spawnSync(process.execPath, [join(SCRIPTS, name), ...args], {
@@ -102,13 +114,14 @@ const FLAKY_ISSUES = [
 ];
 
 // why: one fast-track fix, merged as c2 on top of the green c1, whose diff reaches the test
-// that then fails on main.
+// that then fails on main in both tries of its run.
 const BROKEN: Main = {
   runs: [
-    { id: 9, sha: "c2", conclusion: "failure" },
+    { id: 9, sha: "c2", conclusion: "failure", attempt: 2 },
     { id: 8, sha: "c1", conclusion: "success" },
   ],
   logs: { 9: fails(LEASE) + fails(FLAKY) },
+  before: { 9: fails(LEASE) + fails(FLAKY) },
   flaky: FLAKY_ISSUES,
   pushed: { "c1..c2": { files: ["src/leasing/lease.ts"], commits: ["c2"] } },
   merged: { c2: { number: 40, ref: "bug/30" } },
@@ -185,33 +198,42 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     expect(result).toEqual({ status: 0, out: "red-main: main is green\n", calls: "" });
   });
 
-  it("reruns the failed jobs of a run's first try when what was pushed reaches no failed test", () => {
-    const result = script("red-main.mjs", { ...BROKEN, logs: { 9: fails(FLAKY) + fails(QUEUE) } });
+  it("reruns the failed jobs of a run's first try, a test the push reaches included, and files nothing", () => {
+    const result = script("red-main.mjs", {
+      ...BROKEN,
+      runs: [{ id: 9, sha: "c2", conclusion: "failure" }, ...BROKEN.runs.slice(1)],
+    });
 
     expect(result).toEqual({
       status: 0,
-      out: "red-main: run 9 reran its failed jobs: what was pushed reaches no failed test (1 flaky, 1 unknown)\n",
+      out: "red-main: run 9 reran its failed jobs: a first try is always tried again (2 failed)\n",
       calls: "rerun 9\n",
     });
   });
 
-  it("on a second try leaves a run that failed on flaky tests only, and files a bug for one with an unknown failure", () => {
-    const again = (log: string): Main => ({
+  it("on a second try files only for a test that failed in both tries and has no open flaky-test issue", () => {
+    const again = (log: string, before: string): Main => ({
       ...BROKEN,
       logs: { 9: log },
-      runs: [{ id: 9, sha: "c2", conclusion: "failure", attempt: 2 }, ...BROKEN.runs.slice(1)],
+      before: { 9: before },
     });
-    const flaky = script("red-main.mjs", again(fails(FLAKY)));
-    const unknown = script("red-main.mjs", again(fails(FLAKY) + fails(QUEUE)));
+    const flaky = script("red-main.mjs", again(fails(FLAKY), fails(FLAKY)));
+    const other = script("red-main.mjs", again(fails(QUEUE), fails(LEASE)));
+    const twice = script("red-main.mjs", again(fails(QUEUE) + fails(LEASE), fails(QUEUE)));
+    const job = script("red-main.mjs", again("", ""));
 
-    expect(flaky).toEqual({
-      status: 0,
-      out: "red-main: run 9 failed on flaky tests only, again (attempt 2); left to their flaky-test issues\n",
-      calls: "",
-    });
-    expect(unknown.out).toBe("red-main: run 9 filed #77 naming c2\n");
-    expect(unknown.calls).toContain(`title=main is red: ${QUEUE}\n`);
-    expect(unknown.calls).not.toContain("rerun");
+    for (const nothing of [flaky, other]) {
+      expect(nothing).toEqual({
+        status: 0,
+        out: "red-main: run 9 failed again (attempt 2), but no test failed in both tries outside a flaky-test issue; nothing filed\n",
+        calls: "",
+      });
+    }
+    expect(twice.out).toBe("red-main: run 9 filed #77 naming c2\n");
+    expect(twice.calls).toContain(`title=main is red: ${QUEUE}\n`);
+    expect(twice.calls).not.toContain("rerun");
+    expect(job.out).toBe("red-main: run 9 filed #77 naming c2\n");
+    expect(job.calls).toContain("title=main is red: job Static checks\n");
   });
 
   it("files a bug:new naming the commits since green and each failure, and asks for the revert of the one fast-track merge whose diff reaches a failed test", () => {
@@ -296,16 +318,20 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
 
   it("with --dry-run prints what it would do and writes nothing", () => {
     const broken = script("red-main.mjs", BROKEN, "--dry-run");
-    const flaky = script("red-main.mjs", { ...BROKEN, logs: { 9: fails(FLAKY) } }, "--dry-run");
+    const first = script(
+      "red-main.mjs",
+      { ...BROKEN, runs: [{ id: 9, sha: "c2", conclusion: "failure" }, ...BROKEN.runs.slice(1)] },
+      "--dry-run",
+    );
 
     expect(broken).toEqual({
       status: 0,
       out: `red-main: run 9 would file "main is red: ${LEASE}" naming c2, and would prepare a revert of #40\n`,
       calls: "",
     });
-    expect(flaky).toEqual({
+    expect(first).toEqual({
       status: 0,
-      out: "red-main: run 9 would rerun its failed jobs: what was pushed reaches no failed test (1 flaky, 0 unknown)\n",
+      out: "red-main: run 9 would rerun its failed jobs: a first try is always tried again (2 failed)\n",
       calls: "",
     });
   });
