@@ -56,6 +56,7 @@ interface Fleet {
   readonly fastTrackMergesToday?: number;
   readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
   readonly duringChecks?: Late;
+  readonly movedAfterMergeable?: boolean;
 }
 
 // why: what changes while the gate waits for CI: read once the head's check runs were.
@@ -149,7 +150,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     process.stderr.write("Pull request #" + fleet.target + " is part of a stack\\n");
     process.exit(1);
   }
-  fs.writeFileSync(d + "/merged", "");
+  fs.writeFileSync(d + "/merged", fields.sha ?? "");
   value = { merged: true };
 } else if (method !== "GET") {
   fail();
@@ -174,7 +175,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     draft: fleet.draft,
     labels: (late.labels ?? fleet.labels).map((name) => ({ name })),
     body: fleet.body,
-    head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: "abc" + pr },
+    head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: fleet.movedAfterMergeable && fs.existsSync(d + "/mergeable-reads") ? "abc" + pr + "9" : "abc" + pr },
     mergeable: fleet.mergeable[Math.min(asked, fleet.mergeable.length - 1)],
     additions: fleet.bug === null ? 0 : fleet.bug.lines,
     deletions: 0,
@@ -261,6 +262,7 @@ function fleetFile(fleet: Fleet) {
     paused: f.paused ?? null,
     mergesToday: f.fastTrackMergesToday ?? 0,
     issueLabels: f.issueLabels ?? {},
+    movedAfterMergeable: f.movedAfterMergeable ?? false,
     late: f.duringChecks ?? {},
   };
 }
@@ -308,6 +310,7 @@ function gate(fleet: Fleet = {}) {
     mergeableReads: Number(read("mergeable-reads") || 0),
     statusReads: Number(read("status-reads") || 0),
     merged: existsSync(join(dir, "merged")),
+    mergedSha: read("merged"),
     gated: read("gated").split("\n").filter(Boolean).map(Number),
   };
 }
@@ -419,6 +422,13 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
       expect(result.output).toContain(why);
     },
   );
+
+  it("merges the head SHA CI passed, and nothing when the PR got a commit after CI", () => {
+    expect(gate()).toMatchObject({ merged: true, mergedSha: "abc7" });
+    const moved = gate({ movedAfterMergeable: true });
+    expect(moved.merged).toBe(false);
+    expect(moved.output).toContain("not merged: PR #7 got a new commit while the gate ran");
+  });
 
   it("merges nothing while agents are paused, before it reads the PR", () => {
     const result = gate({ paused: "main is red" });

@@ -11,7 +11,8 @@
 # passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
 # the agent footer); every CI check passed or was skipped; from a `refactor/<n>` branch,
 # refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. The gates before CI,
-# and whether agents are paused (paused.mjs), are read again right before the merge. Waits up to 30 minutes for pending checks. Prints the first gate
+# and whether agents are paused (paused.mjs), are read again right before the merge, which names
+# the head SHA CI passed; a PR that got a commit meanwhile is not merged. Waits up to 30 minutes for pending checks. Prints the first gate
 # that fails and exits 1, or exits 2 when checks are still pending at the deadline. While it
 # waits it prints one line per poll to stderr, `merge-pr: #<pr> pending <n> check(s) (<up to 3
 # names>), <m> min waited`, and `merge-pr: #<pr> re-running the failed jobs of run <id>: <jobs>`
@@ -160,6 +161,7 @@ gates() {
     fi
   fi
   [ -z "$bad" ] || fail "CI not green on PR #$pr: $(echo "$bad" | tr '\n' ';')"
+  green="$green $pr=$(pull .head.sha)"
 
   # why: last of the PR's own gates, since it prepares two worktrees and runs the mutants.
   if pull .head.ref | grep -qE '^refactor/[0-9]+$'; then
@@ -211,12 +213,20 @@ stack=$(api "stacks?pull_request=$target" \
 members=$(echo "$stack" | sed "/^$target\$/q")
 [ -n "$members" ] || members=$target
 adr_status
+# why: a commit pushed after CI passed would merge unchecked; the merge names the SHA CI passed.
+checked() { echo "$green" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+green=
 for pr in $members; do gates; done
-for pr in $members; do holds; done
+for pr in $members; do
+  holds
+  [ "$(pull .head.sha)" = "$(checked "$pr")" ] ||
+    fail "PR #$pr got a new commit while the gate ran; run the gate again"
+done
 unpaused
 
 if [ "$members" = "$target" ]; then
-  if ! out=$(gh api -X PUT "repos/$nwo/pulls/$target/merge" -f merge_method=squash 2>&1); then
+  if ! out=$(gh api -X PUT "repos/$nwo/pulls/$target/merge" -f merge_method=squash \
+    -f sha="$(checked "$target")" 2>&1); then
     # why: the last open PR of a stack whose lower PRs merged is still stacked, and GitHub
     # refuses a plain merge of a stacked PR.
     case $out in

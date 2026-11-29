@@ -15,8 +15,9 @@
 //                                 and each failure with its class. An open issue with that title
 //                                 start, that green commit and one of those tests is the same
 //                                 breakage: nothing is filed twice
-//   ... and one commit was pushed since the green run, it merged a `bug/<n>` PR whose bug
-//   carries `fast-track`, and one of those tests is `reach`
+//   ... and one commit was pushed since the green run, it merged a PR that fixes a bug carrying
+//   `fast-track` (its `bug/<n>` branch, or a `Closes #<n>` in its body), and one of those tests
+//   is `reach`
 //                                 also asks GitHub for the revert of that PR, as a ready PR
 //                                 that names the bug, then reopens the fast-track bug as
 //                                 `bug:blocked` with one comment, so no sweep fixes it again
@@ -34,6 +35,7 @@ import { repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
 
 const TITLE = "main is red: ";
+const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
 const FOOTER = "*Written by an agent.*";
 const REVERT =
   "mutation($id: ID!, $body: String!) { revertPullRequest(input: { pullRequestId: $id, body: $body, draft: false }) { revertPullRequest { number } } }";
@@ -55,6 +57,8 @@ const ANSI = new RegExp(`(?:${String.fromCharCode(27)}|\\^\\[)\\[[0-9;]*m`, "g")
 
 const runs = failedRuns();
 if (runs.length === 0) console.log("red-main: main is green");
+// why: the triage reads logs for minutes; a pause set meanwhile stops the writes after it.
+stopWhenPaused(nwo, "red-main:");
 for (const r of runs) console.log(`red-main: run ${r.id} ${react(r)}`);
 
 function failedRuns() {
@@ -127,7 +131,7 @@ function file(r, broken) {
   const guilty = fastTrackMerge(r, commits, broken);
   const named = `naming ${commits.map((c) => short(c.sha)).join(", ")}`;
   if (dryRun) {
-    return `would file "${title(broken)}" ${named}${guilty === null ? "" : `, and would prepare a revert of #${guilty.number} and reopen #${guilty.head.ref.slice(4)} as bug:blocked`}`;
+    return `would file "${title(broken)}" ${named}${guilty === null ? "" : `, and would prepare a revert of #${guilty.number} and reopen ${guilty.tracked.map((n) => `#${n}`).join(", ")} as bug:blocked`}`;
   }
   const bug = api(
     "POST",
@@ -163,20 +167,26 @@ function openIssues() {
 // since green, a test its diff reaches, and a bug the fast track sent to main.
 function fastTrackMerge(r, commits, broken) {
   if (commits.length !== 1 || !broken.some((t) => t.cls === "reach")) return null;
-  const merged = api("GET", `commits/${r.head}/pulls`).find(
-    (p) => p.merged_at !== null && /^bug\/\d+$/.test(p.head.ref),
-  );
+  const merged = api("GET", `commits/${r.head}/pulls`).find((p) => p.merged_at !== null);
   if (merged === undefined) return null;
-  const labels = api("GET", `issues/${merged.head.ref.slice(4)}`).labels;
-  return labels.some((l) => (typeof l === "string" ? l : l.name) === "fast-track") ? merged : null;
+  const fixes = new Set([
+    ...(/^bug\/(\d+)$/.exec(merged.head.ref)?.slice(1) ?? []),
+    ...[...(merged.body ?? "").matchAll(CLOSES)].map((m) => m[1]),
+  ]);
+  const tracked = [...fixes].filter((n) =>
+    api("GET", `issues/${n}`).labels.some(
+      (l) => (typeof l === "string" ? l : l.name) === "fast-track",
+    ),
+  );
+  return tracked.length === 0 ? null : { ...merged, tracked };
 }
 
 function revert(r, merged, bug) {
-  const fixed = merged.head.ref.slice(4);
+  const fixed = merged.tracked.map((n) => `#${n}`).join(", ");
   const text = [
     `Reverts #${merged.number} (${short(r.head)}): CI run ${r.id} on \`main\` failed right after it, in a test its diff reaches. Bug: #${bug}.`,
     "",
-    `Prepared by \`red-main.mjs\`, which reopened #${fixed} as \`bug:blocked\`. The maintainer merges it, or closes it once #${bug} has a fix, and moves #${fixed} on.`,
+    `Prepared by \`red-main.mjs\`, which reopened ${fixed} as \`bug:blocked\`. The maintainer merges it, or closes it once #${bug} has a fix, and moves ${fixed} on.`,
     "",
     FOOTER,
   ].join("\n");
@@ -193,8 +203,8 @@ function revert(r, merged, bug) {
       "--jq",
       ".data.revertPullRequest.revertPullRequest.number",
     ]);
-    reopen(fixed, r, merged, made.trim());
-    return `; the revert of #${merged.number} is ready as #${made.trim()}, for the maintainer to merge; #${fixed} is reopened as bug:blocked`;
+    for (const n of merged.tracked) reopen(n, r, merged, made.trim());
+    return `; the revert of #${merged.number} is ready as #${made.trim()}, for the maintainer to merge; ${fixed} reopened as bug:blocked`;
   } catch (error) {
     const said = String(error.stderr ?? error.message)
       .trim()

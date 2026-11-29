@@ -30,10 +30,11 @@ interface Main {
   readonly jobsBefore?: readonly string[];
   readonly flaky?: readonly { title: string; body: string }[];
   readonly pushed?: Readonly<Record<string, { files: string[]; commits: string[] }>>;
-  readonly merged?: Readonly<Record<string, { number: number; ref: string }>>;
+  readonly merged?: Readonly<Record<string, { number: number; ref: string; body?: string }>>;
   readonly labels?: Readonly<Record<number, readonly string[]>>;
   readonly open?: readonly { number: number; title: string; body: string }[];
   readonly paused?: string;
+  readonly pausedFromRead?: number;
   readonly revertRefused?: string;
 }
 
@@ -65,7 +66,11 @@ const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 if (method === "POST" && at === "issues") { wrote("issue " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ number: 77 }); }
 if ((method === "PATCH" || method === "POST") && /^issues\/\d+(\/labels|\/comments)?$/.test(at)) { wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({}); }
 if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\n"); process.exit(9); }
-if (at === "actions/variables/AGENTS_PAUSED") main.paused === undefined ? missing() : out(main.paused + "\n");
+if (at === "actions/variables/AGENTS_PAUSED") {
+  const reads = fs.existsSync(d + "/pause-reads") ? Number(fs.readFileSync(d + "/pause-reads", "utf8")) : 0;
+  fs.writeFileSync(d + "/pause-reads", String(reads + 1));
+  main.paused === undefined || reads < (main.pausedFromRead ?? 0) ? missing() : out(main.paused + "\n");
+}
 if (at === "actions/runs" && line.includes("branch=main") && line.includes("event=push")) out({ workflow_runs: runs.filter((x) => x.event === "push") });
 if ((r = /^actions\/runs\/(\d+)$/.exec(at))) out(runs.find((x) => String(x.id) === r[1]));
 if (/^actions\/runs\/\d+\/attempts\/1\/jobs$/.test(at)) out({ jobs: main.jobsBefore.map((name) => ({ name, conclusion: "failure" })) });
@@ -78,7 +83,7 @@ if ((r = /^compare\/(\w+)\.\.\.(\w+)$/.exec(at))) {
 }
 if ((r = /^commits\/(\w+)\/pulls$/.exec(at))) {
   const merged = main.merged[r[1]];
-  out(merged === undefined ? [] : [{ number: merged.number, node_id: "PR_" + merged.number, merged_at: "2026-11-20T11:00:00Z", head: { ref: merged.ref } }]);
+  out(merged === undefined ? [] : [{ number: merged.number, node_id: "PR_" + merged.number, merged_at: "2026-11-20T11:00:00Z", head: { ref: merged.ref }, body: merged.body ?? null }]);
 }
 if ((r = /^commits\/(\w+)$/.exec(at))) out({ parents: [{ sha: "parentof" + r[1] }] });
 process.stderr.write("fake gh: unexpected: " + line + "\n");
@@ -246,7 +251,7 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     const result = script("red-main.mjs", BROKEN);
 
     expect(result.out).toBe(
-      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 is reopened as bug:blocked\n",
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened as bug:blocked\n",
     );
     expect(result.calls).toBe(
       [
@@ -343,6 +348,30 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     expect(first).toEqual({
       status: 0,
       out: "red-main: run 9 would rerun its failed jobs: a first try is always tried again (2 failed)\n",
+      calls: "",
+    });
+  });
+
+  it("reverts a lone merge whose body closes a fast-track bug, whatever its branch, and reopens that bug", () => {
+    const result = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "chore/x", body: "Fixes #30 and closes #31." } },
+      labels: { 30: ["fast-track"], 31: ["bug:ready"] },
+    });
+
+    expect(result.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened as bug:blocked\n",
+    );
+    expect(result.calls).toContain("PATCH issues/30 state=open\n");
+    expect(result.calls).not.toContain("issues/31");
+  });
+
+  it("writes nothing when agents are paused while it sorts the failures", () => {
+    const result = script("red-main.mjs", { ...BROKEN, paused: "on holiday", pausedFromRead: 1 });
+
+    expect(result).toEqual({
+      status: 1,
+      out: "red-main: agents are paused: on holiday. Resume: gh variable delete AGENTS_PAUSED\n",
       calls: "",
     });
   });
