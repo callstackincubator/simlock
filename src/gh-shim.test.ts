@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,12 +53,21 @@ function fakeGh(): { env: NodeJS.ProcessEnv; calls: () => Call[]; bodyFile: () =
 }
 
 // why: the shim as `.agents/shims/gh` starts it, with the fake as the next gh on PATH.
-function shim(args: string[], options: { input?: string; exit?: number } = {}) {
+function shim(
+  args: string[],
+  options: { input?: string; exit?: number; agent?: string; tmp?: string } = {},
+) {
   const gh = fakeGh();
+  const env: NodeJS.ProcessEnv = { ...gh.env };
+  delete env["SIMLOCK_GH_AGENT"];
+  if (options.exit !== undefined) env["FAKE_GH_EXIT"] = String(options.exit);
+  if (options.agent !== undefined) env["SIMLOCK_GH_AGENT"] = options.agent;
+  if (options.tmp !== undefined)
+    Object.assign(env, { TMPDIR: options.tmp, TMP: options.tmp, TEMP: options.tmp });
   const result = spawnSync(process.execPath, [SHIM, ...args], {
     encoding: "utf8",
     input: options.input ?? "",
-    env: { ...gh.env, ...(options.exit !== undefined && { FAKE_GH_EXIT: String(options.exit) }) },
+    env,
   });
   return { status: result.status, stderr: result.stderr, stdout: result.stdout, calls: gh.calls() };
 }
@@ -299,6 +308,173 @@ describe("gh-shim.mjs", () => {
     );
     expect(gh.calls()).toEqual([{ args: ["issue", "comment", "9", "--body", good], stdin: "" }]);
   });
+
+  // why: the label rules see gh's arguments after the shell expanded them, so every form below
+  // is one argv; the ones the tool guard could not read from shell text (review of PR #1950,
+  // round 2, R4) are among them.
+  const LABEL_WRITES = (label: string): string[][] => [
+    ["issue", "edit", "5", "--remove-label", label],
+    [
+      "issue",
+      "edit",
+      "5",
+      "--add-label",
+      "bug:blocked",
+      "--remove-label",
+      `bug:ready,${label.toUpperCase()}`,
+    ],
+    ["pr", "edit", "9", `--remove-label=${label}`],
+    ["label", "delete", label],
+    ["label", "edit", "--name", "x", label],
+    ["label", "create", "x"],
+    ["api", "-X", "DELETE", `repos/o/r/issues/5/labels/${label}`],
+    [
+      "api",
+      "-X=DELETE",
+      `/repos/o/r/issues/5/labels/${encodeURIComponent(label).replace("-", "%2D")}?x=1`,
+    ],
+    ["api", "--method", "PUT", "repos/o/r/issues/5/labels", "-f", "labels[]=bug:blocked"],
+    ["api", "repos/o/r/issues/5", "-F", "labels[]"],
+    ["api", "repos/o/r/issues/5", "-flabels[]=bug:blocked"],
+    ["api", "-X", "PATCH", `repos/o/r/labels/${label}`, "-f", "new_name=x"],
+    [
+      "api",
+      "graphql",
+      "-f",
+      'query=mutation { removeLabelsFromLabelable(input: {labelableId: "I_5", labelIds: ["LA_x"]}) { clientMutationId } }',
+    ],
+    [
+      "api",
+      "graphql",
+      "-f",
+      'query=mutation { updateIssue(input: {id: "I_5", labelIds: []}) { clientMutationId } }',
+    ],
+    [
+      "api",
+      "graphql",
+      "-f",
+      'query=mutation { deleteLabel(input: {id: "LA_x"}) { clientMutationId } }',
+    ],
+  ];
+
+  it.each([...LABEL_WRITES("fast-track"), ...LABEL_WRITES("fast-track-review")])(
+    "refuses a sub-agent's label write %j, and posts nothing",
+    (...args) => {
+      const result = shim(args, { agent: "implementer" });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/^Refused: .*fast-track/);
+      expect(result.calls).toEqual([]);
+    },
+  );
+
+  it("reads a payload or a query from a file, as gh would, before it judges the call", () => {
+    const file = (text: string) => bodyFile(text);
+    const refused = (args: string[], input?: string) =>
+      shim(args, { agent: "implementer", ...(input !== undefined && { input }) }).status === 1;
+
+    expect(
+      refused(["api", "-X", "PATCH", "repos/o/r/issues/5", `--input=${file('{"labels": []}')}`]),
+    ).toBe(true);
+    expect(
+      refused(["api", "-X", "PATCH", "repos/o/r/issues/5", "--input", "-"], '{"Labels": ["x"]}'),
+    ).toBe(true);
+    expect(refused(["api", "-X", "PATCH", "repos/o/r/issues/5", "--input", "/no/such.json"])).toBe(
+      true,
+    );
+    expect(
+      refused([
+        "api",
+        "graphql",
+        "-F",
+        `query=@${file('mutation { clearLabelsFromLabelable(input: {labelableId: "I"}) { clientMutationId } }')}`,
+      ]),
+    ).toBe(true);
+    expect(refused(["api", "graphql", "-F", "query=@/no/such.graphql"])).toBe(true);
+    expect(
+      refused(["api", "-X", "PATCH", "repos/o/r/issues/5", "--input", file('{"title": "x"}')]),
+    ).toBe(false);
+    expect(refused(["api", "graphql", "-F", `query=@${file("query { viewer { login } }")}`])).toBe(
+      false,
+    );
+  });
+
+  it("passes a payload on stdin to gh with the same bytes once it judged it", () => {
+    const payload = '{"title": "x"}';
+    const args = ["api", "-X", "PATCH", "repos/o/r/issues/5", "--input", "-"];
+
+    expect(shim(args, { agent: "reviewer", input: payload }).calls).toEqual([
+      { args, stdin: payload },
+    ]);
+  });
+
+  // why: the label calls delivery stages made in the 28 days to 2026-11-29 (transcripts).
+  it.each([
+    [
+      [
+        "issue",
+        "edit",
+        "1051",
+        "--add-label",
+        "bug:needs-info",
+        "--remove-label",
+        "bug:new",
+        "--remove-assignee",
+        "@me",
+      ],
+    ],
+    [["issue", "edit", "5", "--remove-label", "fast-track-reviewed"]],
+    [["pr", "edit", "1217", "--add-label", "needs-hardware"]],
+    [
+      [
+        "issue",
+        "create",
+        "--label",
+        "bug:new",
+        "--label",
+        "flaky-test",
+        "--title",
+        "x",
+        "--body",
+        `x\n\n${FOOTER}`,
+      ],
+    ],
+    [["issue", "view", "1719", "--json", "labels,assignees"]],
+    [["label", "list", "--limit", "100"]],
+    [["api", "repos/o/r/issues/1409/timeline", "--jq", ".[]"]],
+    [["api", "-X", "GET", "search/issues", "-f", "q=repo:o/r label:fast-track"]],
+    [["api", "repos/o/r/labels/fast-track-review"]],
+    [["api", "-X", "PATCH", "repos/o/r/issues/5", "-f", "title=x"]],
+    [
+      [
+        "api",
+        "graphql",
+        "-f",
+        'query=query { repository(owner: "o", name: "r") { issue(number: 5) { labels(first: 9) { nodes { name } } } } }',
+      ],
+    ],
+  ])("lets a sub-agent make the label call %j", (args) => {
+    expect(shim(args, { agent: "implementer" })).toMatchObject({ status: 0, calls: [{ args }] });
+  });
+
+  it("applies no label rule to a call outside a sub-agent", () => {
+    for (const args of LABEL_WRITES("fast-track")) {
+      expect(shim(args)).toMatchObject({ status: 0, calls: [{ args }] });
+    }
+  });
+
+  // why: the review of PR #1950, round 2 (R1): a refusal exited before the copy was removed.
+  it.skipIf(process.platform === "win32")(
+    "removes the copy of a body read from /dev/stdin on every exit, a refusal included",
+    () => {
+      const tmp = mkdtempSync(join(tmpdir(), "gh-shim-tmp-"));
+      const args = ["issue", "comment", "9", "--body-file", "/dev/stdin"];
+
+      expect(shim(args, { input: "Done.\n", tmp }).status).toBe(1);
+      expect(shim(args, { input: `Done.\n\n${FOOTER}\n`, tmp }).status).toBe(0);
+      expect(readdirSync(tmp)).toEqual([]);
+    },
+  );
 
   it("says so when no gh but the shim is on PATH, and posts nothing", () => {
     const empty = mkdtempSync(join(tmpdir(), "gh-shim-none-"));

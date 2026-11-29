@@ -13,13 +13,18 @@
 // A defect prints `Refused: ...` on stderr and exits 1; nothing is posted. Every other call, and
 // one whose body file this cannot read, goes to gh unchanged, which reports its own errors. A
 // body that can be read only once (stdin, `/dev/stdin`, a `<(...)` pipe) is read here and handed
-// to gh as the same bytes: on stdin, or as a copy in a file that replaces the pipe's name.
+// to gh as the same bytes: on stdin, or as a copy in a file that replaces the pipe's name; the
+// copy is removed on every exit, a refusal included.
+//
+// In a sub-agent's call (the tool guard exports `SIMLOCK_GH_AGENT` into each of them, and refuses
+// one that names it) the label rules of `gh-labels.mjs` apply too, on gh's real arguments.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bodyDefects } from "./body-rules.mjs";
+import { labelRefusal } from "./gh-labels.mjs";
 
 const SHIMS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "shims");
 const BODY_VERBS = new Set(["comment", "create", "edit", "close"]);
@@ -29,6 +34,8 @@ const argv = process.argv.slice(2);
 // why: gh reads stdin itself unless the body comes from it, so it is read here only then.
 let stdin;
 const copies = new Map();
+const texts = new Map();
+process.on("exit", removeCopies);
 const body = postedBody();
 const defects = body === null ? [] : bodyDefects(body);
 if (defects.length > 0) {
@@ -38,12 +45,16 @@ if (defects.length > 0) {
   );
   process.exit(1);
 }
+const labels = process.env.SIMLOCK_GH_AGENT ? labelRefusal(argv, fileText) : null;
+if (labels !== null) {
+  process.stderr.write(`${labels}\n`);
+  process.exit(1);
+}
 const real = spawnSync("gh", argv.map(withCopies), {
   stdio: [stdin === undefined ? "inherit" : "pipe", "inherit", "inherit"],
   ...(stdin !== undefined && { input: stdin }),
   env: { ...process.env, PATH: pathWithoutShims() },
 });
-for (const copy of copies.values()) fs.rmSync(path.dirname(copy), { recursive: true, force: true });
 if (real.error !== undefined) {
   process.stderr.write(
     `gh: no gh on PATH besides ${SHIMS} (${real.error.code ?? real.error.message})\n`,
@@ -96,7 +107,18 @@ function jsonBody(text) {
   }
 }
 
+function removeCopies() {
+  for (const copy of copies.values())
+    fs.rmSync(path.dirname(copy), { recursive: true, force: true });
+}
+
+// why: stdin and a pipe give their bytes once, so each file is read once and remembered.
 function fileText(file) {
+  if (!texts.has(file)) texts.set(file, readText(file));
+  return texts.get(file);
+}
+
+function readText(file) {
   try {
     if (file === "-") {
       stdin = fs.readFileSync(0);
