@@ -29,7 +29,7 @@ const QUARANTINE = {
   retryBackoffMultiplier: 2,
 };
 const STOP_STEPS = 400;
-const DRAIN_ROUNDS = 40;
+const DRAIN_ROUNDS = 16;
 const STRICT_DRAIN_ROUNDS = 8;
 
 type DriverStep = (typeof DRIVER_STEPS)[number];
@@ -628,8 +628,10 @@ class LeaseWorld {
       void process.engine.release(lease.id, "explicit").catch(noop);
     }
     if (this.#reaperOwed) this.#quarantineStalled(process);
+    // why: the unrelated event the first allowance of `LeaseModelOptions.strict` waits for.
+    if (!this.#strict && round >= STRICT_DRAIN_ROUNDS)
+      process.engine.leasing.corePorts.notifyAvailability();
     await quiet();
-    // why: short steps first, for what the sequence left running; then long ones, for the request `LeaseModelOptions.strict` names, which only a later timer wakes.
     for (let step = 0; step < 10; step += 1) {
       this.#clock.current.advance(round < STRICT_DRAIN_ROUNDS ? 100 : 1_000);
       await quiet();

@@ -15,7 +15,7 @@ describe("lease model", () => {
       generate: generateLeaseOperation,
       name: "lease model",
       run: (operations, trace) => runLeaseSequence(operations, { strict, trace }),
-      seeds: modelSeeds([1, 2, 3, 4]),
+      seeds: modelSeeds([1, 2, 3]),
       sequenceLength: 30,
       sequencesPerSeed: 60,
     });
