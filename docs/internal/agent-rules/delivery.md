@@ -222,8 +222,8 @@ is open, done means closed as completed.
     use it to tell agent text from a person's, since agents post under a
     maintainer's account. `.agents/scripts/pr-body-check.mjs` checks a PR
     body's shape and budget: the issue-state workflow runs it on every PR,
-    and the gate (rule 15) refuses a body it fails. The tool guard refuses,
-    before it is posted, a body or comment without the footer, and a
+    and the gate (rule 15) refuses a body it fails. The `gh` first on PATH
+    (`.agents/shims/gh`) refuses, as it is posted, a body or comment without the footer, and a
     handoff, triage report, "Spec updated" or review notes comment out of
     its shape or budget.
 
@@ -314,7 +314,7 @@ is open, done means closed as completed.
     open and ready: the maintainer merges it, or removes `fast-track` and
     lets the gate through. The orchestrator runs the script, never the
     agent that wrote the report or the fix, and no sub-agent removes
-    `fast-track` (the tool guard refuses both).
+    `fast-track` (the tool guard refuses the first, the gh shim the second).
 
 18. **A refactor changes structure, never behaviour, and needs no spec.**
     *Kind.* A refactor issue is `refactor:new`, `refactor:ready` or

@@ -129,7 +129,7 @@ transcripts. Unknown values print as unknown, never zero.
 
 The coordinator keeps one findings file per PR, `{"findings": [...]}`, one
 entry per canonical finding: `id`, `role`, `class` (the `[class]` the lens
-gave, a rule like `testing 2` or at most 8 words), `outcome`, `path`,
+gave, a rule like `testing 2` or at most 8 words), `outcome`, `path` as `path:line`,
 `round` (the check that raised it: `1`, `2` or `fix-check`), `fix` (the
 fix commit, once fixed) and `canonicalId` for a duplicate. Before the gate,
 `node .agents/scripts/review-ledger.mjs <M> --issue <N> --findings <file>

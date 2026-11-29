@@ -19,7 +19,9 @@
 //
 //   prompt     a stage or lens agent (`implementer`, `reviewer`, `hardware-verifier`,
 //              `spec-reviewer`, `code-reviewer`, `claims-reviewer`) is started without the ledger
-//              tag as its prompt's first line (toolchain.md, "Review measurement"); an
+//              tag as its prompt's first line (toolchain.md, "Review measurement") and the prompt
+//              does not say what the tag holds (see repair); the refusal prints the line for that
+//              agent and stage. An
 //              `implementer` without a `mode:` line; a stage agent with a `model`; a `code-reviewer`
 //              off Opus on a diff that touches a strict area (REVIEW.md, "Routing"), outside a
 //              replay; or a sub-agent starts a helper that is not `run_in_background: false`.
@@ -31,14 +33,14 @@
 //              `:<ref>`, `--force`, `--delete`).
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
-//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes
-//              `fast-track`; a
+//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`; a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
-//   body       any session posts a body or comment (`gh issue|pr comment|create|edit|close`,
-//              `gh api ... body=`) that `body-rules.mjs` rejects, or one the guard cannot read
-//              (built by `$(...)`, a backtick or a variable the call does not set once to a
-//              literal: use `--body-file`).
+//   shim       any session runs `gh` by a path, or writes with `gh` in a call that sets PATH,
+//              defines a `gh` function or alias, or runs `command -p`, `env -i`/`-u` or
+//              `hash -p`; a sub-agent names `SIMLOCK_GH_AGENT`. The `gh` first on PATH
+//              (`.agents/shims/gh`, put there by `session-env.sh`) checks a posted body, and a
+//              sub-agent's labels (`gh-labels.mjs`), on gh's real arguments when the call runs.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
@@ -48,6 +50,10 @@
 //              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
 //              `timeout: 600000` (the default 120 s moves a two-minute run to the background);
 //              its `tsc --noEmit` on a project `pnpm typecheck` compiles becomes `pnpm typecheck`.
+//              A stage or lens agent's prompt gets its ledger tag as the first line, in place
+//              of a wrong one, when the agent's type and the prompt's `mode:`, `round:`, `pr:`
+//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value. Every
+//              sub-agent call starts with `export SIMLOCK_GH_AGENT=<agent type>`, for the shim.
 //
 //   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
 //              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
@@ -64,7 +70,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bodyDefects } from "./body-rules.mjs";
+import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -98,6 +104,25 @@ const STRICT_AREAS = [
   /^src\/core\/cleanup\//,
   /^src\/core\/(?:registry|serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|device-root|physical-enrollment|startup-converger)\.ts$/,
 ];
+// why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
+// implementer's stage is its mode, and a refactor is tagged as a build.
+const TAG_ROLES = {
+  implementer: "implementer",
+  reviewer: "reviewer",
+  "hardware-verifier": "hardware-verifier",
+  "spec-reviewer": "spec",
+  "code-reviewer": "code",
+  "claims-reviewer": "claims",
+};
+// why: a build, an audit or a hardware run belongs to no review round.
+const ROUNDLESS = new Set(["implementer", "hardware-verifier"]);
+const MODE_STAGES = {
+  build: "build",
+  audit: "audit",
+  fix: "fix",
+  "hardware-fix": "hardware-fix",
+  refactor: "build",
+};
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
 const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
@@ -202,13 +227,6 @@ const AGENT_RULES = [
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
       "it ends.",
   },
-  {
-    when: (c) => (STAGES.has(c.type) || LENSES.has(c.type)) && !LEDGER.test(firstLine(c.prompt)),
-    reason:
-      "Refused: the prompt's first line is the ledger tag (toolchain.md, \"Review " +
-      'measurement"): `ledger: pr=<M> issue=<N> stage=<stage> round=<r> role=<role> ' +
-      "lens=<lens>`, `-` for a key that does not apply yet. Start the agent again with it.",
-  },
 ];
 // why: a model that pastes a brief pays for it twice and paraphrases it; the hook adds the file's
 // own bytes to the prompt the agent receives, and the caller's context keeps the short one.
@@ -238,10 +256,93 @@ const RULE_TEXT = {
 function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(ctx.prompt);
-  const text = PROMPT_TEXT[ctx.type]?.(ctx.prompt) ?? "";
-  if (text === "") return;
-  answer({ updatedInput: { ...args, prompt: `${ctx.prompt.trimEnd()}\n${text}` } });
+  const tagged = taggedPrompt(ctx);
+  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
+  if (text === "" && tagged.note === undefined) return;
+  const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
+  answer({
+    updatedInput: { ...args, prompt },
+    ...(tagged.note !== undefined && { additionalContext: tagged.note }),
+  });
+}
+
+// why: a refused spawn costs the orchestrator a turn, and its second try was refused again in 19
+// of 44 cases (transcripts 2026-11-01 to 28); the prompt's own lines usually say what the tag holds.
+function taggedPrompt(ctx) {
+  const first = firstLine(ctx.prompt);
+  if (TAG_ROLES[ctx.type] === undefined || LEDGER.test(first)) return { prompt: ctx.prompt };
+  const tag = ledgerTag(ctx.type, ctx.prompt, first);
+  if (tag.missing.length > 0) {
+    refuse(
+      'Refused: the prompt\'s first line is the ledger tag (toolchain.md, "Review measurement"). ' +
+        `For this ${ctx.type} it is \`${tag.line}\`, with ${tag.missing.join(" and ")} filled ` +
+        "in. Start the agent again with that line first.",
+    );
+  }
+  const body = ctx.prompt.replace(/^\s+/, "");
+  const rest = TAG_LIKE.test(first) ? body.slice(first.length).replace(/^\n/, "") : body;
+  return {
+    prompt: `${tag.line}\n${rest}`,
+    note: `The tool guard set this prompt's first line to \`${tag.line}\`, the ledger tag for this ${ctx.type}; write that line yourself next time.`,
+  };
+}
+
+// why: a first line that tried to be the tag (`[ledger #48 implement]`, `ledger: ... stage=implement`)
+// is replaced; any other first line is the prompt's own and stays under the tag.
+const TAG_LIKE = /^\[?\s*(?:ledger|deliver|delivery)\b/i;
+
+// why: each part is its text in the tag and, when the prompt does not give its value, the name
+// the refusal asks for; the text then holds the placeholder toolchain.md shows.
+function ledgerTag(type, prompt, first) {
+  const said = tagReader(prompt, first);
+  const lens = type === "code-reviewer" ? said("lens", /behaviour|tests|both/) : undefined;
+  const parts = [
+    tagNumbers(said("pr", /\d+/), said("issue", /\d+/)),
+    tagPart(
+      "stage",
+      tagStage(type, prompt, first),
+      "<build|audit|fix|hardware-fix>",
+      "the stage (the prompt's `mode:`)",
+    ),
+    tagPart(
+      "round",
+      said("round", /1|2|fix-check/) ?? (ROUNDLESS.has(type) ? "-" : undefined),
+      "<1|2|fix-check>",
+      "the round",
+    ),
+    tagPart("role", TAG_ROLES[type]),
+    tagPart("lens", lens ?? "-"),
+  ];
+  return {
+    line: `ledger: ${parts.map((part) => part.text).join(" ")}`,
+    missing: parts.flatMap((part) => part.missing),
+  };
+}
+
+// why: a wrong tag's own `key=value` comes first, then the prompt's `key: value` line.
+function tagReader(prompt, first) {
+  const tag = TAG_LIKE.test(first) ? first : "";
+  return (key, value) =>
+    new RegExp(`\\b${key}=#?(${value.source})(?=\\s|$)`).exec(tag)?.[1] ??
+    new RegExp(`^${key}:\\s*[\`#]?(${value.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
+}
+
+function tagNumbers(pr, issue) {
+  if (pr === undefined && issue === undefined)
+    return { text: "pr=<M> issue=<N>", missing: ["the PR or the issue number"] };
+  return { text: `pr=${pr ?? "-"} issue=${issue ?? "-"}`, missing: [] };
+}
+
+function tagPart(key, value, placeholder, name) {
+  if (value === undefined) return { text: `${key}=${placeholder}`, missing: [name] };
+  return { text: `${key}=${value}`, missing: [] };
+}
+
+function tagStage(type, prompt, first) {
+  if (type === "implementer") return MODE_STAGES[/^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1]];
+  if (type === "hardware-verifier") return "hardware";
+  return /\bstage=replay\b/.test(first) || /^replay:\s*true\b/m.test(prompt) ? "replay" : "review";
 }
 
 function answer(output) {
@@ -364,12 +465,169 @@ function inputsPatch(prompt) {
 }
 
 function commandRules(raw) {
-  const state = { dir: cwd, written: new Map() };
-  for (const cmd of parseShell(raw)) {
+  const commands = parseShell(raw);
+  shimRules(raw, commands);
+  const state = { dir: cwd };
+  for (const cmd of commands) {
     const { words, dynamic } = commandWords(cmd);
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(state, cmd, words, dynamic);
+      commandStep(state, words, dynamic);
   }
+}
+
+// why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
+// could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
+// gate's `pr-body-check.mjs` is the backstop for a body, PR #1944's author check for the hold.
+// why: every command the call runs, the script of a `bash|sh|zsh -c '...'` included: its words
+// come quoting removed and pieces joined, and a string stays one word, so `"PATH=x"` after
+// `export` is seen and a `grep 'export PATH'` pattern is not.
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+function allCommands(commands, depth = 0) {
+  return commands.flatMap((cmd) => {
+    const { words } = commandWords(cmd);
+    const at = words.indexOf("-c");
+    const nested =
+      depth < 3 && SHELLS.has(path.basename(words[0] ?? "")) && at !== -1 && words[at + 1]
+        ? allCommands(parseShell(words[at + 1]), depth + 1)
+        : [];
+    return [cmd, ...nested];
+  });
+}
+
+// why: a sub-agent's code the guard cannot read before it runs: `eval` or a file the same call
+// wrote and then sources, in a call that also writes with `gh` (helpers keep a test command in a
+// variable, or source an env file they wrote); a function named `gh`, in any call.
+function evasionRules(raw, commands, writes) {
+  const written = new Set();
+  for (const cmd of commands) {
+    const { words } = commandWords(cmd);
+    if (writes) evasionStep(path.basename(words[0] ?? ""), words, written);
+    noteWrites(cmd, words, written);
+  }
+  if (definesGh(raw)) {
+    refuse(
+      "Refused: this defines a function named `gh`, which would run in place of `.agents/shims/gh`, " +
+        "the `gh` that checks a body and a sub-agent's labels (delivery rules 12 and 17).",
+    );
+  }
+}
+
+// why: the files a command writes: its `>` and `>>` targets, and `tee`'s.
+function noteWrites(cmd, words, written) {
+  for (const r of cmd.redirects) if (r.op === ">" || r.op === ">>") written.add(r.target);
+  if (path.basename(words[0] ?? "") !== "tee") return;
+  for (const w of words.slice(1)) if (!w.startsWith("-")) written.add(w);
+}
+
+function evasionStep(name, words, written) {
+  if ((name === "source" || name === ".") && written.has(words[1])) {
+    refuse(
+      `Refused: this call writes \`${words[1]}\` and then sources it, so the guard cannot read ` +
+        "what runs. Run the commands themselves.",
+    );
+  }
+  if (name === "eval") {
+    refuse(
+      "Refused: `eval` runs text the guard cannot read before it runs. Run the command itself.",
+    );
+  }
+}
+
+// why: a definition starts a command (the call's start, after `;`, `&`, `|`, `(`, `{` or a line)
+// and names `gh` in any quoting, which zsh accepts (`"gh"() {`, `function 'gh' {`, `g\h ()`).
+// Strings and heredoc bodies are masked first, so a `function gh` grep looks for is data.
+function definesGh(raw) {
+  const masked = blanked(raw);
+  const re = /(?:^|[;&|({\n])\s*(?:function\s+([^\s;&|(){}]+)|([^\s;&|(){}=$]+)\s*\(\s*\))/g;
+  for (const m of masked.matchAll(re)) {
+    const name = m[1] ?? m[2];
+    const start = m.index + m[0].lastIndexOf(name);
+    if (unquotedWord(raw.slice(start, start + name.length)) === "gh") return true;
+  }
+  return false;
+}
+
+function unquotedWord(word) {
+  return word.replace(/\\(.)/g, "$1").replace(/["']/g, "");
+}
+
+function shimRules(raw, commands) {
+  const every = allCommands(commands);
+  const writes = every.some(writesWithGh);
+  if (subAgent) evasionRules(raw, every, writes);
+  if (!writes) return;
+  const found =
+    every.map(bypassIn).find(Boolean) ??
+    (definesGh(raw) ? "defines a function named `gh`" : undefined);
+  if (found === undefined) return;
+  refuse(
+    `Refused: this call ${found} and writes with \`gh\`, so the \`gh\` that runs may not be ` +
+      "`.agents/shims/gh`, which checks a body and a sub-agent's labels (delivery rules 12 and " +
+      "17). Run `gh` by its name, with the session's PATH, in a call that changes none of this.",
+  );
+}
+
+const DECLARERS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+const BYPASSES = [
+  [(c) => c.lead.some((w) => /^PATH\+?=/.test(w)), "sets PATH"],
+  [
+    (c) => DECLARERS.has(c.name) && c.words.slice(1).some((w) => /^PATH(?:\+?=|$)/.test(w)),
+    "sets PATH",
+  ],
+  [
+    (c) => c.name === "alias" && c.words.slice(1).some((w) => w.startsWith("gh=")),
+    "defines an alias named `gh`",
+  ],
+  [(c) => c.name === "hash" && /^-\w*p/.test(c.words[1] ?? ""), "runs `hash -p`"],
+  [(c) => c.name === "eval", "runs `eval`"],
+  [(c) => after(c.all, "command").some((w) => /^-\w*p/.test(w)), "runs `command -p`"],
+  [
+    (c) => after(c.all, "env").some((w) => /^(?:-\w*[iu]|--ignore-environment|--unset)/.test(w)),
+    "clears the environment with `env`",
+  ],
+];
+
+// why: what a command changes about which `gh` runs; a pure assignment counts as a lead word.
+function bypassIn(cmd) {
+  const { words } = commandWords(cmd);
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const c = { all: cmd.words, lead, words, name: path.basename(words[0] ?? "") };
+  return BYPASSES.find(([when]) => when(c))?.[1];
+}
+
+// why: the flags right after a wrapper (`command`, `env`), up to the program it starts.
+function after(all, wrapper) {
+  const at = all.findIndex((w) => path.basename(w) === wrapper);
+  if (at === -1) return [];
+  const end = all.findIndex((w, i) => i > at && !w.startsWith("-") && !/^\w+=/.test(w));
+  return all.slice(at + 1, end === -1 ? undefined : end);
+}
+
+// why: the `gh` of a command after any wrappers, flags and assignments, when it makes a call the
+// shim checks: a post or edit of an issue or PR (a body, a label flag), a `gh label` write, or an
+// api write that carries a body, labels, a GraphQL query or a payload. Cancelling a run is none.
+const GH_READS = new Set(["view", "list", "status", "diff", "checks", "checkout"]);
+function writesWithGh(cmd) {
+  const at = cmd.words.findIndex((w) => path.basename(w) === "gh");
+  if (at === -1) return false;
+  const gh = ghArgs(cmd.words.slice(at + 1));
+  if (gh.group === "issue" || gh.group === "pr" || gh.group === "label")
+    return !GH_READS.has(gh.verb);
+  return gh.group === "api" && apiSends(gh);
+}
+
+// why: with no method gh sends GET, or POST when the call has fields or a payload.
+function apiSends(gh) {
+  const input = ghFlagValues(gh, "--input").length > 0;
+  const fields = ghFlagValues(gh, "--field", "--raw-field");
+  const method =
+    ghFlagValues(gh, "--method").at(-1) ?? (input || fields.length > 0 ? "POST" : "GET");
+  if (method.toUpperCase() === "GET" && !input) return false;
+  return (
+    input ||
+    fields.some((f) => /^(?:body|labels(?:\[\])?|query)=/i.test(f)) ||
+    /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(gh.positionals[0] ?? "")
+  );
 }
 
 function changesDirectory(state, words, dynamic) {
@@ -378,11 +636,10 @@ function changesDirectory(state, words, dynamic) {
   return true;
 }
 
-function commandStep(state, cmd, words, dynamic) {
+function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
-  if (name === "cat" && cmd.stdin !== null) trackWrites(state, cmd);
   if (name === "git") gitRules(words, dynamic, state.dir);
-  if (name === "gh") ghRules({ words, dynamic, cmd, ...state, group: words[1], verb: words[2] });
+  if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
     refuse(
@@ -398,14 +655,6 @@ function runsScript(words, script) {
   if (at === -1) return false;
   const before = words.slice(0, at).filter((w) => !WRAPPERS.has(path.basename(w)));
   return before.every((w, i) => (i === 0 && path.basename(w) === "node") || w.startsWith("-"));
-}
-
-// why: a body file written by a heredoc earlier in the same command is not on disk yet.
-function trackWrites(state, cmd) {
-  for (const r of cmd.redirects) {
-    if (r.op === ">" || r.op === ">>")
-      state.written.set(path.resolve(state.dir, r.target), cmd.stdin);
-  }
 }
 
 const STASH_READS = new Set(["list", "show"]);
@@ -520,6 +769,12 @@ function rewritesRemote(word) {
 
 const GH_RULES = [
   {
+    when: (c) => c.words[0] !== "gh",
+    reason: (c) =>
+      `Refused: run \`gh\` by its name, not as \`${c.words[0]}\`: the \`gh\` first on PATH checks ` +
+      "a body before it is posted (delivery rule 12).",
+  },
+  {
     when: (c) =>
       c.group === "issue" &&
       c.verb === "edit" &&
@@ -535,12 +790,6 @@ const GH_RULES = [
       `Refused: agents never label their way into work (delivery rule 1): \`${workLabel(c)}\` is the ` +
       "maintainer's or the spec session's to set. Leave the label as it is and say in your " +
       "report what should change.",
-  },
-  {
-    when: (c) => subAgent && removesFastTrack(c),
-    reason:
-      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` " +
-      "(delivery rule 17). Leave the label and report why the PR is held.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -568,33 +817,8 @@ const GH_RULES = [
   },
 ];
 
-function ghRules(c) {
-  refuseFirst(GH_RULES, c);
-  const body = postedBody(c);
-  const defects = body === null ? [] : bodyDefects(body);
-  if (defects.length > 0) {
-    const reason = defects.join(" ");
-    refuse(`Refused: ${reason[0].toLowerCase()}${reason.slice(1)} Fix the body and post again.`);
-  }
-}
-
 function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
-}
-
-// why: without the label the exit check has nothing to check, so removing it is the bypass:
-// `--remove-label`, or a REST call that deletes the label or replaces the issue's labels.
-function removesFastTrack(c) {
-  if ((c.group === "issue" || c.group === "pr") && c.verb === "edit") {
-    return flagValues(c.words, ["--remove-label"])
-      .flatMap((v) => v.split(","))
-      .some((v) => v.trim() === "fast-track");
-  }
-  return (
-    c.group === "api" &&
-    c.words.some((w) => /\/issues\/\d+\/labels(?:\/fast-track)?$/.test(w)) &&
-    c.words.some((w) => /(?:^|=|^-X)(?:DELETE|PUT)$/i.test(w))
-  );
 }
 
 function prCreate(c) {
@@ -612,86 +836,6 @@ function restCreatesReadyPr(words) {
   const method = flagValues(words, ["-X", "--method"]).at(-1)?.toUpperCase();
   const post = (method ?? (fields.length > 0 ? "POST" : "GET")) === "POST";
   return post && !fields.some((f) => f.key === "draft" && f.value === "true");
-}
-
-const BODY_VERBS = ["comment", "create", "edit", "close"];
-const FIELD_FLAGS = ["-f", "-F", "--field", "--raw-field"];
-
-// why: a body is null when the command posts none; an unreadable one refuses here.
-function postedBody(c) {
-  if ((c.group === "issue" || c.group === "pr") && BODY_VERBS.includes(c.verb)) return issueBody(c);
-  if (c.group === "api") return apiBody(c);
-  return null;
-}
-
-function issueBody(c) {
-  const inline = c.verb === "close" ? ["--comment", "-c"] : ["--body", "-b"];
-  const files = c.verb === "close" ? [] : ["--body-file", "-F"];
-  for (let i = 3; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    if (inline.includes(flag)) return readable(c, valueAt, value ?? "");
-    if (files.includes(flag)) return bodyFile(c, readable(c, valueAt, value ?? ""));
-  }
-  return null;
-}
-
-function apiBody(c) {
-  for (let i = 2; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    const input =
-      flag === "--input" && value !== undefined ? inputBody(c, value, valueAt) : undefined;
-    if (input !== undefined) return input;
-    if (FIELD_FLAGS.includes(flag) && (value ?? "").startsWith("body="))
-      return fieldBody(c, flag, value, valueAt);
-  }
-  return null;
-}
-
-// why: undefined goes on to the next word, null stops at a file that holds no JSON.
-function inputBody(c, value, valueAt) {
-  try {
-    const json = JSON.parse(bodyFile(c, readable(c, valueAt, value)));
-    return typeof json?.body === "string" ? json.body : undefined;
-  } catch {
-    return null;
-  }
-}
-
-function fieldBody(c, flag, value, valueAt) {
-  const text = readable(c, valueAt, value).slice("body=".length);
-  const file = (flag === "-F" || flag === "--field") && text.startsWith("@");
-  return file ? bodyFile(c, text.slice(1)) : text;
-}
-
-function readable(c, valueAt, value) {
-  if (c.dynamic[valueAt]) unreadable();
-  return value;
-}
-
-function unreadable() {
-  refuse(
-    "Refused: the guard cannot read a body built by `$(...)`, a backtick or a variable, so it " +
-      "cannot check its shape (delivery rule 12). Write the body to a file and pass " +
-      "`--body-file <file>` (`-F body=@<file>` for `gh api`). A variable reads fine when this " +
-      "call sets it once, to a literal path, in a command of its own before the use.",
-  );
-}
-
-function bodyFile(c, file) {
-  if (file === "-") {
-    if (c.cmd.stdin === null || c.cmd.stdinDynamic) unreadable();
-    return c.cmd.stdin;
-  }
-  const at = path.resolve(c.dir, file.replace(/^~(?=\/|$)/, os.homedir()));
-  if (c.written.has(at)) return c.written.get(at);
-  try {
-    return fs.readFileSync(at, "utf8");
-  } catch {
-    return refuse(
-      `Refused: \`${file}\` does not exist yet, so the guard cannot check the body. Write the ` +
-        "file first, then post it in its own command.",
-    );
-  }
 }
 
 const SLOW_LANE_RULES = [
@@ -1047,9 +1191,53 @@ const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 if (tool === "Agent" || tool === "Task") agentRules();
 
 if (tool === "Bash") {
+  const mark = subAgent ? agentMark() : null;
   const call = subAgent ? stageCall(args.command ?? "") : { input: args, notes: [] };
   commandRules(call.input.command ?? "");
-  if (call.notes.length > 0)
+  if (subAgent) {
+    const marked = { ...call.input, command: `${mark}\n${call.input.command ?? ""}` };
+    answer({
+      updatedInput: marked,
+      ...(call.notes.length > 0 && { additionalContext: call.notes.join(" ") }),
+    });
+  } else if (call.notes.length > 0) {
     answer({ updatedInput: call.input, additionalContext: call.notes.join(" ") });
+  }
+}
+
+// why: the gh shim cannot tell a sub-agent's shell from the main session's, so each sub-agent
+// call exports the mark first; a call that names it (to unset or change it) is refused.
+function agentMark() {
+  if (allCommands(parseShell(args.command ?? "")).some(touchesMark)) {
+    refuse(
+      "Refused: this names `SIMLOCK_GH_AGENT`, which marks a sub-agent's `gh` calls for the label " +
+        "rules (delivery rule 17). The tool guard sets it on every call; leave it alone.",
+    );
+  }
+  const type = String(input.agent_type ?? "agent").replace(/[^\w.-]/g, "_");
+  return `export SIMLOCK_GH_AGENT=${type}`;
+}
+
+// why: `env -u SIMLOCK_GH_AGENT`, `-uSIMLOCK_GH_AGENT` or `--unset=SIMLOCK_GH_AGENT`.
+function envUnsetsMark(all) {
+  const at = all.findIndex((w) => path.basename(w) === "env");
+  if (at === -1) return false;
+  return all.slice(at + 1).some((w, i, rest) => {
+    if (!w.includes("SIMLOCK_GH_AGENT")) return false;
+    return /^(?:-\w*u|--unset=)/.test(w) || /^(?:-\w*u|--unset)$/.test(rest[i - 1] ?? "");
+  });
+}
+
+// why: what can change the mark: an assignment to it, `unset`, a declaration or `env -u` naming
+// it, or an `unset` the guard cannot read; a grep pattern or a printed string that names it is no
+// such command.
+function touchesMark(cmd) {
+  const { words, dynamic } = commandWords(cmd);
+  const mark = (w) => /^SIMLOCK_GH_AGENT(?:\+?=|$)/.test(w);
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const name = path.basename(words[0] ?? "");
+  if (lead.some(mark) || envUnsetsMark(cmd.words)) return true;
+  if (name === "unset" && dynamic.some(Boolean)) return true;
+  return (name === "unset" || DECLARERS.has(name)) && words.slice(1).some(mark);
 }
 process.exit(0);

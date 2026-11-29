@@ -32,6 +32,20 @@
 // or any `z.record(` fails (always-in-scope 8), unless a `why:` comment sits right above it or
 // its whole top-level declaration moved verbatim (whitespace, comments and trailing commas aside)
 // from another `src/contract/` file, one removal excusing one addition.
+// A test of a `.agents/scripts` file (it names the folder) also fails on the traps of the Windows
+// CI job, where an added line
+//
+//   fake        passes `writeFakeCommand` a command the script under test (or a `./*.mjs` it
+//               imports) runs with an option first (`["pmset", "-g", ...]`), outside a
+//               `process.platform` guard: the fake there is a copy of node, which takes the option
+//               as its own; or calls `fakeCommandEnv` or `writeFakeCommand` in a file that never
+//               calls the other
+//   crlf        quotes, in a string, a line of the test's own text followed by a closing quote,
+//               in a file that checks a repository out through git (`clone`, `worktree add`)
+//               and never sets `core.autocrlf`: Git for Windows checks it out with CRLF
+//   identity    calls git directly with `commit`, `merge`, `cherry-pick`, `rebase`, `am` or
+//               `revert` and no `user.name`/`user.email` (or `GIT_AUTHOR_NAME`) in the call
+//
 // A pin (`*.pin.test.ts`) is skipped: only testing rule 2 binds it, and its PR deletes it
 // (delivery rule 18).
 // Strings and comments are never read as code, so a fixture in a string is no finding.
@@ -53,6 +67,10 @@ const MESSAGES = {
     "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)",
   internal:
     'a test of an internal file says which reason holds in a "why:" comment above its first describe (pure logic with many cases, an ordering the surface cannot force, or a part of a decomposed module), or tests through index.ts (testing 6)',
+  fake: "on Windows a fake command is a copy of node.exe: build it with writeFakeCommand(dir, name, source) and run the script with fakeCommandEnv(dir), both; a fake the script calls with an option first (pmset -g) never runs there, so keep that case off win32 with process.platform or give the script its input another way (Windows CI)",
+  crlf: "Git for Windows checks this repository out with CRLF, so a line the script quotes from a checked-out file ends in \\r there: set core.autocrlf true on the checkout here so this host sees it too, and trim the line in the script (Windows CI)",
+  identity:
+    "Windows CI's git has no identity, and a commit or merge refuses without one: give this git call -c user.name=t -c user.email=t@t (Windows CI)",
   bound:
     'bound this wire input with .max(), .length() or .regex(), or say why it needs none in a "why:" comment right above (always-in-scope 8)',
 };
@@ -119,7 +137,139 @@ function testFindings(changed, split) {
     });
   const internal = internalImportLine(source, split.imported);
   if (internal !== undefined) out.push({ path: source.file, line: internal, rule: "internal" });
+  if (SCRIPT_TEST.test(source.text)) out.push(...windowsFindings(source));
   return out;
+}
+
+const SCRIPT_TEST = /["']\.agents["']\s*,\s*["']scripts["']|\.agents\/scripts\//;
+const GIT_WRITES = /["'`](?:commit|merge|cherry-pick|rebase|am|revert)["'`]/;
+const GIT_IDENTITY = /user\.name|user\.email|GIT_AUTHOR_NAME|GIT_COMMITTER_NAME/;
+const WINDOWS_RULES = [
+  { rule: "fake", lines: fakeOptionLines },
+  { rule: "fake", lines: fakePairLines },
+  { rule: "crlf", lines: crlfLines },
+  { rule: "identity", lines: identityLines },
+];
+
+// why: each rule returns the lines of the file it breaks; only the lines the diff adds count.
+function windowsFindings(source) {
+  return WINDOWS_RULES.flatMap(({ rule, lines }) =>
+    lines(source)
+      .filter((range) => range.some((n) => source.added.has(n)))
+      .map((range) => ({ path: source.file, line: range.find((n) => source.added.has(n)), rule })),
+  );
+}
+
+// why: a call as the lines it spans, from its name to its closing bracket.
+function calls(source, name) {
+  return [...source.code.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].map((m) => {
+    const open = m.index + m[0].length - 1;
+    const end = closing(source.code, open);
+    return {
+      text: source.text.slice(m.index, end),
+      range: lineRange(source.starts, { start: m.index, end }),
+    };
+  });
+}
+
+function fakeOptionLines(source) {
+  const runs = scriptsUnderTest(source.text).join("\n");
+  return calls(source, "writeFakeCommand")
+    .filter((call) => {
+      const name = /^[^,]+,\s*["'`]([\w.-]+)["'`]/.exec(
+        call.text.slice(call.text.indexOf("(") + 1),
+      )?.[1];
+      return (
+        name !== undefined && runsWithOption(runs, name) && !platformGuarded(source, call.range[0])
+      );
+    })
+    .map((call) => call.range);
+}
+
+function runsWithOption(scripts, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`["'\`]${escaped}["'\`]\\s*,\\s*\\[?\\s*["'\`]-`).test(scripts);
+}
+
+function platformGuarded(source, line) {
+  return source.codeLines
+    .slice(Math.max(0, line - 4), line)
+    .some((l) => /\bprocess\.platform\b/.test(l));
+}
+
+// why: the scripts the test names, and the `./*.mjs` files they import, at the linted revision.
+function scriptsUnderTest(text) {
+  const seen = new Map();
+  const todo = [...text.matchAll(/["'`]([\w.-]+\.(?:mjs|sh))["'`]/g)].map(
+    (m) => `.agents/scripts/${m[1]}`,
+  );
+  while (todo.length > 0) {
+    const file = todo.pop();
+    if (seen.has(file)) continue;
+    const script = head === undefined ? workingText(file) : revisionText(head, file);
+    seen.set(file, script);
+    for (const m of script.matchAll(/from\s+["']\.\/([\w.-]+\.mjs)["']/g))
+      todo.push(`.agents/scripts/${m[1]}`);
+  }
+  return [...seen.values()];
+}
+
+function fakePairLines(source) {
+  const env = calls(source, "fakeCommandEnv");
+  const fakes = calls(source, "writeFakeCommand");
+  if (env.length > 0 === fakes.length > 0) return [];
+  return [...env, ...fakes].map((call) => call.range);
+}
+
+function crlfLines(source) {
+  const checksOut = source.text
+    .split("\n")
+    .some(
+      (l) => /\bgit\b/.test(l) && /["'`]clone["'`]|["'`]worktree["'`]\s*,\s*["'`]add["'`]/.test(l),
+    );
+  if (!checksOut || /core\.autocrlf/.test(source.text)) return [];
+  const strings = literals(source);
+  const written = ownLines(strings);
+  return strings
+    .filter((literal) => literal.body.split("\\n").some((piece) => quotesLine(piece, written)))
+    .map((literal) => [lineOf(source.starts, literal.at)]);
+}
+
+// why: string and template literals of the file with their offsets; masked code says where one is.
+function literals(source) {
+  return [...source.text.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g)]
+    .filter((m) => source.code[m.index] === m[0][0])
+    .map((m) => ({ at: m.index, body: m[0].slice(1, -1) }));
+}
+
+// why: each line of the file's strings with at least 12 fixed characters, a `${...}` read as any text.
+function ownLines(strings) {
+  const pieces = new Set(strings.flatMap((l) => l.body.split("\\n").map((p) => p.trim())));
+  return [...pieces]
+    .filter((p) => p.replace(/\$\{[^}]*\}/g, "").length >= 12)
+    .map(
+      (p) =>
+        new RegExp(
+          p
+            .split(/\$\{[^}]*\}/)
+            .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".+?"),
+        ),
+    );
+}
+
+function quotesLine(piece, written) {
+  return written.some((re) => {
+    const m = re.exec(piece);
+    return m !== null && piece.trim() !== m[0] && /^["'`]/.test(piece.slice(m.index + m[0].length));
+  });
+}
+
+function identityLines(source) {
+  return calls(source, "(?:execFileSync|spawnSync|execFile|spawn)")
+    .filter((call) => /^\w+\s*\(\s*["'`]git["'`]\s*,/.test(call.text))
+    .filter((call) => GIT_WRITES.test(call.text) && !GIT_IDENTITY.test(call.text))
+    .map((call) => call.range);
 }
 
 function boundsRealTime(codeLines, n) {
