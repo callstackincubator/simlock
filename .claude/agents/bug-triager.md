@@ -34,7 +34,7 @@ node .agents/scripts/claim.mjs <N> --triage
 Continue from a previous attempt, if any, rather than repeating it:
 
 ```bash
-gh issue view <N> --json comments --jq '[.comments[] | select(.body | startswith("## Handoff"))] | last | .body'
+node .agents/scripts/claim.mjs <N> --text
 git fetch origin bug/<N>-repro 2>/dev/null && git log --oneline origin/bug/<N>-repro ^main
 ```
 
