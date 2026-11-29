@@ -227,8 +227,8 @@ function bodyEnd(codeLines, first, indent) {
   for (let i = first + 1; i < codeLines.length; i++) {
     const m = /^([ \t]*)(\S)/.exec(codeLines[i]);
     if (m === null || m[1].length > indent) continue;
-    // why: `): Promise<T> {` closes a wrapped signature and opens the body, so the body goes on.
-    if (")]".includes(m[2]) && /(?:[{([]|=>)\s*$/.test(codeLines[i])) continue;
+    // why: `): Promise<T> {` or `}: Opts): T => {` closes a wrapped signature and opens the body.
+    if (")]}".includes(m[2]) && /(?:[{([]|=>)\s*$/.test(codeLines[i])) continue;
     return ")]}".includes(m[2]) ? i : i - 1;
   }
   return codeLines.length - 1;

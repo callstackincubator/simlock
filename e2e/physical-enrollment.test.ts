@@ -367,4 +367,18 @@ describe("simlock device remove", () => {
     });
     expect(await env.driverLog.calls()).toEqual([]);
   });
+
+  it("then device add writes a new record with a new registry ID and reenrolled false, and the old record stays deleted", async () => {
+    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
+    const first = await add(env, "ios", UDID);
+    expect((await env.cli(["device", "remove", UDID])).code).toBe(0);
+
+    const second = await add(env, "ios", UDID);
+
+    expect(second.id).not.toBe(first.id);
+    expect(second.reenrolled).toBe(false);
+    const byId = new Map((await rows(env)).map((row) => [row.id, row.state]));
+    expect(byId.get(first.id)).toBe("deleted");
+    expect(byId.get(second.id)).toBe("ready");
+  });
 });

@@ -565,6 +565,49 @@ describe("gateway fleet", () => {
     expect(grant.lease.worker?.label).toBe("worker-new");
   });
 
+  it("pins a join token to the first worker that joins with it, refuses a second worker with it as worker-mismatch, and lists the token with the first worker's id", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const minted = await gateway.cli(["token", "create", "--role", "worker"]);
+    const { secret, token } = minted.json as { secret: string; token: { id: string } };
+    const uplink = { token: secret, url: `ws://127.0.0.1:${port}` };
+    await withDaemon({ configOverrides: { gateway: { ...uplink, label: "first" } } });
+    const [first] = await waitForWorkers(
+      gateway,
+      (workers) => workers.length === 1 && workers[0]?.connection === "connected",
+      "the first worker joined",
+    );
+
+    await withDaemon({ configOverrides: { gateway: { ...uplink, label: "second" } } });
+
+    let rejected: { reason?: string; workerId?: string; label?: string } | undefined;
+    await waitFor(
+      async () => {
+        rejected = (await gateway.events()).find((event) => event.event === "worker.rejected")
+          ?.payload as typeof rejected;
+        return rejected !== undefined;
+      },
+      { label: "the gateway reported the second worker's refused uplink", timeout: 20_000 },
+    );
+    expect(rejected).toMatchObject({
+      label: "second",
+      reason: "worker-mismatch",
+      workerId: expect.any(String),
+    });
+    expect(rejected?.workerId).not.toBe(first?.id);
+    const listed = await gateway.cli(["token", "list"]);
+    expect(listed.code, listed.stderr).toBe(0);
+    expect((listed.json as { tokens: unknown[] }).tokens).toEqual([
+      expect.objectContaining({ id: token.id, workerId: first?.id }),
+    ]);
+    expect((await listWorkers(gateway)).map((worker) => [worker.label, worker.connection])).toEqual(
+      [["first", "connected"]],
+    );
+  });
+
   it("through a gateway, a caller-chosen lease ID comes back with no worker prefix, renews and releases by that ID, and a second request for it is LEASE_ID_TAKEN", async () => {
     const { env: gateway, port } = await withHttpDaemon((port) => ({
       configOverrides: { http: { host: "127.0.0.1", port } },
