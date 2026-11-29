@@ -64,26 +64,7 @@ if (pr === null) entryCheck();
 else exitCheck();
 
 function entryCheck() {
-  const holds = [];
-  if (issue.state !== "open") holds.push("the issue is closed");
-  if (!labels.includes("bug:new")) {
-    holds.push(
-      `it carries ${labels.filter((l) => /^\w+:/.test(l)).join(", ") || "no state label"}, not bug:new`,
-    );
-  }
-  if (issue.assignees.length > 0) {
-    holds.push(`it is assigned to ${issue.assignees.map((a) => a.login).join(", ")}`);
-  }
-  const comments = paged(`issues/${number}/comments`);
-  const at = comments.findLastIndex((c) => fastTrackFacts(c.body) !== null);
-  if (at === -1) holds.push("it has no triage report");
-  else if (!canWrite(comments[at])) {
-    holds.push("its newest triage report is not from an account that can write to the repo");
-  } else {
-    holds.push(...factHolds(fastTrackFacts(comments[at].body)));
-    const agents = (c) => canWrite(c) && writtenByAgent(c.body);
-    if (!comments.slice(at + 1).every(agents)) holds.push("a person commented after the report");
-  }
+  const holds = [...stateHolds(), ...reportHolds()];
   if (!exists(`branches/bug/${number}-repro`)) holds.push(`bug/${number}-repro does not exist`);
   if (holds.length > 0) held(holds);
   // why: an outsider's report is text nobody with write access wrote, and the fix follows it;
@@ -101,6 +82,33 @@ function entryCheck() {
   // gets a 404, which is the state both want.
   exists(`issues/${number}/labels/bug:new`, "DELETE");
   console.log(`fast-track: #${number} is bug:ready${review}`);
+}
+
+function stateHolds() {
+  const holds = [];
+  if (issue.state !== "open") holds.push("the issue is closed");
+  if (!labels.includes("bug:new")) {
+    holds.push(
+      `it carries ${labels.filter((l) => /^\w+:/.test(l)).join(", ") || "no state label"}, not bug:new`,
+    );
+  }
+  if (issue.assignees.length > 0) {
+    holds.push(`it is assigned to ${issue.assignees.map((a) => a.login).join(", ")}`);
+  }
+  return holds;
+}
+
+function reportHolds() {
+  const comments = paged(`issues/${number}/comments`);
+  const at = comments.findLastIndex((c) => fastTrackFacts(c.body) !== null);
+  if (at === -1) return ["it has no triage report"];
+  if (!canWrite(comments[at])) {
+    return ["its newest triage report is not from an account that can write to the repo"];
+  }
+  const holds = factHolds(fastTrackFacts(comments[at].body));
+  const agents = (c) => canWrite(c) && writtenByAgent(c.body);
+  if (!comments.slice(at + 1).every(agents)) holds.push("a person commented after the report");
+  return holds;
 }
 
 function canWrite(written) {
