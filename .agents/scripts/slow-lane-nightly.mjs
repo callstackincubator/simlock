@@ -36,32 +36,18 @@ export const MARKER = "slow-nightly:";
 const CONTRACT_TEST = "src/drivers/driver-contract-real.test.ts";
 const RECORDINGS = "src/drivers/recordings";
 const CONTRACT = [
-  [
-    "env",
-    "SIMLOCK_DRIVER_CONTRACT=all",
-    `SIMLOCK_RECORD_TOOLS=${RECORDINGS}`,
-    "pnpm",
-    "exec",
-    "vitest",
-    "run",
-    "--project",
-    "unit",
-    "--tags-filter=slow",
-    CONTRACT_TEST,
-  ],
-  [
-    "env",
-    "SIMLOCK_RECORD_TOOLS=1",
-    "pnpm",
-    "exec",
-    "vitest",
-    "run",
-    "--project",
-    "unit",
-    "src/drivers/record-tools.test.ts",
-  ],
-  ["pnpm", "exec", "vitest", "run", "--config", "src/drivers/recording-diff.config.ts"],
+  {
+    env: { SIMLOCK_DRIVER_CONTRACT: "all", SIMLOCK_RECORD_TOOLS: RECORDINGS },
+    args: ["exec", "vitest", "run", "--project", "unit", "--tags-filter=slow", CONTRACT_TEST],
+  },
+  {
+    env: { SIMLOCK_RECORD_TOOLS: "1" },
+    args: ["exec", "vitest", "run", "--project", "unit", "src/drivers/record-tools.test.ts"],
+  },
+  { env: {}, args: ["exec", "vitest", "run", "--config", "src/drivers/recording-diff.config.ts"] },
 ];
+const shown = (step) =>
+  [...Object.entries(step.env).map(([k, v]) => `${k}=${v}`), "pnpm", ...step.args].join(" ");
 const CONTRACT_WAIT_MS = 60 * 60_000;
 
 const run = (cmd, args, cwd) =>
@@ -95,7 +81,7 @@ function plan(root) {
   files.forEach((file, i) => console.log(`  ${i + 1}. scripts/slow-e2e.sh ${file}`));
   const onMain = run("git", ["cat-file", "-e", `${sha}:${CONTRACT_TEST}`], root).status === 0;
   if (!onMain) console.log(`then not run: driver contract: ${CONTRACT_TEST} is not on main yet`);
-  else for (const step of CONTRACT) console.log(`then, holding the lane lock: ${step.join(" ")}`);
+  else for (const step of CONTRACT) console.log(`then, holding the lane lock: ${shown(step)}`);
 }
 
 function stateDir() {
@@ -214,20 +200,18 @@ export function contractStep(root, statePath) {
   mkdirSync(env.TMPDIR, { recursive: true });
   let status = "passed";
   try {
-    for (const [cmd, ...args] of CONTRACT) {
-      const done = spawnSync(cmd, args, {
+    for (const step of CONTRACT) {
+      const done = spawnSync("pnpm", step.args, {
         cwd: root,
-        env,
+        env: { ...env, ...step.env },
         encoding: "utf8",
         timeout: CONTRACT_WAIT_MS,
       });
-      writeFileSync(
-        log,
-        `$ ${[cmd, ...args].join(" ")}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`,
-        { flag: "a" },
-      );
+      writeFileSync(log, `$ ${shown(step)}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`, {
+        flag: "a",
+      });
       if (done.status !== 0) {
-        status = `failed: ${[cmd, ...args].slice(-1)[0]} exited ${done.status ?? "on its timeout"}`;
+        status = `failed: ${shown(step)} exited ${done.status ?? "on its timeout"}`;
         break;
       }
     }

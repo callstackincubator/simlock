@@ -1,0 +1,179 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+const SCRIPT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  ".agents",
+  "scripts",
+  "slow-lane-triage.mjs",
+);
+
+const FILE = "e2e/slow-ios-foldable.test.ts";
+const TITLE = "iOS foldable simulator stream > a viewer of a leased Duo sees the cover folded";
+
+// why: the lines the progress reporter and the lane script write, as a real lane log holds them.
+function laneLog(error: string, { load = "3.0", state = "failed" } = {}): string {
+  return [
+    `2026-11-27T18:40:00.000Z SLOW ARGS ["${FILE}"]`,
+    `2026-11-27T18:44:00.000Z SLOW START ${FILE} > ${TITLE}`,
+    `2026-11-27T18:45:00.000Z SLOW LOAD ${load} on 12 cores`,
+    `2026-11-27T18:46:30.000Z SLOW END ${state} 150s ${FILE} > ${TITLE}`,
+    `2026-11-27T18:46:30.000Z SLOW ERROR ${error}`,
+    "",
+  ].join("\n");
+}
+
+interface Case {
+  readonly log: string;
+  readonly changed?: readonly string[];
+  readonly flaky?: readonly { number: number; title: string; body: string }[];
+  readonly known?: readonly { file: string; name: string; commit: string; issue: number }[];
+  readonly baseLog?: string;
+  readonly extra?: readonly string[];
+}
+
+function triage(c: Case) {
+  const dir = mkdtempSync(join(tmpdir(), "slow-triage-"));
+  const path = (name: string, text: string) => {
+    const file = join(dir, name);
+    writeFileSync(file, text);
+    return file;
+  };
+  const args = [
+    SCRIPT,
+    path("run.log", c.log),
+    "--base",
+    "abc123",
+    "--changed",
+    path("changed.txt", (c.changed ?? ["src/core/lease.ts"]).join("\n")),
+    "--flaky",
+    path("flaky.json", JSON.stringify(c.flaky ?? [])),
+    "--known",
+    path("known.json", JSON.stringify({ tests: c.known ?? [] })),
+    ...(c.baseLog === undefined ? [] : ["--base-log", path("base.log", c.baseLog)]),
+    ...(c.extra ?? []),
+  ];
+  const result = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 30_000 });
+  return {
+    status: result.status,
+    lines: result.stdout.replaceAll("\r\n", "\n").trim().split("\n"),
+    stderr: result.stderr,
+  };
+}
+
+describe("slow-lane-triage.mjs", () => {
+  it("prints none when the run failed nothing", () => {
+    expect(triage({ log: laneLog("", { state: "passed" }) }).lines).toEqual(["none"]);
+  });
+
+  it("classes a test an open flaky-test issue names by its file and a quoted title as flaky, before anything else", () => {
+    const result = triage({
+      log: laneLog("expected { height: 720 } to match object { height: 506 }", { load: "150" }),
+      changed: [FILE],
+      flaky: [
+        {
+          number: 1941,
+          title: "flaky: slow-ios-foldable.test.ts Duo viewer test fails at a different line",
+          body: 'test "a viewer of a leased Duo sees the cover folded…" fails some runs',
+        },
+      ],
+    });
+
+    expect(result.lines).toEqual([`flaky ${FILE} > ${TITLE}: #1941 names it`]);
+  });
+
+  it("does not class a test flaky when the issue on its file quotes another test's title", () => {
+    const result = triage({
+      log: laneLog("boom"),
+      flaky: [
+        {
+          number: 7,
+          title: "flaky: slow-ios-foldable.test.ts",
+          body: 'test "taps land at their fraction" fails',
+        },
+      ],
+      baseLog: laneLog("boom", { state: "passed" }),
+    });
+
+    expect(result.lines).toEqual([`reach ${FILE} > ${TITLE}: passes at the merge base`]);
+  });
+
+  it("classes a test the nightly run on main failed as base, naming the commit and its issue", () => {
+    const result = triage({
+      log: laneLog("boom"),
+      changed: [FILE],
+      known: [{ file: FILE, name: TITLE, commit: "0123456789abcdef", issue: 1950 }],
+    });
+
+    expect(result.lines).toEqual([
+      `base ${FILE} > ${TITLE}: the nightly run on main failed it at 012345678 (#1950)`,
+    ]);
+  });
+
+  it("classes a test that failed over 2 load per core as load, whatever its error, and --no-load turns that off", () => {
+    const log = laneLog("agent-device fold open failed: The simulator reported no panel table", {
+      load: "131.9",
+    });
+
+    expect(triage({ log, changed: [FILE] }).lines).toEqual([
+      `load ${FILE} > ${TITLE}: load 131.9 on 12 cores, over 2 per core`,
+    ]);
+    expect(triage({ log, changed: [FILE], extra: ["--no-load"] }).lines).toEqual([
+      `reach ${FILE} > ${TITLE}: the PR changed ${FILE}`,
+    ]);
+  });
+
+  it("classes a missed withinBudget bound or a wait over 1 load per core as load, and an assertion there not", () => {
+    const budget = laneLog(
+      "SLOW BUDGET the stream's switch: 16163 ms of 10000 ms (5000 ms x 2.00, load 18.0 on 12 cores): expected 16163 to be less than or equal to 10000",
+      { load: "18" },
+    );
+    const assertion = laneLog("expected 143 to be +0", { load: "18" });
+
+    expect(triage({ log: budget }).lines[0]).toBe(
+      `load ${FILE} > ${TITLE}: load 18 on 12 cores, and it failed a bound or a wait`,
+    );
+    expect(triage({ log: assertion, changed: [FILE] }).lines[0]).toBe(
+      `reach ${FILE} > ${TITLE}: the PR changed ${FILE}`,
+    );
+  });
+
+  it("takes the load from --load and --cores when the log has no load line", () => {
+    const log = laneLog("waitFor timed out after 30000ms").replace(/^.*SLOW LOAD.*\n/m, "");
+
+    expect(triage({ log, extra: ["--load", "125.3", "--cores", "12"] }).lines[0]).toBe(
+      `load ${FILE} > ${TITLE}: load 125.3 on 12 cores, over 2 per core`,
+    );
+  });
+
+  it("sorts a test the PR did not change by its run at the merge base: failed there is base, passed there is reach", () => {
+    expect(triage({ log: laneLog("boom"), baseLog: laneLog("boom at base") }).lines).toEqual([
+      `base ${FILE} > ${TITLE}: fails at the merge base too: boom at base`,
+    ]);
+    expect(
+      triage({ log: laneLog("boom"), baseLog: laneLog("", { state: "passed" }) }).lines,
+    ).toEqual([`reach ${FILE} > ${TITLE}: passes at the merge base`]);
+  });
+
+  it("leaves a test the PR did not change and no rerun sorted as unsorted, with the rerun that sorts it", () => {
+    expect(triage({ log: laneLog("boom") }).lines).toEqual([
+      `unsorted ${FILE} > ${TITLE}: the PR did not change its file; run it at the merge base`,
+      `  rerun at abc123: scripts/slow-e2e.sh ${FILE} -t "iOS foldable simulator stream a viewer of a leased Duo sees the cover folded" --bail=1`,
+    ]);
+  });
+
+  it("exits 64 with its usage on an unknown flag", () => {
+    const result = triage({ log: laneLog("boom"), extra: ["--nope"] });
+
+    expect([result.status, result.stderr]).toEqual([
+      64,
+      expect.stringContaining("usage: scripts/slow-e2e.sh triage <log>"),
+    ]);
+  });
+});
