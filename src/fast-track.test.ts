@@ -27,6 +27,17 @@ interface World {
   readonly files?: readonly string[];
   readonly prComments?: readonly string[];
   readonly permissions?: Readonly<Record<string, string>>;
+  readonly reporter?: string;
+  readonly paused?: string;
+  readonly merged?: readonly Merged[];
+}
+
+// why: a closed PR as the cap reads it: its branch, how long ago it merged (never, when
+// absent), and the labels of the bug the branch names.
+interface Merged {
+  readonly ref: string;
+  readonly hoursAgo?: number;
+  readonly labels?: readonly string[];
 }
 
 // why: the fake answers the REST calls the script makes on issue 5 and PR 9, and records every
@@ -41,7 +52,16 @@ const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
 const missing = () => { process.stderr.write("gh: Not Found (HTTP 404)\n"); process.exit(1); };
 const page = (items) => (args.includes("page=1") ? items : []);
-if (method === "GET" && at === "issues/5") out({ state: world.state, labels: world.labels.map((name) => ({ name })), assignees: world.assignees.map((login) => ({ login })) });
+if (method === "GET" && at === "actions/variables/AGENTS_PAUSED") {
+  if (world.paused === undefined) missing();
+  process.stdout.write(world.paused + "\n");
+  process.exit(0);
+}
+if (method === "GET" && at === "issues/5") out({ state: world.state, user: { login: world.reporter }, labels: world.labels.map((name) => ({ name })), assignees: world.assignees.map((login) => ({ login })) });
+const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
+if (method === "GET" && at === "pulls") out(page(world.merged.map((m) => ({ head: { ref: m.ref }, merged_at: m.hoursAgo === undefined ? null : ago(m.hoursAgo), updated_at: ago(m.hoursAgo ?? 1) }))));
+const fixed = world.merged.find((m) => "issues/" + m.ref.slice(4) === at);
+if (method === "GET" && fixed !== undefined) out({ labels: (fixed.labels ?? ["fast-track"]).map((name) => ({ name })) });
 if (method === "GET" && at === "issues/5/comments") out(page(world.comments.map((c) => (typeof c === "string" ? { body: c, user: { login: "ann" }, author_association: "MEMBER" } : { body: c.body, user: { login: c.by }, author_association: "MEMBER" }))));
 const who = /^collaborators\/(.+)\/permission$/.exec(at);
 if (method === "GET" && who !== null) world.permissions[who[1]] === undefined ? missing() : out({ permission: world.permissions[who[1]] });
@@ -93,6 +113,8 @@ function fastTrack(world: World, ...args: string[]) {
     files: ["src/leasing/a.ts", "src/leasing/a.test.ts"],
     prComments: [],
     permissions: { ann: "write", bob: "admin", eve: "read" },
+    reporter: "ann",
+    merged: [],
     ...world,
   };
   writeFileSync(join(dir, "world.json"), JSON.stringify(filled));
@@ -122,6 +144,31 @@ describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
     expect(pass).toEqual({ status: 0, out: "fast-track: #5 would be bug:ready\n", calls: "" });
     expect(hold).toMatchObject({ status: 1, calls: "" });
     expect(hold.out).toContain("fast-track: #5 held: One fix: no — two ways");
+  });
+
+  it("also labels fast-track-review a bug whose reporter cannot write to the repo", () => {
+    const outsider = fastTrack({ reporter: "eve" });
+    const unknown = fastTrack({ reporter: "gone" }, "--dry-run");
+
+    expect(outsider.status).toBe(0);
+    expect(outsider.out).toBe(
+      "fast-track: #5 is bug:ready and fast-track-review (reported by eve, who cannot write to the repo: the maintainer merges the fix)\n",
+    );
+    expect(outsider.calls).toBe(
+      "POST labels[]=bug:ready labels[]=fast-track labels[]=fast-track-review\nDELETE \n",
+    );
+    expect(unknown).toMatchObject({ status: 0, calls: "" });
+    expect(unknown.out).toContain("would be bug:ready and fast-track-review (reported by gone,");
+  });
+
+  it("holds every bug and changes no label while agents are paused", () => {
+    const result = fastTrack({ paused: "main is red" });
+
+    expect(result).toEqual({
+      status: 1,
+      out: "fast-track: #5 held: agents are paused: main is red. Resume: gh variable delete AGENTS_PAUSED\n",
+      calls: "",
+    });
   });
 
   it("reads the newest report, and passes a person's comments before it and an agent's after it", () => {
@@ -235,6 +282,47 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
     expect(result.status).toBe(1);
     expect(result.out).toContain(why);
     expect(result.out).toContain("Remove the fast-track label from #5");
+  });
+
+  it("holds the fix of a bug labelled fast-track-review, whatever its size, and with fast-track removed", () => {
+    const both = fastTrack(
+      { labels: ["bug:ready", "fast-track", "fast-track-review"] },
+      "--pr",
+      "9",
+    );
+    const alone = fastTrack({ labels: ["bug:ready", "fast-track-review"] }, "--pr", "9");
+
+    expect(both.status).toBe(1);
+    expect(both.out).toBe(
+      "fast-track: #5 held: its reporter cannot write to the repo, so the maintainer merges PR #9. " +
+        "Remove the fast-track-review and fast-track labels from #5 to let it merge.\n",
+    );
+    expect(alone.status).toBe(1);
+    expect(alone.out).toContain("Remove the fast-track-review label from #5 to let it merge.");
+  });
+
+  it("holds the ninth fix of a fast-tracked bug in 24 hours, and passes the eighth", () => {
+    const day = (count: number): Merged[] => [
+      { ref: "bug/100", hoursAgo: 25 },
+      { ref: "bug/101", hoursAgo: 2, labels: ["bug:ready"] },
+      { ref: "task/102", hoursAgo: 2 },
+      { ref: "bug/103" },
+      ...Array.from({ length: count }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: i + 1 })),
+    ];
+
+    expect(fastTrack({ ...tracked, merged: day(7) }, "--pr", "9").status).toBe(0);
+    const ninth = fastTrack({ ...tracked, merged: day(8) }, "--pr", "9");
+    expect(ninth.status).toBe(1);
+    expect(ninth.out).toContain(
+      "8 fast-track fixes merged in the last 24 hours (#200, #201, #202, #203, #204, #205, #206, #207), the most a day takes. " +
+        "Remove the fast-track label from #5",
+    );
+  });
+
+  it("does not count merges for a bug the maintainer set ready", () => {
+    const merged = Array.from({ length: 9 }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: 1 }));
+
+    expect(fastTrack({ labels: ["bug:ready"], merged }, "--pr", "9").status).toBe(0);
   });
 
   it("does not hold a fix for an HTTP test file", () => {

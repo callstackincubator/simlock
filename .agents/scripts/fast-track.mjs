@@ -13,14 +13,20 @@
 // from such an account. It then
 // adds `bug:ready` and `fast-track`, removes `bug:new`, prints `fast-track: #<n> is bug:ready`
 // and exits 0. Otherwise it changes nothing, prints `fast-track: #<n> held: <reasons>` and
-// exits 1. With `--dry-run` a pass prints `fast-track: #<n> would be bug:ready` instead.
+// exits 1. With `--dry-run` a pass prints `fast-track: #<n> would be bug:ready` instead. An
+// issue whose author cannot write to the repo also gets `fast-track-review`, and the line ends
+// ` and fast-track-review (reported by <login>, ...)`: an agent fixes it, the maintainer merges.
 //
-// Exit has nothing to check, and exits 0, unless issue <n> carries `fast-track`. Then PR <m>
+// Exit has nothing to check, and exits 0, unless issue <n> carries `fast-track` or
+// `fast-track-review`. `fast-track-review` always holds. With `fast-track`, PR <m>
 // passes when it changes at most MAX_LINES lines in at most MAX_FILES files, touches no path in
-// surface-paths.mjs (a surface file, the protocol version, an ADR), and has no `## Decision taken`
-// comment; otherwise the same `held:` line and exit
+// surface-paths.mjs (a surface file, the protocol version, an ADR), has no `## Decision taken`
+// comment, and fewer than MAX_A_DAY fixes of `fast-track` bugs merged in the 24 hours before;
+// otherwise the same `held:` line and exit
 // 1. `merge-pr.sh` runs it on every PR from a `bug/<n>` branch. The maintainer lets a held PR
-// through by removing the `fast-track` label, or merges it by hand.
+// through by removing the label the line names, or merges it by hand.
+//
+// Both stop with the same `held:` line while agents are paused (paused.mjs).
 //
 // It calls repo-scoped REST only, as merge-pr.sh does. The repo is GH_REPO, else the origin
 // remote's owner/name.
@@ -28,10 +34,13 @@ import { execFileSync } from "node:child_process";
 
 import { FAST_TRACK, fastTrackFacts, writtenByAgent } from "./body-rules.mjs";
 import { option, repository } from "./cli-args.mjs";
+import { stopWhenPaused } from "./paused.mjs";
 import { surfaceHits } from "./surface-paths.mjs";
 
 const MAX_LINES = 250;
 const MAX_FILES = 8;
+const MAX_A_DAY = 8;
+const DAY_MS = 24 * 60 * 60 * 1000;
 // why: a comment counts as an agent's, and a report as real, only from an account that can
 // write to the repo; anyone can type the footer or a report's headings into a comment, and
 // `author_association` tells an organization's member from an outsider, not what either may
@@ -47,6 +56,7 @@ if (!/^\d+$/.test(number ?? "") || (process.argv.includes("--pr") && !/^\d+$/.te
   process.exit(64);
 }
 const nwo = repository();
+stopWhenPaused(nwo, `fast-track: #${number} held:`);
 const issue = api("GET", `issues/${number}`);
 const labels = issue.labels.map((l) => (typeof l === "string" ? l : l.name));
 
@@ -76,19 +86,25 @@ function entryCheck() {
   }
   if (!exists(`branches/bug/${number}-repro`)) holds.push(`bug/${number}-repro does not exist`);
   if (holds.length > 0) held(holds);
+  // why: an outsider's report is text nobody with write access wrote, and the fix follows it;
+  // the fix is built and reviewed as any other, and a person reads it before it reaches main.
+  const review = canWrite(issue)
+    ? ""
+    : ` and fast-track-review (reported by ${issue.user?.login ?? "an unknown account"}, who cannot write to the repo: the maintainer merges the fix)`;
   if (dryRun) {
-    console.log(`fast-track: #${number} would be bug:ready`);
+    console.log(`fast-track: #${number} would be bug:ready${review}`);
     return;
   }
-  api("POST", `issues/${number}/labels`, "-f", "labels[]=bug:ready", "-f", "labels[]=fast-track");
+  const added = ["bug:ready", "fast-track", ...(review === "" ? [] : ["fast-track-review"])];
+  api("POST", `issues/${number}/labels`, ...added.flatMap((l) => ["-f", `labels[]=${l}`]));
   // why: the issue-state workflow removes the previous state label too; whoever is second
   // gets a 404, which is the state both want.
   exists(`issues/${number}/labels/bug:new`, "DELETE");
-  console.log(`fast-track: #${number} is bug:ready`);
+  console.log(`fast-track: #${number} is bug:ready${review}`);
 }
 
-function canWrite(comment) {
-  const login = comment.user?.login;
+function canWrite(written) {
+  const login = written.user?.login;
   if (login === undefined) return false;
   if (!permissions.has(login)) {
     const at = `collaborators/${encodeURIComponent(login)}/permission`;
@@ -105,10 +121,26 @@ function factHolds(facts) {
 }
 
 function exitCheck() {
-  if (!labels.includes("fast-track")) {
+  const kept = ["fast-track-review", "fast-track"].filter((l) => labels.includes(l));
+  if (kept.length === 0) {
     console.log(`fast-track: #${number} was not fast-tracked; nothing to check`);
     return;
   }
+  const holds = [];
+  if (kept.includes("fast-track-review")) {
+    holds.push(`its reporter cannot write to the repo, so the maintainer merges PR #${pr}`);
+  }
+  if (kept.includes("fast-track")) holds.push(...fixHolds(), ...dayHolds());
+  if (holds.length > 0) {
+    held(
+      holds,
+      ` Remove the ${kept.join(" and ")} label${kept.length > 1 ? "s" : ""} from #${number} to let it merge.`,
+    );
+  }
+  console.log(`fast-track: #${number} PR #${pr} passes the exit check`);
+}
+
+function fixHolds() {
   const pull = api("GET", `pulls/${pr}`);
   const holds = [];
   const lines = pull.additions + pull.deletions;
@@ -124,10 +156,43 @@ function exitCheck() {
   if (paged(`issues/${pr}/comments`).some((c) => /^## Decision taken\s*$/m.test(c.body ?? ""))) {
     holds.push(`PR #${pr} has a "Decision taken" comment`);
   }
-  if (holds.length > 0) {
-    held(holds, ` Remove the fast-track label from #${number} to let it merge.`);
+  return holds;
+}
+
+// why: a wrong report shape or a bad day could send many fixes to main before anyone looks;
+// the window's busiest day had 4.
+function dayHolds() {
+  const since = Date.now() - DAY_MS;
+  const today = [];
+  for (const bug of mergedBugsSince(since)) {
+    if (today.length === MAX_A_DAY) break;
+    const fixed = api("GET", `issues/${bug}`);
+    if (fixed.labels.some((l) => (typeof l === "string" ? l : l.name) === "fast-track")) {
+      today.push(`#${bug}`);
+    }
   }
-  console.log(`fast-track: #${number} PR #${pr} passes the exit check`);
+  if (today.length < MAX_A_DAY) return [];
+  return [
+    `${MAX_A_DAY} fast-track fixes merged in the last 24 hours (${today.join(", ")}), the most a day takes`,
+  ];
+}
+
+function mergedBugsSince(since) {
+  const bugs = [];
+  for (let page = 1; ; page++) {
+    const batch = api(
+      "GET",
+      "pulls",
+      ...["state=closed", "sort=updated", "direction=desc", "per_page=100", `page=${page}`].flatMap(
+        (f) => ["-f", f],
+      ),
+    );
+    for (const p of batch) {
+      const bug = /^bug\/(\d+)$/.exec(p.head.ref)?.[1];
+      if (bug !== undefined && Date.parse(p.merged_at ?? "") >= since) bugs.push(bug);
+    }
+    if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) return bugs;
+  }
 }
 
 function held(holds, how = "") {

@@ -58,6 +58,8 @@ paged() {
 
 poll=${MERGE_PR_POLL_SECONDS:-30}
 
+paused=$(GH_REPO=$nwo node "$(dirname "$0")/paused.mjs") || fail "$paused"
+
 # why: each line is `<bucket> <link> <name>` in the buckets `gh pr checks` printed, so a red
 # check reads as it did before the port to REST; `-` stands for a missing link.
 checks() {
