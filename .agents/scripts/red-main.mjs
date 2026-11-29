@@ -230,11 +230,13 @@ function undo(r, merged, bug) {
     for (const n of left) {
       try {
         reopen(n, r, merged, state.pr);
-        state.reopened.push(n);
-        record(bug, merged, state);
       } catch (error) {
         failed.push(`#${n} (${firstLine(error)})`);
+        continue;
       }
+      state.reopened.push(n);
+      // why: a failed record leaves this bug to the next run, whose reopen finds its own comment.
+      record(bug, merged, state);
     }
   } catch (error) {
     return `${ready}; recording it on #${bug} failed (${firstLine(error)}): run red-main again`;

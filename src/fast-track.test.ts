@@ -295,7 +295,7 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
 
     expect(both.status).toBe(1);
     expect(both.out).toBe(
-      "fast-track: #5 held: its reporter cannot write to the repo, so the maintainer merges PR #9. " +
+      "fast-track: #5 held: it carries fast-track-review, so the maintainer merges PR #9. " +
         "Remove the fast-track-review and fast-track labels from #5 to let it merge.\n",
     );
     expect(alone.status).toBe(1);

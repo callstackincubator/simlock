@@ -149,7 +149,7 @@ function exitCheck() {
   }
   const holds = [];
   if (kept.includes("fast-track-review")) {
-    holds.push(`its reporter cannot write to the repo, so the maintainer merges PR #${pr}`);
+    holds.push(`it carries fast-track-review, so the maintainer merges PR #${pr}`);
   }
   if (kept.includes("fast-track")) holds.push(...fixHolds(), ...dayHolds());
   if (holds.length > 0) {

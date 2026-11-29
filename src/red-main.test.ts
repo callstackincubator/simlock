@@ -416,6 +416,35 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     );
   });
 
+  it("says so when recording a reopen fails, and the next run records it without commenting again", () => {
+    const failed = script("red-main.mjs", { ...BROKEN, refused: ["PATCH issues/comments/600"] });
+
+    expect(failed.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; " +
+        "recording it on #77 failed (gh: Server Error (HTTP 502)): run red-main again\n",
+    );
+    expect(failed.calls).toContain("POST issues/30/comments body=Reopened:");
+    const second = script("red-main.mjs", {
+      ...BROKEN,
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      openIssue: [30],
+      labels: { 30: ["fast-track", "bug:blocked"] },
+      bugComments: {
+        77: [marker(88, "")],
+        30: [
+          "Reopened: CI run 9 on `main` failed right after its fix #40 merged. The revert is #88.",
+        ],
+      },
+    });
+    expect(second.calls).toBe(`PATCH issues/comments/500 body=${marker(88, "30")}\n`);
+  });
+
   it("redoes nothing the maintainer undid: the revert PR closed and the bug moved on, after a run that recorded both steps", () => {
     const result = script("red-main.mjs", {
       ...BROKEN,

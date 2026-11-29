@@ -411,7 +411,7 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     expect(gate({ body, issueLabels: { 6: ["bug:ready"] } }).merged).toBe(true);
     const bundled = gate({ body, issueLabels: { 6: ["bug:ready", "fast-track-review"] } });
     expect(bundled.merged).toBe(false);
-    expect(bundled.output).toContain("fast-track: #6 held: its reporter cannot write to the repo");
+    expect(bundled.output).toContain("fast-track: #6 held: it carries fast-track-review");
     expect(bundled.output).toContain("not merged: PR #7 is held by the fast track");
     const outsider = gate({ body, issueLabels: { 6: ["bug:ready"] }, issueAuthors: { 6: "eve" } });
     expect(outsider.merged).toBe(false);
