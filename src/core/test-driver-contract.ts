@@ -1,0 +1,370 @@
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import type {
+  Driver,
+  DriverDevice,
+  ExactDeviceRequest,
+  ObservedDevice,
+  PhysicalDriverDevice,
+  VirtualDriverDevice,
+} from "./driver.js";
+import type { VirtualSpec } from "./domain.js";
+
+export interface DriverContractSubject {
+  readonly driver: Driver;
+  /** why: a request this driver resolves on this host with no download. */
+  readonly request: ExactDeviceRequest;
+  dispose(): Promise<void>;
+}
+
+export interface DriverContractOptions {
+  /** why: called once: a real driver's device takes minutes to make, so every case shares one driver and one device. */
+  readonly make: () => Promise<DriverContractSubject>;
+  /** why: an OS version only a download brings to this host; absent where none can be named. */
+  readonly missingOsVersion?: string;
+  /** why: absent for a driver that answers no tool by itself. */
+  readonly passthrough?: {
+    readonly tool: string;
+    readonly allowed: readonly string[];
+    readonly refused: readonly string[];
+  };
+  /**
+   * why: cases this implementation is known to fail, by title, each with what it does instead. Such
+   * a case must fail: once the implementation is fixed its entry is deleted, or the run is red.
+   */
+  readonly diverges?: Readonly<Record<string, string>>;
+  /** why: one bound for every case and hook; a real boot needs minutes. */
+  readonly timeoutMs?: number;
+  readonly tags?: readonly string[];
+}
+
+const ABSENT_PHONE = "simlock-contract-absent-phone";
+
+/**
+ * why: What core may assume of any `Driver`, stated once and run on every implementation: both
+ * fakes on every pull request, both real drivers from the slow lane. A case names only behaviour
+ * the two real drivers share in code; where they differ, there is no case. At most 25 cases.
+ */
+export function driverContract(name: string, options: DriverContractOptions): void {
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const suite = { tags: [...(options.tags ?? [])], timeout: timeoutMs };
+  const diverges = options.diverges ?? {};
+  const it: typeof test = ((title: string, run: () => unknown) =>
+    title in diverges ? test.fails(title, run) : test(title, run)) as typeof test;
+
+  describe(`driver contract: ${name}`, suite, () => {
+    let subject: DriverContractSubject | undefined;
+    let spec: VirtualSpec | undefined;
+    let device: VirtualDriverDevice | undefined;
+
+    const driver = (): Driver => made(subject).driver;
+    const request = (): ExactDeviceRequest => made(subject).request;
+    const observed = async (): Promise<ObservedDevice | undefined> =>
+      (await driver().listManaged()).devices.find(
+        (candidate) => candidate.deviceId === made(device).deviceId,
+      );
+
+    beforeAll(async () => {
+      subject = await options.make();
+    }, timeoutMs);
+
+    afterAll(async () => {
+      await subject?.dispose();
+    }, timeoutMs);
+
+    describe("a request", () => {
+      it("resolves to a virtual spec of the driver's platform with a concrete OS version", async () => {
+        spec = await driver().resolveSpec(request());
+
+        expect({ ...spec, osVersion: typeof spec.osVersion }).toMatchObject({
+          model: request().model,
+          osVersion: "string",
+          physical: false,
+          platform: driver().platform,
+        });
+        expect(spec.osVersion).not.toBe("");
+      });
+
+      it("for a model the driver does not know is refused as UnknownModelError naming the model", async () => {
+        const model = "Simlock Contract No Such Model";
+
+        const error = await rejection(driver().resolveSpec({ ...request(), model }));
+
+        expect(describeError(error)).toMatchObject({
+          model,
+          name: "UnknownModelError",
+          platform: driver().platform,
+        });
+      });
+
+      if (options.missingOsVersion !== undefined) {
+        const osVersion = options.missingOsVersion;
+        it("for an OS version a download would bring is refused as RuntimeMissingError naming the component", async () => {
+          const error = await rejection(driver().resolveSpec({ ...request(), osVersion }));
+
+          expect(describeError(error)).toMatchObject({
+            downloadable: true,
+            name: "RuntimeMissingError",
+            osVersion,
+            platform: driver().platform,
+          });
+          expect(typeof describeError(error).component).toBe("string");
+        });
+      }
+
+      it("is priced: every estimate for its spec is a finite number of milliseconds, zero or more", async () => {
+        const resolved = made(spec);
+
+        const estimates = await Promise.all([
+          driver().estimate({ operation: "provision" }, resolved),
+          driver().estimate({ operation: "boot" }, resolved),
+          driver().estimate({ clean: "standard", operation: "reclaim" }, resolved),
+          driver().estimate({ clean: "full", operation: "reclaim" }, resolved),
+        ]);
+
+        expect(estimates.filter((value) => !Number.isFinite(value) || value < 0)).toEqual([]);
+      });
+    });
+
+    describe("the catalog", () => {
+      it("lists the resolved model and OS version, and a default runtime that is one of its runtimes", async () => {
+        const catalog = await driver().listCatalog();
+
+        expect(catalog.models).toContain(made(spec).model);
+        expect(catalog.runtimes).toContain(made(spec).osVersion);
+        expect(catalog.runtimes).toContain(catalog.defaultRuntime);
+      });
+
+      it("pairs runtimes only with models it lists, and only runtimes it lists", async () => {
+        const catalog = await driver().listCatalog();
+
+        const strays = Object.entries(catalog.modelRuntimes).flatMap(([model, runtimes]) => [
+          ...(catalog.models.includes(model) ? [] : [`model ${model}`]),
+          ...runtimes.filter((runtime) => !catalog.runtimes.includes(runtime)),
+        ]);
+
+        expect(strays).toEqual([]);
+      });
+    });
+
+    describe("components", () => {
+      it("each listed component is found by its version", async () => {
+        const listed = await driver().listComponents();
+
+        const found = await Promise.all(
+          listed.map((component) => driver().findComponent(component.version)),
+        );
+
+        expect(found.map((component) => component?.version)).toEqual(
+          listed.map(({ version }) => version),
+        );
+      });
+
+      it("a removal with a receipt no component has is refused as ComponentNotOwnedError", async () => {
+        const error = await rejection(
+          driver().removeComponent(
+            { "simlock-contract": "no-such-receipt" },
+            { signal: new AbortController().signal },
+          ),
+        );
+
+        expect(describeError(error)).toMatchObject({
+          name: "ComponentNotOwnedError",
+          platform: driver().platform,
+        });
+      });
+    });
+
+    describe("the root", () => {
+      it("is revalidated without a refusal while nothing moved it", async () => {
+        await expect(driver().revalidateRoot()).resolves.toBeUndefined();
+      });
+    });
+
+    describe("a virtual device", () => {
+      it("is provisioned with an id and listed as stopped before its first boot", async () => {
+        const provisioned = await driver().provision(made(spec));
+        device = { ...provisioned, physical: false };
+
+        expect(provisioned.deviceId).not.toBe("");
+        expect((await observed())?.runState).toBe("stopped");
+      });
+
+      it("is made ready under the same id with an address, and listed as running with a process", async () => {
+        const ready = await driver().makeReady(made(device), { mode: "full", purpose: "prepare" });
+        device = keep(made(device), ready);
+
+        expect({ address: ready.address === "", deviceId: ready.deviceId }).toEqual({
+          address: false,
+          deviceId: made(device).deviceId,
+        });
+        expect((await observed())?.runState).toBe("running");
+        expect((await driver().listManaged()).processes.map(({ deviceId }) => deviceId)).toContain(
+          ready.deviceId,
+        );
+      });
+
+      it("has the lease environment every virtual device of the driver has, with no empty value", () => {
+        const environment = driver().leaseEnvironment(made(device));
+
+        expect(environment).toEqual(driver().virtualLeaseEnvironment());
+        expect(
+          Object.entries(environment).filter(([key, value]) => key === "" || value === ""),
+        ).toEqual([]);
+      });
+
+      it("is never reclaimed: reclaim and reclaimStrategy both fail with DriverCrashError", async () => {
+        const error = await rejection(driver().reclaim(made(device), { clean: "standard" }));
+
+        expect(describeError(error).name).toBe("DriverCrashError");
+        expect(() => driver().reclaimStrategy(made(device), { clean: "standard" })).toThrow(
+          "virtual devices are not reclaimed",
+        );
+      });
+
+      it("is listed as stopped after a shutdown, with no process", async () => {
+        await driver().shutdown(made(device));
+
+        expect((await observed())?.runState).toBe("stopped");
+        expect(
+          (await driver().listManaged()).processes.map(({ deviceId }) => deviceId),
+        ).not.toContain(made(device).deviceId);
+      });
+
+      it("takes a second shutdown while stopped without an error", async () => {
+        await expect(driver().shutdown(made(device))).resolves.toBeUndefined();
+      });
+
+      it("boots again after a shutdown under the same id", async () => {
+        const ready = await driver().makeReady(made(device), { mode: "full", purpose: "prepare" });
+        device = keep(made(device), ready);
+
+        expect(ready.deviceId).toBe(made(device).deviceId);
+        expect((await observed())?.runState).toBe("running");
+      });
+
+      it("is no longer listed after a destroy", async () => {
+        await driver().destroy(made(device));
+
+        expect(await observed()).toBeUndefined();
+      });
+
+      it("cannot be made ready once destroyed", async () => {
+        const error = await rejection(
+          driver().makeReady(made(device), { mode: "full", purpose: "prepare" }),
+        );
+
+        expect(describeError(error).name).not.toBe("NoRejection");
+      });
+    });
+
+    describe("a physical device", () => {
+      it("that nothing attached answers to is not enrollable: not-connected", async () => {
+        expect(await driver().inspectPhysical(ABSENT_PHONE)).toMatchObject({
+          enrollable: false,
+          reason: "not-connected",
+        });
+      });
+
+      it("that is enrolled but not attached is listed as not present", async () => {
+        expect(await driver().listPresentPhysical([{ driverDeviceId: ABSENT_PHONE }])).toEqual([
+          { driverDeviceId: ABSENT_PHONE, present: false, reason: "not-present" },
+        ]);
+      });
+
+      it("is listed among the attached ones by its id, sorted, once", async () => {
+        const attached = await driver().listAttachedPhysical();
+
+        expect(attached).toEqual([...new Set(attached)].sort());
+      });
+
+      it("has a lease environment that names it, unlike a virtual device's", () => {
+        const phone: PhysicalDriverDevice = {
+          address: ABSENT_PHONE,
+          deviceId: ABSENT_PHONE,
+          driverData: {},
+          enrolledApps: [],
+          physical: true,
+        };
+
+        const environment = driver().leaseEnvironment(phone);
+
+        expect(Object.values(environment)).toContain(ABSENT_PHONE);
+        expect(Object.values(driver().virtualLeaseEnvironment())).not.toContain(ABSENT_PHONE);
+      });
+    });
+
+    const passthrough = options.passthrough;
+    if (passthrough !== undefined) {
+      describe("a passthrough", () => {
+        it("of a permitted command answers a program to run and an environment of strings", async () => {
+          const command = await driver().passthrough?.(
+            passthrough.tool,
+            undefined,
+            passthrough.allowed,
+            { hasTerminal: true },
+          );
+
+          expect(command?.command).not.toBe("");
+          expect(
+            Object.values(command?.env ?? { missing: undefined }).filter(
+              (value) => typeof value !== "string",
+            ),
+          ).toEqual([]);
+        });
+
+        it("of a command that would destroy a device is refused as PassthroughRefusedError naming the tool", async () => {
+          const error = await rejection(
+            Promise.resolve().then(() =>
+              driver().passthrough?.(passthrough.tool, undefined, passthrough.refused, {
+                hasTerminal: true,
+              }),
+            ),
+          );
+
+          expect(describeError(error)).toMatchObject({
+            name: "PassthroughRefusedError",
+            tool: passthrough.tool,
+          });
+        });
+
+        it("answers to the tool it lists", () => {
+          expect(driver().passthroughTools).toContain(passthrough.tool);
+        });
+      });
+    }
+  });
+}
+
+/** why: a case that runs before `make` ended, or after the case that makes its value failed, says so. */
+function made<Value>(value: Value | undefined): Value {
+  if (value === undefined) throw new Error("the case that makes this value did not pass");
+  return value;
+}
+
+/** why: a boot may change `address` and `driverData` (an Android console port is per boot); the id never changes. */
+function keep(device: VirtualDriverDevice, ready: DriverDevice): VirtualDriverDevice {
+  return { ...device, address: ready.address, driverData: ready.driverData };
+}
+
+class NoRejection extends Error {
+  constructor() {
+    super("the call resolved; the contract expects a rejection");
+    this.name = "NoRejection";
+  }
+}
+
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    return error;
+  }
+  return new NoRejection();
+}
+
+// why: the out-of-process fake throws the classes of the built package, so a class is known by its name and fields, never by `instanceof`.
+function describeError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { name: typeof error };
+  return { ...error, message: error.message, name: error.name };
+}

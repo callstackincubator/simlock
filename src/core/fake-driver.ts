@@ -597,14 +597,18 @@ export class FakeDriver implements Driver {
     if (this.#managedReality !== undefined) {
       return cloneReality(this.#managedReality);
     }
+    const devices = [...this.#devices.entries()].map(([deviceId, status]) => ({
+      address: this.#addressOf(deviceId, this.#bootCounts.get(deviceId) ?? 0),
+      deviceId,
+      driverData: { fakeDeviceId: deviceId },
+      runState: runStateFor(status),
+    }));
+    // why: both real drivers list every running device of theirs as a process too.
     return {
-      devices: [...this.#devices.entries()].map(([deviceId, status]) => ({
-        address: this.#addressOf(deviceId, this.#bootCounts.get(deviceId) ?? 0),
-        deviceId,
-        driverData: { fakeDeviceId: deviceId },
-        runState: runStateFor(status),
-      })),
-      processes: [],
+      devices,
+      processes: devices
+        .filter((device) => device.runState === "running")
+        .map(({ runState: _runState, ...device }) => device),
     };
   }
 
@@ -721,8 +725,12 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  leaseEnvironment(_device: DriverDevice): Readonly<Record<string, string>> {
-    return this.#leaseEnvironment;
+  // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.
+  leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {
+    if (!isPhysicalDriverDevice(device)) return this.#leaseEnvironment;
+    return this.platform === "ios"
+      ? { SIMLOCK_DEVICE_UDID: device.deviceId }
+      : { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
   }
 
   async passthrough(
@@ -829,9 +837,9 @@ function runStateFor(status: "provisioned" | "ready" | "shutdown"): ObservedRunS
     case "ready":
       return "running";
     case "shutdown":
-      return "stopped";
+    // why: a device no boot has started is stopped to both real drivers: a new simulator is `Shutdown`, a new AVD has no emulator.
     case "provisioned":
-      return "transitioning";
+      return "stopped";
   }
 }
 
