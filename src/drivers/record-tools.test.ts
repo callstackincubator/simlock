@@ -1,0 +1,91 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { NodeFilesystem, NodeProcessRunner } from "../ports/index.js";
+import { RecordingProcessRunner } from "./recording-process-runner.js";
+import { RECORDINGS_DIRECTORY } from "./test-recordings.js";
+
+const AVD = "simlock";
+// why: an image this machine has, named as the driver names one; change it to one the recording machine has.
+const SYSTEM_IMAGE =
+  process.env.SIMLOCK_RECORD_SYSTEM_IMAGE ?? "system-images;android-35;default;arm64-v8a";
+const NO_SUCH_UDID = "00000000-0000-0000-0000-00000000DEAD";
+const TIMEOUT_MS = 120_000;
+
+// why: what each tool prints with no device made, booted or attached, so any machine with the tools can record it.
+function devicelessCalls(
+  root: string,
+  sdk: string | undefined,
+): readonly (readonly [string, readonly string[]])[] {
+  // why: SIMLOCK_RECORD_EMULATOR names one more emulator build to record beside the SDK's own, in a run of its own: a run holds one version of a tool.
+  const emulator = process.env.SIMLOCK_RECORD_EMULATOR;
+  if (emulator !== undefined) {
+    return [
+      [emulator, ["-version"]],
+      [emulator, ["-help"]],
+    ];
+  }
+  const ios: readonly (readonly [string, readonly string[]])[] = [
+    ["xcodebuild", ["-version"]],
+    ["xcrun", ["simctl", "list", "-j", "devicetypes", "runtimes"]],
+    ["xcrun", ["simctl", "runtime", "list", "-j"]],
+    ["xcrun", ["simctl", "--set", root, "list", "-j", "devices"]],
+    ["xcrun", ["simctl", "--set", root, "boot", NO_SUCH_UDID]],
+    ["xcrun", ["simctl", "--set", root, "shutdown", NO_SUCH_UDID]],
+    ["xcrun", ["simctl", "--set", root, "delete", NO_SUCH_UDID]],
+  ];
+  if (sdk === undefined) return ios;
+  const tools = join(sdk, "cmdline-tools", "latest", "bin");
+  return [
+    ...ios,
+    [join(sdk, "platform-tools", "adb"), ["version"]],
+    [join(sdk, "emulator", "emulator"), ["-version"]],
+    [join(sdk, "emulator", "emulator"), ["-help"]],
+    [join(tools, "sdkmanager"), ["--version"]],
+    [join(tools, "avdmanager"), ["list", "device"]],
+    // why: makes an AVD's files and boots nothing; the driver's own call, whose config.ini it later reads.
+    [join(tools, "avdmanager"), ["create", "avd", "-n", AVD, "-k", SYSTEM_IMAGE, "-d", "pixel_6"]],
+  ];
+}
+
+// why: a recording run needs the real tools; SIMLOCK_RECORD_TOOLS names where it writes ("1": the checked-in folder).
+describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the device tools", () => {
+  it(
+    "writes one file per tool and version with what each deviceless call printed",
+    async () => {
+      const target = process.env.SIMLOCK_RECORD_TOOLS;
+      const directory = target === undefined || target === "1" ? RECORDINGS_DIRECTORY : target;
+      const root = mkdtempSync(join(tmpdir(), "simlock-record-"));
+      const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
+      const runner = new RecordingProcessRunner({
+        directory,
+        filesystem: new NodeFilesystem(),
+        inner: new NodeProcessRunner(),
+        scrub: {
+          [homedir()]: "<home>",
+          [root]: "<root>",
+          ...(sdk === undefined ? {} : { [sdk]: "<sdk>" }),
+        },
+        written: (_command, args) =>
+          args[0] === "create" && args[1] === "avd" ? [join(root, `${AVD}.avd`, "config.ini")] : [],
+      });
+
+      try {
+        for (const [command, args] of devicelessCalls(root, sdk)) {
+          await runner.run(command, args, {
+            env: { ...process.env, ANDROID_AVD_HOME: root },
+            timeoutMs: TIMEOUT_MS,
+          });
+        }
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+
+      expect(await runner.flush()).not.toEqual([]);
+    },
+    10 * TIMEOUT_MS,
+  );
+});

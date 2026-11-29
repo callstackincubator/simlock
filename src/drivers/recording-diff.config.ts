@@ -1,0 +1,24 @@
+import { fileURLToPath } from "node:url";
+
+import { defineConfig } from "vitest/config";
+
+// why: `pnpm exec vitest run --config src/drivers/recording-diff.config.ts` runs the driver tests
+// with every scripted answer held to the recordings under `recordings/`; a test whose hand-written
+// output the real tool would not print fails, naming the call and the difference.
+export default defineConfig({
+  test: {
+    exclude: ["**/node_modules/**", "src/**/*.timing.test.ts"],
+    hookTimeout: 20_000,
+    include: ["src/drivers/**/*.test.ts"],
+    root: fileURLToPath(new URL("../..", import.meta.url)),
+    setupFiles: ["src/test-support/git-bash-env.ts", "src/drivers/test-recording-diff.ts"],
+    tags: [
+      { name: "slow" },
+      { name: "ios" },
+      { name: "android" },
+      { name: "physical" },
+      { name: "physical-manual" },
+    ],
+    testTimeout: 20_000,
+  },
+});

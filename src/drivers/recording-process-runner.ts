@@ -1,0 +1,226 @@
+import { basename, dirname, join } from "node:path";
+
+import type {
+  BoundedRunOptions,
+  Filesystem,
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+} from "../ports/index.js";
+
+export interface RecordedCall {
+  readonly argv: readonly string[];
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr?: string;
+  /** why: text files the call wrote that a driver later reads, by path; an AVD's `config.ini` is tool output as much as stdout is. */
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+/** why: one file per tool and version, so a tool update shows as a new file beside the old one. */
+export interface ToolRecording {
+  readonly tool: string;
+  readonly version: string;
+  readonly calls: readonly RecordedCall[];
+}
+
+export interface RecordingProcessRunnerOptions {
+  readonly inner: ProcessRunner;
+  readonly filesystem: Pick<Filesystem, "mkdirp" | "readFile" | "writeFileAtomic">;
+  readonly directory: string;
+  /** why: names the files a call that exited 0 wrote and a driver reads; absent: none are kept. */
+  readonly written?: (command: string, args: readonly string[]) => readonly string[];
+  /** why: text of this machine (a home folder, a device root) and the placeholder written in its place. */
+  readonly scrub?: Readonly<Record<string, string>>;
+}
+
+export const UNVERSIONED = "unversioned";
+
+const VERSION_TIMEOUT_MS = 30_000;
+// why: an emulator prints its whole boot log; a recording keeps the start, which holds every line a driver reads.
+const MAX_RECORDED_CHARACTERS = 262_144;
+
+interface VersionProbe {
+  readonly command: (command: string) => string;
+  readonly args: readonly string[];
+  readonly read: (stdout: string) => string | undefined;
+}
+
+const sameCommand = (command: string): string => command;
+const firstGroup =
+  (pattern: RegExp) =>
+  (stdout: string): string | undefined =>
+    pattern.exec(stdout)?.[1];
+
+const XCODE: VersionProbe = {
+  args: ["-version"],
+  command: () => "xcodebuild",
+  read: (stdout) => {
+    const match = /Xcode (\S+)[\s\S]*?Build version (\S+)/.exec(stdout);
+    return match === null ? undefined : `${String(match[1])}-${String(match[2])}`;
+  },
+};
+
+// why: avdmanager prints no version; sdkmanager beside it is the same package and does.
+const COMMAND_LINE_TOOLS: VersionProbe = {
+  args: ["--version"],
+  command: (command) => join(dirname(command), "sdkmanager"),
+  read: firstGroup(/^(\d\S*)/m),
+};
+
+const VERSION_PROBES: Readonly<Record<string, VersionProbe>> = {
+  adb: { args: ["version"], command: sameCommand, read: firstGroup(/^Version (\S+)/m) },
+  avdmanager: COMMAND_LINE_TOOLS,
+  emulator: {
+    args: ["-version"],
+    command: sameCommand,
+    read: firstGroup(/emulator version (\S+)/),
+  },
+  sdkmanager: COMMAND_LINE_TOOLS,
+  xcodebuild: XCODE,
+  xcrun: XCODE,
+};
+
+/** why: `/sdk/platform-tools/adb.exe` and `adb` are one tool. */
+export function toolName(command: string): string {
+  return basename(command.replaceAll("\\", "/"))
+    .replace(/\.(?:exe|bat|cmd)$/i, "")
+    .toLowerCase();
+}
+
+/**
+ * why: Writes what each device tool really printed -- argv, exit code, stdout, stderr -- so a test
+ * can replay it and a hand-written output can be held to it. Only `run` and `spawn` are recorded:
+ * `spawnStreaming` carries a lease holder's own command, whose output is not the daemon's to keep.
+ * The environment and the input are never written: either can hold a credential.
+ */
+export class RecordingProcessRunner implements ProcessRunner {
+  readonly #options: RecordingProcessRunnerOptions;
+  readonly #scrub: readonly (readonly [string, string])[];
+  readonly #versions = new Map<string, Promise<string>>();
+  readonly #calls = new Map<string, { readonly command: string; readonly calls: RecordedCall[] }>();
+  readonly #pending = new Set<Promise<void>>();
+
+  constructor(options: RecordingProcessRunnerOptions) {
+    this.#options = options;
+    this.#scrub = Object.entries(options.scrub ?? {})
+      .filter(([text]) => text !== "")
+      .sort(([left], [right]) => right.length - left.length);
+  }
+
+  async run(
+    command: string,
+    args: readonly string[],
+    options: BoundedRunOptions,
+  ): Promise<ProcessResult> {
+    const result = await this.#options.inner.run(command, args, options);
+    await this.#record(command, args, result);
+    return result;
+  }
+
+  spawn(command: string, args: readonly string[], options?: ProcessRunOptions): ProcessHandle {
+    const handle = this.#options.inner.spawn(command, args, options);
+    const recorded = handle.wait().then(
+      (result) => this.#record(command, args, result),
+      // why: a child that could not be waited on printed nothing to record; its caller sees the error.
+      () => {},
+    );
+    this.#pending.add(recorded);
+    void recorded.then(() => this.#pending.delete(recorded));
+    return handle;
+  }
+
+  spawnStreaming(
+    command: string,
+    args: readonly string[],
+    options: ProcessStreamOptions,
+  ): StreamingProcessHandle {
+    return this.#options.inner.spawnStreaming(command, args, options);
+  }
+
+  /** why: writes every recording made so far; a child still running is written by the next call. */
+  async flush(): Promise<readonly string[]> {
+    await Promise.all(this.#pending);
+    await this.#options.filesystem.mkdirp(this.#options.directory);
+    const written: string[] = [];
+    for (const [tool, { calls, command }] of this.#calls) {
+      const version = await this.#versionOf(tool, command);
+      const path = join(this.#options.directory, recordingFileName(tool, version));
+      const recording: ToolRecording = { calls, tool, version };
+      await this.#options.filesystem.writeFileAtomic(
+        path,
+        `${JSON.stringify(recording, null, 2)}\n`,
+      );
+      written.push(path);
+    }
+    return written;
+  }
+
+  async #record(command: string, args: readonly string[], result: ProcessResult): Promise<void> {
+    const tool = toolName(command);
+    const entry = this.#calls.get(tool) ?? { calls: [], command };
+    this.#calls.set(tool, entry);
+    const stderr = this.#clean(result.stderr);
+    const files = result.code === 0 ? await this.#filesWritten(command, args) : {};
+    const call: RecordedCall = {
+      argv: args.map((argument) => this.#clean(argument)),
+      code: result.code,
+      stdout: this.#clean(result.stdout),
+      ...(stderr === "" ? {} : { stderr }),
+      ...(Object.keys(files).length === 0 ? {} : { files }),
+    };
+    // why: a readiness poll repeats one call with one answer many times; one copy says it all.
+    const known = JSON.stringify(call);
+    if (!entry.calls.some((existing) => JSON.stringify(existing) === known)) entry.calls.push(call);
+  }
+
+  async #filesWritten(
+    command: string,
+    args: readonly string[],
+  ): Promise<Readonly<Record<string, string>>> {
+    const files: Record<string, string> = {};
+    for (const path of this.#options.written?.(command, args) ?? []) {
+      files[this.#clean(path)] = this.#clean(await this.#options.filesystem.readFile(path));
+    }
+    return files;
+  }
+
+  #clean(text: string): string {
+    const scrubbed = this.#scrub.reduce(
+      (current, [machineText, placeholder]) => current.replaceAll(machineText, placeholder),
+      text,
+    );
+    return scrubbed.length <= MAX_RECORDED_CHARACTERS
+      ? scrubbed
+      : `${scrubbed.slice(0, MAX_RECORDED_CHARACTERS)}\n<cut by the recorder>\n`;
+  }
+
+  #versionOf(tool: string, command: string): Promise<string> {
+    const known = this.#versions.get(tool);
+    if (known !== undefined) return known;
+    const version = this.#probe(tool, command);
+    this.#versions.set(tool, version);
+    return version;
+  }
+
+  async #probe(tool: string, command: string): Promise<string> {
+    const probe = VERSION_PROBES[tool];
+    if (probe === undefined) return UNVERSIONED;
+    try {
+      const result = await this.#options.inner.run(probe.command(command), probe.args, {
+        timeoutMs: VERSION_TIMEOUT_MS,
+      });
+      return probe.read(result.stdout) ?? UNVERSIONED;
+    } catch {
+      // why: a tool that cannot say its version is still recorded, under no version.
+      return UNVERSIONED;
+    }
+  }
+}
+
+export function recordingFileName(tool: string, version: string): string {
+  return `${`${tool}@${version}`.replaceAll(/[^A-Za-z0-9._@-]/g, "_")}.json`;
+}

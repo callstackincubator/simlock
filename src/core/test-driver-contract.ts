@@ -56,6 +56,7 @@ export function driverContract(name: string, options: DriverContractOptions): vo
     let subject: DriverContractSubject | undefined;
     let spec: VirtualSpec | undefined;
     let device: VirtualDriverDevice | undefined;
+    let sourceId: string | undefined;
 
     const driver = (): Driver => made(subject).driver;
     const request = (): ExactDeviceRequest => made(subject).request;
@@ -222,16 +223,13 @@ export function driverContract(name: string, options: DriverContractOptions): vo
         );
       });
 
-      it("is listed as stopped after a shutdown, with no process", async () => {
+      it("is listed as stopped after a shutdown, with no process, and takes a second shutdown", async () => {
         await driver().shutdown(made(device));
 
         expect((await observed())?.runState).toBe("stopped");
         expect(
           (await driver().listManaged()).processes.map(({ deviceId }) => deviceId),
         ).not.toContain(made(device).deviceId);
-      });
-
-      it("takes a second shutdown while stopped without an error", async () => {
         await expect(driver().shutdown(made(device))).resolves.toBeUndefined();
       });
 
@@ -241,6 +239,22 @@ export function driverContract(name: string, options: DriverContractOptions): vo
 
         expect(ready.deviceId).toBe(made(device).deviceId);
         expect((await observed())?.runState).toBe("running");
+      });
+
+      it("is saved as a baseline source the driver then lists, and the save leaves it stopped", async () => {
+        const saved = await driver().saveSource(made(device));
+        sourceId = saved.sourceId;
+
+        expect(await driver().listSources()).toContainEqual(
+          expect.objectContaining({ id: saved.sourceId, kind: "baseline" }),
+        );
+        expect((await observed())?.runState).toBe("stopped");
+      });
+
+      it("has its saved source deleted: the driver no longer lists it", async () => {
+        await driver().destroySource(made(sourceId));
+
+        expect((await driver().listSources()).map(({ id }) => id)).not.toContain(made(sourceId));
       });
 
       it("is no longer listed after a destroy", async () => {
@@ -297,7 +311,7 @@ export function driverContract(name: string, options: DriverContractOptions): vo
     const passthrough = options.passthrough;
     if (passthrough !== undefined) {
       describe("a passthrough", () => {
-        it("of a permitted command answers a program to run and an environment of strings", async () => {
+        it("of a permitted command of a tool it lists answers a program to run and an environment of strings", async () => {
           const command = await driver().passthrough?.(
             passthrough.tool,
             undefined,
@@ -305,6 +319,7 @@ export function driverContract(name: string, options: DriverContractOptions): vo
             { hasTerminal: true },
           );
 
+          expect(driver().passthroughTools).toContain(passthrough.tool);
           expect(command?.command).not.toBe("");
           expect(
             Object.values(command?.env ?? { missing: undefined }).filter(
@@ -326,10 +341,6 @@ export function driverContract(name: string, options: DriverContractOptions): vo
             name: "PassthroughRefusedError",
             tool: passthrough.tool,
           });
-        });
-
-        it("answers to the tool it lists", () => {
-          expect(driver().passthroughTools).toContain(passthrough.tool);
         });
       });
     }
