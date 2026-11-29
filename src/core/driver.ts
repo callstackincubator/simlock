@@ -184,8 +184,16 @@ export interface DriverCatalogEntry {
   readonly modelClasses: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
   readonly customModels?: readonly string[];
+  /** why: each listed model's stable machine id from its platform's tooling, keyed like `modelRuntimes`; a model with no id of its own has no entry. */
+  readonly modelDetails?: Readonly<Record<string, DriverModelDetail>>;
   /** why: ADR 0066 §5: the iOS driver names the categories it slims, so a gateway routes an `except` lease by them. */
   readonly slimCategories?: readonly string[];
+}
+
+export interface DriverModelDetail {
+  readonly id: string;
+  /** why: set only from the tooling's own data; absent when the tooling says nothing either way. */
+  readonly legacy?: boolean;
 }
 
 export interface DriverCatalogImage {

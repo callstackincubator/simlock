@@ -8,6 +8,8 @@ export {
   pixelDevices,
   twoPixelDevices,
   writeDevicesXml,
+  deviceDefinitionsJar,
+  writeFileBytes,
   customDeviceXml,
   fitDevices,
   HOST_IMAGES,

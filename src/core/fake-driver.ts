@@ -113,6 +113,7 @@ export interface FakeDriverOptions {
   readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
   readonly customModels?: readonly string[];
+  readonly modelDetails?: DriverCatalogEntry["modelDetails"];
   readonly latencyMs?: Partial<Record<FakeDriverOperation, number>>;
   readonly leaseEnvironment?: Readonly<Record<string, string>>;
   /** why: absent by default, so two fakes in one catalog do not both answer to the same tool. */
@@ -185,6 +186,7 @@ export class FakeDriver implements Driver {
   readonly #defaultImageTag: string | undefined;
   readonly #taggedRefusals: ReadonlySet<string>;
   readonly #customModels: FakeDriverOptions["customModels"];
+  readonly #modelDetails: FakeDriverOptions["modelDetails"];
   readonly #latencyMs: FakeDriverOptions["latencyMs"];
   readonly #leaseEnvironment: Readonly<Record<string, string>>;
   readonly passthroughTools: readonly string[] | undefined;
@@ -227,6 +229,7 @@ export class FakeDriver implements Driver {
     this.#defaultImageTag = options.defaultImageTag;
     this.#taggedRefusals = new Set(options.taggedRefusals);
     this.#customModels = options.customModels;
+    this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
     this.#leaseEnvironment = options.leaseEnvironment ?? {};
     this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
@@ -699,6 +702,7 @@ export class FakeDriver implements Driver {
       defaultRuntime: newestVersion(this.#availableOsVersions),
       ...(this.#images === undefined ? {} : { images: [...this.#images] }),
       ...(this.#customModels === undefined ? {} : { customModels: [...this.#customModels] }),
+      ...(this.#modelDetails === undefined ? {} : { modelDetails: { ...this.#modelDetails } }),
       ...(this.#slimCategories === undefined ? {} : { slimCategories: [...this.#slimCategories] }),
       modelAliases: { ...this.#modelAliases },
       modelClasses: { ...this.#modelClasses },

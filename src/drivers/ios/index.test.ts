@@ -310,6 +310,9 @@ describe("IosSimctlDriver", () => {
         defaultRuntime: undefined,
         modelAliases: {},
         modelClasses: {},
+        modelDetails: {
+          "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16", legacy: false },
+        },
         modelRuntimes: { "iPhone 16": [] },
         models: ["iPhone 16"],
         runtimes: [],
@@ -327,6 +330,17 @@ describe("IosSimctlDriver", () => {
       defaultRuntime: "26.5",
       modelAliases: {},
       modelClasses: {},
+      modelDetails: {
+        "iPhone 15 Pro": {
+          id: "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro",
+          legacy: false,
+        },
+        "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16", legacy: false },
+        "iPhone 17 Pro": {
+          id: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+          legacy: false,
+        },
+      },
       modelRuntimes: {
         "iPhone 15 Pro": ["18.4", "26.5"],
         "iPhone 16": ["18.4", "26.5"],
@@ -427,6 +441,53 @@ describe("IosSimctlDriver", () => {
         "iPad mini": ["26.0"],
         "iPhone 8": [],
       });
+    });
+
+    it("gives each model its device type identifier, and marks it legacy exactly when simctl bounds its maxRuntimeVersion", async () => {
+      const driver = await createDriver(pairingRunner());
+
+      const catalog = await driver.listCatalog();
+
+      const id = (name: string) => `com.apple.CoreSimulator.SimDeviceType.${name}`;
+      expect(catalog.modelDetails).toEqual({
+        "iPhone 16": { id: id("iPhone-16"), legacy: false },
+        "iPhone XS": { id: id("iPhone-XS"), legacy: true },
+        "iPad Pro": { id: id("iPad-Pro"), legacy: false },
+        "iPad mini": { id: id("iPad-mini"), legacy: false },
+        "iPhone 8": { id: id("iPhone-8"), legacy: false },
+      });
+    });
+
+    it("gives no legacy to a device type whose maxRuntimeVersion simctl leaves out, sends as a non-number or sends outside 32 bits", async () => {
+      const { maxRuntimeVersion: _dropped, ...uncapped } = deviceType("iPhone-16", "iPhone 16");
+      const driver = await createDriver(
+        new ScriptedProcessRunner([
+          {
+            match: listInvocation,
+            result: {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                devicetypes: [
+                  uncapped,
+                  { ...deviceType("iPhone-XS", "iPhone XS"), maxRuntimeVersion: "18.99.0" },
+                  deviceType("iPhone-8", "iPhone 8", 1e20),
+                ],
+                runtimes: [runtime("26.0", "23A339", true, ["iPhone-16", "iPhone-XS", "iPhone-8"])],
+              }),
+            },
+          },
+        ]),
+      );
+
+      const catalog = await driver.listCatalog();
+
+      expect(catalog.modelDetails).toStrictEqual({
+        "iPhone 16": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-16" },
+        "iPhone XS": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-XS" },
+        "iPhone 8": { id: "com.apple.CoreSimulator.SimDeviceType.iPhone-8" },
+      });
+      expect(catalog.modelRuntimes).toMatchObject({ "iPhone 16": ["26.0"], "iPhone XS": ["26.0"] });
     });
 
     it("resolveSpec accepts every listed pair and refuses every unlisted pair of a listed model and an installed runtime", async () => {

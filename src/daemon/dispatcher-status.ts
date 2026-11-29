@@ -1,4 +1,4 @@
-import { buildCapacityFigures, redactConfig } from "../core/index.js";
+import { buildCapacityFigures, redactConfig, type DeviceMode } from "../core/index.js";
 import {
   consoleUrlField,
   fitPlatformCatalog,
@@ -8,6 +8,22 @@ import { readCapabilities } from "./dispatcher-capabilities.js";
 import { decorateDevice, leasesFor, waitingFor } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import type { UpdateProgress } from "./update-coordinator.js";
+
+/** why: every model of a worker is served in the worker's modes, so each listed detail carries them; a gateway merges them per model. */
+function withModelModes(
+  entry: { readonly modelDetails?: Readonly<Record<string, object>> },
+  modes: readonly DeviceMode[],
+): { modelDetails?: Record<string, object> } {
+  if (entry.modelDetails === undefined) return {};
+  return {
+    modelDetails: Object.fromEntries(
+      Object.entries(entry.modelDetails).map(([model, detail]) => [
+        model,
+        { ...detail, modes: [...modes] },
+      ]),
+    ),
+  };
+}
 
 export class StatusHandlers {
   constructor(private readonly options: DispatcherOptions) {}
@@ -19,7 +35,12 @@ export class StatusHandlers {
   });
 
   /** why: ADR 0066 §5 and ADR 0078 §3: a gateway routes by the worker's default mode and served modes (iOS) and default image tag (Android), which only config knows. */
-  #withDefaults<Entry extends { readonly platform: string }>(entry: Entry): Entry {
+  #withDefaults<
+    Entry extends {
+      readonly platform: string;
+      readonly modelDetails?: Readonly<Record<string, object>>;
+    },
+  >(entry: Entry): Entry {
     const { ios, android } = this.options.config;
     if (entry.platform === "ios") {
       // why: sent only when one mode is served, because absent already means both for every older worker (ADR 0082 §4).
@@ -27,6 +48,7 @@ export class StatusHandlers {
         ...entry,
         defaultMode: ios.defaultMode,
         ...(ios.modes.length === 1 ? { modes: ios.modes } : {}),
+        ...(ios.modes.length === 1 ? withModelModes(entry, ios.modes) : {}),
       };
     }
     if (entry.platform === "android" && android.defaultImageTag !== undefined) {
