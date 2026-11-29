@@ -494,13 +494,14 @@ function allCommands(commands, depth = 0) {
   });
 }
 
-// why: a sub-agent's code the guard cannot read before it runs: `eval`, a file the same call wrote
-// and then sources, or a function named `gh`.
-function evasionRules(raw, commands) {
+// why: a sub-agent's code the guard cannot read before it runs: `eval` or a file the same call
+// wrote and then sources, in a call that also writes with `gh` (helpers keep a test command in a
+// variable, or source an env file they wrote); a function named `gh`, in any call.
+function evasionRules(raw, commands, writes) {
   const written = new Set();
   for (const cmd of commands) {
     const { words } = commandWords(cmd);
-    evasionStep(path.basename(words[0] ?? ""), words, written);
+    if (writes) evasionStep(path.basename(words[0] ?? ""), words, written);
     noteWrites(cmd, words, written);
   }
   if (definesGh(raw)) {
@@ -552,8 +553,9 @@ function unquotedWord(word) {
 
 function shimRules(raw, commands) {
   const every = allCommands(commands);
-  if (subAgent) evasionRules(raw, every);
-  if (!every.some(writesWithGh)) return;
+  const writes = every.some(writesWithGh);
+  if (subAgent) evasionRules(raw, every, writes);
+  if (!writes) return;
   const found =
     every.map(bypassIn).find(Boolean) ??
     (definesGh(raw) ? "defines a function named `gh`" : undefined);

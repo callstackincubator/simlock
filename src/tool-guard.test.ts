@@ -649,13 +649,14 @@ describe("tool-guard.mjs", () => {
   });
 
   // why: the lens check at e4119220c (R2): code a sub-agent's call would run that the guard
-  // cannot read first; refused whatever it runs.
+  // cannot read first, in a call that writes with gh; a gh function in any call.
   it.each([
-    'eval "$CMD"',
+    'eval "$CMD"; gh issue comment 9 --body-file /tmp/b.md',
     '"ev"al gh label delete fast-track',
-    "cat > /tmp/x.sh <<'EOF'\ngh label delete fast-track\nEOF\nsource /tmp/x.sh",
-    "printf 'gh label delete fast-track\\n' > s.sh; . s.sh",
-    "echo x | tee run.sh >/dev/null; source run.sh",
+    'T="pnpm exec vitest run src/a.test.ts"; eval $T; gh pr comment 9 --body-file /tmp/b.md',
+    "cat > /tmp/x.sh <<'EOF'\ngh label delete fast-track\nEOF\nsource /tmp/x.sh; gh pr edit 9 --add-label x",
+    "printf 'x\\n' > s.sh; . s.sh; gh api -X PATCH repos/o/r/issues/5 -f body=x",
+    "echo x | tee run.sh >/dev/null; source run.sh && gh issue close 5 --comment x",
     '"gh"() { :; }',
     'function "gh" { :; }',
     "g\\h () { :; }",
@@ -671,6 +672,11 @@ describe("tool-guard.mjs", () => {
       "grep -n 'eval' src/a.ts",
       "source .venv/bin/activate && pytest",
       "cat > notes.md <<'EOF'\nNever eval a body; a gh() function skips the shim.\nEOF",
+      // why: the ten calls of 28 days these rules refused while they applied to every call:
+      // helpers that keep a test command in a variable, or write an env file and source it.
+      'T="pnpm exec vitest run --project unit src/http/app.test.ts -t x"; eval $T 2>&1 | tail -5',
+      "cat >> env.sh <<'EOF'\nexport SDK=$HOME/sdk\nEOF\n. env.sh && adb devices",
+      'cnt() { eval "$1" | wc -l; }; cnt "git ls-files src"',
       'echo "eval is refused"',
       // why: calls the replay of 28 days found refused when the rules read the text with its
       // quotes removed: each names a rule's word as data.
