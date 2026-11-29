@@ -51,12 +51,21 @@ export function recordedAnswers(
   );
 }
 
-/** why: what the newest recorded tool answered, as a result a scripted runner hands back; a test that replays a call nobody recorded fails here. */
-export function recorded(command: string, args: readonly string[]): ProcessResult {
-  const [answer] = recordedAnswers(loadRecordings(), command, args);
+/**
+ * why: what a recorded tool answered, as a result a scripted runner hands back: the newest version's,
+ * or that of the `version` named. A test that replays a call nobody recorded fails here.
+ */
+export function recorded(
+  command: string,
+  args: readonly string[],
+  version?: string,
+): ProcessResult {
+  const answer = recordedAnswers(loadRecordings(), command, args).find(
+    (candidate) => version === undefined || candidate.version === version,
+  );
   if (answer === undefined) {
     throw new Error(
-      `No recording of \`${callKey(command, args)}\` under src/drivers/recordings; record it (record-tools.test.ts) or script the output by hand`,
+      `No recording of \`${callKey(command, args)}\`${version === undefined ? "" : ` by version ${version}`} under src/drivers/recordings; record it (record-tools.test.ts) or script the output by hand`,
     );
   }
   return { code: answer.code, stderr: answer.stderr ?? "", stdout: answer.stdout };
@@ -220,14 +229,14 @@ export function optionDiff(
   const helps =
     scriptedHelp === undefined
       ? recordedAnswers(recordings, call.command, helpArgs).map(
-          (answer) => [`${answer.tool} ${answer.version}`, answer.stdout] as const,
+          (answer) => [`the help of ${answer.tool} ${answer.version}`, answer.stdout] as const,
         )
       : [["the help this test scripted", scriptedHelp] as const];
   return named(
     call,
     helps.flatMap(([source, help]) =>
       unlistedOptions(call.args, help).map(
-        (option) => `passes ${option}, which the help of ${source} does not list`,
+        (option) => `passes ${option}, which ${source} does not list`,
       ),
     ),
   );

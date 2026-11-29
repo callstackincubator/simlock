@@ -19,6 +19,7 @@ export default defineConfig({
       { name: "physical" },
       { name: "physical-manual" },
     ],
-    testTimeout: 20_000,
+    // why: every file also loads both drivers and the recordings, so a test near its unit-lane bound gets room.
+    testTimeout: 60_000,
   },
 });
