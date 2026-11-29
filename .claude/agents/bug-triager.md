@@ -139,6 +139,7 @@ thread, yours replaces it: its first line is `Supersedes the report above.`
 ```markdown
 ## Reproduction
 
+Seen on: <device | tool output | fakes: where the bug showed, not where your test runs>
 <test file and title, the command that runs it, the failing assertion>
 
 ## Root cause

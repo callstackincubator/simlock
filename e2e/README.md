@@ -11,10 +11,11 @@ recovery. Anything provable in-process belongs in a unit test instead.
 
 ## Lanes
 
-| Lane | Command                  | What it uses                      | Where it runs       |
-| ---- | ------------------------ | --------------------------------- | ------------------- |
-| fast | `pnpm run test:e2e`      | scriptable fake driver, no SDKs   | `pnpm run test`, CI |
-| slow | `pnpm run test:e2e:slow` | real `simctl` / `adb` / emulators | manual, pre-release |
+| Lane    | Command                  | What it uses                                               | Where it runs             |
+| ------- | ------------------------ | ---------------------------------------------------------- | ------------------------- |
+| fast    | `pnpm run test:e2e`      | scriptable fake driver, no SDKs                            | `pnpm run test`, CI       |
+| slow    | `pnpm run test:e2e:slow` | real `simctl` / `adb` / emulators                          | manual, pre-release       |
+| release | the `release-e2e` skill  | the packed tarball, real devices; briefs in `e2e/release/` | by hand, before a release |
 
 The slow lane runs with vitest's `default` reporter: under an agent vitest's minimal reporter drops
 the console output of a passing test, and a slow flow's step and `device.ready` lines are what its log is
@@ -84,8 +85,8 @@ running test body silently never fires — see the comment in `helpers/env.ts`.
   occasionally outlives `daemon stop` and trips teardown's stray-process
   assertion; not yet root-caused.
   The slim lane also fails while a 50-label disable batch can outrun its fixed
-  60s limit on a cold boot ([#206](https://github.com/callstackincubator/simlock/issues/206)). Treat the slow lane as a manual,
-  one-flow-at-a-time tool until both are fixed.
+  60s limit on a cold boot ([#206](https://github.com/callstackincubator/simlock/issues/206)). The nightly run
+  (`.agents/scripts/slow-lane-nightly.mjs`) runs the non-phone slow files on `main`; with `--apply` it files or comments an issue per failing test.
 - Android is exercised through the fake driver in the fast lane; only
   `slow-android-smoke.test.ts`, `slow-android-stream.test.ts`, `slow-warm-pool.test.ts`,
   `slow-agent-device.test.ts` and `slow-agent-device-gateway.test.ts` touch a real emulator.

@@ -1,6 +1,6 @@
 ---
 name: audit-tests
-description: Weekly routine — find tests main changed that repeat a claim, test only a log line, should be a table, or cannot fail for their stated reason; verify, fix, and land one tests-only PR. Use when a routine or the user says "audit tests".
+description: Weekly routine — find tests main changed that repeat a claim, test only a log line, should be a table, or cannot fail for their stated reason; verify, fix, and land one tests-only PR. Lane mode moves slow tests that read no device down and deletes E2E tests a unit twin proves. Use when a routine or the user says "audit tests", "audit tests slow" or "audit tests e2e".
 model: sonnet
 effort: medium
 ---
@@ -92,6 +92,23 @@ with its reason, the findings the verifiers rejected (count per sign), any
 
 As `toolchain.md` "Routines" says, tests only. A `bugs:` line from an
 applier is a real defect: leave the PR open and report it.
+
+## Lane mode
+
+`audit tests slow` or `audit tests e2e`: the scan is over `e2e/slow-*.test.ts`
+or the other `e2e/*.test.ts`, every file, not the week's changes.
+
+1. Scan: one Agent per 3,000 lines, `model: "sonnet"`, with the brief
+   `.agents/briefs/audit-tests-lanes.md`.
+2. Prove each `S`, `M` and `L` test with a twin, in a scratch worktree: make
+   the `guard` change, rebuild, run the old test, run the twin (or the moved
+   test), restore. Both fail on a named assertion: apply. Else it stays.
+   A test that needs a device or a phone to run stays.
+3. Apply: `M` goes into the module's unit test beside it (extend a test,
+   testing rule 7), `S` into a fast `e2e/` file, `L` is deleted. Never a
+   `fix:true` test without its twin proven.
+4. The PR body has one row per moved or deleted test: test, class, action,
+   twin, mutation, both failed. List the rest by class for the next run.
 
 ## Report
 
