@@ -41,6 +41,47 @@ class StalledFilesystem extends MemoryFilesystem {
   }
 }
 
+/** why: a jar that opens but whose read never yields a byte, as a stalled mount does; it counts cancels and closes. */
+class HangingReadFilesystem extends MemoryFilesystem {
+  cancels = 0;
+  closes = 0;
+  reads = 0;
+  override async openFile(): ReturnType<MemoryFilesystem["openFile"]> {
+    return {
+      close: async () => {
+        this.closes += 1;
+      },
+      read: () => {
+        this.reads += 1;
+        return new ReadableStream<Uint8Array>({
+          cancel: () => {
+            this.cancels += 1;
+          },
+        });
+      },
+      size: 100,
+    };
+  }
+}
+
+/** why: a jar whose open answers only when the test says, after the time bound; it counts closes. */
+class LateOpenFilesystem extends MemoryFilesystem {
+  closes = 0;
+  open: (() => void) | undefined;
+  override async openFile(): ReturnType<MemoryFilesystem["openFile"]> {
+    return new Promise((resolve) => {
+      this.open = () =>
+        resolve({
+          close: async () => {
+            this.closes += 1;
+          },
+          read: () => new ReadableStream<Uint8Array>(),
+          size: 100,
+        });
+    });
+  }
+}
+
 class CountingFilesystem extends MemoryFilesystem {
   opens = 0;
   override async openFile(path: string): ReturnType<MemoryFilesystem["openFile"]> {
@@ -162,6 +203,31 @@ describe("SdkDeviceDefinitions", () => {
       clock.advance(1);
       await expect(answer).resolves.toBeUndefined();
     }
+  });
+
+  it("cancels a stalled read and closes its file once the time bound passes", async () => {
+    const filesystem = await planted({ [coreJar]: validJar }, new HangingReadFilesystem());
+    const clock = new FakeClock();
+    const answer = new SdkDeviceDefinitions(filesystem, clock, avdmanager, limits).deprecation();
+    await vi.waitFor(() => expect(filesystem.reads).toBe(1));
+
+    clock.advance(limits.timeoutMs);
+
+    await expect(answer).resolves.toBeUndefined();
+    await vi.waitFor(() => expect([filesystem.cancels, filesystem.closes]).toEqual([1, 1]));
+  });
+
+  it("closes a file whose open answers after the time bound, and reads nothing from it", async () => {
+    const filesystem = await planted({ [coreJar]: validJar }, new LateOpenFilesystem());
+    const clock = new FakeClock();
+    const answer = new SdkDeviceDefinitions(filesystem, clock, avdmanager, limits).deprecation();
+    await vi.waitFor(() => expect(filesystem.open).toBeDefined());
+
+    clock.advance(limits.timeoutMs);
+    await expect(answer).resolves.toBeUndefined();
+    filesystem.open?.();
+
+    await vi.waitFor(() => expect(filesystem.closes).toBe(1));
   });
 
   it("keeps only a successful read, until the jar's size or modification time changes", async () => {

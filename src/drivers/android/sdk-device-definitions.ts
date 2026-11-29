@@ -58,24 +58,30 @@ export class SdkDeviceDefinitions {
     this.#limits = limits;
   }
 
+  /** why: on the time bound the read is aborted, so its reader is cancelled and its file closed, even one opened late. */
   async deprecation(): Promise<Deprecation | undefined> {
+    const abort = new AbortController();
     let timer: TimerHandle | undefined;
     const timeout = new Promise<undefined>((resolve) => {
-      timer = this.#clock.setTimer(this.#limits.timeoutMs, () => resolve(undefined));
+      timer = this.#clock.setTimer(this.#limits.timeoutMs, () => {
+        abort.abort();
+        resolve(undefined);
+      });
     });
     try {
-      return await Promise.race([this.#read(), timeout]);
+      return await Promise.race([this.#read(abort.signal), timeout]);
     } finally {
       if (timer !== undefined) this.#clock.cancel(timer);
     }
   }
 
-  async #read(): Promise<Deprecation | undefined> {
+  async #read(signal: AbortSignal): Promise<Deprecation | undefined> {
     for (const path of await candidateJars(this.#filesystem, this.#avdmanager)) {
+      if (signal.aborted) return undefined;
       const key = await this.#keyOf(path);
       if (key === undefined) continue;
       if (this.#kept?.key === key) return this.#kept.deprecation;
-      const bytes = await readBounded(this.#filesystem, path, this.#limits.jarBytes);
+      const bytes = await readBounded(this.#filesystem, path, this.#limits.jarBytes, signal);
       const deprecation = bytes === undefined ? undefined : deprecationOf(bytes, this.#limits);
       if (deprecation !== undefined) {
         this.#kept = { deprecation, key };
@@ -157,16 +163,22 @@ async function readBounded(
   filesystem: Filesystem,
   path: string,
   maxBytes: number,
+  signal: AbortSignal,
 ): Promise<Buffer | undefined> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // why: cancelling settles a pending `read()` with `done`, so the loop ends and `finally` closes the file.
+  const release = () => void reader?.cancel().catch(() => undefined);
+  signal.addEventListener("abort", release, { once: true });
   try {
     const file = await filesystem.openFile(path);
     try {
-      if (file.size === 0 || file.size > maxBytes) return undefined;
+      if (signal.aborted || file.size === 0 || file.size > maxBytes) return undefined;
       const chunks: Uint8Array[] = [];
       let total = 0;
-      const reader = file.read().getReader();
+      reader = file.read().getReader();
       for (;;) {
         const piece = await reader.read();
+        if (signal.aborted) return undefined;
         if (piece.done) break;
         total += piece.value.byteLength;
         if (total > maxBytes) {
@@ -181,6 +193,8 @@ async function readBounded(
     }
   } catch {
     return undefined;
+  } finally {
+    signal.removeEventListener("abort", release);
   }
 }
 

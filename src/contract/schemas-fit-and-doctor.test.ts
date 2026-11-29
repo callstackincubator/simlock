@@ -95,10 +95,11 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
-  it("drops a modelDetails entry the schema refuses (a name or id too long, an empty id) and keeps the rest", () => {
+  it("drops a modelDetails entry the schema refuses (an empty name, a name or id too long, an empty id) and keeps the rest", () => {
     const fitted = fitPlatformCatalog({
       ...entry([]),
       modelDetails: {
+        "": { id: "empty_name" },
         ["x".repeat(257)]: { id: "too_long_name" },
         "Long Id": { id: "x".repeat(257) },
         "No Id": { id: "" },

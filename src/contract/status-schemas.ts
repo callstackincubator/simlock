@@ -305,7 +305,7 @@ export const platformCatalogSchema = z.object({
    * own data and is absent when it says nothing. A model with no id of its own has no entry.
    */
   modelDetails: z
-    .record(z.string().max(CATALOG_NAME_MAX), catalogModelDetailSchema)
+    .record(z.string().min(1).max(CATALOG_NAME_MAX), catalogModelDetailSchema)
     .refine((details) => Object.keys(details).length <= CATALOG_ALIASED_MODELS_MAX, {
       message: `modelDetails lists more than ${CATALOG_ALIASED_MODELS_MAX} models`,
     })
@@ -375,6 +375,7 @@ export function fitPlatformCatalog<
             Object.entries(modelDetails)
               .filter(
                 ([model, detail]) =>
+                  model.length > 0 &&
                   model.length <= CATALOG_NAME_MAX &&
                   catalogModelDetailSchema.safeParse(detail).success,
               )
