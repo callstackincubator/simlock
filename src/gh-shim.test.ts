@@ -279,11 +279,12 @@ describe("gh-shim.mjs", () => {
 
     expect(started).toMatchObject({ status: 0, stdout: "", stderr: "" });
     expect(run("command -v gh").stdout.trim()).toMatch(/\.agents\/shims\/gh$/);
-    expect(
-      run('echo "$PATH"')
-        .stdout.split(":")
-        .filter((d) => d.endsWith(".agents/shims")),
-    ).toHaveLength(1);
+    const once = spawnSync(BASH, ["-c", '. "$ENV_FILE"; echo "$PATH"'], {
+      encoding: "utf8",
+      env: { ...gh.env, ENV_FILE: envFile.replaceAll("\\", "/") },
+    }).stdout;
+    expect(once.split(":")[0]).toMatch(/\.agents\/shims$/);
+    expect(run('echo "$PATH"').stdout).toBe(once);
     expect(run("gh issue comment 9 --body Done.")).toMatchObject({
       status: 1,
       stderr: expect.stringContaining("ends with the line `*Written by an agent.*`"),
