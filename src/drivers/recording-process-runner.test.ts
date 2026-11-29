@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem, ScriptedProcessRunner } from "../ports/index.js";
@@ -41,8 +43,8 @@ describe("RecordingProcessRunner", () => {
     });
     await runner.run("/sdk/platform-tools/adb", ["devices"], { timeoutMs: 1_000 });
 
-    expect(await runner.flush()).toEqual(["/recordings/adb@37.0.0-14910828.json"]);
-    expect(await recordingOf(filesystem, "/recordings/adb@37.0.0-14910828.json")).toEqual({
+    expect(await runner.flush()).toEqual([join("/recordings", "adb@37.0.0-14910828.json")]);
+    expect(await recordingOf(filesystem, join("/recordings", "adb@37.0.0-14910828.json"))).toEqual({
       calls: [
         {
           argv: ["-s", "emulator-5554", "shell", "getprop"],
@@ -75,7 +77,9 @@ describe("RecordingProcessRunner", () => {
     }
     await runner.flush();
 
-    expect(await recordingOf(filesystem, "/recordings/adb@unversioned.json")).toMatchObject({
+    expect(
+      await recordingOf(filesystem, join("/recordings", "adb@unversioned.json")),
+    ).toMatchObject({
       calls: [{ stdout: "\n" }, { stdout: "1\n" }],
       version: "unversioned",
     });
@@ -83,10 +87,17 @@ describe("RecordingProcessRunner", () => {
 
   it("keeps every AVD's config.ini in ANDROID_AVD_HOME as it is after an avdmanager call, the other AVDs' included", async () => {
     const filesystem = new MemoryFilesystem();
-    await filesystem.mkdirp("/root/first.avd");
-    await filesystem.mkdirp("/root/second.avd");
-    await filesystem.writeFileAtomic("/root/first.avd/config.ini", "hw.device.hash2=MD5:1\n");
-    await filesystem.writeFileAtomic("/root/second.avd/config.ini", "hw.device.name=pixel_6\n");
+    const root = join("/root");
+    await filesystem.mkdirp(join(root, "first.avd"));
+    await filesystem.mkdirp(join(root, "second.avd"));
+    await filesystem.writeFileAtomic(
+      join(root, "first.avd", "config.ini"),
+      "hw.device.hash2=MD5:1\n",
+    );
+    await filesystem.writeFileAtomic(
+      join(root, "second.avd", "config.ini"),
+      "hw.device.name=pixel_6\n",
+    );
     const create = [
       "create",
       "avd",
@@ -102,25 +113,82 @@ describe("RecordingProcessRunner", () => {
         { match: { args: create, command: "/sdk/bin/avdmanager" }, result: ok("") },
         { match: { args: ["--version"], command: "/sdk/bin/sdkmanager" }, result: ok("20.0\n") },
       ]),
-      scrub: { "/root": "<root>" },
+      scrub: { [root]: "<root>" },
       written: avdConfigWritten,
     });
 
     await runner.run("/sdk/bin/avdmanager", create, {
-      env: { ANDROID_AVD_HOME: "/root" },
+      env: { ANDROID_AVD_HOME: root },
       timeoutMs: 1_000,
     });
     await runner.flush();
 
-    expect(await recordingOf(filesystem, "/recordings/avdmanager@20.0.json")).toMatchObject({
+    expect(
+      await recordingOf(filesystem, join("/recordings", "avdmanager@20.0.json")),
+    ).toMatchObject({
       calls: [
         {
           files: {
-            "<root>/first.avd/config.ini": "hw.device.hash2=MD5:1\n",
-            "<root>/second.avd/config.ini": "hw.device.name=pixel_6\n",
+            [join("<root>", "first.avd", "config.ini")]: "hw.device.hash2=MD5:1\n",
+            [join("<root>", "second.avd", "config.ini")]: "hw.device.name=pixel_6\n",
           },
         },
       ],
     });
+  });
+
+  it("adds to a recording already there: calls of other argv are kept, this run's answer replaces one of the same argv", async () => {
+    const filesystem = new MemoryFilesystem();
+    const path = join("/recordings", "adb@37.0.0.json");
+    await filesystem.mkdirp("/recordings");
+    await filesystem.writeFileAtomic(
+      path,
+      JSON.stringify({
+        calls: [
+          { argv: ["devices"], code: 0, stdout: "old\n" },
+          { argv: ["shell", "pm", "path", "android"], code: 0, stdout: "package:/x\n" },
+        ],
+        tool: "adb",
+        version: "37.0.0",
+      }),
+    );
+    const runner = new RecordingProcessRunner({
+      directory: "/recordings",
+      filesystem,
+      inner: new ScriptedProcessRunner([
+        { match: { args: ["devices"], command: "adb" }, result: ok("new\n") },
+        { match: { args: ["version"], command: "adb" }, result: ok("Version 37.0.0\n") },
+      ]),
+    });
+
+    await runner.run("adb", ["devices"], { timeoutMs: 1_000 });
+    await runner.flush();
+
+    expect(await recordingOf(filesystem, path)).toMatchObject({
+      calls: [
+        { argv: ["shell", "pm", "path", "android"], stdout: "package:/x\n" },
+        { argv: ["devices"], stdout: "new\n" },
+      ],
+    });
+  });
+
+  it("flushes while a spawned child still runs, and records the child at the flush after it ends", async () => {
+    const filesystem = new MemoryFilesystem();
+    const inner = new ScriptedProcessRunner([
+      { hangs: true, match: { args: ["-avd", "simlock"], command: "emulator" } },
+      {
+        match: { args: ["-version"], command: "emulator" },
+        result: ok("Android emulator version 36.5.11.0\n"),
+      },
+    ]);
+    const runner = new RecordingProcessRunner({ directory: "/recordings", filesystem, inner });
+
+    const child = runner.spawn("emulator", ["-avd", "simlock"]);
+
+    expect(await runner.flush()).toEqual([]);
+    child.kill("SIGTERM");
+    await child.wait();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await runner.flush()).toEqual([join("/recordings", "emulator@36.5.11.0.json")]);
   });
 });

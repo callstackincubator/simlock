@@ -157,13 +157,16 @@ export class RecordingProcessRunner implements ProcessRunner {
 
   spawn(command: string, args: readonly string[], options?: ProcessRunOptions): ProcessHandle {
     const handle = this.#options.inner.spawn(command, args, options);
-    const recorded = handle.wait().then(
-      (result) => this.#record(command, args, options ?? {}, result),
+    // why: tracked only once the child ended, so `flush` waits on reading its files, never on a child that is still running.
+    handle.wait().then(
+      (result) => {
+        const recorded = this.#record(command, args, options ?? {}, result);
+        this.#pending.add(recorded);
+        void recorded.finally(() => this.#pending.delete(recorded));
+      },
       // why: a child that could not be waited on printed nothing to record; its caller sees the error.
       () => {},
     );
-    this.#pending.add(recorded);
-    void recorded.then(() => this.#pending.delete(recorded));
     return handle;
   }
 
@@ -175,7 +178,11 @@ export class RecordingProcessRunner implements ProcessRunner {
     return this.#options.inner.spawnStreaming(command, args, options);
   }
 
-  /** why: writes every recording made so far; a child still running is written by the next call. */
+  /**
+   * why: writes every call recorded so far, a child still running at the next flush. A file there
+   * already keeps its calls of argv this run did not make; this run's answers replace the rest, so
+   * two runs writing one folder add to each other.
+   */
   async flush(): Promise<readonly string[]> {
     await Promise.all(this.#pending);
     await this.#options.filesystem.mkdirp(this.#options.directory);
@@ -183,7 +190,7 @@ export class RecordingProcessRunner implements ProcessRunner {
     for (const [tool, { calls, command }] of this.#calls) {
       const version = await this.#versionOf(tool, command);
       const path = join(this.#options.directory, recordingFileName(tool, version));
-      const recording: ToolRecording = { calls, tool, version };
+      const recording: ToolRecording = { calls: await this.#merged(path, calls), tool, version };
       await this.#options.filesystem.writeFileAtomic(
         path,
         `${JSON.stringify(recording, null, 2)}\n`,
@@ -191,6 +198,14 @@ export class RecordingProcessRunner implements ProcessRunner {
       written.push(path);
     }
     return written;
+  }
+
+  async #merged(path: string, calls: readonly RecordedCall[]): Promise<readonly RecordedCall[]> {
+    if (!(await this.#options.filesystem.exists(path))) return calls;
+    const earlier = (JSON.parse(await this.#options.filesystem.readFile(path)) as ToolRecording)
+      .calls;
+    const made = new Set(calls.map((call) => JSON.stringify(call.argv)));
+    return [...earlier.filter((call) => !made.has(JSON.stringify(call.argv))), ...calls];
   }
 
   async #record(

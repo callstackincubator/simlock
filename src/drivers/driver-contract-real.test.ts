@@ -22,10 +22,10 @@ import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 
 /**
- * why: the driver contract on the real drivers: real simulators and emulators, minutes a case, so
- * only the nightly lane runs it, holding the machine's lane lock. `SIMLOCK_DRIVER_CONTRACT` names
- * the platforms (`ios`, `android`, `all`); `SIMLOCK_RECORD_TOOLS` names a folder that gets what
- * each tool printed in the run.
+ * why: the driver contract on the real drivers: real simulators and emulators, minutes a case. It
+ * runs only when `SIMLOCK_DRIVER_CONTRACT` names the platforms (`ios`, `android`, `all`); run it
+ * where no daemon or slow-lane run uses the devices. `SIMLOCK_RECORD_TOOLS` names the folder that
+ * gets what each tool printed, as for `record-tools.test.ts`.
  */
 const wanted = (process.env.SIMLOCK_DRIVER_CONTRACT ?? "").split(",");
 const runs = (platform: Platform): boolean => wanted.includes("all") || wanted.includes(platform);
@@ -95,14 +95,21 @@ async function realDriver(
 async function subject(platform: Platform, model: string): Promise<DriverContractSubject> {
   const home = mkdtempSync(join(tmpdir(), `simlock-driver-contract-${platform}-`));
   const runner = runnerFor(home);
-  const driver = await realDriver(platform, home, runner);
+  const driver = await realDriver(platform, home, runner).catch((error: unknown) => {
+    rmSync(home, { force: true, recursive: true });
+    throw error;
+  });
   return {
+    // why: the contract destroys its device before this; each step here still runs when one before it fails.
     dispose: async () => {
-      // why: a seed the provision made is a simulator or an AVD of its own; it goes before its folder.
-      for (const source of await driver.listSources()) await driver.destroySource(source.id);
-      await driver.dispose?.();
-      await runner.flush?.();
-      rmSync(home, { force: true, recursive: true });
+      try {
+        // why: a seed the provision made is a simulator or an AVD of its own; it goes before its folder.
+        for (const source of await driver.listSources()) await driver.destroySource(source.id);
+      } finally {
+        await driver.dispose?.();
+        await runner.flush?.();
+        rmSync(home, { force: true, recursive: true });
+      }
     },
     driver,
     request: { model, platform },

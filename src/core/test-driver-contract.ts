@@ -37,7 +37,7 @@ const ABSENT_PHONE = "simlock-contract-absent-phone";
 
 /**
  * why: What core may assume of any `Driver`, stated once and run on every implementation: both
- * fakes on every pull request, both real drivers from the slow lane. A case names only behaviour
+ * fakes in the unit lane, the real drivers where `driver-contract-real.test.ts` is run. A case names only behaviour
  * the two real drivers share in code; where they differ, there is no case. At most 25 cases.
  */
 export function driverContract(name: string, options: DriverContractOptions): void {
@@ -49,6 +49,7 @@ export function driverContract(name: string, options: DriverContractOptions): vo
     let spec: VirtualSpec | undefined;
     let device: VirtualDriverDevice | undefined;
     let sourceId: string | undefined;
+    let destroyed = false;
 
     const driver = (): Driver => made(subject).driver;
     const request = (): ExactDeviceRequest => made(subject).request;
@@ -61,7 +62,11 @@ export function driverContract(name: string, options: DriverContractOptions): vo
       subject = await options.make();
     }, timeoutMs);
 
+    // why: the cases share one device, so a case that fails early leaves it booted; a real one would hold its ports and folder into the next run.
     afterAll(async () => {
+      if (subject !== undefined && device !== undefined && !destroyed) {
+        await subject.driver.destroy(device).catch(() => undefined);
+      }
       await subject?.dispose();
     }, timeoutMs);
 
@@ -251,16 +256,17 @@ export function driverContract(name: string, options: DriverContractOptions): vo
 
       it("is no longer listed after a destroy", async () => {
         await driver().destroy(made(device));
+        destroyed = true;
 
         expect(await observed()).toBeUndefined();
       });
 
-      it("cannot be made ready once destroyed", async () => {
+      it("cannot be made ready once destroyed: the boot fails with DriverCrashError", async () => {
         const error = await rejection(
           driver().makeReady(made(device), { mode: "full", purpose: "prepare" }),
         );
 
-        expect(describeError(error).name).not.toBe("NoRejection");
+        expect(describeError(error).name).toBe("DriverCrashError");
       });
     });
 
@@ -278,9 +284,10 @@ export function driverContract(name: string, options: DriverContractOptions): vo
         ]);
       });
 
-      it("is listed among the attached ones by its id, sorted, once", async () => {
+      it("that is not attached is not among the attached ones, which are sorted and listed once", async () => {
         const attached = await driver().listAttachedPhysical();
 
+        expect(attached).not.toContain(ABSENT_PHONE);
         expect(attached).toEqual([...new Set(attached)].sort());
       });
 

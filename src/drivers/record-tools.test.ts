@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { NodeFilesystem, NodeProcessRunner } from "../ports/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
-import { RECORDINGS_DIRECTORY } from "./test-recordings.js";
 
 const AVD = "simlock";
 const SECOND_AVD = "simlock_second";
@@ -65,13 +64,14 @@ function devicelessCalls(
   ];
 }
 
-// why: a recording run needs the real tools; SIMLOCK_RECORD_TOOLS names where it writes ("1": the checked-in folder).
+// why: a recording run needs the real tools; SIMLOCK_RECORD_TOOLS names the folder it writes, as for every recording run (`src/drivers/recordings` is the checked-in one).
 describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the device tools", () => {
   it(
     "writes one file per tool and version with what each deviceless call printed",
     async () => {
-      const target = process.env.SIMLOCK_RECORD_TOOLS;
-      const directory = target === undefined || target === "1" ? RECORDINGS_DIRECTORY : target;
+      const directory = process.env.SIMLOCK_RECORD_TOOLS;
+      if (directory === undefined)
+        throw new Error("SIMLOCK_RECORD_TOOLS names the folder to write");
       const root = mkdtempSync(join(tmpdir(), "simlock-record-"));
       const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
       const runner = new RecordingProcessRunner({

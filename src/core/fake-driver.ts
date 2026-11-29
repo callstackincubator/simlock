@@ -197,6 +197,7 @@ export class FakeDriver implements Driver {
   #nextDeviceNumber = 1;
   readonly #pendingMakeReady: (() => void)[] = [];
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
+  readonly #destroyed = new Set<string>();
   readonly #legacyDevices: Map<string, LegacyDevice>;
   readonly #bootCounts = new Map<string, number>();
   readonly #addressIsDeviceId: boolean;
@@ -528,6 +529,10 @@ export class FakeDriver implements Driver {
     },
   ): Promise<DriverDevice> {
     await this.#beforeCall("makeReady", device, options);
+    // why: both real drivers fail the boot of a device they deleted with DriverCrashError: simctl calls it an invalid device, and the emulator exits.
+    if (this.#destroyed.has(device.deviceId)) {
+      throw new DriverCrashError(`Fake ${this.platform} device ${device.deviceId} was destroyed`);
+    }
     this.#requireDevice(device);
 
     if (this.#hangMakeReady) {
@@ -591,6 +596,7 @@ export class FakeDriver implements Driver {
     await this.#beforeCall("destroy", device);
     this.#requireDevice(device);
     this.#devices.delete(device.deviceId);
+    this.#destroyed.add(device.deviceId);
     this.#deviceFiles.delete(device.deviceId);
     this.#managedReality = removeManagedDevice(this.#managedReality, device.deviceId);
   }
