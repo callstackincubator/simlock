@@ -637,6 +637,75 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
+  // why: the verifier starts each Evidence line with its triage class; only a failure that may be the PR's starts a hardware-fix run.
+  const laneRun = (lines: string, evidence: string) =>
+    hardware("fail", `Lines: ${lines}\nEvidence: ${evidence}`);
+  const REACH = "reach e2e/slow-a.test.ts > boots: expected 1 to be 2";
+  const BASE_LINE =
+    "base e2e/slow-b.test.ts > other: the nightly run on main failed it at 0123456789";
+  const FLAKY = "flaky e2e/slow-c.test.ts > fold: #1941 names it";
+  const UNSORTED =
+    "unsorted e2e/slow-d.test.ts > pan: the PR did not change its file; run it at the merge base";
+  function toLane(c: ReturnType<typeof command>) {
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
+    return c.run("7", "--report", c.file("r1.txt", review("1", sha(1)))).stdout;
+  }
+  const laneOf = (c: ReturnType<typeof command>) => readState(c.status())?.lane;
+
+  it.each([
+    [
+      "a reach line, with the other classes left out of the fix run",
+      `${REACH}\n  ${BASE_LINE}`,
+      [REACH],
+    ],
+    // why: an unsorted line is one the verifier could not rerun at the merge base; nothing showed it is not the PR's, so the fix run sorts it first.
+    ["an unsorted line, which the fix run sorts first", `${UNSORTED}\n  ${FLAKY}`, [UNSORTED]],
+  ])(
+    "as a command, a lane run that failed on %s starts a hardware-fix with only those lines and spends a lane run",
+    (_name, evidence, sent) => {
+      const c = command();
+      expect(toLane(c)).toMatch(/^spawn: hardware-verifier/);
+
+      const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", evidence))).stdout;
+
+      expect(out).toContain("mode: hardware-fix");
+      expect(out.split("fixes:\n")[1]?.split("\n")).toEqual([
+        ...sent.map((l) => `  ${l}`),
+        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+      ]);
+      expect(laneOf(c)).toMatchObject({ runs: 1, fails: 1, ok: false });
+    },
+  );
+
+  it("as a command, a lane run that failed only on base, flaky or load tests parks naming the classes when a Done when line failed, and passes when none did, spending no lane run", () => {
+    const parked = command();
+    toLane(parked);
+    const passed = command();
+    toLane(passed);
+    const others = `${BASE_LINE}\n  ${FLAKY}\n  load e2e/slow-e.test.ts > key frames: load 131.9 on 12 cores, over 2 per core`;
+
+    const park = parked.run(
+      "7",
+      "--report",
+      parked.file("hw.txt", laneRun("3 fail", others)),
+    ).stdout;
+    const finish = passed.run(
+      "7",
+      "--report",
+      passed.file("hw.txt", laneRun("3 pass", others)),
+    ).stdout;
+
+    expect(park.split("\n").at(-1)).toBe(
+      "park: a Done when line is unproven, its failing tests are not the PR's (base, flaky, load): 3 fail",
+    );
+    expect(park).not.toContain("hardware-fix");
+    expect(laneOf(parked)).toMatchObject({ runs: 1, fails: 0, ok: false });
+    expect(finish.split("\n").at(0)).toBe("finish:");
+    expect(finish).toContain(".agents/scripts/merge-pr.sh 9");
+    expect(laneOf(passed)).toMatchObject({ runs: 1, fails: 0, ok: true });
+  });
+
   it("answers the gate: merged, a rerun and the gate again, one fix run for red CI, then a park", () => {
     const d = reviewed();
     const red = "not merged: CI not green on PR #9: fail Unit tests;";
@@ -922,6 +991,34 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "the PR first seen",
       PRE_PR,
       (c) => c.run("7", "--report", c.file("b.txt", BUILD)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "a lane run that failed on the PR's test",
+      SEED,
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom"),
+          ),
+        ).stdout,
+      { decisions: [], "last is the seeded one": false, "lane.fails": 3 },
+    ],
+    [
+      "a lane run that failed only on tests that are not the PR's",
+      SEED,
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom"),
+          ),
+        ).stdout,
       { decisions: [], "last is the seeded one": false },
     ],
     [
