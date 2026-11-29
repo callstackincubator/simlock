@@ -8,6 +8,8 @@
 //     which failed in a run when any shard did. Quality and Console only sum up other jobs and
 //     are left out.
 //   Reruns that passed: <r> runs, and the jobs that failed before the rerun, on any branch
+//   Failed jobs whose log names no test: how many, by job (an install step, Fallow, a log GitHub
+//     refused); their tests are missing from the next list
 //   Top failing tests: `<k> <file> > <title>`, <k> the runs it failed in: a failed `main` push,
 //     or any run whose rerun passed
 //   Would file: one line per `flaky-test` issue it would open
@@ -172,14 +174,30 @@ export function flakeReport(world) {
     jobs: jobRates(main),
     passes,
     failing,
+    unnamed: unnamedJobs(main, passes, world.tests ?? {}),
     open,
     toFile: all.slice(0, room),
     overCap: all.slice(room),
   };
 }
 
+// why: vitest names a test `<file> > <title>`, Playwright `<file>:<line>:<column> › <title>`.
+const titleOf = (test) => test.slice(test.indexOf(" ") + 1).replace(/^[>›]\s*/, "");
+
+function unnamedJobs(main, passes, tests) {
+  const jobs = [
+    ...main.filter((r) => r.conclusion === "failure").flatMap((r) => failedJobs(r.jobs)),
+    ...passes.flatMap((pass) => pass.jobs),
+  ];
+  const byJob = new Map();
+  for (const job of jobs.filter((j) => (tests[j.id] ?? []).length === 0)) {
+    byJob.set(group(job.name), (byJob.get(group(job.name)) ?? 0) + 1);
+  }
+  return [...byJob].sort((a, b) => b[1] - a[1]);
+}
+
 export function issueFor(candidate, report) {
-  const titles = candidate.tests.map((t) => t.split(" > ").slice(1).join(" > ")).filter(Boolean);
+  const titles = candidate.tests.filter((t) => t.includes(" ")).map(titleOf);
   const jobs = [...new Set(candidate.runs.map((r) => group(r.job)))].join(", ");
   const runs = candidate.runs.map((r) => `- CI run ${r.id} at ${r.sha}, job \`${r.job}\``);
   const title = `flaky: ${baseName(candidate.file)} failed in ${candidate.runs.length} CI runs (${jobs})`;
@@ -213,7 +231,7 @@ export function issueFor(candidate, report) {
 
 export function reportText(report, filed) {
   const lines = [
-    `CI on main pushes, ${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}: ${report.failed} of ${report.runs} finished runs failed (${percent(report.failed, report.runs)}%)`,
+    `CI on main pushes, ${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}: ${report.runs === 0 ? "no finished run" : `${report.failed} of ${report.runs} finished runs failed (${percent(report.failed, report.runs)}%)`}`,
   ];
   for (const job of report.jobs) {
     lines.push(`  ${job.name} ${job.failed}/${job.ran} ${percent(job.failed, job.ran)}%`);
@@ -227,6 +245,11 @@ export function reportText(report, filed) {
   const jobs = [...byJob].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} ${n}`);
   lines.push(
     `Reruns that passed: ${report.passes.length} runs${jobs.length > 0 ? ` (${jobs.join(", ")})` : ""}`,
+  );
+  const unnamed = report.unnamed.reduce((sum, [, n]) => sum + n, 0);
+  const named = report.unnamed.map(([name, n]) => `${name} ${n}`).join(", ");
+  lines.push(
+    `Failed jobs whose log names no test: ${unnamed === 0 ? "none" : `${unnamed} (${named})`}`,
   );
   lines.push(`Top failing tests: ${report.failing.length === 0 ? "none" : ""}`.trimEnd());
   for (const entry of report.failing.slice(0, TOP)) {
