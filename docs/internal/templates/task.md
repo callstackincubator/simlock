@@ -1,6 +1,6 @@
 <!--
 Task spec. A spec session writes this as a sub-issue of a feature, after
-the feature's design is checked and approved. The design lives in the
+the feature's design is checked and settled. The design lives in the
 parent: a task names the parent's rows it delivers and never restates
 one. "Depends on" sets only the order of delivery.
 -->

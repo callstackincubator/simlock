@@ -126,11 +126,18 @@ export function openTasks(world) {
   }
   const [owner, repo] = nwo().split("/");
   const labels = '["task:draft","task:ready","task:blocked"]';
-  const reply = JSON.parse(
-    graphql(`query{ repository(owner:"${owner}",name:"${repo}"){
-      issues(first:100, states:OPEN, labels:${labels}){ nodes{ ${FIELDS} } } } }`),
-  );
-  return (reply.data?.repository?.issues.nodes ?? []).map(fromGraphql);
+  const found = [];
+  for (let after = null; ;) {
+    const page = JSON.parse(
+      graphql(`query{ repository(owner:"${owner}",name:"${repo}"){
+        issues(first:100, states:OPEN, labels:${labels}${after === null ? "" : `, after:"${after}"`}){
+          pageInfo{ hasNextPage endCursor } nodes{ ${FIELDS} } } } }`),
+    ).data?.repository?.issues;
+    if (page === undefined) throw new Error("spec-body: GitHub did not list the open tasks");
+    found.push(...page.nodes.map(fromGraphql));
+    if (!page.pageInfo.hasNextPage) return found;
+    after = page.pageInfo.endCursor;
+  }
 }
 
 export function stripComments(text) {

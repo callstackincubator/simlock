@@ -103,12 +103,17 @@ export function toolchainCommands(raw) {
   return { never: spans(never), listed: spans(all.replace(never, "")) };
 }
 
+const longest = (c, list) =>
+  Math.max(0, ...list.filter((l) => startsWith(c, l)).map((l) => l.length));
+
 // why: CI runs the checks agents never run, so a line may name one bare (`pnpm check` passes),
-// but with arguments it asks someone to run it by hand.
+// but with arguments it asks someone to run it by hand. toolchain.md names some of them again
+// in prose, so a listed form counts only when it is longer than the never-run one
+// (`pnpm test:console --project=chromium`).
 export function commandFault(command, { never, listed }) {
   const c = tokens(command);
-  if (listed.some((l) => startsWith(c, l))) return null;
-  const refused = never.find((n) => startsWith(c, n));
-  if (refused === undefined) return "is no command of toolchain.md";
-  return refused.length === c.length ? null : "is a check agents never run";
+  const refused = longest(c, never);
+  if (longest(c, listed) > refused) return null;
+  if (refused === 0) return "is no command of toolchain.md";
+  return refused === c.length ? null : "is a check agents never run";
 }

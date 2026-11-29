@@ -32,7 +32,7 @@ Two rules hold in every stage:
   the feature's Decisions as `Decided in the session: <what>, because
   <why>`, so the approval covers it.
 
-Argument: an issue number, optionally `revise`.
+Argument: an issue number, optionally `revise` or `brief`.
 
 - A `request:new` issue: create the feature from it (stage 1), then run
   the whole session on the feature.
