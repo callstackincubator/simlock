@@ -678,32 +678,69 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     },
   );
 
-  it("as a command, a lane run that failed only on base, flaky or load tests parks naming the classes when a Done when line failed, and passes when none did, spending no lane run", () => {
-    const parked = command();
-    toLane(parked);
-    const passed = command();
-    toLane(passed);
-    const others = `${BASE_LINE}\n  ${FLAKY}\n  load e2e/slow-e.test.ts > key frames: load 131.9 on 12 cores, over 2 per core`;
+  const OTHERS = `${BASE_LINE}\n  ${FLAKY}\n  load e2e/slow-e.test.ts > key frames: load 131.9 on 12 cores, over 2 per core`;
 
-    const park = parked.run(
+  it("as a command, a lane run that failed only on base, flaky or load tests passes when every line passed, spending no lane run", () => {
+    const c = command();
+    toLane(c);
+
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 pass", OTHERS))).stdout;
+
+    expect(out.split("\n").at(0)).toBe("finish:");
+    expect(out).toContain(".agents/scripts/merge-pr.sh 9");
+    expect(laneOf(c)).toMatchObject({ runs: 1, fails: 0, ok: true });
+  });
+
+  // why: attempt 1 runs with --bail=1, so a failure that is not the PR's leaves the lines after it unrun, with no `fail` word.
+  it("as a command, a first lane run stopped by --bail on tests that are not the PR's runs the lane once more in full, and a line still unproven after it parks naming the classes", () => {
+    const c = command();
+    toLane(c);
+
+    const again = c.run(
       "7",
       "--report",
-      parked.file("hw.txt", laneRun("3 fail", others)),
+      c.file("hw1.txt", laneRun("3 pass, 4 not covered", OTHERS)),
     ).stdout;
-    const finish = passed.run(
+    const lane1 = laneOf(c);
+    const parked = c.run(
       "7",
       "--report",
-      passed.file("hw.txt", laneRun("3 pass", others)),
+      c.file("hw2.txt", laneRun("3 pass, 4 fail", OTHERS)),
     ).stdout;
 
-    expect(park.split("\n").at(-1)).toBe(
-      "park: a Done when line is unproven, its failing tests are not the PR's (base, flaky, load): 3 fail",
+    expect(again).toMatch(/^spawn: hardware-verifier/);
+    expect(again).toContain("lines: 3\nattempt: 2");
+    expect(lane1).toMatchObject({ runs: 1, fails: 0, ok: false });
+    expect(parked.split("\n").at(-1)).toBe(
+      "park: a Done when line is unproven, its failing tests are not the PR's (base, flaky, load): 3 pass, 4 fail",
     );
-    expect(park).not.toContain("hardware-fix");
-    expect(laneOf(parked)).toMatchObject({ runs: 1, fails: 0, ok: false });
-    expect(finish.split("\n").at(0)).toBe("finish:");
-    expect(finish).toContain(".agents/scripts/merge-pr.sh 9");
-    expect(laneOf(passed)).toMatchObject({ runs: 1, fails: 0, ok: true });
+    expect(laneOf(c)).toMatchObject({ runs: 2, fails: 0, ok: false });
+  });
+
+  it("as a command, the full rerun after a --bail stop that passes every line goes on to the gate", () => {
+    const c = command();
+    toLane(c);
+    c.run("7", "--report", c.file("hw1.txt", laneRun("3 fail", OTHERS)));
+
+    const out = c.run(
+      "7",
+      "--report",
+      c.file("hw2.txt", hardware("pass", "Lines: 3 pass\nEvidence: none")),
+    ).stdout;
+
+    expect(out.split("\n").at(0)).toBe("finish:");
+    expect(laneOf(c)).toMatchObject({ runs: 2, fails: 0, ok: true });
+  });
+
+  it("as a command, a failed lane run with no Evidence line to sort parks saying so", () => {
+    const c = command();
+    toLane(c);
+
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", "none"))).stdout;
+
+    expect(out.split("\n").at(-1)).toBe(
+      "park: the lane run failed with no Evidence line to sort: 3 fail",
+    );
   });
 
   it("answers the gate: merged, a rerun and the gate again, one fix run for red CI, then a park", () => {
@@ -910,6 +947,8 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     "gate.red": (s) => s.gate.red,
     "gate.fixes": (s) => s.gate.fixes,
     "lane.fails": (s) => s.lane.fails,
+    "lane.runs": (s) => s.lane.runs,
+    "lane.ok": (s) => s.lane.ok,
     unknown: (s) => s.unknown,
     "last is the seeded one": (s) => s.last === "seeded",
     rounds: (s) => s.rounds,
@@ -1005,7 +1044,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
             hardware("fail", "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom"),
           ),
         ).stdout,
-      { decisions: [], "last is the seeded one": false, "lane.fails": 3 },
+      { decisions: [], "last is the seeded one": false, "lane.fails": 3, "lane.runs": 3 },
     ],
     [
       "a lane run that failed only on tests that are not the PR's",
@@ -1019,7 +1058,21 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
             hardware("fail", "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom"),
           ),
         ).stdout,
-      { decisions: [], "last is the seeded one": false },
+      { decisions: [], "last is the seeded one": false, "lane.runs": 3, "lane.ok": true },
+    ],
+    [
+      "a first lane run that --bail stopped on a test that is not the PR's",
+      { ...SEED, lane: { runs: 0, fails: 0, fixes: 0, ok: false, known: [] } },
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 not covered\nEvidence: base e2e/b.test.ts > b: boom"),
+          ),
+        ).stdout,
+      { decisions: [], "last is the seeded one": false, "lane.runs": 1 },
     ],
     [
       "the delivery ends",

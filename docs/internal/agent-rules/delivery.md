@@ -269,8 +269,8 @@ is open, done means closed as completed.
     not each cost a lane run. A failure starts a loop: a fix run that may
     rerun the failing tests on the lane, then the whole lane again, until it
     passes or six lane runs have failed. The lane script's `triage` classes
-    each failure; only `reach` or `unsorted` starts the loop. Another gets no fix,
-    and holds the PR only when a Done when line rests on it. After two fixes for one test have failed
+    each failure; only `reach` or `unsorted` starts the loop. Another gets no
+    fix; a line it leaves unproven runs once more in full, then parks. After two fixes for one test have failed
     on the lane, the fix run first tests what they assumed; an expectation of the
     spec that does not hold on the machine is a `spec needs`, not another
     fix. The loop's fixes are commits on the
