@@ -27,14 +27,18 @@ simulator app and sends it archives through `device.exec`.
 2. **Reading and writing a tree is one port.** Simlock parses the tar
    itself and writes each entry through the `Filesystem` port, so one set
    of rules decides what an entry may be on every OS. An entry that would
-   land outside its folder is refused, and so is a symbolic link that
-   leads out of it.
+   land outside its folder is refused. A symbolic link that leads out of
+   the folder, and anything that is no file, folder or link, fails an
+   upload and is left out of a download, a push and a pull: a sender can fix
+   its own folder, a reader cannot fix what a command or an app wrote.
 3. **Simlock copies between a lease's folder and an app's data
    container.** The driver does it, through one optional driver capability
-   beside `deviceTcp`, which takes or gives a tar stream. The iOS driver
-   writes the simulator's container on the worker's disk; the Android
-   driver pipes the stream through `run-as <app> tar` on an emulator or a
-   phone. A real iPhone or iPad is refused.
+   beside `deviceTcp`, which takes or gives an archive: one tar file on the
+   worker's disk. The iOS driver reads and writes the simulator's container
+   on that disk. The Android driver moves the archive with `adb push` and
+   `adb pull` through `/data/local/tmp`, and has the device unarchive or
+   archive it as the app (`run-as <app> tar`), on an emulator or a phone.
+   No file's bytes go through `adb shell`. A real iPhone or iPad is refused.
 4. **A copy never changes the device's state.** No `adb root`, no restart
    or termination of the app, no permission change. An Android app that is
    not debuggable is therefore refused by `run-as`, and the caller sees
@@ -51,7 +55,7 @@ flowchart LR
   subgraph After
     A2[CLI] <-->|file, or folder as tar| L2[Lease folder: files and folders]
     L2 -->|simctl, adb| D2[Device]
-    L2 <-->|tar stream, driver| C2[App's data container]
+    L2 <-->|archive, driver| C2[App's data container]
   end
 ```
 
@@ -68,8 +72,9 @@ sequenceDiagram
     W-->>C: refusal, nothing stored
   else
     C->>W: push {app, to}
-    W->>D: tar stream of the folder
-    D-->>W: written into the container, or refused
+    W->>W: archive the folder
+    W->>D: archive (adb push, or the simulator's disk)
+    D-->>W: unarchived into the container, or refused
     W-->>C: done
   end
 ```
@@ -87,6 +92,10 @@ The shapes, limits and messages are in the feature's Interfaces table.
   caller that holds a lease already runs programs on the worker.
 - A push into a running app is the caller's to order: Simlock does not stop
   the app.
+- A push or pull needs room for its archive on the worker, and on an
+  Android device, until it ends. The Android temporary folder has one fixed
+  name per device and copies on a device run one after another, so the next
+  copy removes what a killed daemon left.
 - A copy into a container that fails part way leaves what was already
   written. Nothing can undo that on a device.
 
@@ -103,6 +112,12 @@ The shapes, limits and messages are in the feature's Interfaces table.
   refusing. The maintainer chose that Simlock writes the files.
 - **The worker runs the system's `tar`.** Three different programs on three
   OSes, each with its own answer to a path or a link that leads outside.
+- **Piping the tar through `adb shell`.** No temporary file on the device,
+  but `adb` changes binary input and output in text mode on Windows, and
+  base64 around it costs time on every host.
+- **`adb push` of the folder itself.** It drops empty folders and fails on
+  a link, and an app cannot create files in `/data/local/tmp`, so the pull
+  needs an archive in any case.
 - **`adb root` for release apps.** It restarts adb on the device under
   every tunnel, stream and command of the lease.
 - **iPhones through `devicectl device copy`.** Another path, only for
