@@ -112,15 +112,15 @@ export class NodeProcessRunner implements ProcessRunner {
     return this.#launch(command, args, options);
   }
 
+  #stdinPairFor(options: ProcessRunOptions, launch: ChildLaunch): StdinPipePair | undefined {
+    if (typeof options.stdio !== "object" || process.platform !== "win32") return undefined;
+    return underConhost(options, launch) ? this.#headlessStdin?.pair() : undefined;
+  }
+
   #launch(command: string, args: readonly string[], options: ProcessRunOptions): NodeProcessHandle {
     const launch = launchOf(command, args, options);
     // why: asked before the log file opens, so a pair that cannot be had leaks no descriptor.
-    const stdinPair =
-      typeof options.stdio === "object" &&
-      process.platform === "win32" &&
-      underConhost(options, launch)
-        ? this.#headlessStdin?.pair()
-        : undefined;
+    const stdinPair = this.#stdinPairFor(options, launch);
     const logFd =
       typeof options.stdio === "object" ? openSync(options.stdio.file, "a", 0o600) : undefined;
     let child: ChildProcess;

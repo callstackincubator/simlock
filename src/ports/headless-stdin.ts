@@ -108,9 +108,8 @@ export function sharedHeadlessStdin(): HeadlessStdin {
 }
 
 /** why: Windows only, a named pipe's client end opens as a file; a Unix socket does not. */
-export async function openStdinPipePair(
-  path: string = `\\\\.\\pipe\\simlock-stdin-${String(process.pid)}-${randomUUID()}`,
-): Promise<StdinPipePair> {
+async function openStdinPipePair(): Promise<StdinPipePair> {
+  const path = `\\\\.\\pipe\\simlock-stdin-${String(process.pid)}-${randomUUID()}`;
   const server = createServer();
   try {
     await new Promise<void>((resolve, reject) => {
