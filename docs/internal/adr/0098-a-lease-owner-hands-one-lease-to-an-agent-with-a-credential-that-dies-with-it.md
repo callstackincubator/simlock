@@ -11,6 +11,9 @@
   handed over has two ids, and `open` with a handover credential leases
   nothing. §4 ("One simlock token is one tenant"): each
   handed-over grant has a tenant of its own, which no token reaches.
+  [ADR 0026](0026-agent-device-through-a-gateway-relays-over-the-uplink.md)
+  §6: a relayed call on a handed-over lease runs under that tenant, not
+  the gateway's.
   [ADR 0033](0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md)
   §2 and §4: a `handover` strategy is tried before the token strategy,
   and `identity.get` gains `via: "handover"`.
@@ -154,7 +157,11 @@ a handed-over lease as ADR 0070 §2 treats one the front made: it ends the simlo
 `open` passed `retainOnClose`, and then close keeps both leases until a
 release or the TTL. Either side may end a handed-over lease: the owner with
 `simlock release` and the agent with `simlock release` or, without
-`retainOnClose`, `close`.
+`retainOnClose`, `close`. A release the agent-device CLI sends by itself (it
+rejects the device it got, `disconnect`, `connect --force`) ends only
+agent-device's lease: a wrong flag must not cost the coordinator its
+device. The device is already chosen, so an `open` that asks for one is
+refused before anything opens.
 
 ### 5. A gateway makes and checks its own
 
