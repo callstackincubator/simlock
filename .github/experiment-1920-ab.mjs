@@ -18,10 +18,11 @@ const report = (file) => {
   }
 };
 
-const brief = (t) => `${t.status} ${Math.round(t.duration ?? -1)}ms`;
-const why = (t) => ((t.failureMessages ?? [])[0] ?? "").split("\n")[0].slice(0, 200);
+const brief = (t) => `${t.status} ${Math.round(t.duration)}ms`;
+const why = (t) => String(t.failureMessages).split("\n")[0].slice(0, 200);
+const isFailed = (t) => t.status === "failed";
 
-function one(label, arm, args) {
+function one([label, arm, args]) {
   count += 1;
   const out = join(root, `ab-${count}.json`);
   const t0 = Date.now();
@@ -29,14 +30,13 @@ function one(label, arm, args) {
     `pnpm exec vitest run --project unit ${FILE} ${args} --reporter=json --outputFile="${out}"`,
     { cwd: join(root, arm), shell: true, encoding: "utf8", timeout: 400_000 },
   );
-  const wall = Date.now() - t0;
-  const tests = report(out).filter((t) => t.status === "passed" || t.status === "failed");
-  const target = tests.find((t) => t.title.startsWith(TEST));
-  const failed = tests.filter((t) => t.status === "failed");
-  console.log(`${label} ${arm} exit=${r.status} wall=${wall}ms target ${target && brief(target)}`);
+  const tests = report(out);
+  const target = tests.filter((t) => t.title.startsWith(TEST)).map(brief)[0];
+  console.log(`${label} ${arm} exit=${r.status} wall=${Date.now() - t0}ms target ${target}`);
   if (target === undefined) console.log(`  no result: ${`${r.stdout}${r.stderr}`.slice(-600)}`);
+  const failed = tests.filter(isFailed);
   for (const t of failed) console.log(`  FAILED ${t.title} ${brief(t)} ${why(t)}`);
-  results.push({ label, arm, target: target && brief(target), failed: failed.length });
+  results.push({ label, arm, target, failed: failed.length });
   left();
 }
 
@@ -55,12 +55,14 @@ function summary() {
     }
 }
 
+const times = (n, runs) => Array.from({ length: n }, () => runs).flat();
+
 function main() {
   for (const arm of ARMS)
     console.log(run("git", ["-C", join(root, arm), "log", "-1", "--oneline"]));
-  for (let i = 1; i <= 20; i += 1) for (const arm of ARMS) one("one test", arm, `-t "${TEST}"`);
-  const whole = [ARMS[0], ARMS[2]];
-  for (let i = 1; i <= 5; i += 1) for (const arm of whole) one("whole file", arm, "");
+  const single = ARMS.map((arm) => ["one test", arm, `-t "${TEST}"`]);
+  const whole = ["10d4e2e49", "cc0abbb5e"].map((arm) => ["whole file", arm, ""]);
+  for (const spec of [...times(20, single), ...times(5, whole)]) one(spec);
   summary();
 }
 
