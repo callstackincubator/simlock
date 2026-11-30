@@ -15,6 +15,7 @@ export function useEnrolDialog(): Omit<EnrolDialogProps, "enrolling"> {
     loading: view.kind === "loading",
     notes: attachedNotes(data, refusal),
     phones: data === undefined ? [] : phoneChoices(data),
+    refused: refusal !== undefined,
     words: ENROL_WORDS,
   };
 }

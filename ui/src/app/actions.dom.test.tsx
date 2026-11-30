@@ -605,6 +605,23 @@ describe("the Enrol dialog's list", () => {
     expect(unreadable.dialog).toHaveTextContent("iOS 00008110-001A2B3C4D5E");
     unreadable.view.unmount();
 
+    const unreadableOnly = await openEnrol({
+      body: attachedPhones({
+        unreadable: [
+          { message: "could not read the device list (adb devices -l)", platform: "android" },
+        ],
+      }),
+    });
+    expect(
+      await within(unreadableOnly.dialog).findByText(
+        "Android phones could not be listed: could not read the device list (adb devices -l)",
+      ),
+    ).toBeVisible();
+    expect(
+      within(unreadableOnly.dialog).getByText("No phone without a record is plugged in."),
+    ).toBeVisible();
+    unreadableOnly.view.unmount();
+
     const refused = await openEnrol({ status: 404 });
     expect(await within(refused.dialog).findByText("The daemon answered 404")).toBeVisible();
     expect(

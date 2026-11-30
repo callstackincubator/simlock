@@ -78,6 +78,8 @@ export interface EnrolDialogProps {
   readonly phones: readonly (EnrolInput & { readonly label: string })[];
   readonly loading: boolean;
   readonly notes: readonly string[];
+  // why: a refused read says nothing about the phones, so the empty line is not drawn for it.
+  readonly refused: boolean;
   readonly enrolling: Enrolling;
 }
 
@@ -92,16 +94,14 @@ function PhoneChoices(props: {
   readonly chosen: string;
   readonly choose: (key: string) => void;
 }) {
-  const { enrolling, loading, notes, phones, words } = props.props;
+  const { enrolling, loading, notes, phones, refused, words } = props.props;
   const { choose, chosen } = props;
   const name = useId();
   return (
     <fieldset className="enrol-choices" disabled={enrolling.busy}>
       <legend className="visually-hidden">{words.title}</legend>
       {loading ? <p className="muted">{words.loading}</p> : null}
-      {!loading && phones.length === 0 && notes.length === 0 ? (
-        <p className="muted">{words.empty}</p>
-      ) : null}
+      {!loading && !refused && phones.length === 0 ? <p className="muted">{words.empty}</p> : null}
       {notes.map((note) => (
         <p key={note} className="muted">
           {note}
