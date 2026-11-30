@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -200,6 +201,8 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const startGateway = async (port: number): Promise<DaemonServer> => {
     const started = await startDaemon({
       clock,
+      hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       configOverrides: {
         ...(options.agentDevice === "unset"
           ? {}
@@ -254,9 +257,12 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
     const launch = (directPort: number | undefined) =>
       startDaemon({
         clock: workerClock,
+        hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         configOverrides: {
           capabilities: { "agent-device": { enabled: spec.capability !== "off" } },
           capacity: { config: { maxRunning: spec.maxRunning ?? 4 }, strategy: "fixed" },
+          warmPool: { refillDelayMs: 0 },
           ...(directPort === undefined
             ? {
                 gateway: {

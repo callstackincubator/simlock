@@ -157,7 +157,7 @@ describe("MCP server (smoke)", () => {
     }
   });
 
-  it("the lease tool's input schema in tools/list lists noWait and physical, and has no fleetRequestId, no metadata, no requires and no runId, and a call naming runId is refused", async () => {
+  it("the lease tool's input schema in tools/list lists noWait and physical, and has no fleetRequestId, no metadata and no runId, and a call naming runId is refused", async () => {
     const client = new FakeSimlockClient();
     client.requestLeaseImpl = () => Promise.resolve(sampleGrant());
     const { mcpClient, close } = await connectedServer(client);
@@ -169,7 +169,6 @@ describe("MCP server (smoke)", () => {
       expect(properties).toContain("noWait");
       expect(properties).not.toContain("fleetRequestId");
       expect(properties).not.toContain("metadata");
-      expect(properties).not.toContain("requires");
       expect(properties).not.toContain("runId");
       expect(properties).toContain("physical");
 
@@ -530,7 +529,7 @@ describe("MCP server (smoke)", () => {
       onProgress!({ queuePosition: 2, stage: "queued" });
       onProgress!({ component: "26.4", stage: "downloading", waiting: true });
       onProgress!({ component: "26.4", stage: "downloading", waiting: false });
-      // Each stage at its highest value, then the next at its lowest: a stage whose base did not
+      // why: Each stage at its highest value, then the next at its lowest: a stage whose base did not
       // sit above the one before would land at or under it, and be lifted by one.
       onProgress!({ component: "26.4", percent: 100, stage: "downloading", waiting: false });
       onProgress!({ etaMs: 0, stage: "provisioning" });
@@ -556,7 +555,7 @@ describe("MCP server (smoke)", () => {
         number,
         number,
       ];
-      // The reporter lifts a value that would go down to one above the last, so a gap wider than
+      // why: The reporter lifts a value that would go down to one above the last, so a gap wider than
       // one is the stage's own placement, not that lift.
       expect(waiting - queued).toBeGreaterThan(1);
       expect(percent - started).toBeGreaterThan(1);

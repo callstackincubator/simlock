@@ -30,6 +30,7 @@ function leaseRequestNameFields(body: z.infer<typeof leaseRequestBodySchema>) {
     ...(body.runId === undefined ? {} : { runId: body.runId }),
     ...(body.label === undefined ? {} : { label: body.label }),
     ...(body.metadata === undefined ? {} : { metadata: body.metadata }),
+    ...(body.requires === undefined ? {} : { requires: body.requires }),
   };
 }
 
@@ -159,10 +160,6 @@ export function statsRefusal(refusal: UsageWindowRefusal): string {
     case "bad-time":
       return `Invalid time: ${refusal.value} (use ISO 8601 with Z or an offset)`;
   }
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // why: a plain GET to the session path says what the path is for, so a person who opens it in a browser knows to open a socket.

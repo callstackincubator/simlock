@@ -1,5 +1,6 @@
 import { updateRequestedVersionSchema } from "../contract/index.js";
 import type { Clock, Logger, NpmCli, TimerHandle } from "../ports/index.js";
+import { errorMessage } from "../shared/index.js";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -21,13 +22,14 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
   let latest: string | null = null;
   let timer: TimerHandle | undefined;
   let disposed = false;
+  const controller = new AbortController();
 
   const check = async (): Promise<void> => {
-    const viewed = await npm.view("simlock@latest").then(
+    const viewed = await npm.view("simlock@latest", controller.signal).then(
       (outcome) => outcome,
       (error: unknown) => ({
         ok: false as const,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       }),
     );
     if (disposed) return;
@@ -45,6 +47,7 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
     latest: () => latest,
     dispose: () => {
       disposed = true;
+      controller.abort();
       if (timer !== undefined) clock.cancel(timer);
     },
   };

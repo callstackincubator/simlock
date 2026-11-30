@@ -1,6 +1,8 @@
 import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
 import {
   type AbsentReason,
+  type DeviceRecord,
+  type Platform,
   type DeviceOperationClaims,
   type LeaseRecord,
   type ReleasedLease,
@@ -8,6 +10,7 @@ import {
   type ReclaimCoordinator,
 } from "../core/index.js";
 import type { EndedLease, LeaseEndParticipant } from "./lease-ports.js";
+import { errorMessage } from "../shared/index.js";
 
 export type LeaseReleaseReason = "explicit" | "killed" | "device-lost";
 
@@ -23,7 +26,7 @@ export interface LeaseExpirationAdmin {
 
 export interface LeaseReleaseMaintenance {
   beginMaintenance(): Promise<void>;
-  releaseAllDuringMaintenance(reason: "killed"): Promise<readonly string[]>;
+  releaseAllDuringMaintenance(reason: "killed", platform?: Platform): Promise<readonly string[]>;
   endMaintenance(): Promise<void>;
 }
 
@@ -50,7 +53,10 @@ export interface LeaseReleaseLifecycle {
 }
 
 export interface LeaseReleaseRegistry {
-  readonly snapshot: { readonly leases: readonly LeaseRecord[] };
+  readonly snapshot: {
+    readonly devices: readonly DeviceRecord[];
+    readonly leases: readonly LeaseRecord[];
+  };
 }
 
 export interface LeaseReleaseCoordinatorOptions {
@@ -149,7 +155,7 @@ export class LeaseReleaseCoordinator
   }
 
   /**
-   * Gives up a lease whose device could not be brought back. Internally
+   * why: Gives up a lease whose device could not be brought back. Internally
    * originated only -- no client can ask for it -- but it is an ordinary
    * release otherwise, so it takes the same maintenance admission and the same
    * reclaim as every other one.
@@ -267,7 +273,7 @@ export class LeaseReleaseCoordinator
     await this.options.decisions.run(() => {
       this.#maintenanceDepth += 1;
     });
-    // Backgrounded reclaims are drained alongside the workflows that started them:
+    // why: Backgrounded reclaims are drained alongside the workflows that started them:
     // a device still `reclaiming` is neither `ready` nor `shutdown`, so an operator
     // reset would silently skip it (`NukeService#canOperate`) and leave a device
     // running that the reset was supposed to take down.
@@ -277,16 +283,19 @@ export class LeaseReleaseCoordinator
     }
   }
 
-  async releaseAllDuringMaintenance(reason: "killed"): Promise<readonly string[]> {
+  async releaseAllDuringMaintenance(
+    reason: "killed",
+    platform?: Platform,
+  ): Promise<readonly string[]> {
     await this.options.decisions.run(() => {
       if (this.#maintenanceDepth === 0) {
         throw new Error("Maintenance-authorized release requires active maintenance");
       }
     });
-    // Awaited rather than backgrounded: the reset walks the device list straight
+    // why: Awaited rather than backgrounded: the reset walks the device list straight
     // afterwards and only acts on `ready`/`shutdown` records, so a reclaim still in
     // flight would take its device out of that walk entirely.
-    return this.#releaseAll(reason, "await");
+    return this.#releaseAll(reason, "await", platform);
   }
 
   async endMaintenance(): Promise<void> {
@@ -324,7 +333,7 @@ export class LeaseReleaseCoordinator
       return;
     }
     if (options.reclaim === "background") {
-      // The registry-only half committed above is the whole of what a releasing
+      // why: The registry-only half committed above is the whole of what a releasing
       // caller needs: the lease record is gone, `lease.released` has been emitted,
       // and the device is `reclaiming` and therefore already ungrantable
       // (AcquisitionPlanner only ever selects `ready`). The slow part -- the
@@ -360,7 +369,7 @@ export class LeaseReleaseCoordinator
         .catch((error: unknown) => {
           this.#logger.error("background reclaim failed", {
             deviceId: released.device.id,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage(error),
             leaseId: released.lease.id,
           });
         })
@@ -444,7 +453,7 @@ export class LeaseReleaseCoordinator
     } catch (error: unknown) {
       this.#logger.error("lease-end participant failed", {
         deviceId: ended.deviceId,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
         leaseId: ended.leaseId,
       });
     }
@@ -492,8 +501,16 @@ export class LeaseReleaseCoordinator
   async #releaseAll(
     reason: "explicit" | "killed",
     reclaim: ReclaimMode,
+    platform?: Platform,
   ): Promise<readonly string[]> {
-    const leaseIds = this.options.registry.snapshot.leases.map((lease) => lease.id);
+    const { devices, leases } = this.options.registry.snapshot;
+    const leaseIds = leases
+      .filter(
+        (lease) =>
+          platform === undefined ||
+          devices.find((device) => device.id === lease.deviceId)?.spec.platform === platform,
+      )
+      .map((lease) => lease.id);
     await Promise.all(leaseIds.map(async (leaseId) => this.#release(leaseId, reason, { reclaim })));
     return leaseIds;
   }

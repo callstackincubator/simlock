@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { createCipheriv, createHash } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -24,6 +25,7 @@ import type { DaemonServer } from "./server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { SimlockWire, type CallHooks, type RelayHead } from "../simlock-client/wire.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
+import { errorMessage } from "../shared/index.js";
 
 export const MIB = 1024 * 1024;
 export const KIB = 1024;
@@ -78,7 +80,7 @@ export async function settleWithin<T>(promise: Promise<T>, withinMs = 5_000): Pr
     (error: unknown): Settled<T> => ({
       state: "rejected",
       code: (error as { code?: unknown } | null)?.code,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     }),
   );
   return Promise.race([outcome, sleep(withinMs).then((): Settled<T> => ({ state: "pending" }))]);
@@ -165,6 +167,8 @@ export async function startWorker(
   directories.push(directory);
   const logger = new RecordingLogger();
   const options: StartDaemonOptions = {
+    hostLoadProbe: null,
+    directoryAccess: fakeDirectoryAccess(),
     // why: a standalone worker serves HTTP and agent-device by default (ADR 0046); a relay test asks for neither.
     configOverrides: {
       capabilities: { "agent-device": { enabled: false } },
@@ -340,6 +344,8 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
   const taps: TappedTransport[] = [];
   const { port, started: gateway } = await startOnFreePort((candidate) =>
     startDaemon({
+      hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       configOverrides: {
         http: {
           enabled: true,

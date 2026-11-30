@@ -30,7 +30,7 @@ import {
 const SERVER_INFO = { name: "simlock", version: "1.0.0" };
 
 /**
- * Progress is reported on a 4-stage scale (queued / downloading / provisioning-or-reclaiming /
+ * why: Progress is reported on a 4-stage scale (queued / downloading / provisioning-or-reclaiming /
  * booting), each worth 1000 units, so a fresh stage's base always exceeds the previous stage's
  * maximum.
  */
@@ -65,7 +65,6 @@ class TailBuffer {
   }
 }
 
-/** Maps a lease progress push onto an MCP progress notification's `params`. */
 function leaseProgressParams(progress: LeaseProgressNotice): {
   readonly message: string;
   readonly progress: number;
@@ -82,8 +81,6 @@ function leaseProgressParams(progress: LeaseProgressNotice): {
     };
   }
   if (progress.stage === "downloading") {
-    // A request still behind another download sits at the stage's base; its own download climbs
-    // with the installer's percentage, reaching the next stage's base at 100.
     if (progress.waiting) {
       return {
         message: `Waiting for another download before downloading ${progress.component}`,
@@ -95,7 +92,7 @@ function leaseProgressParams(progress: LeaseProgressNotice): {
       ? { message: `Downloading ${progress.component}`, progress: base }
       : {
           message: `Downloading ${progress.component} (${percent}%)`,
-          // The contract bounds `percent` to a whole number from 0 to 100.
+          // why: The contract bounds `percent` to a whole number from 0 to 100.
           progress: base + percent * 10,
         };
   }
@@ -113,7 +110,7 @@ function leaseProgressParams(progress: LeaseProgressNotice): {
 }
 
 /**
- * Climbs toward 1000 as `remaining` (a queue position or an ETA in seconds) shrinks toward 0,
+ * why: Climbs toward 1000 as `remaining` (a queue position or an ETA in seconds) shrinks toward 0,
  * staying at or below the next stage's base so stages never overlap.
  */
 function withinStageProgress(remaining: number): number {
@@ -121,7 +118,7 @@ function withinStageProgress(remaining: number): number {
 }
 
 /**
- * Builds a per-lease-request `onProgress` callback that relays daemon progress as
+ * why: Builds a per-lease-request `onProgress` callback that relays daemon progress as
  * `notifications/progress`, clamping so the value MCP requires to increase monotonically never
  * goes backwards even though queue position and ETAs can.
  */
@@ -133,7 +130,7 @@ function createLeaseProgressReporter(
   return (progress) => {
     const { message, progress: rawProgress } = leaseProgressParams(progress);
     lastProgress = Math.max(rawProgress, lastProgress + 1);
-    // Progress is advisory: a transport that went away mid-lease must not surface here as an
+    // why: Progress is advisory: a transport that went away mid-lease must not surface here as an
     // unhandled rejection and take the server down with it.
     void sendNotification({
       method: "notifications/progress",
@@ -178,7 +175,6 @@ function createRunProgressReporter(
   };
 }
 
-/** Creates the MCP tool surface for one lease-owning session. */
 export function createMcpServer(
   session: McpSession,
   options: { readonly clock: Clock },
@@ -206,7 +202,7 @@ export function createMcpServer(
     {
       title: "Lease simulator",
       description:
-        "Lease one simulator or emulator for this MCP session. Name an exact model (`model`), or a device class (`class`: phone, tablet, watch, tv, vision, auto or desktop), or name neither to get a phone; naming both is an error. A class or no-model request is served by a fitting idle device before a new one is created. The lease is held until released or this MCP connection closes; provisioning can block unless noWait is true. `osVersion` is an exact version (`18.4`) or a range: `>=`, `>`, `<=` or `<` followed by a version, joined by single spaces (`>=18 <26`), or a hyphen range (`18 - 26`); a range is served by a fitting device or the newest installed runtime in it, and never downloads. Downloads are disabled by default and require allowDownload: true. On Android, imageTag picks the system image type (a tag from list_devices' images, such as google_apis_playstore); a request with imageTag uses only an installed image and never downloads. With no imageTag, the worker's default image tag (android.defaultImageTag) applies where an image of it fits, and the request is served as it would be without it where none does. Pass `baseline` (a name the operator saved) to get a new copy of that baseline, with the operator's apps, files and settings; it must match any `model`, `osVersion`, `mode` or `imageTag` you also pass (BASELINE_MISMATCH otherwise), cannot be combined with `class`, and fails at once as UNKNOWN_BASELINE or BASELINE_STALE when the baseline is missing or unusable. On iOS, `except` (1 to 16 category names, such as `store`) with `mode` slim keeps those categories running on the slim simulator; it needs a slim lease (BAD_REQUEST on `mode` full, a full default or a full baseline, and for a physical or Android request), and the leased device reports it as `except`. Pass `leaseId` to choose the lease's ID instead of getting one generated: 1 to 64 ASCII letters, digits, `-` or `_`, starting with a letter or digit; you keep it unique for all time, an ID that an active lease or a waiting request already holds is refused with LEASE_ID_TAKEN, and an ID whose lease ended in the last 24 hours is refused with LEASE_ENDED.",
+        "Lease one simulator or emulator for this MCP session. Name an exact model (`model`), or a device class (`class`: phone, tablet, watch, tv, vision, auto or desktop), or name neither to get a phone; naming both is an error. A class or no-model request is served by a fitting idle device before a new one is created. The lease is held until released or this MCP connection closes; provisioning can block unless noWait is true. `osVersion` is an exact version (`18.4`) or a range: `>=`, `>`, `<=` or `<` followed by a version, joined by single spaces (`>=18 <26`), or a hyphen range (`18 - 26`); a range is served by a fitting device or the newest installed runtime in it, and never downloads. Downloads are disabled by default and require allowDownload: true. On Android, imageTag picks the system image type (a tag from list_devices' images, such as google_apis_playstore); a request with imageTag uses only an installed image and never downloads. With no imageTag, the worker's default image tag (android.defaultImageTag) applies where an image of it fits, and the request is served as it would be without it where none does. Pass `baseline` (a name the operator saved) to get a new copy of that baseline, with the operator's apps, files and settings; it must match any `model`, `osVersion`, `mode` or `imageTag` you also pass (BASELINE_MISMATCH otherwise), cannot be combined with `class`, and fails at once as UNKNOWN_BASELINE or BASELINE_STALE when the baseline is missing or unusable. On iOS, `except` (1 to 16 category names, such as `store`) with `mode` slim keeps those categories running on the slim simulator; it needs a slim lease (BAD_REQUEST on `mode` full, a full default or a full baseline, and for a physical or Android request), and the leased device reports it as `except`. A slim iOS lease also answers `hint`, one line naming the slim categories it has turned off. Pass `leaseId` to choose the lease's ID instead of getting one generated: 1 to 64 ASCII letters, digits, `-` or `_`, starting with a letter or digit; you keep it unique for all time, an ID that an active lease or a waiting request already holds is refused with LEASE_ID_TAKEN, and an ID whose lease ended in the last 24 hours is refused with LEASE_ENDED.",
       inputSchema: leaseSimulatorInputSchema,
       outputSchema: leaseSimulatorOutputSchema,
     },
@@ -239,7 +235,7 @@ export function createMcpServer(
     {
       title: "List devices",
       description:
-        "List resolvable device models and installed runtimes per available platform, marking each platform's default runtime (the newest installed). modelRuntimes gives, for each model, the installed runtimes it pairs with; pick a model and os from it, since a listed model and a listed runtime do not always pair. modelAliases gives other names a model answers to (on Android, the device profile id); modelClasses gives the class of each model whose tooling reports one (phone, tablet, watch, tv, vision, auto or desktop); classDefaults gives, per class, the model Simlock would create for it on this host; images lists Android's installed system images with API level, tag, and ABI. physicalDevices lists the enrolled phones and tablets, one entry per device with its platform, model, osVersion, class, state (ready, leased, absent or another device state) and, when absent, absentReason (locked, untrusted or not-present), plus workerId through a gateway; it never says who holds a leased one, and it is a snapshot, so leasing decides; it is empty while the daemon is still starting or when none is enrolled. Read-only: never downloads a runtime or system image. Call this once to pick a valid device/os combination before lease_simulator, instead of guessing.",
+        "List resolvable device models and installed runtimes per available platform, marking each platform's default runtime (the newest installed). modelRuntimes gives, for each model, the installed runtimes it pairs with; pick a model and os from it, since a listed model and a listed runtime do not always pair. modelAliases gives other names a model answers to (on Android, the device profile id); modelDetails gives, per model, a stable id (iOS: the simctl device type identifier; Android: the hardware profile id) and legacy when the platform's tools say whether the model is legacy, plus on iOS the modes that serve it, absent when a worker listing it serves both modes; modelClasses gives the class of each model whose tooling reports one (phone, tablet, watch, tv, vision, auto or desktop); classDefaults gives, per class, the model Simlock would create for it on this host; images lists Android's installed system images with API level, tag, and ABI. physicalDevices lists the enrolled phones and tablets, one entry per device with its platform, model, osVersion, class, state (ready, leased, absent or another device state) and, when absent, absentReason (locked, untrusted or not-present), plus workerId through a gateway; it never says who holds a leased one, and it is a snapshot, so leasing decides; it is empty while the daemon is still starting or when none is enrolled. Read-only: never downloads a runtime or system image. Call this once to pick a valid device/os combination before lease_simulator, instead of guessing.",
       inputSchema: listDevicesInputSchema,
       outputSchema: listDevicesOutputSchema,
     },
@@ -378,7 +374,7 @@ export function createMcpServer(
 }
 
 /**
- * Whatever this session had running inside the device (a launched app, a log stream, an
+ * why: Whatever this session had running inside the device (a launched app, a log stream, an
  * Appium/XCUITest session, a port forward) died with the crash and simlock cannot restore it --
  * the lease survives, but the agent still needs to know its in-device state is gone.
  */

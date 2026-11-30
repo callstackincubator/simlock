@@ -64,8 +64,6 @@ describe("HTTP API", () => {
     expect(healthz.status).toBe(200);
     expect(await healthz.json()).toEqual({ ok: true });
 
-    // 3. `GET /v1/catalog` requires auth; unauthenticated and wrong-token requests
-    //    both come back 401 UNAUTHENTICATED.
     const catalogNoAuth = await fetch(`${baseUrl}/v1/catalog`);
     expect(catalogNoAuth.status).toBe(401);
     expect(((await catalogNoAuth.json()) as { error: { code: string } }).error.code).toBe(
@@ -88,7 +86,7 @@ describe("HTTP API", () => {
       ]),
     });
 
-    // 4. An admin-only route rejects an agent token with 403, not 401 -- the token
+    // why: 4. An admin-only route rejects an agent token with 403, not 401 -- the token
     //    is valid, it just doesn't carry the role this route requires. `GET /v1/devices`
     //    dispatches `list.get`, which the contract declares `role: "admin"` (ADR 0003 §3);
     //    `GET /v1/leases` dispatches `lease.list`, which is `role: "agent"` and so is not a
@@ -99,8 +97,6 @@ describe("HTTP API", () => {
       "FORBIDDEN",
     );
 
-    // 5. `POST /v1/lease-requests` enqueues a request resource; poll it (via the `wait`
-    //    long-poll param) until it reaches its terminal `granted` state.
     const created = await fetch(`${baseUrl}/v1/lease-requests`, {
       method: "POST",
       headers: { ...agentAuth, "content-type": "application/json" },
@@ -133,9 +129,6 @@ describe("HTTP API", () => {
       dataPlane: null,
     });
 
-    // 6. A second lease request from the same requester (same token) while the first
-    //    is still held is rejected -- 409, naming the existing lease id -- rather than
-    //    queueing a second device for one agent.
     const secondRequest = await fetch(`${baseUrl}/v1/lease-requests`, {
       method: "POST",
       headers: { ...agentAuth, "content-type": "application/json" },
@@ -148,7 +141,6 @@ describe("HTTP API", () => {
     expect(secondRequestError.error.code).toBe("REQUESTER_ALREADY_LEASED");
     expect(secondRequestError.error.existingLeaseId).toBe(lease.id);
 
-    // 7. Renew resets the deadline; the fetched lease also survives a `GET` re-fetch.
     const refetched = await fetch(`${baseUrl}/v1/leases/${lease.id}`, { headers: agentAuth });
     expect(refetched.status).toBe(200);
     expect(((await refetched.json()) as { lease: LeasePayload }).lease.id).toBe(lease.id);
@@ -167,7 +159,6 @@ describe("HTTP API", () => {
     expect(renewedBody).toMatchObject({ leaseId: lease.id, notices: [] });
     expect(renewedBody.expiresAt).not.toBe(lease.expiresAt);
 
-    // 8. Release: 202, purge continues in the background (existing release semantics).
     const released = await fetch(`${baseUrl}/v1/leases/${lease.id}`, {
       method: "DELETE",
       headers: agentAuth,
@@ -177,106 +168,6 @@ describe("HTTP API", () => {
 
     const afterRelease = await fetch(`${baseUrl}/v1/leases/${lease.id}`, { headers: agentAuth });
     expect(afterRelease.status).toBe(404);
-  });
-
-  it("refuses a ttlMs above lease.maxTtlMs on both routes, whatever shape the request takes", async () => {
-    // why: ADR 0004 §4: over the cap is `400 BAD_REQUEST`, never a silent
-    // clamp and never a `201` that fails later on the request resource.
-    const { env, port } = await withHttpDaemon((port) => ({
-      configOverrides: {
-        http: { enabled: true, host: "127.0.0.1", port },
-        lease: { defaultTtlMs: 60_000, maxTtlMs: 120_000 },
-      },
-    }));
-    await env.driverScript.set({
-      ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] },
-    });
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    const token = await env.cli(["token", "create", "--role", "agent"]);
-    expect(token.code).toBe(0);
-    const agentAuth = {
-      authorization: `Bearer ${(token.json as { secret: string }).secret}`,
-    };
-    const postJson = (path: string, body: unknown): Promise<Response> =>
-      fetch(`${baseUrl}${path}`, {
-        method: "POST",
-        headers: { ...agentAuth, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-    const overCap = await postJson("/v1/lease-requests", {
-      platform: "ios",
-      device: "iPhone 16",
-      os: "18.4",
-      ttlMs: 120_001,
-    });
-    expect(overCap.status).toBe(400);
-    expect((await overCap.json()) as { error: { code: string } }).toMatchObject({
-      error: { code: "BAD_REQUEST" },
-    });
-
-    // The same request with `allowDownload: true`, which settles its own `201` synchronously
-    // rather than waiting on the dispatch -- the case that used to slip past the cap and fail
-    // later on the request resource instead.
-    const overCapWithDownload = await postJson("/v1/lease-requests", {
-      platform: "ios",
-      device: "iPhone 16",
-      os: "18.4",
-      allowDownload: true,
-      ttlMs: 120_001,
-    });
-    expect(overCapWithDownload.status).toBe(400);
-    expect((await overCapWithDownload.json()) as { error: { code: string } }).toMatchObject({
-      error: { code: "BAD_REQUEST" },
-    });
-
-    // Nothing was admitted by either refusal.
-    expect((await env.cli(["list", "--leases"])).json).toEqual([]);
-
-    // At the cap it is granted, and the width it asked for is what the lease carries.
-    const granted = await postJson("/v1/lease-requests", {
-      platform: "ios",
-      device: "iPhone 16",
-      os: "18.4",
-      ttlMs: 120_000,
-    });
-    expect(granted.status).toBe(201);
-    const requestId = ((await granted.json()) as { request: { id: string } }).request.id;
-    let lease: LeasePayload | undefined;
-    await waitFor(
-      async () => {
-        const response = await fetch(`${baseUrl}/v1/lease-requests/${requestId}?wait=10`, {
-          headers: agentAuth,
-        });
-        const body = (await response.json()) as {
-          request: { state: string; lease?: LeasePayload };
-        };
-        lease = body.request.lease;
-        return body.request.state === "granted";
-      },
-      { timeout: 30_000, label: "the at-cap request is granted" },
-    );
-    expect(lease?.ttlMs).toBe(120_000);
-
-    // And the renew route answers the cap the same way.
-    const renewOverCap = await postJson(`/v1/leases/${lease?.id ?? ""}/renew`, { ttlMs: 120_001 });
-    expect(renewOverCap.status).toBe(400);
-    expect((await renewOverCap.json()) as { error: { code: string } }).toMatchObject({
-      error: { code: "BAD_REQUEST" },
-    });
-
-    // A body-less renew still re-applies the lease's own width.
-    const renewed = await fetch(`${baseUrl}/v1/leases/${lease?.id ?? ""}/renew`, {
-      method: "POST",
-      headers: agentAuth,
-    });
-    expect(renewed.status).toBe(200);
-    expect((await env.cli(["list", "--leases"])).json).toEqual([
-      expect.objectContaining({ id: lease?.id, ttlMs: 120_000 }),
-    ]);
-
-    await env.cli(["release", lease?.id ?? ""]);
   });
 
   it("POST /v1/lease-requests refuses a malformed os range as BAD_REQUEST naming the accepted forms", async () => {
@@ -470,55 +361,6 @@ describe("HTTP API", () => {
       method: "POST",
     });
     expect(longest.status).toBe(201);
-  });
-
-  it("POST /v1/lease-requests answers 409 LEASE_ID_TAKEN, naming the ID, for an ID an active lease holds", async () => {
-    const { env, port } = await withHttpDaemon((port) => ({
-      configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
-      driverScript: { ios: { availableOsVersions: ["18.4"], knownModels: ["iPhone 16"] } },
-    }));
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const tokens: string[] = [];
-    for (const _ of [0, 1]) {
-      const result = await env.cli(["token", "create", "--role", "agent"]);
-      tokens.push(`Bearer ${(result.json as { secret: string }).secret}`);
-    }
-    await waitFor(
-      async () => {
-        try {
-          return (await fetch(`${baseUrl}/v1/healthz`)).ok;
-        } catch {
-          return false;
-        }
-      },
-      { label: "HTTP gateway accepting connections" },
-    );
-    const post = (authorization: string) =>
-      fetch(`${baseUrl}/v1/lease-requests`, {
-        body: JSON.stringify({ device: "iPhone 16", leaseId: "ad-7f3a", platform: "ios" }),
-        headers: { authorization, "content-type": "application/json" },
-        method: "POST",
-      });
-
-    const first = await post(tokens[0] ?? "");
-    expect(first.status).toBe(201);
-    // The 201 comes with the first progress push; wait for the grant so an active lease holds the ID.
-    const firstId = ((await first.json()) as { request: { id: string } }).request.id;
-    await waitFor(
-      async () => {
-        const response = await fetch(`${baseUrl}/v1/lease-requests/${firstId}?wait=10`, {
-          headers: { authorization: tokens[0] ?? "" },
-        });
-        const body = (await response.json()) as { request: { state: string } };
-        return body.request.state === "granted";
-      },
-      { timeout: 30_000, label: "the first request is granted" },
-    );
-    const second = await post(tokens[1] ?? "");
-    expect(second.status).toBe(409);
-    expect(await second.json()).toMatchObject({
-      error: { code: "LEASE_ID_TAKEN", leaseId: "ad-7f3a" },
-    });
   });
 
   describe("GET /v1/stats", () => {

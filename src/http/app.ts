@@ -10,7 +10,6 @@ import { registerLeaseRequestRoutes } from "./app-lease-request-routes.js";
 import { registerLeaseRoutes } from "./app-lease-routes.js";
 import {
   emptyBodyAsNone,
-  errorMessage,
   findOwnedLease,
   optionalQuery,
   parseDuration,
@@ -67,6 +66,7 @@ import {
 import { validationHook } from "./routes.js";
 import { pipeSse } from "./sse.js";
 import { LeaseRequestTracker } from "./tracker.js";
+import { errorMessage } from "../shared/index.js";
 
 export type { HttpAppDisposable, HttpGatewayDeps, HttpLeaseFiles, HttpMount } from "./app-types.js";
 
@@ -103,7 +103,9 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     // would let an anonymous flood drive the synchronous log sink from the event loop.
     if (c.req.path === "/v1/healthz") return;
     const identity = c.get("identity") as Identity | undefined;
+    const code = c.get("errorCode");
     logger.info("request", {
+      ...(code === undefined ? {} : { code }),
       durationMs: deps.clock.now() - start,
       method: c.req.method,
       path: c.req.path,

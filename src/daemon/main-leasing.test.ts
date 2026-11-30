@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { hasEvent, historyEventsWhen } from "./test-main-history.js";
 import { queryState } from "./test-main-state.js";
 import { existsSync } from "node:fs";
@@ -255,6 +256,8 @@ describe("startDaemon wires core and leasing together", () => {
     ]);
 
     const daemon = await startDaemon({
+      hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -299,6 +302,8 @@ describe("startDaemon wires core and leasing together", () => {
     state.close();
 
     const daemon = await startDaemon({
+      hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -323,6 +328,8 @@ describe("startDaemon wires core and leasing together", () => {
     temporaryDirectories.push(directory);
     const options = () =>
       ({
+        hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         clock,
         configOverrides: STANDALONE_OFF,
         dataDirectory: directory,
@@ -378,6 +385,8 @@ describe("startDaemon wires core and leasing together", () => {
     const driver = new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
     const options = () =>
       ({
+        hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         clock,
         configOverrides: STANDALONE_OFF,
         dataDirectory: directory,

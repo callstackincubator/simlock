@@ -8,6 +8,8 @@ export {
   pixelDevices,
   twoPixelDevices,
   writeDevicesXml,
+  deviceDefinitionsJar,
+  writeFileBytes,
   customDeviceXml,
   fitDevices,
   HOST_IMAGES,
@@ -23,6 +25,8 @@ export {
   ok,
   WorkingDirectoryFilesystem,
 } from "./test-sdk-fixtures.js";
+
+export { androidSourceDataOwner } from "./source-data.js";
 
 export type { FitImage, Refusal } from "./test-sdk-fixtures.js";
 

@@ -21,13 +21,23 @@
 // before it, so the head's own run may not have finished), one line `stale: run <id> is <sha7>,
 // head is <sha7>; checks for the head are <pending|missing>` comes first, and the lines after it
 // describe that older commit. The repo is GH_REPO, else the origin remote's owner/name.
+//
+// `node .agents/scripts/ci-triage.mjs --branch <name>` sorts the failures of the branch's own
+// pushes instead (a red `main`): each workflow's newest finished run, when a push started it. The
+// diff a test is held against is everything pushed since that workflow's last green push run
+// (a push cancels the run before it, so the failed run's commit need not be the one that broke
+// it), printed first as `range <green sha>..<failed sha> (<workflow> run <id>)`; with no green
+// run among the last 100 the range starts at the failed commit's parent. No `base` class and no
+// `stale:` line.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const pr = process.argv[2];
-if (pr === undefined || !/^\d+$/.test(pr)) {
-  console.error("usage: ci-triage.mjs <pr>");
+const [first, second] = process.argv.slice(2);
+const branch = first === "--branch" ? second : null;
+const pr = branch === null ? first : null;
+if (branch === undefined || (branch === null && !/^\d+$/.test(pr ?? ""))) {
+  console.error("usage: ci-triage.mjs <pr | --branch <name>>");
   process.exit(2);
 }
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,15 +71,28 @@ const ANSI = new RegExp(`(?:${String.fromCharCode(27)}|\\^\\[)\\[[0-9;]*m`, "g")
 const testFile = (test) =>
   /^((?:e2e|src|ui)\/[\w./-]+\.(?:test|spec)\.tsx?)/.exec(test)?.[1] ?? null;
 
-const pull = api(`pulls/${pr}`);
-const stale = staleRuns();
+const pull = pr === null ? null : api(`pulls/${pr}`);
+const pushes =
+  pull === null
+    ? api("actions/runs", "-f", `branch=${branch}`, "-f", "event=push", "-f", "per_page=100")
+        .workflow_runs
+    : [];
+const stale = pull === null ? [] : staleRuns();
 for (const line of stale) console.log(line);
-const mine = failures([pr]);
+// why: a run on issue events also reports the default branch as its branch, and says nothing
+// about the code on it.
+const mine =
+  pull === null
+    ? failures(["--branch", branch]).filter((r) => pushes.some((p) => String(p.id) === r.id))
+    : failures([pr]);
 if (mine.length === 0) {
   console.log("none");
   process.exit(stale.length > 0 ? 3 : 0);
 }
-const onBase = new Set(failures(["--branch", pull.base.ref]).flatMap((r) => r.tests));
+const onBase =
+  pull === null
+    ? new Set()
+    : new Set(failures(["--branch", pull.base.ref]).flatMap((r) => r.tests));
 const flakyIssues = api(
   "issues",
   "-f",
@@ -79,13 +102,8 @@ const flakyIssues = api(
   "-f",
   "per_page=100",
 );
-const changed = new Set();
-for (let page = 1; page <= 3; page += 1) {
-  const files = api(`pulls/${pr}/files`, "-f", "per_page=100", "-f", `page=${page}`);
-  for (const f of files) changed.add(f.filename);
-  if (files.length < 100) break;
-}
-const reached = (file) => {
+const inPull = pull === null ? null : pullFiles();
+const reached = (file, changed) => {
   if (file === null) return false;
   if (changed.has(file)) return true;
   const dir = dirname(file);
@@ -94,6 +112,7 @@ const reached = (file) => {
 
 const reruns = [];
 for (const r of mine) {
+  const changed = inPull ?? pushedFiles(r);
   let needsFix = false;
   for (const test of r.tests) {
     const file = testFile(test);
@@ -102,7 +121,7 @@ for (const r of mine) {
     if (flakyIssues.some((i) => base !== "" && `${i.title}\n${i.body ?? ""}`.includes(base)))
       cls = "flaky";
     else if (onBase.has(test)) cls = "base";
-    else if (reached(file)) cls = "reach";
+    else if (reached(file, changed)) cls = "reach";
     if (cls === "reach" || cls === "base") needsFix = true;
     console.log(`${cls} ${test} (${r.workflow} run ${r.id})`);
     if (test.startsWith("job ")) for (const l of excerpt(r.id, test)) console.log(`  ${l}`);
@@ -111,6 +130,27 @@ for (const r of mine) {
 }
 for (const id of reruns) console.log(`rerun ${id}`);
 process.exit(stale.length > 0 ? 3 : 0);
+
+function pullFiles() {
+  const changed = new Set();
+  for (let page = 1; page <= 3; page += 1) {
+    const files = api(`pulls/${pr}/files`, "-f", "per_page=100", "-f", `page=${page}`);
+    for (const f of files) changed.add(f.filename);
+    if (files.length < 100) break;
+  }
+  return changed;
+}
+
+function pushedFiles(r) {
+  const at = pushes.findIndex((p) => String(p.id) === r.id);
+  const head = pushes[at].head_sha;
+  const green = pushes
+    .slice(at + 1)
+    .find((p) => p.name === r.workflow && p.conclusion === "success");
+  const base = green?.head_sha ?? api(`commits/${head}`).parents[0].sha;
+  console.log(`range ${base}..${head} (${r.workflow} run ${r.id})`);
+  return new Set((api(`compare/${base}...${head}`).files ?? []).map((f) => f.filename));
+}
 
 // why: ci-failures.mjs reads only a workflow's newest run that ended in success or failure, so
 // while the head's run is pending or was cancelled it reports an older commit as if current.

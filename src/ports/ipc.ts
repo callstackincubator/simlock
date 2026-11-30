@@ -1,4 +1,5 @@
 import { createServer, connect, type Server, type Socket } from "node:net";
+import { errorMessage } from "../shared/index.js";
 
 export type IpcErrorCode =
   | "address-in-use"
@@ -206,7 +207,6 @@ class NodeIpcListener implements IpcListener {
   }
 }
 
-/** Deterministic in-memory paired connections for application tests. */
 export class MemoryIpcTransport implements IpcConnector, IpcListenerFactory {
   readonly #listeners = new Map<string, (connection: IpcConnection) => void>();
 
@@ -247,7 +247,7 @@ export class MemoryIpcTransport implements IpcConnector, IpcListenerFactory {
 }
 
 /**
- * Adds `listener` to `listeners` and returns the unsubscribe every `on*` method on
+ * why: Adds `listener` to `listeners` and returns the unsubscribe every `on*` method on
  * `IpcConnection` hands back.
  *
  * Three lines, but written out per event per implementation it was nine copies of the same
@@ -326,6 +326,6 @@ export function normalizeIpcError(error: unknown): IpcError {
         : nodeCode === "ENOENT" || nodeCode === "ENOTSOCK"
           ? "endpoint-not-found"
           : "unknown";
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   return new IpcError(code, message, error);
 }

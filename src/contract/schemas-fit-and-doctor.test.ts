@@ -95,6 +95,22 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
+  it("drops a modelDetails entry the schema refuses (an empty name, a name or id too long, an empty id) and keeps the rest", () => {
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      modelDetails: {
+        "": { id: "empty_name" },
+        ["x".repeat(257)]: { id: "too_long_name" },
+        "Long Id": { id: "x".repeat(257) },
+        "No Id": { id: "" },
+        "Pixel 8": { id: "pixel_8", legacy: false },
+      },
+    });
+
+    expect(fitted.modelDetails).toEqual({ "Pixel 8": { id: "pixel_8", legacy: false } });
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
   it("leaves an entry that already fits as it is", () => {
     const fits = entry(["My Tablet"]);
 
@@ -246,5 +262,16 @@ describe("doctorReportSchema's sources", () => {
     expect(parses({ ...source, imageTag: "x".repeat(201) })).toBe(false);
     expect(parses({ ...source, orphan: false })).toBe(false);
     expect(doctorReportSchema.safeParse({ findings: [] }).success).toBe(false);
+  });
+
+  it("keeps a quick seed's settled flag and lease count, and refuses a count that is negative or not whole", () => {
+    const quick = { ...source, settled: false, leases: 3 };
+    expect(doctorReportSchema.parse({ findings: [], sources: [quick] }).sources).toStrictEqual([
+      quick,
+    ]);
+    expect(parses({ ...source, settled: true, leases: 0 })).toBe(true);
+    expect(parses({ ...source, leases: -1 })).toBe(false);
+    expect(parses({ ...source, leases: 1.5 })).toBe(false);
+    expect(parses({ ...source, settled: "yes" })).toBe(false);
   });
 });

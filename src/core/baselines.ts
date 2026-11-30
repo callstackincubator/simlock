@@ -11,6 +11,7 @@ import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-opera
 import { DeviceBusyError } from "./physical-enrollment.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { SerializedDecision } from "./serialized-decision.js";
+import { errorMessage } from "../shared/index.js";
 
 export interface BaselineSaveRequest {
   readonly leaseId: string;
@@ -160,11 +161,7 @@ export class BaselineService {
           );
         } catch (error: unknown) {
           if (recorded.entry !== undefined) throw error;
-          throw new BaselineSaveFailedError(
-            request.name,
-            request.leaseId,
-            error instanceof Error ? error.message : String(error),
-          );
+          throw new BaselineSaveFailedError(request.name, request.leaseId, errorMessage(error));
         }
         if (recorded.entry === undefined) throw new Error("A saved baseline was not recorded");
         return recorded.entry;
@@ -174,9 +171,7 @@ export class BaselineService {
     try {
       await this.checkStale();
     } catch (error: unknown) {
-      this.options.logger?.warn(
-        `could not check baselines after a save: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.options.logger?.warn(`could not check baselines after a save: ${errorMessage(error)}`);
     }
     return { baseline, leaseId: request.leaseId };
   }
@@ -402,11 +397,17 @@ export class BaselineService {
    * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
    * source is tried; the names whose rows went are answered with the first failure, if any.
    */
-  async removeAll(): Promise<{ readonly failure?: unknown; readonly names: readonly string[] }> {
-    const rows = this.options.state.database
-      .prepare("SELECT name, version, platform, source_id FROM baselines ORDER BY name, version")
-      .all();
-    this.options.state.database.prepare("DELETE FROM baselines").run();
+  async removeAll(
+    platform?: Platform,
+  ): Promise<{ readonly failure?: unknown; readonly names: readonly string[] }> {
+    const { database } = this.options.state;
+    const [where, key] = platform === undefined ? ["", []] : [" WHERE platform = ?", [platform]];
+    const rows = database
+      .prepare(
+        `SELECT name, version, platform, source_id FROM baselines${where} ORDER BY name, version`,
+      )
+      .all(...key);
+    database.prepare(`DELETE FROM baselines${where}`).run(...key);
     let failure: unknown;
     for (const row of rows) {
       this.options.eventBus.emit(

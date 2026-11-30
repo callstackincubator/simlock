@@ -237,6 +237,31 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     }
   });
 
+  it("catalog.get gives each iOS model detail the worker's modes only when it serves one, and leaves every other field byte-identical", async () => {
+    for (const modes of [["slim"], ["full"], ["slim", "full"]] as const) {
+      const catalogWith = async (modelDetails?: Record<string, { id: string }>) => {
+        const { dispatcher } = await buildDispatcher({
+          driverOptions: {
+            knownModels: ["iPhone 17"],
+            ...(modelDetails === undefined ? {} : { modelDetails }),
+          },
+          iosModes: modes,
+        });
+        return (await dispatcher.dispatch("catalog.get", {}, admin)).platforms[0];
+      };
+
+      const detailed = await catalogWith({ "iPhone 17": { id: "iPhone-17" } });
+      const plain = await catalogWith();
+
+      expect(detailed?.modelDetails, String(modes)).toStrictEqual({
+        "iPhone 17":
+          modes.length === 1 ? { id: "iPhone-17", modes: [...modes] } : { id: "iPhone-17" },
+      });
+      const { modelDetails: _details, ...rest } = detailed ?? {};
+      expect(JSON.stringify(rest), String(modes)).toBe(JSON.stringify(plain));
+    }
+  });
+
   it("catalog.get names android.defaultImageTag on the Android entry only, and nothing when it is unset", async () => {
     const android = () =>
       new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });

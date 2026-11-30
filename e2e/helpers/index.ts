@@ -11,12 +11,14 @@ export {
 } from "./agent-device.js";
 export type { Agent, AgentDeviceResult } from "./agent-device.js";
 export { freeLoopbackPort, holdLoopbackPort, startOnFreePort } from "./port.js";
+export { expectClipboardIsolated, writeClipboard } from "./clipboard.js";
 export { selectedInDeviceHub } from "./devicehub-selection.js";
 export { deviceStreamUrl } from "./device-stream.js";
 export { withHttpDaemon } from "./http-daemon.js";
 export { mintJoinToken } from "./join-token.js";
 export type { SharedTestEnv, TestEnv } from "./env.js";
 export { DEVICE_READY_MS, waitFor } from "./wait.js";
+export { withinBudget } from "./budget.js";
 export { openInputSocket } from "./input-socket.js";
 export { events } from "./events.js";
 export type { RecordedEvent } from "./events.js";

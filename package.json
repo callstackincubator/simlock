@@ -1,6 +1,6 @@
 {
   "name": "simlock",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Control plane for iOS simulators and Android emulators.",
   "keywords": [
     "agents",
@@ -53,6 +53,7 @@
     "test:unit": "vitest run --project unit --project ui-dom",
     "test:dom": "vitest run --project ui-dom",
     "test:changed": "vitest run --project unit --project ui-dom --changed origin/main",
+    "test:recording-diff": "vitest run --config src/drivers/recording-diff.config.ts",
     "test:e2e": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run //#build:ui:run //#build:capture:run //#build:e2e:run && vitest run --project e2e --tags-filter='!slow'",
     "test:e2e:slow": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run //#build:ui:run //#build:capture:run //#build:e2e:run && vitest run --project e2e --no-file-parallelism --reporter=default --reporter=./e2e/progress-reporter.ts --tags-filter='!physical && !physical-manual'",
     "test:e2e:physical": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run //#build:ui:run //#build:capture:run //#build:e2e:run && vitest run --project e2e --no-file-parallelism --reporter=default --reporter=./e2e/progress-reporter.ts --tags-filter='physical'",
@@ -75,7 +76,7 @@
     "openapi": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run && node scripts/openapi.mjs"
   },
   "dependencies": {
-    "@agent-device/proxy": "0.21.36",
+    "@agent-device/proxy": "0.21.41",
     "@hono/node-server": "2.1.6",
     "@hono/zod-openapi": "1.6.3",
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -85,6 +86,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@ast-grep/cli": "0.51.3",
     "@axe-core/playwright": "^4.13.0",
     "@base-ui/react": "1.9.0",
     "@fontsource-variable/geist": "^5.3.0",

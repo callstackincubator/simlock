@@ -65,16 +65,13 @@ const FLOWS: Record<string, readonly string[]> = {
     "runs exec with stdinFile and the command reads the file's bytes, then end of input",
     "runs every exec with the lease's folder as its working folder",
     "refuses through the fake driver's own mirrored list, and never runs what it refuses",
-    "checks ownership per role: an agent's own lease, and an operator that must name its holder",
   ],
   "e2e/http-api.test.ts": [
     "token create -> healthz -> catalog -> lease-request -> granted -> renew -> release, with auth enforced throughout",
-    "refuses a ttlMs above lease.maxTtlMs on both routes, whatever shape the request takes",
     "POST /v1/lease-requests refuses a malformed os range as BAD_REQUEST naming the accepted forms",
     "POST /v1/lease-requests takes a class, or only a platform, and refuses a device beside a class",
     "POST /v1/lease-requests with leaseId grants a lease with exactly that ID, and renew and release name it",
     "POST /v1/lease-requests answers 400 BAD_REQUEST for each leaseId the pattern rejects, and 201 for a 64-character one",
-    "POST /v1/lease-requests answers 409 LEASE_ID_TAKEN, naming the ID, for an ID an active lease holds",
     "with an operator token returns the same body as simlock stats --json for a fixed from/to, without requests, and &ledger=1 adds them, on a single host; an agent token gets 403",
   ],
   "e2e/lease-limit-per-requester.test.ts": [

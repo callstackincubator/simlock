@@ -21,6 +21,9 @@
 #                          docs-only, comments-only, tests-only, full or large; it sets which
 #                          reviews run
 #   fix.patch              with a previous commit: the diff from it to the head
+#   findings.json          with a previous commit: a copy of the findings file the previous
+#                          check left in its own inputs (the newest `review-<pr>.*` directory
+#                          beside this one built from that commit), for this check to carry on
 #   stale-refs.txt         what .agents/scripts/stale-refs.sh finds for the PR: lines anywhere in
 #                          the repo that still name something the diff removed, or a word the
 #                          Retired words section of issue.md or feature.md names
@@ -70,7 +73,7 @@ head_ref=$(api "pulls/$pr" -q .head.ref)
 base_ref=$(api "pulls/$pr" -q .base.ref)
 pr_body=$(api "pulls/$pr" -q '.body // ""' | tr -d '\r')
 
-# The PR head through GitHub's pull ref, which outlives a deleted branch. The temporary ref is
+# why: The PR head through GitHub's pull ref, which outlives a deleted branch. The temporary ref is
 # per PR, so two reviews running at once do not overwrite each other's.
 
 # why: a replay (REVIEW_HEAD and REVIEW_BASE, full SHAs, both or neither) reviews a frozen
@@ -155,6 +158,19 @@ fi
 node "$(dirname "$0")/diff-kind.mjs" "$fork" "$head" >"$out/kind"
 if [ -n "$previous" ]; then
   git diff "$previous" "$head" >"$out/fix.patch"
+  # why: the check before this one wrote its findings into its own inputs; a later check adds to
+  # that file, and one that finds nothing reports it as it stands.
+  last=$(ls -dt "${tmp%/}/review-$pr".* 2>/dev/null | while read -r d; do
+    if [ -f "$d/findings.json" ] && [ "$(cat "$d/commit" 2>/dev/null)" = "${mapped_from:-$previous}" ]; then
+      echo "$d"
+      break
+    fi
+  done || true)
+  if [ -n "$last" ]; then
+    cp "$last/findings.json" "$out/findings.json"
+  else
+    say "no findings.json in an earlier inputs directory of PR #$pr built from the previous commit; this check starts a new one"
+  fi
 fi
 mkdir "$out/briefs"
 for f in $(git ls-tree --name-only "$rules_ref" .agents/briefs/); do
@@ -214,8 +230,6 @@ if [ -n "$issue" ]; then
     fi
   fi
 
-  # Rule files under a "Rules in play" heading of the issue or its parent, up to the next
-  # heading: `events.md`, or "architecture rule 13".
   for f in "$out/issue.md" "$out/feature.md"; do
     [ -f "$f" ] || continue
     play="$play$(awk '
@@ -261,9 +275,6 @@ for f in "$out/issue.md" "$out/feature.md"; do [ ! -f "$f" ] || set -- "$@" "$f"
 # why: always written, so a reviewer can tell "the sweep found nothing" from "the sweep did not run".
 [ -s "$out/stale-refs.txt" ] || echo "(the sweep found no line naming anything the diff removed)" >"$out/stale-refs.txt"
 
-# ADRs by number, wherever the spec names them, or wherever the record an ADR diff adds or edits
-# names them: "ADR 0014", "ADR-0014", "ADRs 0004 and 0005", or a link to adr/0014-....md. Each
-# comes as the base has it; one this diff adds is in diff.patch alone.
 changed_adrs=$(git diff --name-only "$fork" "$head" -- docs/internal/adr/ \
   | grep -oE 'adr/[0-9]{4}-' | grep -oE '[0-9]{4}' || true)
 adrs=$({

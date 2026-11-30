@@ -125,6 +125,7 @@ The body takes the same choices as `simlock lease` ([Lease a specific model or O
 | `leaseId` | Your own lease id. |
 | `runId` | The run id a CI job gives its leases, 1 to 128 letters, digits, `.`, `_` or `-`. The lease carries it as `runId`. |
 | `label` | A display-only name, 1 to 64 characters with no control character, such as `feature-x`. The lease carries it as `label`. |
+| `requires` | Up to 8 capability names the serving worker must have, each once: an optional module that is on, or a tag from the worker's `tags` configuration. No worker that has them: `CAPABILITY_MISSING`. With an `Idempotency-Key`, the same names in any order are the same request. |
 | `metadata` | An object of text values for a gateway's admission command ([Rank or refuse requests](/simlock/docs/gateway/admission)). |
 
 ## Run a command on the device
@@ -167,7 +168,7 @@ Agents that must not see each other's work belong on separate workers.
 | `GET /v1/leases/<id>/events` | Server-Sent Events for `device_unhealthy`, `device_recovered` and `lease_lost`. The stream ends after `lease_lost`. |
 | `GET /v1/leases` | Your leases. |
 | `GET /v1/status` | Devices, capacity and queue. With an agent token, `leases` and `waiting` hold only your own. |
-| `GET /v1/catalog?platform=ios` | What you can ask for, as `simlock catalog --json` prints it. |
+| `GET /v1/catalog?platform=ios` | What you can ask for, as `simlock catalog --json` prints it. `platforms[].modelDetails` gives each model's stable `id` and, when the platform's tools say, whether it is `legacy` ([fields](/simlock/docs/reference/mcp-tools#list_devices)). |
 | `GET /v1/identity` | Who the token is. |
 | `POST /v1/leases/<id>/rotate` | Turn an iPhone or iPad simulator ([Stream the screen and send input](/simlock/docs/using-devices/screen-and-input-api#rotate-without-a-socket)). |
 | `GET /v1/session` | A WebSocket that carries Simlock's daemon protocol, which the CLI and the Node client use with a farm URL. |

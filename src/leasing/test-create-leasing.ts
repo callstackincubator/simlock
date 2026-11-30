@@ -40,6 +40,7 @@ export function config(
   return {
     android: { virtualDevices: true },
     devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
+    diskPressure: { freeBytesThreshold: 0 },
     ios: { modes: ["slim", "full"], virtualDevices: true },
     health: {
       enabled: true,
@@ -76,6 +77,7 @@ export function config(
     warmPool: {
       enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
+      refillDelayMs: 0,
       reserveRunning: { android: 0, ios: 0 },
       targets: [],
       quarantine: {
@@ -225,7 +227,7 @@ export async function createHarness(
 }
 
 export async function seedReady(
-  harness: Awaited<ReturnType<typeof createHarness>>,
+  harness: Pick<Awaited<ReturnType<typeof createHarness>>, "driver" | "registry">,
   spec: VirtualSpec = { ...request, physical: false },
   mode: DeviceMode = "full",
   driver: FakeDriver = harness.driver,

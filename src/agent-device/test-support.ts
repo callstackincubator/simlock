@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -163,6 +164,8 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const launch = (port: number) =>
     startDaemon({
       clock,
+      directoryAccess: fakeDirectoryAccess(),
+      hostLoadProbe: null,
       configOverrides: {
         ...(options.enabled === "unset"
           ? {}
@@ -179,6 +182,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
         capacity: { config: { maxRunning: options.maxRunning ?? 4 }, strategy: "fixed" },
         ...(options.downloads === undefined ? {} : { downloads: { policy: options.downloads } }),
         http: { enabled: true, host: "127.0.0.1", port },
+        warmPool: { refillDelayMs: 0 },
         lease: {
           defaultTtlMs,
           maxTtlMs,

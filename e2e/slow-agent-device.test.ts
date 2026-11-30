@@ -41,6 +41,7 @@ import {
   succeeds,
   waitForFree,
   warmUp,
+  withinBudget,
   type Agent,
   type AgentDeviceResult,
   type RequestRow,
@@ -432,9 +433,10 @@ function defineSuite(target: Target): void {
       const result = await running.waitForExit(60_000);
       const exitedAt = Date.now();
       expect(result.code).toBe(0);
-      expect(releaseAt, "the wait ended before release --all was called").toBeLessThan(
-        exitedAt - 2_000,
-      );
+      expect(
+        exitedAt - releaseAt,
+        "the wait ended before release --all was called",
+      ).toBeGreaterThan(2_000);
       expect(exitedAt - startedAt).toBeGreaterThanOrEqual(20_000);
 
       await waitFor(
@@ -570,7 +572,11 @@ function defineSuite(target: Target): void {
             },
             { timeout: 60_000, interval: 1_000, label: "lease.expired for a's lease" },
           );
-          expect((expired as RecordedEvent).timestamp - lastCommandAt).toBeLessThanOrEqual(25_000);
+          withinBudget(
+            "lease.expired after the agent's last command",
+            (expired as RecordedEvent).timestamp - lastCommandAt,
+            25_000,
+          );
 
           ok(await open(b));
           expect(await listLeases(env)).toHaveLength(1);
@@ -611,8 +617,10 @@ function defineSuite(target: Target): void {
               )
               .map((event) => event.timestamp),
           );
-          expect((expired as RecordedEvent).timestamp).toBeLessThanOrEqual(
-            Math.max(lastRenewal + 20_000, answeredAt) + 5_000,
+          withinBudget(
+            "lease.expired after 20 s without a renewal, or after the answer",
+            (expired as RecordedEvent).timestamp - Math.max(lastRenewal + 20_000, answeredAt),
+            5_000,
           );
         },
       );
@@ -620,7 +628,7 @@ function defineSuite(target: Target): void {
   );
 
   leasingCase(
-    "with capabilities.agent-device.command pointing at an agent-device that reports 0.9.2, the daemon starts and grants a plain simlock lease --detach; an agent's open fails with agent-device is not available on this simlock: found 0.9.2, need 0.21.28 or later; simlock doctor reports module-unavailable with found 0.9.2, need 0.21.28 or later",
+    "with capabilities.agent-device.command pointing at an agent-device that reports 0.9.2, the daemon starts and grants a plain simlock lease --detach; an agent's open fails with agent-device is not available on this simlock: found 0.9.2, need 0.21.40 or later; simlock doctor reports module-unavailable with found 0.9.2, need 0.21.40 or later",
     { timeout: 900_000 },
     async () => {
       const root = await mkdtemp(join(tmpdir(), "simlock-ad-old-"));
@@ -632,7 +640,7 @@ function defineSuite(target: Target): void {
       await writeFile(join(root, "dist/src/daemon.js"), "");
       await writeFile(entry, '#!/usr/bin/env node\nconsole.log("0.9.2");\n');
       await chmod(entry, 0o755);
-      const message = "found 0.9.2, need 0.21.28 or later";
+      const message = "found 0.9.2, need 0.21.40 or later";
 
       await env.withConfig({ capabilities: { "agent-device": { command: entry } } }, async () => {
         const a = await agent("a");

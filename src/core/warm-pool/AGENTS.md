@@ -21,7 +21,7 @@ Passes:
 - One pass at a time; a trigger during a pass asks for one more pass.
 - The plan runs under the lock; driver work runs outside it. A boot takes `tryReserveBoot` and a `boot` claim under the lock. A creation takes `tryReserveProvisioning` and provisions with an ownerless `boot` claim, dropped once ready, so a request may wait on it.
 - Target and `waiting-request` boots and creations run beside the pass. Every attempted action ends in `kick()`, whether it worked or not.
-- While nuke holds acquisition closed the pool does nothing, and a device shut down then is never booted back unasked. Nuke also clears the learned record.
+- While nuke holds acquisition closed the pool does nothing, and a device shut down then is never booted back unasked. Nuke also clears the learned record, only the platform's kinds when it names one.
 - A device of a platform whose driver was refused at discovery is never proposed, boot or shutdown. It still holds its capacity slot, and `targeted()` still lists it to the reaper.
 - Stop: `close()` at stop start; `drain()` finishes the pass and running boots and starts nothing; `dispose()` cancels the timers.
 
@@ -30,6 +30,7 @@ The plan (`evaluate`), in this order: pool off → over budget → the queue →
 - Over budget shuts down idle devices only, never one a waiting request would take, and none while a booted device is on its way to a lease.
 - The queue is served oldest first, one device per waiter and one waiter per device. Nothing is created for the head, or for a waiter whose earlier waiters are all matched to a ready device: leasing creates for those.
 - No target is filled while a waiter on its platform is one the pass could not serve.
+- `warmPool.refillDelayMs` after a simulator or emulator grant, counted from the latest, holds every fill and displacement of a target or learned kind (`holdFill`, below memory pressure): no short, no `warm-pool.target-missed`. The queue and shutdowns are never held. The time is in memory only; a restart refills at once.
 - Every configured count fills before any learned count.
 - Only displacement shuts a device down for a target or learned kind, and never one a configured count keeps; what does not fit is reported short. Nothing is displaced when the capacity strategy would still refuse the kind after the shutdown.
 - At memory pressure `warming-paused` or higher (ADR 0068) the queue, the targets and the learned kinds propose no boot or creation, and a short target reports `memory-pressure` instead of any capacity reason (a target that does not resolve keeps its own). Each reading not yet used sheds one idle device: first one no configured count keeps, then a kept one, least recently used first, never one a waiter would take or one whose shutdown failed recently. `memory.pressure-changed` asks for a pass, so the pool fills again at once when the step lifts.
