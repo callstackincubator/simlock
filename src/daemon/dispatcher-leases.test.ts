@@ -230,6 +230,7 @@ describe("Dispatcher: ownership", () => {
         ["ws://127.0.0.1:4700", "http://127.0.0.1:4700", usual("http://127.0.0.1:4700"), "A"],
         ["ws://10.0.0.5:4700", "http://10.0.0.5:4700", plain("http://10.0.0.5:4700"), "B"],
         ["ws://localhost:4700", "http://localhost:4700", usual("http://localhost:4700"), "A"],
+        ["ws://[::1]:4700", "http://[::1]:4700", usual("http://[::1]:4700"), "A"],
         [
           "wss://u:p@gw.example.com/?k=v#f",
           "https://gw.example.com",
