@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError, type LeaseProgress } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/index.js";
-import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
+import {
+  request,
+  createHarness,
+  seedReady,
+  flush,
+  settledOrPending,
+} from "./test-create-leasing.js";
 
 describe("createLeasing warm targets", () => {
   const target = {
@@ -87,6 +93,72 @@ describe("createLeasing warm targets", () => {
 
     expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
     expect(harness.registry.snapshot.devices.map((device) => device.state)).toEqual(["ready"]);
+  });
+
+  it("after stopCreations plans a request to a ready device, a boot and a creation under way as before, and starts no creation and no eviction", async () => {
+    const cases = [
+      { name: "a ready device", granted: true },
+      { name: "a shut-down device", granted: true },
+      { name: "a creation under way", granted: true },
+      { name: "a creation to start", granted: false },
+      { name: "an eviction of an idle device", granted: false },
+    ] as const;
+    for (const { name, granted } of cases) {
+      const clock = new FakeClock(1_000);
+      const driver = new FakeDriver({
+        availableOsVersions: ["26.5"],
+        clock,
+        latencyMs: name === "a creation under way" ? { provision: 50 } : {},
+        platform: "ios",
+      });
+      const harness = await createHarness({
+        driver,
+        limits:
+          name === "an eviction of an idle device"
+            ? {
+                android: { maxDevices: 1, maxRunning: 1 },
+                ios: { maxDevices: 2, maxRunning: 1 },
+                maxRunning: 1,
+              }
+            : roomy,
+        warmPoolEnabled: false,
+      });
+      const idle =
+        name === "a creation under way" || name === "a creation to start"
+          ? undefined
+          : await seedReady(
+              harness,
+              name === "an eviction of an idle device"
+                ? { ...request, model: "iPhone SE", physical: false }
+                : { ...request, physical: false },
+            );
+      if (name === "a shut-down device" && idle !== undefined) {
+        await harness.registry.transitionDevice(idle.id, "shutdown", {
+          event: "device.shutdown",
+          payload: { deviceId: idle.id, initiator: "test" },
+        });
+      }
+      const provisionsBefore = driver.calls.filter((call) => call.operation === "provision").length;
+      const asked = harness.engine.request(request, { ownerId: name, requesterId: name });
+      if (name === "a creation under way") await flush();
+      harness.engine.leasing.stopCreations();
+
+      clock.advance(100);
+      harness.clock.advance(100);
+      const outcome = await settledOrPending(asked);
+
+      expect(outcome !== "still pending", name).toBe(granted);
+      expect(
+        driver.calls.filter((call) => call.operation === "provision").length - provisionsBefore,
+        name,
+      ).toBe(name === "a creation under way" ? 1 : 0);
+      if (name === "an eviction of an idle device") {
+        expect(
+          harness.registry.snapshot.devices.map((device) => device.state),
+          name,
+        ).toEqual(["ready"]);
+      }
+    }
   });
 
   it("creates no device for a target once the warm pool is closed for a stop", async () => {
