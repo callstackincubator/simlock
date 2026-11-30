@@ -237,7 +237,7 @@ describe(
       expect(ownerLease.status).toBe(403);
     });
 
-    it("B12: through a gateway, the owner's release and the agent's close end agent-device's lease on the worker and the secret is refused after", async () => {
+    it("B12: through a gateway, the owner's release ends agent-device's lease on the worker and the secret is refused after", async () => {
       const rig = await setUp();
       const member = first(rig);
       const { l1, owner, secret } = await handedOver(rig);
@@ -253,7 +253,9 @@ describe(
 
       await expect.poll(released).toEqual([hex(1)]);
       expect((await heartbeat(rig, 1, {}, token)).status).toBe(401);
+    });
 
+    it("B12: through a gateway, the agent's close ends the lease and the secret is refused after", async () => {
       const closing = await setUp();
       const joined = first(closing);
       const agent = await handedOver(closing);
@@ -265,7 +267,9 @@ describe(
       await expect.poll(async () => (await fleetLeases(closing)).length).toBe(0);
       expect((await heartbeat(closing, 1, {}, { token: agent.secret })).status).toBe(401);
       expect(joined.fake.leases.has(hex(1))).toBe(false);
+    });
 
+    it("B12: through a gateway, the owner's release while an open waits ends the lease and leaves no agent-device lease", async () => {
       const waiting = await setUp();
       const worker = first(waiting);
       worker.fake.enforceIssuedIds();
@@ -288,7 +292,9 @@ describe(
           .filter((request) => request.params?.["leaseId"] === hex(1)),
       ).toHaveLength(1);
       expect((await allocate(waiting, 2, {}, { token: pending.secret })).status).toBe(401);
+    });
 
+    it("B12: through a gateway, the owner's release ends the lease though the worker's release hangs", async () => {
       const hanging = await setUp();
       const hung = first(hanging);
       const stuck = await handedOver(hanging);
@@ -303,7 +309,9 @@ describe(
       await expect.poll(() => stuckEnd.done(), { timeout: 5_000 }).toBe(true);
       expect(await fleetLeases(hanging)).toEqual([]);
       expect((await heartbeat(hanging, 1, {}, { token: stuck.secret })).status).toBe(401);
+    });
 
+    it("B12: through a gateway, a lease id the owner asks for again after a day opens, and the first secret stays refused", async () => {
       const regranted = await setUp();
       const again = first(regranted);
       again.fake.enforceIssuedIds();
@@ -328,7 +336,9 @@ describe(
       expect(reopened.result).toMatchObject({ ok: true });
       expect(allocatesReceived(again, 2)).toHaveLength(1);
       expect((await allocate(regranted, 3, {}, { token: firstGrant.secret })).status).toBe(401);
+    });
 
+    it("B12: through a gateway, the owner's release of a phone lease frees the phone and sends no agent-device release", async () => {
       const phones = await setUp({ workers: [{ label: "w1", phone: true, platform: "android" }] });
       const handset = first(phones);
       const held = await handedOver(phones, { physical: true, platform: "android" });

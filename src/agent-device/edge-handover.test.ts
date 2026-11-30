@@ -101,39 +101,78 @@ async function hangUpOnOpen(refusing: boolean): Promise<void> {
 }
 
 // why: an open whose reply is lost, with the lease made and with the allocate answered by something that is not a reply.
-async function lostReplyOpens(): Promise<void> {
-  const badGateway = "<html>bad gateway</html>";
-  // why: the proxy cuts an allocate it waited on too long and answers an RPC error while agent-device goes on to make the lease.
-  const timedOut = JSON.stringify({
-    error: {
-      code: -32_000,
-      data: { code: "COMMAND_FAILED", message: "upstream timed out" },
-      message: "upstream timed out",
-    },
-    id: 1,
-    jsonrpc: "2.0",
-  });
-  const lostReplies = [
-    (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
-    (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
-    (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: timedOut }),
-  ];
-  for (const lose of lostReplies) {
-    const lost = await setUp();
-    lost.fake.enforceIssuedIds();
-    const mute = await handedOver(lost);
-    lose(lost.fake);
-    const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
-    expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
-    expect(lost.fake.leases.has(hex(1))).toBe(false);
-    expect(allocatesReceived(lost, 1)).toHaveLength(2);
-    expect(released(lost, 1)).toHaveLength(1);
-    await nextOpenWorks(lost, mute.secret);
-  }
+const badGateway = "<html>bad gateway</html>";
+// why: the proxy cuts an allocate it waited on too long and answers an RPC error while agent-device goes on to make the lease.
+const timedOut = JSON.stringify({
+  error: {
+    code: -32_000,
+    data: { code: "COMMAND_FAILED", message: "upstream timed out" },
+    message: "upstream timed out",
+  },
+  id: 1,
+  jsonrpc: "2.0",
+});
+const lostReplies = [
+  {
+    name: "lost reply, bad gateway",
+    lose: (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
+  },
+  {
+    name: "bad gateway answer",
+    lose: (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
+  },
+  {
+    name: "proxy timeout",
+    lose: (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: timedOut }),
+  },
+];
+
+async function lostReplyOpen(lose: (fake: Rig["fake"]) => void): Promise<void> {
+  const lost = await setUp();
+  lost.fake.enforceIssuedIds();
+  const mute = await handedOver(lost);
+  lose(lost.fake);
+  const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
+  expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
+  expect(lost.fake.leases.has(hex(1))).toBe(false);
+  expect(allocatesReceived(lost, 1)).toHaveLength(2);
+  expect(released(lost, 1)).toHaveLength(1);
+  await nextOpenWorks(lost, mute.secret);
 }
 
+const restoring = `${notAvailable}the lease is being restored after an agent-device restart; try again`;
+const reallocates = [
+  {
+    name: "refused",
+    failing: async (rig: Rig, secret: string) => {
+      rig.fake.failNextAllocate({
+        code: "INVALID_ARGS",
+        details: { reason: "LEASE_ID_IN_USE" },
+        message: "lease id in use",
+      });
+      return heartbeat(rig, 1, {}, { token: secret });
+    },
+  },
+  {
+    name: "silent for 10 s",
+    failing: async (rig: Rig, secret: string) => {
+      rig.fake.holdAllocate();
+      const pending = track(heartbeat(rig, 1, {}, { token: secret }));
+      await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(2);
+      await advance(rig, 10_000);
+      await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
+      // why: the next heartbeat's re-allocate must reach agent-device while the silent one still waits.
+      const next = track(heartbeat(rig, 1, {}, { token: secret }));
+      await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(3);
+      rig.fake.letAllocateGo();
+      await next.promise;
+      return pending.promise;
+    },
+  },
+] as const;
+
 describe("the agent-device front under a handover credential", () => {
-  it("B10: open attaches agent-device on the handed-over lease's device, leases nothing and keeps the platform, backend and retainOnClose", async () => {
+  it("B10: open attaches agent-device on the handed-over lease's device, leases nothing and keeps the platform, backend and retainOnClose, and a second open is refused", async () => {
     const rig = await setUp();
     const { grant, secret } = await handedOver(rig);
     const { platform: _named, ...unnamed } = allocateParams(1, { retainOnClose: true });
@@ -158,7 +197,9 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(second.error).toMatchObject(alreadyOpen(grant.lease.id));
     expect(allocatesReceived(rig)).toHaveLength(1);
+  });
 
+  it("B10: while the first open waits, a second open is refused and a devices call shows only the handed-over lease's device", async () => {
     const racing = await setUp();
     const raced = await handedOver(racing);
     racing.fake.holdAllocate();
@@ -180,7 +221,9 @@ describe("the agent-device front under a handover credential", () => {
     racing.fake.letAllocateGo();
     expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
     expect(allocatesReceived(racing)).toHaveLength(1);
+  });
 
+  it("B10: an open on a handed-over lease the owner already opened is refused, also after a worker restart", async () => {
     const owned = await setUp();
     const own = await envelopeOf(
       await rpc(owned, "agent_device.lease.allocate", allocateParams(1), { token: secrets.one }),
@@ -201,7 +244,9 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(stillOpen.error).toMatchObject(alreadyOpen(hex(1)));
     expect(allocatesReceived(afterRestart)).toHaveLength(1);
+  });
 
+  it("B10: an open while agent-device is off answers not available and sends no allocate", async () => {
     const off = await setUp();
     const away = await handedOver(off);
     off.fake.setUnavailable("agent-device is off");
@@ -210,12 +255,26 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(unavailable.error?.message).toBe(`${notAvailable}agent-device is off`);
     expect(allocatesReceived(off)).toHaveLength(0);
+  });
 
-    const hangUps = [false, true];
-    for (const refusing of hangUps) await hangUpOnOpen(refusing);
+  it.each([
+    ["makes a lease", false],
+    ["refuses", true],
+  ])(
+    "B10: when the agent hangs up on an open agent-device %s, the lease it made is released and the next open works",
+    async (_case, refusing) => {
+      await hangUpOnOpen(refusing);
+    },
+  );
 
-    await lostReplyOpens();
+  it.each(lostReplies)(
+    "B10: an open whose reply is lost ($name) is released once and the next open works",
+    async ({ lose }) => {
+      await lostReplyOpen(lose);
+    },
+  );
 
+  it("B10: while the owner's own open waits for agent-device, an open on its handed-over lease is refused at once", async () => {
     // why: the owner's allocate under L1's id has been forwarded and agent-device has not answered, so neither the owner's map nor the record holds it yet.
     const waitingOwner = await setUp();
     const ownerOpening = track(
@@ -239,7 +298,9 @@ describe("the agent-device front under a handover credential", () => {
     expect((await envelopeOf(await ownerOpening.promise)).result).toMatchObject({ ok: true });
     expect(waitingOwner.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     expect(waitingOwner.fake.leases.has(hex(1))).toBe(true);
+  });
 
+  it("B10: an open under an id agent-device already holds is refused as in use, and the owner's end leaves the owner's folder", async () => {
     const issued = await setUp();
     issued.fake.enforceIssuedIds();
     const taken = await handedOver(issued);
@@ -267,7 +328,9 @@ describe("the agent-device front under a handover credential", () => {
     await expect.poll(() => issued.filesystem.exists(attachFolder), { timeout: 5_000 }).toBe(false);
     expect(await issued.filesystem.exists(ownerFolder)).toBe(true);
     expect(issued.fake.leases.has(hex(1))).toBe(true);
+  });
 
+  it("B10: an open whose earlier open cannot be ended answers try again, and the next open works", async () => {
     const silent = await setUp();
     silent.fake.enforceIssuedIds();
     const quiet = await handedOver(silent);
@@ -288,38 +351,11 @@ describe("the agent-device front under a handover credential", () => {
     expect(allocatesReceived(silent, 2)).toHaveLength(0);
     await nextOpenWorks(silent, quiet.secret);
     expect(released(silent, 1)).toHaveLength(1);
+  });
 
-    const restoring = `${notAvailable}the lease is being restored after an agent-device restart; try again`;
-    const reallocates = [
-      [
-        "refused",
-        async (rig: Rig, secret: string) => {
-          rig.fake.failNextAllocate({
-            code: "INVALID_ARGS",
-            details: { reason: "LEASE_ID_IN_USE" },
-            message: "lease id in use",
-          });
-          return heartbeat(rig, 1, {}, { token: secret });
-        },
-      ],
-      [
-        "silent for 10 s",
-        async (rig: Rig, secret: string) => {
-          rig.fake.holdAllocate();
-          const pending = track(heartbeat(rig, 1, {}, { token: secret }));
-          await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(2);
-          await advance(rig, 10_000);
-          await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
-          // why: the next heartbeat's re-allocate must reach agent-device while the silent one still waits.
-          const next = track(heartbeat(rig, 1, {}, { token: secret }));
-          await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(3);
-          rig.fake.letAllocateGo();
-          await next.promise;
-          return pending.promise;
-        },
-      ],
-    ] as const;
-    for (const [, failing] of reallocates) {
+  it.each(reallocates)(
+    "B13: a heartbeat whose re-allocate is $name is a retryable reply that keeps the simlock lease, and the next heartbeat recovers",
+    async ({ failing }) => {
       const forgot = await setUp();
       const held = await handedOver(forgot);
       expect((await envelopeOf(await opens(forgot, held.secret, 1))).result).toMatchObject({
@@ -340,8 +376,8 @@ describe("the agent-device front under a handover credential", () => {
         sessionFor(principals.one),
       );
       await expect.poll(() => released(forgot, 1).length).toBe(1);
-    }
-  });
+    },
+  );
 
   it("B11: every call is held to the handed-over lease: sent with its tenant, named or not, and any other lease, the owner's included, refused", async () => {
     const rig = await setUp();
