@@ -11,6 +11,7 @@ import type { createAgentDeviceClient, Lease, LeaseScopedOptions } from "agent-d
 import type { ProviderOptions } from "./options.js";
 import { DeviceSetupFailed, installAll, limiter, type Installation } from "./install.js";
 import { messageOf } from "./errors.js";
+import { createExec } from "./exec.js";
 import { allocateQueued } from "./queue.js";
 import { startRenewal } from "./renew.js";
 
@@ -134,6 +135,21 @@ export function createProvider(
         log: request.log,
       };
       await installAll(on, request, options.extraApps);
+      await options.setup?.({
+        platform: options.platform,
+        deviceId,
+        leaseId: lease.leaseId,
+        app: request.app,
+        signal: request.signal,
+        log: request.log,
+        exec: createExec({
+          url: options.url,
+          token: options.token,
+          leaseId: lease.leaseId,
+          tool: options.platform === "ios" ? "simctl" : "adb",
+          signal: request.signal,
+        }),
+      });
       held.set(lease.leaseId, { stop: stopRenewing, scope: leased });
       return request.appPath !== undefined && request.app !== undefined
         ? { ...granted, installedApp: request.app }

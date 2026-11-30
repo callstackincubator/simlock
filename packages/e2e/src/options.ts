@@ -1,3 +1,15 @@
+import type { Exec } from "./exec.js";
+
+export interface SetupDevice {
+  readonly platform: "ios" | "android";
+  readonly deviceId: string;
+  readonly leaseId: string;
+  readonly app: string | undefined;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+  readonly exec: Exec;
+}
+
 export interface SimlockDevicesOptions {
   url: string;
   token: string;
@@ -12,7 +24,7 @@ export interface SimlockDevicesOptions {
   queueMs?: number | undefined;
   installConcurrency?: number | undefined;
   runId?: string | undefined;
-  setup?: ((device: unknown) => unknown) | undefined;
+  setup?: ((device: SetupDevice) => unknown) | undefined;
 }
 
 export interface ProviderOptions {
@@ -29,6 +41,7 @@ export interface ProviderOptions {
   queueMs: number;
   installConcurrency: number;
   runId?: string;
+  setup?: (device: SetupDevice) => unknown;
 }
 
 const KNOWN = new Set([
@@ -172,6 +185,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
   const imageTag = checkOptionalString("imageTag", given["imageTag"]);
   const deviceBaseline = checkOptionalString("deviceBaseline", given["deviceBaseline"]);
   const runId = pickRunId(given["runId"]);
+  const setup = given["setup"] as ProviderOptions["setup"];
   return {
     url,
     token,
@@ -182,6 +196,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
     ...(deviceMode === undefined ? {} : { deviceMode }),
     ...(deviceBaseline === undefined ? {} : { deviceBaseline }),
     ...(runId === undefined ? {} : { runId }),
+    ...(setup === undefined ? {} : { setup }),
     extraApps,
     ttlMs: checkNumber(
       "ttlMs",
