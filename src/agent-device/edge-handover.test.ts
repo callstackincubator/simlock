@@ -160,4 +160,32 @@ describe("the agent-device front under a handover credential", () => {
     await expect.poll(() => owned.rig.filesystem.exists(folder)).toBe(false);
     expect(await refusedStatus(owned.rig, owned.secret)).toBe(401);
   });
+
+  it("B13: after a worker restart nothing of the owner's is adopted under the handover credential, its calls naming the old open are refused, and open attaches again", async () => {
+    const first = await setUp();
+    const { grant, secret } = await handedOver(first);
+    await granted(first, 2);
+    await rpc(first, "agent_device.lease.allocate", allocateParams(1), { token: secret });
+    // why: a worker restart restarts agent-device with it, and its leases are in memory.
+    const rig = await first.restart(() => first.fake.restart());
+
+    await refused(
+      rig,
+      () => command(rig, "snapshot", 1, { token: secret }),
+      `refused: lease ${hex(1)} is not one of yours`,
+    );
+    await refused(
+      rig,
+      () => command(rig, "snapshot", 2, { token: secret }),
+      `refused: lease ${hex(2)} is not one of yours`,
+    );
+    const again = await envelopeOf(
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(3), { token: secret }),
+    );
+
+    expect(again.error).toBeUndefined();
+    expect(again.result).toMatchObject({ ok: true });
+    expect(receivedAllocate(rig, 3)).toMatchObject({ leaseId: hex(3) });
+    expect((await leases(rig)).map((lease) => lease.id)).toContain(grant.lease.id);
+  });
 });

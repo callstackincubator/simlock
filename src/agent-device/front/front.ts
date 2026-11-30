@@ -409,6 +409,8 @@ async function handlePlain(
 
 // why: after a gateway restart the map is empty, so the token's leases are rebuilt from what the gateway knows before any rule reads the map.
 function adoptLeases(context: FrontContext, identity: Identity): void {
+  // why: a handover identity opens agent-device again after a restart (ADR 0098 §4), and an entry adopted under it would be taken for the agent's, not the owner's.
+  if (identity.scope !== undefined) return;
   for (const lease of context.link.adoptable?.(identity) ?? []) {
     if (context.map.get(lease.leaseId) !== undefined) continue;
     context.map.add(lease.leaseId, {
