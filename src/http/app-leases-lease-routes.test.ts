@@ -175,7 +175,7 @@ describe("lease routes", () => {
     registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
     dispatcher.handlers["lease.renew"] = (input) => ({
       deviceId: "dev_1",
-      grantedAt: 1_000,
+      grantedAt: registry.leases[0]?.grantedAt,
       id: (input as { leaseId: string }).leaseId,
       ownerId: "tok_agent",
       requesterId: "tok_agent",
@@ -203,6 +203,47 @@ describe("lease routes", () => {
     expect(body.leaseId).toBe("lse_1");
     expect(body.notices).toEqual([
       { event: "device_unhealthy" },
+      { attempts: 1, event: "device_recovered" },
+    ]);
+  });
+
+  it("POST /v1/leases/:id/renew drains only the notices of the lease's own grant, not those of an earlier lease with the same id", async () => {
+    const { app, dispatcher, eventBus, registry } = buildHarness();
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    dispatcher.handlers["lease.renew"] = (input) => ({
+      deviceId: "dev_1",
+      grantedAt: 2_000,
+      id: (input as { leaseId: string }).leaseId,
+      ownerId: "tok_agent",
+      requesterId: "tok_agent",
+      ttlDeadline: 9_000,
+    });
+    const crash = {
+      deviceId: "dev_1",
+      leaseId: "lse_1",
+      observed: "x",
+      platform: "ios" as const,
+    };
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 1_000, id: "lse_1", ownerId: "tok_other" }),
+    ];
+    eventBus.emit("device.crash-detected", crash, "test");
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 2_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.recovered",
+      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      "test",
+    );
+
+    const response = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(((await response.json()) as { notices: unknown[] }).notices).toEqual([
       { attempts: 1, event: "device_recovered" },
     ]);
   });

@@ -56,10 +56,13 @@ export class LeaseNoticeBuffer {
     });
   }
 
-  drain(leaseId: string): LeaseNotice[] {
-    const notices = this.#buffered.get(leaseId) ?? [];
-    this.#buffered.delete(leaseId);
-    return notices.map((stamped) => stamped.notice);
+  /** why: a renew passes the lease's grant time, so it takes only that grant's notices and leaves an earlier lease's with the same id buffered (ADR 0098 §3). */
+  drain(leaseId: string, grantedAt: number): LeaseNotice[] {
+    const buffered = this.#buffered.get(leaseId) ?? [];
+    const rest = buffered.filter((stamped) => stamped.grantedAt !== grantedAt);
+    if (rest.length === 0) this.#buffered.delete(leaseId);
+    else this.#buffered.set(leaseId, rest);
+    return buffered.filter((stamped) => stamped.grantedAt === grantedAt).map((s) => s.notice);
   }
 
   /**
@@ -75,7 +78,7 @@ export class LeaseNoticeBuffer {
     grantedAt?: number,
   ): () => void {
     if (grantedAt === undefined) {
-      for (const notice of this.drain(leaseId)) deliver(notice);
+      for (const stamped of this.#take(leaseId)) deliver(stamped.notice);
     } else {
       const buffered = this.#buffered.get(leaseId) ?? [];
       const rest = buffered.filter((stamped) => stamped.grantedAt !== grantedAt);
@@ -91,6 +94,12 @@ export class LeaseNoticeBuffer {
       listeners.delete(listener);
       if (listeners.size === 0) this.#listeners.delete(leaseId);
     };
+  }
+
+  #take(leaseId: string): Stamped[] {
+    const buffered = this.#buffered.get(leaseId) ?? [];
+    this.#buffered.delete(leaseId);
+    return buffered;
   }
 
   dispose(): void {

@@ -75,7 +75,7 @@ export function registerLeaseRoutes(
       {
         expiresAt: new Date(renewed.ttlDeadline).toISOString(),
         leaseId: renewed.id,
-        notices: notices.drain(id),
+        notices: notices.drain(id, renewed.grantedAt),
       },
       200,
     );
