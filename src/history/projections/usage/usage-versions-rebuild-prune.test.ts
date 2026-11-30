@@ -116,7 +116,7 @@ describe("usage projection: rebuild", () => {
     execOn(path, "ALTER TABLE minute_rows DROP COLUMN knownMs");
 
   it("a rebuild given rebuildBatch 10 replays 25 events in three batches of 10, 10 and 5, each in its own turn of the event loop", async () => {
-    // why: the three tests below each need two or more batches (this one three, the stop test stops after the first, the throw test fails in the second), so at the default batch of 1,000 each would write 2,100 events in one transaction (#1911).
+    // why: each of the three tests below needs two or more batches, so each seeds 2,100 events, one transaction per event, and a small rebuildBatch splits the rebuild (#1911).
     let turn = 0;
     const turns: number[] = [];
     const recorded = (check: boolean): HistoryProjectionDefinition => ({
