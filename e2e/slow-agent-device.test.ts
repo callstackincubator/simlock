@@ -18,6 +18,7 @@ import {
   assertPinnedAgentDevice,
   cleanupAgents,
   freeLoopbackPort,
+  handOverLease,
   makeAgent,
   makeProfileAgent,
   leaseClient,
@@ -237,6 +238,26 @@ function defineSuite(target: Target): void {
       expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       ok(await a.run(["close"]));
       await waitForFree(env);
+    },
+  );
+
+  it(
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    { timeout: 900_000 },
+    async () => {
+      const { leaseId, secret } = await handOverLease(env, platform);
+      const a = await makeAgent(env, "handed", { token: { id: "handover", secret } });
+      ok(await open(a));
+      expect((await listLeases(env)).map((lease) => lease.id)).toEqual([leaseId]);
+      const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
+      onTestFinished(() => rm(dir, { force: true, recursive: true }));
+      const png = join(dir, "shot.png");
+      ok(await a.run(["screenshot", png]));
+      expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      ok(await a.run(["close"]));
+      expect(await listLeases(env)).toEqual([]);
+      const after = await a.run(["snapshot"]);
+      expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
     },
   );
 
