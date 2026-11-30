@@ -415,6 +415,8 @@ export interface DeviceRow {
   readonly timeNote?: string;
   readonly renewed?: string;
   readonly physical: boolean;
+  // why: ADR 0092: a phone's tags as the operator set them, shown after its OS; absent when it has none.
+  readonly tags?: string;
   readonly mode?: string;
   readonly imageTag?: string;
   readonly baseline?: string;
@@ -453,6 +455,10 @@ function deviceRow(
     ...defined({
       timeNote: timeNoteOf(device, entered),
       udid: device.physical ? device.driverDeviceId : undefined,
+      tags:
+        device.tags === undefined || device.tags.length === 0
+          ? undefined
+          : `tags ${device.tags.join(", ")}`,
       baseline:
         device.spec.baseline === undefined
           ? undefined
