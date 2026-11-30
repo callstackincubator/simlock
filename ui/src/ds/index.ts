@@ -11,7 +11,6 @@ export {
   type EnrolInput,
   type Enroller,
   type Enrolling,
-  type EnrolWords,
 } from "./enrol-dialog";
 export { Drawer } from "./drawer";
 export { Bars, ChartPanel, MinuteChart, MinuteTable } from "./chart";

@@ -87,27 +87,98 @@ function keyOf(phone: EnrolInput): string {
   return `${phone.platform}:${phone.id}`;
 }
 
+function PhoneChoices(props: {
+  readonly props: EnrolDialogProps;
+  readonly chosen: string;
+  readonly choose: (key: string) => void;
+}) {
+  const { enrolling, loading, notes, phones, words } = props.props;
+  const { choose, chosen } = props;
+  const name = useId();
+  return (
+    <fieldset className="enrol-choices" disabled={enrolling.busy}>
+      <legend className="visually-hidden">{words.title}</legend>
+      {loading ? <p className="muted">{words.loading}</p> : null}
+      {!loading && phones.length === 0 ? <p className="muted">{words.empty}</p> : null}
+      {notes.map((note) => (
+        <p key={note} className="muted">
+          {note}
+        </p>
+      ))}
+      {phones.map((listed) => (
+        <label key={keyOf(listed)} className="enrol-choice">
+          <input
+            type="radio"
+            name={name}
+            checked={chosen === keyOf(listed)}
+            onChange={() => choose(keyOf(listed))}
+          />
+          <span className="mono">{listed.label}</span>
+        </label>
+      ))}
+      <label className="enrol-choice">
+        <input type="radio" name={name} checked={chosen === OTHER} onChange={() => choose(OTHER)} />
+        <span>{words.another}</span>
+      </label>
+    </fieldset>
+  );
+}
+
+function TypedPhone(props: {
+  readonly words: EnrolWords;
+  readonly busy: boolean;
+  readonly platform: EnrolInput["platform"];
+  readonly typed: string;
+  readonly onPlatform: (platform: EnrolInput["platform"]) => void;
+  readonly onType: (typed: string) => void;
+}) {
+  const { busy, onPlatform, onType, platform, typed, words } = props;
+  const idField = useId();
+  const platformName = useId();
+  return (
+    <div className="enrol-typed">
+      <fieldset className="enrol-platform" disabled={busy}>
+        <legend>{words.platform}</legend>
+        {(["ios", "android"] as const).map((value) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name={platformName}
+              checked={platform === value}
+              onChange={() => onPlatform(value)}
+            />
+            {words[value]}
+          </label>
+        ))}
+      </fieldset>
+      <label htmlFor={idField}>{words.phoneId}</label>
+      <input
+        id={idField}
+        className="confirm-input"
+        value={typed}
+        autoComplete="off"
+        disabled={busy}
+        onChange={(event) => onType(event.target.value)}
+      />
+      <p className="muted">{words.hint}</p>
+    </div>
+  );
+}
+
 export function EnrolDialog(props: EnrolDialogProps) {
-  const { enrolling, loading, notes, phones, words } = props;
+  const { enrolling, phones, words } = props;
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [platform, setPlatform] = useState<EnrolInput["platform"]>("ios");
   const [typed, setTyped] = useState("");
-  const idField = useId();
-  const platformName = useId();
-  const choiceName = useId();
   // why: the first listed phone is chosen until the operator chooses; a phone that leaves the list
   // while chosen hands the choice back to that default.
   const first = phones[0];
-  const chosen =
-    picked !== undefined && (picked === OTHER || phones.some((phone) => keyOf(phone) === picked))
-      ? picked
-      : first === undefined
-        ? OTHER
-        : keyOf(first);
+  const standing = picked === OTHER || phones.some((phone) => keyOf(phone) === picked);
+  const chosen = standing && picked !== undefined ? picked : first ? keyOf(first) : OTHER;
   const phone = phones.find((candidate) => keyOf(candidate) === chosen);
-  const ready = chosen === OTHER ? typed !== "" : phone !== undefined;
+  const typing = chosen === OTHER;
   const send = () => {
-    if (chosen === OTHER) enrolling.submit({ id: typed, platform });
+    if (typing) enrolling.submit({ id: typed, platform });
     else if (phone !== undefined) enrolling.submit({ id: phone.id, platform: phone.platform });
   };
   return (
@@ -122,69 +193,26 @@ export function EnrolDialog(props: EnrolDialogProps) {
         <Dialog.Popup className="confirm enrol">
           <Dialog.Title className="confirm-title">{words.title}</Dialog.Title>
           <Dialog.Description className="confirm-body">{words.body}</Dialog.Description>
-          <fieldset className="enrol-choices" disabled={enrolling.busy}>
-            <legend className="visually-hidden">{words.title}</legend>
-            {loading ? <p className="muted">{words.loading}</p> : null}
-            {!loading && phones.length === 0 ? <p className="muted">{words.empty}</p> : null}
-            {notes.map((note) => (
-              <p key={note} className="muted">
-                {note}
-              </p>
-            ))}
-            {phones.map((listed) => (
-              <label key={keyOf(listed)} className="enrol-choice">
-                <input
-                  type="radio"
-                  name={choiceName}
-                  checked={chosen === keyOf(listed)}
-                  onChange={() => setPicked(keyOf(listed))}
-                />
-                <span className="mono">{listed.label}</span>
-              </label>
-            ))}
-            <label className="enrol-choice">
-              <input
-                type="radio"
-                name={choiceName}
-                checked={chosen === OTHER}
-                onChange={() => setPicked(OTHER)}
-              />
-              <span>{words.another}</span>
-            </label>
-          </fieldset>
-          {chosen === OTHER ? (
-            <div className="enrol-typed">
-              <fieldset className="enrol-platform" disabled={enrolling.busy}>
-                <legend>{words.platform}</legend>
-                {(["ios", "android"] as const).map((value) => (
-                  <label key={value}>
-                    <input
-                      type="radio"
-                      name={platformName}
-                      checked={platform === value}
-                      onChange={() => setPlatform(value)}
-                    />
-                    {value === "ios" ? words.ios : words.android}
-                  </label>
-                ))}
-              </fieldset>
-              <label htmlFor={idField}>{words.phoneId}</label>
-              <input
-                id={idField}
-                className="confirm-input"
-                value={typed}
-                autoComplete="off"
-                disabled={enrolling.busy}
-                onChange={(event) => setTyped(event.target.value)}
-              />
-              <p className="muted">{words.hint}</p>
-            </div>
+          <PhoneChoices props={props} chosen={chosen} choose={setPicked} />
+          {typing ? (
+            <TypedPhone
+              words={words}
+              busy={enrolling.busy}
+              platform={platform}
+              typed={typed}
+              onPlatform={setPlatform}
+              onType={setTyped}
+            />
           ) : null}
           <div className="confirm-actions">
             <Button variant="secondary" disabled={enrolling.busy} onClick={enrolling.cancel}>
               {words.cancel}
             </Button>
-            <Button variant="primary" disabled={enrolling.busy || !ready} onClick={send}>
+            <Button
+              variant="primary"
+              disabled={enrolling.busy || (typing ? typed === "" : phone === undefined)}
+              onClick={send}
+            >
               {enrolling.busy ? words.busy : words.enrol}
             </Button>
           </div>
