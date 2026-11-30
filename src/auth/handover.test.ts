@@ -55,6 +55,7 @@ describe("the handover strategy", () => {
       message: "Unknown bearer token",
     });
     // why: the regrant refusal deleted the first row, so the ended lease needs a row of its own.
+    await expect(auth.handovers.verify(secret)).resolves.toBeUndefined();
     leases.set("L1", { state: "live", ownerId: "agent-1", grantedAt: 9_000 });
     const second = await auth.handovers.create({
       leaseId: "L1",
@@ -68,6 +69,7 @@ describe("the handover strategy", () => {
       .catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(AuthError);
     expect(refusal).toMatchObject({ status: 401, message: "Unknown bearer token" });
+    await expect(auth.handovers.verify(second.secret)).resolves.toBeUndefined();
   });
 
   it("dies with its owner's token: expiry shows through, an expired or revoked token ends it and the revoke deletes its rows", async () => {
