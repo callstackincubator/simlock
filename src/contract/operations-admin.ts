@@ -259,7 +259,12 @@ export const tokenCreate = defineOperation({
   name: "token.create",
   role: "admin",
   effect: "write",
-  input: z.object({ role: tokenRoleSchema, label: z.string().optional() }),
+  input: z.object({
+    role: tokenRoleSchema,
+    // why: an admin-only note the operator types, stored and listed as given; no gateway parses it.
+    label: z.string().optional(),
+    expiresInMs: z.number().int().max(315_360_000_000).optional(),
+  }),
   output: z.object({ secret: z.string(), token: tokenRecordSchema }),
 });
 
