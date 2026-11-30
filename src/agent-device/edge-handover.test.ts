@@ -424,5 +424,32 @@ describe("the agent-device front under a handover credential", () => {
     expect(await leases(retained)).toHaveLength(1);
     expect(retained.fake.leases.has(hex(1))).toBe(true);
     await forwarded(retained, () => runCommand(retained, "snapshot", 1, {}, holder));
+
+    const waiting = await setUp();
+    waiting.fake.enforceIssuedIds();
+    const pendingLease = await handedOver(waiting);
+    waiting.fake.holdAllocate();
+    const pending = track(
+      rpc(waiting, "agent_device.lease.allocate", allocateParams(1), {
+        token: pendingLease.secret,
+      }),
+    );
+    await expect.poll(() => allocatesReceived(waiting, 1).length).toBe(1);
+    const ending = waiting.daemon.dispatch(
+      "lease.release",
+      { leaseId: pendingLease.grant.lease.id },
+      sessionFor(principals.one),
+    );
+    await expect.poll(() => allocatesReceived(waiting, 1).length).toBe(2);
+    waiting.fake.letAllocateGo();
+    await ending;
+
+    expect((await envelopeOf(await pending.promise)).result).toBeUndefined();
+    expect(waiting.fake.leases.has(hex(1))).toBe(false);
+    expect(
+      waiting.fake
+        .rpcRequests("agent_device.lease.release")
+        .filter((request) => request.params?.["leaseId"] === hex(1)),
+    ).toHaveLength(1);
   });
 });

@@ -109,7 +109,8 @@ class Attach {
     } catch {
       outcome = undefined;
     }
-    await this.#settle();
+    // why: a lease that ended has its open cut and its settle done by `end`, under leasing's signal, once.
+    if (!this.#ended) await this.#settle();
     if (outcome === undefined) throw new Error("agent-device did not answer the open");
     return withoutBodyHeaders(outcome.response, outcome.text);
   }
@@ -140,8 +141,14 @@ class Attach {
       method: request.method,
       signal: this.#abort.signal,
     });
-    const response = await send(own);
-    return { response, text: await response.text() };
+    // why: an upstream that ignores its signal would hold the open, and with it the lease's end, until agent-device answers.
+    const cut = new Promise<never>((_resolve, reject) => {
+      this.#abort.signal.addEventListener("abort", () => reject(new Error("the lease ended")), {
+        once: true,
+      });
+    });
+    const response = await Promise.race([send(own), cut]);
+    return { response, text: await Promise.race([response.text(), cut]) };
   }
 
   // why: a lease's end cuts whatever call this attach has running, then settles an unsettled open and releases the lease, under leasing's signal, and names the folders agent-device made.
