@@ -10,6 +10,7 @@ import {
   holdLoopbackPort,
   REPO_ROOT,
   startOnFreePort,
+  setGatewayPort,
   type TestEnv,
   waitFor,
   withDaemon,
@@ -27,7 +28,7 @@ function gatewayFolder(env: TestEnv): string {
 
 async function makeGatewayPresent(env: TestEnv): Promise<void> {
   const port = await freeLoopbackPort();
-  const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+  const set = await setGatewayPort(env, port);
   expect(set.code, set.stderr).toBe(0);
 }
 
@@ -41,7 +42,7 @@ async function gatewayLog(env: TestEnv): Promise<string> {
 async function startingGateway<T>(env: TestEnv, step: () => Promise<T>): Promise<T> {
   const { started } = await startOnFreePort(async (port) => {
     const before = (await gatewayLog(env)).length;
-    const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+    const set = await setGatewayPort(env, port);
     expect(set.code, set.stderr).toBe(0);
     const result = await step();
     if ((await gatewayLog(env)).slice(before).includes("EADDRINUSE")) {
@@ -170,7 +171,7 @@ describe("daemon folders (ADR 0034)", () => {
     const port = holder.port;
 
     try {
-      const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+      const set = await setGatewayPort(env, port);
       expect(set.code, set.stderr).toBe(0);
 
       await env.cli(["--gateway", "daemon", "start"]);
