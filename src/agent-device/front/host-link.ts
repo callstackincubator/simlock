@@ -2,7 +2,7 @@ import type { Identity } from "../../auth/index.js";
 import type { ModuleRegistryView } from "../../modules/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import type { AgentDeviceHost } from "../host/host.js";
-import { FRONT_PREFIX } from "../shared/paths.js";
+import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
 import { frontReplyFor, notAvailable } from "../shared/replies.js";
 import { classifyCall, readRpcBody } from "../shared/rpc.js";
 import { workerTenant } from "../shared/tenant.js";
@@ -92,6 +92,11 @@ export class RoutedHostLink implements HostLink {
       identity.via === "relay"
         ? identity.principal
         : workerTenant(identity.principal, identity.scope?.leaseId ?? leaseId);
+    // why: the header names the lease the host ends agent-device's by; a worker's own scoped call sets it, a relayed one carries the gateway's, and a client's copy goes.
+    if (identity.via !== "relay") {
+      request.headers.delete(ATTACH_HEADER);
+      if (identity.scope !== undefined) request.headers.set(ATTACH_HEADER, identity.scope.leaseId);
+    }
     return this.hosts[role].forward(request, identity, tenant);
   }
 

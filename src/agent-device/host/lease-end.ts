@@ -32,6 +32,27 @@ export class ReleaseScopeRecord {
   readonly #releasing = new Map<string, Promise<boolean>>();
   readonly #ended = new Set<string>();
   readonly #served = new Map<string, Served>();
+  // why: a handover credential's open names agent-device's own lease id, while the scope, the served names and the lease end are all kept under the handed-over lease's id; these two maps join them.
+  readonly #keyOf = new Map<string, string>();
+  readonly #agentIdOf = new Map<string, string>();
+
+  attach(agentId: string, leaseId: string): void {
+    this.#keyOf.set(agentId, leaseId);
+    this.#agentIdOf.set(leaseId, agentId);
+    if (this.#keyOf.size > MAX_ENDED_IDS) {
+      const oldest = this.#keyOf.keys().next().value;
+      if (oldest !== undefined) this.#keyOf.delete(oldest);
+    }
+  }
+
+  keyOf(leaseId: string): string {
+    return this.#keyOf.get(leaseId) ?? leaseId;
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
+  agentIdOf(leaseId: string): string {
+    return this.#agentIdOf.get(leaseId) ?? leaseId;
+  }
 
   // why: the lease end needs the tenant and the `--session` names to find the folders agent-device made, and only a call through this daemon names them.
   serve(leaseId: string, tenantId: string, session: string | undefined): void {
@@ -47,9 +68,10 @@ export class ReleaseScopeRecord {
   folderNames(leaseId: string): readonly string[] {
     const served = this.#served.get(leaseId);
     if (served === undefined) return [];
+    const own = this.agentIdOf(leaseId);
     return [
-      ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
-      ...[leaseId, ...served.sessions].map((name) =>
+      ...(FOLDER_PART.test(own) ? [own] : []),
+      ...[own, ...served.sessions].map((name) =>
         `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
       ),
     ];
@@ -131,6 +153,7 @@ export class ReleaseScopeRecord {
   drop(leaseId: string): void {
     this.#scopes.delete(leaseId);
     this.#served.delete(leaseId);
+    this.#agentIdOf.delete(leaseId);
   }
 }
 
@@ -141,11 +164,14 @@ export function recordingFetch(
   return async (request) => {
     const named = await nameCall(request);
     const reply = upstream.fetch(request);
-    if (named?.tenantId !== undefined) {
-      record.serve(named.leaseId, named.tenantId, named.session);
+    const key = named === undefined ? undefined : record.keyOf(named.leaseId);
+    if (named?.tenantId !== undefined && key !== undefined) {
+      record.serve(key, named.tenantId, named.session);
     }
-    if (named?.kind === "allocate") return record.trackAllocate(named.leaseId, reply);
-    if (named?.kind === "release") return record.trackRelease(named.leaseId, reply, request.signal);
+    if (named?.kind === "allocate" && key !== undefined) return record.trackAllocate(key, reply);
+    if (named?.kind === "release" && key !== undefined) {
+      return record.trackRelease(key, reply, request.signal);
+    }
     return reply;
   };
 }
@@ -155,6 +181,16 @@ interface NamedCall {
   readonly leaseId: string;
   readonly tenantId: string | undefined;
   readonly session: string | undefined;
+}
+
+// why: the host learns which handed-over lease an agent-device lease id belongs to from the front, before the call reaches the proxy, which forwards none of the caller's headers.
+export async function attachCall(
+  record: ReleaseScopeRecord,
+  request: Request,
+  leaseId: string,
+): Promise<void> {
+  const named = await nameCall(request);
+  if (named !== undefined) record.attach(named.leaseId, leaseId);
 }
 
 async function nameCall(request: Request): Promise<NamedCall | undefined> {
@@ -263,7 +299,7 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
             id: "simlock-lease-end",
             jsonrpc: "2.0",
             method: "agent_device.lease.release",
-            params: { ...scope, leaseId },
+            params: { ...scope, leaseId: this.record.agentIdOf(leaseId) },
           }),
           headers: {
             authorization: `Bearer ${current.token}`,
