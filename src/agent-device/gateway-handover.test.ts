@@ -108,6 +108,9 @@ describe(
       expect(allocatesReceived(member)).toHaveLength(0);
       await advance(rig, 9_000, 1_000);
       await untilRead(rig, member);
+      const retried = await envelopeOf(await allocate(rig, 2, {}, { token: secret }));
+      expect(retried.result).toMatchObject({ ok: true });
+      expect(allocatesReceived(member, 2)).toHaveLength(1);
 
       const waiting = await setUp();
       const worker = first(waiting);

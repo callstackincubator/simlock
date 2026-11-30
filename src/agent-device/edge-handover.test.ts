@@ -1,3 +1,5 @@
+import { dirname, join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { addressField } from "./shared/selectors.js";
@@ -190,7 +192,9 @@ describe("the agent-device front under a handover credential", () => {
     silent.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
     const first = track(opens(silent, quiet.secret, 1));
     await expect.poll(() => allocatesReceived(silent, 1).length).toBe(2);
-    await advance(silent, 10_000);
+    await advance(silent, 9_999);
+    expect(await first.done()).toBe(false);
+    await advance(silent, 1);
     expect((await envelopeOf(await first.promise)).error?.data?.code).toBe("COMMAND_FAILED");
     const retry = track(opens(silent, quiet.secret, 2));
     await expect.poll(() => allocatesReceived(silent, 1).length).toBe(3);
@@ -374,8 +378,16 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(opened.result).toMatchObject({ ok: true });
     await granted(rig, 2);
-    await forwarded(rig, () => runCommand(rig, "snapshot", 1, {}, token));
+    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { session: "my-session" }, token));
     const before = rig.fake.rpcRequests("agent_device.lease.release").length;
+    const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
+    const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${grant.lease.id.replace(/_/gu, "_5f_")}`;
+    const made = [
+      join(sessions, hex(1)),
+      join(sessions, `${tenant}_${hex(1)}`),
+      join(sessions, `${tenant}_my-session`),
+    ];
+    for (const path of made) await rig.filesystem.mkdirp(path);
 
     await rig.daemon.dispatch(
       "lease.release",
@@ -386,6 +398,11 @@ describe("the agent-device front under a handover credential", () => {
     await expect
       .poll(() => rig.fake.rpcRequests("agent_device.lease.release").length, { timeout: 5_000 })
       .toBe(before + 1);
+    await expect
+      .poll(async () => await Promise.all(made.map((path) => rig.filesystem.exists(path))), {
+        timeout: 5_000,
+      })
+      .toEqual([false, false, false]);
     const after = await runCommand(rig, "snapshot", 1, {}, token);
     expect(after.status).toBe(401);
     const again = await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token);
