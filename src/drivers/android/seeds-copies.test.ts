@@ -617,12 +617,30 @@ describe("Seeds", () => {
             harness.runner.ignoresEmuKill = true;
           }),
         );
+        // why: a real emulator exits a moment after its SIGKILL, so a make that rejects without waiting for the exit rejects while the emulator still runs.
+        let emulators = 0;
+        let exitedEmulators = 0;
+        const spawn = harness.runner.spawn.bind(harness.runner);
+        harness.runner.spawn = (command, args, options) => {
+          const handle = spawn(command, args, options);
+          if (args.includes("-avd")) {
+            emulators += 1;
+            void handle.wait().then(() => (exitedEmulators += 1));
+            const kill = handle.kill.bind(handle);
+            handle.kill = (signal) => void setImmediate(() => kill(signal));
+          }
+          return handle;
+        };
         const controller = new AbortController();
         const reason = new Error(`stop during ${aborting.during}`);
         let outcome: unknown = "pending";
+        let goneAtSettle = false;
         void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
           () => (outcome = "resolved"),
-          (error: unknown) => (outcome = error),
+          (error: unknown) => {
+            goneAtSettle = emulators === exitedEmulators;
+            outcome = error;
+          },
         );
         await vi.waitFor(() => expect(aborting.reached(harness.runner.calls)).toBe(true));
         // why: the call is recorded as it starts, and the wait on it begins a turn later.
@@ -636,6 +654,10 @@ describe("Seeds", () => {
             `provision ended with the reason, aborted during ${aborting.during}`,
           ).toBe(reason),
         );
+        expect(
+          goneAtSettle,
+          `the emulator had exited when provision rejected, aborted during ${aborting.during}`,
+        ).toBe(true);
         const callsAtReject = harness.runner.calls.length;
         for (const [index, call] of harness.runner.calls.entries()) {
           if (!call.args.includes("-avd")) continue;
@@ -685,13 +707,28 @@ describe("Seeds", () => {
         "the snapshot list",
       ];
       const reason = new Error("stop");
+      const failing = { code: 1, stderr: "killed", stdout: "" };
+      // why: a command that fails as the signal aborts reads as its own failure unless the make ends with the signal's reason.
+      const listing = {
+        ...processResult(binaries.avdmanager, ["list", "device"], ""),
+        result: failing,
+      };
       const cases: {
         readonly during: string;
         readonly emulator?: AndroidEmulatorLaunchOptions;
+        readonly fails?: true;
         readonly hook?: (path: string) => boolean;
+        readonly library?: true;
         readonly spawn?: number;
       }[] = [
         ...steps.map((during, spawn) => ({ during, spawn })),
+        { during: "the emulator version, which fails", fails: true, spawn: 0 },
+        {
+          during: "the device list a library profile's seed is made from, which fails",
+          fails: true,
+          library: true,
+          spawn: 0,
+        },
         {
           during: "the cores written to config.ini, before the first boot",
           emulator: { audio: true, bootAnimation: true, cores: 2, gpu: "auto", headless: false },
@@ -714,20 +751,35 @@ describe("Seeds", () => {
           callsAtAbort = harness.runner.calls.length;
           controller.abort(reason);
         };
+        const expectations = aborting.library === true ? [listing, ...script] : script;
         harness = await seedHarness(
-          script.map((expectation, index) =>
-            index === aborting.spawn ? { ...expectation, onSpawn: abort } : expectation,
+          expectations.map((expectation, index) =>
+            index === aborting.spawn
+              ? {
+                  ...expectation,
+                  ...(aborting.fails === true ? { result: failing } : {}),
+                  onSpawn: abort,
+                }
+              : expectation,
           ),
           {
             ...(aborting.emulator === undefined ? {} : { emulator: aborting.emulator }),
             filesystem,
           },
         );
+        if (aborting.library === true) {
+          // why: the library's Pixel 9 needs Android 35; the read the profile's resolution made is kept until a file it keys changes, and a new image folder changes it, so the make reads the list again.
+          await filesystem.mkdirp(`${sdk}/system-images/android-35/google_apis/arm64-v8a`);
+        }
         filesystem.onWrite = (path) => {
           if (aborting.hook?.(path) === true) abort();
         };
         let outcome: unknown = "pending";
-        void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+        const spec =
+          aborting.library === true
+            ? { ...harness.spec, model: "Pixel 9", osVersion: "35" }
+            : harness.spec;
+        void harness.seeds.provision(spec, { signal: controller.signal }).then(
           () => (outcome = "resolved"),
           (error: unknown) => (outcome = error),
         );

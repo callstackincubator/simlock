@@ -139,7 +139,7 @@ export class Seeds {
   readonly #systemImages: SystemImages;
   /** why: the seeds this process is making; a `making` row not named here is a leftover of an earlier process. */
   readonly #making = new Set<string>();
-  /** why: a make is cancelled by its maker's signal only while no caller without a signal waits for it (I5); the count is per kind, taken before the lock is asked for. */
+  /** why: a make is cancelled by its maker's signal only while no caller without a signal waits for it; the count is per kind, taken before the lock is asked for. */
   readonly #unsignalled = new Map<string, number>();
   /** why: copies in flight each hold their full size here, so two copies cannot both see room that fits only one. */
   readonly #copySpace = new DiskSpaceGuard();
@@ -702,7 +702,6 @@ export class Seeds {
     spec: VirtualSpec,
     signal?: AbortSignal,
   ): Promise<{ image: SystemImage; seed: SeedRecord }> {
-    signal?.throwIfAborted();
     const profile = await this.#catalog.profileFor(spec.model);
     const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
     const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
@@ -886,8 +885,10 @@ export class Seeds {
     const seedDeviceId =
       profile.kind === "builtin"
         ? profile.avdmanagerId
-        : await this.#catalog.defaultAvdmanagerDeviceId();
-    const emulatorVersion = await this.#adbTools.emulatorVersion();
+        : await this.#endingWithReason(signal, () => this.#catalog.defaultAvdmanagerDeviceId());
+    const emulatorVersion = await this.#endingWithReason(signal, () =>
+      this.#adbTools.emulatorVersion(),
+    );
     this.#sources.insertMaking({
       avdName: SEED_AVD_NAME,
       createdAt: this.#clock.now(),
@@ -949,6 +950,15 @@ export class Seeds {
       throw signal.aborted ? signal.reason : error;
     } finally {
       this.#making.delete(sourceId);
+    }
+  }
+
+  /** why: a command that runs before the make's own cleanup ends with the signal's reason when the signal aborted while it ran, as every later step of the make does. */
+  async #endingWithReason<T>(signal: AbortSignal, command: () => Promise<T>): Promise<T> {
+    try {
+      return await command();
+    } catch (error: unknown) {
+      throw signal.aborted ? signal.reason : error;
     }
   }
 
