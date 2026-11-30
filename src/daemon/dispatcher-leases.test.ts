@@ -175,6 +175,33 @@ describe("Dispatcher: ownership", () => {
         expect.objectContaining({ fleetRequestId: "req_gw1", state: "granted" }),
       ]);
     });
+
+    it("lets a local caller keep using what it has: renew, release and get of a lease granted before, and a repeat of a stored request under its idempotency key", async () => {
+      const { dispatcher } = await buildDispatcher({ gatewayJoin: joined });
+      const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+      const stored = { ...request, idempotencyKey: "key-1", owner: "agent-7", requesterId: "r-1" };
+      const grant = await dispatcher.dispatch("lease.request", stored, uplink);
+      const leaseId = grant.lease.id;
+      const owner = session({ principal: "agent-7", role: "agent" });
+
+      await expect(
+        dispatcher.dispatch("lease.get", { leaseId }, owner),
+        "get",
+      ).resolves.toMatchObject({ lease: { id: leaseId } });
+      await expect(
+        dispatcher.dispatch("lease.renew", { leaseId }, owner),
+        "renew",
+      ).resolves.toMatchObject({ id: leaseId });
+      const { owner: _owner, ...repeat } = stored;
+      await expect(
+        dispatcher.dispatch("lease.request", repeat, owner),
+        "repeat",
+      ).resolves.toMatchObject({ lease: { id: leaseId } });
+      await expect(
+        dispatcher.dispatch("lease.release", { leaseId }, owner),
+        "release",
+      ).resolves.toEqual({ leaseId });
+    });
   });
 
   it("a worker with no gateway accepts a request's metadata and stores and emits none of it", async () => {
