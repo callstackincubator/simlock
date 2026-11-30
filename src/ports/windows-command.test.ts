@@ -120,16 +120,23 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
    * that program's child (qemu), and leave qemu's own child (netsimd) running.
    */
   it("ends a detached killChildren child through its conhost wrapper: the program and its child, not the grandchild", async () => {
-    await withProcessChain(
-      { killChildren: true, outlivesCaller: true },
-      async (handle, { child, grandchild }) => {
-        handle.kill("SIGKILL");
+    const steps = new StepLog();
+    await withStepReport(steps, async () => {
+      await withProcessChain(
+        { killChildren: true, outlivesCaller: true },
+        async (handle, { child, grandchild }) => {
+          handle.kill("SIGKILL");
+          steps.mark("kill returned");
 
-        await expect(handle.wait()).resolves.toMatchObject({ code: null });
-        await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
-        expect(isAlive(grandchild)).toBe(true);
-      },
-    );
+          await expect(handle.wait()).resolves.toMatchObject({ code: null });
+          steps.mark("wait settled");
+          await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
+          steps.mark("child gone");
+          expect(isAlive(grandchild)).toBe(true);
+        },
+        steps,
+      );
+    });
   });
 
   /**
@@ -391,9 +398,49 @@ exit /b 0
   });
 });
 
+/**
+ * why: the conhost kill test timed out on Windows CI with no sign of which step hung (#1920); each
+ * step's elapsed milliseconds go into its failure message, so the CI log names the step.
+ */
+class StepLog {
+  readonly #start = Date.now();
+  readonly #marks: string[] = [];
+
+  mark(step: string): void {
+    this.#marks.push(`${step} +${String(Date.now() - this.#start)} ms`);
+  }
+
+  report(): string {
+    return this.#marks.length === 0 ? "no step finished" : this.#marks.join(", ");
+  }
+}
+
+// why: ends below the 20 s test timeout, so a hang fails with the steps instead of vitest's bare timeout.
+const STEP_REPORT_BUDGET_MS = 15_000;
+
+async function withStepReport(steps: StepLog, body: () => Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`no step finished in time; steps done: ${steps.report()}`));
+    }, STEP_REPORT_BUDGET_MS);
+  });
+  try {
+    await Promise.race([body(), expired]);
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes("steps done:")) {
+      error.message += `\nsteps done: ${steps.report()}`;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function withProcessChain(
   options: ProcessRunOptions,
   use: (handle: ProcessHandle, pids: { child: number; grandchild: number }) => Promise<void>,
+  steps?: StepLog,
 ): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "simlock exe "));
   const childPidFile = join(directory, "child.pid");
@@ -409,11 +456,13 @@ async function withProcessChain(
       ["-e", parent, childPidFile, grandchildPidFile],
       options,
     );
+    steps?.mark("spawned");
     for (const file of [childPidFile, grandchildPidFile]) {
       await expect
         .poll(() => readFile(file, "utf8").catch(() => ""), { timeout: 10_000 })
         .not.toBe("");
       pids.push(Number(await readFile(file, "utf8")));
+      steps?.mark(`${file === childPidFile ? "child" : "grandchild"} pid file read`);
     }
     await use(handle, { child: pids[0] ?? 0, grandchild: pids[1] ?? 0 });
   } finally {
