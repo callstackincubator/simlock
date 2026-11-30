@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { addressField } from "./shared/selectors.js";
-import { advance, heartbeat, simlockPicks, tapDispatch, track } from "./test-edge.js";
+import {
+  advance,
+  heartbeat,
+  setUpWithPhone,
+  simlockPicks,
+  tapDispatch,
+  track,
+} from "./test-edge.js";
 import {
   allocateParams,
   allocatesReceived,
@@ -327,6 +334,32 @@ describe("the agent-device front under a handover credential", () => {
 
     const ownerSnapshot = await forwarded(rig, () => runCommand(rig, "snapshot", 2));
     expect(ownerSnapshot["meta"]).toMatchObject({ leaseId: hex(2) });
+
+    const phones = await setUpWithPhone();
+    const phoneOwner = sessionFor(principals.one);
+    const phoneGrant = await phones.daemon.dispatch(
+      "lease.request",
+      { physical: true, platform: "android", requesterId: "coordinator" },
+      phoneOwner,
+    );
+    const { secret: phoneSecret } = await phones.daemon.dispatch(
+      "lease.handover",
+      { leaseId: phoneGrant.lease.id },
+      phoneOwner,
+    );
+    const { platform: _android, ...phoneOpen } = allocateParams(1);
+    const phoneOpened = await envelopeOf(
+      await rpc(phones, "agent_device.lease.allocate", phoneOpen, { token: phoneSecret }),
+    );
+    expect(phoneOpened.result).toMatchObject({ ok: true });
+    expect(phones.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+    expect(phones.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(0);
+    for (const named of [1, undefined]) {
+      const before = phones.phone.rpcRequests("agent_device.command").length;
+      await runCommand(phones, "snapshot", named, {}, { token: phoneSecret });
+      expect(phones.phone.rpcRequests("agent_device.command")).toHaveLength(before + 1);
+    }
+    expect(phones.fake.rpcRequests("agent_device.command")).toHaveLength(0);
   });
   it("B12: the owner's release ends agent-device's lease and its folders, and the credential is refused after, a call and an open alike", async () => {
     const rig = await setUp();
