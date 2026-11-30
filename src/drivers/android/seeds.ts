@@ -971,7 +971,7 @@ export class Seeds {
   ): Promise<void> {
     signal.throwIfAborted();
     const state = this.#coldState(seed);
-    const booted = await this.#consolePorts.withReservedPort(seed, state);
+    const booted = await this.#consolePorts.withReservedPort(seed, state, signal);
     // why: every wait on the emulator ends with its process, so the kill is what an abort does to the waits it cannot reach.
     const stop = (): void => state.handle?.kill("SIGKILL");
     signal.addEventListener("abort", stop, { once: true });

@@ -154,7 +154,7 @@ export function createPart(
     processRunner,
     systemImages,
   });
-  return { catalog, seeds };
+  return { catalog, emulator, seeds };
 }
 
 export const buildPart: BuildProvisioner = async (filesystem, processRunner, options) => {

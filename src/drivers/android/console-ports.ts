@@ -50,8 +50,16 @@ class PortAllocator {
    * -- by another instance, or by this one before a restart emptied `#reserved` -- still
    * reads free here when its device sits between `provision` and `makeReady` or is shut
    * down, and two devices can then reach the same port at boot.
+   *
+   * `signal` is a make's own: once it aborted, the call that held the lock before this one may
+   * only now be done, and `adb devices` is not started for a make that ended. The lock is
+   * released as it throws.
    */
-  async allocate(env: NodeJS.ProcessEnv, tcpProbe: TcpProbe): Promise<number> {
+  async allocate(
+    env: NodeJS.ProcessEnv,
+    tcpProbe: TcpProbe,
+    signal?: AbortSignal,
+  ): Promise<number> {
     const previous = this.#lock;
     let release!: () => void;
     this.#lock = new Promise((resolve) => {
@@ -59,6 +67,7 @@ class PortAllocator {
     });
     await previous;
     try {
+      signal?.throwIfAborted();
       const result = await this.processRunner.run(this.adb, ["devices"], {
         env,
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
@@ -131,10 +140,15 @@ export class ConsolePorts {
    * first `prepare` boot here. The port its record names is never booted on as such: after a
    * restart nothing reserves it, so another device may have been handed it since (#52).
    */
-  async withReservedPort(data: AndroidDriverData, state: DeviceState): Promise<AndroidDriverData> {
+  async withReservedPort(
+    data: AndroidDriverData,
+    state: DeviceState,
+    signal?: AbortSignal,
+  ): Promise<AndroidDriverData> {
     state.port ??= await this.#options.allocator.allocate(
       this.#options.adbTools.env(),
       this.#options.tcpProbe,
+      signal,
     );
     return this.onReservedPort(data, state);
   }

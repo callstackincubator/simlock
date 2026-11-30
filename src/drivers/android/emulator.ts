@@ -379,6 +379,7 @@ export class Emulator {
     signal?: AbortSignal,
   ): Promise<void> {
     let killed = false;
+    if (data.port > 0) signal?.throwIfAborted();
     if (data.port > 0 && (await this.#options.ownership.serialIsOwn(data))) {
       signal?.throwIfAborted();
       await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {

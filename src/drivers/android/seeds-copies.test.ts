@@ -7,6 +7,7 @@ import {
   MemoryFilesystem,
   NoopLogger,
   type Logger,
+  type ProcessResult,
   type ScriptedProcessExpectation,
 } from "../../ports/index.js";
 
@@ -872,6 +873,76 @@ describe("Seeds", () => {
           `avd path probes (the first boot's two, and the power-off's when the abort comes as it runs), aborted ${landing}`,
         ).toBe(probing ? 3 : 2);
       }
+    });
+
+    it("starts no adb devices for a make aborted while another allocation holds the port lock, and frees the lock", async () => {
+      const stage = seedStages();
+      const reason = new Error("stop");
+      const harness = await seedHarness([stage.version, stage.create]);
+      const allocator = portAllocatorFor(harness.runner, binaries.adb);
+      let finishOther!: () => void;
+      const otherDevices = new Promise<ProcessResult>((resolve) => {
+        finishOther = () => resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+      });
+      const run = harness.runner.run.bind(harness.runner);
+      let other = true;
+      harness.runner.run = (...call: Parameters<typeof run>) => {
+        if (other && call[1][0] === "devices") {
+          other = false;
+          return otherDevices;
+        }
+        return run(...call);
+      };
+      const holder = allocator.allocate({}, new FakeTcpProbe([]));
+      const controller = new AbortController();
+      const outcome = harness.seeds
+        .provision(harness.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await vi.waitFor(() =>
+        expect(harness.runner.calls.some((call) => call.args.includes("create"))).toBe(true),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      controller.abort(reason);
+      finishOther();
+
+      expect(await holder, "the other allocation took the first port").toBe(5586);
+      expect(await outcome, "provision ended with the reason").toBe(reason);
+      expect(
+        harness.runner.calls.filter((call) => call.args[0] === "devices"),
+        "adb devices commands the aborted make started",
+      ).toEqual([]);
+      harness.runner.run = () =>
+        Promise.resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+      await expect(
+        allocator.allocate({}, new FakeTcpProbe([])),
+        "the lock was released",
+      ).resolves.toBe(5588);
+    });
+
+    it("sends no ownership probe when a caller aborts the shutdown it passed its signal to before it starts", async () => {
+      const harness = await seedHarness([]);
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      controller.abort(reason);
+      const callsBefore = harness.runner.calls.length;
+
+      await expect(
+        harness.emulator.shutdown(
+          {
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          undefined,
+          controller.signal,
+        ),
+      ).rejects.toBe(reason);
+      expect(
+        harness.runner.calls.slice(callsBefore),
+        "commands started by an aborted shutdown",
+      ).toEqual([]);
     });
 
     it("rejects with the signal's reason, logs the warning and keeps the making row when the folder of an aborted make cannot be removed", async () => {
