@@ -188,7 +188,7 @@ export async function heldForAnother(
   }
 }
 
-// why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes with the answer to any scoped call toward simlock.
+// why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes when `lease.list` for it is refused (`listLeases`) or a renewal is (`renewLease`, `renewals.ts`).
 export function dropAttachedWhenRefused(
   context: FrontContext,
   identity: Identity,

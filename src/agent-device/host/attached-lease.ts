@@ -205,9 +205,23 @@ class Attach {
     const tenant = this.#tenant;
     if (tenant === undefined) return [];
     const now = this.#generation();
-    return [...this.#ids]
-      .filter(([, accepted]) => now === undefined || accepted === undefined || accepted === now)
-      .flatMap(([id]) => sessionFolderNames(tenant, id, this.#sessions));
+    // why: a folder behind L1's own tenant is L1's alone, so it goes for every id whatever its generation; the bare id folder is another lease's after a restart unless agent-device accepted or confirmed the id in this run.
+    return [...this.#ids].flatMap(([id, accepted]) =>
+      sessionFolderNames(tenant, id, this.#sessions).filter(
+        (folder) => folder !== id || (accepted !== undefined && accepted === now),
+      ),
+    );
+  }
+
+  // why: an answer of success from agent-device for an id this attach holds shows the id is its own in this run, which a lost re-allocate reply left unknown.
+  confirm(id: string): void {
+    if (this.#ids.has(id)) this.#ids.set(id, this.#generation());
+  }
+
+  async confirmHeartbeat(response: Response, params: Record<string, unknown>): Promise<void> {
+    const id = leaseIdOf(leaseCallFields(params).leaseId);
+    const reading = readReply(await response.text().catch(() => ""));
+    if (id !== undefined && reading.kind === "success") this.confirm(id);
   }
 
   #generation(): number | undefined {
@@ -257,6 +271,7 @@ class Attach {
     if (text === undefined) return false;
     const reading = readReply(text);
     if (reading.kind !== "success" && leaseGoneReason(reading) === undefined) return false;
+    if (reading.kind === "success") this.confirm(lease.agentDeviceLeaseId);
     if (this.#opened === lease) this.#opened = undefined;
     return true;
   }
@@ -316,7 +331,11 @@ export class AttachedLeases {
     const attach = target.live() ? this.#attach(target) : undefined;
     if (classifyCall(call.method, call.params) !== "allocate") {
       attach?.serve(tenant, call.params["session"]);
-      return send(carried(request, call.text));
+      const response = await send(carried(request, call.text));
+      if (attach !== undefined && classifyCall(call.method, call.params) === "heartbeat") {
+        await attach.confirmHeartbeat(response.clone(), call.params);
+      }
+      return response;
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
