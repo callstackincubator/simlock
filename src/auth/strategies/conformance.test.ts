@@ -12,6 +12,7 @@ import {
   proxyRequest,
 } from "../testing.js";
 import { authStrategies } from "./index.js";
+import { handoverFixture } from "./handover/testing.js";
 import { tokenFixture } from "./token/testing.js";
 
 interface Fixture {
@@ -39,7 +40,11 @@ const proxyFixture: Fixture = {
   goodRequest: () => ({ headers: proxyRequest(proxyJwt) }),
 };
 
-const fixtures: Record<string, Fixture> = { token: tokenFixture, proxy: proxyFixture };
+const fixtures: Record<string, Fixture> = {
+  handover: handoverFixture,
+  token: tokenFixture,
+  proxy: proxyFixture,
+};
 
 describe.each(authStrategies.map((definition) => ({ definition })))(
   "the $definition.name strategy",

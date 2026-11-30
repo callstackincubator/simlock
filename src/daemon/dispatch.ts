@@ -74,7 +74,9 @@ export interface DispatchSession {
    */
   readonly isGatewayUplink?: boolean;
   readonly name?: string;
-  readonly via: "token" | "proxy" | "socket" | "uplink";
+  readonly via: "token" | "proxy" | "handover" | "socket" | "uplink";
+  // why: set only for a handover credential: the one lease it is held to (ADR 0098 §2).
+  readonly scope?: { readonly leaseId: string; readonly handoverId: string };
   readonly signOutUrl?: string;
   /** Called for each progress update while this specific `lease.request` call is in flight.
    * Ignored by every other operation. */
