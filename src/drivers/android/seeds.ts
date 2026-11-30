@@ -886,6 +886,8 @@ export class Seeds {
       profile.kind === "builtin"
         ? profile.avdmanagerId
         : await this.#endingWithReason(signal, () => this.#catalog.defaultAvdmanagerDeviceId());
+    // why: a device list that succeeded as the signal aborted must not start the next command.
+    signal.throwIfAborted();
     const emulatorVersion = await this.#endingWithReason(signal, () =>
       this.#adbTools.emulatorVersion(),
     );

@@ -719,6 +719,7 @@ describe("Seeds", () => {
         readonly fails?: true;
         readonly hook?: (path: string) => boolean;
         readonly library?: true;
+        readonly listSucceeds?: true;
         readonly spawn?: number;
       }[] = [
         ...steps.map((during, spawn) => ({ during, spawn })),
@@ -727,6 +728,12 @@ describe("Seeds", () => {
           during: "the device list a library profile's seed is made from, which fails",
           fails: true,
           library: true,
+          spawn: 0,
+        },
+        {
+          during: "the device list a library profile's seed is made from, which succeeds",
+          library: true,
+          listSucceeds: true,
           spawn: 0,
         },
         {
@@ -751,7 +758,15 @@ describe("Seeds", () => {
           callsAtAbort = harness.runner.calls.length;
           controller.abort(reason);
         };
-        const expectations = aborting.library === true ? [listing, ...script] : script;
+        const expectations =
+          aborting.library === true
+            ? [
+                aborting.listSucceeds === true
+                  ? processResult(binaries.avdmanager, ["list", "device"], pixelDevices)
+                  : listing,
+                ...script,
+              ]
+            : script;
         harness = await seedHarness(
           expectations.map((expectation, index) =>
             index === aborting.spawn
