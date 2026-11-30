@@ -10,6 +10,13 @@ Strategies (ADR 0033):
 - `not-mine` means the strategy's credential is absent. It is not a refusal: the next strategy is asked.
 - `strategies/conformance.test.ts` runs every registered strategy: `not-mine` without its credential, `via` equal to its name.
 
+The handover strategy (ADR 0098):
+
+- A hash in `lease_handovers` is its credential; any other `slk_` secret is `not-mine`, so the token strategy answers it.
+- It reads the lease through the `LiveLeases` port, bound by the daemon after the registry loads (worker) or the lease index exists (gateway); until then every lease is `unknown`.
+- `ended`, or `live` with another `grantedAt`, deletes the row and is refused as an unknown token; `unknown` refuses and keeps the row.
+- An owner whose id starts `tok_` is checked: a missing or expired token refuses it, and the owner's `expiresAt` is the identity's. `tokens.revoke` deletes the owner's rows.
+
 The proxy strategy:
 
 - With `header: authorization`, only a `Bearer` value that does not start `slk_` is its credential.

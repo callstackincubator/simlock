@@ -31,6 +31,7 @@ Start and stop:
 Connections:
 
 - Role and principal are fixed at `hello` for the connection's life. The uplink connection is `admin` by acceptance; a session (`acceptSession`, ADR 0081) has its token's role, principal, name and `via` from the upgrade, so its `hello` names no principal that counts and a credential is refused; otherwise admin comes only from a credential at `hello`, never from the socket itself.
+- A handover session (`via: handover`) keeps its `scope`; `runDispatch` refuses it with `UNAUTHENTICATED` once its lease is not live (the server then closes it 4003), and refuses any operation off `dispatch-scope.ts`'s list or on another lease with `FORBIDDEN`. `lease.list` is cut to its lease in each handler.
 - `token.revoke` closes the token's open sessions (`closeSessionsForToken`, 4003) on a worker and a gateway; a session's principal is its token id. The leases go on.
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
 - A closed connection only silences its pushes; the request, the lease and a running command go on.

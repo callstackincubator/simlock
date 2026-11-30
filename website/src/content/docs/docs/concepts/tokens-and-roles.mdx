@@ -43,6 +43,15 @@ A command gets only a short, fixed list of the daemon's environment variables. T
 
 Ownership checks stop one agent from using another's lease by accident, not by attack. Agents that do not trust each other need workers of their own.
 
+## Hand one lease to an agent
+
+An agent that you do not fully trust does not need your token. The owner of a lease, or an operator, runs `simlock lease handover <lease-id>` and gives the agent the `slk_` secret it prints, shown once. The credential acts as the lease's owner on that one lease, and nothing else:
+
+- It can read, renew, release and rotate that lease, and use its screen stream, input, tunnels and files, over HTTP, the remote CLI and MCP, on a worker and through a gateway.
+- It is refused `exec`, every other lease (even the owner's), new leases, another handover and every admin route, with `FORBIDDEN`. `/v1/agent-device/*` refuses it for now.
+- It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. An open session with it is closed at its next call. A later lease under the same id does not revive it.
+- A gateway makes and checks its own handover credentials; a worker behind it never sees one.
+
 ## Sign-in proxy
 
 A gateway or worker can trust a sign-in proxy, such as Cloudflare Access, for people opening the console. Every person the proxy signs in becomes an operator, with full rights on the daemon and, through a gateway, on every worker. When a request carries both a Simlock token and a proxy sign-in, the token wins.
