@@ -173,3 +173,51 @@ describe("loadConfig with worker tags", () => {
     expect(absent).toEqual([]);
   });
 });
+
+describe("loadConfig with virtual tags", () => {
+  const name = "a name of 1 to 32 lowercase letters, digits and hyphens that starts with a letter";
+
+  it.each(["android", "ios"] as const)(
+    "%s.virtualTags keeps a valid list in order, defaults to none, refuses a list that breaks a name rule with the message naming the rule, and on a gateway warns and is ignored",
+    async (platform) => {
+      const key = `${platform}.virtualTags`;
+      const write = (virtualTags: unknown) => ({ [platform]: { virtualTags } });
+      const accepted: readonly (readonly [unknown, readonly string[]])[] = [
+        [[], []],
+        [["bank-network"], ["bank-network"]],
+        [
+          ["eu-west", "bank-network"],
+          ["eu-west", "bank-network"],
+        ],
+        [["a".repeat(32)], ["a".repeat(32)]],
+      ];
+      const refused: readonly (readonly [unknown, string])[] = [
+        [["Bank"], `"${key}[0]": expected ${name}`],
+        [["1st-floor"], `"${key}[0]": expected ${name}`],
+        [["a".repeat(33)], `"${key}[0]": expected ${name}`],
+        [
+          Array.from({ length: 9 }, (_, index) => `tag-${String.fromCharCode(97 + index)}`),
+          `"${key}": expected at most 8 names`,
+        ],
+        [["a", "a"], `"${key}": expected each name once, "a" is listed twice`],
+        [["alpha"], `"${key}": expected no module name, "alpha" names an optional module`],
+        ["bank-network", `"${key}": expected a list of tag names`],
+      ];
+
+      expect((await load({}))[platform].virtualTags).toEqual([]);
+      for (const [written, kept] of accepted) {
+        expect((await load(write(written)))[platform].virtualTags, JSON.stringify(written)).toEqual(
+          kept,
+        );
+      }
+      for (const [written, message] of refused) {
+        await expect(load(write(written)), JSON.stringify(written)).rejects.toThrow(message);
+      }
+      const warnings: string[] = [];
+      await load(write(["bank-network"]), [entry()], warnings, "gateway");
+      expect(warnings).toEqual([
+        `Ignoring "${platform}": it configures a worker, and this daemon runs in gateway mode.`,
+      ]);
+    },
+  );
+});
