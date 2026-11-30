@@ -391,6 +391,22 @@ function refuseForeignLease(
   return frontReply(refusal(`refused: lease ${leaseId} is not one of yours`, 403), undefined);
 }
 
+// why: a lease the token does not hold, or whose worker cannot serve now, is answered before anything is relayed.
+async function refuseLease(
+  context: FrontContext,
+  identity: Identity,
+  leaseId: string,
+): Promise<Response | undefined> {
+  const foreign = refuseForeignLease(context, identity, leaseId);
+  if (foreign !== undefined) return foreign;
+  const status = await context.link.status(leaseId, identity);
+  if (status.state === "unavailable")
+    return frontReply(notAvailable(status.reason, status.retriable), undefined);
+  if (status.state === "unreachable") return frontReply(workerUnreachable(), undefined);
+  return undefined;
+}
+
+// why: a call naming no lease counts as naming the attached one under a handover identity, so its upload ticket carries the caller's credentials as a named one's does.
 async function routeByHeader(
   context: FrontContext,
   request: Request,
@@ -399,13 +415,8 @@ async function routeByHeader(
   const read = readLeaseHeader(request);
   if ("refused" in read) return read.refused;
   const { leaseId } = read;
-  if (leaseId === undefined) return passThrough(context, request, identity, undefined);
-  const foreign = refuseForeignLease(context, identity, leaseId);
-  if (foreign !== undefined) return foreign;
-  const status = await context.link.status(leaseId, identity);
-  if (status.state === "unavailable")
-    return frontReply(notAvailable(status.reason, status.retriable), undefined);
-  if (status.state === "unreachable") return frontReply(workerUnreachable(), undefined);
+  const refused = leaseId === undefined ? undefined : await refuseLease(context, identity, leaseId);
+  if (refused !== undefined) return refused;
   const response = await passThrough(context, request, identity, undefined, leaseId);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const preflight = request.method === "POST" && path === "/upload/preflight";
@@ -425,6 +436,10 @@ function unavailableReply(
   status: LinkStatus,
   probe: boolean,
 ): Response | undefined {
+  // why: a handover identity's status is its lease's worker's, so a probe whose worker is gone is answered as a probe is when no worker serves, not with the relay's 503.
+  if (status.state === "unreachable" && probe) {
+    return frontReply({ ...workerUnreachable(), status: HEALTH_STATUS }, undefined);
+  }
   if (status.state !== "unavailable" || namesLease(context, request, probe)) return undefined;
   const reply = notAvailable(status.reason, status.retriable);
   return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, undefined);

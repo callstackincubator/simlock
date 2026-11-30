@@ -67,6 +67,10 @@ describe(
       const unreachable = await envelopeOf(await allocate(away, 1, {}, { token: unread.secret }));
       expect(unreachable.error?.data?.details).toMatchObject({ reason: "WORKER_UNREACHABLE" });
       expect(allocatesReceived(gone)).toHaveLength(0);
+      // why: a probe is answered 200 with the reason in its body, as the owner's is when no worker serves.
+      const probe = await send(away, "/health", { token: unread.secret });
+      expect(probe.status).toBe(200);
+      expect(await probe.json()).toMatchObject({ ok: false, reason: "WORKER_UNREACHABLE" });
 
       // why: the uplink drops while an open waits, whether agent-device then makes a lease for it or refuses it.
       for (const refusing of [false, true]) {
@@ -175,7 +179,17 @@ describe(
       await allocate(rig, 2, {}, { token: secrets.one });
       const upload = (n: number) =>
         send(rig, "/upload/preflight", { body: "{}", headers: leased(n), token: secret });
-      expect((await upload(1)).status).toBe(200);
+      const ticketHeaders = async (response: Response): Promise<unknown> =>
+        ((await response.json()) as { upload: { headers: unknown } }).upload.headers;
+      const byHeader = await upload(1);
+      expect(byHeader.status).toBe(200);
+      expect(await ticketHeaders(byHeader)).toMatchObject({ authorization: `Bearer ${secret}` });
+      // why: a call naming no lease is the attached lease's, so its ticket carries the bearer for the PUT.
+      const unnamedUpload = await send(rig, "/upload/preflight", { body: "{}", token: secret });
+      expect(unnamedUpload.status).toBe(200);
+      expect(await ticketHeaders(unnamedUpload)).toMatchObject({
+        authorization: `Bearer ${secret}`,
+      });
       const relayed = member.fake.requests.length;
       const foreign = await upload(2);
       expect(foreign.status).toBe(403);
