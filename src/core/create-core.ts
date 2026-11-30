@@ -311,6 +311,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const enrollment = new PhysicalEnrollment({
     claims,
+    clock: options.clock,
     decisions,
     drivers,
     physicalDeviceReady,

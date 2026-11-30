@@ -3,6 +3,8 @@ import type { PhysicalDevice, Platform } from "./domain.js";
 import type { Driver, DriverRefusalReason } from "./driver.js";
 import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
 import type { SerializedDecision } from "./serialized-decision.js";
+import { NoDriverError } from "./driver-catalog.js";
+import type { Clock, TimerHandle } from "../ports/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export type DeviceNotEnrollableReason =
@@ -68,7 +70,17 @@ interface PhysicalEnrollmentResult {
   readonly reenrolled: boolean;
 }
 
+const PLATFORMS: readonly Platform[] = ["android", "ios"];
+const ATTACHED_LIST_LIMIT_MS = 8_000;
+const UNREADABLE_MESSAGE_LIMIT = 200;
+
+export interface AttachedPhones {
+  readonly phones: readonly { readonly platform: Platform; readonly id: string }[];
+  readonly unreadable: readonly { readonly platform: Platform; readonly message: string }[];
+}
+
 export interface PhysicalEnrollmentOptions {
+  readonly clock: Pick<Clock, "cancel" | "setTimer">;
   readonly claims: Pick<DeviceOperationClaims, "claim" | "tryClaim">;
   readonly decisions: Pick<SerializedDecision, "run">;
   readonly drivers: { get(platform: Platform): Driver };
@@ -193,6 +205,64 @@ export class PhysicalEnrollment {
       }
       return this.options.registry.setPhysicalTags(existing.id, tags);
     });
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
+  async attached(): Promise<AttachedPhones> {
+    const lists = await Promise.all(PLATFORMS.map((platform) => this.#listAttached(platform)));
+    const held = await this.options.decisions.run(() => this.#liveRecordIds());
+    const phones = lists.flatMap((list) =>
+      "ids" in list
+        ? list.ids.filter((id) => !held.has(id)).map((id) => ({ id, platform: list.platform }))
+        : [],
+    );
+    const unreadable = lists.flatMap((list) =>
+      "message" in list ? [{ message: list.message, platform: list.platform }] : [],
+    );
+    return { phones, unreadable };
+  }
+
+  /** why: a platform that is slow or fails is reported, never raised, so it never hides the other's phones; a platform with no driver is in neither list. */
+  async #listAttached(
+    platform: Platform,
+  ): Promise<
+    | { readonly platform: Platform; readonly ids: readonly string[] }
+    | { readonly platform: Platform; readonly message: string }
+    | { readonly platform: Platform }
+  > {
+    let driver: Driver;
+    try {
+      driver = this.options.drivers.get(platform);
+    } catch (error: unknown) {
+      if (error instanceof NoDriverError) return { platform };
+      throw error;
+    }
+    let timer: TimerHandle | undefined;
+    const limit = new Promise<"timeout">((resolve) => {
+      timer = this.options.clock.setTimer(ATTACHED_LIST_LIMIT_MS, () => resolve("timeout"));
+    });
+    try {
+      const ids = await Promise.race([driver.listAttachedPhysical(), limit]);
+      if (ids === "timeout") {
+        return { message: "did not answer within 8 seconds", platform };
+      }
+      return { ids, platform };
+    } catch (error: unknown) {
+      const message = errorMessage(error).slice(0, UNREADABLE_MESSAGE_LIMIT);
+      return { message: message === "" ? "the list failed with no message" : message, platform };
+    } finally {
+      if (timer !== undefined) this.options.clock.cancel(timer);
+    }
+  }
+
+  #liveRecordIds(): Set<string> {
+    const held = new Set<string>();
+    for (const device of this.options.registry.snapshot.devices) {
+      if (!device.physical || device.state === "deleted") continue;
+      held.add(device.driverDeviceId);
+      if (device.hardwareSerial !== undefined) held.add(device.hardwareSerial);
+    }
+    return held;
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.

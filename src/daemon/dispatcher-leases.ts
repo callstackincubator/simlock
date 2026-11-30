@@ -11,6 +11,7 @@ import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js
 import { leasesFor } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
+import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
 export class LeaseHandlers {
@@ -49,6 +50,13 @@ export class LeaseHandlers {
           );
         }
       }
+      // why: ADR 0097: a joined worker that denies local leases starts one only for its gateway's uplink, before anything is stored; a replay of a stored request starts nothing, so it is answered as always. The look here spares a new request the capability check; leasing refuses again inside its decision lock, where a record evicted since cannot slip through.
+      const { localLeases, url: gatewayUrl } = this.options.config.gateway;
+      const refusesLocal =
+        localLeases === "deny" && gatewayUrl !== undefined && session.isGatewayUplink !== true;
+      if (refusesLocal && !this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
+        throw localLeasesDenied(gatewayUrl);
+      }
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
       // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
       let deviceTags: readonly string[] = [];
@@ -73,6 +81,7 @@ export class LeaseHandlers {
           ...(session.onProgress === undefined ? {} : { onProgress: session.onProgress }),
           onAdmitted: admittedHook(session.onRequestAdmitted),
           ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+          ...(refusesLocal ? { refuseNew: () => localLeasesDenied(gatewayUrl) } : {}),
           ...(input.leaseId === undefined ? {} : { leaseId: input.leaseId }),
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(input.label === undefined ? {} : { label: input.label }),

@@ -57,6 +57,18 @@ export const deviceAddRoute = declareRoute({
   },
 });
 
+export const attachedPhonesRoute = declareRoute({
+  method: "get",
+  path: "/v1/attached-phones",
+  tag: "Devices",
+  summary: "The phones plugged into this worker that Simlock has no record of",
+  role: "admin",
+  notes:
+    "A platform whose list fails or takes over 8 seconds is under `unreadable`, never an error.",
+  reply: OPERATIONS["device.attached"].output,
+  errors: { 501: ["UNSUPPORTED_IN_GATEWAY_MODE"] },
+});
+
 export const catalogRoute = declareRoute({
   method: "get",
   path: "/v1/catalog",
@@ -153,6 +165,7 @@ export const DECLARED_ROUTES = [
   sessionRoute,
   statusRoute,
   catalogRoute,
+  attachedPhonesRoute,
   deviceAddRoute,
   deviceTagRoute,
   deviceRemoveRoute,

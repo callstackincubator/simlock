@@ -1,4 +1,5 @@
 import type { BaselineEntry } from "../../../src/contract/index";
+import type { AttachedPhones, EnrolledPhone } from "../model/attached";
 import type { ConsoleEvent } from "../model/events";
 import type { InboxItem } from "../model/inbox";
 import type { LeaseDetails, LeaseRecord, TokenRecord } from "../model/leases";
@@ -23,6 +24,27 @@ export function device(overrides: Partial<WorkerDevice> = {}): WorkerDevice {
     state: "ready",
     ...overrides,
   } as WorkerDevice;
+}
+
+// why: `GET /v1/attached-phones` answers the phones plugged in with no record, and a platform it could not read.
+export function attachedPhones(overrides: Partial<AttachedPhones> = {}): AttachedPhones {
+  return { phones: [], unreadable: [], ...overrides };
+}
+
+// why: `POST /v1/devices` answers the phone it enrolled, as the daemon's `device.add` does.
+export function enrolledPhone(overrides: Partial<EnrolledPhone> = {}): EnrolledPhone {
+  return {
+    appCount: 3,
+    class: "phone",
+    driverDeviceId: "00008110-001A2B3C4D5E",
+    id: "dev_phone",
+    model: "iPhone 15",
+    osVersion: "18.5",
+    platform: "ios",
+    reenrolled: false,
+    tags: [],
+    ...overrides,
+  };
 }
 
 export function lease(overrides: Partial<LeaseRecord> = {}): LeaseRecord {

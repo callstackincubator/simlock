@@ -42,6 +42,7 @@ function start(keepAlive = true) {
 describe("the query layer", () => {
   it("a page on screen polls its keys; leaving or hiding stops it", async () => {
     const intervals = [
+      ["/v1/attached-phones", 5_000],
       ["/v1/lease-requests", 5_000],
       ["/v1/leases", 10_000],
       ["/v1/leases/l_1", 10_000],
@@ -108,7 +109,7 @@ describe("the query layer", () => {
 });
 
 describe("data no page uses", () => {
-  it("is dropped a minute after the last page using it closes", async () => {
+  it("is dropped a minute after the last page using it closes, the phone list at once", async () => {
     // why: each row is path, ms away, whether a read is sent again, whether the kept data shows at once.
     const cases = [
       ["/v1/workers", 1_999, false, true],
@@ -117,6 +118,8 @@ describe("data no page uses", () => {
       ["/v1/workers", 60_000, true, false],
       ["/v1/stats?since=1h", 29_999, false, true],
       ["/v1/stats?since=1h", 30_000, true, true],
+      // why: the Enrol dialog's list is dropped as it closes, so a reopened dialog reads again.
+      ["/v1/attached-phones", 1, true, false],
       ["/v1/tokens", 59_999, false, true],
       ["/v1/tokens", 60_000, true, false],
     ] as const;

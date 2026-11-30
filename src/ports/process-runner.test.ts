@@ -32,6 +32,9 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<v
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
+// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
+const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
+
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
     const runner = new ScriptedProcessRunner([
@@ -198,7 +201,7 @@ describe("ScriptedProcessRunner: spawnStreaming", () => {
 });
 
 describe("NodeProcessRunner: spawnStreaming", () => {
-  it("stops reading the child while a delivery is pending, and resumes once it resolves", async () => {
+  it("stops reading a child that starts late while a delivery is pending, and resumes once it resolves", async () => {
     // why: ADR 0005 §19e end to end: "never buffered" only holds if the slow end can push back, so
     // a delivery that has not resolved pauses the child's stream. The child below writes far
     // more than a pipe buffer holds, so if this leaked the whole thing would arrive anyway.
@@ -213,7 +216,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       process.execPath,
       [
         "-e",
-        "const line = 'x'.repeat(16 * 1024);" +
+        startsLate +
+          "const line = 'x'.repeat(16 * 1024);" +
           "for (let index = 0; index < 64; index += 1) process.stdout.write(line);",
       ],
       {
@@ -224,6 +228,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late, so wait for its first chunk; only the pause after it is a fixed time.
+    await waitUntil(() => seen.length > 0);
     // why: Long enough for an unpaused stream to have delivered the rest several times over.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(seen).toHaveLength(1);
@@ -295,7 +301,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(chunks).toBeGreaterThan(0);
   });
 
-  it("does not settle wait() while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
+  it("does not settle wait() on a child that starts late while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
     // why: The defect this guards: a paused readable never emits `close`, so the exit-to-close
     // grace window used to treat "quiet because we paused it" the same as "quiet because the
     // child is gone" and settled `wait()` while a chunk still sat undelivered. Round 4's test-
@@ -316,7 +322,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       process.execPath,
       [
         "-e",
-        "process.stdout.write('before-exit-A');" +
+        startsLate +
+          "process.stdout.write('before-exit-A');" +
           "setTimeout(() => { process.stdout.write('before-exit-B'); process.exit(0); }, 20);",
       ],
       {
@@ -327,6 +334,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late; its exit is where the 100 ms grace window starts.
+    await waitUntil(() => seen.join("") === "before-exit-Abefore-exit-B" && !isAlive(handle.pid));
     // why: 400 ms is comfortably past the child's own exit (20ms) and past the exit-to-close grace window
     // (100ms here) the old code settled on, while the first chunk's delivery is deliberately still
     // unresolved.
