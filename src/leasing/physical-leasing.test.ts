@@ -384,6 +384,25 @@ describe("createLeasing with physical devices", () => {
     expect(harness.engine.core.claims.isClaimed(first.id)).toBe(false);
   });
 
+  it("grants an untagged waiter queued behind a tagged one the phone whose tags were cleared during the presence read, without another event", async () => {
+    const harness = await createHarness();
+    const phone = await enrollModel(harness, "UDID-A", "iPhone 15 Pro", ["public-net"]);
+    harness.driver.holdPresenceReads("UDID-A");
+
+    const tagged = harness.engine.request(
+      physicalRequest,
+      asking("tagged", { deviceTags: ["public-net"] }),
+    );
+    await flush();
+    const plain = harness.engine.request(physicalRequest, asking("plain"));
+    await flush();
+    await harness.registry.setPhysicalTags(phone.id, []);
+    harness.driver.releasePresenceReads();
+
+    expect(await outcome(tagged)).toBeInstanceOf(PhysicalCapabilityMissingError);
+    expect(await outcome(plain)).toMatchObject({ device: { id: phone.id } });
+  });
+
   it("waits for a busy tagged phone and never takes an untagged one, and an older waiter that needs a tag does not hold an untagged phone", async () => {
     const harness = await createHarness();
     const tagged = await enrollModel(harness, "UDID-TAGGED", "iPhone 15 Pro", ["public-net"]);

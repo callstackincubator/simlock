@@ -195,20 +195,22 @@ export class AcquisitionWorkflow {
       );
     }
     let replan = false;
+    let retagged = false;
     await this.options.decisions.run(async () => {
       try {
         if (!this.options.queue.markProcessing(waiter)) return;
         const current = this.options.registry.snapshot.devices.find(
           (candidate) => candidate.id === device.id,
         );
-        if (
-          !present ||
-          !this.options.claims.isActive(claim) ||
-          current?.state !== "ready" ||
-          !fitsPhysical(current, physicalRequestOf(waiter.request, waiter.options.deviceTags))
-        ) {
+        if (!present || !this.options.claims.isActive(claim) || current?.state !== "ready") {
           absent.add(device.id);
           replan = true;
+          return;
+        }
+        // why: a changed tag set is not an absent phone; it stays a candidate for this waiter's replan, and the others it was held from plan again once the claim is released.
+        if (!fitsPhysical(current, physicalRequestOf(waiter.request, waiter.options.deviceTags))) {
+          replan = true;
+          retagged = true;
           return;
         }
         await this.options.outcomes.grant(waiter, current, plan.kind);
@@ -225,7 +227,7 @@ export class AcquisitionWorkflow {
         claim.release();
       }
     });
-    if (!replan) this.wakeQueue();
+    if (!replan || retagged) this.wakeQueue();
     return replan;
   }
 
