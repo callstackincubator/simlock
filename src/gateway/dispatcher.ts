@@ -778,10 +778,27 @@ export class GatewayDispatcher {
     return this.options.coordinator.renew(input.leaseId, input.ttlMs);
   };
 
-  #leaseHandover: Handler<"lease.handover"> = async () => ({
-    secret: "",
-    handover: { id: "", leaseId: "", createdAt: 0 },
-  });
+  // why: the gateway's handover credentials are its own (ADR 0098 §5); the worker never sees one.
+  #leaseHandover: Handler<"lease.handover"> = async (input) => {
+    const entry = this.options.leaseIndex.resolve(input.leaseId);
+    if (entry === undefined) {
+      throw new DispatchError("UNKNOWN_LEASE", `Unknown lease: ${input.leaseId}`, {
+        leaseId: input.leaseId,
+      });
+    }
+    if (this.options.handovers === undefined) {
+      throw new DispatchError("INTERNAL", "Handover store is unavailable");
+    }
+    const { record, secret } = await this.options.handovers.create({
+      leaseId: entry.gatewayLeaseId,
+      grantedAt: entry.grantedAt,
+      ownerId: entry.ownerId,
+    });
+    return {
+      secret,
+      handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
+    };
+  };
 
   #leaseRelease: Handler<"lease.release"> = async (input) => {
     await this.options.coordinator.release(input.leaseId);
