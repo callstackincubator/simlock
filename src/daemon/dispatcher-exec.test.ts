@@ -11,6 +11,7 @@ import {
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
+  type StreamingProcessHandle,
 } from "../ports/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
@@ -726,11 +727,16 @@ describe("Dispatcher: device.exec", () => {
       await expect(pending).rejects.toThrow(ExecOutputDeliveryStalledError);
     }, 30_000);
 
-    it("reports EXEC_TIMEOUT, not the stalled-delivery error it provokes, when a consumer that stopped reading is why the command outran its timeout", async () => {
+    it("reports EXEC_TIMEOUT, not the stalled-delivery error it provokes, when the child starts late and a consumer that stopped reading is why the command outran its timeout", async () => {
+      const processRunner = new NodeProcessRunner({ exitDeferralCapMs: 100 });
+      const spawned = vi.spyOn(processRunner, "spawnStreaming");
       const { clock, dispatcher, leaseId } = await withLease({
         exec: { timeoutMs: 50 },
-        passthroughOverride: realCommand("process.stdout.write('x'); setInterval(() => {}, 1000);"),
-        processRunner: new NodeProcessRunner({ exitDeferralCapMs: 100 }),
+        passthroughOverride: realCommand(
+          "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);" +
+            "process.stdout.write('x'); setInterval(() => {}, 1000);",
+        ),
+        processRunner,
       });
 
       const pending = dispatcher.dispatch(
@@ -751,6 +757,10 @@ describe("Dispatcher: device.exec", () => {
       clock.advance(50);
 
       await expect(pending).rejects.toMatchObject({ code: "EXEC_TIMEOUT" });
+      // why: the answer above proves something only when the command's own outcome was the
+      // stalled delivery; without one, any timeout gives the same answer.
+      const child = spawned.mock.results[0]?.value as StreamingProcessHandle;
+      await expect(child.wait()).rejects.toThrow(ExecOutputDeliveryStalledError);
     }, 30_000);
   });
 });
