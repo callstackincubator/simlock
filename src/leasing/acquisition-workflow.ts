@@ -319,6 +319,15 @@ export class AcquisitionWorkflow {
       this.options.outcomes.defer(waiter, blockedReason(plan));
       return undefined;
     }
+    if (
+      this.options.gates.stopCreations &&
+      (operation.kind === "provision" ||
+        operation.kind === "evict-running" ||
+        operation.kind === "evict-managed")
+    ) {
+      releasePlanResources(operation);
+      return undefined;
+    }
     // why: a refusal means the queue has just rejected this waiter at its deadline, so the device
     // work this plan stands for would run for a requester who was already answered. The plan holds
     // a capacity reservation or a device claim, so it gives those back here rather than at a

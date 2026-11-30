@@ -298,7 +298,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       await releaseCoordinator.settleBackgroundReclaims();
     },
     settleAcquisitions: () => acquisition.settleAcquisitions(),
-    stopCreations: () => undefined,
+    stopCreations: () => acquisition.stopCreations(),
     dispose: () => {
       releaseCoordinator.dispose();
       physicalDeviceWatcher.dispose();

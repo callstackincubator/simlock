@@ -176,6 +176,10 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
     await this.#workflow.waitForWorkflows();
   }
 
+  stopCreations(): void {
+    this.#gates.stopCreationsForGood();
+  }
+
   async holdForUpdate(): Promise<void> {
     await this.options.decisions.run(async () => {
       this.#gates.holdForUpdate();
