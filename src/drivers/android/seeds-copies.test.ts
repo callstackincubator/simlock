@@ -985,6 +985,62 @@ describe("Seeds", () => {
       ).toEqual([]);
     });
 
+    it("waits no further for a handle when a caller aborts the shutdown it passed its signal to as the adb devices after the grace runs", async () => {
+      const stage = seedStages();
+      const clock = new FakeClock();
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const harness = await seedHarness(
+        [
+          stage.probe,
+          stage.kill,
+          {
+            ...processResult(
+              binaries.adb,
+              ["devices"],
+              "List of devices attached\nemulator-5586\tdevice\n",
+            ),
+            onSpawn: () => controller.abort(reason),
+          },
+        ],
+        { clock },
+      );
+      const kill = vi.fn();
+      const handle: ProcessHandle = {
+        pid: 1,
+        stderr: (async function* () {})(),
+        stdout: (async function* () {})(),
+        kill,
+        unref: () => undefined,
+        wait: () => new Promise<ProcessResult>(() => undefined),
+      };
+      let settled = false;
+      const outcome = harness.emulator
+        .shutdown(
+          {
+            avdHome: seedHome,
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          handle,
+          controller.signal,
+        )
+        .catch((error: unknown) => error)
+        .finally(() => {
+          settled = true;
+        });
+      // why: the fake clock only moves when told to, so each pass lets the next wait register and then ends it.
+      await vi.waitFor(() => {
+        clock.advance(30_000);
+        expect(settled, "shutdown ended").toBe(true);
+      });
+
+      expect(await outcome, "shutdown ended with the reason").toBe(reason);
+      expect(kill, "the handle was killed after the abort").not.toHaveBeenCalled();
+    });
+
     it("rejects with the signal's reason, logs the warning and keeps the making row when the folder of an aborted make cannot be removed", async () => {
       const stage = seedStages();
       const warnings: string[] = [];
