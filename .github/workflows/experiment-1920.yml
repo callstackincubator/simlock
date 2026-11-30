@@ -34,4 +34,4 @@ jobs:
       - name: Build the production runner
         run: pnpm run build:daemon:run
       - name: Experiment
-        run: node .github/experiment-1920.mjs
+        run: node .github/experiment-1920.mjs repeats

@@ -304,5 +304,24 @@ const booted = (adb, budget) => async (pid, c) => {
   return `boot_completed ${p} after ${ms}ms, log tail ${JSON.stringify(text(c.log).slice(-1500))}`;
 };
 
-await main();
+async function repeats() {
+  const adb = join(String(process.env.ANDROID_HOME), "platform-tools", "adb.exe");
+  hostFacts(adb);
+  const results = [];
+  const node = { command: process.execPath, args: [CHILD, "plain", "@beat"] };
+  const server = { command: adb, args: ADB_SERVER, port: 5038 };
+  const last = { end: "kill", sampleMs: 3000 };
+  for (let i = 1; i <= 10; i += 1) {
+    const go = async (name, spec) =>
+      results.push(await runCase(`${name} #${i}`, { ...spec, ...last }));
+    await go("control ignore node", { ...node, via: "conhost-ignore" });
+    await go("control ignore adb", { ...server, via: "conhost-ignore" });
+    await go("runner pipe adb", { ...server, via: "runner", after: adbAfter(adb) });
+    await go("runner pipe node", { ...node, via: "runner" });
+  }
+  table(results);
+  endLeftovers();
+}
+
+await (process.argv[2] === "repeats" ? repeats() : main());
 process.exit(0);
