@@ -334,6 +334,49 @@ describe("Seeds", () => {
       ).toEqual([]);
     });
 
+    it("settles with the signal's reason only after a boot probe that ignores the signal has ended, when the emulator exits as the caller aborts", async () => {
+      const stage = seedStages();
+      const [spawned, bootCompleted, bootAnimation, avdPath] = stage.firstBoot as [
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+      ];
+      const harness = await seedHarness([
+        stage.version,
+        stage.create,
+        stage.devices,
+        spawned,
+        bootCompleted,
+        bootAnimation,
+        { ...avdPath, hangs: true },
+      ]);
+      const reason = new Error("stop");
+      const controller = new AbortController();
+      let outcome: unknown = "pending";
+      void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+        () => (outcome = "resolved"),
+        (error: unknown) => (outcome = error),
+      );
+      const index = (match: (call: { readonly args: readonly string[] }) => boolean) =>
+        harness.runner.calls.findIndex(match);
+      await vi.waitFor(() =>
+        expect(index((call) => call.args.join(" ").endsWith("emu avd path"))).toBeGreaterThan(-1),
+      );
+
+      controller.abort(reason);
+      harness.runner.handles[index((call) => call.args.includes("-avd"))]?.kill("SIGKILL");
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+
+      expect(outcome, "the probe still runs").toBe("pending");
+
+      harness.runner.handles[index((call) => call.args.join(" ").endsWith("emu avd path"))]?.kill(
+        "SIGKILL",
+      );
+
+      await vi.waitFor(() => expect(outcome, "the probe ended").toBe(reason));
+    });
+
     it("removes a seed's folder and row and throws when making it fails at any step", async () => {
       const stage = seedStages();
       const serial = "emulator-5586";
