@@ -130,7 +130,9 @@ export class RelayHostLink implements HostLink {
     });
   }
 
-  status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
+  status(named?: string, identity?: Identity): Promise<LinkStatus> {
+    // why: a handover identity's call, naming agent-device's id or none, is held to the handed-over lease.
+    const leaseId = identity?.scope?.leaseId ?? named;
     if (leaseId === undefined || identity === undefined) return Promise.resolve(this.#anyStatus());
     const placed = this.#place(leaseId);
     if (placed === undefined && this.#inStartWindow()) return Promise.resolve(UNREACHABLE);
