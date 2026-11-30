@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   allocate,
   allocatesReceived,
+  command,
   dropUplink,
   envelopeOf,
   first,
@@ -17,11 +18,11 @@ import {
   type Rig,
 } from "./test-gateway.js";
 
-async function handedOver(rig: Rig) {
+async function handedOver(rig: Rig, request: Record<string, unknown> = { platform: "ios" }) {
   const owner = sessionFor(principals.one);
   const grant = await rig.gateway.dispatch(
     "lease.request",
-    { platform: "ios", requesterId: "coordinator", requires: ["agent-device"] },
+    { ...request, requesterId: "coordinator", requires: ["agent-device"] },
     owner,
   );
   const { secret } = await rig.gateway.dispatch(
@@ -75,6 +76,22 @@ describe(
           .filter((request) => request.params?.["leaseId"] === hex(1)),
       ).toHaveLength(1);
       expect(worker.fake.leases.has(hex(1))).toBe(false);
+    });
+
+    it("B11: through a gateway, every call on a handed-over phone lease, naming it or none, goes to the worker's phone daemon", async () => {
+      const rig = await setUp({ workers: [{ label: "w1", phone: true, platform: "android" }] });
+      const member = first(rig);
+      const { secret } = await handedOver(rig, { physical: true, platform: "android" });
+      const token = { token: secret };
+
+      const opened = await envelopeOf(await allocate(rig, 1, { platform: undefined }, token));
+      expect(opened.result).toMatchObject({ ok: true });
+      await command(rig, "snapshot", 1, token);
+      await command(rig, "snapshot", undefined, token);
+
+      expect(member.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+      expect(member.phone.rpcRequests("agent_device.command")).toHaveLength(2);
+      expect(member.fake.requests.filter((request) => request.path.endsWith("/rpc"))).toEqual([]);
     });
   },
 );
