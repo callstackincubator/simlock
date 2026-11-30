@@ -35,7 +35,7 @@ const tmp = mkdtempSync(join(tmpdir(), "e1920-"));
 let count = 0;
 
 const startedPid = (c) => Number(/started pid=(\d+)/.exec(text(c.note))?.[1]);
-const isTarget = (c, pid) => (p) => p.ProcessId !== pid || c.via === "direct";
+const isTarget = (c, pid) => (p) => p.ProcessId !== pid || c.via.startsWith("direct");
 
 function prepare(spec) {
   count += 1;
@@ -64,6 +64,12 @@ async function portState(c) {
 async function endHelper(c, helperPid) {
   if (c.end === "none") {
     console.log("helper left running");
+    return;
+  }
+  if (c.end === "close") {
+    writeFileSync(c.go, "");
+    await until(() => /write end closed/.test(text(c.note)), 5000, 20);
+    console.log(`helper alive=${alive(helperPid)} after closing the write end`);
     return;
   }
   if (c.end === "exit") writeFileSync(c.go, "");
@@ -111,7 +117,7 @@ async function measure(c, helperPid, pid) {
   await endHelper(c, helperPid);
   await sample(c, members);
   const survived = survival(c, pid, members);
-  if (c.after !== undefined) console.log(`after: ${await c.after(members)}`);
+  if (c.after !== undefined) console.log(`after: ${await c.after(members, c)}`);
   const helperUp = alive(helperPid);
   console.log(`helper alive at the end=${helperUp} notes=${JSON.stringify(text(c.note))}`);
   return { started: members.some(isTarget(c, pid)), survived, members };
@@ -304,6 +310,38 @@ const booted = (adb, budget) => async (pid, c) => {
   return `boot_completed ${p} after ${ms}ms, log tail ${JSON.stringify(text(c.log).slice(-1500))}`;
 };
 
+async function endHolder(members, c) {
+  const pid = Number(/holder=(\d+)/.exec(text(c.note))?.[1]);
+  console.log(
+    `holder ${pid} alive=${alive(pid)}; killing it: ${taskkill("/F", "/PID", String(pid))}`,
+  );
+  await sample({ ...c, sampleMs: 8000 }, members);
+  return `holder alive=${alive(pid)}`;
+}
+
+async function causes() {
+  hostFacts(join(String(process.env.ANDROID_HOME), "platform-tools", "adb.exe"));
+  const results = [];
+  const node = { command: process.execPath, args: [CHILD, "plain", "@beat"] };
+  const conhost = { ...node, via: "conhost-pipe" };
+  for (let i = 1; i <= 3; i += 1) {
+    const go = async (name, spec) => results.push(await runCase(`${name} #${i}`, spec));
+    for (const end of ["exit", "kill"]) {
+      await go(`0 conhost pipe, helper ${end}`, { ...conhost, end });
+      await go(`A write end held elsewhere, helper ${end}`, {
+        ...conhost,
+        end,
+        hold: true,
+        after: endHolder,
+      });
+      await go(`C no conhost, pipe, helper ${end}`, { ...node, via: "direct-pipe", end });
+    }
+    await go("B helper alive, closes write end", { ...conhost, end: "close" });
+  }
+  table(results);
+  endLeftovers();
+}
+
 async function repeats() {
   const adb = join(String(process.env.ANDROID_HOME), "platform-tools", "adb.exe");
   hostFacts(adb);
@@ -323,5 +361,6 @@ async function repeats() {
   endLeftovers();
 }
 
-await (process.argv[2] === "repeats" ? repeats() : main());
+const phases = { causes, main, repeats };
+await phases[process.argv[2] ?? "main"]();
 process.exit(0);

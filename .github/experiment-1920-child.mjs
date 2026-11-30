@@ -6,6 +6,7 @@ const CONHOST = join(String(process.env.SystemRoot), "System32", "conhost.exe");
 const [role, file, hup] = process.argv.slice(2);
 
 if (role === "plain") plain(file, hup === "hup");
+else if (role === "holder") setInterval(() => undefined, 1000);
 else await helper(JSON.parse(readFileSync(file, "utf8")));
 
 function plain(beatFile, logSignals) {
@@ -28,6 +29,13 @@ async function helper(c) {
   note(`started pid=${child.pid}`);
   const poll = setInterval(() => {
     if (!existsSync(c.go)) return;
+    if (c.end === "close") {
+      child.stdin.destroy();
+      child.stdin.once("close", () => note("write end closed"));
+      setInterval(() => undefined, 1000);
+      clearInterval(poll);
+      return;
+    }
     clearInterval(poll);
     note("exiting");
     setTimeout(() => {
@@ -49,22 +57,32 @@ async function startWithRunner(c, env, note) {
   return child;
 }
 
+function hold(stdin, note) {
+  const holder = spawn(process.execPath, [process.argv[1], "holder"], {
+    detached: true,
+    windowsHide: true,
+    stdio: ["ignore", "ignore", "ignore", stdin],
+  });
+  holder.unref();
+  note(`holder=${holder.pid}`);
+}
+
 function startRaw(c, env, note) {
   const fd = openSync(c.log, "a", 0o600);
-  const [cmd, args] =
-    c.via === "conhost-ignore"
-      ? [CONHOST, ["--headless", c.command, ...c.args]]
-      : [c.command, c.args];
+  const [cmd, args] = c.via.startsWith("conhost")
+    ? [CONHOST, ["--headless", c.command, ...c.args]]
+    : [c.command, c.args];
   const t0 = Date.now();
   const child = spawn(cmd, args, {
     env,
     detached: true,
     windowsHide: true,
     windowsVerbatimArguments: false,
-    stdio: ["ignore", fd, fd],
+    stdio: [c.via.endsWith("-pipe") ? "pipe" : "ignore", fd, fd],
   });
   child.on("exit", (code, signal) =>
     note(`childExit code=${code} signal=${signal} after ${Date.now() - t0}ms`),
   );
+  if (c.hold) hold(child.stdin, note);
   return child;
 }
