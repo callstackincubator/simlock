@@ -175,6 +175,32 @@ async function endsWhileFramesArrive(
   return false;
 }
 
+// why: a timer holds at most 2^31-1 ms (about 24.8 days), so the clock walks to a far deadline in steps under the 30 s silence bound, each with a frame; the stream must still be open one millisecond before the deadline and end at it.
+async function endsJustAtDeadline(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  clock: FakeClock,
+  feed: { keyframe(): void },
+  deadline: number,
+): Promise<{ openBeforeDeadline: boolean; endedAtDeadline: boolean }> {
+  let done = false;
+  void (async () => {
+    while (!(await reader.read()).done) continue;
+    done = true;
+  })();
+  while (clock.now() + 29_000 < deadline - 1) {
+    clock.advance(29_000);
+    feed.keyframe();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  clock.advance(deadline - 1 - clock.now());
+  feed.keyframe();
+  await flush();
+  const openBeforeDeadline = !done;
+  clock.advance(1);
+  await flush();
+  return { endedAtDeadline: done, openBeforeDeadline };
+}
+
 describe("createWorkerStream", () => {
   it("reports the stream available, with no reason, when any platform can capture", async () => {
     for (const availability of [
@@ -438,24 +464,8 @@ describe("createWorkerStream", () => {
         expect(ended, label).toBe(expiresIn === 60_000);
         if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
         if (expiresIn === month) {
-          // why: a timer holds at most 2^31-1 ms (about 24.8 days), so the clock walks past that bound in steps under the 30 s silence bound, each with a frame, and the stream must still be open one millisecond before the deadline.
-          let done = false;
-          void (async () => {
-            while (!(await reader.read()).done) continue;
-            done = true;
-          })();
-          while (clock.now() + 29_000 < month - 1) {
-            clock.advance(29_000);
-            feeds[0]!.keyframe();
-            await new Promise((resolve) => setImmediate(resolve));
-          }
-          clock.advance(month - 1 - clock.now());
-          feeds[0]!.keyframe();
-          await flush();
-          expect(done, label).toBe(false);
-          clock.advance(1);
-          await flush();
-          expect(done, label).toBe(true);
+          const walked = await endsJustAtDeadline(reader, clock, feeds[0]!, month);
+          expect(walked, label).toEqual({ endedAtDeadline: true, openBeforeDeadline: true });
           expect(clock.now(), label).toBe(month);
         }
       }
