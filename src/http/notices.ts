@@ -5,22 +5,6 @@ export type LeaseNotice =
   | { readonly event: "device_recovered"; readonly attempts: number }
   | { readonly event: "lease_lost"; readonly reason: string };
 
-/**
- * why: Buffers per-lease health facts between renews and fans them out to any live SSE listener.
- * A notice that arrives while a stream is connected is buffered *and* pushed live, so a renew
- * and a stream watching the same lease may each deliver it (at-least-once across channels).
- * The one asymmetry: `subscribe`'s initial flush drains the buffer, so notices from before
- * the stream connected reach only the stream -- they were delivered, just not twice.
- * `lease.released` / `lease.expired` clear the buffer for that lease afterwards: once the
- * lease is gone, `LeaseCommands.renew` already answers `UNKNOWN_LEASE` before anything here
- * would be read again, so there is nothing left worth retaining.
- *
- * ADR 0003 §8: consumes `OwnerRoutedFacts` -- the same lease-scoped, owner-attributed fact
- * stream the socket path's push routing (`ConnectionPushes.notifyLeaseLost` and friends) is fed
- * from -- rather than subscribing to the raw event bus itself. This class only ever needed the
- * per-lease facts (it doesn't filter by owner; a lease's SSE stream is already gated to its
- * owner at the route level), so it drops the events wholesale-, keying only by `leaseId`.
- */
 interface Stamped {
   readonly notice: LeaseNotice;
   readonly grantedAt: number | undefined;
@@ -31,6 +15,24 @@ interface Listener {
   readonly grantedAt: number | undefined;
 }
 
+/**
+ * why: Buffers per-lease health facts between renews and fans them out to any live SSE listener.
+ * A notice that arrives while a stream is connected is buffered *and* pushed live, so a renew
+ * and a stream watching the same lease may each deliver it (at-least-once across channels).
+ * The one asymmetry: `subscribe`'s initial flush drains the buffer, so notices from before
+ * the stream connected reach only the stream -- they were delivered, just not twice.
+ * A notice carries its lease's grant time: a renew and a handover stream (`subscribe` with `grantedAt`) drain only
+ * their own grant's notices, and leave a later lease's with the same id buffered; the owner's own stream takes every grant's.
+ * `lease.released` / `lease.expired` clear the buffer for that lease afterwards: once the
+ * lease is gone, `LeaseCommands.renew` already answers `UNKNOWN_LEASE` before anything here
+ * would be read again, so there is nothing left worth retaining.
+ *
+ * ADR 0003 §8: consumes `OwnerRoutedFacts` -- the same lease-scoped, owner-attributed fact
+ * stream the socket path's push routing (`ConnectionPushes.notifyLeaseLost` and friends) is fed
+ * from -- rather than subscribing to the raw event bus itself. This class only ever needed the
+ * per-lease facts (it doesn't filter by owner; a lease's SSE stream is already gated to its
+ * owner at the route level), so it drops the events wholesale-, keying only by `leaseId`.
+ */
 export class LeaseNoticeBuffer {
   readonly #buffered = new Map<string, Stamped[]>();
   readonly #listeners = new Map<string, Set<Listener>>();

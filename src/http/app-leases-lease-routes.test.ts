@@ -210,9 +210,10 @@ describe("lease routes", () => {
   it("POST /v1/leases/:id/renew drains only the notices of the lease's own grant, not those of an earlier lease with the same id", async () => {
     const { app, dispatcher, eventBus, registry } = buildHarness();
     registry.devices = [makeDevice({ id: "dev_1" })];
+    let renewedGrant = 2_000;
     dispatcher.handlers["lease.renew"] = (input) => ({
       deviceId: "dev_1",
-      grantedAt: 2_000,
+      grantedAt: renewedGrant,
       id: (input as { leaseId: string }).leaseId,
       ownerId: "tok_agent",
       requesterId: "tok_agent",
@@ -245,6 +246,18 @@ describe("lease routes", () => {
 
     expect(((await response.json()) as { notices: unknown[] }).notices).toEqual([
       { attempts: 1, event: "device_recovered" },
+    ]);
+
+    // why: the first renew took only its own grant's notice; the earlier grant's stays buffered for that grant's own renew.
+    renewedGrant = 1_000;
+    const earlier = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(((await earlier.json()) as { notices: unknown[] }).notices).toEqual([
+      { event: "device_unhealthy" },
     ]);
   });
 
@@ -498,8 +511,8 @@ describe("lease routes", () => {
     expect(frames.map((frame) => frame.event)).toEqual(["device_unhealthy", "lease_lost"]);
   });
 
-  it("streams a handover credential only the notices of its own grant, not those of a later lease with the same id", async () => {
-    const { app, eventBus, registry } = buildHarness({
+  it("streams a handover credential only the notices of its own grant, buffered or live, and leaves a later lease's with the same id for its renew", async () => {
+    const { app, dispatcher, eventBus, registry } = buildHarness({
       identities: {
         slk_handover: {
           ...tokenIdentity("tok_agent"),
@@ -509,13 +522,41 @@ describe("lease routes", () => {
       },
     });
     registry.devices = [makeDevice({ id: "dev_1" })];
-    registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
+    dispatcher.handlers["lease.renew"] = (input) => ({
+      deviceId: "dev_1",
+      grantedAt: 2_000,
+      id: (input as { leaseId: string }).leaseId,
+      ownerId: "tok_agent",
+      requesterId: "tok_agent",
+      ttlDeadline: 9_000,
+    });
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 2_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.crash-detected",
+      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      "test",
+    );
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 1_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.recovered",
+      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      "test",
+    );
 
     const streamResponse = await app.request("/v1/leases/lse_1/events", {
       headers: { authorization: "Bearer slk_handover" },
     });
-    const framesPromise = readSseFrames(streamResponse, 1);
+    const framesPromise = readSseFrames(streamResponse, 2);
     await Promise.resolve();
+    const later = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
     eventBus.emit(
       "lease.released",
       {
@@ -532,10 +573,18 @@ describe("lease routes", () => {
       { deviceId: "dev_1", grantedAt: 1_000, leaseId: "lse_1", ownerId: "tok_agent" },
       "test",
     );
-    const frames = await framesPromise;
+    // why: a notice the stream wrongly drops would leave `readSseFrames` waiting; the race turns that into the assertion below.
+    const frames = await Promise.race([
+      framesPromise,
+      new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 500)),
+    ]);
 
     expect(frames).toEqual([
+      { data: { attempts: 1, event: "device_recovered" }, event: "device_recovered" },
       { data: { event: "lease_lost", reason: "expired" }, event: "lease_lost" },
+    ]);
+    expect(((await later.json()) as { notices: unknown[] }).notices).toEqual([
+      { event: "device_unhealthy" },
     ]);
   });
 
