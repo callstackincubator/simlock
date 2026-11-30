@@ -167,3 +167,60 @@ describe("virtual tags in routing", () => {
     });
   });
 });
+
+describe("device tags in routing", () => {
+  const policy = createRoutingPolicy("warm-then-free");
+  const REQUEST = {
+    model: "Pixel 8",
+    physical: true as const,
+    platform: "android" as const,
+    requires: ["public-net"],
+  };
+  const worker = (
+    id: string,
+    devices: WorkerView["devices"],
+    capabilities: Capabilities = [],
+  ): WorkerView =>
+    view(id, capabilities, {
+      catalog: catalogFixture([{ models: ["Pixel 8"], platform: "android", runtimes: ["35"] }])
+        .platforms,
+      devices,
+    });
+  const phone = (
+    id: string,
+    state: "ready" | "leased",
+    tags?: readonly string[],
+    model = "Pixel 8",
+  ) =>
+    physicalDeviceFixture(id, state, {
+      model,
+      platform: "android",
+      ...(tags === undefined ? {} : { tags }),
+    });
+
+  it("a physical request with requires is placed on the worker whose fitting phone holds the names left, waits while that phone is leased, fails CAPABILITY_MISSING when only untagged phones fit and UNKNOWN_MODEL when no phone fits", () => {
+    const tagged = worker("wrk_b", [phone("dev_1", "ready", ["public-net"])]);
+    const untagged = worker("wrk_a", [phone("dev_2", "ready")]);
+    const leased = worker("wrk_b", [phone("dev_1", "leased", ["public-net"])]);
+    const otherModel = worker("wrk_c", [phone("dev_3", "ready", ["public-net"], "Galaxy S23")]);
+    const served = worker(
+      "wrk_d",
+      [phone("dev_4", "ready", ["public-net"])],
+      [{ name: "eu-west", state: "available" }],
+    );
+
+    expect(policy.select(REQUEST, [untagged, tagged])).toMatchObject({ workerId: "wrk_b" });
+    expect(policy.assess(REQUEST, [untagged, tagged]).kind).toBe("route-or-wait");
+    expect(policy.select(REQUEST, [untagged, leased])).toBeUndefined();
+    expect(policy.assess(REQUEST, [untagged, leased]).kind).toBe("route-or-wait");
+    expect(policy.assess(REQUEST, [untagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    expect(policy.assess(REQUEST, [otherModel, untagged])).toMatchObject({
+      code: "CAPABILITY_MISSING",
+    });
+    expect(policy.assess({ ...REQUEST, model: "Pixel 7" }, [tagged])).toMatchObject({
+      code: "UNKNOWN_MODEL",
+    });
+    const both = { ...REQUEST, requires: ["public-net", "eu-west"] };
+    expect(policy.select(both, [tagged, served])).toMatchObject({ workerId: "wrk_d" });
+  });
+});
