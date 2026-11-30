@@ -856,3 +856,70 @@ describe("createProvider acquire runs setup", () => {
     expect(seen).toEqual({ stdout: "en-US\n", stderr: "" });
   });
 });
+
+describe("createProvider acquire runs setup once per device", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs setup once, after the app and every extra app are installed and before acquire ends, with the device's context, logs how long it took, and renews the lease meanwhile", async () => {
+    const cases = [
+      { platform: "ios", app: "com.example.app", deviceId: UDID, plain: false },
+      { platform: "android", app: undefined, deviceId: "emulator-5554", plain: true },
+      { platform: "ios", app: undefined, deviceId: UDID, plain: false },
+    ] as const;
+    for (const wanted of cases) {
+      const order: string[] = [];
+      const device = farm({ install: () => order.push("install") });
+      let contexts: Record<string, unknown>[] = [];
+      const setup = (context: Record<string, unknown>): unknown => {
+        contexts.push(context);
+        order.push("setup");
+        return undefined;
+      };
+      const asked = request({
+        platform: wanted.platform,
+        appPath: "/p/Example.app",
+        ...(wanted.app === undefined ? {} : { app: wanted.app }),
+      });
+      const lease = await provider(device.load, {
+        platform: wanted.platform,
+        extraApps: ["/x/a"],
+        setup: wanted.plain ? setup : async (context: Record<string, unknown>) => setup(context),
+      }).acquire(asked.request);
+      order.push("acquired");
+      expect(order, wanted.platform).toEqual(["install", "install", "setup", "acquired"]);
+      expect(contexts).toEqual([
+        {
+          platform: wanted.platform,
+          deviceId: wanted.deviceId,
+          leaseId: lease.id,
+          app: wanted.app,
+          signal: asked.request.signal,
+          log: expect.any(Function),
+          exec: expect.any(Function),
+        },
+      ]);
+      expect(asked.lines.slice(-1)).toEqual([
+        expect.stringMatching(/^simlock: setup done in \d+ ms$/u),
+      ]);
+      contexts = [];
+    }
+
+    const without = farm();
+    const bare = request({ appPath: "/p/Example.app" });
+    await provider(without.load).acquire(bare.request);
+    expect(bare.lines.filter((line) => line.includes("setup"))).toEqual([]);
+
+    const slow = farm();
+    const pending = provider(slow.load, {
+      setup: () => new Promise((resolve) => setTimeout(resolve, 130_000)),
+    }).acquire(request().request);
+    await vi.advanceTimersByTimeAsync(130_000);
+    await pending;
+    expect(slow.of("heartbeat")).toHaveLength(2);
+  });
+});
