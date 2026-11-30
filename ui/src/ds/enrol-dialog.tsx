@@ -99,7 +99,9 @@ function PhoneChoices(props: {
     <fieldset className="enrol-choices" disabled={enrolling.busy}>
       <legend className="visually-hidden">{words.title}</legend>
       {loading ? <p className="muted">{words.loading}</p> : null}
-      {!loading && phones.length === 0 ? <p className="muted">{words.empty}</p> : null}
+      {!loading && phones.length === 0 && notes.length === 0 ? (
+        <p className="muted">{words.empty}</p>
+      ) : null}
       {notes.map((note) => (
         <p key={note} className="muted">
           {note}
@@ -170,11 +172,11 @@ export function EnrolDialog(props: EnrolDialogProps) {
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [platform, setPlatform] = useState<EnrolInput["platform"]>("ios");
   const [typed, setTyped] = useState("");
-  // why: the first listed phone is chosen until the operator chooses; a phone that leaves the list
-  // while chosen hands the choice back to that default.
+  // why: the first listed phone is chosen until the operator chooses, and a typed id or a platform
+  // is a choice of Another id, so a list that arrives later never replaces either; a chosen phone
+  // that leaves the list leaves nothing chosen and Enrol disabled.
   const first = phones[0];
-  const standing = picked === OTHER || phones.some((phone) => keyOf(phone) === picked);
-  const chosen = standing && picked !== undefined ? picked : first ? keyOf(first) : OTHER;
+  const chosen = picked ?? (first ? keyOf(first) : OTHER);
   const phone = phones.find((candidate) => keyOf(candidate) === chosen);
   const typing = chosen === OTHER;
   const send = () => {
@@ -200,8 +202,14 @@ export function EnrolDialog(props: EnrolDialogProps) {
               busy={enrolling.busy}
               platform={platform}
               typed={typed}
-              onPlatform={setPlatform}
-              onType={setTyped}
+              onPlatform={(next) => {
+                setPicked(OTHER);
+                setPlatform(next);
+              }}
+              onType={(next) => {
+                setPicked(OTHER);
+                setTyped(next);
+              }}
             />
           ) : null}
           <div className="confirm-actions">

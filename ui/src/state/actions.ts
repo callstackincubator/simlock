@@ -10,6 +10,9 @@ import { useApi, useConfirm, useEnrol, useNotify } from "./services";
 // an item's actions (its row, its drawer, the Inbox) sees the same flag and disables the same entries.
 const inFlight = new Set<string>();
 const listeners = new Set<() => void>();
+// why: how many Enrol dialogs are open, so a Retry toast left from an earlier refusal sends nothing
+// over an open dialog, whose own Enrol would then find the item's flag held and send nothing.
+let enrolOpen = 0;
 
 function setInFlight(key: string, on: boolean): void {
   if (on) inFlight.add(key);
@@ -92,7 +95,7 @@ export function useActions(): Actions {
               action: {
                 label: "Retry",
                 onClick: () => {
-                  void perform();
+                  if (enrolOpen === 0) void perform();
                 },
               },
               // why: anything but the daemon's own refusal is a write that got no answer (a dropped
@@ -109,7 +112,14 @@ export function useActions(): Actions {
         else await confirm(action.confirm, perform);
       };
       if (opened.form === undefined) await send(opened);
-      else await enrol(opened, (input) => send(enrolWrite(opened, input)));
+      else {
+        enrolOpen += 1;
+        try {
+          await enrol(opened, (input) => send(enrolWrite(opened, input)));
+        } finally {
+          enrolOpen -= 1;
+        }
+      }
     },
     [api, confirm, enrol, notify],
   );

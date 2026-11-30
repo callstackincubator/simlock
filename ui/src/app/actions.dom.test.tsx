@@ -1,5 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { WorkerDevice } from "../model/workers";
 import { type Answer, type Routes, renderConsole } from "../test/console";
@@ -430,6 +430,101 @@ describe("Enrol phone…", () => {
   });
 });
 
+describe("while an Enrol is out", () => {
+  const LISTED_ONE = attachedPhones({ phones: [{ id: "00008110-001A2B3C4D5E", platform: "ios" }] });
+
+  it("the dialog stays open with a disabled Enrolling… until the write settles", async () => {
+    let answer: () => void = () => undefined;
+    const enrol = await openEnrol(
+      { body: LISTED_ONE },
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ body: enrolledPhone() });
+        }),
+    );
+    await within(enrol.dialog).findByRole("radio", { name: /00008110-001A2B3C4D5E/ });
+    await enrol.view.user.click(within(enrol.dialog).getByRole("button", { name: "Enrol" }));
+
+    const busy = await within(enrol.dialog).findByRole("button", { name: "Enrolling…" });
+    expect(busy).toBeDisabled();
+    await enrol.view.user.keyboard("{Escape}");
+    expect(enrol.dialog).toBeVisible();
+    expect(enrol.view.callsTo("POST", "/v1/devices")).toHaveLength(1);
+
+    answer();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Enrol a phone" })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText("Enrolled iPhone 15 (iOS 18.5)")).toBeVisible();
+  });
+
+  it("a Retry left from a refusal sends nothing over an open dialog, whose own Enrol still sends", async () => {
+    let refuse = true;
+    const enrol = await openEnrol({ body: attachedPhones() }, () =>
+      refuse
+        ? { body: { error: { code: "DEVICE_NOT_ENROLLABLE", message: "locked" } }, status: 422 }
+        : { body: enrolledPhone() },
+    );
+    await enrol.view.user.type(
+      within(enrol.dialog).getByRole("textbox", { name: "Phone id" }),
+      "first",
+    );
+    await enrol.view.user.click(within(enrol.dialog).getByRole("button", { name: "Enrol" }));
+    const toasts = within(await screen.findByRole("region", { name: "Notifications" }));
+    const retry = await toasts.findByText("Retry", { exact: true });
+
+    refuse = false;
+    await enrol.view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    const second = await screen.findByRole("dialog", { name: "Enrol a phone" });
+    await enrol.view.user.type(within(second).getByRole("textbox", { name: "Phone id" }), "second");
+    fireEvent.click(retry);
+    expect(enrol.view.callsTo("POST", "/v1/devices")).toHaveLength(1);
+
+    await enrol.view.user.click(within(second).getByRole("button", { name: "Enrol" }));
+    expect(await screen.findByText("Enrolled iPhone 15 (iOS 18.5)")).toBeVisible();
+    expect(enrol.view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
+      { id: "first", platform: "ios" },
+      { id: "second", platform: "ios" },
+    ]);
+  });
+});
+
+describe("a poll of the Enrol dialog's list", () => {
+  // why: testing-library advances a fake clock through `jest`, which vitest does not define; this
+  // is vitest's clock under that name, set for these tests alone.
+  beforeAll(() => {
+    Object.assign(globalThis, { jest: { advanceTimersByTime: vi.advanceTimersByTime.bind(vi) } });
+  });
+  afterAll(() => {
+    Reflect.deleteProperty(globalThis, "jest");
+  });
+
+  it("leaves nothing chosen, and Enrol disabled, when the chosen phone has left the list", async () => {
+    let plugged: readonly { id: string; platform: "ios" | "android" }[] = [
+      { id: "00008110-001A2B3C4D5E", platform: "ios" },
+      { id: "R5CT1234ABC", platform: "android" },
+    ];
+    const view = renderConsole({
+      fakeTimers: true,
+      mode: "worker",
+      path: "/fleet/wrk_1",
+      routes: {
+        "/v1/attached-phones": () => ({ body: attachedPhones({ phones: [...plugged] }) }),
+        "/v1/workers": { body: { workers: [HOST] } },
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
+    await view.user.click(await within(dialog).findByRole("radio", { name: /R5CT1234ABC/ }));
+    plugged = [{ id: "00008110-001A2B3C4D5E", platform: "ios" }];
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waitFor(() => expect(within(dialog).queryByText("Android R5CT1234ABC")).toBeNull());
+    for (const radio of within(dialog).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "Enrol" })).toBeDisabled();
+  });
+});
+
 describe("opening Enrol phone…", () => {
   it("from the worker page, the Fleet row and ⌘K opens the Enrol dialog and sends nothing, and Cancel closes it", async () => {
     const routes: Routes = {
@@ -512,6 +607,9 @@ describe("the Enrol dialog's list", () => {
 
     const refused = await openEnrol({ status: 404 });
     expect(await within(refused.dialog).findByText("The daemon answered 404")).toBeVisible();
+    expect(
+      within(refused.dialog).queryByText("No phone without a record is plugged in."),
+    ).not.toBeInTheDocument();
     expect(within(refused.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
     await refused.view.user.type(
       within(refused.dialog).getByRole("textbox", { name: "Phone id" }),
@@ -521,10 +619,25 @@ describe("the Enrol dialog's list", () => {
     await waitFor(() => expect(refused.view.callsTo("POST", "/v1/devices")).toHaveLength(1));
     refused.view.unmount();
 
-    const loading = await openEnrol(() => new Promise(() => undefined));
+    let listed: () => void = () => undefined;
+    const loading = await openEnrol(
+      () =>
+        new Promise((resolve) => {
+          listed = () => resolve({ body: attachedPhones({ phones: [LISTED[0]] }) });
+        }),
+    );
     expect(within(loading.dialog).getByText("Looking for phones…")).toBeVisible();
     expect(within(loading.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
     expect(loading.view.callsTo("POST", "/v1/devices")).toHaveLength(0);
+    // why: the list that arrives while an id is typed lists the phone and keeps the typed id.
+    const field = within(loading.dialog).getByRole("textbox", { name: "Phone id" });
+    await loading.view.user.type(field, "192.168.1.5:5555");
+    listed();
+    expect(await within(loading.dialog).findByText("iOS 00008110-001A2B3C4D5E")).toBeVisible();
+    expect(within(loading.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
+    expect(within(loading.dialog).getByRole("textbox", { name: "Phone id" })).toHaveValue(
+      "192.168.1.5:5555",
+    );
   });
 });
 
