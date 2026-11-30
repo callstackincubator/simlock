@@ -113,6 +113,7 @@ export interface FakeDriverOptions {
   readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
   readonly customModels?: readonly string[];
+  readonly modelDetails?: DriverCatalogEntry["modelDetails"];
   readonly latencyMs?: Partial<Record<FakeDriverOperation, number>>;
   readonly leaseEnvironment?: Readonly<Record<string, string>>;
   /** why: absent by default, so two fakes in one catalog do not both answer to the same tool. */
@@ -185,6 +186,7 @@ export class FakeDriver implements Driver {
   readonly #defaultImageTag: string | undefined;
   readonly #taggedRefusals: ReadonlySet<string>;
   readonly #customModels: FakeDriverOptions["customModels"];
+  readonly #modelDetails: FakeDriverOptions["modelDetails"];
   readonly #latencyMs: FakeDriverOptions["latencyMs"];
   readonly #leaseEnvironment: Readonly<Record<string, string>>;
   readonly passthroughTools: readonly string[] | undefined;
@@ -195,6 +197,7 @@ export class FakeDriver implements Driver {
   #nextDeviceNumber = 1;
   readonly #pendingMakeReady: (() => void)[] = [];
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
+  readonly #destroyed = new Set<string>();
   readonly #legacyDevices: Map<string, LegacyDevice>;
   readonly #bootCounts = new Map<string, number>();
   readonly #addressIsDeviceId: boolean;
@@ -227,6 +230,7 @@ export class FakeDriver implements Driver {
     this.#defaultImageTag = options.defaultImageTag;
     this.#taggedRefusals = new Set(options.taggedRefusals);
     this.#customModels = options.customModels;
+    this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
     this.#leaseEnvironment = options.leaseEnvironment ?? {};
     this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
@@ -525,6 +529,10 @@ export class FakeDriver implements Driver {
     },
   ): Promise<DriverDevice> {
     await this.#beforeCall("makeReady", device, options);
+    // why: both real drivers fail the boot of a device they deleted with DriverCrashError: simctl calls it an invalid device, and the emulator exits.
+    if (this.#destroyed.has(device.deviceId)) {
+      throw new DriverCrashError(`Fake ${this.platform} device ${device.deviceId} was destroyed`);
+    }
     this.#requireDevice(device);
 
     if (this.#hangMakeReady) {
@@ -588,6 +596,7 @@ export class FakeDriver implements Driver {
     await this.#beforeCall("destroy", device);
     this.#requireDevice(device);
     this.#devices.delete(device.deviceId);
+    this.#destroyed.add(device.deviceId);
     this.#deviceFiles.delete(device.deviceId);
     this.#managedReality = removeManagedDevice(this.#managedReality, device.deviceId);
   }
@@ -597,14 +606,18 @@ export class FakeDriver implements Driver {
     if (this.#managedReality !== undefined) {
       return cloneReality(this.#managedReality);
     }
+    const devices = [...this.#devices.entries()].map(([deviceId, status]) => ({
+      address: this.#addressOf(deviceId, this.#bootCounts.get(deviceId) ?? 0),
+      deviceId,
+      driverData: { fakeDeviceId: deviceId },
+      runState: runStateFor(status),
+    }));
+    // why: both real drivers list every running device of theirs as a process too.
     return {
-      devices: [...this.#devices.entries()].map(([deviceId, status]) => ({
-        address: this.#addressOf(deviceId, this.#bootCounts.get(deviceId) ?? 0),
-        deviceId,
-        driverData: { fakeDeviceId: deviceId },
-        runState: runStateFor(status),
-      })),
-      processes: [],
+      devices,
+      processes: devices
+        .filter((device) => device.runState === "running")
+        .map(({ runState: _runState, ...device }) => device),
     };
   }
 
@@ -695,6 +708,7 @@ export class FakeDriver implements Driver {
       defaultRuntime: newestVersion(this.#availableOsVersions),
       ...(this.#images === undefined ? {} : { images: [...this.#images] }),
       ...(this.#customModels === undefined ? {} : { customModels: [...this.#customModels] }),
+      ...(this.#modelDetails === undefined ? {} : { modelDetails: { ...this.#modelDetails } }),
       ...(this.#slimCategories === undefined ? {} : { slimCategories: [...this.#slimCategories] }),
       modelAliases: { ...this.#modelAliases },
       modelClasses: { ...this.#modelClasses },
@@ -721,8 +735,12 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  leaseEnvironment(_device: DriverDevice): Readonly<Record<string, string>> {
-    return this.#leaseEnvironment;
+  // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.
+  leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {
+    if (!isPhysicalDriverDevice(device)) return this.#leaseEnvironment;
+    return this.platform === "ios"
+      ? { SIMLOCK_DEVICE_UDID: device.deviceId }
+      : { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
   }
 
   async passthrough(
@@ -829,9 +847,9 @@ function runStateFor(status: "provisioned" | "ready" | "shutdown"): ObservedRunS
     case "ready":
       return "running";
     case "shutdown":
-      return "stopped";
+    // why: a device no boot has started is stopped to both real drivers: a new simulator is `Shutdown`, a new AVD has no emulator.
     case "provisioned":
-      return "transitioning";
+      return "stopped";
   }
 }
 

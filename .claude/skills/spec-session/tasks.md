@@ -1,27 +1,26 @@
 # Stage 5: tasks
 
-The design is approved. A task adds nothing to it: it names the rows it
+The design is settled. A task adds nothing to it: it names the rows it
 delivers and says how its PR is checked. The maintainer is asked again
 only for a finding that needs a decision.
 
 ## Write
 
-One body per task from `docs/internal/templates/task.md`, in dependency
-order.
+One body per task, in dependency order, started from the task skeleton
+(`toolchain.md`), which fills Part of, Rows, Tests ids and Depends on.
 
-- Rows: every row whose Task cell names the task, and the Existing code
-  rows it must handle.
-- Tests: one line per Behaviours row of the task, starting with its id.
+- Rows: add an Existing code row the task must handle that its Handled by
+  cell does not name.
 - Facts: only what no row of the parent holds. A command, flag, output
   shape or fixture a Tests line uses is run on `main`, or checked to
   exist, and cited.
-- Depends on: the task of every Stored state or Interfaces row it uses;
-  and a task, of this feature or another, that changes the same function
-  or lines, or trips the same project check in `toolchain.md`. Tasks that
-  only add to one file in different places run at once.
-- Done when: lines a reviewer can check with the commands `toolchain.md`
-  lets an agent run; one that needs the slow lane says so and names its
-  test.
+- Depends on: add a task, of this feature or another, that changes the
+  same function or lines, or trips the same project check in
+  `toolchain.md`, with `because: <symbol or file>`. Tasks that only add
+  to one file in different places run at once.
+- Done when: lines a reviewer can check from the diff, the suite or a
+  command of `toolchain.md`; one that needs the slow lane says so and
+  names its test.
 - Retired words: every word whose meaning the task ends.
 - Nothing `always-in-scope.md` covers.
 
@@ -56,13 +55,14 @@ post it with a `Spec updated: ...` comment.
 ## Set ready
 
 When the lint is clean and the check says `Verdict: ready` or the
-maintainer accepted what is left:
+maintainer accepted what is left (never start `deliver`):
 
 ```bash
 gh issue edit <task> --add-label task:ready --remove-label task:draft
 gh issue edit <feature> --add-label feature:planned --remove-label feature:spec
 ```
 
-End with the task table (number, what it delivers, Depends on), the chain
-line of `node .agents/scripts/runnable.mjs <feature>`, and every decision
-taken since the approval.
+Post on the feature, and end with, the task table (number, what it
+delivers, Depends on), the chain line of
+`node .agents/scripts/runnable.mjs <feature>`, and every decision since
+the design was settled.

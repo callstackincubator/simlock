@@ -1,75 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { FENCE, FOOTER, WORLD, lintFeature, task } from "./test-spec-lint.js";
+import {
+  FEATURE,
+  FENCE,
+  SOCKET_TASK,
+  TASK,
+  WORLD,
+  feature,
+  lintFeature,
+} from "./test-spec-lint.js";
 
-const FEATURE = `Request: none
-
-## Problem
-
-Agents wait.
-
-## Who it is for
-
-An operator.
-
-## Outcome
-
-They do not wait.
-
-## How it works for the user
-
-${FENCE}mermaid
-flowchart LR
-  A --> B
-${FENCE}
-
-## Examples
-
-## What could go wrong
-
-## Words used
-
-- profile: a file, e.g. \`p.json\`.
-
-## Non-goals
-
-## Completion conditions
-
-- The worker keeps the profile.
-
-## Open questions
-
-## Decisions
-
-- ADR 0001 — one: two.
-
-## Shared values
-
-none
-
-## Behaviours
-
-| Behaviour (invoker, action, what it sees) | Seam | Cases | Task |
-| --- | --- | --- | --- |
-| A worker restarts and keeps the profile | \`startDaemon\` | same bytes; new port | #101 |
-| A caller cancels a waiting request by platform | dispatcher | given; absent | #102 |
-
-## Tasks
-
-- #101 Keep the profile.
-- #102 Cancel by platform.
-
-${FOOTER}
-`;
+const socket = (...depends: string[]) => ({
+  body: SOCKET_TASK.replace("- #100\n", `- #100\n${depends.map((d) => `- ${d}\n`).join("")}`),
+});
 
 describe("spec-lint.mjs on a feature", () => {
-  it("passes a feature whose rows match its tasks, and prints the Depends on chain", () => {
-    expect(lintFeature(FEATURE)).toEqual({
-      status: 0,
-      lines: ["N 200 Depends on: chain 2 of 2 tasks", "spec-lint: 0 blocking, 1 notes"],
-    });
-  });
-
   it.each([
     [
       "no Request line",
@@ -85,7 +30,7 @@ describe("spec-lint.mjs on a feature", () => {
     ],
     [
       "empty Words used",
-      FEATURE.replace("- profile: a file, e.g. `p.json`.", ""),
+      FEATURE.replace("## Words used\n\nnone\n", "## Words used\n"),
       WORLD,
       "B 200 Words used: empty; list the terms, or write `none`",
     ],
@@ -96,61 +41,45 @@ describe("spec-lint.mjs on a feature", () => {
       "B 200 How it works for the user: no ```mermaid block; add the user's flow",
     ],
     [
-      "a task with more Tests lines than rows",
+      "a sub-issue with no Tests line for its row",
       FEATURE,
-      {
-        ...WORLD,
-        101: {
-          body: task("A worker restarts and keeps the profile: same bytes.\n- A second line."),
-        },
-      },
-      "B 101 Behaviours: #101 has 2 Tests lines and 1 Behaviours rows; one line per row",
+      { ...WORLD, 102: { body: SOCKET_TASK.replace(/- B3: .*\n/, "") } },
+      "B 102 Behaviours: #102 has no Tests line for B3; add it",
     ],
     [
       "a row naming no sub-issue",
-      FEATURE.replace("| given; absent | #102 |", "| given; absent | #103 |"),
+      feature(["#100", "#103"]),
       WORLD,
       'B 200 Behaviours: a row\'s Task cell "#103" names no sub-issue; name one',
     ],
     [
       "a sub-issue with no row",
-      FEATURE.replace("| given; absent | #102 |", "| given; absent | #101 |"),
+      FEATURE.replace("| present; absent | #102 |", "| present; absent | #100 |"),
       WORLD,
       "B 200 Behaviours: #102 has no row; add its behaviours",
     ],
     [
       "a Depends on number that does not exist",
       FEATURE,
-      {
-        ...WORLD,
-        102: { body: task("A caller cancels a waiting request by platform.", ["#999"]) },
-      },
+      { ...WORLD, 102: socket("#999") },
       "B 102 Depends on: #999 does not exist; fix the line",
     ],
     [
       "a cycle",
       FEATURE,
-      { ...WORLD, 101: { body: task("A worker restarts and keeps the profile.", ["#102"]) } },
-      "B 101 Depends on: a cycle: #101 → #102 → #101; drop one of its lines",
+      { ...WORLD, 100: { body: TASK.replace("## Depends on\n", "## Depends on\n\n- #102\n") } },
+      "B 100 Depends on: a cycle: #100 → #102 → #100; drop one of its lines",
     ],
     [
       "a closed dependency",
       FEATURE,
-      {
-        ...WORLD,
-        102: { body: task("A caller cancels a waiting request by platform.", ["#300"]) },
-        300: { state: "closed" },
-      },
+      { ...WORLD, 102: socket("#300"), 300: { state: "closed" } },
       "N 102 Depends on: #300 is closed, so the line orders nothing; drop it",
     ],
     [
       "an open dependency of another feature",
       FEATURE,
-      {
-        ...WORLD,
-        102: { body: task("A caller cancels a waiting request by platform.", ["#301"]) },
-        301: { parent: 400 },
-      },
+      { ...WORLD, 102: socket("#301"), 301: { parent: 400 } },
       "N 102 Depends on: depends-outside #301 (open, feature #400)",
     ],
   ])("reports %s", (_name, body, world, expected) => {

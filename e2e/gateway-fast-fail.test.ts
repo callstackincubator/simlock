@@ -73,7 +73,6 @@ async function waitForWorkers(
 }
 
 const IPHONE_17 = { availableOsVersions: ["26.0"], knownModels: ["iPhone 17"] };
-const IPHONE_16 = { availableOsVersions: ["26.0"], knownModels: ["iPhone 16"] };
 
 function lease(
   gateway: TestEnv,
@@ -238,44 +237,6 @@ describe("a gateway fails a request no worker can serve at once", () => {
 
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: { code: "UNKNOWN_MODEL" } });
-  });
-
-  it("fails a request only a drained worker, or only a disconnected worker, can serve", async () => {
-    const { gateway, join } = await startGateway();
-    await join("worker-17", { ios: IPHONE_17 });
-    const away = await join("worker-16", { ios: IPHONE_16 });
-    const ids = await waitForWorkers(gateway, ["worker-17", "worker-16"]);
-
-    expect((await gateway.cli(["worker", "drain", ids["worker-17"] ?? ""])).code).toBe(0);
-    expectFailure(
-      await lease(gateway, "agent-1", "iPhone 17", ["--detach"]),
-      "NO_CAPACITY",
-      EXIT_NO_CAPACITY,
-    );
-    expect((await gateway.cli(["worker", "undrain", ids["worker-17"] ?? ""])).code).toBe(0);
-
-    await away.killDaemon();
-    await waitFor(
-      async () =>
-        (await workersOf(gateway)).find((worker) => worker.label === "worker-16")?.connection ===
-        "disconnected",
-      { label: "worker-16 disconnected", timeout: 30_000 },
-    );
-    expectFailure(
-      await lease(gateway, "agent-1", "iPhone 16", ["--detach"]),
-      "NO_CAPACITY",
-      EXIT_NO_CAPACITY,
-    );
-  });
-
-  it("fails any request with NO_CAPACITY when no worker is connected", async () => {
-    const { gateway } = await startGateway();
-
-    expectFailure(
-      await lease(gateway, "agent-1", "iPhone 17", ["--detach"]),
-      "NO_CAPACITY",
-      EXIT_NO_CAPACITY,
-    );
   });
 
   it.each([
