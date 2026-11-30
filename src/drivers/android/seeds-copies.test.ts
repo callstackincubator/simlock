@@ -95,6 +95,31 @@ class CopyRecordingFilesystem extends MemoryFilesystem {
   }
 }
 
+/** why: holds the make of the seed open at its first filesystem step, so a test can add callers and abort a signal while it runs. */
+class HeldMakeFilesystem extends CopyRecordingFilesystem {
+  #gate: Promise<void> | undefined;
+  #onStarted: (() => void) | undefined;
+
+  holdMake(): { readonly started: Promise<void>; readonly release: () => void } {
+    let release = () => {};
+    this.#gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      this.#onStarted = resolve;
+    });
+    return { started, release };
+  }
+
+  override async mkdirp(path: string, options?: Parameters<MemoryFilesystem["mkdirp"]>[1]) {
+    if (path === seedHome) {
+      this.#onStarted?.();
+      await this.#gate;
+    }
+    return super.mkdirp(path, options);
+  }
+}
+
 class CopyFailureFilesystem extends MemoryFilesystem {
   readonly #message: string;
 
@@ -550,6 +575,89 @@ describe("Seeds", () => {
       expect(harness.database.prepare("SELECT state FROM android_source_data").all()).toEqual([
         { state: "making" },
       ]);
+    });
+
+    it("keeps a make running for a caller with no signal, cancels it for callers that all have the aborted signal, and makes a new seed for a caller that comes after the abort", async () => {
+      const stage = seedStages();
+      const secondHome = join(sources, "seed_four");
+      const reason = new Error("stop");
+      const creations = (harness: Awaited<ReturnType<typeof seedHarness>>) =>
+        harness.runner.calls.filter((call) => call.args[0] === "create").length;
+      const hangsAtSync = [
+        stage.version,
+        stage.create,
+        stage.devices,
+        ...stage.firstBoot,
+        { ...stage.sync, hangs: true },
+      ];
+      const reachedSync = (harness: Awaited<ReturnType<typeof seedHarness>>) =>
+        vi.waitFor(() =>
+          expect(harness.runner.calls.some((call) => call.args.includes("sync"))).toBe(true),
+        );
+      const settled = (promise: Promise<unknown>) =>
+        promise.then(
+          () => "resolved",
+          (error: unknown) => error,
+        );
+
+      for (const waiter of ["provision", "ensureSeed"] as const) {
+        const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
+        const harness = await seedHarness(
+          [
+            ...makingTheSeed(),
+            // why: the waiting call finds the made seed and checks it is not stale.
+            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
+          ],
+          { filesystem },
+        );
+        const held = filesystem.holdMake();
+        const controller = new AbortController();
+        const maker = settled(harness.seeds.provision(harness.spec, { signal: controller.signal }));
+        await held.started;
+        const waiting =
+          waiter === "provision"
+            ? harness.seeds.provision(harness.spec)
+            : harness.seeds.ensureSeed(harness.spec);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        controller.abort(reason);
+        held.release();
+
+        await expect(waiting, waiter).resolves.toBeDefined();
+        expect(await maker, waiter).toBe(reason);
+        expect(creations(harness), waiter).toBe(1);
+        expect(filesystem.copies, `${waiter}: only the waiting call copied`).toHaveLength(
+          waiter === "provision" ? 1 : 0,
+        );
+      }
+
+      const sameSignal = await seedHarness(hangsAtSync);
+      const shared = new AbortController();
+      const first = settled(sameSignal.seeds.provision(sameSignal.spec, { signal: shared.signal }));
+      await reachedSync(sameSignal);
+      const second = settled(
+        sameSignal.seeds.provision(sameSignal.spec, { signal: shared.signal }),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      shared.abort(reason);
+      expect([await first, await second], "both calls with the aborted signal").toEqual([
+        reason,
+        reason,
+      ]);
+      expect(creations(sameSignal), "one make only").toBe(1);
+
+      const later = await seedHarness([...hangsAtSync, ...makingTheSeed(secondHome)], {
+        ids: ["one", "two", "three", "four", "five"],
+      });
+      await writeSeedFiles(later.filesystem, secondHome);
+      const aborted = new AbortController();
+      const cancelled = settled(later.seeds.provision(later.spec, { signal: aborted.signal }));
+      await reachedSync(later);
+      aborted.abort(reason);
+      const arriving = later.seeds.provision(later.spec);
+      expect(await cancelled).toBe(reason);
+      await expect(arriving, "a call with no signal after the abort").resolves.toBeDefined();
+      expect(creations(later), "the later call made its own seed").toBe(2);
     });
 
     it("waits for the seed's emulator to exit after killing it before removing the folder of a failed make (#1765)", async () => {
