@@ -309,7 +309,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     this.#sessionsByTenant = true;
   }
 
-  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   enforceIssuedIds(): void {
     this.#issuedIdsEnforced = true;
   }
