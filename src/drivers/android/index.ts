@@ -301,6 +301,7 @@ export class AndroidDriver implements Driver {
     });
     this.#catalog = new Catalog({
       avdmanager: sdk.avdmanager,
+      clock: options.clock,
       avdmanagerEnv: () => this.#adbTools.env(),
       deviceProfileSources: options.deviceProfileSources,
       env: options.env,

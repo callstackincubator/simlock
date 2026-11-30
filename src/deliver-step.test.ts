@@ -1,0 +1,1158 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+// @ts-expect-error why: a plain script with no types
+import { answerTo, readState } from "../.agents/scripts/deliver-step.mjs";
+import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", ".agents", "scripts");
+const BASE = "b".repeat(40);
+const sha = (n: number) => String(n).repeat(40);
+const SHAS = (head: string, mergeable = "true", baseRef = "main", stack = "") =>
+  `base ${BASE}\nmerge-base ${BASE}\nhead ${head}\nbase-ref ${baseRef}\nmergeable ${mergeable}\ndraft true\nci pending for ${head}\n${stack}`;
+
+interface Given {
+  readonly report?: string;
+  readonly lenses?: number;
+  readonly head?: string;
+  readonly mergeable?: string;
+  readonly triage?: string;
+  readonly baseRef?: string;
+  readonly stack?: string;
+  readonly shas?: string;
+  readonly source?: string;
+  readonly decisions?: readonly string[];
+  readonly fixes?: readonly string[];
+  readonly flags?: Readonly<Record<string, unknown>>;
+}
+
+// why: an agent's output file is its transcript, whose Agent calls are the lens runs.
+function transcript(report: string, lenses: number): string {
+  const lens = { type: "tool_use", name: "Agent", input: { subagent_type: "code-reviewer" } };
+  const records = [
+    { type: "user", message: { content: "ledger: pr=9 issue=7 stage=review" } },
+    ...Array.from({ length: lenses }, () => ({ type: "assistant", message: { content: [lens] } })),
+    { type: "assistant", message: { content: [{ type: "text", text: report }] } },
+  ];
+  return records.map((r) => JSON.stringify(r)).join("\n");
+}
+
+// why: one delivery of task #7 with nothing read from GitHub: the Status text is carried from one
+// step to the next as the PR body would carry it. Each report comes from a file of its own unless
+// a case names the file.
+function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
+  let status = "";
+  let files = 0;
+  const answer = (given: Given = {}): string => {
+    const {
+      report,
+      lenses,
+      head = sha(1),
+      mergeable,
+      baseRef,
+      stack,
+      triage = "none\n",
+      ...asked
+    } = given;
+    const raw = report !== undefined && lenses !== undefined ? transcript(report, lenses) : report;
+    files += 1;
+    const out = answerTo({
+      n: from.n ?? "7",
+      pr: from.pr ?? null,
+      branch,
+      status,
+      raw: raw ?? null,
+      source: `/out/${files}.output`,
+      shas: given.shas ?? SHAS(head, mergeable, baseRef, stack),
+      triage,
+      ...asked,
+    });
+    status = out.status;
+    return out.lines.join("\n");
+  };
+  // why: the first line of an answer says what it is; a spawn's stage is on its ledger line.
+  const next = (given: Given = {}) => {
+    const lines = answer(given).split("\n");
+    const tag = /stage=(\S+) round=(\S+)/.exec(lines.find((l) => l.startsWith("ledger:")) ?? "");
+    return tag === null ? lines[0] : `${lines[0]} ${tag[1]} ${tag[2]}`;
+  };
+  return { answer, next, status: () => status };
+}
+
+const implementer = (mode: string, rest = "") =>
+  `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: 1111111\nAssessment: complete\ntests: 2/2  cycles: 2/2\n${rest}run: pass  ci: unchecked\n`;
+const BUILD = implementer("build");
+const AUDIT = implementer("audit", "hardware: none\n");
+const FIX = implementer("fix");
+
+interface Review {
+  readonly fix?: string;
+  readonly rerun?: string;
+  readonly assessment?: string;
+  readonly needs?: string;
+}
+const review = (round: string, commit: string, r: Review = {}) =>
+  [
+    `PR: #9  Round: ${round}  Kind: full  Commit: ${commit}`,
+    `Assessment: ${r.assessment ?? "complete"}`,
+    "Spec review: 0 findings (0 blocking)  Code review: 1 findings (1 blocking)  Claims review: skipped",
+    `Fix: ${r.fix ?? "none"}`,
+    "Ledger: R1 code, probe fails, open",
+    `Spec needs: ${r.needs ?? "none"}`,
+    `Rerun: ${r.rerun ?? "none"}`,
+    "Why: the fix needs a check",
+    "Findings file: /tmp/review-9/findings.json",
+  ].join("\n");
+const R1_FIX = "R1 code: src/x.ts:12 the lease is freed twice [testing 2] behavior";
+const hardware = (result: string, rest = "Lines: 3 pass\nEvidence: none") =>
+  `PR: #9  Hardware: ${result}\nRan: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run\n${rest}`;
+
+// why: a delivery that reached a passed round 1 with the audit naming Done when line 3 for the lane.
+function reviewed(hardwareLine = "hardware: none\n") {
+  const d = delivery();
+  d.answer({ report: BUILD });
+  d.answer({ report: implementer("audit", hardwareLine) });
+  return { ...d, passed: d.next({ report: review("1", sha(1)) }) };
+}
+
+// why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
+// the two scripts' output are files in a folder of the case's own.
+function command(branch = "task/7", pr = "9", opened = false) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  const offline = ["--status-file", join(dir, "status.md"), "--state-dir", join(dir, "pending")];
+  offline.push("--branch", branch, "--shas-file", file("shas.txt", SHAS(sha(1))));
+  const run = (...args: string[]) => {
+    const triage = args.includes("--triage-file")
+      ? []
+      : ["--triage-file", file("none.txt", "none\n")];
+    // why: GitHub knows the PR once it is opened; offline, its Status file says so.
+    const known = opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
+    const out = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
+      { encoding: "utf8" },
+    );
+    return { status: out.status, stdout: out.stdout.trim(), stderr: out.stderr.trim() };
+  };
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+  return {
+    file,
+    run,
+    seedStatus: (text: string) => writeFileSync(join(dir, "status.md"), text),
+    seedPending: (issue: number, text: string) => {
+      mkdirSync(join(dir, "pending"), { recursive: true });
+      writeFileSync(join(dir, "pending", `${issue}.md`), text);
+    },
+    status: () => read(join(dir, "status.md")) ?? "",
+    pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
+  };
+}
+
+// why: every step is a node process, and each case walks a delivery of up to twenty steps.
+describe("deliver-step.mjs", { timeout: 120_000 }, () => {
+  it("prints, for every stage it starts, a prompt the tool guard accepts", () => {
+    const guard = (stdout: string) => {
+      const lines = stdout.split("\n");
+      const at = lines.indexOf("prompt:");
+      const input = {
+        subagent_type: lines[0]?.replace("spawn: ", ""),
+        description: lines[1]?.replace("description: ", ""),
+        prompt: lines.slice(at + 1).join("\n"),
+        run_in_background: true,
+      };
+      const out = spawnSync(process.execPath, [join(SCRIPTS, "tool-guard.mjs")], {
+        input: JSON.stringify({ tool_name: "Agent", tool_input: input }),
+        encoding: "utf8",
+      });
+      return `${lines[at + 1]} -> ${out.status === 0 ? "accepted" : out.stderr.trim()}`;
+    };
+    const d = delivery();
+    const refactor = delivery("refactor/7");
+    const again = implementer("build", "remaining:\n  B2: a second lease is refused\n");
+
+    expect(
+      [
+        d.answer(),
+        refactor.answer(),
+        d.answer({ report: again.replace("cycles: 2/2", "cycles: 1/2") }),
+        d.answer({ report: BUILD }),
+        d.answer({ report: implementer("audit", "hardware: 3\n") }),
+        d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) }),
+        d.answer({ report: FIX, head: sha(2) }),
+        d.answer({ report: review("2", sha(2)), head: sha(2) }),
+        d.answer({ report: hardware("fail", "Lines: 3 fail\nEvidence: boots: expected 1") }),
+        d.answer({ report: implementer("hardware-fix"), head: sha(3) }),
+        d.answer({ report: hardware("pass"), head: sha(3) }),
+      ].map(guard),
+    ).toEqual([
+      "ledger: pr=- issue=7 stage=build round=- role=implementer lens=- -> accepted",
+      "ledger: pr=- issue=7 stage=build round=- role=implementer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=build round=- role=implementer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=audit round=- role=implementer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=review round=1 role=reviewer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=fix round=1 role=implementer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=review round=2 role=reviewer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=hardware round=- role=hardware-verifier lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=hardware-fix round=- role=implementer lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=hardware round=- role=hardware-verifier lens=- -> accepted",
+      "ledger: pr=9 issue=7 stage=review round=fix-check role=reviewer lens=- -> accepted",
+    ]);
+  });
+
+  it("writes each prompt whole: the SHAs pr-shas.sh printed, the findings, the ledger and what the last report left", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+
+    expect(d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) })).toBe(
+      [
+        "spawn: implementer",
+        "description: #7 implement fix",
+        "prompt:",
+        "ledger: pr=9 issue=7 stage=fix round=1 role=implementer lens=-",
+        "issue: 7",
+        "branch: task/7",
+        "pr: 9",
+        "mode: fix",
+        `base-sha: ${BASE}`,
+        `merge-base: ${BASE}`,
+        `head: ${sha(1)}`,
+        `previous: ${sha(1)}`,
+        "findings: /tmp/review-9/findings.json",
+        "fixes:",
+        `  ${R1_FIX}`,
+        "resolution-ledger:",
+        "  R1 code, probe fails, open",
+      ].join("\n"),
+    );
+    expect(d.answer({ report: FIX, head: sha(2) })).toBe(
+      [
+        "spawn: reviewer",
+        "description: #7 review r2",
+        "prompt:",
+        "ledger: pr=9 issue=7 stage=review round=2 role=reviewer lens=-",
+        "issue: 7",
+        "branch: task/7",
+        "pr: 9",
+        "round: 2",
+        `base-sha: ${BASE}`,
+        `merge-base: ${BASE}`,
+        `head: ${sha(2)}`,
+        `previous: ${sha(1)}`,
+        "findings: /tmp/review-9/findings.json",
+        "resolution-ledger:",
+        "  R1 code, probe fails, open",
+      ].join("\n"),
+    );
+  });
+
+  it("builds again while a report lists remaining lines and built a cycle, and parks a run that built none", () => {
+    const d = delivery();
+    const short = implementer("build", "remaining:\n  B2: a second lease is refused\n");
+
+    expect(d.answer({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toContain(
+      "mode: build\nremaining:\n  B2: a second lease is refused",
+    );
+    expect(d.next({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toBe(
+      "park: the build built no cycle since its last run: complete",
+    );
+    expect(delivery().next({ report: BUILD })).toBe("spawn: implementer audit -");
+  });
+
+  it.each([
+    [
+      "build",
+      implementer("build").replace(
+        "Assessment: complete",
+        "Assessment: incomplete — no Windows host",
+      ),
+    ],
+    [
+      "audit",
+      implementer("audit", "open:\n  the lint run was not run\n").replace(
+        "Assessment: complete",
+        "Assessment: incomplete — no Windows host",
+      ),
+    ],
+  ])(
+    "asks for a decision when a %s says it is incomplete, and goes on only on one",
+    (mode, report) => {
+      const d = delivery();
+      if (mode === "audit") d.answer({ report: BUILD });
+
+      expect(d.answer({ report, source: "/out/same.output" })).toMatch(
+        new RegExp(`^decide: the ${mode} reports incomplete — no Windows host\\.`),
+      );
+      expect(
+        d.next({ report, source: "/out/same.output", decisions: ["go on: CI runs Windows"] }),
+      ).toBe(mode === "build" ? "spawn: implementer audit -" : "spawn: reviewer review 1");
+    },
+  );
+
+  it("takes an implementer report with no Assessment line as complete", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+
+    expect(d.next({ report: AUDIT.replace("Assessment: complete\n", "") })).toBe(
+      "spawn: reviewer review 1",
+    );
+  });
+
+  it("refuses a report of another issue or PR and keeps this delivery's state", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    const status = d.status();
+
+    expect(() =>
+      d.answer({
+        report: BUILD.replace(
+          "issue: 7  branch: task/7  pr: 9",
+          "issue: 8  branch: task/8  pr: 12",
+        ),
+      }),
+    ).toThrow("the report is #8's (PR #12), not #7's (PR #9)");
+    expect(() => d.answer({ report: review("1", sha(1)).replace("PR: #9", "PR: #12") })).toThrow(
+      "the report is #7's (PR #12)",
+    );
+    expect(d.status()).toBe(status);
+  });
+
+  it("refuses to answer when pr-shas.sh could not read the PR's commits", () => {
+    const d = delivery();
+
+    expect(() =>
+      d.answer({ report: BUILD, shas: "base unknown\nmerge-base unknown\nhead unknown\n" }),
+    ).toThrow("pr-shas.sh could not read #9's commits: run this again");
+  });
+
+  it("starts an ADR PR at review round 1 and finishes it with code and claims skipped, in its stack", () => {
+    const d = delivery("feature/5-adr", { n: "8", pr: 8 });
+
+    expect(d.answer().split("\n").slice(3, 6)).toEqual([
+      "ledger: pr=8 issue=5 stage=review round=1 role=reviewer lens=-",
+      "issue: 5",
+      "branch: feature/5-adr",
+    ]);
+    expect(
+      d
+        .answer({ report: review("1", sha(1)).replace("PR: #9", "PR: #8") })
+        .split("\n")
+        .slice(2),
+    ).toEqual([
+      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --skipped code,claims`,
+      "3. gh pr ready 8",
+      "4. the PR waits in its feature's stack: no gate",
+    ]);
+  });
+
+  it("starts a refactor in its own mode and reviews it with no audit", () => {
+    const d = delivery("refactor/7");
+
+    expect(d.answer()).toContain("mode: refactor");
+    expect(d.next({ report: implementer("refactor") })).toBe("spawn: reviewer review 1");
+  });
+
+  it.each<[string, Given, string]>([
+    [
+      "a failure ci-triage calls reach",
+      { triage: "reach src/a.test.ts > frees (CI run 5)\n" },
+      "  ci: src/a.test.ts > frees (CI run 5)",
+    ],
+    [
+      "a failed job, with its log lines",
+      { triage: "reach job Lint (CI run 5)\n  src/a.ts:3 x\n" },
+      "  ci: job Lint (CI run 5)\n  ci:   src/a.ts:3 x",
+    ],
+    ["a branch GitHub cannot merge", { mergeable: "false" }, "  stack: merge origin/main"],
+  ])("sends %s to a fix run before round 1", (_name, given, fixes) => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+
+    expect(d.answer({ report: AUDIT, ...given }).split("fixes:\n")[1]).toBe(fixes);
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review 1");
+  });
+
+  it.each([
+    [
+      "stale",
+      "stale: run 5 is aaaaaaa, head is 1111111; checks for the head are pending\nreach src/a.test.ts > frees (CI run 5)\n",
+    ],
+    ["flaky", "flaky src/a.test.ts > frees (CI run 5)\nrerun 5\n"],
+    ["unknown, the first time", "unknown src/a.test.ts > frees (CI run 5)\nrerun 5\n"],
+  ])("starts no fix run for a CI failure that is %s", (_name, triage) => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+
+    expect(d.next({ report: AUDIT, triage })).toBe("spawn: reviewer review 1");
+  });
+
+  it("sends an unknown CI failure to the fix run when it is red at a second step", () => {
+    const d = delivery();
+    const triage = "unknown src/a.test.ts > frees (CI run 5)\nrerun 5\n";
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT, triage });
+
+    expect(d.answer({ report: review("1", sha(1)), triage })).toContain(
+      "mode: fix\n" +
+        `base-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
+        "findings: /tmp/review-9/findings.json\nfixes:\n  ci: src/a.test.ts > frees (CI run 5)",
+    );
+  });
+
+  it("follows review findings with a fix run and the check its Rerun line names, then parks past one extension", () => {
+    const d = delivery();
+    const found = (round: string, n: number, rerun: string) =>
+      d.next({ report: review(round, sha(n), { fix: R1_FIX, rerun }), head: sha(n) });
+    const fixed = (n: number) => d.next({ report: FIX, head: sha(n) });
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+
+    expect([
+      found("1", 1, "round 2"),
+      fixed(2),
+      found("2", 2, "fix-check"),
+      fixed(3),
+      found("fix-check", 3, "none"),
+      fixed(4),
+      found("fix-check", 4, "none"),
+    ]).toEqual([
+      "spawn: implementer fix 1",
+      "spawn: reviewer review 2",
+      "spawn: implementer fix 2",
+      "spawn: reviewer review fix-check",
+      "spawn: implementer fix fix-check",
+      "spawn: reviewer review fix-check",
+      "park: 1 blocking findings open after the last check",
+    ]);
+  });
+
+  it("takes no extension past the first fix-check while a Spec needs is open", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }) });
+    d.answer({ report: FIX, head: sha(2) });
+    const open = { fix: R1_FIX, needs: "whether a freed lease may be renewed" };
+
+    expect(d.answer({ report: review("fix-check", sha(2), open), head: sha(2) })).toBe(
+      "decide: whether a freed lease may be renewed",
+    );
+    expect(
+      d.next({ report: review("fix-check", sha(2), open), head: sha(2), decisions: ["no"] }),
+    ).toBe("park: 2 blocking findings open after the last check");
+  });
+
+  it.each([
+    ["round 1", "1"],
+    ["round 2", "2"],
+  ])(
+    "runs a %s that reported incomplete with no lens started once more, and parks when that is incomplete too",
+    (_name, round) => {
+      const d = delivery();
+      const incomplete = review(round, sha(1), { assessment: "incomplete — I ran no lenses" });
+      d.answer({ report: BUILD });
+      d.answer({ report: AUDIT });
+      if (round === "2") {
+        d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
+        d.answer({ report: FIX });
+      }
+
+      expect(d.next({ report: incomplete, lenses: 0 })).toBe(`spawn: reviewer review ${round}`);
+      expect(d.next({ report: `${incomplete}\nagain`, lenses: 0 })).toBe(
+        `park: review round ${round} is incomplete: incomplete — I ran no lenses`,
+      );
+    },
+  );
+
+  it.each([
+    ["started a lens", { lenses: 2 }, "1"],
+    ["came as text, its lens runs unknown", {}, "1"],
+    ["is a fix-check", { lenses: 0 }, "fix-check"],
+  ])("parks an incomplete review that %s", (_name, given, round) => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    const report = review(round, sha(1), { assessment: "incomplete — the build failed" });
+
+    expect(d.next({ report, ...given })).toMatch(/^park: review .* is incomplete/);
+  });
+
+  it("asks for a decision on a spec need, and has the choice built before the next check", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    const audit = implementer("audit", "open:\n  spec needs: what a drained worker answers\n");
+
+    expect(d.answer({ report: audit })).toBe("decide: spec needs: what a drained worker answers");
+    expect(d.answer({ report: audit, decisions: ["it answers UNKNOWN_MODEL"] })).toContain(
+      "mode: fix\ndecision: it answers UNKNOWN_MODEL\n" +
+        `base-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\n` +
+        "fixes:\n  spec: what a drained worker answers",
+    );
+    expect(d.next({ report: FIX })).toBe("spawn: reviewer review 1");
+  });
+
+  it("ends a passed review with the commands that are left: the ledger with its rounds, ready, the gate", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }) });
+    d.answer({ report: FIX, head: sha(2) });
+
+    expect(d.answer({ report: review("fix-check", sha(2)), head: sha(2) })).toBe(
+      [
+        "finish:",
+        "1. tick every Done when line in the PR body",
+        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
+        "3. gh pr ready 9",
+        "4. .agents/scripts/merge-pr.sh 9",
+      ].join("\n"),
+    );
+  });
+
+  it.each<[string, Given, Given]>([
+    ["given --stacked on the first call only", { flags: { stacked: true } }, {}],
+    ["based on another task's branch", {}, { baseRef: "task/6" }],
+  ])("leaves a stacked PR in its stack when it is %s", (_name, first, later) => {
+    const d = delivery();
+    d.answer(first);
+    d.answer({ report: BUILD, ...later });
+    d.answer({ report: AUDIT, ...later });
+
+    expect(
+      d
+        .answer({ report: review("1", sha(1)), ...later })
+        .split("\n")
+        .at(-1),
+    ).toBe("4. the PR waits in its feature's stack: no gate");
+  });
+
+  it("sends a stacked PR back from the stack's gate through a sync and the gate of the stack's top", () => {
+    const d = delivery();
+    const top = { flags: { stacked: true }, stack: "stack #8 -> #9 -> #10\n" };
+    const red = "not merged: CI not green on PR #9: fail Unit tests;";
+    d.answer({ report: BUILD, ...top });
+    d.answer({ report: AUDIT, ...top });
+    d.answer({ report: review("1", sha(1)), ...top });
+
+    expect(
+      d.answer({ report: red, ...top, triage: "unknown src/a.test.ts > x (CI run 5)\nrerun 5\n" }),
+    ).toBe("gate: .agents/scripts/merge-pr.sh 10");
+    expect(d.next({ report: red, ...top })).toBe("spawn: implementer fix 1");
+    d.answer({ report: FIX, head: sha(2), ...top });
+    expect(
+      d
+        .answer({ report: review("fix-check", sha(2)), head: sha(2), ...top })
+        .split("\n")
+        .slice(4),
+    ).toEqual(["4. .agents/scripts/stack-sync.sh 10", "5. .agents/scripts/merge-pr.sh 10"]);
+  });
+
+  it("finishes a refactor's ledger without a spec review", () => {
+    const refactor = delivery("refactor/7");
+    refactor.answer({ report: implementer("refactor").replace("task/7", "refactor/7") });
+
+    expect(refactor.answer({ report: review("1", sha(1)) })).toContain(
+      `--round 1:${sha(1)} --skipped spec\n`,
+    );
+  });
+
+  it("runs the slow lane for the lines the audit named, a hardware-fix per failed run, and one fix-check over the loop", () => {
+    const d = reviewed("hardware: 3\n");
+    const evidence = "Lines: 3 fail\nEvidence: boots once: expected 1 to be 2";
+    const fixed = implementer(
+      "hardware-fix",
+      'open:\n  base fails: e2e/slow-b.test.ts "x" at bbb #12\n',
+    );
+
+    expect(d.passed).toBe("spawn: hardware-verifier hardware -");
+    expect(d.answer({ report: hardware("fail", evidence) })).toContain(
+      `mode: hardware-fix\nbase-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
+        "fixes:\n  boots once: expected 1 to be 2\n" +
+        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+    );
+    expect(d.answer({ report: fixed, head: sha(2) })).toContain(
+      'lines: 3\nattempt: 2\nknown:\n  e2e/slow-b.test.ts "x" at bbb #12',
+    );
+    expect(d.answer({ report: hardware("pass"), head: sha(2) })).toContain(
+      `round: fix-check\nbase-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(2)}\nprevious: ${sha(1)}`,
+    );
+    expect(d.answer({ report: review("fix-check", sha(2)), head: sha(2) })).toContain(
+      `--round 1:${sha(1)} --round fix-check:hardware:${sha(2)}\n3. gh pr ready 9\n4. .agents/scripts/merge-pr.sh 9`,
+    );
+  });
+
+  it.each([
+    ["is busy", hardware("busy (pid 41)"), "park: needs-hardware: the lane is busy (pid 41)"],
+    [
+      "cannot run",
+      hardware("unavailable (no iOS runtime)"),
+      "park: needs-hardware: the lane is unavailable (no iOS runtime)",
+    ],
+  ])("readies the PR with needs-hardware and parks when the lane %s", (_name, report, parked) => {
+    const d = reviewed("hardware: 3\n");
+
+    expect(d.answer({ report }).split("\n").slice(3)).toEqual([
+      "3. gh pr ready 9",
+      "4. gh pr edit 9 --add-label needs-hardware",
+      parked,
+    ]);
+  });
+
+  it("parks when the lane is off for the run, after six failed lane runs, and on a line only a known failing test covers", () => {
+    const off = delivery();
+    off.answer({ report: BUILD, flags: { noHardware: true } });
+    off.answer({ report: implementer("audit", "hardware: 3\n") });
+    const failing = reviewed("hardware: 3\n");
+    const failures = Array.from({ length: 6 }, (_, i) => {
+      const out = failing.next({ report: hardware("fail", `Lines: 3 fail\nEvidence: run ${i}`) });
+      failing.answer({ report: implementer("hardware-fix", `fixes:\n  run ${i}\n`) });
+      return out;
+    });
+    const known = reviewed("hardware: 3\n");
+    known.answer({ report: hardware("fail", "Lines: 3 fail\nEvidence: x") });
+    known.answer({
+      report: implementer("hardware-fix", "open:\n  base fails: e2e/slow-b.test.ts\n"),
+    });
+
+    expect(
+      off
+        .answer({ report: review("1", sha(1)) })
+        .split("\n")
+        .at(-1),
+    ).toBe("park: needs-hardware: the run has the slow lane off");
+    expect(failures.at(-1)).toBe("park: the slow lane failed 6 times");
+    expect(
+      known.next({ report: hardware("pass", "Lines: 3 not covered (known)\nEvidence: none") }),
+    ).toBe(
+      "park: a Done when line is unproven, its test fails without the PR: 3 not covered (known)",
+    );
+  });
+
+  // why: the verifier starts each Evidence line with its triage class; only a failure that may be the PR's starts a hardware-fix run.
+  const laneRun = (lines: string, evidence: string) =>
+    hardware("fail", `Lines: ${lines}\nEvidence: ${evidence}`);
+  const REACH = "reach e2e/slow-a.test.ts > boots: expected 1 to be 2";
+  const BASE_LINE =
+    "base e2e/slow-b.test.ts > other: the nightly run on main failed it at 0123456789";
+  const FLAKY = "flaky e2e/slow-c.test.ts > fold: #1941 names it";
+  const UNSORTED =
+    "unsorted e2e/slow-d.test.ts > pan: the PR did not change its file; run it at the merge base";
+  function toLane(c: ReturnType<typeof command>) {
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
+    return c.run("7", "--report", c.file("r1.txt", review("1", sha(1)))).stdout;
+  }
+  const laneOf = (c: ReturnType<typeof command>) => readState(c.status())?.lane;
+
+  it.each([
+    [
+      "a reach line, with the other classes left out of the fix run",
+      `${REACH}\n  ${BASE_LINE}`,
+      [REACH],
+    ],
+    // why: an unsorted line is one the verifier could not rerun at the merge base; nothing showed it is not the PR's, so the fix run sorts it first.
+    ["an unsorted line, which the fix run sorts first", `${UNSORTED}\n  ${FLAKY}`, [UNSORTED]],
+  ])(
+    "as a command, a lane run that failed on %s starts a hardware-fix with only those lines and spends a lane run",
+    (_name, evidence, sent) => {
+      const c = command();
+      expect(toLane(c)).toMatch(/^spawn: hardware-verifier/);
+
+      const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", evidence))).stdout;
+
+      expect(out).toContain("mode: hardware-fix");
+      expect(out.split("fixes:\n")[1]?.split("\n")).toEqual([
+        ...sent.map((l) => `  ${l}`),
+        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+      ]);
+      expect(laneOf(c)).toMatchObject({ runs: 1, fails: 1, ok: false });
+    },
+  );
+
+  const OTHERS = `${BASE_LINE}\n  ${FLAKY}\n  load e2e/slow-e.test.ts > key frames: load 131.9 on 12 cores, over 2 per core`;
+
+  it("as a command, a lane run that failed only on base, flaky or load tests passes when every line passed, spending no lane run", () => {
+    const c = command();
+    toLane(c);
+
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 pass", OTHERS))).stdout;
+
+    expect(out.split("\n").at(0)).toBe("finish:");
+    expect(out).toContain(".agents/scripts/merge-pr.sh 9");
+    expect(laneOf(c)).toMatchObject({ runs: 1, fails: 0, ok: true });
+  });
+
+  // why: attempt 1 runs with --bail=1, so a failure that is not the PR's leaves the lines after it unrun, with no `fail` word.
+  it("as a command, a first lane run stopped by --bail on tests that are not the PR's runs the lane once more in full, and a line still unproven after it parks naming the classes", () => {
+    const c = command();
+    toLane(c);
+
+    const again = c.run(
+      "7",
+      "--report",
+      c.file("hw1.txt", laneRun("3 pass, 4 not covered", OTHERS)),
+    ).stdout;
+    const lane1 = laneOf(c);
+    const parked = c.run(
+      "7",
+      "--report",
+      c.file("hw2.txt", laneRun("3 pass, 4 fail", OTHERS)),
+    ).stdout;
+
+    expect(again).toMatch(/^spawn: hardware-verifier/);
+    expect(again).toContain("lines: 3\nattempt: 2");
+    expect(lane1).toMatchObject({ runs: 1, fails: 0, ok: false });
+    expect(parked.split("\n").at(-1)).toBe(
+      "park: a Done when line is unproven, its failing tests are not the PR's (base, flaky, load): 3 pass, 4 fail",
+    );
+    expect(laneOf(c)).toMatchObject({ runs: 2, fails: 0, ok: false });
+  });
+
+  it("as a command, the full rerun after a --bail stop that passes every line goes on to the gate", () => {
+    const c = command();
+    toLane(c);
+    c.run("7", "--report", c.file("hw1.txt", laneRun("3 fail", OTHERS)));
+
+    const out = c.run(
+      "7",
+      "--report",
+      c.file("hw2.txt", hardware("pass", "Lines: 3 pass\nEvidence: none")),
+    ).stdout;
+
+    expect(out.split("\n").at(0)).toBe("finish:");
+    expect(laneOf(c)).toMatchObject({ runs: 2, fails: 0, ok: true });
+  });
+
+  it("as a command, a failed lane run with no Evidence line to sort parks saying so", () => {
+    const c = command();
+    toLane(c);
+
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", "none"))).stdout;
+
+    expect(out.split("\n").at(-1)).toBe(
+      "park: the lane run failed with no Evidence line to sort: 3 fail",
+    );
+  });
+
+  it("answers the gate: merged, a rerun and the gate again, one fix run for red CI, then a park", () => {
+    const d = reviewed();
+    const red = "not merged: CI not green on PR #9: fail Unit tests;";
+    const unknown = "unknown src/a.test.ts > frees (CI run 5)\nrerun 5\n";
+
+    expect([
+      d.next({ report: red, triage: unknown }),
+      d.next({ report: red }),
+      d.next({ report: FIX, head: sha(2) }),
+      d.next({ report: review("fix-check", sha(2)), head: sha(2) }),
+      d.next({ report: red, head: sha(2) }),
+    ]).toEqual([
+      "gate: .agents/scripts/merge-pr.sh 9",
+      "spawn: implementer fix 1",
+      "spawn: reviewer review fix-check",
+      "finish:",
+      `park: ${red}`,
+    ]);
+    expect(reviewed().next({ report: "merge-pr: #9 pending 1 check(s)\nmerged #9\n" })).toBe(
+      "done: merged #9",
+    );
+  });
+
+  it.each([
+    ["a conflict", "not merged: GitHub reports PR #9 as not mergeable", "spawn: implementer fix 1"],
+    [
+      "a fast-track hold",
+      "not merged: PR #9 is held by the fast track (above)",
+      "park: not merged: PR #9 is held by the fast track (above)",
+    ],
+  ])("answers %s at the gate", (_name, report, expected) => {
+    expect(reviewed().next({ report })).toBe(expected);
+  });
+
+  it("starts a fix run the orchestrator asks for with --fix, and checks it", () => {
+    const d = reviewed();
+
+    expect(d.answer({ fixes: ["donewhen: the website build was never run"] })).toContain(
+      "fixes:\n  donewhen: the website build was never run",
+    );
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review fix-check");
+  });
+
+  it("gives the same answer and counts nothing twice when the same report file is given again", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    const report = review("1", sha(1), { fix: R1_FIX, rerun: "round 2" });
+    const first = d.answer({ report, source: "/out/review.output" });
+    const status = d.status();
+
+    expect(d.answer({ report, source: "/out/review.output" })).toBe(first);
+    expect(d.answer()).toBe(first);
+    expect(d.status()).toBe(status);
+  });
+
+  it("keeps in Status two lines for a reader, the open Fix and Ledger lines and one State line", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
+
+    expect(
+      d
+        .status()
+        .split("\n")
+        .map((l) => l.replace(/^State: .*/, "State: {}")),
+    ).toEqual([
+      "Implement: audit done  Review: round 1 at 1111111, 1 fixes open  Hardware: n/a  Gate: not run",
+      "Next: implement fix, then round 2",
+      "Fix:",
+      `- ${R1_FIX}`,
+      "Ledger:",
+      "- R1 code, probe fails, open",
+      "State: {}",
+    ]);
+  });
+
+  it("reads a report that came HTML-escaped inside a code fence, and refuses one with no block", () => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    const escaped = `Done.\n\n\`\`\`\n${review("1", sha(1), { fix: "R1 code: a -&gt; b", rerun: "fix-check" })}\n\`\`\``;
+
+    expect(d.answer({ report: escaped })).toContain("fixes:\n  R1 code: a -> b");
+    expect(() => d.answer({ report: "The work is done." })).toThrow(
+      "the report holds no report block: ask the agent for it with SendMessage",
+    );
+  });
+
+  it("as a command, reads the Status, the report and the scripts' output from files, and writes the Status back", () => {
+    const c = command();
+
+    expect(c.run("7", "--base", "task/6").stdout.split("\n").slice(3)).toEqual([
+      "ledger: pr=- issue=7 stage=build round=- role=implementer lens=-",
+      "issue: 7",
+      "branch: task/7",
+      "mode: build",
+      "base: task/6",
+    ]);
+    expect(c.run("7", "--report", c.file("build.txt", BUILD))).toMatchObject({
+      status: 0,
+      stdout: expect.stringContaining(`mode: audit\nbase-sha: ${BASE}`),
+    });
+    expect(c.status()).toContain('"stacked":true');
+    expect(c.run("7").stdout).toContain("mode: audit");
+    expect(c.run("7", "--report", c.file("none.txt", "All done."))).toEqual({
+      status: 1,
+      stdout: "",
+      stderr:
+        "deliver-step: the report holds no report block: ask the agent for it with SendMessage; nothing was written",
+    });
+    expect(c.run("task-7")).toMatchObject({ status: 2, stdout: "" });
+  });
+
+  it("as a command, keeps the state of a delivery with no PR in its pending file, and hands it to the PR's Status", () => {
+    const c = command();
+
+    c.run("7", "--stacked");
+    expect(c.pending(7)).toContain('"stacked":true');
+    expect(c.status()).toBe("");
+    c.run("7", "--report", c.file("build.txt", BUILD));
+
+    expect(c.pending(7)).toBeNull();
+    expect(c.status()).toContain('"stacked":true');
+  });
+
+  it("as a command, refuses another issue's report on a delivery with no state yet, and writes nothing", () => {
+    const c = command();
+    const other = BUILD.replace(
+      "issue: 7  branch: task/7  pr: 9",
+      "issue: 8  branch: task/8  pr: 12",
+    );
+
+    expect(c.run("7", "--report", c.file("other.txt", other))).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining("the report is #8's (PR #12), not #7's (PR #none)"),
+    });
+    expect([c.pending(7), c.pending(8), c.status()]).toEqual([null, null, ""]);
+  });
+
+  it("as a command, sends an ADR PR's review fix run to its fix-check, with no audit", () => {
+    const c = command("feature/5-adr", "8", true);
+    const adr = (text: string) => text.replace("PR: #9", "PR: #8");
+    const fix = FIX.replace(
+      "issue: 7  branch: task/7  pr: 9",
+      "issue: 5  branch: feature/5-adr  pr: 8",
+    );
+
+    expect(c.run("8").stdout).toContain("round: 1");
+    c.run(
+      "8",
+      "--report",
+      c.file("r1.txt", adr(review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }))),
+    );
+
+    expect(c.run("8", "--report", c.file("fix.txt", fix)).stdout).toContain(
+      "ledger: pr=8 issue=5 stage=review round=fix-check role=reviewer lens=-",
+    );
+  });
+
+  // why: every flag and every field the script stores, against every event a delivery meets; a
+  // cell is the field's value after the event. `same` is the seeded value, kept.
+  const SEED = {
+    issue: 7,
+    branch: "task/7",
+    pr: 9,
+    base: "task/6",
+    stacked: true,
+    also: "8",
+    noHardware: true,
+    hardware: "3",
+    decisions: ["the seeded choice"],
+    fixRuns: 1,
+    progress: false,
+    incomplete: { "fix-check": 1 },
+    gate: { red: 1, fixes: 1, refusal: "not merged: CI not green on PR #9: x", merged: null },
+    lane: { runs: 2, fails: 2, fixes: 0, ok: false, known: [] },
+    unknown: ["src/u.test.ts > u (CI run 4)"],
+    last: "seeded",
+    rounds: [`1:${sha(1)}`],
+    done: "review",
+    mode: "fix",
+    round: "1",
+    commit: sha(1),
+    rerun: "fix-check",
+    audited: true,
+    built: 2,
+  };
+  const PRE_PR = { ...SEED, pr: null, done: "build", mode: "build", round: null, rounds: [] };
+  type Seed = typeof SEED | typeof PRE_PR;
+  const FIELDS: Record<string, (s: Seed) => unknown> = {
+    base: (s) => s.base,
+    stacked: (s) => s.stacked,
+    also: (s) => s.also,
+    noHardware: (s) => s.noHardware,
+    hardware: (s) => s.hardware,
+    decisions: (s) => s.decisions,
+    fixRuns: (s) => s.fixRuns,
+    progress: (s) => s.progress,
+    incomplete: (s) => s.incomplete,
+    "gate.red": (s) => s.gate.red,
+    "gate.fixes": (s) => s.gate.fixes,
+    "lane.fails": (s) => s.lane.fails,
+    "lane.runs": (s) => s.lane.runs,
+    "lane.ok": (s) => s.lane.ok,
+    unknown: (s) => s.unknown,
+    "last is the seeded one": (s) => s.last === "seeded",
+    rounds: (s) => s.rounds,
+  };
+  const noPr = BUILD.replace("pr: 9", "pr: -");
+  const PRE_PR_REFACTOR = { ...PRE_PR, branch: "refactor/7", done: "refactor", mode: "refactor" };
+  const refactorNoPr = implementer("refactor")
+    .replace("task/7", "refactor/7")
+    .replace("pr: 9", "pr: -");
+  // why: what the call prints, for the events whose answer is the point of the row.
+  const SAID: Record<string, RegExp> = {
+    "a park before the PR": /^park: the build reported no PR$/,
+    "a refactor's park before the PR": /^park: the refactor reported no PR$/,
+    "--restart before the PR": /\nmode: build\n(?:decision: .*\n)*base: task\/6$/,
+  };
+  const EVENTS: [
+    string,
+    Seed,
+    (c: ReturnType<typeof command>) => string,
+    Record<string, unknown>,
+  ][] = [
+    [
+      "a new report",
+      SEED,
+      (c) => c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(2)))).stdout,
+      {
+        decisions: [],
+        fixRuns: 0,
+        "last is the seeded one": false,
+        rounds: [`1:${sha(1)}`, `fix-check:review:${sha(2)}`],
+      },
+    ],
+    [
+      "a park before the PR",
+      PRE_PR,
+      (c) => c.run("7", "--report", c.file("b.txt", noPr)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "a refactor's park before the PR",
+      PRE_PR_REFACTOR,
+      (c) => c.run("7", "--report", c.file("r.txt", refactorNoPr)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "--decision",
+      SEED,
+      (c) => c.run("7", "--decision", "a second choice").stdout,
+      { decisions: ["the seeded choice", "a second choice"] },
+    ],
+    ["--fix", SEED, (c) => c.run("7", "--fix", "ci: the runner image").stdout, {}],
+    [
+      "--restart",
+      SEED,
+      (c) => c.run("7", "--restart").stdout,
+      {
+        fixRuns: 0,
+        progress: true,
+        incomplete: {},
+        "gate.red": 0,
+        "gate.fixes": 0,
+        "lane.fails": 0,
+      },
+    ],
+    [
+      "--restart before the PR",
+      PRE_PR,
+      (c) => c.run("7", "--restart").stdout,
+      {
+        fixRuns: 0,
+        progress: true,
+        incomplete: {},
+        "gate.red": 0,
+        "gate.fixes": 0,
+        "lane.fails": 0,
+      },
+    ],
+    [
+      "the PR first seen",
+      PRE_PR,
+      (c) => c.run("7", "--report", c.file("b.txt", BUILD)).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+    [
+      "a lane run that failed on the PR's test",
+      SEED,
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom"),
+          ),
+        ).stdout,
+      { decisions: [], "last is the seeded one": false, "lane.fails": 3, "lane.runs": 3 },
+    ],
+    [
+      "a lane run that failed only on tests that are not the PR's",
+      SEED,
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom"),
+          ),
+        ).stdout,
+      { decisions: [], "last is the seeded one": false, "lane.runs": 3, "lane.ok": true },
+    ],
+    [
+      "a first lane run that --bail stopped on a test that is not the PR's",
+      { ...SEED, lane: { runs: 0, fails: 0, fixes: 0, ok: false, known: [] } },
+      (c) =>
+        c.run(
+          "7",
+          "--report",
+          c.file(
+            "hw.txt",
+            hardware("fail", "Lines: 3 not covered\nEvidence: base e2e/b.test.ts > b: boom"),
+          ),
+        ).stdout,
+      { decisions: [], "last is the seeded one": false, "lane.runs": 1 },
+    ],
+    [
+      "the delivery ends",
+      SEED,
+      (c) => c.run("7", "--report", c.file("g.txt", "merged #9\n")).stdout,
+      { decisions: [], "last is the seeded one": false },
+    ],
+  ];
+
+  it.each(EVENTS)(
+    "as a command, keeps or resets each stored field and flag on %s",
+    (event, seed, act, changed) => {
+      const c = command(seed.branch);
+      const text = `State: ${JSON.stringify(seed)}\n`;
+      if (seed.pr === null) c.seedPending(7, text);
+      else c.seedStatus(text);
+
+      const said = act(c);
+      const stored = readState(
+        seed.pr === null && event !== "the PR first seen" ? (c.pending(7) ?? "") : c.status(),
+      );
+      const fields = (s: Seed) =>
+        Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f(s)]));
+
+      expect(stored).not.toBeNull();
+      expect(fields(stored)).toEqual({ ...fields(seed), ...changed });
+      expect(c.pending(7) === null).toBe(seed.pr !== null || event === "the PR first seen");
+      if (SAID[event] !== undefined) expect(said).toMatch(SAID[event]);
+    },
+  );
+
+  it("as a command, starts the budgets a park ended again on --restart: a red gate after its fix, an incomplete review", () => {
+    const c = command();
+    const red = "not merged: CI not green on PR #9: fail Unit tests;";
+    const reach = c.file("reach.txt", "reach src/a.test.ts > frees (CI run 5)\n");
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", AUDIT));
+    c.run("7", "--report", c.file("r1.txt", review("1", sha(1))));
+    c.run("7", "--report", c.file("g1.txt", red), "--triage-file", reach);
+    c.run("7", "--report", c.file("fix.txt", FIX));
+    c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
+
+    expect(c.run("7", "--report", c.file("g2.txt", red)).stdout).toBe(`park: ${red}`);
+    expect(c.run("7", "--restart", "--fix", "ci: the runner image").stdout).toContain(
+      "fixes:\n  ci: the runner image",
+    );
+    c.run("7", "--report", c.file("fix2.txt", FIX));
+    c.run("7", "--report", c.file("fc2.txt", review("fix-check", sha(1))));
+    expect(c.run("7", "--report", c.file("g3.txt", red), "--triage-file", reach).stdout).toContain(
+      "mode: fix",
+    );
+
+    const incomplete = review("fix-check", sha(1), { assessment: "incomplete — the build failed" });
+    c.run("7", "--report", c.file("fix3.txt", FIX));
+    expect(c.run("7", "--report", c.file("inc.txt", incomplete)).stdout).toMatch(
+      /^park: review fix-check is incomplete/,
+    );
+    expect(c.run("7", "--restart").stdout).toContain("round: fix-check");
+  });
+
+  it("exits 1 and writes nothing when the PR's Status cannot be read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "deliver-step-gh-"));
+    // why: GitHub answers the issue and its PR, then fails the body read issue-body.mjs makes.
+    writeFakeCommand(
+      dir,
+      "gh",
+      `#!/usr/bin/env node
+const at = process.argv.slice(2).find((a) => a.startsWith("repos/")) ?? "";
+if (at.endsWith("/issues/7")) console.log(JSON.stringify({ labels: [{ name: "task:ready" }] }));
+else if (at.includes("/pulls?head=")) console.log(JSON.stringify([{ number: 9 }]));
+else { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
+`,
+    );
+    const out = spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7"], {
+      encoding: "utf8",
+      env: { ...process.env, ...fakeCommandEnv(dir), GH_REPO: "o/r" },
+    });
+
+    expect(out.status).toBe(1);
+    expect(out.stdout).toBe("");
+    expect(out.stderr).toMatch(/^deliver-step: could not read #9's ### Status: .*HTTP 502/);
+  });
+});

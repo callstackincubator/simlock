@@ -140,6 +140,7 @@ here and moves into its module's test file.
    and why. A review asks for a test only for such a defect, or for
    behaviour rule 3 or the spec requires: never for a case that cannot
    happen.
+   A bug seen on a device or in a real tool's output keeps a slow-lane test or a recorded fixture as its regression test, or its PR says `No hardware test: <reason>`.
 
 10. **The usual ways an assertion cannot fail.** Each of these passes
     against a broken implementation; check every test you write or change

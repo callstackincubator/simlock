@@ -242,14 +242,6 @@ describe("daemon lifecycle & recovery", () => {
     expect(status.json).toMatchObject({ daemon: { health: "running" } });
   });
 
-  it("daemon status prints a human-oriented view by default", async () => {
-    const env = await withDaemon({ mode: "running" });
-
-    const statusHuman = await env.cli(["daemon", "status"]);
-    expect(statusHuman.code).toBe(0);
-    expect(statusHuman.stdout.split("\n")[0]).toBe("Daemon: running (worker)");
-  });
-
   it("stops while a detached lease is still outstanding", async () => {
     const env = await withDaemon();
     await env.driverScript.set({

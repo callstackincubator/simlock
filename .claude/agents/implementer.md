@@ -35,8 +35,8 @@ from `toolchain.md`; the tests you run are copied here.
 `src/contract/`, and only the spec files it changed or whose page it
 changes; CI runs the whole lane. A page's behaviour is a DOM test, which
 `pnpm test:changed` runs; this lane holds what needs a real daemon or
-browser engine. Always with a spec file, in the foreground, with
-`timeout: 600000` on the Bash call (the tool guard refuses otherwise).
+browser engine. Always with a spec file, in the foreground; the tool guard
+sets `timeout: 600000` on a sub-agent's test run.
 
 (2) Only when the diff touches `website/`, `src/http/`, `src/contract/`,
 `src/modules/` or a module's `definition.ts`.
@@ -78,9 +78,9 @@ pages; it compares nothing. Open the pictures the change touched.
    with the Edit tool, or a script that fails when its match is missing.
 
 Arguments: `issue`, `branch`, `pr` once there is one, `mode`, `base` for a
-build stacked on another PR's branch; audit and fix runs also carry
-immutable `base-sha`, `merge-base`, `head`, `previous` and the resolution
-history; some modes `remaining` or `fixes`. Anything else is context.
+build stacked on another PR's branch; audit, fix and hardware-fix runs
+also carry immutable `base-sha`, `merge-base`, `head`, `previous` and the
+resolution history; some modes `remaining` or `fixes`. Anything else is context.
 Given `fixes`, do them and skip the audit.
 
 ## 1. Workspace
@@ -104,7 +104,7 @@ cd "$dir"
 
 ## 2. Read the spec, and only the spec
 
-Read the issue body; for a task, its parent's body and the ADRs under
+Read the issue in the file `node .agents/scripts/claim.mjs <N> --text` names; for a task, its parent's body and the ADRs under
 Decisions (the parent's rows the task names under Rows are its spec,
 word for word); for a bug, the triage report (its Simplest fix is the agreed
 approach) and any `## Decision` comment; the latest `## Handoff` comment

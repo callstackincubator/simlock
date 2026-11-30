@@ -11,27 +11,7 @@ export const TASK_H3 = [
   "Retired words",
   "Tests",
 ];
-// why: tasks and features written before the design tables keep their layout until they close.
-export const OLD_TASK_H2 = [
-  "Scope",
-  "In short",
-  "Technical spec",
-  "Done when",
-  "Out of scope",
-  "Depends on",
-];
-export const OLD_TASK_H3 = [
-  "Facts",
-  "Modules touched",
-  "Surface and extension points",
-  "Contract and event changes",
-  "Other code on the same state",
-  "Failure modes",
-  "Rules in play",
-  "Retired words",
-  "Tests",
-];
-export const OPTIONAL = new Set(["Surface and extension points", "Retired words"]);
+export const OPTIONAL = new Set(["Retired words"]);
 const BUSINESS_H2 = [
   "Problem",
   "Who it is for",
@@ -52,10 +32,8 @@ export const DESIGN = [
   ["Existing code", "X"],
 ];
 export const FEATURE_H2 = [...BUSINESS_H2, ...DESIGN.map(([name]) => name), "Tasks"];
-export const OLD_FEATURE_H2 = [...BUSINESS_H2, "Shared values", "Behaviours", "Tasks"];
 export const SCHEMA_STEP = /^([\w-]+) \+(\d+)$/;
 export const REFACTOR_H2 = ["Why", "Target shape", "Out of bounds", "Done when"];
-export const FAILURE_HEADER = ["Call", "Outcome", "What happens", "Limit, counted from"];
 export const CANNOT_SPLIT =
   /\b(cannot|can't|can not|does not|doesn't|won't) split\b|\bone task, not\b|\bkept? (it )?whole\b/i;
 export const HARDWARE = /slow lane|real (simulator|emulator|device|iPhone|phone)|on a Mac with/i;
@@ -71,8 +49,9 @@ export const PLAIN_PATH_LINE = new RegExp(
 );
 export const DOC_PATH = /\.(md|mdx)\b/;
 export const CODE_PATH = new RegExp(`\\.(?!md\\b|mdx\\b)(?:${EXTENSIONS})\\b`);
-export const STOP = new Set(
-  "the a an and or of to in on at by for with from is are be it its as that this then than when one each no not into after before same their them they any all per but if so via while".split(
-    " ",
-  ),
-);
+// why: every task adds a line to these, so sharing one orders nothing (ADR-free registries and
+// the module manuals).
+export const REGISTRY =
+  /(^|\/)(src\/contract\/protocol\.ts|windows-skipped\.ts|index\.ts|AGENTS\.md)$/;
+export const BUMP = /bumps the protocol by one/i;
+export const BECAUSE = /\bbecause:\s*\S/;

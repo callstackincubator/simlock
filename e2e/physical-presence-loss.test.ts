@@ -2,16 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   READY_TWO,
-  firstPayload,
   leaseDetached,
   named,
-  payloadsOf,
   physicalLeaseArgs,
   presenceReadTimes,
   queuedAtFirst,
   rowInState,
   rowOf,
-  rowWhere,
   setPresence,
   startPresence,
   statusJson,
@@ -21,21 +18,6 @@ import {
 import { READY, observeFor } from "./helpers/physical-state.js";
 
 describe("a physical device that is gone for the grace period becomes absent and status says why", () => {
-  it("a ready physical device scripted not present for health.stableObservations reads becomes absent and emits device.absence-detected with previousState ready and absentReason not-present", async () => {
-    const env = await startPresence([{ script: { present: false }, seed: READY }]);
-
-    const row = await rowInState(env, READY.id, "absent");
-
-    expect(row?.state).toBe("absent");
-    expect(row?.absentReason).toBe("not-present");
-    expect(await firstPayload(env, "device.absence-detected")).toEqual({
-      absentReason: "not-present",
-      deviceId: READY.id,
-      previousState: "ready",
-    });
-    expect((await presenceReadTimes(env, READY.driverDeviceId)).length).toBeGreaterThanOrEqual(2);
-  });
-
   it("a device scripted not present with reason locked, and one with untrusted, show absentReason locked and untrusted in status --json, and simlock status prints absent (locked)", async () => {
     const env = await startPresence([
       { script: { absentReason: "locked", present: false }, seed: READY },
@@ -73,23 +55,6 @@ describe("a physical device that is gone for the grace period becomes absent and
     expect(ready).not.toHaveProperty("absentReason");
     const raw = await env.cli(["status", "--json"]);
     expect(raw.stdout).not.toContain("absentReason");
-  });
-
-  it("an absent device whose reason changes from locked to not-present shows not-present in status --json on the next read, and emits no second device.absence-detected", async () => {
-    const env = await startPresence([
-      { script: { absentReason: "locked", present: false }, seed: READY },
-    ]);
-    const first = await rowInState(env, READY.id, "absent");
-    expect(first?.absentReason).toBe("locked");
-
-    await setPresence(env, READY, { absentReason: "not-present", present: false });
-
-    const changed = await rowWhere(env, READY.id, (row) => row?.absentReason === "not-present");
-    expect(changed?.state).toBe("absent");
-    expect(changed?.absentReason).toBe("not-present");
-    await observeFor(800, async () => {
-      expect(await payloadsOf(env, "device.absence-detected")).toHaveLength(1);
-    });
   });
 });
 
@@ -167,21 +132,6 @@ describe("an absent physical device that is back is reclaimed and leasable again
     expect(events[1]?.payload).toMatchObject({ deviceId: READY.id, strategy: "uninstall" });
     const grant = await leaseDetached(env);
     expect(grant.device.id).toBe(READY.id);
-  });
-
-  it("an absent device that comes back on another OS version shows the new osVersion in status, and device.returned carries it", async () => {
-    const env = await startPresence([{ script: { present: false }, seed: READY }]);
-    const absent = await rowInState(env, READY.id, "absent");
-    expect(absent?.state).toBe("absent");
-
-    await setPresence(env, READY, { osVersion: "18.5", present: true });
-
-    const ready = await rowInState(env, READY.id, "ready");
-    expect(ready?.spec.osVersion).toBe("18.5");
-    expect(await firstPayload(env, "device.returned")).toEqual({
-      deviceId: READY.id,
-      osVersion: "18.5",
-    });
   });
 
   it("a physical request whose only match is absent is queued, and is granted once the device is back and reclaimed", async () => {

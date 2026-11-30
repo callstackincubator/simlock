@@ -21,6 +21,9 @@
 #                          docs-only, comments-only, tests-only, full or large; it sets which
 #                          reviews run
 #   fix.patch              with a previous commit: the diff from it to the head
+#   findings.json          with a previous commit: a copy of the findings file the previous
+#                          check left in its own inputs (the newest `review-<pr>.*` directory
+#                          beside this one built from that commit), for this check to carry on
 #   stale-refs.txt         what .agents/scripts/stale-refs.sh finds for the PR: lines anywhere in
 #                          the repo that still name something the diff removed, or a word the
 #                          Retired words section of issue.md or feature.md names
@@ -155,6 +158,19 @@ fi
 node "$(dirname "$0")/diff-kind.mjs" "$fork" "$head" >"$out/kind"
 if [ -n "$previous" ]; then
   git diff "$previous" "$head" >"$out/fix.patch"
+  # why: the check before this one wrote its findings into its own inputs; a later check adds to
+  # that file, and one that finds nothing reports it as it stands.
+  last=$(ls -dt "${tmp%/}/review-$pr".* 2>/dev/null | while read -r d; do
+    if [ -f "$d/findings.json" ] && [ "$(cat "$d/commit" 2>/dev/null)" = "${mapped_from:-$previous}" ]; then
+      echo "$d"
+      break
+    fi
+  done || true)
+  if [ -n "$last" ]; then
+    cp "$last/findings.json" "$out/findings.json"
+  else
+    say "no findings.json in an earlier inputs directory of PR #$pr built from the previous commit; this check starts a new one"
+  fi
 fi
 mkdir "$out/briefs"
 for f in $(git ls-tree --name-only "$rules_ref" .agents/briefs/); do

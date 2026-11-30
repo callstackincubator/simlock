@@ -13,6 +13,8 @@ export interface DeviceType {
   readonly name: string;
   readonly minRuntimeVersion: number;
   readonly maxRuntimeVersion: number;
+  /** why: `false` when simctl gave no usable `maxRuntimeVersion`, so `maxRuntimeVersion` is the unbounded default, not simctl's word. */
+  readonly maxRuntimeVersionListed: boolean;
   readonly productFamily: string | undefined;
 }
 
@@ -98,6 +100,7 @@ function parseDeviceType(value: unknown): readonly DeviceType[] {
     {
       identifier: value.identifier,
       maxRuntimeVersion: versionIntOr(value.maxRuntimeVersion, UNBOUNDED_VERSION),
+      maxRuntimeVersionListed: isVersionInt(value.maxRuntimeVersion),
       minRuntimeVersion: versionIntOr(value.minRuntimeVersion, 0),
       name: value.name,
       productFamily: typeof value.productFamily === "string" ? value.productFamily : undefined,
@@ -131,6 +134,13 @@ function parseRuntime(value: unknown): readonly Runtime[] {
 
 function versionIntOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** why: simctl packs a version into 32 bits (unbounded is 0xFFFFFFFF); anything outside is not simctl's word. */
+function isVersionInt(value: unknown): boolean {
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xff_ff_ff_ff
+  );
 }
 
 function parseSupportedDeviceTypeIds(value: unknown): ReadonlySet<string> {
