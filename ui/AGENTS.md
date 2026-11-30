@@ -21,7 +21,7 @@ Session:
 - The API client reports a 401, or an answer that is not Simlock's, to the session. In a proxy session that starts the one shared check in `src/data/identity-check.ts`; in a token session a 401 forgets the token and asks for it.
 - The live connection asks `session.lost()` when it loses the stream. In a proxy session that is the same check, and its answer is to reconnect at once, back off as for an unreachable daemon, or stop while the session ends.
 - `src/data/mode.ts` reads the daemon's mode and versions once the live connection starts and again after each reconnect. It repeats the read on a timer (`RE_READ_MS`) because the daily update check emits no event. A failed repeat keeps the last values, and the timer stops with the live connection.
-- The worker actions are offered only when `useDaemonMode` says `gateway`; while the mode is unknown the console never guesses it.
+- The worker actions are offered only when `useDaemonMode` says `gateway`, and the phone actions (Enrol phone…, Remove phone) only when it says `worker`; while the mode is unknown the console never guesses it.
 
 Reads:
 
@@ -37,6 +37,7 @@ Reads:
 Actions and search:
 
 - An action is described once per kind of item in `src/model/actions.ts` (ADR 0037 §3). A screen never builds one.
+- An action with a `form` (Enrol phone…) opens its dialog through the `enrol` service in place of a confirm. The dialog is `EnrolHost` in `src/app/`, inside `LiveProvider`, and `['attached-phones']` is read only while it is open.
 - `useActions().run` (`src/state/actions.ts`) is the one runner: it confirms, writes and notifies, and keeps an in-flight flag per item key, shared by the row, the drawer, the Inbox and the search, so a second click sends nothing.
 - A write goes through the same path as a read, but a network error or a timeout on a write throws without asking whether the session ended.
 - The search keeps each read as it stood the first time it settled, so a group fills in once and then never changes while the dialog is open.

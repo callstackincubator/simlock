@@ -52,8 +52,8 @@ export type {
 export { fleetRow, WORKER_FILTERS, workerPageOf } from "../model/worker-page";
 export type { WorkerView } from "../model/workers";
 
-// why: the row's ⋯ menu reads the one list of actions a worker offers (ADR 0037 §3); on a single host
-// or before the mode is known it is empty.
+// why: the row's ⋯ menu reads the one list of actions a worker offers (ADR 0037 §3): the worker
+// actions on a gateway, Enrol phone… on a worker, and none before the mode is known.
 export function useWorkerMenu(): (row: WorkerRow) => readonly MenuEntry[] {
   const { entries } = useActions();
   const mode = useDaemonMode();
