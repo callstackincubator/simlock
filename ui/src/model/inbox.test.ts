@@ -526,14 +526,15 @@ describe("the Inbox page", () => {
       event(3, "lease.granted", NOW - 60_000, { deviceId: "dev_other" }),
       event(4, "worker.drain-started", NOW - 2 * 60 * 60_000, { workerId: "wrk_1" }),
       event(5, "worker.rejected", NOW - 60_000, { workerId: "wrk_1" }),
+      event(6, "lease.rejected", NOW - 30_000, { reason: "worker-failed", worker: "wrk_1" }),
     ];
 
     const ofWorker = shownOf(pageOf([w], "wrk_1/drained", events));
     const ofDevice = shownOf(pageOf([w], "wrk_1/dev_1/quarantined", events));
 
-    expect(ofWorker.events.map((entry) => entry.key)).toEqual(["e1"]);
-    expect(ofDevice.events.map((entry) => entry.key)).toEqual(["e2", "e1"]);
-    expect(ofDevice.events[0]).toMatchObject({
+    expect(ofWorker.events.map((entry) => entry.key)).toEqual(["e6", "e1"]);
+    expect(ofDevice.events.map((entry) => entry.key)).toEqual(["e6", "e2", "e1"]);
+    expect(ofDevice.events[1]).toMatchObject({
       name: "device.quarantined",
       to: "/activity/e2",
       tone: "error",

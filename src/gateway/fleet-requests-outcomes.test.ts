@@ -101,32 +101,42 @@ describe("FleetLeaseCoordinator records every fleet request's outcome (ADR 0021)
     ).toEqual([requestId(), requestId()]);
   });
 
-  it("emits one lease.rejected worker-failed with the caller's error code for a request whose dispatch fails after a progress push", async () => {
-    const { client, coordinator, eventBus } = oneWorker();
-    const events = record(eventBus, "lease.rejected", "request.granted");
-    client.requestLeaseQueue.push({
-      error: new SimlockError("INTERNAL", "domain", "the worker broke", {}),
-      kind: "error",
-      progress: [{ etaMs: 1_000, stage: "booting" }],
-    });
+  it.each([
+    { message: "the worker broke", recordedMessage: "the worker broke" },
+    {
+      message: `emulator exited\n${"m".repeat(3_000)}\ncrash reason`,
+      recordedMessage: "emulator exited\n…\ncrash reason",
+    },
+  ])(
+    "emits one lease.rejected with the caller's error code and a bounded message that keeps the newest lines after a progress push ($message.length characters)",
+    async ({ message, recordedMessage }) => {
+      const { client, coordinator, eventBus } = oneWorker();
+      const events = record(eventBus, "lease.rejected", "request.granted");
+      client.requestLeaseQueue.push({
+        error: new SimlockError("INTERNAL", "domain", message, {}),
+        kind: "error",
+        progress: [{ etaMs: 1_000, stage: "booting" }],
+      });
 
-    const { ended, requestId } = await start(coordinator);
+      const { ended, requestId } = await start(coordinator);
 
-    expect(await ended).toMatchObject({ code: "INTERNAL" });
-    expect(events).toEqual([
-      {
-        name: "lease.rejected",
-        payload: {
-          code: "INTERNAL",
-          reason: "worker-failed",
-          requestId: requestId(),
-          requestSpec: REQUEST,
-          requester: "agent-1",
-          worker: "wrk_a",
+      expect(await ended).toMatchObject({ code: "INTERNAL" });
+      expect(events).toEqual([
+        {
+          name: "lease.rejected",
+          payload: {
+            code: "INTERNAL",
+            message: recordedMessage,
+            reason: "worker-failed",
+            requestId: requestId(),
+            requestSpec: REQUEST,
+            requester: "agent-1",
+            worker: "wrk_a",
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   it.each([{ answer: null }, { answer: {} }, { answer: { lease: null } }])(
     "ends a request whose worker answers a malformed grant ($answer) in lease.rejected worker-failed, with no unhandled rejection",

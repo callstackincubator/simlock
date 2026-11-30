@@ -1,6 +1,8 @@
 import { type Clock, CryptoIdGenerator, type IdGenerator } from "../ports/index.js";
 import { byTimeThenSeq } from "./order.js";
 
+export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;
+
 export interface CapacityFiguresPayload {
   readonly running: number;
   readonly maxRunning: number;
@@ -68,6 +70,7 @@ export interface EventMap {
       | "daemon-restarted"
       | "worker-failed";
     readonly code?: string;
+    readonly message?: string;
     /** why: On `worker-failed`: the worker the request failed on. Named `worker`, never `workerId`,
      * because `payload.workerId` marks a relayed event (ADR 0014 §6). */
     readonly worker?: string;
@@ -82,6 +85,7 @@ export interface EventMap {
     readonly requester: string;
     readonly requestSpec: unknown;
     readonly reason: EventMap["lease.rejected"]["reason"];
+    readonly message?: string;
   };
   "request.granted": {
     readonly requestId: string;
