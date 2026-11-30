@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type DeviceActionInput,
   deviceActions,
+  enrolActions,
   inboxActions,
   leaseActions,
   requestActions,
@@ -508,5 +509,14 @@ describe("the phone actions", () => {
       success: { title: "Removed iPhone 15" },
     });
     expect(remove?.confirm?.typeToConfirm).toBeUndefined();
+  });
+
+  it("offers Enrol phone… on a worker in worker mode only, as a form that is not dangerous", () => {
+    const input = { id: "wrk_1", name: "mac-studio-01" };
+    expect(enrolActions(input, "worker")).toMatchObject([
+      { danger: false, form: "enrol-phone", id: "enrol-phone", label: "Enrol phone…" },
+    ]);
+    expect(enrolActions(input, "gateway")).toEqual([]);
+    expect(enrolActions(input, undefined)).toEqual([]);
   });
 });
