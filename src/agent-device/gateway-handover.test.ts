@@ -257,6 +257,31 @@ describe(
       await expect.poll(() => stuckEnd.done(), { timeout: 5_000 }).toBe(true);
       expect(await fleetLeases(hanging)).toEqual([]);
       expect((await heartbeat(hanging, 1, {}, { token: stuck.secret })).status).toBe(401);
+
+      const regranted = await setUp();
+      const again = first(regranted);
+      again.fake.enforceIssuedIds();
+      const request = { leaseId: "lse_again", platform: "ios" };
+      const firstGrant = await handedOver(regranted, request);
+      await allocate(regranted, 1, {}, { token: firstGrant.secret });
+      again.fake.hangNextRelease();
+      const firstEnd = track(
+        regranted.gateway.dispatch("lease.release", { leaseId: "lse_again" }, firstGrant.owner),
+      );
+      await advance(regranted, 60_000);
+      await expect.poll(() => firstEnd.done(), { timeout: 5_000 }).toBe(true);
+      // why: a lease id is held for a day after its end, so the owner can ask for it again only after that.
+      await advance(regranted, 25 * 60 * 60_000, 60 * 60_000);
+      await untilRead(regranted, again);
+
+      const secondGrant = await handedOver(regranted, request);
+      const reopened = await envelopeOf(
+        await allocate(regranted, 2, {}, { token: secondGrant.secret }),
+      );
+
+      expect(reopened.result).toMatchObject({ ok: true });
+      expect(allocatesReceived(again, 2)).toHaveLength(1);
+      expect((await allocate(regranted, 3, {}, { token: firstGrant.secret })).status).toBe(401);
     });
   },
 );
