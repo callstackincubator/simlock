@@ -57,17 +57,11 @@ function parseDeviceArgs(
   });
   if (values.help) return "help";
   const [id, ...extra] = values.positionals;
-  if (command === "tag") {
-    const [names, ...surplus] = extra;
-    if (id === undefined || surplus.length > 0) {
-      throw new UsageError(withHelpHint("device tag takes one <id> and one list of names"));
-    }
-    return { id, json: values.json === true, platform: undefined, tags: splitTags(names ?? "") };
-  }
+  const json = values.json === true;
+  if (command === "tag") return parseTagArgs(id, extra, json);
   if (id === undefined || extra.length > 0) {
     throw new UsageError(withHelpHint(`device ${command} takes exactly one <id>`));
   }
-  const json = values.json === true;
   if (command === "remove") return { id, json, platform: undefined, tags: undefined };
   if (values.platform !== "ios" && values.platform !== "android") {
     throw new UsageError(
@@ -82,6 +76,14 @@ function parseDeviceArgs(
     platform: values.platform,
     tags: typeof values.tags === "string" ? splitTags(values.tags) : undefined,
   };
+}
+
+function parseTagArgs(id: string | undefined, extra: readonly string[], json: boolean) {
+  const [names, ...surplus] = extra;
+  if (id === undefined || surplus.length > 0) {
+    throw new UsageError(withHelpHint("device tag takes one <id> and one list of names"));
+  }
+  return { id, json, platform: undefined, tags: splitTags(names ?? "") };
 }
 
 function splitTags(text: string): string[] {

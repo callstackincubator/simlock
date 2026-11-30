@@ -366,7 +366,7 @@ A worker's file may also hold a top-level `tags` list. Each tag is a capability 
 | ------ | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | `tags` | list of up to 8 names   | `[]`    | Each name is 1 to 32 lowercase letters, digits and hyphens, starts with a letter, is listed once, and is not the name of an optional module. `simlock status` lists each tag as `available` after the modules. | Worker     |
 
-A tag in `tags` covers every device of the worker. To tag only the simulators or only the emulators, write `ios.virtualTags` or `android.virtualTags`, with the same name rules, for example `"android": { "virtualTags": ["bank-network"] }`. A lease with `--requires bank-network` then gets an emulator of that worker, never a phone. These keys are read at start, and a gateway ignores them with a warning.
+A tag in `tags` covers every device of the worker, phones included; to tag one phone, use `simlock device tag` ([Enrol a phone](/simlock/docs/worker/enrol-phones#tag-a-phone)). To tag only the simulators or only the emulators, write `ios.virtualTags` or `android.virtualTags`, with the same name rules, for example `"android": { "virtualTags": ["bank-network"] }`. A lease with `--requires bank-network` then gets an emulator of that worker, never a phone. These keys are read at start, and a gateway ignores them with a warning.
 
 ## Logging and history
 
