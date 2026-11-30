@@ -33,8 +33,8 @@ Front:
 - The front serves the `agent` role only.
 - `checkRequest` (`front/request-rules.ts`) runs before anything is forwarded: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
 - A `devices` answer is cut to the token's leases.
-- The host sets the tenant and overwrites the client's. A call that names a lease gets a tenant made from the principal and the lease id (`shared/tenant.ts`), so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal. A relayed call keeps the gateway's tenant, which names the lease already. On a worker, a non-RPC call whose lease header names a lease the token does not hold is refused 403.
-- A heartbeat is forwarded with `ttlMs` raised to the ceiling (`agentDeviceLeaseMaxTtlMs`), then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time per lease and within a bound, and answers the heartbeat again; a failed re-allocate is a retryable reply that keeps the simlock lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and a lease simlock no longer holds release the simlock lease: "ended by simlock".
+- The host overwrites the client's tenant: a call naming a lease gets one made from the principal and the lease id (`shared/tenant.ts`), so each lease's folders are its own; one naming none keeps the principal. A relayed call keeps the gateway's tenant, which names the lease already. On a worker, a non-RPC call whose lease header names a lease the token does not hold is refused 403.
+- A heartbeat is forwarded with `ttlMs` raised to the ceiling (`agentDeviceLeaseMaxTtlMs`), then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time per lease, and answers the heartbeat again; a failed re-allocate is retryable and keeps the simlock lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and a lease simlock no longer holds release the simlock lease: "ended by simlock".
 - On a gateway, a lease `lease.list` omits is ended only when the index lost it (`HostLink.stillHeld`); a worker's list is final.
 - A release goes to agent-device first, then `lease.release`.
 - After a standalone worker restarts, the token's leases the front made are rebuilt into its map (`adoptable`, `front/host-link.ts`), so a live lease keeps working.
@@ -44,25 +44,25 @@ Front:
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
 
-A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease (403 for another). The host's attach owns agent-device's lease on it, under an id and a tenant it makes; the CLI uses the id the reply names. Until an open only `devices` and `/health` are served, the rest answers `LEASE_NOT_FOUND`. `close` ends the lease; the CLI's `release` ends only agent-device's. The front marks its re-allocate (`x-simlock-restore`).
+A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease. The host's attach owns agent-device's lease on it, under an id and a tenant it makes. `close` ends the simlock lease; the CLI's `release` ends only agent-device's.
 
 Lease end and stop:
 
-- `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, sends `agent_device.lease.release` with the recorded scope under leasing's signal, then removes that lease's folders under its daemon's `sessions` folder (an attach's: every one starting with its tenant): agent-device removes none itself.
-- Each daemon start empties that daemon's `sessions` folder before agent-device runs: it holds the previous daemon's sessions.
+- `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, sends `agent_device.lease.release` with the recorded scope under leasing's signal, then removes that lease's folders under its daemon's `sessions` folder.
+- Each daemon start empties that daemon's `sessions` folder before agent-device runs.
 
 Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serves-agent-device-by-default-with-a-private-profile.md)):
 
-- `definition.ts` declares the profile file as plain data, and no worker code runs for it. The module host writes it at each start, reuses the one `agent` token with its label so an agent's saved connection stays valid, and revokes other tokens with that label.
+- `definition.ts` declares the profile file as plain data, and no worker code runs for it. The module host writes it at each start, reuses the one `agent` token with its label, and revokes other tokens with that label.
 - With HTTP or the module off, the host deletes the file and revokes the token.
 
 ## Flow: agent on a worker
 
-1. The agent-device CLI's `open` sends `agent_device.lease.allocate` with its own lease id to the front.
+1. The CLI's `open` sends `agent_device.lease.allocate` with its own lease id to the front.
 2. The front refuses what it cannot map, then asks leasing (`lease.request`) with that id as lease id and requester id.
 3. If the CLI hangs up while the request waits, the front cancels it.
-4. On the grant the front forwards the allocate to agent-device with the granted device's address in place of the CLI's device selectors.
-5. agent-device refuses: the front releases the simlock lease. It accepts: the front keeps a map entry and relays the reply with the granted device added.
+4. On the grant the front forwards the allocate to agent-device with the granted device's address in place of the CLI's selectors.
+5. agent-device refuses: the front releases the simlock lease. It accepts: the front keeps a map entry and relays the reply.
 6. Release: agent-device first, then `lease.release`; the lease end then finds no scope.
 
 ## Flow: through a gateway
@@ -73,7 +73,7 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 4. Relayed calls drop the client's `x-agent-device-instance` and `x-agent-device-upstream-instance` pins: they name the `/health` daemon, not the lease's.
 5. On the worker, `agentDeviceRelayTarget` hands the call to `RoutedHostLink` and the host, with the tenant as the requester. No front rules run on the worker.
 6. Worker unreachable: the call answers "try again"; a command so answered ends its renewal reference, releasing nothing.
-7. A lease the index dropped is still routed for `lease.maxTtlMs`. For `START_WINDOW_MS` (`front/relay-host-link.ts`) after a gateway start an unknown lease is unreachable, not refused.
+7. A lease the index dropped is still routed for `lease.maxTtlMs`. For `START_WINDOW_MS` (`front/relay-host-link.ts`) after a gateway start an unknown lease is unreachable.
 8. After a gateway restart the front's map is empty: the token's `adoptable` leases are rebuilt into it before any rule reads it.
 
 ## Known gaps
