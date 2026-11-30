@@ -8,15 +8,23 @@ type Sync = "off" | "before device write" | "after device write";
 const clipboards = { device: "", host: "" };
 let hostToDevice: Sync = "off";
 
+let hostWrites = 0;
+
+// why: the first host write of "before device write" syncs at once, so the device write that follows
+// overwrites it; its later host writes sync after 1 s, a latency the host-again wait must outlast.
 function write(target: "device" | "host", value: string): void {
   clipboards[target] = value;
   if (target !== "host" || hostToDevice === "off") return;
-  if (hostToDevice === "before device write") {
+  hostWrites += 1;
+  if (hostToDevice === "before device write" && hostWrites === 1) {
     clipboards.device = value;
   } else {
-    setTimeout(() => {
-      clipboards.device = value;
-    }, 500);
+    setTimeout(
+      () => {
+        clipboards.device = value;
+      },
+      hostToDevice === "before device write" ? 1_000 : 500,
+    );
   }
 }
 
@@ -47,6 +55,7 @@ async function outcome(sync: Sync): Promise<string> {
   clipboards.device = "";
   clipboards.host = "";
   hostToDevice = sync;
+  hostWrites = 0;
   const result = expectClipboardIsolated("UDID").then(
     () => "passed",
     (error: Error) => error.message.split(":")[0] ?? "",
