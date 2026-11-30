@@ -152,7 +152,7 @@ Searches: ...
 
 ## Tasks
 
-<!-- Written after the design is checked and approved. First a Mermaid
+<!-- Written after the design is checked and settled. First a Mermaid
 flowchart of the tasks in the order they depend on each other (none for a
 one-task feature). Then one entry per task, in that order:
 

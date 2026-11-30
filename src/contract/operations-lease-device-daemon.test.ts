@@ -241,6 +241,7 @@ describe("device.add and device.remove ids (ADR 0022 §2)", () => {
       osVersion: "18",
       platform: "ios",
       reenrolled: true,
+      tags: ["public-net"],
     };
 
     expect(OPERATIONS["device.add"].name).toBe("device.add");

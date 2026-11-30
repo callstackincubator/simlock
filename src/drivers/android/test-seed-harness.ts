@@ -15,6 +15,7 @@ import {
   type ProcessRunOptions,
   type ScriptedProcessExpectation,
 } from "../../ports/index.js";
+import { recorded } from "../test-recordings.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
@@ -70,17 +71,8 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
   }
 }
 
-/** why: an emulator new enough to list every flag Simlock passes, `-crash-report-mode` included. */
-export const emulatorHelpListing = [
-  "-avd",
-  "-port",
-  "-no-snapshot-save",
-  "-grpc",
-  "-grpc-use-token",
-  "-crash-report-mode",
-]
-  .map((flag) => `  ${flag} <value>  described`)
-  .join("\n");
+/** why: what the newest recorded emulator prints for `-help`: it lists every option Simlock passes, `-crash-report-mode` included. */
+export const emulatorHelpListing = recorded("emulator", ["-help"]).stdout;
 
 const defaultSeedHome = join(avdDirectory, "sources", "seed_two");
 

@@ -642,12 +642,13 @@ describe("deviceModeWiring", () => {
     (defaultMode) => {
       expect(
         deviceModeWiring({
-          android: { defaultModels: {}, virtualDevices: true },
+          android: { defaultModels: {}, virtualDevices: true, virtualTags: [] },
           ios: {
             defaultMode,
             defaultModels: {},
             modes: ["slim", "full"],
             virtualDevices: true,
+            virtualTags: [],
           },
         }),
       ).toMatchObject({
@@ -664,6 +665,7 @@ describe("deviceModeWiring", () => {
       defaultModels: {},
       modes: ["slim", "full"],
       virtualDevices: true,
+      virtualTags: [],
     } as const;
 
     expect(
@@ -672,13 +674,16 @@ describe("deviceModeWiring", () => {
           defaultImageTag: "google_apis_playstore",
           defaultModels: {},
           virtualDevices: true,
+          virtualTags: [],
         },
         ios,
       }).defaultImageTags,
     ).toEqual({ android: "google_apis_playstore" });
     expect(
-      deviceModeWiring({ android: { defaultModels: {}, virtualDevices: true }, ios })
-        .defaultImageTags,
+      deviceModeWiring({
+        android: { defaultModels: {}, virtualDevices: true, virtualTags: [] },
+        ios,
+      }).defaultImageTags,
     ).toStrictEqual({});
   });
 });

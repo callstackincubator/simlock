@@ -1,16 +1,26 @@
 #!/usr/bin/env node
 // `node .agents/scripts/test-lint.mjs [--base <ref>] [--head <ref>] [<files>...]`: the mechanical
-// half of testing rules 5, 6 and 10 and of always-in-scope 8, on the lines <head> (default the
+// half of testing rules 5, 6, 7 and 10 and of always-in-scope 8, on the lines <head> (default the
 // working tree) adds since it left <base> (default origin/main). In a test file (`*.test.ts`,
 // `*.test.tsx`), an added line fails when it
 //
 //   testing 5   bounds real time: `expect(...).toBeLessThan/GreaterThan` on `Date.now()`,
 //               `performance.now()` or `process.hrtime`, or on an x assigned from one of them in
-//               the same test; `*.timing.test.ts` and `e2e/slow-*` files are exempt
+//               the same test; `*.timing.test.ts` files are exempt, and `e2e/slow-*` files
+//               are judged by the next rule instead
+//   testing 5   in an `e2e/slow-*` file, bounds real time from above outside the helper:
+//               `expect(...).toBeLessThan/toBeLessThanOrEqual` on a clock as above (the `expect`
+//               may start on an earlier line), or against a bound read as milliseconds (a number
+//               of 1000 or more, or a name ending in `_MS` or `Ms`); `withinBudget(...)` from
+//               `e2e/helpers` is the allowed form
 //   testing 5   skips, focuses or defers a test: `it|test|describe.only|skip|todo`, or a
 //               `skipIf(`/`runIf(`; exempt when the line reads a `SIMLOCK_` variable, a
 //               `skipIf`/`runIf` on `process.platform`, and one in an `e2e/slow-*` file (the
 //               slow lane gates itself on the machine)
+//   testing 7   in an `e2e/slow-*` file, starts a test whose body reads no real device (no `simctl`,
+//               `adb`, `devicectl`, `xcrun`, `emulator`, snapshot, screenshot, stream or `"real"`
+//               driver, itself or through a helper of the file), unless a `why:` comment sits in
+//               the 3 lines above it
 //   testing 10  asserts what a failure also satisfies: `toBeInstanceOf(Error)`,
 //               `.not.toBe("pending")`, or `?.(` inside an `expect(...)` on its own line
 //   testing 6   adds a value import of a sibling internal file (`./x.js`, not index, testing,
@@ -22,6 +32,20 @@
 // or any `z.record(` fails (always-in-scope 8), unless a `why:` comment sits right above it or
 // its whole top-level declaration moved verbatim (whitespace, comments and trailing commas aside)
 // from another `src/contract/` file, one removal excusing one addition.
+// A test of a `.agents/scripts` file (it names the folder) also fails on the traps of the Windows
+// CI job, where an added line
+//
+//   fake        passes `writeFakeCommand` a command the script under test (or a `./*.mjs` it
+//               imports) runs with an option first (`["pmset", "-g", ...]`), outside a
+//               `process.platform` guard: the fake there is a copy of node, which takes the option
+//               as its own; or calls `fakeCommandEnv` or `writeFakeCommand` in a file that never
+//               calls the other
+//   crlf        quotes, in a string, a line of the test's own text followed by a closing quote,
+//               in a file that checks a repository out through git (`clone`, `worktree add`)
+//               and never sets `core.autocrlf`: Git for Windows checks it out with CRLF
+//   identity    calls git directly with `commit`, `merge`, `cherry-pick`, `rebase`, `am` or
+//               `revert` and no `user.name`/`user.email` (or `GIT_AUTHOR_NAME`) in the call
+//
 // A pin (`*.pin.test.ts`) is skipped: only testing rule 2 binds it, and its PR deletes it
 // (delivery rule 18).
 // Strings and comments are never read as code, so a fixture in a string is no finding.
@@ -34,11 +58,19 @@ import { changedFiles } from "./comments.mjs";
 
 const MESSAGES = {
   time: "a bound on real time goes in a *.timing.test.ts file or the slow lane; here drive a fake clock and assert the exact value (testing 5)",
+  budget:
+    "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)",
   skip: "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)",
+  device:
+    'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)',
   vacuous:
     "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)",
   internal:
     'a test of an internal file says which reason holds in a "why:" comment above its first describe (pure logic with many cases, an ordering the surface cannot force, or a part of a decomposed module), or tests through index.ts (testing 6)',
+  fake: "on Windows a fake command is a copy of node.exe: build it with writeFakeCommand(dir, name, source) and run the script with fakeCommandEnv(dir), both; a fake the script calls with an option first (pmset -g) never runs there, so keep that case off win32 with process.platform or give the script its input another way (Windows CI)",
+  crlf: "Git for Windows checks this repository out with CRLF, so a line the script quotes from a checked-out file ends in \\r there: set core.autocrlf true on the checkout here so this host sees it too, and trim the line in the script (Windows CI)",
+  identity:
+    "Windows CI's git has no identity, and a commit or merge refuses without one: give this git call -c user.name=t -c user.email=t@t (Windows CI)",
   bound:
     'bound this wire input with .max(), .length() or .regex(), or say why it needs none in a "why:" comment right above (always-in-scope 8)',
 };
@@ -67,6 +99,14 @@ const LINE_RULES = [
     applies: (file) => !TIMING_FILE.test(file) && !SLOW_LANE.test(file),
     breaks: (source, n) => boundsRealTime(source.codeLines, n),
   },
+  { rule: "budget", applies: (file) => SLOW_LANE.test(file), breaks: boundsSlowTime },
+  // why: a bare `it(` line removed anywhere would excuse any new slow test, so moves are judged.
+  {
+    rule: "device",
+    applies: (file) => SLOW_LANE.test(file),
+    breaks: readsNoDevice,
+    judgesMoved: true,
+  },
   { rule: "skip", applies: () => true, breaks: skips },
   { rule: "vacuous", applies: () => true, breaks: vacuous },
 ];
@@ -89,15 +129,147 @@ function testFindings(changed, split) {
   const rules = LINE_RULES.filter((entry) => entry.applies(source.file));
   const out = [...source.added]
     .sort((a, b) => a - b)
-    .filter((n) => !takeMovedLine(split.removed, source.lines[n - 1]))
-    .flatMap((n) =>
-      rules
-        .filter((entry) => entry.breaks(source, n))
-        .map((entry) => ({ path: source.file, line: n, rule: entry.rule })),
-    );
+    .flatMap((n) => {
+      const moved = takeMovedLine(split.removed, source.lines[n - 1]);
+      return rules
+        .filter((entry) => (!moved || entry.judgesMoved) && entry.breaks(source, n))
+        .map((entry) => ({ path: source.file, line: n, rule: entry.rule }));
+    });
   const internal = internalImportLine(source, split.imported);
   if (internal !== undefined) out.push({ path: source.file, line: internal, rule: "internal" });
+  if (SCRIPT_TEST.test(source.text)) out.push(...windowsFindings(source));
   return out;
+}
+
+const SCRIPT_TEST = /["']\.agents["']\s*,\s*["']scripts["']|\.agents\/scripts\//;
+const GIT_WRITES = /["'`](?:commit|merge|cherry-pick|rebase|am|revert)["'`]/;
+const GIT_IDENTITY = /user\.name|user\.email|GIT_AUTHOR_NAME|GIT_COMMITTER_NAME/;
+const WINDOWS_RULES = [
+  { rule: "fake", lines: fakeOptionLines },
+  { rule: "fake", lines: fakePairLines },
+  { rule: "crlf", lines: crlfLines },
+  { rule: "identity", lines: identityLines },
+];
+
+// why: each rule returns the lines of the file it breaks; only the lines the diff adds count.
+function windowsFindings(source) {
+  return WINDOWS_RULES.flatMap(({ rule, lines }) =>
+    lines(source)
+      .filter((range) => range.some((n) => source.added.has(n)))
+      .map((range) => ({ path: source.file, line: range.find((n) => source.added.has(n)), rule })),
+  );
+}
+
+// why: a call as the lines it spans, from its name to its closing bracket.
+function calls(source, name) {
+  return [...source.code.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].map((m) => {
+    const open = m.index + m[0].length - 1;
+    const end = closing(source.code, open);
+    return {
+      text: source.text.slice(m.index, end),
+      range: lineRange(source.starts, { start: m.index, end }),
+    };
+  });
+}
+
+function fakeOptionLines(source) {
+  const runs = scriptsUnderTest(source.text).join("\n");
+  return calls(source, "writeFakeCommand")
+    .filter((call) => {
+      const name = /^[^,]+,\s*["'`]([\w.-]+)["'`]/.exec(
+        call.text.slice(call.text.indexOf("(") + 1),
+      )?.[1];
+      return (
+        name !== undefined && runsWithOption(runs, name) && !platformGuarded(source, call.range[0])
+      );
+    })
+    .map((call) => call.range);
+}
+
+function runsWithOption(scripts, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`["'\`]${escaped}["'\`]\\s*,\\s*\\[?\\s*["'\`]-`).test(scripts);
+}
+
+function platformGuarded(source, line) {
+  return source.codeLines
+    .slice(Math.max(0, line - 4), line)
+    .some((l) => /\bprocess\.platform\b/.test(l));
+}
+
+// why: the scripts the test names, and the `./*.mjs` files they import, at the linted revision.
+function scriptsUnderTest(text) {
+  const seen = new Map();
+  const todo = [...text.matchAll(/["'`]([\w.-]+\.(?:mjs|sh))["'`]/g)].map(
+    (m) => `.agents/scripts/${m[1]}`,
+  );
+  while (todo.length > 0) {
+    const file = todo.pop();
+    if (seen.has(file)) continue;
+    const script = head === undefined ? workingText(file) : revisionText(head, file);
+    seen.set(file, script);
+    for (const m of script.matchAll(/from\s+["']\.\/([\w.-]+\.mjs)["']/g))
+      todo.push(`.agents/scripts/${m[1]}`);
+  }
+  return [...seen.values()];
+}
+
+function fakePairLines(source) {
+  const env = calls(source, "fakeCommandEnv");
+  const fakes = calls(source, "writeFakeCommand");
+  if (env.length > 0 === fakes.length > 0) return [];
+  return [...env, ...fakes].map((call) => call.range);
+}
+
+function crlfLines(source) {
+  const checksOut = source.text
+    .split("\n")
+    .some(
+      (l) => /\bgit\b/.test(l) && /["'`]clone["'`]|["'`]worktree["'`]\s*,\s*["'`]add["'`]/.test(l),
+    );
+  if (!checksOut || /core\.autocrlf/.test(source.text)) return [];
+  const strings = literals(source);
+  const written = ownLines(strings);
+  return strings
+    .filter((literal) => literal.body.split("\\n").some((piece) => quotesLine(piece, written)))
+    .map((literal) => [lineOf(source.starts, literal.at)]);
+}
+
+// why: string and template literals of the file with their offsets; masked code says where one is.
+function literals(source) {
+  return [...source.text.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g)]
+    .filter((m) => source.code[m.index] === m[0][0])
+    .map((m) => ({ at: m.index, body: m[0].slice(1, -1) }));
+}
+
+// why: each line of the file's strings with at least 12 fixed characters, a `${...}` read as any text.
+function ownLines(strings) {
+  const pieces = new Set(strings.flatMap((l) => l.body.split("\\n").map((p) => p.trim())));
+  return [...pieces]
+    .filter((p) => p.replace(/\$\{[^}]*\}/g, "").length >= 12)
+    .map(
+      (p) =>
+        new RegExp(
+          p
+            .split(/\$\{[^}]*\}/)
+            .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".+?"),
+        ),
+    );
+}
+
+function quotesLine(piece, written) {
+  return written.some((re) => {
+    const m = re.exec(piece);
+    return m !== null && piece.trim() !== m[0] && /^["'`]/.test(piece.slice(m.index + m[0].length));
+  });
+}
+
+function identityLines(source) {
+  return calls(source, "(?:execFileSync|spawnSync|execFile|spawn)")
+    .filter((call) => /^\w+\s*\(\s*["'`]git["'`]\s*,/.test(call.text))
+    .filter((call) => GIT_WRITES.test(call.text) && !GIT_IDENTITY.test(call.text))
+    .map((call) => call.range);
 }
 
 function boundsRealTime(codeLines, n) {
@@ -108,6 +280,45 @@ function boundsRealTime(codeLines, n) {
   return bound !== null && assignedFromClock(codeLines, n, bound[1]);
 }
 
+// why: a slow test's bound is rarely on a clock read in the same statement: it is on a gap between
+// recorded arrivals, an event's timestamp or a duration the daemon logged. So the bound's own
+// argument is read too, and a number of 1000 or more, or a name that says milliseconds, is time.
+function boundsSlowTime(source, n) {
+  const line = source.codeLines[n - 1] ?? "";
+  const offset = source.starts[n - 1];
+  return [...line.matchAll(/\.toBeLessThan(?:OrEqual)?\s*\(/g)].some((m) => {
+    const open = offset + m.index + m[0].length - 1;
+    const bound = source.code.slice(open + 1, closing(source.code, open) - 1);
+    return readsAsMilliseconds(bound) || subjectReadsClock(source, offset + m.index);
+  });
+}
+
+function readsAsMilliseconds(bound) {
+  if (/\b\w*(?:_MS|Ms)\b/.test(bound)) return true;
+  return [...bound.matchAll(/\b\d[\d_]*\b/g)].some((m) => Number(m[0].replaceAll("_", "")) >= 1000);
+}
+
+// why: the `expect(` whose closing bracket sits right before the matcher at <matcher>; with a
+// message as its second argument it starts lines above, which the line-by-line rule cannot see.
+function subjectReadsClock({ code, codeLines, starts }, matcher) {
+  for (
+    let at = code.lastIndexOf("expect", matcher);
+    at !== -1;
+    at = code.lastIndexOf("expect", at - 1)
+  ) {
+    const open = /^expect\s*\(/.exec(code.slice(at, at + 16));
+    if (open === null) continue;
+    const end = closing(code, at + open[0].length - 1);
+    if (end > matcher) continue;
+    if (code.slice(end, matcher).trim() !== "") return false;
+    const subject = code.slice(at, end);
+    if (CLOCK.test(subject)) return true;
+    const name = /^expect\s*\(\s*(\w+)\s*[,)]/.exec(subject);
+    return name !== null && assignedFromClock(codeLines, lineOf(starts, at), name[1]);
+  }
+  return false;
+}
+
 function assignedFromClock(codeLines, n, name) {
   const assigned = new RegExp(`\\b${name}\\s*=[^=;]*${CLOCK.source}`);
   for (let i = n - 1; i >= 1; i--) {
@@ -115,6 +326,67 @@ function assignedFromClock(codeLines, n, name) {
     if (/^\s*(?:it|test)\b[\w.]*\s*\(/.test(codeLines[i - 1])) return false;
   }
   return false;
+}
+
+const DEVICE_READ =
+  /\b(?:simctl|adb|devicectl|xcrun|emulator|snapshot|screenshot|stream)|["']real["']/i;
+
+// why: a test's body is its callback, after a curried table or condition (`it.each(rows)(...)`)
+// and its title; strings count (a tool's name, `driver: "real"`), comments do not, and so does a
+// call to a helper of the file that reads a device.
+function readsNoDevice(source, n) {
+  const start = /^\s*(?:it|test)\b[\w.]*\s*\(/.exec(source.codeLines[n - 1] ?? "");
+  if (start === null || hasWhyAbove(source.lines, source.codeLines, n - 1)) return false;
+  let open = source.starts[n - 1] + start[0].length - 1;
+  let end = closing(source.code, open);
+  if (source.code[end] === "(") [open, end] = [end, closing(source.code, end)];
+  const { plain, helpers } = deviceHelpers(source);
+  return !readsDevice(plain.slice(afterTitle(source.code, open + 1), end), helpers);
+}
+
+function readsDevice(text, helpers) {
+  return (
+    DEVICE_READ.test(text) || helpers.some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text))
+  );
+}
+
+// why: the file's functions whose body reads a device or calls one that does, worked out once per
+// file. A body runs to the next line at its own indent or less, closing bracket included.
+function deviceHelpers(source) {
+  if (source.device !== undefined) return source.device;
+  const { kinds } = maskWithKinds(source.text);
+  const plain = source.text.split("").map((ch, i) => (kinds[i] === "comment" ? " " : ch));
+  const defined = source.codeLines.flatMap((line, i) => {
+    const m = /^([ \t]*)(?:async\s+)?(?:function\s+(\w+)|const\s+(\w+)\s*=)/.exec(line);
+    if (m === null) return [];
+    const last = bodyEnd(source.codeLines, i, m[1].length);
+    const body = plain.slice(source.starts[i], source.starts[last + 1]).join("");
+    return [{ name: m[2] ?? m[3], body }];
+  });
+  const helpers = [];
+  for (let grew = true; grew;) {
+    const found = defined.filter((d) => !helpers.includes(d.name) && readsDevice(d.body, helpers));
+    helpers.push(...found.map((d) => d.name));
+    grew = found.length > 0;
+  }
+  source.device = { helpers, plain: plain.join("") };
+  return source.device;
+}
+
+function bodyEnd(codeLines, first, indent) {
+  for (let i = first + 1; i < codeLines.length; i++) {
+    const m = /^([ \t]*)(\S)/.exec(codeLines[i]);
+    if (m === null || m[1].length > indent) continue;
+    // why: `): Promise<T> {` or `}: Opts): T => {` closes a wrapped signature and opens the body.
+    if (")]}".includes(m[2]) && /(?:[{([]|=>)\s*$/.test(codeLines[i])) continue;
+    return ")]}".includes(m[2]) ? i : i - 1;
+  }
+  return codeLines.length - 1;
+}
+
+function afterTitle(code, at) {
+  const i = at + /^\s*/.exec(code.slice(at))[0].length;
+  return "\"'`".includes(code[i]) ? code.indexOf(code[i], i + 1) + 1 : at;
 }
 
 function skips(source, n) {

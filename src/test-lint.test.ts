@@ -58,14 +58,26 @@ const file = (...lines: string[]) => `${lines.join("\n")}\n`;
 
 const TIME =
   "a bound on real time goes in a *.timing.test.ts file or the slow lane; here drive a fake clock and assert the exact value (testing 5)";
+const BUDGET =
+  "bound real time in the slow lane with withinBudget(name, measuredMs, budgetMs) from e2e/helpers, which grows the bound with host load and logs the value (testing 5)";
 const SKIP =
   "never skip, focus or defer a test to get to green; fix it or delete it, and gate a live-device test on a SIMLOCK_ variable (testing 5)";
+const DEVICE =
+  'a slow test reads a real device (simctl, adb, a snapshot, a stream); move this one to the fast lane or a unit test, or say why it needs the real stack in a "why:" comment above it (testing 7)';
 const VACUOUS =
   "this assertion also passes on a failure; assert the exact value, or the named error and its code (testing 10)";
 const INTERNAL =
   'a test of an internal file says which reason holds in a "why:" comment above its first describe (pure logic with many cases, an ordering the surface cannot force, or a part of a decomposed module), or tests through index.ts (testing 6)';
 const BOUND =
   'bound this wire input with .max(), .length() or .regex(), or say why it needs none in a "why:" comment right above (always-in-scope 8)';
+
+const FAKE =
+  "on Windows a fake command is a copy of node.exe: build it with writeFakeCommand(dir, name, source) and run the script with fakeCommandEnv(dir), both; a fake the script calls with an option first (pmset -g) never runs there, so keep that case off win32 with process.platform or give the script its input another way (Windows CI)";
+const CRLF =
+  "Git for Windows checks this repository out with CRLF, so a line the script quotes from a checked-out file ends in \\r there: set core.autocrlf true on the checkout here so this host sees it too, and trim the line in the script (Windows CI)";
+const IDENTITY =
+  "Windows CI's git has no identity, and a commit or merge refuses without one: give this git call -c user.name=t -c user.email=t@t (Windows CI)";
+const SCRIPT_LINE = 'const SCRIPT = join(ROOT, ".agents", "scripts", "metrics.mjs");';
 
 const LEASING_INDEX = { "src/leasing/index.ts": "export const leasing = 1;\n" };
 
@@ -92,13 +104,115 @@ describe("test-lint.mjs", () => {
           "const started = Date.now();",
           "expect(Date.now() - started).toBeLessThan(2_000);",
         ),
-        "e2e/slow-ios.test.ts": file("expect(Date.now() - started).toBeLessThan(60_000);"),
         "src/a/clock.test.ts": file(
           "const at = Date.now();",
           "clock.advance(2_000);",
           "expect(clock.now()).toBe(3_000);",
           "expect(connection.serverNow() - Date.now()).toBe(90_000);",
         ),
+      },
+    },
+    {
+      rule: "testing 5, a real-time bound from above in a slow-lane file",
+      before: {},
+      failing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('streams', async () => {",
+          "  expect(Date.now() - started).toBeLessThan(limit);",
+          "  expect(",
+          "    Math.max(...gaps),",
+          "    'went over 5.5 s without a key frame',",
+          "  ).toBeLessThanOrEqual(5_500);",
+          "  expect(switched, 'the switch took too long').toBeLessThan(SWITCH_BOUND_MS);",
+          "  const elapsed = Date.now() - asked;",
+          "  expect(",
+          "    elapsed,",
+          "    'the refusal took too long',",
+          "  ).toBeLessThan(limit);",
+          "  expect(expired.timestamp).toBeLessThanOrEqual(",
+          "    Math.max(lastRenewal + 20_000, answeredAt) + 5_000,",
+          "  );",
+          "  await stream(device);",
+          "});",
+        ),
+      },
+      expected: [2, 6, 7, 12, 13].map((n) => `e2e/slow-ios.test.ts:${n}: ${BUDGET}`),
+      passing: {
+        "e2e/slow-android.test.ts": file(
+          "it('streams', async () => {",
+          "  withinBudget('key frame gap', Math.max(...gaps), 5_500);",
+          "  withinBudget('refusal', Date.now() - asked, 10_000);",
+          "  expect(Math.max(meta.width, meta.height)).toBeLessThanOrEqual(720);",
+          "  expect(exitedAt - startedAt).toBeGreaterThanOrEqual(20_000);",
+          "  expect(held.length, 'sent nothing for 35_000 ms').toBeLessThan(count);",
+          "  expect(seconds / 60).toBeLessThan(0.3);",
+          "  await stream(device);",
+          "});",
+        ),
+        "e2e/lease.test.ts": file("expect(sizeBytes).toBeLessThan(5_000);"),
+      },
+    },
+    {
+      rule: "testing 7, a slow-lane test that reads no device",
+      before: {},
+      failing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('a stream in the title is no read', async () => {",
+          "  // nor is simctl in a comment",
+          "  expect(await env.cli(['status'])).toMatchObject({ code: 0 });",
+          "});",
+          "it.each([1, 2])('queues %i', { timeout: 1 }, async () => {",
+          "  expect(grants).toEqual([]);",
+          "});",
+        ),
+      },
+      expected: [1, 5].map((n) => `e2e/slow-ios.test.ts:${n}: ${DEVICE}`),
+      passing: {
+        "e2e/slow-ios.test.ts": file(
+          "it('boots', async () => {",
+          "  await run('xcrun', ['simctl', 'bootstatus', udid]);",
+          "});",
+          "it.runIf(ios)('frames', async () => {",
+          "  expect(await streamOf(lease)).toHaveLength(3);",
+          "});",
+          "async function leaseAdb(",
+          "  serial: string,",
+          "): Promise<string> {",
+          "  const ignored = serial;",
+          "  return run('adb', ['devices']);",
+          "}",
+          "it('reads through a helper with a wrapped signature', async () => {",
+          "  expect(await leaseAdb('x')).toBe('x');",
+          "});",
+          "async function serialOf({",
+          "  name,",
+          "}: { name: string }): Promise<string> {",
+          "  return run('adb', ['-s', name, 'get-serialno']);",
+          "}",
+          "const serialAgain = async ({",
+          "  name,",
+          "}: { name: string }): Promise<string> => {",
+          "  return serialOf({ name });",
+          "};",
+          "it('reads through helpers with a wrapped destructured signature', async () => {",
+          "  expect(await serialAgain({ name: 'x' })).toBe('x');",
+          "});",
+          "async function udids() {",
+          "  return run('xcrun', ['simctl', 'list']);",
+          "}",
+          "const booted = async () => (await udids()).filter(Boolean);",
+          "it('reads through a helper', async () => {",
+          "  expect(await booted()).toHaveLength(1);",
+          "});",
+          "it('leases on a real driver', async () => {",
+          "  await withDaemon({ driver: 'real' });",
+          "});",
+          "// why: proves the real launchd service, which reads no device",
+          "it('installs the service', async () => {",
+          "  expect(installed).toBe(true);",
+          "});",
+        ),
+        "e2e/lease.test.ts": file("it('queues', async () => {});"),
       },
     },
     {
@@ -204,6 +318,102 @@ describe("test-lint.mjs", () => {
           "});",
         ),
         "src/contract/x.test.ts": file("const loose = z.string();"),
+      },
+    },
+    {
+      // why: PR #1919's first head: the script reads `pmset -g log`, and on Windows the fake
+      // pmset is node, which refuses `-g` before the fake's script runs.
+      rule: "Windows CI, a fake command",
+      before: {
+        ".agents/scripts/metrics.mjs": 'import { recordedSleep } from "./sleep.mjs";\n',
+        ".agents/scripts/sleep.mjs": 'export const SLEEP_LOG = ["pmset", "-g", "log"];\n',
+      },
+      failing: {
+        "src/lone.test.ts": file(SCRIPT_LINE, "const env = fakeCommandEnv(dir);"),
+        "src/metrics.test.ts": file(
+          SCRIPT_LINE,
+          "writeFakeCommand(",
+          "  dir,",
+          '  "pmset",',
+          "  SOURCE,",
+          ");",
+          "const env = fakeCommandEnv(dir);",
+        ),
+      },
+      expected: [`src/lone.test.ts:2: ${FAKE}`, `src/metrics.test.ts:2: ${FAKE}`],
+      passing: {
+        "src/metrics.test.ts": file(
+          SCRIPT_LINE,
+          'if (process.platform !== "win32") {',
+          '  writeFakeCommand(dir, "pmset", SOURCE);',
+          "}",
+          'writeFakeCommand(dir, "gh", SOURCE);',
+          "const env = fakeCommandEnv(dir);",
+        ),
+        "src/a/unrelated.test.ts": file('writeFakeCommand(dir, "pmset", SOURCE);'),
+      },
+    },
+    {
+      // why: PR #1924's first failing head: the script quotes the ADR's Status line, which a
+      // Windows checkout ends with `\r`, before the closing quote the test expects.
+      rule: "Windows CI, a quoted line of a checked-out file",
+      before: {},
+      failing: {
+        "src/flip.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+      },
+      expected: [`src/flip.test.ts:4: ${CRLF}`],
+      passing: {
+        "src/flip.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          'git(clone, "config", "core.autocrlf", "true");',
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+        "src/written.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# 0048\\n\\n- **Status:** ${status}; narrows\\n`;",
+          '["still Proposed", `its Status is not Accepted: "- **Status:** Proposed; narrows"`],',
+        ),
+        // why: a quoted line that more text follows inside the quote, and a line under 12
+        // fixed characters, are no CRLF trap; each case passes only while its rule holds.
+        "src/quoted.test.ts": file(
+          'const SCRIPTS = join(ROOT, ".agents", "scripts");',
+          "const adr = (status: string) => `# ${status} ADR\\n\\n- **Status:** ${status}; narrows\\n`;",
+          'git(root, "clone", "-q", origin, clone);',
+          '["more text", `its Status is: "- **Status:** Proposed; narrows, then more"`],',
+          '["a short line", `the title is "# Proposed ADR"`],',
+        ),
+      },
+    },
+    {
+      // why: PR #1924 at 031fc6a4d3: two merges bypassed the file's git helper, which gave
+      // git its identity, and CI's git has none.
+      rule: "Windows CI, a git call with no identity",
+      before: {},
+      failing: {
+        "src/merge.test.ts": file(
+          SCRIPT_LINE,
+          'spawnSync("git", ["merge", "-q", "--no-ff", "main"], { cwd: dir });',
+          "execFileSync(",
+          '  "git",',
+          '  ["commit", "-qm", "x"],',
+          ");",
+        ),
+      },
+      expected: [2, 3].map((n) => `src/merge.test.ts:${n}: ${IDENTITY}`),
+      passing: {
+        "src/merge.test.ts": file(
+          SCRIPT_LINE,
+          'spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "merge", "main"]);',
+          'execFileSync("git", ["log", "-1"], { cwd: dir });',
+          'git(dir, "commit", "-qm", "through the helper");',
+        ),
       },
     },
   ])(
@@ -314,10 +524,11 @@ describe("test-lint.mjs", () => {
     expect(lint(repo(before, after))).toEqual({ status: 1, lines: [`${line}: ${BOUND}`] });
   });
 
-  it("testing 5, 6 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds", () => {
+  it("testing 5, 6, 7 and 10: passes a split that moves tests unchanged into a new file, and flags a line or an internal import the split adds, and a slow test that reads no device even when the diff removes the same line", () => {
     const dir = repo(
       {
         ...LEASING_INDEX,
+        "e2e/queue.test.ts": file("it(", "  'queues',", "  async () => {},", ");"),
         "src/leasing/queue.test.ts": file(
           'import { admit } from "./queue.js";',
           "it('admits', () => {});",
@@ -335,6 +546,8 @@ describe("test-lint.mjs", () => {
           "it('rejects', () => { expect(admit()).rejects.toBeInstanceOf(Error); });",
           "it.skip('plans', () => {});",
         ),
+        "e2e/queue.test.ts": file("// emptied"),
+        "e2e/slow-queue.test.ts": file("it(", "  'leases',", "  async () => {},", ");"),
       },
     );
 
@@ -342,6 +555,7 @@ describe("test-lint.mjs", () => {
 
     expect(result.status).toBe(1);
     expect(result.lines).toEqual([
+      `e2e/slow-queue.test.ts:1: ${DEVICE}`,
       `src/leasing/queue-rejects.test.ts:4: ${SKIP}`,
       `src/leasing/queue-rejects.test.ts:2: ${INTERNAL}`,
     ]);

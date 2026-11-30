@@ -181,6 +181,7 @@ export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
 export { Nuke } from "./nuke.js";
+export { unmetNames } from "./unmet-names.js";
 export { type NukeExecutor } from "./core-ports.js";
 export { registryOwner } from "./registry-schema.js";
 export {
@@ -229,6 +230,7 @@ export {
 } from "./physical-presence.js";
 export {
   type DriverCatalogImage,
+  type DriverModelDetail,
   type MissingPrerequisite,
   type ObservedMark,
   type PassthroughContext,
@@ -242,6 +244,7 @@ export {
   PhysicalEnrollment,
   PhysicalInspectionError,
   UnknownEnrolledDeviceError,
+  VirtualDeviceTagsError,
 } from "./physical-enrollment.js";
 export { PhysicalAutoEnrollment } from "./physical-auto-enrollment.js";
 export { DeviceProvisioner } from "./device-provisioner.js";

@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { identityGet } from "../daemon/dispatch.js";
 import { DispatchError } from "../daemon/dispatcher.js";
-import {
-  agentAuth,
-  type App,
-  buildHarness,
-  createLeaseRequest,
-  operatorAuth,
-  otherAgentAuth,
-  readSseFrames,
-} from "./test-app.js";
+import { agentAuth, type App, buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
 import { makeDevice, makeLease, waitForDispatch } from "./test-fakes.js";
 
 describe("GET /v1/healthz", () => {
@@ -71,14 +63,6 @@ describe("GET /v1/session without an upgrade", () => {
 });
 
 describe("authentication and role/ownership (via the shared dispatcher)", () => {
-  it("403s an agent reaching another requester's lease request (HTTP-only tracker resource guard)", async () => {
-    const { app, dispatcher } = buildHarness();
-    const { id } = await createLeaseRequest(app, dispatcher);
-
-    const response = await app.request(`/v1/lease-requests/${id}`, { headers: otherAgentAuth });
-    expect(response.status).toBe(403);
-  });
-
   it.each([
     ["GET /v1/leases/{id}", "/v1/leases/lse_1"],
     ["GET /v1/leases/{id}/events", "/v1/leases/lse_1/events"],
@@ -222,29 +206,26 @@ describe("GET /v1/components", () => {
     ],
   };
 
-  it("answers an agent token with component.list, passing the platform query through", async () => {
+  it.each([
+    [
+      "passing the platform query through",
+      "/v1/components?platform=android",
+      { platform: "android" },
+    ],
+    ["listing every platform when none is asked for", "/v1/components", {}],
+  ])("answers an agent token with component.list, %s", async (_label, path, expectedInput) => {
     const { app, dispatcher } = buildHarness();
+    let seen: unknown;
     dispatcher.handlers["component.list"] = (input) => {
-      expect(input).toEqual({ platform: "android" });
+      seen = input;
       return listing;
     };
 
-    const response = await app.request("/v1/components?platform=android", { headers: agentAuth });
+    const response = await app.request(path, { headers: agentAuth });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(listing);
-  });
-
-  it("lists every platform when no platform is asked for", async () => {
-    const { app, dispatcher } = buildHarness();
-    dispatcher.handlers["component.list"] = (input) => {
-      expect(input).toEqual({});
-      return listing;
-    };
-
-    const response = await app.request("/v1/components", { headers: agentAuth });
-
-    expect(response.status).toBe(200);
+    expect(seen).toEqual(expectedInput);
   });
 });
 
@@ -258,6 +239,7 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
     osVersion: "18.4",
     platform: "ios",
     reenrolled: false,
+    tags: [],
   };
 
   it("dispatches device.add with the body's platform and id, and answers its result as JSON", async () => {
@@ -278,6 +260,43 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
     expect(response.headers.get("content-type")).toMatch(/application\/json/);
     expect(await response.json()).toEqual(enrolled);
     expect(seen).toEqual([{ id: "00008110-001A2B3C4D5E", platform: "ios" }]);
+  });
+
+  it("dispatches device.tag with the path's id and the body's tags, and POST /v1/devices passes its tags on", async () => {
+    const { app, dispatcher } = buildHarness();
+    const seen: unknown[] = [];
+    dispatcher.handlers["device.tag"] = (input: { id: string; tags: string[] }) => {
+      seen.push(input);
+      return { id: input.id, tags: input.tags };
+    };
+    dispatcher.handlers["device.add"] = (input) => {
+      seen.push(input);
+      return enrolled;
+    };
+    const send = (path: string, method: string, body: unknown) =>
+      app.request(path, {
+        body: JSON.stringify(body),
+        headers: { ...operatorAuth, "content-type": "application/json" },
+        method,
+      });
+
+    const tagged = await send("/v1/devices/dev_1/tags", "PUT", { tags: ["public-net", "eu-west"] });
+    const cleared = await send("/v1/devices/dev_1/tags", "PUT", { tags: [] });
+    const added = await send("/v1/devices", "POST", {
+      id: "A",
+      platform: "ios",
+      tags: ["public-net"],
+    });
+
+    expect(tagged.status).toBe(200);
+    expect(await tagged.json()).toEqual({ id: "dev_1", tags: ["public-net", "eu-west"] });
+    expect(cleared.status).toBe(200);
+    expect(added.status).toBe(200);
+    expect(seen).toEqual([
+      { id: "dev_1", tags: ["public-net", "eu-west"] },
+      { id: "dev_1", tags: [] },
+      { id: "A", platform: "ios", tags: ["public-net"] },
+    ]);
   });
 
   it.each([

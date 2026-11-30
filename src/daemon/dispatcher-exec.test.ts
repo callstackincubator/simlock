@@ -818,9 +818,114 @@ describe("Dispatcher: device.add and device.remove", () => {
       osVersion: "18.5",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     });
     expect(removed).toEqual({ driverDeviceId: UDID, id: registry.snapshot.devices[0]?.id });
     expect(registry.snapshot.devices[0]?.state).toBe("deleted");
+  });
+
+  it("enrolls a phone with tags in order; a re-enrolment keeps them unless it names tags, which replace them", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+    const enrol = (tags?: string[]) =>
+      dispatcher.dispatch(
+        "device.add",
+        { id: UDID, platform: "ios", ...(tags === undefined ? {} : { tags }) },
+        admin(),
+      );
+    const steps = [
+      { call: ["public-net"], answered: ["public-net"] },
+      { call: undefined, answered: ["public-net"] },
+      { call: ["eu-west", "a-first"], answered: ["eu-west", "a-first"] },
+      { call: [], answered: [] },
+    ];
+
+    for (const { call, answered } of steps) {
+      const added = await enrol(call);
+
+      expect(added.tags).toEqual(answered);
+      const stored = registry.snapshot.devices[0];
+      expect(stored?.physical === true ? (stored.tags ?? []) : undefined).toEqual(answered);
+    }
+  });
+
+  it("device tag replaces a phone's tags with the names given, by its id or the UDID typed at enrolment, and none clears them", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+    const { id } = await dispatcher.dispatch(
+      "device.add",
+      { id: UDID, platform: "ios", tags: ["public-net"] },
+      admin(),
+    );
+    const stored = () => {
+      const device = registry.snapshot.devices[0];
+      return device?.physical === true ? (device.tags ?? []) : undefined;
+    };
+    const steps = [
+      { tags: ["eu-west", "a-first"], typed: id },
+      { tags: ["by-udid"], typed: UDID },
+      { tags: [], typed: id },
+    ];
+
+    for (const { tags, typed } of steps) {
+      const answered = await dispatcher.dispatch("device.tag", { id: typed, tags }, admin());
+
+      expect(answered).toEqual({ id, tags });
+      expect(stored()).toEqual(tags);
+    }
+  });
+
+  it("refuses bad tags with BAD_REQUEST on add and tag, and device tag refuses an emulator's id, an unknown id and an agent", async () => {
+    const { dispatcher, driver, registry } = await buildDispatcher({
+      capabilitySources: [{ name: "stream", read: () => Promise.resolve({ state: "available" }) }],
+      driverOptions: { physicalDevices: [{ ids: [UDID], model: "iPad", osVersion: "18.5" }] },
+      includeEnrollment: true,
+    });
+    const { id } = await dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin());
+    const spec = {
+      mode: "slim",
+      model: "iPhone 17 Pro",
+      osVersion: "26.5",
+      physical: false,
+      platform: "ios",
+    } as const;
+    const provisioned = await driver.provision(spec);
+    const emulator = await registry.registerDevice({
+      driverData: provisioned.driverData,
+      driverDeviceId: provisioned.deviceId,
+      provisionDuration: 0,
+      spec,
+    });
+    const nameRule =
+      "a name of 1 to 32 lowercase letters, digits and hyphens that starts with a letter";
+    const badTags: [string[], string][] = [
+      [["Bank"], `tags.0: ${nameRule}`],
+      [["1st-floor"], `tags.0: ${nameRule}`],
+      [["a".repeat(33)], `tags.0: ${nameRule}`],
+      [["a", "b", "c", "d", "e", "f", "g", "h", "i"], "tags: at most 8 names"],
+      [["a", "a"], 'tags: each name once, "a" is listed twice'],
+      [["stream"], 'tags: no module name, "stream" names an optional module'],
+    ];
+
+    for (const [tags, message] of badTags) {
+      await expect(dispatcher.dispatch("device.tag", { id, tags }, admin())).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message,
+      });
+      await expect(
+        dispatcher.dispatch("device.add", { id: UDID, platform: "ios", tags }, admin()),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST", message });
+    }
+    await expect(
+      dispatcher.dispatch("device.tag", { id: emulator.id, tags: ["x"] }, admin()),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: `${emulator.id} is a virtual device; its tags come from ios.virtualTags`,
+    });
+    await expect(
+      dispatcher.dispatch("device.tag", { id: "NOPE", tags: ["x"] }, admin()),
+    ).rejects.toMatchObject({ code: "UNKNOWN_DEVICE", details: { id: "NOPE" } });
+    await expect(
+      dispatcher.dispatch("device.tag", { id, tags: ["x"] }, session()),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("answers a refusal as DEVICE_NOT_ENROLLABLE with the ID as typed, the platform, the reason and the driver's message", async () => {

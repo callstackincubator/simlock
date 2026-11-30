@@ -17,6 +17,7 @@ import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
   DaemonUpdatingError,
   NukeCancelledError,
+  PhysicalCapabilityMissingError,
   PhysicalUnknownModelError,
   ProvisionFailedError,
 } from "./acquisition-errors.js";
@@ -118,16 +119,26 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     absent: ReadonlySet<string>,
   ): Extract<AcquisitionPlan, { readonly kind: "grant-physical" }> | undefined {
-    const request = physicalRequestOf(waiter.request);
+    const { deviceTags = [] } = waiter.options;
+    const request = physicalRequestOf(waiter.request, deviceTags);
     const enrolled = this.options.registry.snapshot.devices;
-    if (
-      !enrolled.some(
-        (device) => device.physical && device.state !== "deleted" && fitsPhysical(device, request),
-      )
-    ) {
+    const fits = (candidate: PhysicalRequest) =>
+      enrolled.some(
+        (device) =>
+          device.physical && device.state !== "deleted" && fitsPhysical(device, candidate),
+      );
+    if (!fits(physicalRequestOf(waiter.request))) {
       this.options.outcomes.reject(
         waiter,
         new PhysicalUnknownModelError(request),
+        "unresolvable-spec",
+      );
+      return undefined;
+    }
+    if (!fits(request)) {
+      this.options.outcomes.reject(
+        waiter,
+        new PhysicalCapabilityMissingError(deviceTags),
         "unresolvable-spec",
       );
       return undefined;
@@ -156,7 +167,7 @@ export class AcquisitionWorkflow {
     for (const other of this.options.queue.pending()) {
       if (other === waiter) break;
       if (lineOf(other.request) === "physical" && other.state === "queued") {
-        older.push(physicalRequestOf(other.request));
+        older.push(physicalRequestOf(other.request, other.options.deviceTags));
       }
     }
     return (device: PhysicalDevice) => older.some((request) => fitsPhysical(device, request));
@@ -184,6 +195,7 @@ export class AcquisitionWorkflow {
       );
     }
     let replan = false;
+    let retagged = false;
     await this.options.decisions.run(async () => {
       try {
         if (!this.options.queue.markProcessing(waiter)) return;
@@ -193,6 +205,12 @@ export class AcquisitionWorkflow {
         if (!present || !this.options.claims.isActive(claim) || current?.state !== "ready") {
           absent.add(device.id);
           replan = true;
+          return;
+        }
+        // why: a changed tag set is not an absent phone; it stays a candidate for this waiter's replan, and the others it was held from plan again once the claim is released.
+        if (!fitsPhysical(current, physicalRequestOf(waiter.request, waiter.options.deviceTags))) {
+          replan = true;
+          retagged = true;
           return;
         }
         await this.options.outcomes.grant(waiter, current, plan.kind);
@@ -209,7 +227,7 @@ export class AcquisitionWorkflow {
         claim.release();
       }
     });
-    if (!replan) this.wakeQueue();
+    if (!replan || retagged) this.wakeQueue();
     return replan;
   }
 

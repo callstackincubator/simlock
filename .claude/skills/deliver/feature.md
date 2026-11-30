@@ -16,23 +16,21 @@ and a `B` line (a missing number, a cycle) parks the feature.
 
 - **Before the first build**: the feature's ADR branches fork from an old
   `main`, so run `.agents/scripts/stack-sync.sh <the top ADR PR>` to merge
-  `main` forward into them, then start `reviewer` on each open ADR PR
-  (round 1, in the background) while the first task builds. An ADR PR
-  passes review the way a task's does (step 2, items 3 to 5, ADR-only
-  counts) and must be ready before the stack merges; its review never
-  waits for the gate to refuse.
-- A task's build stage gets `base: <branch of the stack's top PR>`; with no
-  PR yet, no `base` (it starts from `main`). As soon as the build reports
+  `main` forward into them, then `deliver-step.mjs <each open ADR PR>`: it
+  starts round 1 while the first task builds. An ADR PR must be ready
+  before the stack merges; its review never waits for the gate to refuse.
+- A task's first `deliver-step.mjs` gets `--base <branch of the stack's top
+  PR>`, or `--stacked` when the stack has no PR yet (it starts from `main`). As soon as the build reports
   its draft PR, `gh stack link <PR below> <M>` (PR numbers, bottom to top;
   none below yet: nothing to link): the stack is linked at build time, so
   every later sync sees the whole chain.
-- Its review passed (step 2, item 6): `gh pr ready <M>`. When its branch
+- Its review passed (`finish:`): `gh pr ready <M>`. When its branch
   did not start from the stack's top (another task joined meanwhile), run
   `.agents/scripts/stack-sync.sh <top PR>` yourself: it merges forward,
   bottom to top, in temporary worktrees, and never rebases. It stops on
-  the first conflict (`conflict <branch> <parent> <files>`): send that
-  task's branch one `implementer` fix run with `fixes: stack: merge
-  origin/<parent>`, then a fix check on that PR, then the script again.
+  the first conflict (`conflict <branch> <parent> <files>`): `deliver-step.mjs
+  <that PR> --fix "stack: merge origin/<parent>"`, follow it to its fix
+  check, then run the sync again.
   PR body Status: `Gate: waiting for the stack`.
 - Deliver up to two runnable tasks at once, each in its own worktree. Start
   a stage for one as soon as the other's agent is running; never wait on one
@@ -45,17 +43,16 @@ and a `B` line (a missing number, a cycle) parks the feature.
 
 **Merging the stack.** When every task has joined the stack and nothing is
 in flight: first the feature's ADRs. Each ADR under its Decisions is
-_Accepted — not yet implemented_; send the top PR's branch one
-`implementer` fix run with `fixes: adr: <nnnn> to Accepted` per ADR (a
-status line and the index row, nothing else; rule 10), then the
-coordinator's mechanical fix-check: `node .agents/scripts/adr-flip-check.mjs
-<commit>` on each fix commit, `verified by: coordinator` only on exit 0,
-another fix run otherwise. Then run
+_Accepted — not yet implemented_ (rule 10): `node
+.agents/scripts/adr-flip.mjs <nnnn> ... --branch <the top PR's branch>`
+flips them in one commit, checks it and pushes it; that commit gets no
+fix-check. Exit 1: `deliver-step.mjs <top> --fix "adr: <nnnn> to
+Accepted"`, then `adr-flip-check.mjs <commit>`. Then run
 `.agents/scripts/stack-sync.sh <top>` once more (another feature may have
 merged meanwhile), resolve a conflict as above, then the gate on the top
 PR: `merge-pr.sh <top>` gates every PR in the stack and merges them all,
-bottom to top. Red CI: the fix run goes to the lowest red PR, then the
-same sync carries it up. The feature closes itself: the issue-state
+bottom to top. Red CI: `deliver-step.mjs <the lowest red PR> --report
+<the gate's output file>`, then the same sync carries the fix up. The feature closes itself: the issue-state
 workflow closes a `feature:planned` issue when its last sub-issue closes
 (rule 9), so post the run summary (step 4) on it and leave it.
 

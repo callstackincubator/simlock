@@ -142,6 +142,47 @@ const valid = [
   "",
 ].join("\n");
 
+const RAN = "0 blocking, 0 fixed, 0 notes";
+const SEEN_BODY = valid.replace(
+  COUNTS,
+  `Spec review: ${RAN}. Code review: ${RAN}. Claims review: ${RAN}.`,
+);
+
+function held(said: string) {
+  return (
+    `pr-body: ${said}: add a test under e2e/slow-*, a recorded fixture under a fixtures/ or ` +
+    'recordings/ folder of src/, or a line "No hardware test: <reason>" (testing rule 9)'
+  );
+}
+
+// why: each head is a commit of its own on one base, which holds a fixture a head may delete.
+function seenOnRepo() {
+  const repo = mkdtempSync(join(tmpdir(), "pr-body-seen-"));
+  const git = (...a: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+      cwd: repo,
+      encoding: "utf8",
+    }).trim();
+  const write = (file: string) => {
+    mkdirSync(join(repo, dirname(file)), { recursive: true });
+    writeFileSync(join(repo, file), `${file}\n`);
+  };
+  git("init", "-q");
+  write("src/drivers/ios/fixtures/old.json");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  const headWith = (files: string[], deleted: string[] = []) => {
+    git("checkout", "-q", "--detach", base);
+    for (const file of files) write(file);
+    for (const file of deleted) git("rm", "-q", file);
+    git("add", ".");
+    git("commit", "-qm", "head");
+    return git("rev-parse", "HEAD");
+  };
+  return { repo, base, headWith };
+}
+
 // why: a case starts the script and git many times; its longest takes 10 s alone on a Windows PC
 // and more than 20 s under a full run there, where it is 1 s elsewhere.
 describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
@@ -287,6 +328,42 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     const notes = "## Review notes\n\n- spec: x\n\n*Written by an agent.*";
     expect(task(ledger(`Round 1: ${older}`), notes, notes).lines).toEqual([
       expect.stringContaining("more than one comment is headed `## Review notes`"),
+    ]);
+  });
+
+  it("reads a fix-check's trigger, and warns over three checks and over one extension", () => {
+    const { dir, older } = scratchRepo();
+    const task = (rounds: string) =>
+      fromGitHub(
+        { body: valid, head: { ref: "task/7", sha: older } },
+        {
+          comments: [`## Review ledger\n\n${rounds}\n\`\`\`json\n{"findings": []}\n\`\`\``],
+          routes: LONE_ISSUE,
+          cwd: dir,
+        },
+      );
+    const capped = `Round 1: ${older}\nRound 2: ${older}\nRound fix-check: ${older} review`;
+
+    expect(task(capped)).toEqual({ status: 0, lines: [] });
+    expect(task(`Round 1: ${older}\nRound fix-check: ${older} review\nextension: 1`).lines).toEqual(
+      [],
+    );
+    expect(task(`${capped}\nRound fix-check: ${older} review\nextension: 1`)).toEqual({
+      status: 0,
+      lines: ["pr-body: warning: the ledger has 4 checks: 1 1, 2 1, review 2"],
+    });
+    expect(
+      task(`${capped}\nRound fix-check: ${older} ci\nRound fix-check: ${older}`).lines,
+    ).toEqual(["pr-body: warning: the ledger has 5 checks: 1 1, 2 1, review 1, ci 1, fix-check 1"]);
+    expect(task(`Round 1: ${older}\nextension: 2`)).toEqual({
+      status: 0,
+      lines: [expect.stringContaining("the ledger has 2 review fix-checks past the cap")],
+    });
+    expect(task(`Round fix-check: ${older} lint`).lines).toEqual([
+      expect.stringContaining("a fix-check's with its trigger"),
+    ]);
+    expect(task(`Round 1: ${older} ci`).lines).toEqual([
+      expect.stringContaining('is not "Round <1|2|fix-check>: <full sha>"'),
     ]);
   });
 
@@ -495,6 +572,99 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(routine("chore/audit-tests-2026-10-25")).toContainEqual(
       expect.stringContaining("must be tests-only"),
     );
+  });
+
+  it("holds a bug seen on a device or in tool output to a slow test, a recorded fixture or a No hardware test line", () => {
+    const { repo, base, headWith } = seenOnRepo();
+    const unit = ["src/drivers/ios/simctl-parse.ts", "src/drivers/ios/simctl-parse.test.ts"];
+    const heads = {
+      unit: headWith(unit),
+      slow: headWith([...unit, "e2e/slow-ios-input.test.ts"]),
+      fixture: headWith([...unit, "src/drivers/ios/fixtures/simctl-list-runtimes.json"]),
+      recording: headWith([...unit, "src/drivers/recordings/emulator@36.1.9.0.json"]),
+      appFixture: headWith([...unit, "e2e/fixtures/appduct/main.swift"]),
+      deletedFixture: headWith(unit, ["src/drivers/ios/fixtures/old.json"]),
+    };
+    const reason = SEEN_BODY.replace(
+      "Closes #12",
+      "Closes #12\n\nNo hardware test: the lane has no iPad runtime.",
+    );
+    const run = (seen: string, head: string, text = SEEN_BODY) => {
+      const file = join(repo, "body.md");
+      writeFileSync(file, text);
+      const argv = [SCRIPT, "--body-file", file, "--branch", "bug/12", "--seen-on", seen];
+      try {
+        execFileSync(process.execPath, [...argv, "--base", base, "--head", head], {
+          cwd: repo,
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_ACTIONS: "" },
+        });
+        return [];
+      } catch (error) {
+        return (error as { stdout: string }).stdout.split("\n").filter((l) => l !== "");
+      }
+    };
+
+    expect(run("device", heads.unit)).toEqual([held("the bug was seen on device")]);
+    expect(run("tool output", heads.unit)).toEqual([held("the bug was seen on tool output")]);
+    expect(run("device", heads.appFixture)).toEqual([held("the bug was seen on device")]);
+    expect(run("tool output", heads.deletedFixture)).toEqual([
+      held("the bug was seen on tool output"),
+    ]);
+    expect(run("device", heads.slow)).toEqual([]);
+    expect(run("tool output", heads.fixture)).toEqual([]);
+    expect(run("tool output", heads.recording)).toEqual([]);
+    expect(run("device", heads.unit, reason)).toEqual([]);
+    expect(run("fakes", heads.unit)).toEqual([]);
+  });
+
+  it("reads Seen on from the last triage report of the branch's bug and of every other bug the PR closes", () => {
+    const { repo, base, headWith } = seenOnRepo();
+    const head = headWith(["src/drivers/ios/simctl-parse.ts"]);
+    const ledger = `## Review ledger\n\nRound 1: ${head}\n\`\`\`json\n{"findings": []}\n\`\`\``;
+    const report = (seen: string) => `## Reproduction\n\nSeen on: ${seen}\n\n## Root cause\n\nx`;
+    const bundled = SEEN_BODY.replace("Closes #12", "Closes #12\nCloses #13");
+    // why: the PR is #7 and its bugs #12 and #13, so a check reading the PR's own comments, or
+    // only the branch's bug, reads the wrong thread.
+    const pr = (bug12: string[], bug13: string[], own: string[] = [], shas = true) =>
+      fromGitHub(
+        {
+          body: bundled,
+          head: { ref: "bug/12", ...(shas && { sha: head }) },
+          ...(shas && { base: { sha: base } }),
+        },
+        {
+          cwd: repo,
+          comments: [ledger, ...own],
+          routes: {
+            "issues/12": { body: "" },
+            "issues/12/parent": null,
+            "issues/12/comments -f per_page=100": bug12.map((body) => ({ body })),
+            "issues/13/comments -f per_page=100": bug13.map((body) => ({ body })),
+          },
+        },
+      );
+
+    expect(pr([report("fakes"), report("device")], [report("fakes")])).toEqual({
+      status: 1,
+      lines: [held("#12 was seen on device")],
+    });
+    expect(pr([report("device"), report("fakes")], [report("fakes")])).toEqual({
+      status: 0,
+      lines: [],
+    });
+    expect(pr([report("fakes")], [report("tool output")])).toEqual({
+      status: 1,
+      lines: [held("#13 was seen on tool output")],
+    });
+    expect(pr([report("fakes")], [report("fakes")], [report("device")]).status).toBe(0);
+    expect(pr(["Seen on: device"], []).status).toBe(0);
+    expect(pr([report("device")], [], [], false)).toEqual({
+      status: 0,
+      lines: [
+        "pr-body: warning: #12 was seen on device; the diff is unread, so its hardware test is unchecked",
+      ],
+    });
   });
 
   it("takes the repo from the origin remote when GH_REPO is unset", () => {

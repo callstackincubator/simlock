@@ -47,6 +47,54 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ driverDeviceId: "SER-1", platform: "android" });
   });
 
+  it("prints the phone's tags before the final period of the enrollment line, and nothing for a phone with none", async () => {
+    const lineFor = async (tags: string[]) => {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: async (input) => ({ ...(await fakeClient().addDevice(input)), tags }),
+          }),
+        }),
+      );
+      return output.stdout;
+    };
+
+    expect(await lineFor(["public-net", "eu-west"])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded, tags public-net, eu-west.\n",
+    );
+    expect(await lineFor([])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded.\n",
+    );
+  });
+
+  it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
+    const sent: unknown[] = [];
+    for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", ...extra, "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: (input) => {
+              sent.push(input);
+              return fakeClient().addDevice(input);
+            },
+          }),
+        }),
+      );
+    }
+
+    expect(sent).toEqual([
+      { id: "SER-1", platform: "android", tags: ["public-net", "eu-west"] },
+      { id: "SER-1", platform: "android", tags: ["public-net"] },
+      { id: "SER-1", platform: "android" },
+    ]);
+  });
+
   it.each([
     ["device", ["device"]],
     ["device --help", ["device", "--help"]],
@@ -59,7 +107,8 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(result.code).toBe(0);
     expect(result.connected).toBe(false);
     expect(result.stdout).toBe(
-      "Usage: simlock device add --platform <ios|android> <id> [--json]\n" +
+      "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
+        "       simlock device tag <id> [<a,b>] [--json]\n" +
         "       simlock device remove <id> [--json]\n",
     );
   });
@@ -127,6 +176,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
               osVersion: "15",
               platform: "android" as const,
               reenrolled: true,
+              tags: [],
             }),
         }),
       }),
@@ -135,6 +185,45 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(output.stdout).toBe(
       "Enrolled Pixel Tablet (Android 15) as SER-1 again, 1 user app recorded.\n",
     );
+  });
+
+  it("device tag sends the names in order and prints the phone's tags escaped, none as no tags, and the output with --json", async () => {
+    const run = async (argv: string[]) => {
+      const sent: unknown[] = [];
+      const output = outputCapture();
+      const code = await runCli(
+        ["device", "tag", ...argv],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            tagDevice: (input) => {
+              sent.push(input);
+              return fakeClient().tagDevice(input);
+            },
+          }),
+        }),
+      );
+      return { code, sent, stdout: output.stdout };
+    };
+
+    const two = await run(["dev_1", "public-net,eu-west"]);
+    const none = await run(["dev_1"]);
+    const json = await run(["dev_1", "public-net", "--json"]);
+    const control = await run(["dev_1", "a\u001b[31mb"]);
+
+    expect(two).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: ["public-net", "eu-west"] }],
+      stdout: "dev_1: tags public-net, eu-west\n",
+    });
+    expect(none).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: [] }],
+      stdout: "dev_1: no tags\n",
+    });
+    expect(JSON.parse(json.stdout)).toEqual({ id: "dev_1", tags: ["public-net"] });
+    expect(control.stdout).not.toContain("\u001b");
+    expect(control.stdout).toContain("tags a");
   });
 
   it("prints the operation's output for remove with --json", async () => {

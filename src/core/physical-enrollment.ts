@@ -46,6 +46,16 @@ export class UnknownEnrolledDeviceError extends Error {
   }
 }
 
+export class VirtualDeviceTagsError extends Error {
+  constructor(
+    readonly id: string,
+    readonly platform: Platform,
+  ) {
+    super(`${id} is a virtual device; its tags come from ${platform}.virtualTags`);
+    this.name = "VirtualDeviceTagsError";
+  }
+}
+
 export class PhysicalInspectionError extends Error {
   constructor(message: string) {
     super(message);
@@ -70,13 +80,18 @@ export interface PhysicalEnrollmentRegistry {
   readonly snapshot: Pick<RegistrySnapshot, "devices" | "virtualDevices">;
   enrollPhysical(input: PhysicalEnrollmentInput): Promise<PhysicalDevice>;
   reenrollPhysical(deviceId: string, input: PhysicalEnrollmentInput): Promise<PhysicalDevice>;
+  setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice>;
   unenrollPhysical(deviceId: string): Promise<PhysicalDevice>;
 }
 
 export class PhysicalEnrollment {
   constructor(private readonly options: PhysicalEnrollmentOptions) {}
 
-  async add(platform: Platform, id: string): Promise<PhysicalEnrollmentResult>;
+  async add(
+    platform: Platform,
+    id: string,
+    options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
+  ): Promise<PhysicalEnrollmentResult>;
   async add(
     platform: Platform,
     id: string,
@@ -85,9 +100,11 @@ export class PhysicalEnrollment {
   async add(
     platform: Platform,
     id: string,
-    options: { readonly initiator: "operator" | "auto" } = { initiator: "operator" },
+    options: { readonly initiator: "operator" | "auto"; readonly tags?: readonly string[] } = {
+      initiator: "operator",
+    },
   ): Promise<PhysicalEnrollmentResult | "skipped"> {
-    const { initiator } = options;
+    const { initiator, tags } = options;
     this.#refuseVirtual(platform, id);
     const driver = this.options.drivers.get(platform);
     const recordsBefore = this.#recordIds(id);
@@ -105,7 +122,12 @@ export class PhysicalEnrollment {
       if (existing === undefined) {
         this.#requireOneRecord(platform, id, read);
         return {
-          created: await this.options.registry.enrollPhysical({ ...read, initiator, platform }),
+          created: await this.options.registry.enrollPhysical({
+            ...read,
+            initiator,
+            platform,
+            ...(tags === undefined ? {} : { tags }),
+          }),
         };
       }
       if (initiator === "auto") return "skipped" as const;
@@ -139,13 +161,38 @@ export class PhysicalEnrollment {
       }
       const device = await this.options.decisions.run(() => {
         this.#requireOneRecord(platform, id, again);
-        return this.options.registry.reenrollPhysical(existing.id, { ...again, platform });
+        return this.options.registry.reenrollPhysical(existing.id, {
+          ...again,
+          platform,
+          ...(tags === undefined ? {} : { tags }),
+        });
       });
       this.options.physicalDeviceReady?.(device.id);
       return { device, reenrolled: true };
     } finally {
       claim.release();
     }
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
+  async setTags(id: string, tags: readonly string[]): Promise<PhysicalDevice> {
+    return this.options.decisions.run(() => {
+      const existing = this.options.registry.snapshot.devices.find(
+        (device): device is PhysicalDevice =>
+          device.physical &&
+          device.state !== "deleted" &&
+          (device.id === id || device.driverDeviceId === id),
+      );
+      if (existing === undefined) {
+        const virtual = this.options.registry.snapshot.virtualDevices.find(
+          (device) =>
+            device.state !== "deleted" && (device.id === id || device.driverDeviceId === id),
+        );
+        if (virtual !== undefined) throw new VirtualDeviceTagsError(id, virtual.spec.platform);
+        throw new UnknownEnrolledDeviceError(id);
+      }
+      return this.options.registry.setPhysicalTags(existing.id, tags);
+    });
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
