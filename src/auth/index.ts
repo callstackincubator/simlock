@@ -140,11 +140,10 @@ export function createAuthFrom(
     tokens: {
       create: (role, label, expiresInMs) => store.create(role, label, expiresInMs),
       list: () => store.list(),
-      // why: a handover dies with its owner's token, so its rows go with the revoke on both roles.
+      // why: a handover dies with its owner's token, so its rows go with the revoke on both roles; the rows go first so a failed removal leaves the token for a retry.
       revoke: async (id) => {
-        const revoked = await store.revoke(id);
         await handovers.removeForOwner(id);
-        return revoked;
+        return store.revoke(id);
       },
       verify: (secret) => store.verify(secret),
     },
