@@ -45,8 +45,10 @@ expiry would cut a fleet's uplink with no one watching.
 Verify refuses a token past its expiry with its own message, so the
 holder can tell an expired token from a wrong one. A token that is not
 expired gives an identity with `expiresAt` set, so every path that ends
-a proxy identity's work at its expiry ends a token's too, with no new
-code there. `token list` shows the expiry, and an expired token stays
+a proxy identity's work at its expiry ends a token's too. One piece is
+new: a timer cannot hold more than 2^31-1 ms (24.8 days) and the session
+timer passes the whole remaining time to it, so an expiry farther off is
+re-armed when the timer fires, and nothing closes early. `token list` shows the expiry, and an expired token stays
 listed until it is revoked, so an operator sees what ran out.
 
 ## Consequences

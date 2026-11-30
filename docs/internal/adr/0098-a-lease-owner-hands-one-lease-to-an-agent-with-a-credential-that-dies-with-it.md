@@ -6,8 +6,17 @@
   operations it may call, the messages and the stored columns are in the
   feature's design tables.
 - **Narrows:** [ADR 0023](0023-agent-device-is-served-by-an-optional-edge-module.md)
-  §4 ("One simlock token is one tenant"): a handover credential is a
-  second credential that reaches a token's tenant, for one lease only.
+  §2 ("share one id", "`allocate` becomes `lease.request`"): a lease
+  handed over has two ids, and `open` with a handover credential leases
+  nothing. §4 ("One simlock token is one tenant"): a handover credential
+  is a second credential that reaches a token's tenant, for one lease
+  only.
+  [ADR 0033](0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md)
+  §2 and §4: a `handover` strategy is tried before the token strategy,
+  and `identity.get` gains `via: "handover"`.
+  [ADR 0070](0070-each-lease-is-its-own-agent-device-tenant.md) §3: a
+  call that names no lease is sent with the handed-over lease's tenant,
+  not the principal's.
   [ADR 0081](0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md)
   §2 ("The token at the upgrade is the identity"): a handover
   credential's session also ends when its lease ends.
@@ -85,6 +94,11 @@ another handover and every admin operation. Exec runs commands on the
 worker as the daemon's user, so a credential that allowed it would not
 keep an agent to one device.
 
+Verification is its own auth strategy, `handover`, tried first (ADR 0033
+§2), because a strategy's `via` must equal its name and the token strategy
+refuses an `slk_` secret it does not know. `identity.get` answers
+`via: "handover"` for it (ADR 0033 §4).
+
 Because the principal is the owner's, every ownership check and the
 lease's agent-device tenant (principal and lease id) work unchanged, and
 nothing of the coordinator's other leases reaches the agent.
@@ -118,11 +132,15 @@ record of what to release when the lease ends, the handed-over lease's.
 The agent needs no lease id: the credential names the lease.
 
 One agent-device lease is open on a handed-over lease at a time. A call
-that names any other lease is refused, a call that names none is held to
-the handed-over lease, and nothing of the owner's is adopted under the
-credential after a restart. `close` ends the simlock lease too, as it does
-for a lease the front made: either side may end a handed-over lease, the
-owner with `lease release` and the agent with `close` or `lease release`.
+that names any other lease is refused, and a call that names none is sent
+with the handed-over lease's tenant, where ADR 0070 §3 would send the
+principal's. Nothing of the owner's is adopted under the credential after
+a restart. `close` treats a handed-over lease as ADR 0070 §2 treats one
+the front made: it ends the simlock lease too, unless the lease was made
+with `retainOnClose`, and then close keeps both leases until a release or
+the TTL. Either side may end a handed-over lease: the owner with
+`simlock release` and the agent with `simlock release` or, without
+`retainOnClose`, `close`.
 
 ### 5. A gateway makes and checks its own
 
