@@ -135,6 +135,34 @@ describe("Dispatcher: ownership", () => {
     });
   });
 
+  describe("a joined worker with gateway.localLeases deny (ADR 0097)", () => {
+    const joined = { localLeases: "deny", url: "wss://gw.example.com" } as const;
+    const request = { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" } as const;
+    const agent = { principal: "tok_agent", role: "agent" } as const;
+
+    it("refuses a request that is not on the gateway's uplink with LOCAL_LEASES_DENIED, and stores, queues, grants and emits nothing", async () => {
+      const { dispatcher, eventBus, registry } = await buildDispatcher({ gatewayJoin: joined });
+      const eventsBefore = eventBus.replay().length;
+
+      for (const [input, who] of [
+        [request, agent],
+        [request, { principal: "tok_operator", role: "admin" }],
+        [{ ...request, physical: true }, agent],
+        [{ ...request, noWait: true }, agent],
+        [{ ...request, requires: ["bank-network"] }, agent],
+        [{ ...request, idempotencyKey: "key-1" }, agent],
+      ] as const) {
+        await expect(
+          dispatcher.dispatch("lease.request", input, session({ ...who })),
+        ).rejects.toMatchObject({ code: "LOCAL_LEASES_DENIED" });
+      }
+
+      expect(registry.leaseRequests()).toEqual([]);
+      expect(registry.snapshot.leases).toEqual([]);
+      expect(eventBus.replay()).toHaveLength(eventsBefore);
+    });
+  });
+
   it("a worker with no gateway accepts a request's metadata and stores and emits none of it", async () => {
     const { dispatcher, eventBus, registry } = await buildDispatcher();
 
