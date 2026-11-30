@@ -5,7 +5,8 @@
 - **Feature:** #1895 (request #1407). The credential's shape, the
   operations it may call, the messages and the stored columns are in the
   feature's design tables.
-- **Narrows:** [ADR 0023](0023-agent-device-is-served-by-an-optional-edge-module.md)
+- **Narrows:**
+  [ADR 0023](0023-agent-device-is-served-by-an-optional-edge-module.md)
   §2 ("share one id", "`allocate` becomes `lease.request`"): a lease
   handed over has two ids, and `open` with a handover credential leases
   nothing. §4 ("One simlock token is one tenant"): a handover credential
@@ -14,9 +15,9 @@
   [ADR 0033](0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md)
   §2 and §4: a `handover` strategy is tried before the token strategy,
   and `identity.get` gains `via: "handover"`.
-  [ADR 0070](0070-test-runners-drive-a-lease-through-the-agent-device-front.md) §3: a
-  call that names no lease is sent with the handed-over lease's tenant,
-  not the principal's.
+  [ADR 0070](0070-test-runners-drive-a-lease-through-the-agent-device-front.md)
+  §3: a call that names no lease is sent with the handed-over lease's
+  tenant, not the principal's.
   [ADR 0081](0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md)
   §2 ("The token at the upgrade is the identity"): a handover
   credential's session also ends when its lease ends.
@@ -140,10 +141,10 @@ that names any other lease is refused, and a call that names none is sent
 with the handed-over lease's tenant, where ADR 0070 §3 would send the
 principal's. After a restart, the adoption of ADR 0026 and ADR 0071 §4 still
 rebuilds the principal's front-made leases for its own token, and adopts
-nothing under a handover credential: the agent opens again. `close` treats a handed-over lease as ADR 0070 §2 treats one
-the front made: it ends the simlock lease too, unless the agent's `open` passed
-`retainOnClose`, and then close keeps both leases until a release or
-the TTL. Either side may end a handed-over lease: the owner with
+nothing under a handover credential: the agent opens again. `close` treats
+a handed-over lease as ADR 0070 §2 treats one the front made: it ends the simlock lease too, unless the agent's
+`open` passed `retainOnClose`, and then close keeps both leases until a
+release or the TTL. Either side may end a handed-over lease: the owner with
 `simlock release` and the agent with `simlock release` or, without
 `retainOnClose`, `close`.
 

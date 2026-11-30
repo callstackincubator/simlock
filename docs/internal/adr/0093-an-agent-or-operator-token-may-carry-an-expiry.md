@@ -4,7 +4,8 @@
 - **Date:** 2026-11-27
 - **Feature:** #1895 (request #1407). The flag, the stored column and the
   messages are in the feature's design tables.
-- **Narrows:** [ADR 0081](0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md)
+- **Narrows:**
+  [ADR 0081](0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md)
   §2: "A session opened by an identity with an expiry (a proxy JWT)" now
   includes a token with an expiry.
 - **Depends on:** ADR 0003, 0005, 0033, 0081.
@@ -46,12 +47,14 @@ Verify refuses a token past its expiry with its own message, so the
 holder can tell an expired token from a wrong one. A token that is not
 expired gives an identity with `expiresAt` set, so every path that ends
 a proxy identity's work at its expiry ends a token's too. One piece is
-new: a timer cannot hold more than 2^31-1 ms (24.8 days) and the session
-timer passes the whole remaining time to it, so an expiry farther off is
-re-armed when the timer fires, and the session does not close early. The
-event and screen streams already end at that cap and the client
-reconnects (`src/http/sse.ts:86`, `src/stream/service.ts:126`); that stays. `token list` shows the expiry, and an expired token stays
-listed until it is revoked, so an operator sees what ran out.
+new: a timer cannot hold more than 2^31-1 ms (24.8 days). Today a session
+whose expiry is farther off closes at once, because the session timer
+passes the whole remaining time to it (`src/ports/upgrade-router.ts:211`),
+and an event or screen stream ends at the cap and the client reconnects
+(`src/http/sse.ts:86`, `src/stream/service.ts:126`). Neither a session nor
+a stream may end early: all three timers are re-armed when they fire,
+until the real expiry. `token list` shows the expiry, and an expired token
+stays listed until it is revoked, so an operator sees what ran out.
 
 ## Consequences
 
