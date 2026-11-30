@@ -25,7 +25,18 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<v
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error("timed out waiting for a process condition");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => realSetTimeout(resolve, 10));
+  }
+}
+
+// why: a test that fakes `setTimeout` still polls on the real one.
+const realSetTimeout = setTimeout;
+
+function readLog(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
   }
 }
 
@@ -790,33 +801,50 @@ describe("NodeProcessRunner", () => {
     expect(outcome).toMatchObject({ code: null, endedBy: "timeout", signal: "SIGTERM" });
   });
 
-  // why: real end-to-end coverage of the SIGTERM -> SIGKILL escalation: a child that installs a
-  // no-op SIGTERM handler survives the initial signal `run()` sends on timeout, so this only
-  // resolves at all if the follow-up SIGKILL actually lands once the grace period elapses.
-  // The grace is shortened through the constructor; the child is still real.
-  it("escalates to SIGKILL when a timed-out process ignores SIGTERM, within the configured grace", async () => {
-    const runner = new NodeProcessRunner({ sigkillGraceMs: 100 });
-    const startedAt = Date.now();
+  // why: real end-to-end coverage of the SIGTERM -> SIGKILL escalation: a child that handles
+  // SIGTERM without exiting survives the first signal, so the run only ends if the follow-up
+  // SIGKILL lands once the grace elapses. The test's clock is fake and moves only after the child
+  // logs that it is ready and that it handled SIGTERM, so a slow start cannot let SIGTERM kill it.
+  // Windows ends a process on any signal, so the SIGTERM already ends the child there.
+  it.skipIf(process.platform === "win32")(
+    "escalates to SIGKILL when a timed-out process ignores SIGTERM, one configured grace after SIGTERM",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "simlock-sigkill-"));
+      const log = join(dir, "log");
+      const killSpy = vi.spyOn(process, "kill");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const runner = new NodeProcessRunner({ sigkillGraceMs: 250 });
+        // why: the child exits on its own after 4 s, so a missing SIGKILL fails on the assertion.
+        const outcome = runner.run(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("node:fs"); process.on("SIGTERM", () => fs.appendFileSync(${JSON.stringify(log)}, " SIGTERM")); setInterval(() => {}, 1_000); setTimeout(() => process.exit(0), 4_000); fs.appendFileSync(${JSON.stringify(log)}, "ready")`,
+          ],
+          { timeoutMs: 100 },
+        );
+        await waitUntil(() => readLog(log) === "ready");
 
-    // why: the child outlives the 2 s bound below by exiting on its own after 4 s, so a missing
-    // SIGKILL fails on the assertion instead of waiting out vitest's timeout or leaking it.
-    const outcome = await Promise.race([
-      runner.run(
-        process.execPath,
-        [
-          "-e",
-          "process.on('SIGTERM', () => {}); setInterval(() => {}, 1_000); setTimeout(() => process.exit(0), 4_000)",
-        ],
-        { timeoutMs: 100 },
-      ),
-      new Promise<"still running after 2 s">((resolve) => {
-        setTimeout(() => resolve("still running after 2 s"), 2_000).unref();
-      }),
-    ]);
+        vi.advanceTimersByTime(100);
+        await waitUntil(() => readLog(log) === "ready SIGTERM");
+        vi.advanceTimersByTime(249);
+        expect(killSpy.mock.calls.map(([, signal]) => signal)).toEqual(["SIGTERM"]);
 
-    expect(outcome).toMatchObject({ code: null, stderr: "", stdout: "" });
-    expect(Date.now() - startedAt).toBeLessThan(3_000);
-  }, 15_000);
+        vi.advanceTimersByTime(1);
+        expect(await outcome).toMatchObject({
+          code: null,
+          signal: "SIGKILL",
+          stderr: "",
+          stdout: "",
+        });
+      } finally {
+        vi.useRealTimers();
+        killSpy.mockRestore();
+        rmSync(dir, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("settles wait() when a detached grandchild keeps the stdio pipe open after the process exits", async () => {
     const runner = new NodeProcessRunner({ exitGraceMs: 100 });
