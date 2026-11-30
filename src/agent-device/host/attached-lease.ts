@@ -35,7 +35,7 @@ const NOT_ENDED = "could not end an earlier open on this lease; try again";
 // why: what the open sent, kept until agent-device's answer shows what it made: the same allocate sent again is answered with the lease the first one made (X31).
 interface Recorded {
   readonly agentDeviceLeaseId: string;
-  readonly text: string;
+  readonly params: Record<string, unknown>;
   readonly tenant: string;
 }
 
@@ -95,11 +95,13 @@ class Attach {
     const id = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
     this.#tenant = tenant;
     this.#ids.add(id);
-    if (this.#opened?.agentDeviceLeaseId === id) return this.#again(request, call, send);
+    if (this.#opened?.agentDeviceLeaseId === id) {
+      return this.#again(this.#opened, request, call, send);
+    }
     if (!(await this.#clearEarlier())) {
       return frontReply(notAvailable(NOT_ENDED), call);
     }
-    this.#recorded = { agentDeviceLeaseId: id, tenant, text: call.text };
+    this.#recorded = { agentDeviceLeaseId: id, params: call.params, tenant };
     const outcome = await this.#try(request, call.text, { agentDeviceLeaseId: id, tenant }, send);
     if (outcome?.accepted === true) return withoutBodyHeaders(outcome.response, outcome.text);
     // why: a lease that ended has its open cut and its settle done by `end`, under leasing's signal, once.
@@ -130,12 +132,10 @@ class Attach {
   }
 
   // why: the front's re-allocate after agent-device forgot the lease names the id this attach holds; it is forwarded, and a success only refreshes the scope.
-  async #again(request: Request, call: Call, send: Send): Promise<Response> {
+  async #again(opened: OpenLease, request: Request, call: Call, send: Send): Promise<Response> {
     const { response, text } = await this.#sendOwn(request, call.text, send);
     const scope = scopeOf(text);
-    if (scope !== undefined && this.#opened !== undefined) {
-      this.#opened = { ...this.#opened, scope };
-    }
+    if (scope !== undefined) this.#opened = { ...opened, scope };
     return withoutBodyHeaders(response, text);
   }
 
@@ -182,12 +182,7 @@ class Attach {
   async #settle(signal?: AbortSignal): Promise<boolean> {
     const recorded = this.#recorded;
     if (recorded === undefined) return true;
-    const body = JSON.parse(recorded.text) as { params?: Record<string, unknown> };
-    const text = await this.#call(
-      "agent_device.lease.allocate",
-      body.params ?? {},
-      recorded.tenant,
-    );
+    const text = await this.#call("agent_device.lease.allocate", recorded.params, recorded.tenant);
     if (text === undefined) return false;
     if (readReply(text, "allocate").kind === "error") {
       this.#recorded = undefined;
@@ -275,11 +270,7 @@ export class AttachedLeases {
     const key = keyOf(ended);
     const attach = this.#attaches.get(key);
     this.#attaches.delete(key);
-    try {
-      return (await attach?.end(signal)) ?? [];
-    } catch {
-      return [];
-    }
+    return (await attach?.end(signal)) ?? [];
   }
 
   #attach(target: AttachTarget): Attach {

@@ -21,7 +21,7 @@ class Attachment {
 
   constructor(base: FrontContext, scope: Scope) {
     this.map = new FrontMap(base.clock);
-    this.scoped = { leaseId: scope.leaseId, ownerMap: base.scoped?.ownerMap ?? base.map };
+    this.scoped = { leaseId: scope.leaseId, ownerMap: (base.scoped as ScopedView).ownerMap };
     this.context = { ...base, map: this.map, scoped: this.scoped };
   }
 

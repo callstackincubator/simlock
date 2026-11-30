@@ -162,6 +162,7 @@ export class RelayHostLink implements HostLink {
   // why: the handed-over lease is relayed to its worker under the tenant of its own gateway lease id, and the worker's id for it travels in a header the worker's link reads, since the call names agent-device's id.
   async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
     const placed = this.options.fleet.leaseOf(leaseId);
+    // why: auth binds a handover credential to its lease, and this check keeps the link from relaying a lease its principal does not own should that binding ever be wrong.
     if (placed === undefined || placed.ownerId !== identity.principal) {
       return frontReplyFor(request, leaseEndedByHost());
     }

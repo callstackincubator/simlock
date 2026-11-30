@@ -114,6 +114,7 @@ export class RoutedHostLink implements HostLink {
   // why: a handed-over lease's daemon is read from its device in the registry each time, so nothing is remembered and nothing is left to forget.
   async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
     const lease = this.registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
+    // why: auth binds a handover credential to its lease, and this check keeps the link from serving a lease its principal does not own should that binding ever be wrong.
     if (lease === undefined || (identity.via !== "relay" && lease.ownerId !== identity.principal)) {
       return frontReplyFor(request, leaseEndedByHost());
     }

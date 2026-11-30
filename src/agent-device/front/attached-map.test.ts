@@ -6,7 +6,11 @@ import type { FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 
 const clock = new FakeClock(0);
-const base = { clock, map: new FrontMap(clock) } as unknown as FrontContext;
+const base = {
+  clock,
+  map: new FrontMap(clock),
+  scoped: { leaseId: "lse_1", ownerMap: new FrontMap(clock) },
+} as unknown as FrontContext;
 const grant = { grantedAt: 1_000, handoverId: "hov_1", leaseId: "lse_1" };
 
 // why: a lease's end leaves no call that could read its entry, since the credential is refused after, so the map's own state is the only place the entry shows.

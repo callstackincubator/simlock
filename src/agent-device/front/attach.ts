@@ -9,6 +9,7 @@ import {
   replyFacts,
   type AllocateArguments,
 } from "./allocate.js";
+import type { ScopedView } from "./attached-map.js";
 import { exchange, relay, unreachableReply, type FrontContext } from "./context.js";
 import type { AdoptableLease } from "./host-link.js";
 
@@ -40,12 +41,9 @@ function openRequest(
 
 // why: an open of the owner's own agent-device call, still open or waiting under the lease's id, holds agent-device's one place on it.
 function ownerHolds(context: FrontContext, leaseId: string): boolean {
-  const owner = context.scoped?.ownerMap;
-  return (
-    owner !== undefined &&
-    ((owner.get(leaseId) !== undefined && owner.get(leaseId)?.endedAt === undefined) ||
-      owner.waitingIds().includes(leaseId))
-  );
+  const owner = (context.scoped as ScopedView).ownerMap;
+  const held = owner.get(leaseId);
+  return (held !== undefined && held.endedAt === undefined) || owner.waitingIds().includes(leaseId);
 }
 
 // why: the map entry of the handed-over lease, from what the link knows of its device.
