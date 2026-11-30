@@ -191,6 +191,55 @@ describe("the agent-device front under a handover credential", () => {
     expect(allocatesReceived(silent, 2)).toHaveLength(0);
     await nextOpenWorks(silent, quiet.secret);
     expect(released(silent, 1)).toHaveLength(1);
+
+    const restoring = `${notAvailable}the lease is being restored after an agent-device restart; try again`;
+    const reallocates = [
+      [
+        "refused",
+        async (rig: Rig, secret: string) => {
+          rig.fake.failNextAllocate({
+            code: "INVALID_ARGS",
+            details: { reason: "LEASE_ID_IN_USE" },
+            message: "lease id in use",
+          });
+          return heartbeat(rig, 1, {}, { token: secret });
+        },
+      ],
+      [
+        "silent for 10 s",
+        async (rig: Rig, secret: string) => {
+          rig.fake.holdAllocate();
+          const pending = track(heartbeat(rig, 1, {}, { token: secret }));
+          await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(2);
+          await advance(rig, 10_000);
+          await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
+          rig.fake.letAllocateGo();
+          return pending.promise;
+        },
+      ],
+    ] as const;
+    for (const [, failing] of reallocates) {
+      const forgot = await setUp();
+      const held = await handedOver(forgot);
+      expect((await envelopeOf(await opens(forgot, held.secret, 1))).result).toMatchObject({
+        ok: true,
+      });
+      forgot.fake.restart();
+
+      const answer = await envelopeOf(await failing(forgot, held.secret));
+
+      expect(answer.error).toMatchObject({ data: { retriable: true }, message: restoring });
+      expect(released(forgot, 1)).toHaveLength(0);
+      expect(await leases(forgot)).toHaveLength(1);
+      const recovered = await envelopeOf(await heartbeat(forgot, 1, {}, { token: held.secret }));
+      expect(recovered.result).toMatchObject({ ok: true });
+      await forgot.daemon.dispatch(
+        "lease.release",
+        { leaseId: held.grant.lease.id },
+        sessionFor(principals.one),
+      );
+      await expect.poll(() => released(forgot, 1).length).toBe(1);
+    }
   });
 
   it("B11: every call is held to the handed-over lease: sent with its tenant, named or not, and any other lease, the owner's included, refused", async () => {
