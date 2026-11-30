@@ -10,7 +10,11 @@ import type { RelayConnection } from "./relay.js";
 export interface SessionIdentity {
   readonly name: string;
   readonly via: "token" | "proxy" | "handover";
-  readonly scope?: { readonly leaseId: string; readonly handoverId: string };
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly signOutUrl?: string;
   readonly close: (code: number, reason: string) => void;
 }

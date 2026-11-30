@@ -107,7 +107,7 @@ describe("requireAuth's scope gate", () => {
   const scoped = {
     ...tokenIdentity("tok_owner"),
     via: "handover",
-    scope: { leaseId: "L1", handoverId: "hov_1" },
+    scope: { leaseId: "L1", handoverId: "hov_1", grantedAt: 1 },
   };
 
   function appFor(identity: typeof scoped | ReturnType<typeof tokenIdentity>) {

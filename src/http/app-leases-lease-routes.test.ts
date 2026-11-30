@@ -251,7 +251,7 @@ describe("lease routes", () => {
         slk_handover: {
           ...tokenIdentity("tok_agent"),
           via: "handover",
-          scope: { leaseId: "lse_1", handoverId: "hov_1" },
+          scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1 },
         },
       },
     });
@@ -265,7 +265,7 @@ describe("lease routes", () => {
     expect(own.status).toBe(200);
     expect(dispatcher.calls.at(-1)?.session).toMatchObject({
       via: "handover",
-      scope: { leaseId: "lse_1", handoverId: "hov_1" },
+      scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1 },
     });
     expect(device.status).toBe(403);
     expect(mounted).toBe(0);

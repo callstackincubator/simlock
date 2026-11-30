@@ -15,6 +15,7 @@ The handover strategy (ADR 0098):
 - A hash in `lease_handovers` is its credential; any other `slk_` secret is `not-mine`, so the token strategy answers it.
 - It reads the lease through the `LiveLeases` port, bound by the daemon after the registry loads (worker) or the lease index exists (gateway); until then every lease is `unknown`.
 - `ended`, or `live` with another `grantedAt`, deletes the row and is refused as an unknown token; `unknown` refuses and keeps the row.
+- The identity's `scope` carries the row's `grantedAt`; the dispatcher refuses every scoped call whose lease is not live with that `grantedAt` and the same owner (`refuseEndedScope`, `daemon/dispatch.ts`), so a session held open does not reach a later lease under the same id.
 - An owner whose id starts `tok_` is checked: a missing or expired token refuses it, and the owner's `expiresAt` is the identity's. `tokens.revoke` deletes the owner's rows.
 
 The proxy strategy:

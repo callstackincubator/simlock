@@ -78,7 +78,11 @@ export interface DispatchSession {
   readonly name?: string;
   readonly via: "token" | "proxy" | "handover" | "socket" | "uplink";
   // why: set only for a handover credential: the one lease it is held to (ADR 0098 §2).
-  readonly scope?: { readonly leaseId: string; readonly handoverId: string };
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly signOutUrl?: string;
   /** Called for each progress update while this specific `lease.request` call is in flight.
    * Ignored by every other operation. */
@@ -393,11 +397,18 @@ function checkAccess(
   }
 }
 
+// why: a session held open past its lease's end must not reach a later lease the same owner takes under the same chosen id, so the lease's `grantedAt` the credential was made for is compared on every call (ADR 0098 §3).
 function refuseEndedScope(session: DispatchSession, pipeline: DispatchPipeline): void {
   const scope = session.scope;
   if (scope === undefined || pipeline.liveLeases === undefined) return;
   const lease = pipeline.liveLeases.liveLease(scope.leaseId);
-  if (lease.state === "live" && lease.ownerId === session.principal) return;
+  if (
+    lease.state === "live" &&
+    lease.ownerId === session.principal &&
+    lease.grantedAt === scope.grantedAt
+  ) {
+    return;
+  }
   throw new DispatchError("UNAUTHENTICATED", "Unknown bearer token");
 }
 

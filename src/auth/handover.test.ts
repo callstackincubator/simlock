@@ -46,7 +46,7 @@ describe("the handover strategy", () => {
       principal: "agent-1",
       role: "agent",
       via: "handover",
-      scope: { leaseId: "L1", handoverId: record.id },
+      scope: { leaseId: "L1", handoverId: record.id, grantedAt: 500 },
     });
 
     leases.set("L1", { state: "live", ownerId: "agent-1", grantedAt: 9_000 });

@@ -96,7 +96,11 @@ export interface ModuleDispatchSession {
   readonly role: Role;
   readonly name?: string;
   readonly via: "token" | "proxy" | "handover" | "socket" | "uplink";
-  readonly scope?: { readonly leaseId: string; readonly handoverId: string };
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly manageEventSubscription: (subscribe: boolean) => string | undefined;
 }
 

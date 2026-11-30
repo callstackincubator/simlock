@@ -18,11 +18,11 @@ async function twoLeases() {
 
 describe("Dispatcher: a handover identity", () => {
   it("runs the allowlist on its own lease only, and refuses everything else with the scope refusal", async () => {
-    const { dispatcher, first, second } = await twoLeases();
+    const { dispatcher, clock, first, second } = await twoLeases();
     const handover = session({
       principal: "tok_owner",
       via: "handover",
-      scope: { leaseId: first, handoverId: "hov_1" },
+      scope: { leaseId: first, handoverId: "hov_1", grantedAt: 1_000 },
     });
     const call = (operation: string, input: unknown) =>
       dispatcher.dispatch(operation as "lease.get", input as never, handover);
@@ -72,6 +72,23 @@ describe("Dispatcher: a handover identity", () => {
     ).rejects.toMatchObject({ code: "UNAUTHENTICATED", message: "Unknown bearer token" });
 
     await expect(call("lease.release", { leaseId: first })).resolves.toEqual({ leaseId: first });
+    await expect(call("lease.get", { leaseId: first })).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Unknown bearer token",
+    });
+
+    clock.advance(5_000);
+    await dispatcher.dispatch(
+      "lease.request",
+      {
+        leaseId: first,
+        model: "iPhone 17 Pro",
+        osVersion: "26.5",
+        platform: "ios",
+        requesterId: "a",
+      },
+      session({ principal: "tok_owner" }),
+    );
     await expect(call("lease.get", { leaseId: first })).rejects.toMatchObject({
       code: "UNAUTHENTICATED",
       message: "Unknown bearer token",

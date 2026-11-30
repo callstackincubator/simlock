@@ -27,7 +27,7 @@ function hostedLease() {
 
 describe("GatewayDispatcher: handover", () => {
   it("stores a handover on the gateway for a lease's owner, refuses another agent and an unknown lease, and holds a handover identity to its lease", async () => {
-    const { dispatcher, handovers } = hostedLease();
+    const { dispatcher, handovers, leaseIndex } = hostedLease();
     const first = "wrk_1.lease_1";
     const second = "wrk_1.lease_2";
     const owner = session({ principal: "tok_owner", role: "agent", via: "token" });
@@ -57,7 +57,7 @@ describe("GatewayDispatcher: handover", () => {
       principal: "tok_owner",
       role: "agent",
       via: "handover",
-      scope: { leaseId: first, handoverId: "hov_1" },
+      scope: { leaseId: first, handoverId: "hov_1", grantedAt: 7 },
     });
     await expect(dispatcher.dispatch("lease.list", {}, handed)).resolves.toMatchObject({
       leases: [{ id: first }],
@@ -78,8 +78,21 @@ describe("GatewayDispatcher: handover", () => {
       dispatcher.dispatch(
         "lease.get",
         { leaseId: "wrk_1.gone" },
-        session({ ...handed, scope: { leaseId: "wrk_1.gone", handoverId: "hov_9" } }),
+        session({ ...handed, scope: { leaseId: "wrk_1.gone", handoverId: "hov_9", grantedAt: 7 } }),
       ),
     ).rejects.toMatchObject({ code: "UNAUTHENTICATED", message: "Unknown bearer token" });
+
+    leaseIndex.add({
+      gatewayLeaseId: first,
+      grantedAt: 9,
+      ownerId: "tok_owner",
+      requesterId: "lease_1",
+      workerId: "wrk_1",
+      workerLeaseId: "lease_1",
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, handed)).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Unknown bearer token",
+    });
   });
 });

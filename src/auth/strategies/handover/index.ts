@@ -62,7 +62,11 @@ export const handoverStrategy: AuthStrategyDefinition = {
           via: "handover",
           ambient: false,
           ...(owner.expiresAt === undefined ? {} : { expiresAt: owner.expiresAt }),
-          scope: { leaseId: record.leaseId, handoverId: record.id },
+          scope: {
+            leaseId: record.leaseId,
+            handoverId: record.id,
+            grantedAt: record.leaseGrantedAt,
+          },
         },
       };
     },
