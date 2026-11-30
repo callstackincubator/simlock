@@ -137,41 +137,13 @@ async function readOutput(body: ReadableStream<Uint8Array>, command: string): Pr
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
 }
 
-// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the password is hidden in the raw, decoded and encoded forms, whichever way the url is spelled (a leading space, `http:/`, a backslash, a tab) since fetch reads it as the WHATWG parser does.
-function secretsIn(url: string): string[] {
-  const parsed = URL.canParse(url.trim()) ? new URL(url.trim()) : undefined;
-  const quoted = /^\s*[a-z][a-z0-9+.-]*:[\s/\\]*([^/\\?#]*)@/i.exec(url)?.[1] ?? "";
-  const colon = quoted.indexOf(":");
-  const raw = [
-    ...(colon === -1 ? [quoted] : [quoted.slice(0, colon), quoted.slice(colon + 1)]),
-    ...(parsed === undefined ? [] : [parsed.username, parsed.password]),
-  ];
-  const decoded = raw.map((part) => {
-    try {
-      return decodeURIComponent(part);
-    } catch {
-      return part;
-    }
-  });
-  return [...new Set([...raw, ...decoded, ...raw.map(encodeURIComponent)])]
-    .filter((secret) => secret !== "")
-    .sort((a, b) => b.length - a.length);
-}
-
-// why: the fetch error stays the cause with its nested ECONNREFUSED, DNS or TLS error; only the text that quotes the url loses its credentials, longest secret first so a password that contains the username is hidden whole. An abort's DOMException has a read-only message and quotes no url.
-function hideCredentials(error: unknown, url: string): unknown {
-  const secrets = secretsIn(url);
-  for (let link = error; link instanceof Error; link = link.cause) {
-    try {
-      link.message = secrets.reduce(
-        (shown, secret) => shown.replaceAll(secret, "***"),
-        link.message,
-      );
-    } catch {
-      // why: a read-only message is not writable and holds no url.
-    }
-  }
-  return error;
+// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the request goes to the parsed url without its username and password, so fetch never sees them and the error stays the cause unchanged (ECONNREFUSED in its chain).
+function requestBase(url: string): string {
+  const parsed = new URL(url.trim());
+  const path = parsed.pathname;
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return `${parsed.origin}${path.slice(0, end)}`;
 }
 
 async function send(
@@ -181,7 +153,7 @@ async function send(
   command: string,
 ): Promise<Response> {
   try {
-    return await fetch(`${on.url}/v1/leases/${on.leaseId}/exec`, {
+    return await fetch(`${requestBase(on.url)}/v1/leases/${on.leaseId}/exec`, {
       method: "POST",
       headers: { authorization: `Bearer ${on.token}`, "content-type": "application/json" },
       body: JSON.stringify({
@@ -192,11 +164,7 @@ async function send(
       signal: on.signal,
     });
   } catch (error) {
-    throw new DeviceCommandError(
-      `${command} failed: could not reach the farm`,
-      {},
-      hideCredentials(error, on.url),
-    );
+    throw new DeviceCommandError(`${command} failed: could not reach the farm`, {}, error);
   }
 }
 

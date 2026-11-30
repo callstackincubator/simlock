@@ -1086,6 +1086,7 @@ describe("createProvider acquire runs setup", () => {
       error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
     const spellings: [string, string, string][] = [
       ["http://", "user", "hunter2"],
+      ["http://", "TOKEN", ""],
       ["http://", "user", "c2VjcmV0="],
       ["http://", "user", "p^w|rd;x"],
       ["http://", "user", "a%2Fb"],
@@ -1095,11 +1096,28 @@ describe("createProvider acquire runs setup", () => {
       ["http:///", "user", "hunter2"],
       ["http:\\\\", "user", "hunter2"],
       ["http://", "admin", "admin123"],
+      ["ht\ttp://", "user", "hun\tter2"],
     ];
+    const spelled = (scheme: string, user: string, password: string, host: string): string =>
+      `${scheme}${user}${password === "" ? "" : `:${password}`}@${host}/farm/`;
     for (const [scheme, user, password] of spellings) {
+      const reached = await execFarm((_call, response) => void sse(response, [exited(0)]));
+      const host = reached.url.slice("http://".length);
+      const lease = await provider(farm().load, {
+        url: spelled(scheme, user, password, host),
+        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+          await device.exec(["spawn", "x"]);
+        },
+      }).acquire(request().request);
+      expect(
+        reached.calls.map((call) => [call.path, call.authorization]),
+        scheme + user,
+      ).toEqual([[`/farm/v1/leases/${lease.id}/exec`, "Bearer agent-token"]]);
+
       let withCredentials: unknown;
+      const asked = request();
       await provider(farm().load, {
-        url: `${scheme}${user}:${password}@127.0.0.1:1`,
+        url: spelled(scheme, user, password, url.slice("http://".length)),
         setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
           try {
             await device.exec(["spawn", "x"]);
@@ -1107,17 +1125,21 @@ describe("createProvider acquire runs setup", () => {
             withCredentials = error;
           }
         },
-      }).acquire(request().request);
+      }).acquire(asked.request);
       expect(withCredentials).toBeInstanceOf(DeviceCommandError);
-      const chain = credentialChain(withCredentials).join("\n");
-      expect(chain).toContain("includes credentials");
+      const chain = [...credentialChain(withCredentials), ...asked.lines].join("\n");
+      expect(
+        (((withCredentials as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)
+          ?.code,
+      ).toBe("ECONNREFUSED");
       for (const secret of [
+        user,
         password,
         decodeURIComponent(password),
         encodeURIComponent(password),
         ...(user === "admin" ? ["123"] : []),
       ]) {
-        expect(chain).not.toContain(secret);
+        if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
       }
     }
   });
@@ -1173,7 +1195,8 @@ describe("createProvider acquire runs setup", () => {
   });
 
   it("rejects acquire with the abort's reason at once when the run aborts while setup runs, gives the device back and leases no other", async () => {
-    const reason = new Error("run aborted");
+    // why: a real abort reason is a DOMException, which the cut exec carries as its cause.
+    const reason = new DOMException("run aborted", "AbortError");
     let hungRequest!: () => void;
     const hung = new Promise<void>((resolve) => {
       hungRequest = resolve;
