@@ -1,4 +1,4 @@
-# 0092. A lease owner hands one lease to an agent with a credential that dies with it
+# 0098. A lease owner hands one lease to an agent with a credential that dies with it
 
 - **Status:** Accepted — not yet implemented
 - **Date:** 2026-11-27

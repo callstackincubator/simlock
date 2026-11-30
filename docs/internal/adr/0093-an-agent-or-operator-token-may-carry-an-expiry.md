@@ -13,7 +13,7 @@
 
 A token lives until `token revoke`. An operator who makes a token for a
 day's work, a contractor or one CI pipeline has to remember to revoke it,
-and a forgotten one keeps its rights for good. ADR 0092 covers the case
+and a forgotten one keeps its rights for good. ADR 0098 covers the case
 where the work is one lease; many are not (a job that takes several
 leases, an operator's console sign-in for a week).
 
