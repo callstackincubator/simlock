@@ -8,6 +8,9 @@ function nodeCommand(script: string, env: Readonly<Record<string, string>> = {})
   return { args: ["-e", script], command: process.execPath, env };
 }
 
+// why: a loaded host starts a tool later than any fixed wait; this tool installs no handler for 900 ms.
+const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);";
+
 // why: Windows has no POSIX signals: a tool is ended outright and its exit code is not 128 plus a signal.
 const signalTest = it.skipIf(process.platform === "win32");
 
@@ -71,9 +74,9 @@ describe("spawnPassthrough", () => {
   });
 
   signalTest(
-    "passes a SIGTERM on as SIGINT to `simctl io recordVideo`, the only signal it finalizes its file on",
+    "passes a SIGTERM on as SIGINT to `simctl io recordVideo`, the only signal it finalizes its file on, when the tool starts late",
     async () => {
-      const tool = `process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
+      const tool = `${startsLate}process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
       const known = new Set(process.listeners("SIGTERM"));
       const done = spawnPassthrough({
         args: ["-e", tool, "io", "recordVideo"],
@@ -89,9 +92,9 @@ describe("spawnPassthrough", () => {
   );
 
   signalTest(
-    "forwards SIGINT to its tool only when stdin is not a terminal, and keeps a SIGINT listener either way, SIGTERM always forwarded",
+    "forwards SIGINT to its tool only when stdin is not a terminal, and keeps a SIGINT listener either way, SIGTERM always forwarded, when the tool starts late",
     async () => {
-      const tool = `process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
+      const tool = `${startsLate}process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
       const original = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
       // why: a signal is delivered to our own handler only, so other listeners of the test process never run.
       const deliver = async (isTTY: boolean, signal: "SIGINT" | "SIGTERM") => {
