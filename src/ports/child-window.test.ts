@@ -155,10 +155,10 @@ describe("a child that outlives its caller is detached on every platform, and on
  * why: `conhost.exe --headless` reads its stdin as the console's input and exits at once, exit 0,
  * when that input ends; Node's `"ignore"` hands a child the NUL device, which ends before it is
  * read, so conhost never starts the program it was given and Simlock's adb server and every
- * emulator never run (#1920). conhost cannot run off Windows, so this checks the stdio `spawn`
- * hands Node with the platform set.
+ * emulator never run (#1920). conhost cannot run off Windows, so this checks only the stdio option
+ * `spawn` hands Node with the platform set; `windows-command.test.ts` runs the real conhost.
  */
-describe("a child under conhost --headless that logs to a file gets a stdin that stays open", () => {
+describe("a child under conhost --headless that logs to a file is spawned with a stdin pipe, not ignore", () => {
   const original = Object.getOwnPropertyDescriptor(process, "platform");
   let directory: string | undefined;
 

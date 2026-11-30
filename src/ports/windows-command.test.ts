@@ -225,6 +225,85 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
     });
   });
 
+  /**
+   * why: `conhost.exe --headless` ended at once on the NUL stdin `"ignore"` gives (#1920), so the
+   * runner hands it a pipe; this runs the real runner under the real conhost and sees the program
+   * start and write to its log file.
+   */
+  it("starts the program of a file-logged detached child under conhost and lets it write to its log", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock conhost "));
+    const log = join(directory, "child.log");
+    const pidFile = join(directory, "program.pid");
+    let handle: ProcessHandle | undefined;
+    try {
+      handle = new NodeProcessRunner().spawn(process.execPath, ["-e", loggingProgram, pidFile], {
+        outlivesCaller: true,
+        stdio: { file: log },
+      });
+
+      await expect
+        .poll(() => readFile(log, "utf8").catch(() => ""), { timeout: 10_000 })
+        .toContain("tick");
+    } finally {
+      handle?.kill("SIGKILL");
+      await killProgram(pidFile);
+      await rm(directory, { force: true, recursive: true });
+    }
+  });
+
+  /**
+   * why: the pipe the runner gives conhost for stdin has its write end in the caller; when the
+   * caller exits by itself or is killed hard, that end closes, and conhost must go on running the
+   * program (the daemon's adb server and emulators outlive a daemon restart).
+   */
+  it.each([
+    ["exits by itself", "exit"],
+    ["is killed hard", "kill"],
+  ] as const)(
+    "keeps a file-logged detached program running and writing after the process that started it %s",
+    async (_case, ending) => {
+      const directory = await mkdtemp(join(tmpdir(), "simlock conhost "));
+      const log = join(directory, "child.log");
+      const pidFile = join(directory, "program.pid");
+      const launch = headlessLaunch({
+        command: process.execPath,
+        args: ["-e", loggingProgram, pidFile],
+        windowsVerbatimArguments: false,
+      });
+      // why: the runner cannot be imported into a plain Node process, so the helper makes the call
+      // `NodeProcessRunner.spawn` makes for this case: detached, conhost --headless, a stdin pipe
+      // and the log file for stdout and stderr.
+      const helper = `const { spawn } = require('child_process'); const fs = require('fs'); const [log, ending, command, ...args] = process.argv.slice(1); const fd = fs.openSync(log, 'a'); const child = spawn(command, args, { detached: true, stdio: ['pipe', fd, fd], windowsHide: true }); child.unref(); if (ending === 'exit') setTimeout(() => process.exit(0), 1500); else setInterval(() => {}, 1000)`;
+      let helperProcess: ProcessHandle | undefined;
+      try {
+        helperProcess = new NodeProcessRunner().spawn(
+          process.execPath,
+          ["-e", helper, log, ending, launch.command, ...launch.args],
+          {},
+        );
+        await expect
+          .poll(() => readFile(log, "utf8").catch(() => ""), { timeout: 10_000 })
+          .toContain("tick");
+        if (ending === "kill") helperProcess.kill("SIGKILL");
+        await expect(helperProcess.wait()).resolves.toBeDefined();
+        const before = (await readFile(log, "utf8")).length;
+
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+
+        const program = Number(await readFile(pidFile, "utf8"));
+        expect(isAlive(program), "the program is still alive").toBe(true);
+        expect((await readFile(log, "utf8")).length, "the program still writes").toBeGreaterThan(
+          before,
+        );
+      } finally {
+        helperProcess?.kill("SIGKILL");
+        await killProgram(pidFile);
+        await rm(directory, { force: true, recursive: true });
+      }
+    },
+    30_000,
+  );
+
   it("reports a batch file's own exit code when kill comes after cmd.exe exited but a grandchild still holds its output", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock bat "));
     const pidFile = join(directory, "grandchild.pid");
@@ -289,6 +368,14 @@ async function withProcessChain(
     for (const pid of pids) if (isAlive(pid)) process.kill(pid);
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+// why: a program that writes its pid, then one line to its stdout (the log file) every 200 ms.
+const loggingProgram = `require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => process.stdout.write('tick\\n'), 200)`;
+
+async function killProgram(pidFile: string): Promise<void> {
+  const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+  if (pid > 0 && isAlive(pid)) process.kill(pid);
 }
 
 function isAlive(pid: number): boolean {
