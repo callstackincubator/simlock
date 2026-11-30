@@ -159,7 +159,7 @@ describe("optional modules: worker tags", () => {
 });
 
 describe("optional modules: virtual tags", () => {
-  it("a virtual lease whose requires names a virtual tag of its platform is granted, and one the platform's tags and the worker's do not hold, or a physical one, is CAPABILITY_MISSING naming only the missing names", async () => {
+  it("a virtual lease whose requires names a virtual tag of its platform is granted, and one the platform's tags and the worker's do not hold is CAPABILITY_MISSING naming only the missing names", async () => {
     const cases: readonly {
       readonly name: string;
       readonly overrides: Record<string, unknown>;
@@ -214,12 +214,6 @@ describe("optional modules: virtual tags", () => {
         overrides: { ios: { virtualTags: ["bank-network"] } },
         request: {},
       },
-      {
-        name: "a physical request, the tag only in the virtual tags",
-        missing: "bank-network",
-        overrides: { ios: { virtualTags: ["bank-network"] } },
-        request: { physical: true, requires: ["bank-network"] },
-      },
     ];
 
     for (const { missing, name, overrides, request } of cases) {
@@ -273,7 +267,7 @@ describe("optional modules: device tags", () => {
     const { daemon } = await start({
       extra: { drivers: [driver] },
       modules: definitions(fakeModule({ name: "stream" })),
-      overrides: { tags: ["eu-west"] },
+      overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
     });
     const plain = (await daemon.dispatch(
       "device.add",
@@ -292,11 +286,13 @@ describe("optional modules: device tags", () => {
       { ...physical, requesterId: "first", requires: ["public-net", "eu-west"] },
       agent,
     )) as { device: { driverDeviceId: string } };
-    const missing = daemon.dispatch(
-      "lease.request",
-      { ...physical, requesterId: "missing", requires: ["bank-network", "stream"] },
-      agent,
-    );
+    const missing = daemon
+      .dispatch(
+        "lease.request",
+        { ...physical, requesterId: "missing", requires: ["bank-network", "stream"] },
+        agent,
+      )
+      .catch((error: unknown) => error);
     const waiting = daemon.dispatch(
       "lease.request",
       { ...physical, requesterId: "waiting", requires: ["public-net"] },
@@ -309,7 +305,7 @@ describe("optional modules: device tags", () => {
     await daemon.dispatch("device.tag", { id: plain.id, tags: ["public-net"] }, admin);
 
     expect(first.device.driverDeviceId).toBe("UDID-TAGGED");
-    await expect(missing).rejects.toMatchObject({
+    expect(await missing).toMatchObject({
       code: "CAPABILITY_MISSING",
       details: { capabilities: ["bank-network", "stream"] },
       message: "This worker cannot serve bank-network, stream",

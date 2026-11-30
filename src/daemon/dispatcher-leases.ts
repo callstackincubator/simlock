@@ -7,7 +7,7 @@ import {
 } from "../core/index.js";
 import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
 import { DispatchError, principalAsRequester } from "./dispatch.js";
-import { requireCapabilities } from "./dispatcher-capabilities.js";
+import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
 import { leasesFor } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
@@ -50,12 +50,18 @@ export class LeaseHandlers {
         }
       }
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
+      // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
+      let deviceTags: readonly string[] = [];
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
-        await requireCapabilities(
-          this.options,
-          input.requires,
-          input.physical === true ? [] : this.options.config[input.platform].virtualTags,
-        );
+        if (input.physical === true) {
+          deviceTags = await unservedNames(this.options, input.requires, []);
+        } else {
+          await requireCapabilities(
+            this.options,
+            input.requires,
+            this.options.config[input.platform].virtualTags,
+          );
+        }
       }
       const ownerId = input.owner ?? session.principal;
       try {
@@ -71,6 +77,7 @@ export class LeaseHandlers {
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(input.label === undefined ? {} : { label: input.label }),
           ...(input.requires === undefined ? {} : { requires: input.requires }),
+          ...(deviceTags.length === 0 ? {} : { deviceTags }),
           ...(input.fleetRequestId === undefined ? {} : { fleetRequestId: input.fleetRequestId }),
           ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
           ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),

@@ -51,13 +51,13 @@ async function readCapability(
   }
 }
 
-// why: a request that waits in the worker's queue is not checked again; the check runs once, before leasing.
-export async function requireCapabilities(
+/** why: the names of `requires` that neither an available capability of the worker nor `deviceTags` meets, in `requires` order. */
+export async function unservedNames(
   options: DispatcherOptions,
   requires: readonly string[] | undefined,
   deviceTags: readonly string[],
-): Promise<void> {
-  if (requires === undefined || requires.length === 0) return;
+): Promise<string[]> {
+  if (requires === undefined || requires.length === 0) return [];
   const sources = options.capabilitySources ?? [];
   const states = await Promise.all(
     requires.map(async (name) => {
@@ -65,10 +65,19 @@ export async function requireCapabilities(
       return source === undefined ? undefined : readCapability(options, source);
     }),
   );
-  const missing = unmetNames(requires, {
+  return unmetNames(requires, {
     deviceTags,
     workerCapabilities: requires.filter((_name, index) => states[index]?.state === "available"),
   });
+}
+
+// why: a request that waits in the worker's queue is not checked again; the check runs once, before leasing.
+export async function requireCapabilities(
+  options: DispatcherOptions,
+  requires: readonly string[] | undefined,
+  deviceTags: readonly string[],
+): Promise<void> {
+  const missing = await unservedNames(options, requires, deviceTags);
   if (missing.length === 0) return;
   throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${missing.join(", ")}`, {
     capabilities: missing,
