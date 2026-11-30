@@ -219,7 +219,7 @@ describe("the host's lease-end participant and recording wrapper", () => {
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
   });
 
-  it("B13: a second open on a handed-over lease releases agent-device's earlier lease on the host first, and the lease's end then releases only the new one", async () => {
+  it("B13: a second open on a handed-over lease releases agent-device's earlier lease on the host first, and the lease's end then releases nothing more when the new open was refused", async () => {
     const { fake, leaseEnd, record, through } = setUp();
     const open = async (n: number) => {
       const request = rpc(fake, "agent_device.lease.allocate", allocateParams(n));
@@ -229,6 +229,8 @@ describe("the host's lease-end participant and recording wrapper", () => {
 
     await open(1);
     await open(2);
+    fake.failNextAllocate({ code: "COMMAND_FAILED", message: "refused" });
+    await open(3);
     await leaseEnd.leaseEnded({ ...ended(1), leaseId: "lse_1" }, new AbortController().signal);
 
     expect(

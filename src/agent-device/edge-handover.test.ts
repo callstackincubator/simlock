@@ -161,7 +161,7 @@ describe("the agent-device front under a handover credential", () => {
     expect(await refusedStatus(owned.rig, owned.secret)).toBe(401);
   });
 
-  it("B13: after a worker restart nothing of the owner's is adopted under the handover credential, its calls naming the old open are refused, and open attaches again", async () => {
+  it("B13: after a worker restart nothing of the owner's is adopted under the handover credential, its calls naming the old open are refused, open attaches again, and the owner's own lease still renews", async () => {
     const first = await setUp();
     const { grant, secret } = await handedOver(first);
     await granted(first, 2);
@@ -187,5 +187,7 @@ describe("the agent-device front under a handover credential", () => {
     expect(again.result).toMatchObject({ ok: true });
     expect(receivedAllocate(rig, 3)).toMatchObject({ leaseId: hex(3) });
     expect((await leases(rig)).map((lease) => lease.id)).toContain(grant.lease.id);
+    const owner = await envelopeOf(await heartbeat(rig, 2));
+    expect(owner.result).toMatchObject({ ok: true });
   });
 });
