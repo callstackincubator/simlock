@@ -181,6 +181,7 @@ export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
 export { Nuke } from "./nuke.js";
+export { unmetNames } from "./unmet-names.js";
 export { type NukeExecutor } from "./core-ports.js";
 export { registryOwner } from "./registry-schema.js";
 export {

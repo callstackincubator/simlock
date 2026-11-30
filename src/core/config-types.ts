@@ -171,6 +171,8 @@ export interface Config {
     readonly defaultModels: DefaultModels;
     /** why: the iOS device modes this worker serves (ADR 0082 §1); a request or target of another mode is refused. */
     readonly modes: readonly DeviceMode[];
+    /** why: ADR 0092 §2: tags every simulator of this worker carries, which a lease's `requires` may name. */
+    readonly virtualTags: readonly string[];
     /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1). */
     readonly virtualDevices: boolean;
   } & DriverConfigSection;
@@ -178,6 +180,8 @@ export interface Config {
     /** why: the image tag an Android lease that names none gets where an image of it fits (ADR 0078 §1). */
     readonly defaultImageTag?: string;
     readonly defaultModels: DefaultModels;
+    /** why: ADR 0092 §2: tags every emulator of this worker carries, which a lease's `requires` may name. */
+    readonly virtualTags: readonly string[];
     /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1). */
     readonly virtualDevices: boolean;
   } & DriverConfigSection;
