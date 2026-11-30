@@ -382,8 +382,10 @@ describe("the session path", () => {
     }
   });
 
-  it("hands one lease to a session that reaches only that lease, and the session ends with the lease and with its owner's token", async () => {
-    const { agent, daemon, port } = await farm("worker");
+  it("hands one lease to a session that reaches only that lease, and the session ends with the lease, whether released or expired, and with its owner's token", async () => {
+    const clock = new FakeClock(Math.floor(Date.now() / 1000) * 1000);
+    pumped = clock;
+    const { agent, daemon, port } = await farm("worker", undefined, clock);
     const open = async (secret: string) => {
       const { session } = await openSession(port, secret);
       await (session as Session).request("hello", hello);
@@ -435,6 +437,31 @@ describe("the session path", () => {
     expect(gone.status).toBe(101);
     const ofSecond = gone.session as Session;
     await ofSecond.request("hello", hello);
+
+    const expiring = await owner.request("lease.request", {
+      model: "Pixel-A",
+      platform: "android",
+      requesterId: "d",
+      ttlMs: 60_000,
+    });
+    const fourth = (expiring.payload as { lease: { id: string } }).lease.id;
+    const secretOfFourth = await handover(fourth);
+    const ofFourth = await open(secretOfFourth);
+    expect((await ofFourth.request("lease.get", { leaseId: fourth })).ok).toBe(true);
+    for (let elapsed = 0; elapsed < 45_000; elapsed += 15_000) {
+      await tick(clock, 15_000, [owner, ofSecond, ofFourth]);
+    }
+    // why: the lease ends on this tick and closes the session, so only the others answer its ping.
+    await tick(clock, 15_000, [owner, ofSecond]);
+    expect((await ofFourth.request("lease.get", { leaseId: fourth })).error).toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Unknown bearer token",
+    });
+    await vi.waitFor(() => expect(ofFourth.closed?.code).toBe(4003));
+    expect(await openSession(port, secretOfFourth)).toMatchObject({
+      code: "UNAUTHENTICATED",
+      status: 401,
+    });
 
     await daemon.dispatch("token.revoke", { id: agent.token.id }, admin);
 
