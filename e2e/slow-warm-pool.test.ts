@@ -111,8 +111,12 @@ function installedAndroidImages(): boolean {
   const root = join(ANDROID_SDK.root, "system-images");
   if (!existsSync(root)) return false;
   try {
-    return readdirSync(root).some((api) =>
-      readdirSync(join(root, api)).some((tag) => existsSync(join(root, api, tag, HOST_ABI))),
+    const dirs = (path: string) =>
+      readdirSync(path, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    return dirs(root).some((api) =>
+      dirs(join(root, api)).some((tag) => existsSync(join(root, api, tag, HOST_ABI))),
     );
   } catch {
     return false;
