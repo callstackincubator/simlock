@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -64,4 +67,67 @@ describe("a Stryker run under vitest.mutate.config.ts", () => {
     expect(dryRun.size).toBeGreaterThan(2);
     expect([...dryRun.values()].filter((state) => state === "failed")).toEqual([]);
   }, 60_000);
+});
+
+// why: this one starts a nested Vitest run (about 15 s), so the file is a unit test and never a
+// `*.repo.test.ts`: the push hook runs every repo test and holds to about a second.
+// why: one console DOM test file that fails in a test without a DOM (`window`) and one that fails
+// while it loads (`HTMLElement`, read at import), so a fix that only helps one of the two fails.
+const DOM_FILES = [
+  "ui/src/app/inbox-count.dom.test.tsx",
+  "ui/src/screens/fleet/worker-page.dom.test.tsx",
+] as const;
+
+describe("the mutation config (vitest.mutate.config.ts)", () => {
+  it("runs the console's DOM test files with the DOM the `ui-dom` project gives them, in Stryker's fork pool, and they pass", () => {
+    const out = mkdtempSync(join(tmpdir(), "mutate-config-"));
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
+    );
+    const run = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "node_modules/vitest/vitest.mjs"),
+        "run",
+        "--config",
+        "vitest.mutate.config.ts",
+        "--pool",
+        "forks",
+        "--reporter",
+        "json",
+        "--outputFile",
+        join(out, "report.json"),
+        ...DOM_FILES,
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8", env },
+    );
+    const written = existsSync(join(out, "report.json"))
+      ? readFileSync(join(out, "report.json"), "utf8")
+      : "{}";
+    rmSync(out, { recursive: true, force: true });
+    const report = JSON.parse(written) as {
+      readonly testResults?: readonly {
+        readonly name: string;
+        readonly status: string;
+        readonly message: string;
+        readonly assertionResults: readonly { readonly failureMessages: readonly string[] }[];
+      }[];
+    };
+    const files = (report.testResults ?? [])
+      .map((file) => ({
+        file: file.name.slice(REPO_ROOT.length + 1).replaceAll("\\", "/"),
+        status: file.status,
+        errors: [
+          ...new Set(
+            [file.message, ...file.assertionResults.flatMap((test) => test.failureMessages)]
+              .filter((message) => message !== "")
+              .map((message) => message.split("\n")[0]),
+          ),
+        ],
+      }))
+      .sort((a, b) => a.file.localeCompare(b.file));
+
+    expect(files).toEqual(DOM_FILES.map((file) => ({ file, status: "passed", errors: [] })));
+    expect(run.status, run.stderr.split("\n").slice(-10).join("\n")).toBe(0);
+  }, 120_000);
 });

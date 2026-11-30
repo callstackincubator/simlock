@@ -1,9 +1,9 @@
 import { defineConfig } from "vitest/config";
 
 // why: The unit and ui-dom projects alone, for Stryker (`pnpm mutate`). The e2e project needs a
-// build and a running daemon per mutant, which is far too slow to mutate against. The two
-// projects mirror `vitest.config.ts`: a console page test imported by a mutated `ui/src/` file
-// needs its DOM, or the first run fails.
+// build and a running daemon per mutant, which is far too slow to mutate against. The `ui-dom`
+// project is the one in `vitest.config.ts`: a mutated `ui/src/` file is imported by console page
+// tests, which need their DOM, or the first run fails. The `unit` project is a subset of it.
 export default defineConfig({
   test: {
     tags: [{ name: "slow" }, { name: "ios" }, { name: "android" }],
