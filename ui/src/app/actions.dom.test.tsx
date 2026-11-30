@@ -363,6 +363,36 @@ describe("Enrol phone…", () => {
   });
 });
 
+describe("opening Enrol phone…", () => {
+  it("from the worker page, the Fleet row and ⌘K opens the Enrol dialog and sends nothing, and Cancel closes it", async () => {
+    const routes: Routes = {
+      "/v1/attached-phones": { body: attachedPhones() },
+      "/v1/workers": { body: { workers: [HOST] } },
+    };
+    const view = renderConsole({ mode: "worker", path: "/fleet", routes });
+    const opened = async () => {
+      const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
+      await view.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    };
+
+    await view.user.click(await screen.findByRole("button", { name: "Actions for mac-studio-01" }));
+    await view.user.click(screen.getByRole("menuitem", { name: "Enrol phone…" }));
+    await opened();
+
+    await view.user.click(screen.getByRole("link", { name: "mac-studio-01" }));
+    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    await opened();
+
+    await view.user.keyboard("{Control>}k{/Control}");
+    await view.user.keyboard("enrol");
+    await view.user.click(await screen.findByRole("option", { name: /Enrol phone…/ }));
+    await opened();
+
+    expect(view.calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+});
+
 describe("Remove phone", () => {
   const ENROLLED = device({
     driverDeviceId: "00008110-001A",
