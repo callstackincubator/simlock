@@ -18,7 +18,7 @@ agents ──HTTPS──► gateway ◄──outbound── worker A  (simulator
           one queue, one address
 ```
 
-- **Workers own the devices.** A joined worker is the same daemon as a standalone one, and keeps serving agents on its own machine.
+- **Workers own the devices.** A joined worker is the same daemon as a standalone one, and by default keeps serving agents on its own machine. An operator can turn that off: see [A worker can refuse local leases](#a-worker-can-refuse-local-leases).
 - **The gateway owns no devices.** It needs Node.js 22.13 or later, and no Xcode or Android SDK. It can run on its own machine or beside a worker.
 - **Workers connect out to the gateway.** They need no open inbound port and no public address. Only the gateway must be reachable, by workers and agents.
 - **Agents use only the gateway's address.** Renewing, releasing and running commands on a lease all go through the gateway to the worker that holds it.
@@ -101,7 +101,7 @@ A requester holds at most `lease.maxPerRequester` leases through the gateway (1 
 
 ## Drained workers
 
-A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices. A worker stays drained across a gateway restart.
+A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices, unless the worker refuses local leases. A worker stays drained across a gateway restart.
 
 ## What changes on a joined worker
 
@@ -110,9 +110,27 @@ A joined worker gives its gateway the rights of an operator on that worker. Anyo
 </Aside>
 
 - **Local agents keep working**, and share the worker's devices with the fleet: a device a local agent holds is not free for the gateway, and the other way round.
-- **The worker starts without the gateway.** If the gateway is down, the worker serves local agents and keeps trying to join.
+- **The worker starts without the gateway.** If the gateway is down, the worker serves local agents, unless it refuses local leases, and keeps trying to join.
 - **The worker's own HTTP API and console stay off.** Use the gateway's. A worker with `gateway.url` set refuses `http.enabled: true`.
 - **One join token belongs to one worker.** The first worker that joins with a token keeps it; any other machine is refused. A reinstalled worker gets a new id and needs a new token.
+
+## A worker can refuse local leases
+
+By default a joined worker serves agents on its own machine from its own queue, and a freed device goes to that queue before the gateway's. On a fleet of dedicated machines that lets a local agent skip the gateway's line. Set `gateway.localLeases` to `deny` on the worker to start leases only for its gateway:
+
+```sh
+simlock config set gateway.localLeases deny
+```
+
+Restart the worker. Then:
+
+- A `simlock lease` or MCP request to the worker's own daemon, with or without `--local`, any role and any device type, is refused at once with `LOCAL_LEASES_DENIED` (exit 16). Nothing is stored or queued.
+- The refusal holds while the gateway is down.
+- Leases already held keep working: renew, release, `simctl` and `adb`.
+- An agent on that machine leases through the gateway instead: it sets `SIMLOCK_URL` to the gateway's address, which the refusal prints, and `SIMLOCK_TOKEN` to an agent token the gateway's operator made. Its lease may land on another worker, so paths to files on this machine may not exist there.
+- Behind a gateway served under a path, such as `wss://example.com/simlock`, `SIMLOCK_URL` takes no path: the agent has only the HTTP API there.
+
+This is one line of policy, not a security boundary: whoever can edit the worker's config file can turn it off. `deny` needs `gateway.url`; without it the worker does not start.
 
 ## When a worker's connection drops
 
