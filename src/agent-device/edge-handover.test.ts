@@ -863,6 +863,55 @@ describe("the agent-device front under a handover credential", () => {
     }
   });
 
+  it("B12: the end of a handed-over lease removes the folders behind its tenant with agent-device stopped, and another token's refused allocate naming the open's id, and the end of the lease it made, leave the open and its folders", async () => {
+    const stopped = await setUp();
+    const held = await handedOver(stopped);
+    await opens(stopped, held.secret, 1);
+    const sessions = join(dirname(stopped.stateDbPath), "agent-device", "sessions");
+    const folder = join(sessions, `${opensOf(stopped, 1)[0]?.tenant}_lease`);
+    await stopped.filesystem.mkdirp(folder);
+    stopped.fake.setUnavailable("stopped");
+
+    await stopped.daemon.dispatch(
+      "lease.release",
+      { leaseId: held.grant.lease.id },
+      sessionFor(principals.one),
+    );
+
+    await expect.poll(() => stopped.filesystem.exists(folder), { timeout: 5_000 }).toBe(false);
+
+    const rig = await setUp();
+    rig.fake.enforceIssuedIds();
+    const owned = await handedOver(rig);
+    await opens(rig, owned.secret, 1);
+    const attachedId = openId(rig, 1);
+    const kept = join(
+      dirname(rig.stateDbPath),
+      "agent-device",
+      "sessions",
+      `${opensOf(rig, 1)[0]?.tenant}_lease`,
+    );
+    await rig.filesystem.mkdirp(kept);
+
+    const clash = await envelopeOf(
+      await rpc(
+        rig,
+        "agent_device.lease.allocate",
+        { ...allocateParams(1), leaseId: attachedId },
+        {
+          token: secrets.two,
+        },
+      ),
+    );
+    expect(clash.error).toBeDefined();
+    await sleep(50);
+
+    expect(await leases(rig)).toHaveLength(1);
+    expect(rig.fake.leases.has(attachedId)).toBe(true);
+    expect(released(rig, 1)).toHaveLength(0);
+    expect(await rig.filesystem.exists(kept)).toBe(true);
+  });
+
   it("B12: the worker forgets a handed-over lease's attached entry, by lease id and grant, when the lease ends, with no open after it", async () => {
     const forget = vi.spyOn(AttachedMap.prototype, "forget");
     try {
