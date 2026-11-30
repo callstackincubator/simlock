@@ -149,6 +149,11 @@ describe("virtual tags in routing", () => {
     expect(policy.select(ANDROID, [untagged, tagged])).toMatchObject({ workerId: "wrk_b" });
     expect(policy.assess(ANDROID, [untagged, tagged]).kind).toBe("route-or-wait");
     expect(policy.assess(ANDROID, [untagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    const both = { ...ANDROID, requires: ["bank-network", "eu-west"] };
+    expect(policy.assess(both, [tagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    expect(
+      policy.select(both, [tagged, worker("wrk_e", { android: ["bank-network", "eu-west"] })]),
+    ).toMatchObject({ workerId: "wrk_e" });
     expect(policy.assess(ANDROID, [iosOnly])).toMatchObject({ code: "CAPABILITY_MISSING" });
     expect(policy.select(ANDROID, [untagged, busy])).toBeUndefined();
     expect(policy.assess(ANDROID, [untagged, busy]).kind).toBe("route-or-wait");

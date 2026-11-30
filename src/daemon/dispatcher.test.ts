@@ -309,19 +309,24 @@ describe("Dispatcher: the fleet operations on a worker", () => {
 
     const androidOnly = await entries({ android: ["bank-network", "eu-west"] });
     const neither = await entries({ android: [], ios: [] });
+    const iosOnly = await entries({ ios: ["lab-wifi"] });
 
     expect(androidOnly.find((entry) => entry.platform === "android")?.virtualTags).toEqual([
       "bank-network",
       "eu-west",
     ]);
     expect(androidOnly.find((entry) => entry.platform === "ios")).not.toHaveProperty("virtualTags");
+    expect(iosOnly.find((entry) => entry.platform === "ios")?.virtualTags).toEqual(["lab-wifi"]);
+    expect(iosOnly.find((entry) => entry.platform === "android")).not.toHaveProperty("virtualTags");
     for (const entry of neither) expect(entry).not.toHaveProperty("virtualTags");
     const output = (virtualTags: string[]) => ({
       platforms: androidOnly.map((entry) =>
         entry.platform === "android" ? { ...entry, virtualTags } : entry,
       ),
     });
-    expect(() => OPERATIONS["catalog.get"].output.parse(output(["a", "b"]))).not.toThrow();
+    expect(() =>
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 8 }, () => "a"))),
+    ).not.toThrow();
     expect(() =>
       OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 9 }, () => "a"))),
     ).toThrow();
