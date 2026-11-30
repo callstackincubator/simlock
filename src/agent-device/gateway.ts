@@ -48,6 +48,7 @@ function fleetPort(ctx: Context): FleetPort {
       return entry === undefined
         ? undefined
         : {
+            grantedAt: entry.grantedAt,
             ownerId: entry.ownerId,
             workerId: entry.workerId,
             workerLeaseId: entry.workerLeaseId,
@@ -56,6 +57,7 @@ function fleetPort(ctx: Context): FleetPort {
     onLeaseRemoved: (listener) => {
       ctx.leases.onRemoved((entry) =>
         listener({
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           workerId: entry.workerId,

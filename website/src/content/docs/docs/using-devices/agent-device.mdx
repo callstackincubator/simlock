@@ -155,9 +155,10 @@ agent-device open
 `open` leases nothing: agent-device opens on the handed-over lease's device, and the platform follows that device. It works on a standalone worker and through a gateway.
 
 - **Every call is held to that lease.** A call that names another lease, one of the owner's included, is refused with `refused: lease <id> is not one of yours`. A call that names none, such as `session list` or `devices`, sees only this lease.
+- **Before `open`, nothing else is served.** `devices` shows this lease's device alone. Every other call, an upload or an artifact included, is answered `agent-device is not open on the handed-over lease; run open` (`UNAUTHORIZED`, reason `LEASE_NOT_FOUND`) and nothing reaches agent-device. `/health` is answered as usual.
 - **One agent-device lease at a time.** A second `open` while one is open is refused: `refused: lease <id> is already open in agent-device; close it first`.
 - **`close` ends the lease**, and the secret stops working, unless `open` passed `retainOnClose`: then both stay until a release or the TTL. When the owner runs `simlock release`, or the TTL ends it, Simlock ends the agent-device lease and removes its session folders, and the agent's next call is refused with 401.
-- **After a restart, `open` again.** A restart adopts nothing for a handover secret; the lease and the secret stay while the lease lives.
+- **After a restart, `open` again.** A restart forgets the open, so the next call is answered as before an `open`, and a heartbeat of the old agent-device lease id is answered `LEASE_NOT_FOUND`. The lease and the secret stay while the lease lives, and the owner's own agent-device leases are never offered to the agent.
 
 ## What to expect
 

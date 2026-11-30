@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { relayTenant } from "./shared/tenant.js";
+import { leased } from "./test-gateway-front.js";
 import {
   allocate,
   allocatesReceived,
@@ -16,8 +17,10 @@ import {
   heartbeat,
   hex,
   principals,
+  secrets,
   restarted,
   notAvailable,
+  send,
   sessionFor,
   setUp,
   track,
@@ -65,25 +68,30 @@ describe(
       expect(unreachable.error?.data?.details).toMatchObject({ reason: "WORKER_UNREACHABLE" });
       expect(allocatesReceived(gone)).toHaveLength(0);
 
-      const cut = await setUp();
-      const worker = first(cut);
-      worker.fake.enforceIssuedIds();
-      const dropped = await handedOver(cut);
-      worker.fake.holdAllocate();
-      const opening = track(allocate(cut, 1, {}, { token: dropped.secret }));
-      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
-      await dropUplink(cut, worker);
-      worker.fake.letAllocateGo();
-      await opening.promise.catch(() => undefined);
-      await untilConnected(cut, worker);
-      const again = await envelopeOf(await allocate(cut, 2, {}, { token: dropped.secret }));
-      expect(again.result).toMatchObject({ ok: true });
-      expect(
-        worker.fake
-          .rpcRequests("agent_device.lease.release")
-          .filter((request) => request.params?.["leaseId"] === hex(1)),
-      ).toHaveLength(1);
-      expect(worker.fake.leases.has(hex(1))).toBe(false);
+      // why: the uplink drops while an open waits, whether agent-device then makes a lease for it or refuses it.
+      for (const refusing of [false, true]) {
+        const cut = await setUp();
+        const worker = first(cut);
+        worker.fake.enforceIssuedIds();
+        const dropped = await handedOver(cut);
+        worker.fake.holdAllocate();
+        if (refusing)
+          worker.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
+        const opening = track(allocate(cut, 1, {}, { token: dropped.secret }));
+        await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+        await dropUplink(cut, worker);
+        worker.fake.letAllocateGo();
+        await opening.promise.catch(() => undefined);
+        await untilConnected(cut, worker);
+        const again = await envelopeOf(await allocate(cut, 2, {}, { token: dropped.secret }));
+        expect(again.result).toMatchObject({ ok: true });
+        expect(
+          worker.fake
+            .rpcRequests("agent_device.lease.release")
+            .filter((request) => request.params?.["leaseId"] === hex(1)),
+        ).toHaveLength(1);
+        expect(worker.fake.leases.has(hex(1))).toBe(false);
+      }
     });
 
     it("B10: through a gateway, an open on a lease whose worker is connected but not yet read answers try again, and a second open while the first waits is refused", async () => {
@@ -162,6 +170,19 @@ describe(
       expect(named).toBe(relayTenant(String(named?.split(".")[1]), principals.one, l1));
       expect(unnamed).toBe(named);
       expect(tenant()).toBe(named);
+
+      // why: a header naming a lease the handover credential does not hold is refused at the gateway, before it is relayed under L1's tenant.
+      await allocate(rig, 2, {}, { token: secrets.one });
+      const upload = (n: number) =>
+        send(rig, "/upload/preflight", { body: "{}", headers: leased(n), token: secret });
+      expect((await upload(1)).status).toBe(200);
+      const relayed = member.fake.requests.length;
+      const foreign = await upload(2);
+      expect(foreign.status).toBe(403);
+      expect(await foreign.json()).toMatchObject({
+        error: `refused: lease ${hex(2)} is not one of yours`,
+      });
+      expect(member.fake.requests).toHaveLength(relayed);
     });
 
     it("B13: after a gateway restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open releases the worker's earlier agent-device lease first or answers try again", async () => {
@@ -170,7 +191,8 @@ describe(
       const { secret } = await handedOver(rig);
       const token = { token: secret };
       await allocate(rig, 1, {}, token);
-      await restarted(rig, member, 1);
+      await allocate(rig, 3, {}, { token: secrets.one });
+      await restarted(rig, member, 2);
 
       const beat = await envelopeOf(await heartbeat(rig, 1, {}, token));
       expect(beat.error?.data).toMatchObject({
@@ -192,6 +214,13 @@ describe(
           .map((request) => request.params?.["leaseId"]),
       ).toEqual([hex(1), hex(1)]);
       expect(allocatesReceived(member, 2)).toHaveLength(1);
+      // why: a restart rebuilds the owner's own lease for the owner's calls, and the handover credential is never offered it.
+      const ownerLease = await send(rig, "/upload/preflight", {
+        body: "{}",
+        headers: leased(3),
+        token: secret,
+      });
+      expect(ownerLease.status).toBe(403);
     });
 
     it("B12: through a gateway, the owner's release and the agent's close end agent-device's lease on the worker and the secret is refused after", async () => {

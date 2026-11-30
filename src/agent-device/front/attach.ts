@@ -40,10 +40,16 @@ function openRequest(
 }
 
 // why: an open of the owner's own agent-device call, still open or waiting under the lease's id, holds agent-device's one place on it.
-function ownerHolds(context: FrontContext, leaseId: string): boolean {
+// why: after a restart the owner's map is empty until its next call, and the link still lists the lease the owner's front made, so that lease counts as held too.
+function ownerHolds(context: FrontContext, identity: Identity, leaseId: string): boolean {
   const owner = (context.scoped as ScopedView).ownerMap;
   const held = owner.get(leaseId);
-  return (held !== undefined && held.endedAt === undefined) || owner.waitingIds().includes(leaseId);
+  return (
+    (held !== undefined && held.endedAt === undefined) ||
+    owner.waitingIds().includes(leaseId) ||
+    (held === undefined &&
+      (context.link.adoptable?.(identity) ?? []).some((lease) => lease.leaseId === leaseId))
+  );
 }
 
 // why: the map entry of the handed-over lease, from what the link knows of its device.
@@ -71,7 +77,7 @@ export async function attach(
   const refused = refusalFor(call.params, false);
   if (refused !== undefined) return frontReply(refused, call);
   const leaseId = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
-  const attachment = ownerHolds(context, scope.leaseId)
+  const attachment = ownerHolds(context, identity, scope.leaseId)
     ? undefined
     : context.attached.begin(context, scope);
   if (attachment === undefined) {

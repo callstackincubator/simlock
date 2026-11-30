@@ -107,4 +107,21 @@ describe("the routed link's call on a handed-over lease", () => {
 
     expect(ordinary.simulators.requests.at(-1)?.tenant).toBe(workerTenant("tok_one", undefined));
   });
+  it("sends nothing of a lease granted again to a call authenticated under the earlier grant, and offers it no device", async () => {
+    const current = link(false);
+    expect(await replied(await current.link.forward(snapshot(), handover))).toBeUndefined();
+    expect(current.link.attachedLease(handover)).toMatchObject({ leaseId: "lse_1" });
+
+    const earlier = link(false);
+    const stale: Identity = {
+      ...handover,
+      scope: { grantedAt: 999, handoverId: "hov_1", leaseId: "lse_1" },
+    };
+
+    const message = await replied(await earlier.link.forward(snapshot(), stale));
+
+    expect(message).toBe("lease ended by simlock; run disconnect, then open");
+    expect(earlier.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+    expect(earlier.link.attachedLease(stale)).toBeUndefined();
+  });
 });

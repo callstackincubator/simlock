@@ -30,6 +30,7 @@ import {
   rpc,
   scope,
   secrets,
+  send,
   sessionFor,
   setUp,
   sleep,
@@ -101,6 +102,13 @@ describe("the agent-device front under a handover credential", () => {
       await rpc(racing, "agent_device.lease.allocate", allocateParams(2), { token: raced.secret }),
     );
     expect(meanwhile.error).toMatchObject(alreadyOpen(raced.grant.lease.id));
+    const racedAddress = raced.grant.device.address as string;
+    racing.fake.listDevices([{ id: racedAddress }, { id: "d-other" }]);
+    const listed = await envelopeOf(
+      await runCommand(racing, "devices", undefined, {}, { token: raced.secret }),
+    );
+    const waitingData = listed.result?.["data"] as { devices: { id: string }[] };
+    expect(waitingData.devices.map(({ id }) => id)).toEqual([racedAddress]);
     racing.fake.letAllocateGo();
     expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
     expect(allocatesReceived(racing)).toHaveLength(1);
@@ -116,6 +124,15 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(attached.error).toMatchObject(alreadyOpen(hex(1)));
     expect(allocatesReceived(owned)).toHaveLength(1);
+    // why: a restart empties the front's map, and the owner's lease is found again only from the worker's registry.
+    const afterRestart = await owned.restart();
+    const stillOpen = await envelopeOf(
+      await rpc(afterRestart, "agent_device.lease.allocate", allocateParams(2), {
+        token: ownSecret,
+      }),
+    );
+    expect(stillOpen.error).toMatchObject(alreadyOpen(hex(1)));
+    expect(allocatesReceived(afterRestart)).toHaveLength(1);
 
     const off = await setUp();
     const away = await handedOver(off);
@@ -136,26 +153,30 @@ describe("the agent-device front under a handover credential", () => {
       expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
     };
 
-    const hungUp = await setUp();
-    hungUp.fake.enforceIssuedIds();
-    const dropped = await handedOver(hungUp);
-    hungUp.fake.holdAllocate();
-    const hangUp = new AbortController();
-    const waiting = track(
-      rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
-        signal: hangUp.signal,
-        token: dropped.secret,
-      }),
-    );
-    await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
-    hangUp.abort();
-    await waiting.promise.catch(() => undefined);
-    await sleep(50);
-    hungUp.fake.letAllocateGo();
-    await expect.poll(() => released(hungUp, 1).length).toBe(1);
-    expect(released(hungUp, 1)[0]?.params).toMatchObject({ runId: scope.runId });
-    expect(hungUp.fake.leases.has(hex(1))).toBe(false);
-    await nextOpenWorks(hungUp, dropped.secret);
+    // why: the agent hangs up on an open that agent-device then makes a lease for, and on one it then refuses.
+    for (const refusing of [false, true]) {
+      const hungUp = await setUp();
+      hungUp.fake.enforceIssuedIds();
+      const dropped = await handedOver(hungUp);
+      hungUp.fake.holdAllocate();
+      if (refusing) hungUp.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
+      const hangUp = new AbortController();
+      const waiting = track(
+        rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
+          signal: hangUp.signal,
+          token: dropped.secret,
+        }),
+      );
+      await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
+      hangUp.abort();
+      await waiting.promise.catch(() => undefined);
+      await sleep(50);
+      hungUp.fake.letAllocateGo();
+      await expect.poll(() => released(hungUp, 1).length).toBe(1);
+      expect(released(hungUp, 1)[0]?.params).toMatchObject({ runId: scope.runId });
+      expect(hungUp.fake.leases.has(hex(1))).toBe(false);
+      await nextOpenWorks(hungUp, dropped.secret);
+    }
 
     const badGateway = "<html>bad gateway</html>";
     const lostReplies = [
@@ -187,6 +208,21 @@ describe("the agent-device front under a handover credential", () => {
     expect(issued.fake.leases.has(hex(1))).toBe(true);
     expect(released(issued, 1)).toHaveLength(0);
     await nextOpenWorks(issued, taken.secret);
+    const sessionsOf = join(dirname(issued.stateDbPath), "agent-device", "sessions");
+    const ownerFolder = join(sessionsOf, hex(1));
+    const attachFolder = join(sessionsOf, hex(9));
+    await issued.filesystem.mkdirp(ownerFolder);
+    await issued.filesystem.mkdirp(attachFolder);
+
+    await issued.daemon.dispatch(
+      "lease.release",
+      { leaseId: taken.grant.lease.id },
+      sessionFor(principals.one),
+    );
+
+    await expect.poll(() => issued.filesystem.exists(attachFolder), { timeout: 5_000 }).toBe(false);
+    expect(await issued.filesystem.exists(ownerFolder)).toBe(true);
+    expect(issued.fake.leases.has(hex(1))).toBe(true);
 
     const silent = await setUp();
     silent.fake.enforceIssuedIds();
@@ -230,7 +266,11 @@ describe("the agent-device front under a handover credential", () => {
           await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(2);
           await advance(rig, 10_000);
           await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
+          // why: the next heartbeat's re-allocate must reach agent-device while the silent one still waits.
+          const next = track(heartbeat(rig, 1, {}, { token: secret }));
+          await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(3);
           rig.fake.letAllocateGo();
+          await next.promise;
           return pending.promise;
         },
       ],
@@ -284,6 +324,17 @@ describe("the agent-device front under a handover credential", () => {
       details: { reason: "LEASE_NOT_FOUND" },
     });
     expect(rig.fake.requests).toHaveLength(before);
+    expect((await send(rig, "/health", token)).status).toBe(200);
+    const plainBefore = rig.fake.requests.length;
+    for (const [path, options] of [
+      ["/upload/preflight", { body: "{}" }],
+      ["/upload/direct/ticket-1", { body: "x", method: "PUT" }],
+      ["/artifacts/a1", {}],
+    ] as const) {
+      const plain = await send(rig, path, { ...options, ...token });
+      expect(await plain.json()).toMatchObject({ ok: false, reason: "LEASE_NOT_FOUND" });
+    }
+    expect(rig.fake.requests).toHaveLength(plainBefore);
 
     const deviceKey = "ios:mobile:00008110-001A2B3C4D5E";
     rig.fake.nameDeviceKeyInNextReply(deviceKey);
@@ -294,6 +345,17 @@ describe("the agent-device front under a handover credential", () => {
     await granted(rig, 2);
 
     await forwarded(rig, () => runCommand(rig, "snapshot", 1, {}, token));
+    expect(lastTenant()).toBe(tenant);
+    // why: a body past 1 MiB is not an RPC call, and passes through unread.
+    const upload = track(
+      send(rig, "/upload/direct/ticket-1", {
+        body: "x".repeat(2 * 1024 * 1024),
+        method: "PUT",
+        ...token,
+      }),
+    );
+    await expect.poll(() => upload.done(), { timeout: 5_000 }).toBe(true);
+    expect((await upload.promise).status).toBe(200);
     expect(lastTenant()).toBe(tenant);
     await forwarded(rig, () => runCommand(rig, "session_list", undefined, {}, token));
     expect(lastTenant()).toBe(tenant);
@@ -370,6 +432,12 @@ describe("the agent-device front under a handover credential", () => {
       expect(phones.phone.rpcRequests("agent_device.command")).toHaveLength(before + 1);
     }
     expect(phones.fake.rpcRequests("agent_device.command")).toHaveLength(0);
+
+    // why: an upload on a phone lease goes to the phone daemon, whatever the simulator daemon is doing.
+    phones.fake.setUnavailable("agent-device is off");
+    const phoneUpload = await send(phones, "/upload/preflight", { body: "{}", token: phoneSecret });
+    expect(phoneUpload.status).toBe(200);
+    expect(phones.phone.requests.map((request) => request.path)).toContain("/upload/preflight");
   });
   it("B12: the owner's release ends agent-device's lease and its folders, and the credential is refused after, a call and an open alike", async () => {
     const rig = await setUp();
@@ -644,13 +712,14 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
     const first = await setUp();
-    const { secret } = await handedOver(first);
+    const { grant, secret } = await handedOver(first);
     const token = { token: secret };
     expect(
       (await envelopeOf(await rpc(first, "agent_device.lease.allocate", allocateParams(1), token)))
         .result,
     ).toMatchObject({ ok: true });
     await granted(first, 3, {}, { token: secrets.one });
+    const ownerAddress = first.fake.leases.get(hex(3))?.address as string;
     // why: a worker restart restarts its agent-device daemons, which keep their leases in memory.
     const rig = await first.restart(() => first.fake.restart());
     const notFound = { code: "UNAUTHORIZED", details: { reason: "LEASE_NOT_FOUND" } };
@@ -666,6 +735,17 @@ describe("the agent-device front under a handover credential", () => {
     expect(again.result).toMatchObject({ ok: true });
     expect(await leases(rig)).toHaveLength(2);
     await forwarded(rig, () => runCommand(rig, "snapshot", 2, {}, token));
+    const address = grant.device.address as string;
+    rig.fake.listDevices([{ id: address }, { id: ownerAddress }]);
+    const seen = (await envelopeOf(await runCommand(rig, "devices", undefined, {}, token))).result;
+    const seenData = seen?.["data"] as { devices: { id: string }[] };
+    expect(seenData.devices.map(({ id }) => id)).toEqual([address]);
+    const ownerUpload = await send(rig, "/upload/preflight", {
+      body: "{}",
+      headers: { "x-agent-device-lease-id": hex(3) },
+      token: secret,
+    });
+    expect(ownerUpload.status).toBe(403);
     const owners = await envelopeOf(await heartbeat(rig, 3, {}, { token: secrets.one }));
     expect(owners.result).toMatchObject({ ok: true });
   });

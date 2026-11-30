@@ -114,7 +114,13 @@ export class RoutedHostLink implements HostLink {
   async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
     const lease = this.registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
     // why: auth binds a handover credential to its lease, and this check keeps the link from serving a lease its principal does not own should that binding ever be wrong.
-    if (lease === undefined || (identity.via !== "relay" && lease.ownerId !== identity.principal)) {
+    // why: a lease id can be granted again, so a call authenticated under the earlier grant never reaches the new one.
+    const regranted = identity.scope !== undefined && identity.scope.grantedAt !== lease?.grantedAt;
+    if (
+      lease === undefined ||
+      regranted ||
+      (identity.via !== "relay" && lease.ownerId !== identity.principal)
+    ) {
       return frontReplyFor(request, leaseEndedByHost());
     }
     const role: Role = this.#holdsPhone(leaseId) ? "phones" : "simulators";
@@ -141,7 +147,9 @@ export class RoutedHostLink implements HostLink {
     const { devices, leases } = this.registry.snapshot;
     const lease = leases.find(
       (candidate) =>
-        candidate.id === identity.scope?.leaseId && candidate.ownerId === identity.principal,
+        candidate.id === identity.scope?.leaseId &&
+        candidate.ownerId === identity.principal &&
+        candidate.grantedAt === identity.scope.grantedAt,
     );
     return lease === undefined
       ? undefined

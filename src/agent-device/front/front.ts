@@ -424,7 +424,8 @@ async function handlePlain(
   request: Request,
   identity: Identity,
 ): Promise<Response> {
-  const status = await context.link.status();
+  // why: a handover identity's status is its lease's daemon's, so a phone lease's upload is not refused for the simulator daemon being down.
+  const status = await context.link.status(undefined, identity);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const probe = request.method === "GET" && path === "/health";
   if (status.state === "unavailable" && !namesLease(context, request, probe)) {
@@ -433,6 +434,10 @@ async function handlePlain(
   }
   if (!isKnownRoute(request.method, path)) {
     return frontReply(refusal(`refused: unknown route ${request.method} ${path}`, 404), undefined);
+  }
+  // why: until an open there is nothing for an upload or an artifact to belong to, as for an RPC call (X34).
+  if (!probe && context.scoped !== undefined && context.scoped.agentDeviceLeaseId === undefined) {
+    return frontReply(leaseNotOpen(), undefined);
   }
   if (probe || !context.link.readsLeaseHeader) {
     return passThrough(context, request, identity, undefined, undefined, probe);
@@ -462,8 +467,9 @@ function adoptLeases(context: FrontContext, identity: Identity): void {
 // why: a handover identity's calls run against the attached lease's own map; until an open it holds the lease's device alone, which is all `devices` may show (X34), and never the owner's entries.
 function scopedContext(context: FrontContext, identity: Identity): FrontContext {
   const scope = identity.scope as NonNullable<Identity["scope"]>;
-  const attached = context.attached.get(scope)?.context;
-  if (attached !== undefined) return attached;
+  // why: while an open waits, the attached entry's own map is still empty, so a call is held as before the open.
+  const attachment = context.attached.get(scope);
+  if (attachment?.state === "open") return attachment.context;
   const map = new FrontMap(context.clock);
   const facts = context.link.attachedLease?.(identity);
   if (facts !== undefined) map.add(scope.leaseId, attachedEntry(facts, identity));
@@ -479,7 +485,8 @@ export function createFront(context: FrontContext): HttpMount {
         return frontReply(refusal(AGENT_TOKEN_ONLY, 403), isRpc ? { id: null } : undefined);
       }
       const held = identity.scope === undefined ? context : scopedContext(context, identity);
-      adoptLeases(held, identity);
+      // why: a handover identity holds only its own lease, so the owner's leases are never rebuilt into its map.
+      if (identity.scope === undefined) adoptLeases(held, identity);
       if (isRpc) return handleRpc(held, request, identity);
       return handlePlain(held, request, identity);
     },

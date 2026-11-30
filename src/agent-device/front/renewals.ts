@@ -37,9 +37,23 @@ export async function renewLease(
     } else context.map.setDeadline(leaseId, listed.ttlDeadline);
     return { kind: "renewed" };
   } catch (error) {
-    if (mapError(error).code === "UNKNOWN_LEASE") return { kind: "gone" };
+    const code = mapError(error).code;
+    // why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes with the answer.
+    if (
+      entry.identity.scope !== undefined &&
+      (code === "UNAUTHENTICATED" || code === "UNKNOWN_LEASE")
+    ) {
+      context.attached.drop(entry.identity.scope);
+      return { kind: "gone" };
+    }
+    if (code === "UNKNOWN_LEASE") return { kind: "gone" };
     return { kind: "failed", message: errorMessage(error) };
   }
+}
+
+// why: renewals run per simlock lease; agent-device lease ids are per daemon, so two daemons' leases of one id are renewed apart, and a handed-over lease is renewed under its own simlock id.
+function runningKey(context: FrontContext, leaseId: string): string {
+  return simlockIdOf(context, leaseId);
 }
 
 interface Running {
@@ -63,8 +77,9 @@ export class Renewals {
     ) {
       return () => undefined;
     }
-    const running = this.#running.get(leaseId) ?? { calls: 0 };
-    this.#running.set(leaseId, running);
+    const key = runningKey(context, leaseId);
+    const running = this.#running.get(key) ?? { calls: 0 };
+    this.#running.set(key, running);
     running.calls += 1;
     if (running.calls === 1) this.#arm(context, leaseId, running);
     let over = false;
@@ -80,12 +95,12 @@ export class Renewals {
   }
 
   rearm(context: FrontContext, leaseId: string): void {
-    const running = this.#running.get(leaseId);
+    const running = this.#running.get(runningKey(context, leaseId));
     if (running !== undefined && !this.#disposed) this.#arm(context, leaseId, running);
   }
 
   cancelIfEnded(context: FrontContext, leaseId: string): void {
-    const running = this.#running.get(leaseId);
+    const running = this.#running.get(runningKey(context, leaseId));
     if (running !== undefined && context.map.get(leaseId)?.endedAt !== undefined) {
       this.#disarm(running);
     }
@@ -125,7 +140,11 @@ export class Renewals {
     delete running.timer;
     await this.#renewOnce(context, leaseId);
     // why: a heartbeat may have re-armed the timer while this renewal ran; that timer stands.
-    if (!this.#disposed && running.timer === undefined && this.#running.get(leaseId) === running) {
+    if (
+      !this.#disposed &&
+      running.timer === undefined &&
+      this.#running.get(runningKey(context, leaseId)) === running
+    ) {
       this.#arm(context, leaseId, running);
     }
   }
@@ -152,7 +171,8 @@ export class Renewals {
     running.calls -= 1;
     if (running.calls > 0) return;
     this.#disarm(running);
-    if (this.#running.get(leaseId) === running) this.#running.delete(leaseId);
+    const key = runningKey(context, leaseId);
+    if (this.#running.get(key) === running) this.#running.delete(key);
     void this.#renewOnce(context, leaseId);
   }
 }

@@ -25,6 +25,8 @@ export interface PlacedLease {
   readonly ownerId: string;
   // why: the worker's own id for the lease, which a handover identity's call names to the worker's host.
   readonly workerLeaseId: string;
+  // why: a lease id can be granted again, and a handover identity belongs to one grant.
+  readonly grantedAt: number;
 }
 
 // why: a lease the index holds for a principal, with what the view of its worker says.
@@ -163,7 +165,11 @@ export class RelayHostLink implements HostLink {
   async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
     const placed = this.options.fleet.leaseOf(leaseId);
     // why: auth binds a handover credential to its lease, and this check keeps the link from relaying a lease its principal does not own should that binding ever be wrong.
-    if (placed === undefined || placed.ownerId !== identity.principal) {
+    if (
+      placed === undefined ||
+      placed.ownerId !== identity.principal ||
+      placed.grantedAt !== identity.scope?.grantedAt
+    ) {
       return frontReplyFor(request, leaseEndedByHost());
     }
     request.headers.set(ATTACH_HEADER, placed.workerLeaseId);
@@ -184,6 +190,8 @@ export class RelayHostLink implements HostLink {
   }
 
   attachedLease(identity: Identity): AdoptableLease | undefined {
+    const placed = identity.scope === undefined ? undefined : this.#place(identity.scope.leaseId);
+    if (placed?.grantedAt !== identity.scope?.grantedAt) return undefined;
     const facts = this.options.fleet
       .leasesOf(identity.principal)
       .find((candidate) => candidate.leaseId === identity.scope?.leaseId);
@@ -258,6 +266,7 @@ export class RelayHostLink implements HostLink {
   #keep(lease: PlacedLease & { readonly leaseId: string }): void {
     if (this.#disposed) return;
     this.#kept.set(lease.leaseId, {
+      grantedAt: lease.grantedAt,
       ownerId: lease.ownerId,
       since: this.options.clock.now(),
       workerId: lease.workerId,

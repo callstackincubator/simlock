@@ -1,6 +1,6 @@
 import type { Clock } from "../../ports/index.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
-import { frontReply, leaseEndedByHost, notAvailable } from "../shared/replies.js";
+import { frontReply, leaseEndedByHost, notAvailable, refusal } from "../shared/replies.js";
 import {
   classifyCall,
   leaseCallFields,
@@ -43,6 +43,17 @@ interface OpenLease {
   readonly agentDeviceLeaseId: string;
   readonly scope: ReleaseScope;
   readonly tenant: string;
+}
+
+function carried(request: Request, text: string): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    body: text,
+    headers,
+    method: request.method,
+    signal: request.signal,
+  });
 }
 
 function withoutBodyHeaders(response: Response, text: string): Response {
@@ -94,7 +105,6 @@ class Attach {
     if (this.#ended) return frontReply(leaseEndedByHost(), call);
     const id = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
     this.#tenant = tenant;
-    this.#ids.add(id);
     if (this.#opened?.agentDeviceLeaseId === id) {
       return this.#again(this.#opened, request, call, send);
     }
@@ -122,6 +132,8 @@ class Attach {
       const scope = scopeOf(outcome.text);
       const accepted = scope !== undefined && !request.signal.aborted;
       if (accepted) {
+        // why: only an id agent-device accepted names folders this attach made; a refused id is another lease's, the owner's included.
+        this.#ids.add(made.agentDeviceLeaseId);
         this.#opened = { ...made, scope };
         this.#recorded = undefined;
       }
@@ -133,7 +145,16 @@ class Attach {
 
   // why: the front's re-allocate after agent-device forgot the lease names the id this attach holds; it is forwarded, and a success only refreshes the scope.
   async #again(opened: OpenLease, request: Request, call: Call, send: Send): Promise<Response> {
-    const { response, text } = await this.#sendOwn(request, call.text, send);
+    // why: agent-device answering nothing must not hold the queue past the front's own bound, or the next heartbeat's re-allocate is never sent (B10).
+    const limit = new AbortController();
+    const timer = this.clock.setTimer(STEP_MS, () => limit.abort());
+    let sent: { response: Response; text: string };
+    try {
+      sent = await this.#sendOwn(request, call.text, send, limit.signal);
+    } finally {
+      this.clock.cancel(timer);
+    }
+    const { response, text } = sent;
     const scope = scopeOf(text);
     if (scope !== undefined) this.#opened = { ...opened, scope };
     return withoutBodyHeaders(response, text);
@@ -143,17 +164,20 @@ class Attach {
     request: Request,
     text: string,
     send: Send,
+    bound?: AbortSignal,
   ): Promise<{ response: Response; text: string }> {
     // why: sent with the attach's own signal, so the agent hanging up leaves the host to settle what agent-device made.
+    const signal =
+      bound === undefined ? this.#abort.signal : AbortSignal.any([this.#abort.signal, bound]);
     const own = new Request(request.url, {
       body: text,
       headers: request.headers,
       method: request.method,
-      signal: this.#abort.signal,
+      signal,
     });
     // why: an upstream that ignores its signal would hold the open, and with it the lease's end, until agent-device answers.
     const cut = new Promise<never>((_resolve, reject) => {
-      this.#abort.signal.addEventListener("abort", () => reject(new Error("the lease ended")), {
+      signal.addEventListener("abort", () => reject(new Error("the lease ended or timed out")), {
         once: true,
       });
     });
@@ -182,7 +206,12 @@ class Attach {
   async #settle(signal?: AbortSignal): Promise<boolean> {
     const recorded = this.#recorded;
     if (recorded === undefined) return true;
-    const text = await this.#call("agent_device.lease.allocate", recorded.params, recorded.tenant);
+    const text = await this.#call(
+      "agent_device.lease.allocate",
+      recorded.params,
+      recorded.tenant,
+      signal,
+    );
     if (text === undefined) return false;
     if (readReply(text, "allocate").kind === "error") {
       this.#recorded = undefined;
@@ -252,13 +281,22 @@ export class AttachedLeases {
     tenant: string,
     send: Send,
   ): Promise<Response> {
-    const call = await readRpcBody(request.clone());
+    // why: only an RPC body is read, and it is read once and sent on as text: a copy of a large upload's body would never be read to its end.
+    if (request.method !== "POST" || !new URL(request.url).pathname.endsWith("/rpc")) {
+      return send(request);
+    }
+    const call = await readRpcBody(request);
+    if (call.kind === "too-large") {
+      return frontReply(refusal("refused: request body over 1 MiB"), { id: null });
+    }
+    if (call.kind === "malformed") {
+      return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
+    }
     // why: the registry check, the read of the lease's grant and the attach's record are one step, so an open on a lease that ended is refused here and none outlives the lease.
     const attach = target.live() ? this.#attach(target) : undefined;
-    if (call.kind !== "request") return send(request);
     if (classifyCall(call.method, call.params) !== "allocate") {
       attach?.serve(tenant, call.params["session"]);
-      return send(request);
+      return send(carried(request, call.text));
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     return attach.open(request, call, tenant, send);

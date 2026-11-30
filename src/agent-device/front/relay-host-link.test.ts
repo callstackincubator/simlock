@@ -18,7 +18,10 @@ const maxTtlMs = 120_000;
 
 function setUp() {
   const clock = new FakeClock(1_000);
-  const index = new Map<string, Omit<PlacedLease, "workerLeaseId">>();
+  const index = new Map<
+    string,
+    Omit<PlacedLease, "grantedAt" | "workerLeaseId"> & { grantedAt?: number }
+  >();
   let removed: ((lease: PlacedLease & { readonly leaseId: string }) => void) | undefined;
   const facts: FleetLeaseFacts[] = [];
   const reach = { connected: true, refreshed: true };
@@ -31,7 +34,9 @@ function setUp() {
     instanceId: "gw1",
     leaseOf: (leaseId) => {
       const lease = index.get(leaseId);
-      return lease === undefined ? undefined : { ...lease, workerLeaseId: `${leaseId}-on-worker` };
+      return lease === undefined
+        ? undefined
+        : { grantedAt: 1, ...lease, workerLeaseId: `${leaseId}-on-worker` };
     },
     leasesOf: () => facts,
     reach: () => reach,
@@ -46,7 +51,7 @@ function setUp() {
     const lease = index.get(leaseId);
     if (lease === undefined) throw new Error("no such lease");
     index.delete(leaseId);
-    removed?.({ ...lease, leaseId, workerLeaseId: `${leaseId}-on-worker` });
+    removed?.({ grantedAt: 1, ...lease, leaseId, workerLeaseId: `${leaseId}-on-worker` });
   };
   return {
     clock,
@@ -149,6 +154,39 @@ describe("RelayHostLink", () => {
     await link.forward(forged(), agent, "L1");
 
     expect(relayedHeader()).toBeNull();
+  });
+
+  it("relays nothing of a lease granted again to a call authenticated under the earlier grant, and offers it no device", async () => {
+    const { facts, index, link, relay } = setUp();
+    index.set("L1", { grantedAt: 2, ownerId: "tok_a", workerId: "w1" });
+    facts.push({
+      connected: true,
+      leaseId: "L1",
+      listed: {
+        address: "udid-1",
+        model: "iPhone",
+        platform: "ios",
+        ttlDeadline: 9_000,
+        ttlMs: 3_000,
+      },
+      refreshed: true,
+      requesterId: "coordinator",
+      workerId: "w1",
+    });
+    const under = (grantedAt: number): Identity => ({
+      ...agent,
+      scope: { grantedAt, handoverId: "hov", leaseId: "L1" },
+    });
+
+    await link.forward(request(), under(2));
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(link.attachedLease(under(2))).toMatchObject({ address: "udid-1" });
+
+    const stale = await link.forward(request(), under(1));
+
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await stale.json())).toContain("lease ended by simlock");
+    expect(link.attachedLease(under(1))).toBeUndefined();
   });
 
   it("answers the flat refusal shape for a request that is not an rpc call", async () => {

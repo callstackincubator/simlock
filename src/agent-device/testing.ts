@@ -600,6 +600,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
 
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
   async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+    // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
+    request.signal.throwIfAborted();
     const step = this.#allocateScript.shift();
     if (step === "hang") {
       await untilAborted(request.signal);
