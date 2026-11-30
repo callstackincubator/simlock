@@ -848,6 +848,27 @@ describe("Dispatcher: device.add and device.remove", () => {
     }
   });
 
+  it("device tag replaces a phone's tags with the names given, and none clears them", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+    const { id } = await dispatcher.dispatch(
+      "device.add",
+      { id: UDID, platform: "ios", tags: ["public-net"] },
+      admin(),
+    );
+    const stored = () => {
+      const device = registry.snapshot.devices[0];
+      return device?.physical === true ? (device.tags ?? []) : undefined;
+    };
+    const steps = [{ tags: ["eu-west", "a-first"] }, { tags: [] }];
+
+    for (const { tags } of steps) {
+      const answered = await dispatcher.dispatch("device.tag", { id, tags }, admin());
+
+      expect(answered).toEqual({ id, tags });
+      expect(stored()).toEqual(tags);
+    }
+  });
+
   it("answers a refusal as DEVICE_NOT_ENROLLABLE with the ID as typed, the platform, the reason and the driver's message", async () => {
     const { dispatcher } = await withEnrollment();
 

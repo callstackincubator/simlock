@@ -74,6 +74,8 @@ export class DeviceHandlers {
     }
   };
 
+  readonly deviceTag: Handler<"device.tag"> = async (input) => ({ id: input.id, tags: [] });
+
   readonly deviceRemove: Handler<"device.remove"> = async (input) => {
     try {
       const device = await this.#requireEnrollment().remove(input.id);

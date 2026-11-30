@@ -234,6 +234,14 @@ export const deviceAdd = defineOperation({
   }),
 });
 
+export const deviceTag = defineOperation({
+  name: "device.tag",
+  role: "admin",
+  effect: "write",
+  input: z.object({ id: enrollmentDeviceIdSchema, tags: deviceTagsSchema }).strict(),
+  output: z.object({ id: z.string().max(ENROLLED_DEVICE_ID_MAX_LENGTH), tags: deviceTagsSchema }),
+});
+
 export const deviceRemove = defineOperation({
   name: "device.remove",
   role: "admin",
