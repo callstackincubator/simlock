@@ -321,10 +321,19 @@ export class AttachedLeases {
     if (call.kind !== "request") return frontReply(refusal(BODY_REFUSALS[call.kind]), { id: null });
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     const kind = classifyCall(call.method, call.params);
-    if (kind !== "allocate") {
-      const lease = kind === "heartbeat" || kind === "release";
-      return send(carried(request, lease ? attach.inSession(call) : call.text), attach.tenant);
-    }
+    if (kind === "allocate") return this.#allocate(target, attach, request, call, send);
+    const lease = kind === "heartbeat" || kind === "release";
+    return send(carried(request, lease ? attach.inSession(call) : call.text), attach.tenant);
+  }
+
+  // why: the front marks its own re-allocate, which restores the open; a client's allocate is an open, refused while the owner holds agent-device's lease on L1's own id.
+  #allocate(
+    target: AttachTarget,
+    attach: Attach,
+    request: Request,
+    call: Call,
+    send: Send,
+  ): Promise<Response> | Response {
     if (request.headers.get(RESTORE_HEADER) === "1") return attach.restore(request, call, send);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
     return attach.open(request, call, send);
