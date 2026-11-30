@@ -50,6 +50,24 @@ describe("boundFailureMessage", () => {
       expected: "head\n…\n-reason",
     },
     {
+      name: "keeps the newest lines that fill the budget exactly, one newline between each",
+      text: "head\nzz\naa\nbb",
+      max: 12,
+      expected: "head\n…\naa\nbb",
+    },
+    {
+      name: "keeps only the first line and … when no newest line fits",
+      text: "head\nxyz",
+      max: 7,
+      expected: "head\n…",
+    },
+    {
+      name: "reads a lone carriage return as a line break",
+      text: "a\rb",
+      max: 100,
+      expected: "a\nb",
+    },
+    {
       name: "keeps newlines and drops other control characters",
       text: "a\r\nb\tc\u0007d\u2028e",
       max: 100,
