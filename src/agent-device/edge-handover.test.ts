@@ -406,5 +406,23 @@ describe("the agent-device front under a handover credential", () => {
       await expect.poll(async () => await leases(closing)).toEqual([]);
       expect((await runCommand(closing, "snapshot", 1, {}, agent)).status).toBe(401);
     }
+
+    const retained = await setUp();
+    const kept = await handedOver(retained);
+    const holder = { token: kept.secret };
+    await rpc(
+      retained,
+      "agent_device.lease.allocate",
+      allocateParams(1, { retainOnClose: true }),
+      holder,
+    );
+    await runCommand(retained, "open", 1, {}, holder);
+
+    await runCommand(retained, "close", 1, {}, holder);
+    await sleep(50);
+
+    expect(await leases(retained)).toHaveLength(1);
+    expect(retained.fake.leases.has(hex(1))).toBe(true);
+    await forwarded(retained, () => runCommand(retained, "snapshot", 1, {}, holder));
   });
 });
