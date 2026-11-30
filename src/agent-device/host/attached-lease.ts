@@ -218,10 +218,21 @@ class Attach {
     if (this.#ids.has(id)) this.#ids.set(id, this.#generation());
   }
 
-  async confirmHeartbeat(response: Response, params: Record<string, unknown>): Promise<void> {
-    const id = leaseIdOf(leaseCallFields(params).leaseId);
-    const reading = readReply(await response.text().catch(() => ""));
-    if (id !== undefined && reading.kind === "success") this.confirm(id);
+  // why: a call that is not an allocate goes on as it came; a heartbeat agent-device answers with success confirms its id.
+  async pass(request: Request, tenant: string, call: Call, send: Send): Promise<Response> {
+    this.serve(tenant, call.params["session"]);
+    const response = await send(request);
+    if (classifyCall(call.method, call.params) === "heartbeat") {
+      const id = leaseIdOf(leaseCallFields(call.params).leaseId);
+      const reading = readReply(
+        await response
+          .clone()
+          .text()
+          .catch(() => ""),
+      );
+      if (id !== undefined && reading.kind === "success") this.confirm(id);
+    }
+    return response;
   }
 
   #generation(): number | undefined {
@@ -330,12 +341,9 @@ export class AttachedLeases {
     // why: the registry check, the read of the lease's grant and the attach's record are one step, so an open on a lease that ended is refused here and none outlives the lease.
     const attach = target.live() ? this.#attach(target) : undefined;
     if (classifyCall(call.method, call.params) !== "allocate") {
-      attach?.serve(tenant, call.params["session"]);
-      const response = await send(carried(request, call.text));
-      if (attach !== undefined && classifyCall(call.method, call.params) === "heartbeat") {
-        await attach.confirmHeartbeat(response.clone(), call.params);
-      }
-      return response;
+      return attach === undefined
+        ? send(carried(request, call.text))
+        : attach.pass(carried(request, call.text), tenant, call, send);
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
