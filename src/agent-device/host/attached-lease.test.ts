@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Identity } from "../../auth/index.js";
 import { FakeClock } from "../../ports/index.js";
+import { RESTORE_HEADER } from "../shared/paths.js";
 import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
 import { FakeAgentDevice } from "../testing.js";
 import { AttachedLeases } from "./attached-lease.js";
@@ -50,6 +51,24 @@ async function stamped(fake: FakeAgentDevice, request: Request, tenant: string):
   return fake.fetch(
     new Request(request.url, { body: text, headers: request.headers, method: "POST" }),
   );
+}
+
+// why: the front's re-allocate after agent-device forgot a lease names the id it holds and carries the mark.
+function reallocate(fake: FakeAgentDevice, id: string, marked: boolean): Request {
+  const request = allocate(fake, 1);
+  return new Request(request.url, {
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method: "agent_device.lease.allocate",
+      params: { ...allocateOf(1), leaseId: id },
+    }),
+    headers: {
+      ...Object.fromEntries(request.headers),
+      ...(marked ? { [RESTORE_HEADER]: "1" } : {}),
+    },
+    method: "POST",
+  });
 }
 
 function setUp() {
@@ -150,6 +169,38 @@ describe("the attach of a handed-over lease", () => {
     expect(opened.map((request) => request.tenant)).toEqual(ended);
     expect(ended[0]).toMatch(hexId);
     expect(ended[0]).not.toBe(ended[1]);
+  });
+
+  it("forwards a re-allocate the front marked only when the attach is open under the id it names, answers LEASE_NOT_FOUND and sends nothing otherwise, and takes an unmarked allocate for an open", async () => {
+    const rig = setUp();
+    const target = { ...granted, live: () => true };
+    const send = (request: Request, own: string) => stamped(rig.fake, request, own);
+    const notOpen = async (id: string) =>
+      (
+        (await (
+          await rig.attached.forward(target, reallocate(rig.fake, id, true), send)
+        ).json()) as {
+          error?: { data?: { details?: { reason?: string } } };
+        }
+      ).error?.data?.details?.reason;
+    const allocates = () => rig.fake.rpcRequests("agent_device.lease.allocate").length;
+
+    expect(await notOpen(hex(5))).toBe("LEASE_NOT_FOUND");
+    expect(allocates()).toBe(0);
+    await rig.open(1);
+    const [held] = [...rig.fake.leases.keys()] as [string];
+    expect(await notOpen(hex(5))).toBe("LEASE_NOT_FOUND");
+    expect(allocates()).toBe(1);
+
+    const again = await rig.attached.forward(target, reallocate(rig.fake, held, true), send);
+    expect(await answered(again)).toEqual({ ok: true });
+    expect(allocates()).toBe(2);
+    expect(rig.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
+
+    await rig.attached.forward(target, reallocate(rig.fake, held, false), send);
+    expect(allocates()).toBe(3);
+    expect(rig.fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+    expect([...rig.fake.leases.keys()]).not.toContain(held);
   });
 
   it("counts a release answered as an already gone lease as released, so the next open goes on, and keeps the lease when agent-device refuses the release otherwise", async () => {
