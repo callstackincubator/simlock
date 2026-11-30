@@ -209,6 +209,25 @@ function checksInbox(): void {
   const drainedItem = items.find((item) => item.key === "wrk_drained/drained");
   if (drainedItem === undefined) throw new Error("no drained item");
   expect(inboxActions(drainedItem, { ...context, mode: undefined })).toEqual({ menu: [] });
+
+  const phones = worker({
+    devices: ["quarantined", "absent"].map((state, index) => ({
+      driverDeviceId: `UDID-${String(index)}`,
+      id: `dev_phone_${String(index)}`,
+      physical: true,
+      servesDefaultMode: true,
+      spec: { model: "iPhone 15", osVersion: "18.5", physical: true, platform: "ios" },
+      state,
+    })) as unknown as WorkerView["devices"],
+    id: "wrk_phones",
+  });
+  const phoneItems = inboxItems([phones], { leases: [], now: NOW, requests: [] });
+  expect(phoneItems.map((item) => item.condition)).toEqual(["quarantined", "absent"]);
+  for (const item of phoneItems) {
+    expect(inboxActions(item, { mode: "worker", workers: [phones] }), item.key).toEqual({
+      menu: [],
+    });
+  }
 }
 
 function facts(overrides: Partial<UpdateFacts> = {}): UpdateFacts {
