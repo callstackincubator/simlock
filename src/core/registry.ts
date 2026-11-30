@@ -646,6 +646,16 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return this.#committed(deviceId) as PhysicalDevice;
   }
 
+  async setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice> {
+    const { device, index } = this.#requireDeviceRecord(deviceId);
+    if (!device.physical) throw new RegistryEventError(`Cannot tag device: ${deviceId}`);
+    const { tags: _previous, ...rest } = device;
+    const devices = [...this.#devices];
+    devices[index] = { ...rest, ...tagsField(tags) };
+    this.#commit(devices, this.#leases);
+    return this.#committed(deviceId) as PhysicalDevice;
+  }
+
   async unenrollPhysical(deviceId: string): Promise<PhysicalDevice> {
     const { device, index } = this.#requireDeviceRecord(deviceId);
     if (!device.physical) throw new RegistryEventError(`Cannot unenrol device: ${deviceId}`);

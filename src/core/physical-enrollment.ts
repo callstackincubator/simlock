@@ -70,6 +70,7 @@ export interface PhysicalEnrollmentRegistry {
   readonly snapshot: Pick<RegistrySnapshot, "devices" | "virtualDevices">;
   enrollPhysical(input: PhysicalEnrollmentInput): Promise<PhysicalDevice>;
   reenrollPhysical(deviceId: string, input: PhysicalEnrollmentInput): Promise<PhysicalDevice>;
+  setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice>;
   unenrollPhysical(deviceId: string): Promise<PhysicalDevice>;
 }
 
@@ -161,6 +162,20 @@ export class PhysicalEnrollment {
     } finally {
       claim.release();
     }
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
+  async setTags(id: string, tags: readonly string[]): Promise<PhysicalDevice> {
+    return this.options.decisions.run(() => {
+      const existing = this.options.registry.snapshot.devices.find(
+        (device): device is PhysicalDevice =>
+          device.physical &&
+          device.state !== "deleted" &&
+          (device.id === id || device.driverDeviceId === id),
+      );
+      if (existing === undefined) throw new UnknownEnrolledDeviceError(id);
+      return this.options.registry.setPhysicalTags(existing.id, tags);
+    });
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.

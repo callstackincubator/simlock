@@ -74,6 +74,7 @@ export interface DispatcherOptions {
       options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
     ): Promise<{ readonly device: PhysicalDevice; readonly reenrolled: boolean }>;
     remove: PhysicalEnrollment["remove"];
+    setTags: PhysicalEnrollment["setTags"];
   };
   readonly passthrough?: PassthroughResolver;
   /** why: the lease's device input, which `device.rotate` writes to; optional so tests that never rotate need none. */

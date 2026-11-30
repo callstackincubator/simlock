@@ -16,6 +16,11 @@ export function wakingQueueAfter(enrollment: Enrollment, wake: () => void): Enro
       wake();
       return added;
     },
+    setTags: async (id, tags) => {
+      const tagged = await enrollment.setTags(id, tags);
+      wake();
+      return tagged;
+    },
     remove: async (id) => {
       const removed = await enrollment.remove(id);
       wake();

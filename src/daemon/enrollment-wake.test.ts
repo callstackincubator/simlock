@@ -9,7 +9,7 @@ describe("wakingQueueAfter", () => {
   it("wakes once after an add commits, answers what the add answered, and wakes nothing when it is refused", async () => {
     const wake = vi.fn();
     const add = vi.fn().mockResolvedValueOnce({ device, reenrolled: false });
-    const enrollment = wakingQueueAfter({ add, remove: vi.fn() }, wake);
+    const enrollment = wakingQueueAfter({ add, remove: vi.fn(), setTags: vi.fn() }, wake);
 
     const added = await enrollment.add("ios", "UDID");
 
@@ -25,7 +25,7 @@ describe("wakingQueueAfter", () => {
   it("wakes once after a remove commits, answers what the remove answered, and wakes nothing when it is refused", async () => {
     const wake = vi.fn();
     const remove = vi.fn().mockResolvedValueOnce(device);
-    const enrollment = wakingQueueAfter({ add: vi.fn(), remove }, wake);
+    const enrollment = wakingQueueAfter({ add: vi.fn(), remove, setTags: vi.fn() }, wake);
 
     const removed = await enrollment.remove("UDID");
 

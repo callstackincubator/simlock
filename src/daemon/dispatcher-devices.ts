@@ -74,7 +74,14 @@ export class DeviceHandlers {
     }
   };
 
-  readonly deviceTag: Handler<"device.tag"> = async (input) => ({ id: input.id, tags: [] });
+  readonly deviceTag: Handler<"device.tag"> = async (input) => {
+    try {
+      const device = await this.#requireEnrollment().setTags(input.id, input.tags);
+      return { id: device.id, tags: [...(device.tags ?? [])] };
+    } catch (error: unknown) {
+      throw describeEnrollmentError(error);
+    }
+  };
 
   readonly deviceRemove: Handler<"device.remove"> = async (input) => {
     try {
