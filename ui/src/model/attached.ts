@@ -35,3 +35,17 @@ export function phoneChoices(answer: AttachedPhones): readonly PhoneChoice[] {
     platform: phone.platform,
   }));
 }
+
+// why: the lines under the list: each platform the daemon could not read, then a refused read with
+// the daemon's own message.
+export function attachedNotes(
+  answer: AttachedPhones | undefined,
+  refusal: string | undefined,
+): readonly string[] {
+  return [
+    ...(answer?.unreadable ?? []).map(
+      (entry) => `${platformName(entry.platform)} phones could not be listed: ${entry.message}`,
+    ),
+    ...(refusal === undefined ? [] : [refusal]),
+  ];
+}
