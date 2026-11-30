@@ -282,6 +282,17 @@ describe(
       expect(reopened.result).toMatchObject({ ok: true });
       expect(allocatesReceived(again, 2)).toHaveLength(1);
       expect((await allocate(regranted, 3, {}, { token: firstGrant.secret })).status).toBe(401);
+
+      const phones = await setUp({ workers: [{ label: "w1", phone: true, platform: "android" }] });
+      const handset = first(phones);
+      const held = await handedOver(phones, { physical: true, platform: "android" });
+      await allocate(phones, 1, { platform: undefined }, { token: held.secret });
+      expect(handset.phone.leases.has(hex(1))).toBe(true);
+
+      await phones.gateway.dispatch("lease.release", { leaseId: held.l1 }, held.owner);
+
+      await expect.poll(() => handset.phone.leases.has(hex(1))).toBe(false);
+      expect(handset.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     });
   },
 );
