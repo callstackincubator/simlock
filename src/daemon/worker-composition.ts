@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
+import { registryLiveLeases } from "./live-leases.js";
 import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
@@ -179,6 +180,7 @@ export async function composeWorker(
     },
     state,
   });
+  auth.bindLiveLeases(registryLiveLeases(registry));
   // why: Before discovery, because every root a driver validates is checked against it, and it
   // is written exactly once per home and never regenerated (ADR 0001, decision 2).
   const instanceId = await loadInstanceId({
@@ -593,6 +595,7 @@ export async function composeWorker(
     resolveRole: { resolve: (hello) => auth.resolveHelloRole(hello) },
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
+    handovers: auth.handovers,
     update: createUpdateCoordinator({
       ...updateOptionsFor({
         clock,

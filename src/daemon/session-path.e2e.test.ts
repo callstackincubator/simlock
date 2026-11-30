@@ -382,6 +382,62 @@ describe("the session path", () => {
     }
   });
 
+  it("hands one lease to a session that reaches only that lease, and the session ends with the lease and with its owner's token", async () => {
+    const { agent, daemon, port } = await farm("worker");
+    const open = async (secret: string) => {
+      const { session } = await openSession(port, secret);
+      await (session as Session).request("hello", hello);
+      return session as Session;
+    };
+    const owner = await open(agent.secret);
+    const lease = async (requesterId: string) => {
+      const granted = await owner.request("lease.request", {
+        model: "Pixel-A",
+        platform: "android",
+        requesterId,
+      });
+      return (granted.payload as { lease: { id: string } }).lease.id;
+    };
+    const first = await lease("a");
+    const second = await lease("b");
+    const handover = async (leaseId: string) => {
+      const made = await owner.request("lease.handover", { leaseId });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      return (made.payload as { secret: string }).secret;
+    };
+
+    const handed = await open(await handover(first));
+    expect((await handed.request("identity.get")).payload).toMatchObject({ via: "handover" });
+    expect((await handed.request("lease.get", { leaseId: first })).ok).toBe(true);
+    expect((await handed.request("lease.list")).payload).toMatchObject({
+      leases: [{ id: first }],
+    });
+    expect((await handed.request("lease.get", { leaseId: second })).error).toMatchObject({
+      code: "FORBIDDEN",
+      message: `A handover credential reaches only lease ${first}`,
+    });
+    expect((await handed.request("lease.handover", { leaseId: first })).error).toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    await owner.request("lease.release", { leaseId: first });
+    expect((await handed.request("lease.get", { leaseId: first })).error).toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Unknown bearer token",
+    });
+    await vi.waitFor(() => expect(handed.closed?.code).toBe(4003));
+    const gone = await openSession(port, await handover(second).then((secret) => secret));
+    expect(gone.status).toBe(101);
+    const ofSecond = gone.session as Session;
+    await ofSecond.request("hello", hello);
+
+    await daemon.dispatch("token.revoke", { id: agent.token.id }, admin);
+
+    await vi.waitFor(() =>
+      expect(ofSecond.closed).toEqual({ code: 4003, reason: "token revoked" }),
+    );
+  });
+
   it("holds a session's limits: a message over 32 MiB or a binary one closes it, a silent peer is closed, a proxy identity ends at its expiry", async () => {
     const clock = new FakeClock(Math.floor(Date.now() / 1000) * 1000);
     pumped = clock;

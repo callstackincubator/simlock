@@ -489,7 +489,8 @@ export class DaemonServer {
       identity: {
         close: (code, reason) => socket.closeWith(code, reason),
         name: session.name ?? session.principal,
-        via: session.via === "proxy" ? "proxy" : "token",
+        via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
+        ...(session.scope === undefined ? {} : { scope: session.scope }),
         ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
       },
       principal: session.principal,
@@ -502,8 +503,11 @@ export class DaemonServer {
    */
   closeSessionsForToken(tokenId: string): void {
     for (const connection of this.#connections) {
-      if (connection.session?.via === "token" && connection.principal === tokenId) {
-        connection.session.close(4003, "token revoked");
+      // why: a handover session carries its owner's principal, so it ends with the owner's token.
+      const session = connection.session;
+      const ofToken = session?.via === "token" || session?.via === "handover";
+      if (session !== undefined && ofToken && connection.principal === tokenId) {
+        session.close(4003, "token revoked");
       }
     }
   }

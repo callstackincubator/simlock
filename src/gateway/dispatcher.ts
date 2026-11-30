@@ -33,7 +33,7 @@
  * the message say why. The table is typed total over the contract minus `daemon.stop`, so a
  * newly declared operation is a compile error here until someone decides where it belongs.
  */
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
 import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
@@ -125,6 +125,7 @@ export interface GatewayDispatcherOptions {
   readonly testDestination?: (destination: string) => Promise<AlertTestOutcome>;
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
+  readonly handovers?: HandoverOperations;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
   // why: ADR 0081 §2: a revoked token's open sessions close at once, as its uplinks do.
   readonly closeSessionsForToken?: (tokenId: string) => void;

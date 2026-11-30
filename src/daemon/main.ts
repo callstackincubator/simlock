@@ -27,7 +27,8 @@ import {
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
-import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
+import { indexLiveLeases } from "./live-leases.js";
+import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
@@ -86,6 +87,7 @@ import {
   StateEndedLeaseIds,
   FleetLeaseCoordinator,
   FleetLeaseIndex,
+  REBUILD_WINDOW_MS,
   GatewayDispatcher,
   GatewayOwnerRoutedFacts,
   GatewayRelay,
@@ -197,12 +199,13 @@ export function stateOwners(
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
-    ? [tokensOwner, drainedWorkersOwner, endedLeaseIdsOwner]
+    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner]
     : [
         registryOwner,
         warmPoolOwner,
         baselinesOwner,
         tokensOwner,
+        handoversOwner,
         iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
@@ -432,6 +435,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   });
   const gatewayRequesterPrefix = `gw:${instanceId}:`;
   const leaseIndex = new FleetLeaseIndex(gatewayRequesterPrefix, logger.child("lease-index"));
+  auth.bindLiveLeases(indexLiveLeases(leaseIndex, clock, clock.now(), REBUILD_WINDOW_MS));
   // why: `src/gateway` cannot see `core`'s `Config` (ADR 0005 §33), so the two lists of policy names
   // are separate declarations. This call is where they meet: a name `loadConfig` accepts that
   // the gateway's registry lacks fails `pnpm typecheck` here, not a daemon start.
@@ -577,6 +581,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ? {}
       : { testDestination: (destination: string) => (alerts as Alerts).test(destination) }),
     tokens: auth.tokens,
+    handovers: auth.handovers,
     workers: gatewayService.workers,
     historyPath: join(dataDirectory, HISTORY_DB_NAME),
   });
