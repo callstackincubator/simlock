@@ -6,7 +6,7 @@ import { FRONT_PREFIX, PROXY_BASE_PATH } from "../shared/paths.js";
 import { frontReply, refusal } from "../shared/replies.js";
 import { AttachedLeases, type AttachTarget } from "./attached-lease.js";
 import { recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
-import type { AgentDeviceUpstream } from "./upstream.js";
+import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./upstream.js";
 import { errorMessage } from "../../shared/index.js";
 
 type ProxyModule = typeof import("@agent-device/proxy");
@@ -146,21 +146,8 @@ export class AgentDeviceHost {
     if (module === undefined || current.state === "unavailable") {
       throw new Error(this.#loadError ?? "unavailable");
     }
-    if (this.#proxy?.generation !== current.generation) {
-      this.#proxy = {
-        generation: current.generation,
-        proxy: module.createDaemonProxy({
-          authenticate: (tagged) => this.authenticate(tagged),
-          upstreamBaseUrl: current.baseUrl,
-          upstreamFetch: (upstream) => this.#upstreamFetch(upstream),
-          // why: unset, @agent-device/proxy 0.21.41 leaves an RPC call to the agent-device daemon as long as the client waits (only health and transfers keep their own limits); 0.21.36 cut every upstream call at 300 s.
-          upstreamTimeoutMs: 300_000,
-          upstreamToken: current.token,
-        }),
-      };
-    }
+    const proxy = this.#proxyFor(module, current);
     const proxied = this.#rewrite(request);
-    const proxy = this.#proxy.proxy;
     const send = async (outgoing: Request): Promise<Response> => {
       const tag = this.tag(outgoing, identity, tenant);
       try {
@@ -175,6 +162,26 @@ export class AgentDeviceHost {
     };
     if (attach === undefined || this.attached === undefined) return send(proxied);
     return this.attached.forward(attach, proxied, tenant ?? identity.principal, send);
+  }
+
+  #proxyFor(
+    module: ProxyModule,
+    current: Extract<AgentDeviceUpstreamState, { readonly state: "running" }>,
+  ): DaemonProxy {
+    if (this.#proxy?.generation !== current.generation) {
+      this.#proxy = {
+        generation: current.generation,
+        proxy: module.createDaemonProxy({
+          authenticate: (tagged) => this.authenticate(tagged),
+          upstreamBaseUrl: current.baseUrl,
+          upstreamFetch: (upstream) => this.#upstreamFetch(upstream),
+          // why: unset, @agent-device/proxy 0.21.41 leaves an RPC call to the agent-device daemon as long as the client waits (only health and transfers keep their own limits); 0.21.36 cut every upstream call at 300 s.
+          upstreamTimeoutMs: 300_000,
+          upstreamToken: current.token,
+        }),
+      };
+    }
+    return this.#proxy.proxy;
   }
 
   #load(): Promise<ProxyModule | undefined> {

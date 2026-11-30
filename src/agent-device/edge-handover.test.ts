@@ -153,12 +153,16 @@ describe("the agent-device front under a handover credential", () => {
     expect(hungUp.fake.leases.has(hex(1))).toBe(false);
     await nextOpenWorks(hungUp, dropped.secret);
 
-    for (const holding of [true, false]) {
+    const badGateway = "<html>bad gateway</html>";
+    const lostReplies = [
+      (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
+      (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
+    ];
+    for (const lose of lostReplies) {
       const lost = await setUp();
       lost.fake.enforceIssuedIds();
       const mute = await handedOver(lost);
-      if (holding) lost.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" });
-      else lost.fake.answerNextAllocateWith("<html>bad gateway</html>");
+      lose(lost.fake);
       const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
       expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
       expect(lost.fake.leases.has(hex(1))).toBe(false);

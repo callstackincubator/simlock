@@ -298,15 +298,18 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
+  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   scriptAllocates(...steps: readonly AllocateStep[]): void {
     this.#allocateScript.push(...steps);
   }
 
   // why: a call naming no lease runs in the session its tenant opened, which agent-device finds by the tenant; only a test that asks for it gets that.
+  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   findSessionsByTenant(): void {
     this.#sessionsByTenant = true;
   }
 
+  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   enforceIssuedIds(): void {
     this.#issuedIdsEnforced = true;
   }
@@ -540,18 +543,9 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
-    const step = this.#allocateScript.shift();
-    if (step === "hang") {
-      await untilAborted(request.signal);
-      throw new Error("aborted");
-    }
-    if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
-    const raw = this.#allocateBody;
-    this.#allocateBody = undefined;
-    if (raw !== undefined) return new Response(raw, { status: 200 });
-    const failure = this.#failAllocate;
-    this.#failAllocate = undefined;
-    if (failure !== undefined) return errorEnvelope(id, failure);
+    const step = await this.#allocateTurn(request);
+    const scripted = this.#scriptedAllocateAnswer(id);
+    if (scripted !== undefined) return scripted;
     const leaseId = String(params["leaseId"]);
     const address = addressOf(params);
     const repeated = this.#repeatedAllocate(id, leaseId, params, tenant);
@@ -603,6 +597,26 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       },
       ok: true,
     });
+  }
+
+  // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
+  async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+    const step = this.#allocateScript.shift();
+    if (step === "hang") {
+      await untilAborted(request.signal);
+      throw new Error("aborted");
+    }
+    if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
+    return step;
+  }
+
+  #scriptedAllocateAnswer(id: unknown): Response | undefined {
+    const raw = this.#allocateBody;
+    this.#allocateBody = undefined;
+    if (raw !== undefined) return new Response(raw, { status: 200 });
+    const failure = this.#failAllocate;
+    this.#failAllocate = undefined;
+    return failure === undefined ? undefined : errorEnvelope(id, failure);
   }
 
   // why: agent-device 0.21.41 never issues an id twice, and answers a repeated allocate of a held lease, with the same id and scope, with the lease the first one made (v0.21.41 `allocateLease`).
