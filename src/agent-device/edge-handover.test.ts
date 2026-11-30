@@ -24,7 +24,6 @@ import {
   leases,
   notAvailable,
   principals,
-  receivedAllocate,
   refusal,
   refused,
   runCommand,
@@ -184,13 +183,30 @@ describe("the agent-device front under a handover credential", () => {
 
     expect(answer.result).toMatchObject({ ok: true });
     expect(await leases(rig)).toHaveLength(1);
-    expect(receivedAllocate(rig, 1)).toMatchObject({
+    const [opened] = allocatesReceived(rig);
+    expect(opened?.params).toMatchObject({
       [addressField("ios")]: grant.device.address,
       backend: "ios-instance",
-      leaseId: hex(1),
       platform: "ios",
       retainOnClose: true,
     });
+    // why: the CLI uses the id the reply names from then on (X37), so the host may choose one of its own; the tenant is the host's, never the principal's or the lease's.
+    const hostId = opened?.params?.["leaseId"];
+    expect(hostId).toMatch(/^[0-9a-f]{32}$/);
+    expect(hostId).not.toBe(hex(1));
+    expect(opened?.tenant).toMatch(/^[0-9a-f]{32}$/);
+    const { lease } = (answer.result ?? {})["data"] as { lease: { leaseId: string } };
+    expect(lease.leaseId).toBe(hostId);
+    const renewed = await envelopeOf(
+      await rpc(
+        rig,
+        "agent_device.lease.heartbeat",
+        { ...scope, leaseId: lease.leaseId },
+        { token: secret },
+      ),
+    );
+    expect(renewed.result).toMatchObject({ ok: true });
+    expect(rig.fake.rpcRequests("agent_device.lease.heartbeat")[0]?.tenant).toBe(opened?.tenant);
     expect(allocatesReceived(rig)).toHaveLength(1);
 
     const second = await envelopeOf(
