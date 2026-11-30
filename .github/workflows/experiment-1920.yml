@@ -46,5 +46,9 @@ jobs:
           git switch --quiet --detach "$GITHUB_SHA"
           pnpm run build:daemon:run
           ls dist-parent/ports/headless-stdin.js dist/ports/headless-stdin.js || true
-      - name: Experiment
-        run: node .github/experiment-1920-${{ matrix.phase }}.mjs
+      - name: Experiment, one helper
+        if: matrix.phase == 'pair'
+        run: node .github/experiment-1920-pair.mjs
+      - name: Experiment, the daemon
+        if: matrix.phase == 'daemon'
+        run: node .github/experiment-1920-daemon.mjs

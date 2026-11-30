@@ -87,17 +87,20 @@ async function end(h, how) {
   return line;
 }
 
+async function look(list, ports) {
+  const up = list.map((p) => `${p.Name}:${p.ProcessId}=${alive(p.ProcessId) ? "up" : "GONE"}`);
+  const open = await Promise.all(ports.map(async (p) => `${p}=${await accepts(p)}`));
+  return [...up, ...open].join(" ");
+}
+
 async function sample(list, ports, ms) {
   const t0 = Date.now();
   let last = "";
   let failures = 0;
   while (Date.now() - t0 < ms) {
-    const up = list.map((p) => `${p.Name}:${p.ProcessId}=${alive(p.ProcessId) ? "up" : "GONE"}`);
-    const open = [];
-    for (const p of ports) open.push(`${p}=${await accepts(p)}`);
-    const s = [...up, ...open].join(" ");
+    const s = await look(list, ports);
     if (s !== last) console.log(`  +${Date.now() - t0}ms ${s}`);
-    if (/GONE|=E|=timeout/.test(s)) failures += 1;
+    failures += Number(/GONE|=E|=timeout/.test(s));
     last = s;
     await sleep(250);
   }
@@ -287,16 +290,20 @@ const plainWindow = async () => {
   return [`new windows ${JSON.stringify(added)}`];
 };
 
+const WAYS = ["exit", "kill"];
+const runs = (ways) => [1, 2, 3].flatMap((i) => ways.map((way) => [i, way]));
+
 async function quickCases() {
-  for (const i of [1, 2, 3])
-    await inCase(`1 control parent pipe, adb, kill #${i}`, control("dist-parent", "kill"));
-  for (const i of [1, 2, 3])
-    for (const how of ["exit", "kill"])
-      await inCase(`1b D, adb alone, ${how} #${i}`, control("dist", how));
-  for (const i of [1, 2, 3])
-    for (const how of ["exit", "kill"])
-      for (const gap of [1500, 0])
-        await inCase(`3 three plain, gap ${gap}ms, ${how} #${i}`, spawnCase(gap, how));
+  for (const [i, how] of runs(["kill"]))
+    await inCase(`1 control parent pipe, adb, ${how} #${i}`, control("dist-parent", how));
+  for (const [i, how] of runs(WAYS))
+    await inCase(`1b D, adb alone, ${how} #${i}`, control("dist", how));
+}
+
+async function spawnCases() {
+  const gaps = WAYS.flatMap((how) => [1500, 0].map((gap) => ({ how, gap })));
+  for (const [i, { how, gap }] of runs(gaps))
+    await inCase(`3 three plain, gap ${gap}ms, ${how} #${i}`, spawnCase(gap, how));
 }
 
 async function emulatorCases() {
@@ -304,9 +311,8 @@ async function emulatorCases() {
   await inCase("5 probe control: a console window", plainWindow);
   await inCase("5 control: emulator detached, no conhost", windowControl(emulatorArgs));
   await inCase("5 control: same, with its GUI window", windowControl(bare));
-  for (const i of [1, 2, 3])
-    for (const how of ["exit", "kill"])
-      await inCase(`2 adb and emulator, ${how} #${i}`, pairCase(how));
+  for (const [i, how] of runs(WAYS))
+    await inCase(`2 adb and emulator, ${how} #${i}`, pairCase(how));
   for (const i of [1, 2]) {
     await inCase(`4 kill emulator, adb stays #${i}`, killCase("emulator", "adb"));
     await inCase(`4 kill adb, emulator stays #${i}`, killCase("adb", "emulator"));
@@ -317,6 +323,7 @@ async function main() {
   hostFacts(adb);
   console.log(run(emulator, ["-accel-check"]));
   await quickCases();
+  await spawnCases();
   const tools = makeTools(tmp, avdHome);
   tools.image();
   tools.avd();

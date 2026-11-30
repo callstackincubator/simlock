@@ -25,22 +25,26 @@ function heartbeat(c, note) {
   }, 100);
 }
 
+function spawnOnce(runner, k, note) {
+  const t0 = performance.now();
+  const child = runner.spawn(k.command, k.args, {
+    env: { ...process.env, ...k.env },
+    killChildren: k.killChildren,
+    outlivesCaller: true,
+    stdio: { file: k.log },
+  });
+  note(`started ${k.name} pid=${child.pid} in ${(performance.now() - t0).toFixed(1)}ms`);
+  return child;
+}
+
 async function spawnWhenReady(runner, k, note) {
   for (let tries = 1; ; tries += 1) {
-    const t0 = performance.now();
     try {
       note(`spawning ${k.name} try ${tries}`);
-      const child = runner.spawn(k.command, k.args, {
-        env: { ...process.env, ...k.env },
-        killChildren: k.killChildren === true,
-        outlivesCaller: true,
-        stdio: { file: k.log },
-      });
-      note(`started ${k.name} pid=${child.pid} in ${(performance.now() - t0).toFixed(1)}ms`);
-      return child;
+      return spawnOnce(runner, k, note);
     } catch (e) {
       note(`refused ${k.name}: ${e.name} pending=${e.pending} ${e.message}`);
-      if (e.pending !== true || tries > 500) throw e;
+      if (!e.pending) throw e;
       await sleep(2);
     }
   }
@@ -62,22 +66,28 @@ async function helper(c) {
     await sleep(c.gapMs);
   }
   note("all started");
-  const poll = setInterval(() => {
-    if (!existsSync(c.go)) return;
-    const [verb, name] = readFileSync(c.go, "utf8").trim().split(" ");
-    if (verb === "") return;
-    unlinkSync(c.go);
-    note(`told ${verb} ${name ?? ""}`);
-    if (verb === "kill") {
+  const verbs = {
+    kill: (name) => {
       handles[name].kill("SIGKILL");
       note("kill returned");
-      return;
-    }
-    clearInterval(poll);
-    clearInterval(beat);
-    setTimeout(() => {
-      note("forced exit: the event loop was still held after 3 s");
-      process.exit(0);
-    }, 3000).unref();
-  }, 100);
+    },
+    exit: () => {
+      clearInterval(poll);
+      clearInterval(beat);
+      setTimeout(() => {
+        note("forced exit: the event loop was still held after 3 s");
+        process.exit(0);
+      }, 3000).unref();
+    },
+  };
+  const poll = setInterval(() => obey(c.go, verbs, note), 100);
+}
+
+function obey(file, verbs, note) {
+  if (!existsSync(file)) return;
+  const [verb, name] = readFileSync(file, "utf8").trim().split(" ");
+  if (verb === "") return;
+  unlinkSync(file);
+  note(`told ${verb} ${name}`);
+  verbs[verb](name);
 }

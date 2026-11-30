@@ -172,17 +172,18 @@ const config = {
 
 const serialIn = (s) => /emulator-\d+/.exec(s)?.[0];
 
+const leaseIdOf = (grant) => [grant.leaseId, grant.lease?.id, grant.id].find(Boolean);
+
 function leaseDevice() {
   const args =
     "lease --platform android --os 30 --image-tag aosp_atd --detach --ttl 30m --timeout 14m";
   const from = text(LOG).length;
   const r = simlock(args.split(" "), 900_000);
-  const grant = json(r.out);
-  const device = pick(grant?.device, "id", "model", "state", "address", "osVersion");
-  console.log(`lease ${brief(r)} keys=${Object.keys(grant ?? {})} ${JSON.stringify(device)}`);
+  const grant = json(r.out) ?? {};
+  const device = pick(grant.device, "id", "model", "state", "address", "osVersion");
+  console.log(`lease ${brief(r)} keys=${Object.keys(grant)} ${JSON.stringify(device)}`);
   showLog(from);
-  const id = grant?.leaseId ?? grant?.lease?.id ?? grant?.id;
-  return { id, serial: serialIn(r.out) ?? serialIn(devices()), ok: r.code === 0 };
+  return { id: leaseIdOf(grant), serial: serialIn(r.out + devices()), ok: r.code === 0 };
 }
 
 async function leaseCases() {
