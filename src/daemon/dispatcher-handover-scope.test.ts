@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OPERATIONS } from "../contract/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 async function twoLeases() {
@@ -52,16 +53,37 @@ describe("Dispatcher: a handover identity", () => {
     ] as const) {
       await expect(call(operation, input)).rejects.toMatchObject(reachesOnly);
     }
-    for (const [operation, input] of [
+    const refusedCalls = [
       ["device.exec", { leaseId: first, tool: "simctl", args: ["list"] }],
       ["lease.request", { model: "iPhone 17 Pro", platform: "ios" }],
       ["lease.cancel", {}],
       ["lease.handover", { leaseId: first }],
       ["token.list", {}],
       ["status.get", {}],
-    ] as const) {
+      ["device.attached", {}],
+      ["device.tag", { id: "phone-1", tags: ["lab"] }],
+      ["device.add", { platform: "ios", id: "phone-1" }],
+      ["device.remove", { id: "phone-1" }],
+      ["lease.release-all", {}],
+      ["lease.release-run", { runId: "run-1" }],
+    ] as const;
+    for (const [operation, input] of refusedCalls) {
       await expect(call(operation, input)).rejects.toMatchObject(cannotCall(operation));
     }
+    // why: the allowlist is the only door, so an operation the contract declares must be either one it lets through or one this table refuses; a new operation fails here until it is placed.
+    const placed = new Set<string>([
+      "lease.get",
+      "lease.renew",
+      "lease.release",
+      "device.rotate",
+      "lease.list",
+      "identity.get",
+      ...refusedCalls.map(([operation]) => operation),
+    ]);
+    const unplaced = Object.keys(OPERATIONS).filter((name) => !placed.has(name));
+    expect(
+      unplaced.filter((name) => name.startsWith("device.") || name.startsWith("lease.")),
+    ).toEqual([]);
 
     await expect(
       call("device.rotate", { leaseId: first, orientation: "landscape_left" }),

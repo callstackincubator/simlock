@@ -14,6 +14,7 @@ import {
 } from "../ports/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
+import { FakeDriver } from "../core/testing.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 interface RecordedPassthrough {
@@ -1018,5 +1019,160 @@ describe("Dispatcher: device.add and device.remove", () => {
       dispatcher.dispatch("device.remove", { id: UDID }, session()),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(driver.calls.filter((call) => call.operation === "inspectPhysical")).toEqual([]);
+  });
+});
+
+describe("Dispatcher: device.attached", () => {
+  const admin = () => session({ principal: "tok_operator", role: "admin" });
+  const record = (driverDeviceId: string, state: string) => ({
+    createdAt: 1,
+    driverDeviceId,
+    enrolledApps: [],
+    id: `dev_${driverDeviceId}`,
+    spec: { class: "phone", model: "iPhone", osVersion: "18.5" },
+    state,
+  });
+
+  it("lists the phones plugged in that have no live record, by platform then id, and nothing when none is plugged in", async () => {
+    const plugged = (...ids: string[]) => ids.map((id) => ({ ids: [id] }));
+    const clock = new FakeClock(1_000);
+    const iosIds = ["IOS-B", "IOS-A", "IOS-READY", "IOS-LEASED", "IOS-ABSENT", "IOS-QUARANTINED"];
+    const androidIds = ["R5CT-NEW", "R5CT-WIFI", "192.168.1.5:5555"];
+    const android = new FakeDriver({
+      clock,
+      physicalDevices: plugged(...androidIds),
+      platform: "android",
+    });
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: { physicalDevices: plugged(...iosIds, "IOS-DELETED") },
+      extraDrivers: [android],
+      includeEnrollment: true,
+      physicalDevices: [
+        record("IOS-READY", "ready"),
+        record("IOS-LEASED", "leased"),
+        record("IOS-ABSENT", "absent"),
+        record("IOS-QUARANTINED", "quarantined"),
+        record("IOS-DELETED", "deleted"),
+        record("192.168.1.5:5555", "ready"),
+      ],
+      seedState: (state) => {
+        state.database
+          .prepare("UPDATE devices SET hardware_serial = ? WHERE driver_device_id = ?")
+          .run("R5CT-WIFI", "192.168.1.5:5555");
+      },
+    });
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, true);
+    for (const id of androidIds) android.setPhysicalPresence(id, true);
+
+    const listed = await dispatcher.dispatch("device.attached", {}, admin());
+
+    expect(listed).toEqual({
+      phones: [
+        { id: "R5CT-NEW", platform: "android" },
+        { id: "IOS-A", platform: "ios" },
+        { id: "IOS-B", platform: "ios" },
+        { id: "IOS-DELETED", platform: "ios" },
+      ],
+      unreadable: [],
+    });
+
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, false);
+    for (const id of androidIds) android.setPhysicalPresence(id, false);
+
+    await expect(dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [],
+      unreadable: [],
+    });
+  });
+
+  it("lists the other platform's phones when one platform's list throws, passes its limit, or has no driver", async () => {
+    const attach = async (options: {
+      readonly ios?: ConstructorParameters<typeof FakeDriver>[0]["latencyMs"];
+      readonly failIos?: Error;
+      readonly withAndroid?: boolean;
+    }) => {
+      const clock = new FakeClock(1_000);
+      const android = new FakeDriver({
+        clock,
+        physicalDevices: [{ ids: ["R5CT-NEW"] }],
+        platform: "android",
+      });
+      const { dispatcher, driver } = await buildDispatcher({
+        clock,
+        driverOptions: {
+          physicalDevices: [{ ids: ["IOS-A"] }],
+          ...(options.ios === undefined ? {} : { latencyMs: options.ios }),
+        },
+        ...(options.withAndroid === false ? {} : { extraDrivers: [android] }),
+        includeEnrollment: true,
+      });
+      driver.setPhysicalPresence("IOS-A", true);
+      android.setPhysicalPresence("R5CT-NEW", true);
+      if (options.failIos !== undefined) driver.failOn("listAttachedPhysical", 1, options.failIos);
+      return { clock, dispatcher };
+    };
+
+    for (const [thrown, message] of [
+      [new Error("usbmuxd went away"), "usbmuxd went away"],
+      [new Error("x".repeat(300)), "x".repeat(200)],
+      [new Error(""), "the list failed with no message"],
+    ] as const) {
+      const failing = await attach({ failIos: thrown });
+      await expect(failing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+        phones: [{ id: "R5CT-NEW", platform: "android" }],
+        unreadable: [{ message, platform: "ios" }],
+      });
+    }
+
+    const slow = await attach({ ios: { listAttachedPhysical: 20_000 } });
+    const pending = slow.dispatcher.dispatch("device.attached", {}, admin());
+    const settled = vi.fn();
+    void pending.then(settled);
+    await flush();
+    slow.clock.advance(7_999);
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    slow.clock.advance(1);
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "R5CT-NEW", platform: "android" }],
+      unreadable: [{ message: "did not answer within 8 seconds", platform: "ios" }],
+    });
+
+    const missing = await attach({ withAndroid: false });
+    await expect(missing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [{ id: "IOS-A", platform: "ios" }],
+      unreadable: [],
+    });
+  });
+
+  it("takes no decision lock while a list is pending, leaves no timer behind, and leaves out a phone enrolled while it waited", async () => {
+    const clock = new FakeClock(1_000);
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: {
+        latencyMs: { listAttachedPhysical: 5_000 },
+        physicalDevices: [{ ids: ["IOS-A"] }, { ids: ["IOS-B"] }],
+      },
+      includeEnrollment: true,
+    });
+    driver.setPhysicalPresence("IOS-A", true);
+    driver.setPhysicalPresence("IOS-B", true);
+
+    const timersBefore = clock.pendingTimerCount;
+    const pending = dispatcher.dispatch("device.attached", {}, admin());
+    await flush();
+    const added = dispatcher.dispatch("device.add", { id: "IOS-A", platform: "ios" }, admin());
+    const settled = vi.fn();
+    void added.then(settled);
+    await flush();
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ driverDeviceId: "IOS-A" }));
+    clock.advance(5_000);
+
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "IOS-B", platform: "ios" }],
+      unreadable: [],
+    });
+    expect(clock.pendingTimerCount).toBe(timersBefore);
   });
 });

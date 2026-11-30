@@ -122,8 +122,11 @@ function fakePassthroughOptions(
   return options;
 }
 
-function withGatewayLabel(config: Config, label: string | undefined): Config {
-  return label === undefined ? config : { ...config, gateway: { ...config.gateway, label } };
+function withGateway(
+  config: Config,
+  gateway: Partial<Pick<Config["gateway"], "label" | "localLeases" | "url">>,
+): Config {
+  return { ...config, gateway: { ...config.gateway, ...gateway } };
 }
 
 function withVirtualDevices(
@@ -228,6 +231,8 @@ export async function buildDispatcher(
     >;
     readonly health?: "starting" | "running" | "failed";
     readonly gatewayLabel?: string;
+    /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
+    readonly gatewayJoin?: { readonly url: string; readonly localLeases?: "allow" | "deny" };
     readonly http?: Config["http"];
     readonly claims?: { isClaimed(deviceId: string): boolean };
     readonly otherStallDrivers?: readonly FakeDriver[];
@@ -275,14 +280,17 @@ export async function buildDispatcher(
       ? new FakeDriver(driverOptions)
       : new SeedingDriver(driverOptions, overrides.seedVerbs);
   const baseConfig = withHttp(
-    withGatewayLabel(
+    withGateway(
       testConfig(
         overrides.downloadsPolicy,
         overrides.lease ?? {},
         overrides.exec ?? {},
         overrides.capacity,
       ),
-      overrides.gatewayLabel,
+      {
+        ...(overrides.gatewayLabel === undefined ? {} : { label: overrides.gatewayLabel }),
+        ...overrides.gatewayJoin,
+      },
     ),
     overrides.http,
   );

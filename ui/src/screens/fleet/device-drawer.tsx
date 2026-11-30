@@ -3,7 +3,12 @@ import "./fleet.css";
 import { ActionBar, ButtonLink, Drawer, Facts, Link, Loaded, Status } from "../../ds";
 import { useLeaseDrawerMenu } from "../../state/leases";
 import { streamPath } from "../../state/navigation";
-import { type DeviceRow, useDeviceDrawer, useLeaseUdid } from "../../state/workers";
+import {
+  type DeviceRow,
+  useDeviceActions,
+  useDeviceDrawer,
+  useLeaseUdid,
+} from "../../state/workers";
 
 // why: the drawer opens at once, titled "Device" until the worker's page arrives, and says so when
 // the worker no longer lists the device, so an address that outlives its device still lands
@@ -20,6 +25,7 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
           <>
             <ButtonLink to={streamPath(workerId, deviceId)}>Watch</ButtonLink>
             {device.lease === undefined ? null : <LeaseActions leaseId={device.lease.id} />}
+            <DeviceActions workerId={workerId} device={device} />
           </>
         )
       }
@@ -35,6 +41,11 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
       )}
     </Drawer>
   );
+}
+
+function DeviceActions(props: { readonly workerId: string; readonly device: DeviceRow }) {
+  const entries = useDeviceActions(props.workerId)(props.device);
+  return <ActionBar label={`Actions for ${props.device.model}`} entries={entries} />;
 }
 
 function LeaseActions({ leaseId }: { readonly leaseId: string }) {

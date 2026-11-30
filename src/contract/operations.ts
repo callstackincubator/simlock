@@ -28,6 +28,7 @@ import {
   componentList,
   componentRemove,
   deviceAdd,
+  deviceAttached,
   deviceRemove,
   deviceTag,
   identityGet,
@@ -173,6 +174,8 @@ export {
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceAdd,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  deviceAttached,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceRemove,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceTag,
@@ -273,6 +276,7 @@ export const OPERATIONS = {
   "worker.install-component": workerInstallComponent,
   "component.remove": componentRemove,
   "device.add": deviceAdd,
+  "device.attached": deviceAttached,
   "device.remove": deviceRemove,
   "device.tag": deviceTag,
   "relay.request": relayRequest,

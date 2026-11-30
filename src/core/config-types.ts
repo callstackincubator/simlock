@@ -18,6 +18,9 @@ import type { WarmPoolConfig } from "./warm-pool/index.js";
  */
 export const ROUTING_POLICIES = ["warm-then-free"] as const;
 
+/** why: the values of `gateway.localLeases` (ADR 0097). */
+export const LOCAL_LEASES_POLICIES = ["allow", "deny"] as const;
+
 /** why: The literal union `ROUTING_POLICIES` names -- `Config["gateway"]["routing"]`'s type, so it
  * agrees with the contract's own `z.enum(["warm-then-free"])` (also re-declared, never
  * imported) instead of widening to a bare `string` the boundary between the two would otherwise
@@ -209,6 +212,11 @@ export interface Config {
      * unless it is asked with `showSecrets: true` -- it goes through `redactConfig`. */
     readonly token?: string;
     readonly label?: string;
+    /**
+     * why: ADR 0097: `deny` makes a joined worker start leases only for its gateway; a local
+     * request is refused with `LOCAL_LEASES_DENIED`. Worker-only, and `deny` needs `gateway.url`.
+     */
+    readonly localLeases: (typeof LOCAL_LEASES_POLICIES)[number];
     readonly headers?: Readonly<Record<string, string>>;
     /**
      * why: How long a gateway keeps a disconnected worker's view before forgetting it (§6).

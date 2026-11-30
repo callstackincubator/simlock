@@ -250,6 +250,34 @@ export const deviceRemove = defineOperation({
   output: z.object({ id: z.string(), driverDeviceId: z.string() }),
 });
 
+const ATTACHED_PHONES_MAX = 256;
+const UNREADABLE_MESSAGE_MAX_LENGTH = 200;
+
+export const deviceAttached = defineOperation({
+  name: "device.attached",
+  role: "admin",
+  effect: "read",
+  input: z.object({}).strict(),
+  output: z.object({
+    phones: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          id: z.string().min(1).max(ENROLLED_DEVICE_ID_MAX_LENGTH),
+        }),
+      )
+      .max(ATTACHED_PHONES_MAX),
+    unreadable: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          message: z.string().min(1).max(UNREADABLE_MESSAGE_MAX_LENGTH),
+        }),
+      )
+      .max(2),
+  }),
+});
+
 const RELAY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 const relayUrlSchema = z

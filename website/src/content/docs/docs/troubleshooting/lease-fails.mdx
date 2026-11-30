@@ -64,6 +64,7 @@ These fail at once and never wait. Run `simlock catalog` to see what you can ask
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `ADMISSION_DENIED` | 16 | The gateway's admission policy refused the request. The message ends with the policy's reason. | Read the reason; it is the operator's policy. Do not retry unchanged. |
+| `LOCAL_LEASES_DENIED` | 16 | This worker takes leases only through its gateway (`gateway.localLeases` is `deny`), and you asked it directly. The message names the address to use. | Set `SIMLOCK_URL` to that address and `SIMLOCK_TOKEN` to an agent token the gateway's operator made. The lease may land on another worker, so a path to a build on this machine may not exist there. Behind a gateway under a path, use its HTTP API. |
 | `ADMISSION_FAILED` | 16 | The admission policy could not decide, so the gateway refused the request. The message says why. | Tell the gateway's operator. The same request can pass once the policy is fixed. |
 
 A gateway also fails a request at once when no connected worker could serve it, with the code one worker would give, such as `NO_CAPACITY` or `RUNTIME_MISSING`. See [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).

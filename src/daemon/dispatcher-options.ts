@@ -73,6 +73,7 @@ export interface DispatcherOptions {
       id: string,
       options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
     ): Promise<{ readonly device: PhysicalDevice; readonly reenrolled: boolean }>;
+    attached: PhysicalEnrollment["attached"];
     remove: PhysicalEnrollment["remove"];
     setTags: PhysicalEnrollment["setTags"];
   };

@@ -403,6 +403,45 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
   });
 });
 
+describe("GET /v1/attached-phones", () => {
+  const listed = {
+    phones: [{ id: "R5CT1234ABC", platform: "android" }],
+    unreadable: [{ message: "usbmuxd went away", platform: "ios" }],
+  };
+
+  it("dispatches device.attached as the caller's role and answers its result as JSON; a refused agent is 403 and a gateway 501", async () => {
+    const { app, dispatcher } = buildHarness();
+    dispatcher.handlers["device.attached"] = (_input, session) => {
+      if (session.role !== "admin") throw new DispatchError("FORBIDDEN", "admin only");
+      return listed;
+    };
+
+    const admin = await app.request("/v1/attached-phones", { headers: operatorAuth });
+    expect(admin.status).toBe(200);
+    expect(await admin.json()).toEqual(listed);
+    expect(dispatcher.calls).toEqual([
+      expect.objectContaining({
+        input: {},
+        operation: "device.attached",
+        session: expect.objectContaining({ role: "admin" }),
+      }),
+    ]);
+
+    const agent = await app.request("/v1/attached-phones", { headers: agentAuth });
+    expect(agent.status).toBe(403);
+    expect(((await agent.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
+
+    dispatcher.handlers["device.attached"] = () => {
+      throw new DispatchError("UNSUPPORTED_IN_GATEWAY_MODE", "run it on the worker");
+    };
+    const gateway = await app.request("/v1/attached-phones", { headers: operatorAuth });
+    expect(gateway.status).toBe(501);
+    expect(((await gateway.json()) as { error: { code: string } }).error.code).toBe(
+      "UNSUPPORTED_IN_GATEWAY_MODE",
+    );
+  });
+});
+
 describe("/v1/baselines", () => {
   const entry = {
     mode: "full",

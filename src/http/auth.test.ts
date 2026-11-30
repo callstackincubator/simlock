@@ -154,6 +154,10 @@ describe("requireAuth's scope gate", () => {
       ["POST", "/v1/lease-requests"],
       ["GET", "/v1/tokens"],
       ["GET", "/v1/devices"],
+      ["GET", "/v1/attached-phones"],
+      ["PUT", "/v1/devices/dev_1/tags"],
+      ["GET", "/v1/catalog"],
+      ["GET", "/v1/status"],
     ] as const;
 
     for (const [method, path] of passed) {

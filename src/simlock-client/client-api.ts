@@ -27,6 +27,7 @@ import type {
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
@@ -217,6 +218,9 @@ export interface SimlockAdminClient extends SimlockClient {
   removeBaseline(input: BaselineRemoveInput): Promise<BaselineRemoveOutput>;
 
   addDevice(input: DeviceAddInput): Promise<DeviceAddOutput>;
+
+  /** why: ADR 0095 §1: the phones plugged into this worker that Simlock has no live record of; a platform it could not read is under `unreadable`. */
+  listAttachedPhones(): Promise<DeviceAttachedOutput>;
 
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput>;
 

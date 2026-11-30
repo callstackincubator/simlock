@@ -19,7 +19,11 @@ The console mostly shows. These are the changes it makes; each asks to confirm w
 | **Cancel request** | A waiting request, the search | The requester stops waiting and gets an error. |
 | **Drain**, **Undrain** | A worker's row and page, on a gateway | As `simlock worker drain` and `undrain`. A drain offers **Undo**. |
 | **Update…**, **Update now** | A worker's page and the search, on a gateway | Updates the worker. See [Update a worker](#update-a-worker). |
+| **Enrol phone…** | A worker's page, its Fleet row and the search, on a worker | Opens a list of the phones plugged in with no record, with **Another id** for a platform and id you type. **Enrol** sends it, as `simlock device add`. |
+| **Remove phone** | An enrolled phone that is not leased, in its Devices row, its drawer and the search, on a worker | Unenrols the phone after a confirm, as `simlock device remove`. Nothing on the phone changes. |
 | **Remove worker** | A disconnected worker, on a gateway | Forgets the worker, after you type its name. It can join again with a worker token. |
+
+A gateway's console offers neither phone action: a gateway refuses device changes, which belong to the worker the phone is plugged into. The list in **Enrol phone…** is the one `simlock device attached` prints, read again every 5 seconds while the dialog is open, the tab is shown and the connection is up. Enrolling can take up to two minutes. A refusal, such as a locked phone, shows in an error toast with **Retry**.
 
 Everything else (saving baselines, settings, tokens) is done on the command line.
 

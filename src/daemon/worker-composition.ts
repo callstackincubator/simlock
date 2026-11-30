@@ -692,7 +692,7 @@ export async function composeWorker(
       // `events.subscribe` does park on startup readiness, so the refresh that follows the
       // subscribe reads `running` instead of keeping `starting`. A daemon that fails its
       // claim never reaches this line, so its uplink is never dialled. Nothing awaits the
-      // uplink: a worker whose gateway is down must still come up and serve its local agents
+      // uplink: a worker whose gateway is down must still come up and serve its local agents (or refuse new leases, under `gateway.localLeases: "deny"`)
       // (`GatewayUplink` retries on its own backoff). The dial waits for the first host load reading,
       // because the gateway reads `status.get` once on connect and next on its 30 s beat, so a dial that beats the first host load reading leaves the worker without a Load for that long.
       if (gatewayUplink !== undefined) {

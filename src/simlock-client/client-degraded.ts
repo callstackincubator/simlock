@@ -78,6 +78,7 @@ export function buildDegradedClient(
     listBaselines: () => rejected(),
     removeBaseline: () => rejected(),
     addDevice: () => rejected(),
+    listAttachedPhones: () => rejected(),
     removeDevice: () => rejected(),
     tagDevice: () => rejected(),
     relayRequest: () => rejected(),

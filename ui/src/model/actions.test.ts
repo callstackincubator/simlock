@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxActions, leaseActions, requestActions, workerActions } from "./actions";
+import {
+  type DeviceActionInput,
+  deviceActions,
+  enrolActions,
+  enrolWrite,
+  inboxActions,
+  leaseActions,
+  requestActions,
+  workerActions,
+} from "./actions";
 import { inboxItems } from "../../../src/contract/inbox";
 import type { LeaseRecord } from "./leases";
 import type { UpdateFacts } from "./versions";
@@ -201,6 +210,25 @@ function checksInbox(): void {
   const drainedItem = items.find((item) => item.key === "wrk_drained/drained");
   if (drainedItem === undefined) throw new Error("no drained item");
   expect(inboxActions(drainedItem, { ...context, mode: undefined })).toEqual({ menu: [] });
+
+  const phones = worker({
+    devices: ["quarantined", "absent"].map((state, index) => ({
+      driverDeviceId: `UDID-${String(index)}`,
+      id: `dev_phone_${String(index)}`,
+      physical: true,
+      servesDefaultMode: true,
+      spec: { model: "iPhone 15", osVersion: "18.5", physical: true, platform: "ios" },
+      state,
+    })) as unknown as WorkerView["devices"],
+    id: "wrk_phones",
+  });
+  const phoneItems = inboxItems([phones], { leases: [], now: NOW, requests: [] });
+  expect(phoneItems.map((item) => item.condition)).toEqual(["quarantined", "absent"]);
+  for (const item of phoneItems) {
+    expect(inboxActions(item, { mode: "worker", workers: [phones] }), item.key).toEqual({
+      menu: [],
+    });
+  }
 }
 
 function facts(overrides: Partial<UpdateFacts> = {}): UpdateFacts {
@@ -460,5 +488,64 @@ describe("the actions each kind of item offers", () => {
     checksWorker();
     checksNoWorkerActionOffHost();
     checksInbox();
+  });
+});
+
+describe("the phone actions", () => {
+  const phone: DeviceActionInput = {
+    key: "wrk_1/dev_phone",
+    model: "iPhone 15",
+    physical: true,
+    state: "ready",
+    udid: "00008110/001A",
+  };
+
+  it("offers Remove phone on an enrolled phone not in use, in worker mode only, with its confirm and words", () => {
+    const offered = (device: Partial<DeviceActionInput>, mode: "gateway" | "worker" | undefined) =>
+      deviceActions({ ...phone, ...device }, mode).map((action) => action.id);
+    for (const state of ["ready", "absent", "quarantined"] as const) {
+      expect(offered({ state }, "worker"), state).toEqual(["remove-phone"]);
+    }
+    for (const state of ["leased", "reclaiming", "deleted"] as const) {
+      expect(offered({ state }, "worker"), state).toEqual([]);
+    }
+    expect(offered({}, "gateway")).toEqual([]);
+    expect(offered({}, undefined)).toEqual([]);
+    expect(offered({ physical: false }, "worker")).toEqual([]);
+
+    const [remove] = deviceActions(phone, "worker");
+    expect(remove).toMatchObject({
+      confirm: {
+        body: "Simlock stops leasing it and forgets its app list. Nothing on the phone changes. To use it again, enrol it again; with auto-enroll on, unplug it and plug it back in.",
+        busy: "Removing…",
+        confirm: "Remove phone",
+        title: "Remove iPhone 15 (00008110/001A)?",
+      },
+      danger: true,
+      failure: "Couldn't remove iPhone 15",
+      label: "Remove phone",
+      method: "DELETE",
+      path: "/v1/devices/00008110%2F001A",
+      success: { title: "Removed iPhone 15" },
+    });
+    expect(remove?.confirm?.typeToConfirm).toBeUndefined();
+  });
+
+  it("offers Enrol phone… on a worker in worker mode only, as a form that is not dangerous", () => {
+    const input = { id: "wrk_1", name: "mac-studio-01" };
+    expect(enrolActions(input, "worker")).toMatchObject([
+      { danger: false, form: "enrol-phone", id: "enrol-phone", label: "Enrol phone…" },
+    ]);
+    expect(enrolActions(input, "gateway")).toEqual([]);
+    expect(enrolActions(input, undefined)).toEqual([]);
+
+    const [open] = enrolActions(input, "worker");
+    expect(enrolWrite(open!, { id: "192.168.1.5:5555", platform: "android" })).toMatchObject({
+      body: { id: "192.168.1.5:5555", platform: "android" },
+      failure: "Couldn't enrol 192.168.1.5:5555",
+      method: "POST",
+      path: "/v1/devices",
+      timeoutMs: 120_000,
+    });
   });
 });
