@@ -486,6 +486,38 @@ describe("the agent-device front under a handover credential", () => {
         (await rpc(hanging, "agent_device.lease.allocate", allocateParams(2), token)).status,
       ).toBe(401);
     }
+
+    const racedRig = await setUp();
+    racedRig.fake.enforceIssuedIds();
+    const raced = await handedOver(racedRig);
+    const queued = { token: raced.secret };
+    racedRig.fake.holdAllocate();
+    const hangUp = new AbortController();
+    const firstOpen = track(
+      rpc(racedRig, "agent_device.lease.allocate", allocateParams(1), {
+        signal: hangUp.signal,
+        token: raced.secret,
+      }),
+    );
+    await expect.poll(() => allocatesReceived(racedRig, 1).length).toBe(1);
+    hangUp.abort();
+    await firstOpen.promise.catch(() => undefined);
+    const behind = track(rpc(racedRig, "agent_device.lease.allocate", allocateParams(2), queued));
+    await sleep(50);
+    expect(allocatesReceived(racedRig, 2)).toHaveLength(0);
+
+    const endingRaced = racedRig.daemon.dispatch(
+      "lease.release",
+      { leaseId: raced.grant.lease.id },
+      sessionFor(principals.one),
+    );
+    await expect.poll(() => allocatesReceived(racedRig, 1).length).toBe(2);
+    racedRig.fake.letAllocateGo();
+    await endingRaced;
+
+    expect((await envelopeOf(await behind.promise)).result).toBeUndefined();
+    expect(allocatesReceived(racedRig, 2)).toHaveLength(0);
+    expect(racedRig.fake.leases.size).toBe(0);
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
