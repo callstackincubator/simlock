@@ -314,7 +314,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     ].filter((marker) => marker !== undefined);
     const suffix = markers.length === 0 ? "" : ` (${markers.join(", ")})`;
     const where = device.workerId === undefined ? "" : ` on ${esc(device.workerId)}`;
-    return `Device ${esc(device.id)}${where}: ${stateLabel(device)}, ${deviceKind(device)}${suffix}`;
+    return `Device ${esc(device.id)}${where}: ${stateLabel(device)}, ${deviceKind(device)}${tagsOf(device.tags)}${suffix}`;
   });
   const leaseLines = leases.map(
     (lease) =>
@@ -342,6 +342,11 @@ function stateLabel(device: NonNullable<StatusGetOutput["devices"]>[number]): st
   return device.state === "absent" && device.absentReason !== undefined
     ? `absent (${esc(device.absentReason)})`
     : device.state;
+}
+
+/** why: ADR 0092 §1: a phone's tags follow its kind on every line that names it; none prints nothing. */
+export function tagsOf(tags: readonly string[] | undefined): string {
+  return tags === undefined || tags.length === 0 ? "" : `, tags ${tags.map(esc).join(", ")}`;
 }
 
 function deviceKind(device: NonNullable<StatusGetOutput["devices"]>[number]): string {
