@@ -164,7 +164,7 @@ describe("usage projection: rebuild", () => {
     first.at(T0 - 2 * DAY);
     first.emit("lease.requested", requested("OLD"));
     first.at(T0);
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = {
       facts: await factsOf(first),
       minutes: await buckets(first, { from: T0, platform: "ios", to: T0 + 5 * MIN }),
@@ -177,6 +177,7 @@ describe("usage projection: rebuild", () => {
       at: T0 + MIN,
       directory: first.directory,
       eventRetention: DAY,
+      rebuildBatch: 10,
       start: false,
     });
     let between = 0;
@@ -226,12 +227,17 @@ describe("usage projection: rebuild", () => {
 
   it("a stop mid-rebuild leaves the mark and the next start rebuilds", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = await rowsOf(first);
     await first.history.stop();
     await breakMinuteTable(first.path);
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory, start: false });
+    const second = await rig({
+      at: T0 + MIN,
+      directory: first.directory,
+      rebuildBatch: 10,
+      start: false,
+    });
     const starting = second.history.start();
     const stopping = new Promise<void>((resolve) => {
       const wait = (): void => {
@@ -252,15 +258,15 @@ describe("usage projection: rebuild", () => {
 
   it("a rebuild that throws leaves no rows for the events' window, rebuildFailed true, writing true, no rebuiltAt, one error, and later events are still written", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     await first.history.stop();
     await breakMinuteTable(first.path);
     await execOn(
       first.path,
-      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R1500' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R15' BEGIN SELECT RAISE(ABORT, 'refused'); END",
     );
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory });
+    const second = await rig({ at: T0 + MIN, directory: first.directory, rebuildBatch: 10 });
     second.emit("lease.requested", requested("LATER"));
     const status = second.history.status();
     const stored = await second.history.replay({ sinceTs: 0 });
