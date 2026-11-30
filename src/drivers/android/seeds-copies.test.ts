@@ -3,12 +3,14 @@ import { join } from "node:path";
 
 import {
   FakeClock,
+  FakeTcpProbe,
   MemoryFilesystem,
   NoopLogger,
   type Logger,
   type ScriptedProcessExpectation,
 } from "../../ports/index.js";
 
+import { portAllocatorFor } from "./console-ports.js";
 import { createPart, sources, seedHome, seedHarness } from "./test-seeds.js";
 import {
   ANDROID_SDK_ROOT as sdk,
@@ -349,6 +351,165 @@ describe("Seeds", () => {
         expect(await harness.filesystem.exists(seedHome)).toBe(false);
         await expect(harness.seeds.listSources()).resolves.toEqual([]);
         expect(harness.database.prepare("SELECT 1 FROM android_source_data").all()).toEqual([]);
+      }
+    });
+
+    it("rejects with the signal's reason, with the emulator gone, folder and row removed, the port free and no command started after, when a caller aborts provision during the make", async () => {
+      const stage = seedStages();
+      const serial = "emulator-5586";
+      const hangs = (expectation: ScriptedProcessExpectation): ScriptedProcessExpectation => ({
+        ...expectation,
+        hangs: true,
+      });
+      const probe = (calls: readonly { readonly args: readonly string[] }[]) =>
+        calls.filter((call) => call.args.includes("sys.boot_completed")).length;
+      const hangingProbe = hangs(
+        processResult(binaries.adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"]),
+      );
+      type Call = { readonly args: readonly string[] };
+      const cases: readonly {
+        readonly during: string;
+        readonly expectations: (ignoreKills: () => void) => ScriptedProcessExpectation[];
+        readonly ignoresEmuKill?: true;
+        readonly reached: (calls: readonly Call[]) => boolean;
+      }[] = [
+        {
+          during: "avdmanager create",
+          expectations: () => [stage.version, hangs(stage.create)],
+          reached: (calls) => calls.some((call) => call.args[0] === "create"),
+        },
+        {
+          during: "the first boot's wait for the device",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            stage.firstBoot[0] as ScriptedProcessExpectation,
+            hangingProbe,
+          ],
+          reached: (calls) => probe(calls) === 1,
+        },
+        {
+          during: "sync",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            hangs(stage.sync),
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("sync")),
+        },
+        {
+          during: "the wait for power-off",
+          expectations: (ignoreKills) => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            { ...stage.powerOff, onSpawn: ignoreKills },
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("reboot")),
+        },
+        {
+          during: "the second boot's wait",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            stage.secondBoot[0] as ScriptedProcessExpectation,
+            hangingProbe,
+          ],
+          reached: (calls) => probe(calls) === 2,
+        },
+        {
+          during: "the snapshot save",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            ...stage.secondBoot,
+            hangs(stage.save),
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("save")),
+        },
+        {
+          during: "the wait for the emulator's exit after the save",
+          expectations: (ignoreKills) => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            ...stage.secondBoot,
+            stage.save,
+            stage.list,
+            stage.probe,
+            { ...stage.kill, onSpawn: ignoreKills },
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("kill")),
+        },
+      ];
+
+      for (const aborting of cases) {
+        // eslint-disable-next-line prefer-const -- why: the expectations name the harness that is built from them.
+        let harness: Awaited<ReturnType<typeof seedHarness>>;
+        harness = await seedHarness(
+          aborting.expectations(() => {
+            harness.runner.ignoresEmuKill = true;
+          }),
+        );
+        const controller = new AbortController();
+        const reason = new Error(`stop during ${aborting.during}`);
+        let outcome: unknown = "pending";
+        void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+          () => (outcome = "resolved"),
+          (error: unknown) => (outcome = error),
+        );
+        await vi.waitFor(() => expect(aborting.reached(harness.runner.calls)).toBe(true));
+        // why: the call is recorded as it starts, and the wait on it begins a turn later.
+        await new Promise((resolve) => setImmediate(resolve));
+
+        controller.abort(reason);
+
+        await vi.waitFor(() =>
+          expect(
+            outcome,
+            `provision ended with the reason, aborted during ${aborting.during}`,
+          ).toBe(reason),
+        );
+        const callsAtReject = harness.runner.calls.length;
+        for (const [index, call] of harness.runner.calls.entries()) {
+          if (!call.args.includes("-avd")) continue;
+          let exited = false;
+          void harness.runner.handles[index]?.wait().then(() => {
+            exited = true;
+          });
+          await vi.waitFor(() =>
+            expect(exited, `the emulator exited, aborted during ${aborting.during}`).toBe(true),
+          );
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(harness.runner.calls, aborting.during).toHaveLength(callsAtReject);
+        expect(await harness.filesystem.exists(seedHome), aborting.during).toBe(false);
+        expect(
+          harness.database.prepare("SELECT 1 FROM android_source_data").all(),
+          aborting.during,
+        ).toEqual([]);
+        harness.runner.run = () =>
+          Promise.resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+        await expect(
+          portAllocatorFor(harness.runner, binaries.adb).allocate({}, new FakeTcpProbe([])),
+          `the console port is free, aborted during ${aborting.during}`,
+        ).resolves.toBe(5586);
       }
     });
 

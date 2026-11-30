@@ -753,7 +753,7 @@ export class Seeds {
 
   async provision(
     spec: VirtualSpec,
-    options: { readonly source?: string } = {},
+    options: { readonly source?: string; readonly signal?: AbortSignal } = {},
   ): Promise<DriverDevice> {
     this.#assertAndroidSpec(spec);
     if (options.source !== undefined) return await this.#provisionFromSource(options.source);

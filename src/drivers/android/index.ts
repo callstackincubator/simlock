@@ -615,7 +615,7 @@ export class AndroidDriver implements Driver {
 
   async provision(
     spec: VirtualSpec,
-    options: { readonly source?: string } = {},
+    options: { readonly source?: string; readonly signal?: AbortSignal } = {},
   ): Promise<DriverDevice> {
     return this.#seeds.provision(spec, options);
   }
