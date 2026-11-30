@@ -36,6 +36,7 @@ import {
   type leaseProgressSchema,
 } from "../contract/index.js";
 import { errorMessage } from "../shared/index.js";
+import { scopeRefusal } from "./dispatch-scope.js";
 
 /**
  * Request-scoped progress, as the contract declares it. Structurally identical to `core`'s own
@@ -369,6 +370,11 @@ function checkAccess(
   session: DispatchSession,
   pipeline: DispatchPipeline,
 ): void {
+  const refusal =
+    session.scope === undefined
+      ? undefined
+      : scopeRefusal(operation as OperationName, input, session.scope);
+  if (refusal !== undefined) throw new DispatchError("FORBIDDEN", refusal);
   const requiredRole: Role =
     typeof definition.role === "function" ? definition.role(input) : definition.role;
   if (!roleSatisfies(session.role, requiredRole)) {

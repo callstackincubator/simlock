@@ -582,10 +582,15 @@ export class GatewayDispatcher {
    * itself issued, so it cannot produce that collision. An admin session sees the whole fleet,
    * which is what `GET /v1/leases` is for.
    */
-  #leaseList: Handler<"lease.list"> = (_input, session) => ({
-    leases:
-      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal),
-  });
+  #leaseList: Handler<"lease.list"> = (_input, session) => {
+    const leases =
+      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal);
+    // why: a handover identity's list holds its one lease (ADR 0098 §2).
+    const scope = session.scope;
+    return {
+      leases: scope === undefined ? leases : leases.filter((lease) => lease.id === scope.leaseId),
+    };
+  };
 
   // why: the one place a gateway lease record gets `workerLeaseId` (the worker's own id), so `lease.list`, `lease.get` and `list.get kind=leases` agree and `status.get` (which calls `project` directly) does not carry it.
   #fleetLease<Lease extends { readonly id: string; readonly requesterId: string }>(

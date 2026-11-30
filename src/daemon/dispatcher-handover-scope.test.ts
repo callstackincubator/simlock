@@ -48,7 +48,7 @@ describe("Dispatcher: a handover identity", () => {
       ["lease.get", { leaseId: second }],
       ["lease.renew", { leaseId: second }],
       ["lease.release", { leaseId: second }],
-      ["device.rotate", { leaseId: second, orientation: "landscape-left" }],
+      ["device.rotate", { leaseId: second, orientation: "landscape_left" }],
     ] as const) {
       await expect(call(operation, input)).rejects.toMatchObject(reachesOnly);
     }
@@ -64,7 +64,7 @@ describe("Dispatcher: a handover identity", () => {
     }
 
     await expect(
-      call("device.rotate", { leaseId: first, orientation: "landscape-left" }),
+      call("device.rotate", { leaseId: first, orientation: "landscape_left" }),
     ).rejects.toMatchObject({ message: "Device input is unavailable" });
     await expect(call("lease.release", { leaseId: first })).resolves.toEqual({ leaseId: first });
   });
