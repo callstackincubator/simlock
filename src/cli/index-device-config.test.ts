@@ -47,6 +47,29 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ driverDeviceId: "SER-1", platform: "android" });
   });
 
+  it("prints the phone's tags before the final period of the enrollment line, and nothing for a phone with none", async () => {
+    const lineFor = async (tags: string[]) => {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: async (input) => ({ ...(await fakeClient().addDevice(input)), tags }),
+          }),
+        }),
+      );
+      return output.stdout;
+    };
+
+    expect(await lineFor(["public-net", "eu-west"])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded, tags public-net, eu-west.\n",
+    );
+    expect(await lineFor([])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded.\n",
+    );
+  });
+
   it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
     const sent: unknown[] = [];
     for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
