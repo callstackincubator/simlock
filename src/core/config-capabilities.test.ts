@@ -182,6 +182,10 @@ describe("loadConfig with virtual tags", () => {
     async (platform) => {
       const key = `${platform}.virtualTags`;
       const write = (virtualTags: unknown) => ({ [platform]: { virtualTags } });
+      const eight = Array.from(
+        { length: 8 },
+        (_, index) => `tag-${String.fromCharCode(97 + index)}`,
+      );
       const accepted: readonly (readonly [unknown, readonly string[]])[] = [
         [[], []],
         [["bank-network"], ["bank-network"]],
@@ -190,6 +194,7 @@ describe("loadConfig with virtual tags", () => {
           ["eu-west", "bank-network"],
         ],
         [["a".repeat(32)], ["a".repeat(32)]],
+        [eight, eight],
       ];
       const refused: readonly (readonly [unknown, string])[] = [
         [["Bank"], `"${key}[0]": expected ${name}`],
