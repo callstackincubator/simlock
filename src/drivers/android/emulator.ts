@@ -307,8 +307,10 @@ export class Emulator {
     let waiting = true;
     const exited = handle.wait().then(async (result): Promise<never> => {
       if (!waiting) return new Promise<never>(() => undefined);
+      const termination =
+        result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
       throw new DriverCrashError(
-        `The emulator for ${data.avdName} exited (code ${result.code ?? "none"}) before it booted:\n${await this.#logTail(logPath)}`,
+        `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${await this.#logTail(logPath)}`,
       );
     });
     exited.catch(() => undefined);

@@ -28,6 +28,17 @@ function event(name: string, payload: unknown): ConsoleEvent {
 }
 
 describe("an event's one-line summary", () => {
+  it("shows a rejected lease's worker, error code and first message line", () => {
+    const rejected = event("lease.rejected", {
+      worker: "wrk_studio",
+      reason: "worker-failed",
+      code: "PROVISION_FAILED",
+      message: "emulator terminated by SIGSEGV\nstartup log tail",
+    });
+    expect(eventSummary(rejected, [studio])).toBe(
+      "mac-studio-01 · worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
+    );
+  });
   it("names who, which device and where, from the fields the payload has", () => {
     const granted = event("lease.granted", {
       deviceId: "dev_1",
