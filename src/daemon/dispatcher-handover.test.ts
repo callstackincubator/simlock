@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { UnknownLeaseError } from "../core/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: lease.handover", () => {
-  it("a lease's owner makes a handover credential, and the lease's owner is the one stored", async () => {
+  it("a lease's owner makes a handover credential stored under the lease's owner, an operator can too, another agent and an unknown lease are refused, and two handovers both work", async () => {
     const { clock, dispatcher, handovers } = await buildDispatcher();
     const grant = await dispatcher.dispatch(
       "lease.request",
@@ -10,12 +11,10 @@ describe("Dispatcher: lease.handover", () => {
       session({ principal: "tok_owner" }),
     );
     const lease = (grant as { lease: { id: string; grantedAt: number } }).lease;
+    const handover = (leaseId: string, who: Parameters<typeof session>[0]) =>
+      dispatcher.dispatch("lease.handover", { leaseId }, session(who));
 
-    const made = await dispatcher.dispatch(
-      "lease.handover",
-      { leaseId: lease.id },
-      session({ principal: "tok_owner" }),
-    );
+    const made = await handover(lease.id, { principal: "tok_owner" });
 
     expect(made.secret).toMatch(/^slk_/);
     expect(made.handover).toEqual({
@@ -29,5 +28,19 @@ describe("Dispatcher: lease.handover", () => {
       leaseGrantedAt: lease.grantedAt,
       ownerId: "tok_owner",
     });
+
+    const byOperator = await handover(lease.id, { principal: "tok_operator", role: "admin" });
+    await expect(handovers.verify(byOperator.secret)).resolves.toMatchObject({
+      ownerId: "tok_owner",
+    });
+    await expect(handover(lease.id, { principal: "tok_other" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Not authorized for lease.handover",
+    });
+    await expect(handover("lse_nothing", { principal: "tok_owner" })).rejects.toBeInstanceOf(
+      UnknownLeaseError,
+    );
+    expect(byOperator.secret).not.toBe(made.secret);
+    await expect(handovers.verify(made.secret)).resolves.toBeDefined();
   });
 });
