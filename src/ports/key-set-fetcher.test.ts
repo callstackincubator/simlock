@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -60,7 +61,7 @@ describe("NodeKeySetFetcher against a real server", () => {
         outcome = (error as Error).name;
       },
     );
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    await Promise.race([once(server as Server, "request"), settled]);
     expect(received).toBe(true);
     controller.abort();
 
