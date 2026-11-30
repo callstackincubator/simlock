@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { relayTenant } from "./shared/tenant.js";
 import { leased } from "./test-gateway-front.js";
 import {
   allocate,
@@ -26,8 +25,30 @@ import {
   track,
   untilConnected,
   untilRead,
+  type Member,
   type Rig,
 } from "./test-gateway.js";
+
+// why: the host names agent-device's lease of each open itself (X37), so a test finds the n-th open's id from what a worker's agent-device got; the owner's ids are `hex(n)`.
+type Worker = Pick<Member, "fake" | "phone">;
+const openIds = (daemon: Member["fake"]): string[] => [
+  ...new Set(
+    daemon
+      .rpcRequests("agent_device.lease.allocate")
+      .map((request) => String(request.params?.["leaseId"]))
+      .filter((id) => !/^0{31}/u.test(id)),
+  ),
+];
+const openId = (member: Worker, n: number, phone = false): string =>
+  openIds(phone ? member.phone : member.fake)[n - 1] ?? "no-open";
+const opensOf = (member: Worker, n: number) =>
+  member.fake
+    .rpcRequests("agent_device.lease.allocate")
+    .filter((request) => request.params?.["leaseId"] === openId(member, n));
+const releasedOf = (member: Worker, n: number) =>
+  member.fake
+    .rpcRequests("agent_device.lease.release")
+    .filter((request) => request.params?.["leaseId"] === openId(member, n));
 
 async function handedOver(rig: Rig, request: Record<string, unknown> = { platform: "ios" }) {
   const owner = sessionFor(principals.one);
@@ -57,8 +78,10 @@ describe(
 
       expect(opened.result).toMatchObject({ ok: true });
       expect(await fleetLeases(rig)).toHaveLength(1);
-      expect(allocatesReceived(member, 1)).toHaveLength(1);
-      expect((await grantedDevice(member)).address).toBe(member.fake.leases.get(hex(1))?.address);
+      expect(opensOf(member, 1)).toHaveLength(1);
+      expect((await grantedDevice(member)).address).toBe(
+        member.fake.leases.get(openId(member, 1))?.address,
+      );
 
       const away = await setUp();
       const gone = first(away);
@@ -82,19 +105,15 @@ describe(
         if (refusing)
           worker.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
         const opening = track(allocate(cut, 1, {}, { token: dropped.secret }));
-        await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+        await expect.poll(() => opensOf(worker, 1).length).toBe(1);
         await dropUplink(cut, worker);
         worker.fake.letAllocateGo();
         await opening.promise.catch(() => undefined);
         await untilConnected(cut, worker);
         const again = await envelopeOf(await allocate(cut, 2, {}, { token: dropped.secret }));
         expect(again.result).toMatchObject({ ok: true });
-        expect(
-          worker.fake
-            .rpcRequests("agent_device.lease.release")
-            .filter((request) => request.params?.["leaseId"] === hex(1)),
-        ).toHaveLength(1);
-        expect(worker.fake.leases.has(hex(1))).toBe(false);
+        expect(releasedOf(worker, 1)).toHaveLength(1);
+        expect(worker.fake.leases.has(openId(worker, 1))).toBe(false);
       }
     });
 
@@ -122,21 +141,21 @@ describe(
       await untilRead(rig, member);
       const retried = await envelopeOf(await allocate(rig, 2, {}, { token: secret }));
       expect(retried.result).toMatchObject({ ok: true });
-      expect(allocatesReceived(member, 2)).toHaveLength(1);
+      expect(opensOf(member, 1)).toHaveLength(1);
 
       const waiting = await setUp();
       const worker = first(waiting);
       const held = await handedOver(waiting);
       worker.fake.holdAllocate();
       const opening = track(allocate(waiting, 1, {}, { token: held.secret }));
-      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+      await expect.poll(() => opensOf(worker, 1).length).toBe(1);
 
       const second = await envelopeOf(await allocate(waiting, 2, {}, { token: held.secret }));
 
       expect(second.error?.message).toBe(
         `refused: lease ${held.l1} is already open in agent-device; close it first`,
       );
-      expect(allocatesReceived(worker, 2)).toHaveLength(0);
+      expect(openId(worker, 2)).toBe("no-open");
       worker.fake.letAllocateGo();
       expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
       expect(allocatesReceived(worker)).toHaveLength(1);
@@ -150,7 +169,7 @@ describe(
 
       const opened = await envelopeOf(await allocate(rig, 1, { platform: undefined }, token));
       expect(opened.result).toMatchObject({ ok: true });
-      await command(rig, "snapshot", 1, token);
+      await command(rig, "snapshot", openId(member, 1, true), token);
       await command(rig, "snapshot", undefined, token);
 
       expect(member.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
@@ -161,27 +180,33 @@ describe(
     it("B11: through a gateway, a call naming none is sent with the handed-over lease's tenant, as one naming it is", async () => {
       const rig = await setUp();
       const member = first(rig);
-      const { l1, secret } = await handedOver(rig);
+      const { secret } = await handedOver(rig);
       const token = { token: secret };
       await allocate(rig, 1, {}, token);
       const tenant = (): string | undefined => member.fake.requests.at(-1)?.tenant;
-      await command(rig, "snapshot", 1, token);
+      await command(rig, "snapshot", openId(member, 1), token);
       const named = tenant();
       await command(rig, "session_list", undefined, token);
       const unnamed = tenant();
       await command(rig, "close", undefined, token, { flags: { shutdown: true } });
 
-      expect(named).toBe(relayTenant(String(named?.split(".")[1]), principals.one, l1));
+      // why: the worker's attach makes the tenant, and the gateway's own tenant for the call is replaced by it.
+      expect(named).toBe(opensOf(member, 1)[0]?.tenant);
+      expect(named).toMatch(/^[0-9a-f]{32}$/);
       expect(unnamed).toBe(named);
       expect(tenant()).toBe(named);
 
       // why: a header naming a lease the handover credential does not hold is refused at the gateway, before it is relayed under L1's tenant.
       await allocate(rig, 2, {}, { token: secrets.one });
-      const upload = (n: number) =>
-        send(rig, "/upload/preflight", { body: "{}", headers: leased(n), token: secret });
+      const upload = (named: string) =>
+        send(rig, "/upload/preflight", {
+          body: "{}",
+          headers: { "x-agent-device-lease-id": named },
+          token: secret,
+        });
       const ticketHeaders = async (response: Response): Promise<unknown> =>
         ((await response.json()) as { upload: { headers: unknown } }).upload.headers;
-      const byHeader = await upload(1);
+      const byHeader = await upload(openId(member, 1));
       expect(byHeader.status).toBe(200);
       expect(await ticketHeaders(byHeader)).toMatchObject({ authorization: `Bearer ${secret}` });
       // why: a call naming no lease is the attached lease's, so its ticket carries the bearer for the PUT.
@@ -191,7 +216,7 @@ describe(
         authorization: `Bearer ${secret}`,
       });
       const relayed = member.fake.requests.length;
-      const foreign = await upload(2);
+      const foreign = await upload(hex(2));
       expect(foreign.status).toBe(403);
       expect(await foreign.json()).toMatchObject({
         error: `refused: lease ${hex(2)} is not one of yours`,
@@ -205,10 +230,11 @@ describe(
       const { secret } = await handedOver(rig);
       const token = { token: secret };
       await allocate(rig, 1, {}, token);
+      const oldId = openId(member, 1);
       await allocate(rig, 3, {}, { token: secrets.one });
       await restarted(rig, member, 2);
 
-      const beat = await envelopeOf(await heartbeat(rig, 1, {}, token));
+      const beat = await envelopeOf(await heartbeat(rig, oldId, {}, token));
       expect(beat.error?.data).toMatchObject({
         code: "UNAUTHORIZED",
         details: { reason: "LEASE_NOT_FOUND" },
@@ -218,7 +244,7 @@ describe(
       expect(refused.error?.message).toBe(
         `${notAvailable}could not end an earlier open on this lease; try again`,
       );
-      expect(allocatesReceived(member, 2)).toHaveLength(0);
+      expect(openId(member, 2)).toBe("no-open");
       const reopened = await envelopeOf(await allocate(rig, 2, {}, token));
 
       expect(reopened.result).toMatchObject({ ok: true });
@@ -226,8 +252,8 @@ describe(
         member.fake
           .rpcRequests("agent_device.lease.release")
           .map((request) => request.params?.["leaseId"]),
-      ).toEqual([hex(1), hex(1)]);
-      expect(allocatesReceived(member, 2)).toHaveLength(1);
+      ).toEqual([oldId, oldId]);
+      expect(opensOf(member, 2)).toHaveLength(1);
       // why: a restart rebuilds the owner's own lease for the owner's calls, and the handover credential is never offered it.
       const ownerLease = await send(rig, "/upload/preflight", {
         body: "{}",
@@ -247,12 +273,13 @@ describe(
           .rpcRequests("agent_device.lease.release")
           .map((request) => request.params?.["leaseId"]);
       await allocate(rig, 1, {}, token);
-      await command(rig, "snapshot", 1, token);
+      const attachedId = openId(member, 1);
+      await command(rig, "snapshot", attachedId, token);
 
       await rig.gateway.dispatch("lease.release", { leaseId: l1 }, owner);
 
-      await expect.poll(released).toEqual([hex(1)]);
-      expect((await heartbeat(rig, 1, {}, token)).status).toBe(401);
+      await expect.poll(released).toEqual([attachedId]);
+      expect((await heartbeat(rig, attachedId, {}, token)).status).toBe(401);
     });
 
     it("B12: through a gateway, the agent's close ends the lease and the secret is refused after", async () => {
@@ -260,13 +287,14 @@ describe(
       const joined = first(closing);
       const agent = await handedOver(closing);
       await allocate(closing, 1, {}, { token: agent.secret });
-      await command(closing, "open", 1, { token: agent.secret });
+      const id = openId(joined, 1);
+      await command(closing, "open", id, { token: agent.secret });
 
-      await command(closing, "close", 1, { token: agent.secret });
+      await command(closing, "close", id, { token: agent.secret });
 
       await expect.poll(async () => (await fleetLeases(closing)).length).toBe(0);
-      expect((await heartbeat(closing, 1, {}, { token: agent.secret })).status).toBe(401);
-      expect(joined.fake.leases.has(hex(1))).toBe(false);
+      expect((await heartbeat(closing, id, {}, { token: agent.secret })).status).toBe(401);
+      expect(joined.fake.leases.has(id)).toBe(false);
     });
 
     it("B12: through a gateway, the owner's release while an open waits ends the lease and leaves no agent-device lease", async () => {
@@ -276,21 +304,17 @@ describe(
       const pending = await handedOver(waiting);
       worker.fake.holdAllocate();
       const opening = track(allocate(waiting, 1, {}, { token: pending.secret }));
-      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+      await expect.poll(() => opensOf(worker, 1).length).toBe(1);
       const ending = track(
         waiting.gateway.dispatch("lease.release", { leaseId: pending.l1 }, pending.owner),
       );
-      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(2);
+      await expect.poll(() => opensOf(worker, 1).length).toBe(2);
       worker.fake.letAllocateGo();
       await expect.poll(() => ending.done(), { timeout: 5_000 }).toBe(true);
 
       expect((await envelopeOf(await opening.promise)).result).toBeUndefined();
-      expect(worker.fake.leases.has(hex(1))).toBe(false);
-      expect(
-        worker.fake
-          .rpcRequests("agent_device.lease.release")
-          .filter((request) => request.params?.["leaseId"] === hex(1)),
-      ).toHaveLength(1);
+      expect(worker.fake.leases.has(openId(worker, 1))).toBe(false);
+      expect(releasedOf(worker, 1)).toHaveLength(1);
       expect((await allocate(waiting, 2, {}, { token: pending.secret })).status).toBe(401);
     });
 
@@ -299,6 +323,7 @@ describe(
       const hung = first(hanging);
       const stuck = await handedOver(hanging);
       await allocate(hanging, 1, {}, { token: stuck.secret });
+      const hungId = openId(hung, 1);
       hung.fake.hangNextRelease();
       const stuckEnd = track(
         hanging.gateway.dispatch("lease.release", { leaseId: stuck.l1 }, stuck.owner),
@@ -308,7 +333,7 @@ describe(
 
       await expect.poll(() => stuckEnd.done(), { timeout: 5_000 }).toBe(true);
       expect(await fleetLeases(hanging)).toEqual([]);
-      expect((await heartbeat(hanging, 1, {}, { token: stuck.secret })).status).toBe(401);
+      expect((await heartbeat(hanging, hungId, {}, { token: stuck.secret })).status).toBe(401);
     });
 
     it("B12: through a gateway, a lease id the owner asks for again after a day opens, and the first secret stays refused", async () => {
@@ -334,7 +359,7 @@ describe(
       );
 
       expect(reopened.result).toMatchObject({ ok: true });
-      expect(allocatesReceived(again, 2)).toHaveLength(1);
+      expect(opensOf(again, 2)).toHaveLength(1);
       expect((await allocate(regranted, 3, {}, { token: firstGrant.secret })).status).toBe(401);
     });
 
@@ -343,11 +368,12 @@ describe(
       const handset = first(phones);
       const held = await handedOver(phones, { physical: true, platform: "android" });
       await allocate(phones, 1, { platform: undefined }, { token: held.secret });
-      expect(handset.phone.leases.has(hex(1))).toBe(true);
+      const [phoneId] = [...handset.phone.leases.keys()];
+      expect(phoneId).toMatch(/^[0-9a-f]{32}$/);
 
       await phones.gateway.dispatch("lease.release", { leaseId: held.l1 }, held.owner);
 
-      await expect.poll(() => handset.phone.leases.has(hex(1))).toBe(false);
+      await expect.poll(() => handset.phone.leases.has(phoneId as string)).toBe(false);
       expect(handset.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     });
   },

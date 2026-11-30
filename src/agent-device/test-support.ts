@@ -418,7 +418,7 @@ export function refusal(message: string, code = "INVALID_ARGS") {
 export function runCommand(
   rig: Rig,
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   fields: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
@@ -426,7 +426,12 @@ export function runCommand(
   return command(rig, name, undefined, options, {
     ...(n === undefined && meta === undefined
       ? {}
-      : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+      : {
+          meta: {
+            ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+            ...(meta as object),
+          },
+        }),
     ...rest,
   });
 }

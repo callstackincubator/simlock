@@ -117,7 +117,8 @@ function scopeRequired(id: unknown): Response {
   });
 }
 
-async function readRpc(request: Request, tenantHeader: string | undefined) {
+// why: `/rpc` takes the tenant from `params.tenantId`, which the proxy stamps; the tenant header alone changes nothing (X40).
+async function readRpc(request: Request) {
   const body = (await request.json()) as {
     readonly id?: unknown;
     readonly method?: string;
@@ -126,7 +127,7 @@ async function readRpc(request: Request, tenantHeader: string | undefined) {
   const params = body.params ?? {};
   const meta = (params["meta"] ?? {}) as Record<string, unknown>;
   const stamped = params["tenantId"] ?? meta["tenantId"];
-  const tenant = tenantHeader ?? (typeof stamped === "string" ? stamped : undefined);
+  const tenant = typeof stamped === "string" ? stamped : undefined;
   return { id: body.id, meta, method: body.method ?? "", params, tenant };
 }
 
@@ -485,11 +486,11 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
       return new Response("Not found", { status: 404 });
     }
-    return this.#rpc(request, tenantHeader);
+    return this.#rpc(request);
   }
 
-  async #rpc(request: Request, tenantHeader: string | undefined): Promise<Response> {
-    const call = await readRpc(request, tenantHeader);
+  async #rpc(request: Request): Promise<Response> {
+    const call = await readRpc(request);
     const { id, meta, method, params, tenant } = call;
     this.requests.push({ method: request.method, params, path: "/rpc", rpcMethod: method, tenant });
     const requestId = meta["requestId"];
@@ -704,7 +705,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (raw !== undefined) return new Response(raw, { status: 200 });
     if (tenant === undefined || !present(params["runId"])) return scopeRequired(id);
     const lease = this.leases.get(leaseId);
-    if (lease === undefined) return envelope(id, { ok: true, released: false });
+    if (lease === undefined) return envelope(id, { data: { released: false }, ok: true });
     if (!this.#anyTenantReleases && lease.tenant !== tenant) {
       return errorEnvelope(id, { code: "LEASE_NOT_FOUND", message: "lease not found" });
     }
@@ -731,7 +732,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       });
       await Promise.race([Promise.all(running.map((command) => command.ended)), aborted]);
     }
-    return envelope(id, { ok: true, released: true });
+    return envelope(id, { data: { released: true }, ok: true });
   }
 
   // fallow-ignore-next-line complexity -- one fake mirroring agent-device's command handling.

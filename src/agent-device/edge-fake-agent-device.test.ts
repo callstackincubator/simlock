@@ -14,12 +14,14 @@ describe("FakeAgentDevice as agent-device behaves", () => {
   ): Promise<Response> {
     return fake.fetch(
       new Request(`${fake.baseUrl}/rpc`, {
-        body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
-        headers: {
-          authorization: `Bearer ${fake.token}`,
-          "content-type": "application/json",
-          ...(tenant === null ? {} : { "x-agent-device-tenant": tenant }),
-        },
+        // why: `/rpc` reads the tenant from the params, where the proxy stamps it (X40).
+        body: JSON.stringify({
+          id: 1,
+          jsonrpc: "2.0",
+          method,
+          params: tenant === null ? params : { tenantId: tenant, ...params },
+        }),
+        headers: { authorization: `Bearer ${fake.token}`, "content-type": "application/json" },
         method: "POST",
       }),
     );
@@ -44,7 +46,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     const accepted = (await (
       await call(fake, "agent_device.lease.release", full)
     ).json()) as Envelope;
-    expect(accepted.result).toMatchObject({ released: true });
+    expect(accepted.result).toMatchObject({ data: { released: true } });
     await call(fake, "agent_device.lease.allocate", allocation(1));
 
     const reasonOf = async (params: Record<string, unknown>, tenant: string | null = "tok_a") => {
@@ -98,7 +100,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     fake.releaseCommand();
     await running.promise;
     expect(((await (await releasing.promise).json()) as Envelope).result).toMatchObject({
-      released: true,
+      data: { released: true },
     });
     expect(
       await codeOf(await call(fake, "agent_device.lease.allocate", allocation(3))),

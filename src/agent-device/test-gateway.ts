@@ -481,14 +481,14 @@ export function release(
 
 export function heartbeat(
   target: { readonly origin: string },
-  n: number,
+  n: number | string,
   extra: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
   return rpc(
     target,
     "agent_device.lease.heartbeat",
-    { ...scope, leaseId: hex(n), ...extra },
+    { ...scope, leaseId: typeof n === "string" ? n : hex(n), ...extra },
     options,
   );
 }
@@ -496,7 +496,7 @@ export function heartbeat(
 export function command(
   target: { readonly origin: string },
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   options: Omit<SendOptions, "body"> = {},
   extra: Record<string, unknown> = {},
 ): Promise<Response> {
@@ -508,7 +508,12 @@ export function command(
       command: name,
       ...(n === undefined && meta === undefined
         ? {}
-        : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+        : {
+            meta: {
+              ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+              ...(meta as object),
+            },
+          }),
       ...rest,
     },
     options,

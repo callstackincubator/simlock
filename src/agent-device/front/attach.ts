@@ -1,6 +1,7 @@
 import type { Identity } from "../../auth/index.js";
 import { alreadyOpen, frontReply, leaseEndedByHost, workerUnreachable } from "../shared/replies.js";
-import { leaseCallFields, leaseIdOf } from "../shared/rpc.js";
+import { leaseCallFields, leaseIdOf, replyData } from "../shared/rpc.js";
+import { asRecord } from "../shared/selectors.js";
 import {
   BACKEND_OF_PLATFORM,
   forwardedBody,
@@ -112,11 +113,17 @@ export async function attach(
       ? relay(reply)
       : unreachableReply(reply, call, "agent-device did not answer the allocate");
   }
-  attachment.map.add(leaseId, {
+  // why: the host chose the lease id agent-device made, and the CLI uses the id the reply names from then on (X37).
+  const named = leaseIdOf(asRecord(replyData(reply.reading.result)?.["lease"])?.["leaseId"]);
+  if (named === undefined) {
+    context.attached.drop(scope);
+    return unreachableReply(reply, call, "agent-device did not name the lease it made");
+  }
+  attachment.map.add(named, {
     ...attachedEntry(facts, identity),
     ...(call.params["retainOnClose"] === true ? { retainOnClose: true } : {}),
     ...replyFacts(reply.reading.result),
   });
-  attachment.open(leaseId);
+  attachment.open(named);
   return relay(reply);
 }

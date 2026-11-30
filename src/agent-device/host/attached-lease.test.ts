@@ -6,11 +6,11 @@ import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
 import { FakeAgentDevice } from "../testing.js";
 import { AttachedLeases } from "./attached-lease.js";
 import { AgentDeviceHost } from "./host.js";
-import { workerTenant } from "../shared/tenant.js";
 import { ReleaseScopeRecord } from "./lease-end.js";
 
 const hex = (n: number): string => n.toString(16).padStart(32, "0");
 const tenant = "tok_one.lse_1";
+const hexId = /^[0-9a-f]{32}$/;
 const granted = { grantedAt: 1_000, leaseId: "lse_1" };
 const NOT_ENDED = "could not end an earlier open on this lease; try again";
 
@@ -43,6 +43,15 @@ function allocate(fake: FakeAgentDevice, n: number): Request {
   });
 }
 
+// why: the host's proxy stamps the tenant of the call into its params, where agent-device reads it (X40).
+async function stamped(fake: FakeAgentDevice, request: Request, tenant: string): Promise<Response> {
+  const body = (await request.json()) as { params: Record<string, unknown> };
+  const text = JSON.stringify({ ...body, params: { ...body.params, tenantId: tenant } });
+  return fake.fetch(
+    new Request(request.url, { body: text, headers: request.headers, method: "POST" }),
+  );
+}
+
 function setUp() {
   const fake = new FakeAgentDevice();
   const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
@@ -52,7 +61,7 @@ function setUp() {
     attached,
     fake,
     open: (n: number) =>
-      attached.forward(target, allocate(fake, n), tenant, (request) => fake.fetch(request)),
+      attached.forward(target, allocate(fake, n), (request, own) => stamped(fake, request, own)),
     registry,
   };
 }
@@ -112,129 +121,41 @@ describe("the attach of a handed-over lease", () => {
     expect(
       queued.fake
         .rpcRequests("agent_device.lease.allocate")
-        .filter((request) => request.params?.["leaseId"] === hex(2)),
+        .filter((request) => String(request.params?.["udid"]).endsWith("2")),
     ).toHaveLength(0);
   });
 
-  it("names the tenant's folders of every id it held, and the bare folder of an id only when agent-device accepted or confirmed it in its current run, since a restart frees the id for another lease", async () => {
-    const own = (n: number): string => `${tenant}_${hex(n)}`;
-    const gone = {
-      code: "UNAUTHORIZED",
-      details: { reason: "LEASE_NOT_FOUND" },
-      message: "lease not found",
-    };
-    const stale = setUp();
-    await stale.open(1);
-    stale.fake.restart();
-    stale.fake.failNextRelease(gone);
-    expect(await answered(await stale.open(2))).toEqual({ ok: true });
-
-    const staleFolders = await stale.attached.end(granted, new AbortController().signal);
-
-    expect(staleFolders).toEqual(expect.arrayContaining([hex(2), own(1), own(2)]));
-    expect(staleFolders).not.toContain(hex(1));
-
-    const restored = setUp();
-    await restored.open(1);
-    restored.fake.restart();
-    // why: the front's re-allocate after a restart names the id the attach holds, and agent-device accepts it again.
-    expect(await answered(await restored.open(1))).toEqual({ ok: true });
-
-    expect(await restored.attached.end(granted, new AbortController().signal)).toContain(hex(1));
-
-    // why: a re-allocate whose reply is lost leaves the id unconfirmed: the tenant's folders still go, the bare one stays until agent-device answers a release or heartbeat with success for it.
-    const lost = async () => {
-      const rig = setUp();
-      await rig.open(1);
-      rig.fake.restart();
-      rig.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" });
-      await rig.open(1);
-      return rig;
-    };
-    const unconfirmed = await lost();
-    unconfirmed.fake.failNextRelease(gone);
-    const unconfirmedFolders = await unconfirmed.attached.end(
-      granted,
-      new AbortController().signal,
-    );
-    expect(unconfirmedFolders).toContain(own(1));
-    expect(unconfirmedFolders).not.toContain(hex(1));
-
-    const released = await lost();
-    expect(await released.attached.end(granted, new AbortController().signal)).toContain(hex(1));
-
-    // why: agent-device's own answer to a release of an id it does not hold is `{ok: true, released: false}`, which does not confirm the id.
-    const unknown = await lost();
-    unknown.fake.leases.delete(hex(1));
-    const unknownFolders = await unknown.attached.end(granted, new AbortController().signal);
-    expect(unknown.fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
-    expect(unknownFolders).toContain(own(1));
-    expect(unknownFolders).not.toContain(hex(1));
-
-    // why: while agent-device is not running no id is accepted or confirmed, so the bare folder stays, though the open was accepted earlier.
-    const stopped = setUp();
-    await stopped.open(1);
-    stopped.fake.setUnavailable("stopped");
-    const stoppedFolders = await stopped.attached.end(granted, new AbortController().signal);
-    expect(stoppedFolders).toContain(own(1));
-    expect(stoppedFolders).not.toContain(hex(1));
-
-    const beaten = await lost();
-    const heartbeat = new Request(`${beaten.fake.baseUrl}/rpc`, {
-      body: JSON.stringify({
-        id: 9,
-        jsonrpc: "2.0",
-        method: "agent_device.lease.heartbeat",
-        params: { leaseId: hex(1), ttlMs: 60_000 },
-      }),
-      headers: {
-        authorization: `Bearer ${beaten.fake.token}`,
-        "content-type": "application/json",
-        "x-agent-device-tenant": tenant,
-      },
-      method: "POST",
-    });
-    await beaten.attached.forward({ ...granted, live: () => true }, heartbeat, tenant, (request) =>
-      beaten.fake.fetch(request),
-    );
-    beaten.fake.failNextRelease(gone);
-    expect(await beaten.attached.end(granted, new AbortController().signal)).toContain(hex(1));
-  });
-
-  it("gives two leases whose ids and sessions spell one folder name through the tenant's escaping folders of their own, so the end of one names none of the other's", async () => {
+  it("opens under an id and a tenant of its own, 32 random hex characters each, and answers an end with the tenant its folders start with, one for each grant of a lease", async () => {
     const fake = new FakeAgentDevice();
     const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
-    const send = (request: Request) => fake.fetch(request);
-    const lease = async (leaseId: string, session: string, n: number) => {
-      const target = { grantedAt: 1_000, leaseId, live: () => true };
-      const own = workerTenant("tok_one", leaseId);
-      await attached.forward(target, allocate(fake, n), own, send);
-      const command = new Request(`${fake.baseUrl}/rpc`, {
-        body: JSON.stringify({
-          id: 5,
-          jsonrpc: "2.0",
-          method: "agent_device.command",
-          params: { command: "snapshot", meta: { leaseId: hex(n) }, session },
-        }),
-        headers: { authorization: `Bearer ${fake.token}`, "content-type": "application/json" },
-        method: "POST",
-      });
-      await attached.forward(target, command, own, send);
-      return target;
-    };
-    const first = await lease("ci", "5f_2_s2", 1);
-    const second = await lease("ci_2", "s2", 2);
+    const send = (request: Request, own: string) => stamped(fake, request, own);
+    const grants = [
+      { ...granted, live: () => true },
+      { ...granted, grantedAt: 2_000, live: () => true },
+    ] as const;
+    await attached.forward(grants[0], allocate(fake, 1), send);
+    await attached.forward(grants[1], allocate(fake, 2), send);
+    const opened = fake.rpcRequests("agent_device.lease.allocate");
 
-    const firstFolders = await attached.end(first, new AbortController().signal);
-    const secondFolders = await attached.end(second, new AbortController().signal);
+    const ended = [
+      await attached.end(grants[0], new AbortController().signal),
+      await attached.end(grants[1], new AbortController().signal),
+    ];
 
-    expect(firstFolders.filter((folder) => secondFolders.includes(folder))).toEqual([]);
+    expect(opened.map((request) => request.params?.["leaseId"])).toEqual([
+      expect.stringMatching(hexId),
+      expect.stringMatching(hexId),
+    ]);
+    expect(opened[0]?.params?.["leaseId"]).not.toBe(hex(1));
+    expect(opened.map((request) => request.tenant)).toEqual(ended);
+    expect(ended[0]).toMatch(hexId);
+    expect(ended[0]).not.toBe(ended[1]);
   });
 
   it("counts a release answered as an already gone lease as released, so the next open goes on, and keeps the lease when agent-device refuses the release otherwise", async () => {
     const gone = setUp();
     await gone.open(1);
-    gone.fake.leases.delete(hex(1));
+    gone.fake.leases.clear();
     gone.fake.failNextRelease({
       code: "UNAUTHORIZED",
       details: { reason: "LEASE_NOT_FOUND" },
@@ -297,15 +218,21 @@ describe("the attach of a handed-over lease", () => {
     expect(recorded.folders.some((name) => name.endsWith("_s0"))).toBe(true);
 
     const opened = await host.forward(
-      call("agent_device.lease.allocate", allocateOf(1)),
+      call("agent_device.lease.allocate", {
+        ...allocateOf(1),
+        udid: "00000000-0000-0000-0000-000000000009",
+      }),
       identity,
       tenant,
       held,
     );
+    const { lease: attachedLease } = (
+      (await opened.json()) as { result: { data: { lease: { leaseId: string } } } }
+    ).result.data;
     await host.forward(
       call("agent_device.command", {
         command: "snapshot",
-        meta: { leaseId: hex(1) },
+        meta: { leaseId: attachedLease.leaseId },
         session: "s1",
       }),
       identity,
@@ -313,14 +240,15 @@ describe("the attach of a handed-over lease", () => {
       held,
     );
     await host.forward(
-      call("agent_device.lease.release", { ...lease, leaseId: hex(1) }),
+      call("agent_device.lease.release", { ...lease, leaseId: attachedLease.leaseId }),
       identity,
       tenant,
       held,
     );
 
-    expect(await answered(opened)).toMatchObject({ ok: false });
+    expect(attachedLease.leaseId).not.toBe(hex(1));
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+    expect(record.get(attachedLease.leaseId)).toBeUndefined();
     expect({ folders: record.folderNames(hex(1)), scope: record.get(hex(1)) }).toEqual(recorded);
   });
 
@@ -331,7 +259,7 @@ describe("the attach of a handed-over lease", () => {
     // why: the owner's lease is named by the handed-over lease's own id, which `allocate` does not do, so its answer is tracked under that id by hand.
     await record.trackAllocate(
       granted.leaseId,
-      Promise.resolve(await fake.fetch(allocate(fake, 1))),
+      Promise.resolve(await stamped(fake, allocate(fake, 1), tenant)),
     );
     expect(record.allocating(granted.leaseId)).toBeUndefined();
     expect(record.get(granted.leaseId)).toBeDefined();
@@ -339,8 +267,7 @@ describe("the attach of a handed-over lease", () => {
     const response = await attached.forward(
       { ...granted, live: () => true },
       allocate(fake, 2),
-      tenant,
-      (request) => fake.fetch(request),
+      (request, own) => stamped(fake, request, own),
     );
 
     expect(await answered(response)).toMatchObject({ ok: false });
@@ -350,20 +277,21 @@ describe("the attach of a handed-over lease", () => {
   it("keeps two grants of one lease id apart: the second grant's open releases nothing of the first, and the first grant's end releases only its own agent-device lease", async () => {
     const fake = new FakeAgentDevice();
     const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
-    const send = (request: Request) => fake.fetch(request);
+    const send = (request: Request, own: string) => stamped(fake, request, own);
     const grants = [
       { ...granted, live: () => true },
       { ...granted, grantedAt: 2_000, live: () => true },
     ] as const;
 
-    await attached.forward(grants[0], allocate(fake, 1), tenant, send);
-    await attached.forward(grants[1], allocate(fake, 2), tenant, send);
+    await attached.forward(grants[0], allocate(fake, 1), send);
+    await attached.forward(grants[1], allocate(fake, 2), send);
+    const [first, second] = [...fake.leases.keys()];
 
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     await attached.end(granted, new AbortController().signal);
     expect(
       fake.rpcRequests("agent_device.lease.release").map((request) => request.params?.["leaseId"]),
-    ).toEqual([hex(1)]);
-    expect([...fake.leases.keys()]).toEqual([hex(2)]);
+    ).toEqual([first]);
+    expect([...fake.leases.keys()]).toEqual([second]);
   });
 });

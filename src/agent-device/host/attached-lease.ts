@@ -1,8 +1,11 @@
+import { randomBytes } from "node:crypto";
+
 import type { Clock } from "../../ports/index.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
 import {
   alreadyOpen,
   frontReply,
+  frontReplyFor,
   leaseEndedByHost,
   notAvailable,
   refusal,
@@ -18,7 +21,7 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import type { EndedLease } from "../../leasing/index.js";
-import { sendRpc, sessionFolderNames, type ReleaseScopeRecord } from "./lease-end.js";
+import { sendRpc, type ReleaseScopeRecord } from "./lease-end.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 
 // why: the lease a handed-over call belongs to, as the worker's registry knows it; `live` reads the registry again, so a lease that ended between the link's check and a call's turn is seen.
@@ -28,27 +31,39 @@ export interface AttachTarget {
   live(): boolean;
 }
 
-export type Send = (request: Request) => Promise<Response>;
+// why: a call is sent under a tenant, and an attach sends every call of its lease under its own.
+export type Send = (request: Request, tenant: string) => Promise<Response>;
 
 type Call = RpcRead & { readonly kind: "request" };
 
 // why: a settle or a release waits this long for agent-device before the attach keeps what it holds for the next try.
 const STEP_MS = 10_000;
-// why: the session names come from the wire, so an attach remembers a bounded number of them.
-const MAX_SESSION_NAMES = 64;
 const NOT_ENDED = "could not end an earlier open on this lease; try again";
 
 // why: what the open sent, kept until agent-device's answer shows what it made: the same allocate sent again is answered with the lease the first one made (X31).
 interface Recorded {
   readonly agentDeviceLeaseId: string;
   readonly params: Record<string, unknown>;
-  readonly tenant: string;
 }
 
 interface OpenLease {
   readonly agentDeviceLeaseId: string;
   readonly scope: ReleaseScope;
-  readonly tenant: string;
+}
+
+// why: the id and the tenant are 32 random lower-case hex characters, which agent-device accepts and no folder name can confuse with another lease's.
+function randomHex(): string {
+  return randomBytes(16).toString("hex");
+}
+
+// why: the lease id agent-device's reply names, which the CLI uses from then on (X37).
+function leaseIdOfReply(text: string): string | undefined {
+  const reading = readReply(text, "allocate");
+  if (reading.kind !== "success") return undefined;
+  const lease = replyData(reading.result)?.["lease"];
+  return typeof lease === "object" && lease !== null
+    ? leaseIdOf((lease as Record<string, unknown>)["leaseId"])
+    : undefined;
 }
 
 function carried(request: Request, text: string): Request {
@@ -84,42 +99,38 @@ class Attach {
   #recorded: Recorded | undefined;
   #opened: OpenLease | undefined;
   #ended = false;
-  #tenant: string | undefined;
-  // why: an id maps to the agent-device generation that accepted it; a restart makes agent-device forget the id, so a later holder of it owns its folders.
-  readonly #ids = new Map<string, number | undefined>();
-  readonly #sessions = new Set<string>();
+  // why: made with the attach and never sent by a caller, so every folder agent-device makes for this lease starts with it and no other lease's does (X36).
+  readonly tenant = randomHex();
 
   constructor(
     private readonly upstream: AgentDeviceUpstream,
     private readonly clock: Clock,
   ) {}
 
-  // why: the folders agent-device made for a session are named by the `--session` the call carried, which only a call through this host shows.
-  serve(tenant: string, session: unknown): void {
-    this.#tenant ??= tenant;
-    if (typeof session === "string" && this.#sessions.size < MAX_SESSION_NAMES) {
-      this.#sessions.add(session);
-    }
-  }
-
-  open(request: Request, call: Call, tenant: string, send: Send): Promise<Response> {
-    const run = this.#queue.then(() => this.#open(request, call, tenant, send));
+  open(request: Request, call: Call, send: Send): Promise<Response> {
+    const run = this.#queue.then(() => this.#open(request, call, send));
     this.#queue = run.catch(() => undefined);
     return run;
   }
 
-  async #open(request: Request, call: Call, tenant: string, send: Send): Promise<Response> {
+  async #open(request: Request, call: Call, send: Send): Promise<Response> {
     if (this.#ended) return frontReply(leaseEndedByHost(), call);
-    const id = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
-    this.#tenant = tenant;
-    if (this.#opened?.agentDeviceLeaseId === id) {
-      return this.#again(this.#opened, request, call, send);
+    const opened = this.#opened;
+    if (
+      opened !== undefined &&
+      opened.agentDeviceLeaseId === leaseIdOf(leaseCallFields(call.params).leaseId)
+    ) {
+      return this.#again(opened, request, call, send);
     }
     if (!(await this.#clearEarlier())) {
       return frontReply(notAvailable(NOT_ENDED), call);
     }
-    this.#recorded = { agentDeviceLeaseId: id, params: call.params, tenant };
-    const outcome = await this.#try(request, call.text, { agentDeviceLeaseId: id, tenant }, send);
+    // why: the id the CLI sent is never used; agent-device names the lease the CLI uses from then on (X37).
+    const id = randomHex();
+    const params = { ...call.params, leaseId: id };
+    this.#recorded = { agentDeviceLeaseId: id, params };
+    const text = JSON.stringify({ ...call.body, params });
+    const outcome = await this.#try(request, text, send);
     if (outcome?.accepted === true) return withoutBodyHeaders(outcome.response, outcome.text);
     // why: a lease that ended has its open cut and its settle done by `end`, under leasing's signal, once.
     if (!this.#ended) await this.#settle();
@@ -131,17 +142,16 @@ class Attach {
   async #try(
     request: Request,
     text: string,
-    made: Pick<OpenLease, "agentDeviceLeaseId" | "tenant">,
     send: Send,
   ): Promise<{ response: Response; text: string; accepted: boolean } | undefined> {
     try {
       const outcome = await this.#sendOwn(request, text, send);
       const scope = scopeOf(outcome.text);
-      const accepted = scope !== undefined && !request.signal.aborted;
+      const named = leaseIdOfReply(outcome.text);
+      const accepted = scope !== undefined && named !== undefined && !request.signal.aborted;
       if (accepted) {
-        // why: only an id agent-device accepted names folders this attach made; a refused id is another lease's, the owner's included.
-        this.#ids.set(made.agentDeviceLeaseId, this.#generation());
-        this.#opened = { ...made, scope };
+        // why: always the id the reply names, never the one sent (X31).
+        this.#opened = { agentDeviceLeaseId: named, scope };
         this.#recorded = undefined;
       }
       return { ...outcome, accepted };
@@ -163,10 +173,7 @@ class Attach {
     }
     const { response, text } = sent;
     const scope = scopeOf(text);
-    if (scope !== undefined) {
-      this.#opened = { ...opened, scope };
-      this.#ids.set(opened.agentDeviceLeaseId, this.#generation());
-    }
+    if (scope !== undefined) this.#opened = { ...opened, scope };
     return withoutBodyHeaders(response, text);
   }
 
@@ -191,53 +198,18 @@ class Attach {
         once: true,
       });
     });
-    const response = await Promise.race([send(own), cut]);
+    const response = await Promise.race([send(own, this.tenant), cut]);
     return { response, text: await Promise.race([response.text(), cut]) };
   }
 
-  // why: a lease's end cuts whatever call this attach has running, then settles an unsettled open and releases the lease, under leasing's signal, and names the folders agent-device made.
-  async end(signal: AbortSignal): Promise<readonly string[]> {
+  // why: a lease's end cuts whatever call this attach has running, then settles an unsettled open and releases the lease, under leasing's signal alone.
+  async end(signal: AbortSignal): Promise<string> {
     this.#ended = true;
     this.#abort.abort();
     await this.#queue;
     if (this.#recorded !== undefined) await this.#settle(signal);
     if (this.#opened !== undefined) await this.#release(this.#opened, signal);
-    const tenant = this.#tenant;
-    if (tenant === undefined) return [];
-    const now = this.#generation();
-    // why: a folder behind L1's own tenant is L1's alone, so it goes for every id whatever its generation; the bare id folder is another lease's after a restart unless agent-device accepted or confirmed the id in this run.
-    return [...this.#ids].flatMap(([id, accepted]) =>
-      sessionFolderNames(tenant, id, this.#sessions).filter(
-        (folder) => folder !== id || (accepted !== undefined && accepted === now),
-      ),
-    );
-  }
-
-  // why: an answer of success from agent-device for an id this attach holds shows the id is its own in this run, which a lost re-allocate reply left unknown.
-  confirm(id: string): void {
-    if (this.#ids.has(id)) this.#ids.set(id, this.#generation());
-  }
-
-  // why: a call that is not an allocate goes on as it came; a heartbeat agent-device answers with success confirms its id.
-  async pass(request: Request, tenant: string, call: Call, send: Send): Promise<Response> {
-    this.serve(tenant, call.params["session"]);
-    const response = await send(request);
-    if (classifyCall(call.method, call.params) === "heartbeat") {
-      const id = leaseIdOf(leaseCallFields(call.params).leaseId);
-      const reading = readReply(
-        await response
-          .clone()
-          .text()
-          .catch(() => ""),
-      );
-      if (id !== undefined && reading.kind === "success") this.confirm(id);
-    }
-    return response;
-  }
-
-  #generation(): number | undefined {
-    const current = this.upstream.current();
-    return current.state === "running" ? current.generation : undefined;
+    return this.tenant;
   }
 
   // why: an earlier lease or an unsettled open must be gone before another open starts.
@@ -246,28 +218,20 @@ class Attach {
     return this.#recorded === undefined || (await this.#settle());
   }
 
+  // why: the same allocate sent again, straight to agent-device, is answered with the lease the first one made, which is then released by the id and scope that reply names (X31).
   async #settle(signal?: AbortSignal): Promise<boolean> {
     const recorded = this.#recorded;
     if (recorded === undefined) return true;
-    const text = await this.#call(
-      "agent_device.lease.allocate",
-      recorded.params,
-      recorded.tenant,
-      signal,
-    );
+    const text = await this.#call("agent_device.lease.allocate", recorded.params, signal);
     if (text === undefined) return false;
     if (readReply(text, "allocate").kind === "error") {
       this.#recorded = undefined;
       return true;
     }
     const scope = scopeOf(text);
-    if (scope === undefined) return false;
-    const made = {
-      agentDeviceLeaseId: recorded.agentDeviceLeaseId,
-      scope,
-      tenant: recorded.tenant,
-    };
-    if (!(await this.#release(made, signal))) return false;
+    const named = leaseIdOfReply(text);
+    if (scope === undefined || named === undefined) return false;
+    if (!(await this.#release({ agentDeviceLeaseId: named, scope }, signal))) return false;
     this.#recorded = undefined;
     return true;
   }
@@ -276,40 +240,36 @@ class Attach {
     const text = await this.#call(
       "agent_device.lease.release",
       { ...lease.scope, leaseId: lease.agentDeviceLeaseId },
-      lease.tenant,
       signal,
     );
     if (text === undefined) return false;
     const reading = readReply(text);
     if (reading.kind !== "success" && leaseGoneReason(reading) === undefined) return false;
-    // why: agent-device answers a release of an id it does not hold as `{ok: true, released: false}`, which shows nothing about whose the id is.
-    if (reading.kind === "success" && reading.result["released"] === true) {
-      this.confirm(lease.agentDeviceLeaseId);
-    }
     if (this.#opened === lease) this.#opened = undefined;
     return true;
   }
 
+  // why: a call this attach sends itself carries its tenant in the params, since agent-device reads the tenant of an RPC only there (X40); bounded unless a lease's end runs it, which leasing's signal alone bounds.
   async #call(
     method: string,
     params: Record<string, unknown>,
-    tenant: string,
-    outer: AbortSignal = this.#abort.signal,
+    ending?: AbortSignal,
   ): Promise<string | undefined> {
     const limit = new AbortController();
-    const timer = this.clock.setTimer(STEP_MS, () => limit.abort());
+    const timer =
+      ending === undefined ? this.clock.setTimer(STEP_MS, () => limit.abort()) : undefined;
     try {
       return await sendRpc(
         this.upstream,
         method,
-        params,
-        tenant,
-        AbortSignal.any([limit.signal, outer]),
+        { ...params, tenantId: this.tenant },
+        this.tenant,
+        ending ?? AbortSignal.any([limit.signal, this.#abort.signal]),
       );
     } catch {
       return undefined;
     } finally {
-      this.clock.cancel(timer);
+      if (timer !== undefined) this.clock.cancel(timer);
     }
   }
 }
@@ -324,15 +284,15 @@ export class AttachedLeases {
     private readonly owner: ReleaseScopeRecord,
   ) {}
 
-  async forward(
-    target: AttachTarget,
-    request: Request,
-    tenant: string,
-    send: Send,
-  ): Promise<Response> {
+  async forward(target: AttachTarget, request: Request, send: Send): Promise<Response> {
+    // why: the registry check, the read of the lease's grant and the attach's record are one step, so a call on a lease that ended is answered here and none outlives the lease; a health probe asks nothing of the lease.
+    const attach = target.live() ? this.#attach(target) : undefined;
     // why: only an RPC body is read, and it is read once and sent on as text: a copy of a large upload's body would never be read to its end.
     if (request.method !== "POST" || !new URL(request.url).pathname.endsWith("/rpc")) {
-      return send(request);
+      if (attach !== undefined || new URL(request.url).pathname.endsWith("/health")) {
+        return send(request, attach?.tenant ?? randomHex());
+      }
+      return frontReplyFor(request, leaseEndedByHost());
     }
     const call = await readRpcBody(request);
     if (call.kind === "too-large") {
@@ -341,14 +301,12 @@ export class AttachedLeases {
     if (call.kind === "malformed") {
       return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
     }
-    // why: the registry check, the read of the lease's grant and the attach's record are one step, so an open on a lease that ended is refused here and none outlives the lease.
-    const attach = target.live() ? this.#attach(target) : undefined;
-    if (classifyCall(call.method, call.params) !== "allocate") {
-      return passed(attach, request, call, tenant, send);
-    }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
+    if (classifyCall(call.method, call.params) !== "allocate") {
+      return send(carried(request, call.text), attach.tenant);
+    }
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
-    return attach.open(request, call, tenant, send);
+    return attach.open(request, call, send);
   }
 
   #ownerHolds(leaseId: string): boolean {
@@ -357,11 +315,14 @@ export class AttachedLeases {
 
   // why: the end of a lease returns the folders its attach made, once its lease is released.
   // fallow-ignore-next-line unused-class-member -- called by the lease-end participant in `lease-end.ts`.
-  async end(ended: Pick<EndedLease, "leaseId" | "grantedAt">, signal: AbortSignal) {
+  async end(
+    ended: Pick<EndedLease, "leaseId" | "grantedAt">,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
     const key = keyOf(ended);
     const attach = this.#attaches.get(key);
     this.#attaches.delete(key);
-    return (await attach?.end(signal)) ?? [];
+    return attach?.end(signal);
   }
 
   #attach(target: AttachTarget): Attach {
@@ -373,18 +334,6 @@ export class AttachedLeases {
     }
     return attach;
   }
-}
-
-// why: a call that is not an allocate goes on as it came, and the attach of its lease, when there is one, sees it.
-function passed(
-  attach: Attach | undefined,
-  request: Request,
-  call: Call,
-  tenant: string,
-  send: Send,
-): Promise<Response> {
-  const own = carried(request, call.text);
-  return attach === undefined ? send(own) : attach.pass(own, tenant, call, send);
 }
 
 function keyOf(lease: { readonly leaseId: string; readonly grantedAt: number }): string {

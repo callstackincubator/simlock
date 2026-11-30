@@ -153,8 +153,8 @@ export class AgentDeviceHost {
     const attached = attach !== undefined && this.attached !== undefined;
     const proxy = this.#proxyFor(module, current, attached ? "attached" : "owner");
     const proxied = this.#rewrite(request);
-    const send = async (outgoing: Request): Promise<Response> => {
-      const tag = this.tag(outgoing, identity, tenant);
+    const send = async (outgoing: Request, own = tenant): Promise<Response> => {
+      const tag = this.tag(outgoing, identity, own);
       try {
         const response = await proxy.handle(outgoing);
         if (new URL(outgoing.url).pathname === PREFLIGHT_PATH) {
@@ -166,7 +166,7 @@ export class AgentDeviceHost {
       }
     };
     if (!attached) return send(proxied);
-    return this.attached.forward(attach, proxied, tenant ?? identity.principal, send);
+    return this.attached.forward(attach, proxied, (outgoing, own) => send(outgoing, own));
   }
 
   #proxyFor(

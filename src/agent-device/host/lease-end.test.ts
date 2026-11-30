@@ -22,7 +22,13 @@ function ended(n: number): EndedLease {
 
 function rpc(fake: FakeAgentDevice, method: string, params: Record<string, unknown>): Request {
   return new Request(`${fake.baseUrl}/rpc`, {
-    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
+    // why: the proxy stamps the tenant into the params, where agent-device reads it (X40).
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method,
+      params: { tenantId: tenant, ...params },
+    }),
     headers: {
       authorization: `Bearer ${fake.token}`,
       "content-type": "application/json",

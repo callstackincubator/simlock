@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AttachedMap } from "./front/attached-map.js";
 
 import { addressField } from "./shared/selectors.js";
-import { workerTenant } from "./shared/tenant.js";
 import {
   advance,
   heartbeat,
@@ -62,10 +61,23 @@ async function handedOverLease(rig: Rig, leaseId: string): Promise<string> {
   return secret;
 }
 
+// why: the host names agent-device's lease of each open itself (X37), so a test finds the n-th open's id from what agent-device got; the owner's ids are `hex(n)`.
+const openId = (rig: Rig, n: number): string =>
+  [
+    ...new Set(
+      allocatesReceived(rig)
+        .map((request) => String(request.params?.["leaseId"]))
+        .filter((id) => !/^0{31}/u.test(id)),
+    ),
+  ][n - 1] ?? "no-open";
+const opensOf = (rig: Rig, n: number) =>
+  allocatesReceived(rig).filter((request) => request.params?.["leaseId"] === openId(rig, n));
 const released = (rig: Rig, n: number) =>
   rig.fake
     .rpcRequests("agent_device.lease.release")
-    .filter((r) => r.params?.["leaseId"] === hex(n));
+    .filter((r) => r.params?.["leaseId"] === openId(rig, n));
+const beat = (rig: Rig, extra: Record<string, unknown>, token: { token: string }, n = 1) =>
+  heartbeat(rig, openId(rig, n), extra, token);
 const opens = (rig: Rig, secret: string, n: number) =>
   rpc(rig, "agent_device.lease.allocate", allocateParams(n), { token: secret });
 const nextOpenWorks = async (rig: Rig, secret: string) => {
@@ -89,14 +101,14 @@ async function hangUpOnOpen(refusing: boolean): Promise<void> {
       token: dropped.secret,
     }),
   );
-  await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
+  await expect.poll(() => opensOf(hungUp, 1).length).toBe(1);
   hangUp.abort();
   await waiting.promise.catch(() => undefined);
   await sleep(50);
   hungUp.fake.letAllocateGo();
   await expect.poll(() => released(hungUp, 1).length).toBe(1);
   expect(released(hungUp, 1)[0]?.params).toMatchObject({ runId: scope.runId });
-  expect(hungUp.fake.leases.has(hex(1))).toBe(false);
+  expect(hungUp.fake.leases.has(openId(hungUp, 1))).toBe(false);
   await nextOpenWorks(hungUp, dropped.secret);
 }
 
@@ -134,8 +146,8 @@ async function lostReplyOpen(lose: (fake: Rig["fake"]) => void): Promise<void> {
   lose(lost.fake);
   const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
   expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
-  expect(lost.fake.leases.has(hex(1))).toBe(false);
-  expect(allocatesReceived(lost, 1)).toHaveLength(2);
+  expect(lost.fake.leases.has(openId(lost, 1))).toBe(false);
+  expect(opensOf(lost, 1)).toHaveLength(2);
   expect(released(lost, 1)).toHaveLength(1);
   await nextOpenWorks(lost, mute.secret);
 }
@@ -150,20 +162,20 @@ const reallocates = [
         details: { reason: "LEASE_ID_IN_USE" },
         message: "lease id in use",
       });
-      return heartbeat(rig, 1, {}, { token: secret });
+      return beat(rig, {}, { token: secret });
     },
   },
   {
     name: "silent for 10 s",
     failing: async (rig: Rig, secret: string) => {
       rig.fake.holdAllocate();
-      const pending = track(heartbeat(rig, 1, {}, { token: secret }));
-      await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(2);
+      const pending = track(beat(rig, {}, { token: secret }));
+      await expect.poll(() => opensOf(rig, 1)).toHaveLength(2);
       await advance(rig, 10_000);
       await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
       // why: the next heartbeat's re-allocate must reach agent-device while the silent one still waits.
-      const next = track(heartbeat(rig, 1, {}, { token: secret }));
-      await expect.poll(() => allocatesReceived(rig, 1)).toHaveLength(3);
+      const next = track(beat(rig, {}, { token: secret }));
+      await expect.poll(() => opensOf(rig, 1)).toHaveLength(3);
       rig.fake.letAllocateGo();
       await next.promise;
       return pending.promise;
@@ -223,7 +235,7 @@ describe("the agent-device front under a handover credential", () => {
     const opening = track(
       rpc(racing, "agent_device.lease.allocate", allocateParams(1), { token: raced.secret }),
     );
-    await expect.poll(() => allocatesReceived(racing, 1).length).toBe(1);
+    await expect.poll(() => opensOf(racing, 1).length).toBe(1);
     const meanwhile = await envelopeOf(
       await rpc(racing, "agent_device.lease.allocate", allocateParams(2), { token: raced.secret }),
     );
@@ -317,22 +329,19 @@ describe("the agent-device front under a handover credential", () => {
     expect(waitingOwner.fake.leases.has(hex(1))).toBe(true);
   });
 
-  it("B10: an open under an id agent-device already holds is refused as in use, and the owner's end leaves the owner's folder", async () => {
+  it("B10: an open naming the id of another lease works as any other, agent-device never sees that id from it, and the owner's end leaves the owner's folder", async () => {
     const issued = await setUp();
     issued.fake.enforceIssuedIds();
     const taken = await handedOver(issued);
     await granted(issued, 1);
     const clash = await envelopeOf(await opens(issued, taken.secret, 1));
-    expect(clash.error?.data).toMatchObject({
-      code: "INVALID_ARGS",
-      details: { reason: "LEASE_ID_IN_USE" },
-    });
+    expect(clash.result).toMatchObject({ ok: true });
+    expect(allocatesReceived(issued, 1)).toHaveLength(1);
     expect(issued.fake.leases.has(hex(1))).toBe(true);
     expect(released(issued, 1)).toHaveLength(0);
-    await nextOpenWorks(issued, taken.secret);
     const sessionsOf = join(dirname(issued.stateDbPath), "agent-device", "sessions");
     const ownerFolder = join(sessionsOf, hex(1));
-    const attachFolder = join(sessionsOf, hex(9));
+    const attachFolder = join(sessionsOf, `${opensOf(issued, 1)[0]?.tenant}_lease`);
     await issued.filesystem.mkdirp(ownerFolder);
     await issued.filesystem.mkdirp(attachFolder);
 
@@ -353,19 +362,19 @@ describe("the agent-device front under a handover credential", () => {
     const quiet = await handedOver(silent);
     silent.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
     const first = track(opens(silent, quiet.secret, 1));
-    await expect.poll(() => allocatesReceived(silent, 1).length).toBe(2);
+    await expect.poll(() => opensOf(silent, 1).length).toBe(2);
     await advance(silent, 9_999);
     expect(await first.done()).toBe(false);
     await advance(silent, 1);
     expect((await envelopeOf(await first.promise)).error?.data?.code).toBe("COMMAND_FAILED");
     const retry = track(opens(silent, quiet.secret, 2));
-    await expect.poll(() => allocatesReceived(silent, 1).length).toBe(3);
+    await expect.poll(() => opensOf(silent, 1).length).toBe(3);
     await advance(silent, 10_000);
     const tryAgain = await envelopeOf(await retry.promise);
     expect(tryAgain.error?.message).toBe(
       `${notAvailable}could not end an earlier open on this lease; try again`,
     );
-    expect(allocatesReceived(silent, 2)).toHaveLength(0);
+    expect(opensOf(silent, 2)).toHaveLength(0);
     await nextOpenWorks(silent, quiet.secret);
     expect(released(silent, 1)).toHaveLength(1);
   });
@@ -385,7 +394,7 @@ describe("the agent-device front under a handover credential", () => {
       expect(answer.error).toMatchObject({ data: { retriable: true }, message: restoring });
       expect(released(forgot, 1)).toHaveLength(0);
       expect(await leases(forgot)).toHaveLength(1);
-      const recovered = await envelopeOf(await heartbeat(forgot, 1, {}, { token: held.secret }));
+      const recovered = await envelopeOf(await beat(forgot, {}, { token: held.secret }));
       expect(recovered.result).toMatchObject({ ok: true });
       await forgot.daemon.dispatch(
         "lease.release",
@@ -400,8 +409,6 @@ describe("the agent-device front under a handover credential", () => {
     const rig = await setUp();
     const { grant, secret } = await handedOver(rig);
     const address = grant.device.address as string;
-    // why: the tenant of a worker's call is `workerTenant`: the principal and the lease's hash, as the lease id is not 32 hex characters.
-    const tenant = workerTenant(principals.one, grant.lease.id);
     const token = { token: secret };
     const lastTenant = () => rig.fake.requests.at(-1)?.tenant;
     const listedIds = async (response: Response): Promise<unknown> => {
@@ -413,7 +420,9 @@ describe("the agent-device front under a handover credential", () => {
     expect(await listedIds(await runCommand(rig, "devices", undefined, {}, token))).toEqual([
       address,
     ]);
-    expect(lastTenant()).toBe(tenant);
+    // why: the attach's tenant is made with it, so the call that comes before the open already carries the tenant the open and every later call carry.
+    const tenant = lastTenant();
+    expect(tenant).toMatch(/^[0-9a-f]{32}$/);
     const before = rig.fake.requests.length;
     const notOpen = await envelopeOf(await runCommand(rig, "snapshot", undefined, {}, token));
     expect(notOpen.error?.data).toMatchObject({
@@ -439,9 +448,11 @@ describe("the agent-device front under a handover credential", () => {
       await rpc(rig, "agent_device.lease.allocate", allocateParams(1), { token: secret }),
     );
     expect(opened.result).toMatchObject({ ok: true });
+    expect(opensOf(rig, 1)[0]?.tenant).toBe(tenant);
+    const attachedId = openId(rig, 1);
     await granted(rig, 2);
 
-    await forwarded(rig, () => runCommand(rig, "snapshot", 1, {}, token));
+    await forwarded(rig, () => runCommand(rig, "snapshot", attachedId, {}, token));
     expect(lastTenant()).toBe(tenant);
     // why: a body past 1 MiB is not an RPC call, and passes through unread.
     const upload = track(
@@ -470,32 +481,37 @@ describe("the agent-device front under a handover credential", () => {
       403,
     );
 
-    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { flags: { udid: address } }, token));
+    await forwarded(rig, () =>
+      runCommand(rig, "snapshot", attachedId, { flags: { udid: address } }, token),
+    );
     await forwarded(rig, () =>
       runCommand(rig, "snapshot", undefined, { flags: { udid: address } }, token),
     );
-    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { meta: { deviceKey } }, token));
+    await forwarded(rig, () =>
+      runCommand(rig, "snapshot", attachedId, { meta: { deviceKey } }, token),
+    );
     await refused(
       rig,
-      () => runCommand(rig, "snapshot", 1, { flags: { udid: "another" } }, token),
+      () => runCommand(rig, "snapshot", attachedId, { flags: { udid: "another" } }, token),
       simlockPicks,
     );
     await refused(
       rig,
-      () => runCommand(rig, "snapshot", 1, { meta: { deviceKey: "ios:mobile:other" } }, token),
+      () =>
+        runCommand(rig, "snapshot", attachedId, { meta: { deviceKey: "ios:mobile:other" } }, token),
       simlockPicks,
     );
 
     await advance(rig, 1_000);
     const tap = tapDispatch(rig);
-    const beat = await envelopeOf(await heartbeat(rig, 1, { ttlMs: 700_000 }, token));
-    expect(beat.result).toMatchObject({ ok: true });
+    const renewed = await envelopeOf(await heartbeat(rig, attachedId, { ttlMs: 700_000 }, token));
+    expect(renewed.result).toMatchObject({ ok: true });
     expect(tap.operations).toContain("lease.renew");
     expect((await leases(rig)).find((lease) => lease.id === grant.lease.id)?.ttlDeadline).toBe(
       rig.clock.now() + 700_000,
     );
 
-    await runCommand(rig, "orientation", 1, { positionals: ["landscape-left"] }, token);
+    await runCommand(rig, "orientation", attachedId, { positionals: ["landscape-left"] }, token);
     expect(tap.operations).toContain("device.rotate");
     expect(rig.fake.rpcRequests("agent_device.command").at(-1)?.params?.["command"]).not.toBe(
       "orientation",
@@ -523,7 +539,7 @@ describe("the agent-device front under a handover credential", () => {
     expect(phoneOpened.result).toMatchObject({ ok: true });
     expect(phones.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
     expect(phones.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(0);
-    for (const named of [1, undefined]) {
+    for (const named of [openId(phones, 1), undefined]) {
       const before = phones.phone.rpcRequests("agent_device.command").length;
       await runCommand(phones, "snapshot", named, {}, { token: phoneSecret });
       expect(phones.phone.rpcRequests("agent_device.command")).toHaveLength(before + 1);
@@ -545,16 +561,17 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(opened.result).toMatchObject({ ok: true });
     await granted(rig, 2);
-    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { session: "my-session" }, token));
+    const attachedId = openId(rig, 1);
+    await forwarded(rig, () =>
+      runCommand(rig, "snapshot", attachedId, { session: "my-session" }, token),
+    );
     const before = rig.fake.rpcRequests("agent_device.lease.release").length;
     const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
-    const tenant = workerTenant(principals.one, grant.lease.id);
-    const made = [
-      join(sessions, hex(1)),
-      join(sessions, `${tenant}_${hex(1)}`),
-      join(sessions, `${tenant}_my-session`),
-    ];
-    for (const path of made) await rig.filesystem.mkdirp(path);
+    const tenant = opensOf(rig, 1)[0]?.tenant;
+    // why: every folder of the lease starts with its tenant and no other does, whatever name the CLI chose; the lease's own id and another tenant's folder are not its folders.
+    const made = [join(sessions, `${tenant}_lease`), join(sessions, `${tenant}_my-session`)];
+    const others = [join(sessions, attachedId), join(sessions, `${hex(7)}_my-session`)];
+    for (const path of [...made, ...others]) await rig.filesystem.mkdirp(path);
 
     await rig.daemon.dispatch(
       "lease.release",
@@ -569,36 +586,41 @@ describe("the agent-device front under a handover credential", () => {
       .poll(async () => await Promise.all(made.map((path) => rig.filesystem.exists(path))), {
         timeout: 5_000,
       })
-      .toEqual([false, false, false]);
-    const after = await runCommand(rig, "snapshot", 1, {}, token);
+      .toEqual([false, false]);
+    expect(await Promise.all(others.map((path) => rig.filesystem.exists(path)))).toEqual([
+      true,
+      true,
+    ]);
+    const after = await runCommand(rig, "snapshot", attachedId, {}, token);
     expect(after.status).toBe(401);
     const again = await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token);
     expect(again.status).toBe(401);
 
-    for (const [restore, named] of [
-      [false, 1],
-      [true, 1],
-      [false, undefined],
-      [true, undefined],
+    for (const [restore, naming] of [
+      [false, true],
+      [true, true],
+      [false, false],
+      [true, false],
     ] as const) {
       const closing = await setUp();
       closing.fake.findSessionsByTenant();
       const closed = await handedOver(closing);
       const agent = { token: closed.secret };
       await rpc(closing, "agent_device.lease.allocate", allocateParams(1), agent);
-      await runCommand(closing, "open", 1, {}, agent);
+      const id = openId(closing, 1);
+      await runCommand(closing, "open", id, {}, agent);
       if (restore) {
         closing.fake.restart();
-        expect((await envelopeOf(await heartbeat(closing, 1, {}, agent))).result).toMatchObject({
+        expect((await envelopeOf(await beat(closing, {}, agent))).result).toMatchObject({
           ok: true,
         });
-        await runCommand(closing, "snapshot", 1, {}, agent);
+        await runCommand(closing, "snapshot", id, {}, agent);
       }
 
-      await runCommand(closing, "close", named, {}, agent);
+      await runCommand(closing, "close", naming ? id : undefined, {}, agent);
 
       await expect.poll(async () => await leases(closing)).toEqual([]);
-      expect((await runCommand(closing, "snapshot", 1, {}, agent)).status).toBe(401);
+      expect((await runCommand(closing, "snapshot", id, {}, agent)).status).toBe(401);
     }
 
     const retained = await setUp();
@@ -611,27 +633,28 @@ describe("the agent-device front under a handover credential", () => {
       allocateParams(1, { retainOnClose: true }),
       holder,
     );
-    await runCommand(retained, "open", 1, {}, holder);
+    const kept1 = openId(retained, 1);
+    await runCommand(retained, "open", kept1, {}, holder);
 
-    await runCommand(retained, "close", 1, {}, holder);
+    await runCommand(retained, "close", kept1, {}, holder);
     await sleep(50);
 
     expect(await leases(retained)).toHaveLength(1);
-    expect(retained.fake.leases.has(hex(1))).toBe(true);
-    await forwarded(retained, () => runCommand(retained, "snapshot", 1, {}, holder));
+    expect(retained.fake.leases.has(kept1)).toBe(true);
+    await forwarded(retained, () => runCommand(retained, "snapshot", kept1, {}, holder));
 
     retained.fake.restart();
-    expect((await envelopeOf(await heartbeat(retained, 1, {}, holder))).result).toMatchObject({
+    expect((await envelopeOf(await beat(retained, {}, holder))).result).toMatchObject({
       ok: true,
     });
-    expect(retained.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
-    await runCommand(retained, "open", 1, {}, holder);
+    expect(retained.fake.leases.get(kept1)?.retainOnClose).toBe(true);
+    await runCommand(retained, "open", kept1, {}, holder);
     await runCommand(retained, "close", undefined, {}, holder);
     await sleep(50);
 
     expect(await leases(retained)).toHaveLength(1);
-    expect(retained.fake.leases.has(hex(1))).toBe(true);
-    await forwarded(retained, () => runCommand(retained, "snapshot", 1, {}, holder));
+    expect(retained.fake.leases.has(kept1)).toBe(true);
+    await forwarded(retained, () => runCommand(retained, "snapshot", kept1, {}, holder));
 
     const waiting = await setUp();
     waiting.fake.enforceIssuedIds();
@@ -642,23 +665,19 @@ describe("the agent-device front under a handover credential", () => {
         token: pendingLease.secret,
       }),
     );
-    await expect.poll(() => allocatesReceived(waiting, 1).length).toBe(1);
+    await expect.poll(() => opensOf(waiting, 1).length).toBe(1);
     const ending = waiting.daemon.dispatch(
       "lease.release",
       { leaseId: pendingLease.grant.lease.id },
       sessionFor(principals.one),
     );
-    await expect.poll(() => allocatesReceived(waiting, 1).length).toBe(2);
+    await expect.poll(() => opensOf(waiting, 1).length).toBe(2);
     waiting.fake.letAllocateGo();
     await ending;
 
     expect((await envelopeOf(await pending.promise)).result).toBeUndefined();
-    expect(waiting.fake.leases.has(hex(1))).toBe(false);
-    expect(
-      waiting.fake
-        .rpcRequests("agent_device.lease.release")
-        .filter((request) => request.params?.["leaseId"] === hex(1)),
-    ).toHaveLength(1);
+    expect(waiting.fake.leases.has(openId(waiting, 1))).toBe(false);
+    expect(released(waiting, 1)).toHaveLength(1);
 
     for (const stuck of ["settle", "release"] as const) {
       const hanging = await setUp();
@@ -669,7 +688,7 @@ describe("the agent-device front under a handover credential", () => {
       if (stuck === "settle") {
         hanging.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
         opening = track(rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token));
-        await expect.poll(() => allocatesReceived(hanging, 1).length).toBe(2);
+        await expect.poll(() => opensOf(hanging, 1).length).toBe(2);
       } else {
         await rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token);
         hanging.fake.hangNextRelease();
@@ -682,7 +701,7 @@ describe("the agent-device front under a handover credential", () => {
           sessionFor(principals.one),
         ),
       );
-      await expect.poll(() => allocatesReceived(hanging, 1).length).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => opensOf(hanging, 1).length).toBeGreaterThanOrEqual(1);
       await advance(hanging, 10_000);
 
       await expect.poll(() => ending.done(), { timeout: 2_000 }).toBe(true);
@@ -707,24 +726,24 @@ describe("the agent-device front under a handover credential", () => {
         token: raced.secret,
       }),
     );
-    await expect.poll(() => allocatesReceived(racedRig, 1).length).toBe(1);
+    await expect.poll(() => opensOf(racedRig, 1).length).toBe(1);
     hangUp.abort();
     await firstOpen.promise.catch(() => undefined);
     const behind = track(rpc(racedRig, "agent_device.lease.allocate", allocateParams(2), queued));
     await sleep(50);
-    expect(allocatesReceived(racedRig, 2)).toHaveLength(0);
+    expect(openId(racedRig, 2)).toBe("no-open");
 
     const endingRaced = racedRig.daemon.dispatch(
       "lease.release",
       { leaseId: raced.grant.lease.id },
       sessionFor(principals.one),
     );
-    await expect.poll(() => allocatesReceived(racedRig, 1).length).toBe(2);
+    await expect.poll(() => opensOf(racedRig, 1).length).toBe(2);
     racedRig.fake.letAllocateGo();
     await endingRaced;
 
     expect((await envelopeOf(await behind.promise)).result).toBeUndefined();
-    expect(allocatesReceived(racedRig, 2)).toHaveLength(0);
+    expect(openId(racedRig, 2)).toBe("no-open");
     expect(racedRig.fake.leases.size).toBe(0);
 
     const regranted = await setUp();
@@ -757,9 +776,9 @@ describe("the agent-device front under a handover credential", () => {
     );
 
     expect(reopened.result).toMatchObject({ ok: true });
-    expect(allocatesReceived(regranted, 2)).toHaveLength(1);
+    expect(opensOf(regranted, 2)).toHaveLength(1);
     await forwarded(regranted, () =>
-      runCommand(regranted, "snapshot", 2, {}, { token: secondSecret }),
+      runCommand(regranted, "snapshot", openId(regranted, 2), {}, { token: secondSecret }),
     );
     expect(
       (
@@ -779,11 +798,12 @@ describe("the agent-device front under a handover credential", () => {
     const phoneSecret = await handedOverLease(phones, phoneGrant.lease.id);
     const { platform: _android, ...phoneOpen } = allocateParams(1);
     await rpc(phones, "agent_device.lease.allocate", phoneOpen, { token: phoneSecret });
-    expect(phones.phone.leases.has(hex(1))).toBe(true);
+    const [phoneId] = [...phones.phone.leases.keys()];
+    expect(phoneId).toMatch(/^[0-9a-f]{32}$/);
 
     await phones.daemon.dispatch("lease.release", { leaseId: phoneGrant.lease.id }, phoneOwner);
 
-    await expect.poll(() => phones.phone.leases.has(hex(1))).toBe(false);
+    await expect.poll(() => phones.phone.leases.has(phoneId as string)).toBe(false);
     expect(phones.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     expect((await runCommand(phones, "snapshot", 1, {}, { token: phoneSecret })).status).toBe(401);
   });
@@ -815,23 +835,24 @@ describe("the agent-device front under a handover credential", () => {
       (await envelopeOf(await rpc(first, "agent_device.lease.allocate", allocateParams(1), token)))
         .result,
     ).toMatchObject({ ok: true });
+    const oldId = openId(first, 1);
     await granted(first, 3, {}, { token: secrets.one });
     const ownerAddress = first.fake.leases.get(hex(3))?.address as string;
     // why: a worker restart restarts its agent-device daemons, which keep their leases in memory.
     const rig = await first.restart(() => first.fake.restart());
     const notFound = { code: "UNAUTHORIZED", details: { reason: "LEASE_NOT_FOUND" } };
 
-    const beat = await envelopeOf(await heartbeat(rig, 1, {}, token));
-    const snapshot = await envelopeOf(await runCommand(rig, "snapshot", 1, {}, token));
+    const stale = await envelopeOf(await heartbeat(rig, oldId, {}, token));
+    const snapshot = await envelopeOf(await runCommand(rig, "snapshot", oldId, {}, token));
 
-    expect(beat.error?.data).toMatchObject(notFound);
+    expect(stale.error?.data).toMatchObject(notFound);
     expect(snapshot.error?.data).toMatchObject(notFound);
     const again = await envelopeOf(
       await rpc(rig, "agent_device.lease.allocate", allocateParams(2), token),
     );
     expect(again.result).toMatchObject({ ok: true });
     expect(await leases(rig)).toHaveLength(2);
-    await forwarded(rig, () => runCommand(rig, "snapshot", 2, {}, token));
+    await forwarded(rig, () => runCommand(rig, "snapshot", openId(rig, 2), {}, token));
     const address = grant.device.address as string;
     rig.fake.listDevices([{ id: address }, { id: ownerAddress }]);
     const seen = (await envelopeOf(await runCommand(rig, "devices", undefined, {}, token))).result;

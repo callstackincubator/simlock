@@ -27,20 +27,6 @@ interface Served {
   readonly sessions: Set<string>;
 }
 
-// why: the folders agent-device made for a lease: one named by the lease id, and one per session address (the lease id and each `--session` name, behind the tenant).
-export function sessionFolderNames(
-  tenantId: string,
-  leaseId: string,
-  sessions: Iterable<string>,
-): readonly string[] {
-  return [
-    ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
-    ...[leaseId, ...sessions].map((name) =>
-      `${tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
-    ),
-  ];
-}
-
 export class ReleaseScopeRecord {
   readonly #scopes = new Map<string, ReleaseScope>();
   readonly #allocating = new Map<string, Promise<ReleaseScope | undefined>>();
@@ -61,9 +47,13 @@ export class ReleaseScopeRecord {
   // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   folderNames(leaseId: string): readonly string[] {
     const served = this.#served.get(leaseId);
-    return served === undefined
-      ? []
-      : sessionFolderNames(served.tenantId, leaseId, served.sessions);
+    if (served === undefined) return [];
+    return [
+      ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
+      ...[leaseId, ...served.sessions].map((name) =>
+        `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
+      ),
+    ];
   }
 
   get(leaseId: string): ReleaseScope | undefined {
@@ -232,17 +222,24 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
       await this.#end(leaseId, signal);
     } finally {
       try {
-        await this.#removeFolders(leaseId, (await attached) ?? []);
+        await this.#removeFolders(leaseId, await attached);
       } finally {
         this.record.drop(leaseId);
       }
     }
   }
 
-  async #removeFolders(leaseId: string, more: readonly string[]): Promise<void> {
+  // why: every folder of an attached lease starts with its tenant, and no folder of another lease does (X36); the owner's folders are named by the record.
+  async #removeFolders(leaseId: string, attachedTenant: string | undefined): Promise<void> {
     const { directory, filesystem } = this.folders;
+    const attached =
+      attachedTenant === undefined
+        ? []
+        : (await readNames(filesystem, directory)).filter((name) =>
+            name.startsWith(`${attachedTenant}_`),
+          );
     await Promise.all(
-      [...this.record.folderNames(leaseId), ...more].map((name) =>
+      [...this.record.folderNames(leaseId), ...attached].map((name) =>
         filesystem.rm(`${directory}/${name}`),
       ),
     );
@@ -315,4 +312,14 @@ export async function sendRpc(
     }),
   );
   return response.text();
+}
+
+// why: a `sessions` folder agent-device never made is nothing to remove, and any other failure to read it fails the end as a failure to remove does.
+async function readNames(filesystem: Filesystem, directory: string): Promise<string[]> {
+  try {
+    return await filesystem.readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
 }

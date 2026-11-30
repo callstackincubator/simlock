@@ -362,7 +362,7 @@ describe(
 
       await restarted(rig, member, 1);
       const released = await envelopeOf(await release(rig, 1));
-      expect(released.result).toMatchObject({ ok: true, released: true });
+      expect(released.result).toMatchObject({ data: { released: true }, ok: true });
       expect(await fleetLeases(rig)).toEqual([]);
     });
 
