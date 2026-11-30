@@ -531,6 +531,16 @@ describe("DaemonServer", () => {
       scope: { grantedAt: own.grantedAt, handoverId: "hov_1", leaseId: own.leaseId },
       via: "handover",
     });
+    // why: the same lease id at a later grant time stands for a re-grant of that id; its session must stay deaf to the health pushes of the grant now held.
+    const stale = Object.assign(new BlockingConnection(), { closeWith: () => undefined });
+    harness.daemon.acceptSession(stale as SessionConnection, {
+      manageEventSubscription: () => undefined,
+      name: "stale",
+      principal: "test-process",
+      role: "agent",
+      scope: { grantedAt: own.grantedAt + 1, handoverId: "hov_2", leaseId: own.leaseId },
+      via: "handover",
+    });
     const pushesOf = (frames: readonly { readonly push?: unknown }[]) =>
       frames.filter((frame) => frame.push !== undefined).map((frame) => frame.push);
     const lost = (lease: typeof own, grantedAt: number | undefined) =>
@@ -578,6 +588,19 @@ describe("DaemonServer", () => {
     lost(own, own.grantedAt);
     await flush();
     expect(pushesOf(handed.frames)).toEqual(["device-unhealthy", "device-recovered", "lease-lost"]);
+    expect(pushesOf(stale.frames)).toEqual(["lease-lost"]);
+    const healthPushes = () =>
+      pushesOf(owner.frames()).filter((push) => push !== "progress" && push !== "lease-lost");
+    // why: the owner's socket keeps order, so its fourth lease-lost proves every earlier push has arrived.
+    await waitFor(
+      () => pushesOf(owner.frames()).filter((push) => push === "lease-lost").length === 4,
+    );
+    expect(healthPushes()).toEqual([
+      "device-unhealthy",
+      "device-recovered",
+      "device-unhealthy",
+      "device-recovered",
+    ]);
     await owner.close();
   });
 
