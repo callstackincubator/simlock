@@ -18,6 +18,7 @@ export async function rebuildProjections(settings: {
   readonly targets: readonly RebuildTarget[];
   readonly isStopped: () => boolean;
   readonly resume: () => void;
+  readonly batchSize?: number;
 }): Promise<"done" | "stopped"> {
   const { database, targets } = settings;
   // why: the mark stays until the last batch, so a stop or a crash mid-way makes the next start rebuild again.
@@ -46,14 +47,16 @@ async function replayBatches(settings: {
   readonly targets: readonly RebuildTarget[];
   readonly isStopped: () => boolean;
   readonly resume: () => void;
+  readonly batchSize?: number;
 }): Promise<"done" | "stopped"> {
   const { database, isStopped, resume, targets } = settings;
+  const batchSize = settings.batchSize ?? REBUILD_BATCH;
   let cursor = 0;
   for (;;) {
     await new Promise<void>((next) => setImmediate(next));
     if (isStopped()) return "stopped";
     const finished = inTransaction(database, () => {
-      const rows = database.prepare(SELECT_BATCH_SQL).all(cursor, REBUILD_BATCH);
+      const rows = database.prepare(SELECT_BATCH_SQL).all(cursor, batchSize);
       for (const row of rows) {
         const envelope = parseEnvelope(row.envelope);
         if (envelope === undefined) continue;
@@ -61,7 +64,7 @@ async function replayBatches(settings: {
       }
       const last = rows.at(-1);
       if (last !== undefined) cursor = Number(last.id);
-      return rows.length < REBUILD_BATCH;
+      return rows.length < batchSize;
     });
     if (finished) {
       inTransaction(database, () => {
