@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+
+import { FakeClock } from "../../ports/index.js";
+import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
+import { FakeAgentDevice } from "../testing.js";
+import { AttachedLeases } from "./attached-lease.js";
+
+const hex = (n: number): string => n.toString(16).padStart(32, "0");
+const tenant = "tok_one.lse_1";
+const granted = { grantedAt: 1_000, leaseId: "lse_1" };
+const NOT_ENDED = "could not end an earlier open on this lease; try again";
+
+function allocate(fake: FakeAgentDevice, n: number): Request {
+  return new Request(`${fake.baseUrl}/rpc`, {
+    body: JSON.stringify({
+      id: n,
+      jsonrpc: "2.0",
+      method: "agent_device.lease.allocate",
+      params: {
+        clientId: "client-1",
+        leaseId: hex(n),
+        leaseProvider: "proxy",
+        platform: "ios",
+        runId: "run-1",
+        ttlMs: 60_000,
+        udid: "00000000-0000-0000-0000-000000000001",
+      },
+    }),
+    headers: {
+      authorization: `Bearer ${fake.token}`,
+      "content-type": "application/json",
+      "x-agent-device-tenant": tenant,
+    },
+    method: "POST",
+  });
+}
+
+function setUp() {
+  const fake = new FakeAgentDevice();
+  const attached = new AttachedLeases(fake, new FakeClock(0));
+  const registry = { live: true };
+  const target = { ...granted, live: () => registry.live };
+  return {
+    attached,
+    fake,
+    open: (n: number) =>
+      attached.forward(target, allocate(fake, n), tenant, (request) => fake.fetch(request)),
+    registry,
+  };
+}
+
+async function answered(response: Response): Promise<{ ok: boolean; message?: string }> {
+  const body = (await response.json()) as {
+    error?: { message: string };
+    result?: { ok: boolean };
+  };
+  return body.error === undefined
+    ? { ok: body.result?.ok === true }
+    : { message: body.error.message, ok: false };
+}
+
+function track<T>(promise: Promise<T>): {
+  readonly done: () => boolean;
+  readonly promise: Promise<T>;
+} {
+  let settled = false;
+  const tracked = promise.finally(() => {
+    settled = true;
+  });
+  tracked.catch(() => undefined);
+  return { done: () => settled, promise: tracked };
+}
+
+// why: a lease that ended between the link's check and an open's turn, and a release answered as already gone, show on no call through the front: the front's own checks answer first, so these cases drive the attach.
+describe("the attach of a handed-over lease", () => {
+  it("refuses an open on a lease the registry no longer holds and one queued behind another when its lease ends, and sends agent-device no allocate for either", async () => {
+    const accepted = setUp();
+    expect(await answered(await accepted.open(1))).toEqual({ ok: true });
+    expect(accepted.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+
+    const gone = setUp();
+    gone.registry.live = false;
+    expect(await answered(await gone.open(1))).toEqual({ message: LEASE_ENDED_MESSAGE, ok: false });
+    expect(gone.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(0);
+
+    const queued = setUp();
+    queued.fake.holdAllocate();
+    const first = track(queued.open(1));
+    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+    const behind = track(queued.open(2));
+    // why: the second open reaches the attach's queue a few microtasks after its call.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    queued.registry.live = false;
+    const ending = queued.attached.end(granted, new AbortController().signal);
+    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(2);
+    queued.fake.letAllocateGo();
+    await ending;
+    await first.promise.catch(() => undefined);
+
+    expect(await answered(await behind.promise)).toEqual({
+      message: LEASE_ENDED_MESSAGE,
+      ok: false,
+    });
+    expect(
+      queued.fake
+        .rpcRequests("agent_device.lease.allocate")
+        .filter((request) => request.params?.["leaseId"] === hex(2)),
+    ).toHaveLength(0);
+  });
+
+  it("counts a release answered as an already gone lease as released, so the next open goes on, and keeps the lease when agent-device refuses the release otherwise", async () => {
+    const gone = setUp();
+    await gone.open(1);
+    gone.fake.leases.delete(hex(1));
+    gone.fake.failNextRelease({
+      code: "UNAUTHORIZED",
+      details: { reason: "LEASE_NOT_FOUND" },
+      message: "lease not found",
+    });
+
+    expect(await answered(await gone.open(2))).toEqual({ ok: true });
+    expect(gone.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(2);
+
+    const refused = setUp();
+    await refused.open(1);
+    refused.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
+
+    const answer = await answered(await refused.open(2));
+
+    expect(answer.message).toContain(NOT_ENDED);
+    expect(refused.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+  });
+});
