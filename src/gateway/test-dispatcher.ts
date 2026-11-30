@@ -8,12 +8,13 @@ import { ringEventHistory } from "../history/testing.js";
 import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
 import { FakeClock, JsonLinesLogger, MemoryLogSink, type WebhookPoster } from "../ports/index.js";
 import { FakeWebhookPoster } from "../ports/testing.js";
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
+import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
 import { ScriptedWorkerClient } from "./test-support.js";
@@ -69,6 +70,31 @@ class FakeTokens implements TokenOperations {
     this.revoked.push(id);
     return id === "tok_1";
   }
+}
+
+class FakeHandovers implements HandoverOperations {
+  readonly records: HandoverRecord[] = [];
+
+  async create(lease: { leaseId: string; grantedAt: number; ownerId: string }) {
+    const record: HandoverRecord = {
+      id: `hov_${String(this.records.length + 1)}`,
+      hash: "unused",
+      leaseId: lease.leaseId,
+      leaseGrantedAt: lease.grantedAt,
+      ownerId: lease.ownerId,
+      createdAt: 1_000,
+    };
+    this.records.push(record);
+    return { record, secret: `slk_handover_${String(this.records.length)}` };
+  }
+
+  async verify(): Promise<undefined> {
+    return undefined;
+  }
+
+  async remove(): Promise<void> {}
+
+  async removeForOwner(): Promise<void> {}
 }
 
 export const GATEWAY_REQUESTER_PREFIX = "gw:instance-1:";
@@ -149,6 +175,7 @@ export function harness(
     retentionMs: 24 * 60 * 60_000,
   });
   const tokens = new FakeTokens(options.tokenRecords);
+  const handovers = new FakeHandovers();
   const closedUplinkTokens: string[] = [];
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
@@ -212,7 +239,8 @@ export function harness(
     errorCode: (error) => (error instanceof DispatchError ? error.code : undefined),
     logger: new JsonLinesLogger({ clock, module: "gateway", sink: logSink }),
     ...(alerts === undefined ? {} : { testDestination: (name) => alerts.test(name) }),
-    ...(options.withoutTokens === true ? {} : { tokens }),
+    ...(options.withoutTokens === true ? {} : { handovers, tokens }),
+    liveLeases: indexLiveLeases(leaseIndex, clock, clock.now(), 60_000),
     workers,
   });
   return {
@@ -225,6 +253,7 @@ export function harness(
     directory,
     dispatcher,
     eventBus,
+    handovers,
     leaseIndex,
     tokens,
     update,
