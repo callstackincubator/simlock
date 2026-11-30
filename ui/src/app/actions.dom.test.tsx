@@ -333,8 +333,25 @@ describe("the console acts", () => {
   });
 });
 
+async function openEnrol(
+  attached: Routes[string],
+  post: Routes[string] = { body: enrolledPhone() },
+) {
+  const view = renderConsole({
+    mode: "worker",
+    path: "/fleet/wrk_1",
+    routes: {
+      "/v1/attached-phones": attached,
+      "/v1/workers": { body: { workers: [HOST] } },
+      "POST /v1/devices": post,
+    },
+  });
+  await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+  return { dialog: await screen.findByRole("dialog", { name: "Enrol a phone" }), view };
+}
+
 describe("Enrol phone…", () => {
-  it("sends one POST /v1/devices with the phone chosen from the list, and a toast follows", async () => {
+  it("sends one POST /v1/devices for a listed or typed phone and toasts enrolled or enrolled again, and a refusal shows the daemon's message with a Retry that sends the same body", async () => {
     const view = renderConsole({
       mode: "worker",
       path: "/fleet/wrk_1",
@@ -360,6 +377,56 @@ describe("Enrol phone…", () => {
     expect(view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
       { id: "00008110-001A2B3C4D5E", platform: "ios" },
     ]);
+    view.unmount();
+
+    const typed = await openEnrol(
+      { body: attachedPhones() },
+      {
+        body: enrolledPhone({
+          platform: "android",
+          reenrolled: true,
+          appCount: 1,
+          osVersion: "15",
+        }),
+      },
+    );
+    await typed.view.user.click(within(typed.dialog).getByRole("radio", { name: "Android" }));
+    await typed.view.user.type(
+      within(typed.dialog).getByRole("textbox", { name: "Phone id" }),
+      "192.168.1.5:5555",
+    );
+    await typed.view.user.click(within(typed.dialog).getByRole("button", { name: "Enrol" }));
+    expect(await screen.findByText("Enrolled iPhone 15 (Android 15) again")).toBeVisible();
+    expect(screen.getByText("1 user app recorded.")).toBeVisible();
+    expect(typed.view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
+      { id: "192.168.1.5:5555", platform: "android" },
+    ]);
+    typed.view.unmount();
+
+    for (const [status, code, message] of [
+      [422, "DEVICE_NOT_ENROLLABLE", "this phone is locked: unlock it and try again"],
+      [400, "BAD_REQUEST", "id: must not contain whitespace or control characters"],
+    ] as const) {
+      const refused = await openEnrol(
+        { body: attachedPhones() },
+        { body: { error: { code, message } }, status },
+      );
+      await refused.view.user.type(
+        within(refused.dialog).getByRole("textbox", { name: "Phone id" }),
+        "R5CT 1234",
+      );
+      await refused.view.user.click(within(refused.dialog).getByRole("button", { name: "Enrol" }));
+      const toasts = within(await screen.findByRole("region", { name: "Notifications" }));
+      expect(await toasts.findByText("Couldn't enrol R5CT 1234")).toBeVisible();
+      expect(toasts.getByText(message)).toBeVisible();
+      await refused.view.user.click(toasts.getByText("Retry", { exact: true }));
+      await waitFor(() => expect(refused.view.callsTo("POST", "/v1/devices")).toHaveLength(2));
+      expect(refused.view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
+        { id: "R5CT 1234", platform: "ios" },
+        { id: "R5CT 1234", platform: "ios" },
+      ]);
+      refused.view.unmount();
+    }
   });
 });
 
@@ -398,20 +465,6 @@ describe("the Enrol dialog's list", () => {
     { id: "00008110-001A2B3C4D5E", platform: "ios" },
     { id: "R5CT1234ABC", platform: "android" },
   ] as const;
-
-  async function openEnrol(attached: Routes[string]) {
-    const view = renderConsole({
-      mode: "worker",
-      path: "/fleet/wrk_1",
-      routes: {
-        "/v1/attached-phones": attached,
-        "/v1/workers": { body: { workers: [HOST] } },
-        "POST /v1/devices": { body: enrolledPhone({ id: "dev_x" }) },
-      },
-    });
-    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
-    return { dialog: await screen.findByRole("dialog", { name: "Enrol a phone" }), view };
-  }
 
   it("lists the phones with the first chosen, or the empty line, an unreadable platform, a refused read or the loading line, always with Another id, whose empty id keeps Enrol disabled", async () => {
     const phones = await openEnrol({ body: attachedPhones({ phones: [...LISTED] }) });
