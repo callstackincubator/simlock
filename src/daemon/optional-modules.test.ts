@@ -256,6 +256,69 @@ describe("optional modules: virtual tags", () => {
   });
 });
 
+describe("optional modules: device tags", () => {
+  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it", async () => {
+    const clock = new FakeClock(1_000);
+    const phone = { apps: [], class: "phone", model: "iPhone 15 Pro", osVersion: "18.4" } as const;
+    const driver = new FakeDriver({
+      clock,
+      physicalDevices: [
+        { ...phone, ids: ["UDID-PLAIN"] },
+        { ...phone, ids: ["UDID-TAGGED"] },
+      ],
+      platform: "ios",
+    });
+    driver.setPhysicalPresence("UDID-PLAIN", true);
+    driver.setPhysicalPresence("UDID-TAGGED", true);
+    const { daemon } = await start({
+      extra: { drivers: [driver] },
+      modules: definitions(fakeModule({ name: "stream" })),
+      overrides: { tags: ["eu-west"] },
+    });
+    const plain = (await daemon.dispatch(
+      "device.add",
+      { id: "UDID-PLAIN", platform: "ios" },
+      admin,
+    )) as { id: string };
+    await daemon.dispatch(
+      "device.add",
+      { id: "UDID-TAGGED", platform: "ios", tags: ["public-net"] },
+      admin,
+    );
+    const physical = { model: "iPhone 15 Pro", physical: true, platform: "ios" } as const;
+
+    const first = (await daemon.dispatch(
+      "lease.request",
+      { ...physical, requesterId: "first", requires: ["public-net", "eu-west"] },
+      agent,
+    )) as { device: { driverDeviceId: string } };
+    const missing = daemon.dispatch(
+      "lease.request",
+      { ...physical, requesterId: "missing", requires: ["bank-network", "stream"] },
+      agent,
+    );
+    const waiting = daemon.dispatch(
+      "lease.request",
+      { ...physical, requesterId: "waiting", requires: ["public-net"] },
+      agent,
+    ) as Promise<{ device: { driverDeviceId: string } }>;
+    const early = await Promise.race([
+      waiting,
+      new Promise((resolve) => setTimeout(() => resolve("waiting"), 25)),
+    ]);
+    await daemon.dispatch("device.tag", { id: plain.id, tags: ["public-net"] }, admin);
+
+    expect(first.device.driverDeviceId).toBe("UDID-TAGGED");
+    await expect(missing).rejects.toMatchObject({
+      code: "CAPABILITY_MISSING",
+      details: { capabilities: ["bank-network", "stream"] },
+      message: "This worker cannot serve bank-network, stream",
+    });
+    expect(early).toBe("waiting");
+    expect((await waiting).device.driverDeviceId).toBe("UDID-PLAIN");
+  });
+});
+
 describe("optional modules: HTTP routes", () => {
   const handler = (request: Request, identity: { readonly role: string }) =>
     Promise.resolve(Response.json({ path: new URL(request.url).pathname, role: identity.role }));
