@@ -110,10 +110,10 @@ interface Flight {
  * that arrives during a pass asks for one more, not one each.
  *
  * Every action that is attempted ends in `kick()`, whether it worked or not, so a request waiting
- * on a boot the pool started plans again either way; one declined before it began does not. A
- * boot or creation for a target or for a waiting request runs beside the pass, up to
- * `maxConcurrentBoots` at a time with the waiting requests' own, and asks for the next pass when
- * it ends.
+ * on a boot the pool started plans again either way; one declined before it began, or a creation
+ * the stop cancelled, does not. A boot or creation for a target or for a waiting request runs
+ * beside the pass, up to `maxConcurrentBoots` at a time with the waiting requests' own, and asks
+ * for the next pass when it ends.
  */
 export class WarmPool {
   readonly #logger: Logger;
