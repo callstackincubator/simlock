@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
+import { connect } from "node:net";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -185,6 +186,23 @@ interface Lane {
   readonly targets: Record<Platform, Target>;
 }
 
+/** why: a real-driver daemon with the pool's default config, and what it reports of each platform's catalog. */
+async function realDaemon(keepSeeds: boolean) {
+  await sweepStaleDeviceSets();
+  const env = await withDaemon({ driver: "real", keepSeeds });
+  const adbServerPort = env.adbServerPort;
+  if (adbServerPort === undefined) throw new Error("the real-SDK lane must allocate an adb port");
+  const reported = await env.cli(["catalog", "--json"], { timeout: QUERY_TIMEOUT });
+  expect(reported.code, `catalog failed: ${reported.stderr}`).toBe(0);
+  const platforms = (reported.json as { platforms: CatalogPlatform[] }).platforms;
+  const catalogOf = (platform: Platform): CatalogPlatform => {
+    const found = platforms.find((entry) => entry.platform === platform);
+    if (found === undefined) throw new Error(`simlock catalog reported no ${platform} platform`);
+    return found;
+  };
+  return { adbServerPort, catalogOf, env };
+}
+
 /**
  * why: a real-driver daemon whose pool targets one device of the newest runtime of each platform; with
  * `enabled: false` the config is rewritten and the daemon restarted with the pool off, so no
@@ -198,18 +216,7 @@ async function warmDaemon(
     readonly noTargets?: boolean;
   } = {},
 ): Promise<Lane> {
-  await sweepStaleDeviceSets();
-  const env = await withDaemon({ driver: "real", keepSeeds: options.keepSeeds === true });
-  const adbServerPort = env.adbServerPort;
-  if (adbServerPort === undefined) throw new Error("the real-SDK lane must allocate an adb port");
-  const reported = await env.cli(["catalog", "--json"], { timeout: QUERY_TIMEOUT });
-  expect(reported.code, `catalog failed: ${reported.stderr}`).toBe(0);
-  const platforms = (reported.json as { platforms: CatalogPlatform[] }).platforms;
-  const catalogOf = (platform: Platform): CatalogPlatform => {
-    const found = platforms.find((entry) => entry.platform === platform);
-    if (found === undefined) throw new Error(`simlock catalog reported no ${platform} platform`);
-    return found;
-  };
+  const { adbServerPort, catalogOf, env } = await realDaemon(options.keepSeeds === true);
   const targets = {
     android: targetFor(catalogOf("android"), "android"),
     ios: targetFor(catalogOf("ios"), "ios"),
@@ -529,6 +536,18 @@ async function expectSecondBootsRunning(
   ).toBeGreaterThan(0);
 }
 
+/** why: a plain TCP connect, the same test the allocator's probe makes: a listener answers it, a free port refuses. */
+function listening(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
 async function nuke(env: TestEnv): Promise<void> {
   await env.cli(["nuke", "--yes"], { timeout: 5 * MINUTE }).catch(() => undefined);
 }
@@ -781,6 +800,61 @@ describe(
           throw error;
         } finally {
           if (lane !== undefined) await nuke(lane.env);
+        }
+      },
+    );
+
+    it(
+      "a daemon stop while the warm pool's Android seed is booting ends at once with the emulator gone and no folder or adb server left, and a start after it readies the target's device",
+      { timeout: 25 * MINUTE },
+      async (context) => {
+        if (!installedAndroidImages()) {
+          context.skip(`Android is missing: no ${HOST_ABI} system image`);
+        }
+        let env: TestEnv | undefined;
+        try {
+          const started = await step("start a daemon with one Android target", 5 * MINUTE, () =>
+            realDaemon(false),
+          );
+          env = started.env;
+          const target = targetFor(started.catalogOf("android"), "android");
+          await step("write the target; the pool starts making the seed", 3 * MINUTE, () =>
+            writeWarmPool(started.env, { maxConcurrentBoots: 1, targets: [target] }),
+          );
+          const sources = join(started.env.home, "devices", "android", "sources");
+          // why: the emulator's log is written as the seed's emulator is started, so it marks a make that is past its folder and into its first boot.
+          await step("the seed's emulator is booting", 5 * MINUTE, () =>
+            waitFor(
+              () =>
+                existsSync(sources) &&
+                readdirSync(sources).some((seed) =>
+                  existsSync(join(sources, seed, "simlock.avd", "emulator.log")),
+                ),
+              { interval: 500, label: "the seed's emulator log", timeout: 5 * MINUTE },
+            ),
+          );
+
+          const stopped = await step("daemon stop", 2 * MINUTE, () =>
+            started.env.cli(["daemon", "stop"], { timeout: 2 * MINUTE }),
+          );
+
+          expect(stopped.code, `daemon stop failed: ${stopped.stderr}`).toBe(0);
+          const log = await readFile(started.env.logPath, "utf8");
+          expect(log).toContain("warm pool creation of a device was cancelled by the stop");
+          expect(readdirSync(sources), "sources/ holds no folder").toEqual([]);
+          for (const port of [5586, 5587, 8586, started.adbServerPort]) {
+            expect(await listening(port), `nothing listens on ${port}`).toBe(false);
+          }
+
+          await step("start again", 3 * MINUTE, () => started.env.startDaemon());
+          await step("the target's device is ready", READY_TIMEOUT, () =>
+            untilReadyReplacement(started.env, "android", ""),
+          );
+        } catch (error: unknown) {
+          if (env !== undefined) await diagnose(env);
+          throw error;
+        } finally {
+          if (env !== undefined) await nuke(env);
         }
       },
     );
