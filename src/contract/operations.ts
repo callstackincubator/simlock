@@ -48,6 +48,7 @@ import {
   driverPassthrough,
   leaseCancel,
   leaseGet,
+  leaseHandover,
   leaseList,
   leaseRelease,
   leaseReleaseAll,
@@ -93,6 +94,8 @@ export {
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   leaseRenew,
   leaseRelease,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  leaseHandover,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   driverPassthrough,
   LEASE_FILE_NAME_PATTERN,
@@ -232,6 +235,7 @@ export const OPERATIONS = {
   "lease.cancel": leaseCancel,
   "lease.renew": leaseRenew,
   "lease.release": leaseRelease,
+  "lease.handover": leaseHandover,
   "lease.list": leaseList,
   "lease.get": leaseGet,
   "driver.passthrough": driverPassthrough,

@@ -39,7 +39,7 @@ import {
   NoopLogger,
   type ProcessRunner,
 } from "../ports/index.js";
-import { createAuth, tokensOwner } from "../auth/index.js";
+import { createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import type { DispatcherOptions, DispatchSession } from "./dispatcher.js";
 import { Dispatcher } from "./dispatcher.js";
@@ -381,11 +381,11 @@ export async function buildDispatcher(
     quarantine: engine.core.quarantine,
     registry,
   });
-  const { tokens } = createAuth({
+  const { handovers, tokens } = createAuth({
     clock,
     config: { enabled: false, host: "127.0.0.1", port: 4700 },
     dataDirectory: "/",
-    database: (await openMemoryStateDatabase([tokensOwner])).database,
+    database: (await openMemoryStateDatabase([tokensOwner, handoversOwner])).database,
     filesystem,
     idGenerator: sequence(),
     keySetFetcher: new FakeKeySetFetcher(),
@@ -430,7 +430,7 @@ export async function buildDispatcher(
     reaper,
     registry,
     stalls: stallOptions(engine, driver, overrides),
-    ...(overrides.withoutTokens === true ? {} : { tokens }),
+    ...(overrides.withoutTokens === true ? {} : { handovers, tokens }),
     version: "1.2.3",
   });
   return {
@@ -448,6 +448,7 @@ export async function buildDispatcher(
       pressureStep = step;
     },
     state,
+    handovers,
     tokens,
   };
 }

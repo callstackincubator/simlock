@@ -301,6 +301,7 @@ export class GatewayDispatcher {
       "lease.request": this.#leaseRequest,
       "lease.renew": this.#leaseRenew,
       "lease.release": this.#leaseRelease,
+      "lease.handover": this.#leaseHandover,
       "lease.cancel": this.#leaseCancel,
       "lease.release-all": this.#leaseReleaseAll,
       "lease.release-run": this.#leaseReleaseRun,
@@ -768,6 +769,11 @@ export class GatewayDispatcher {
     this.#requireTtlWithinCap(input.ttlMs);
     return this.options.coordinator.renew(input.leaseId, input.ttlMs);
   };
+
+  #leaseHandover: Handler<"lease.handover"> = async () => ({
+    secret: "",
+    handover: { id: "", leaseId: "", createdAt: 0 },
+  });
 
   #leaseRelease: Handler<"lease.release"> = async (input) => {
     await this.options.coordinator.release(input.leaseId);

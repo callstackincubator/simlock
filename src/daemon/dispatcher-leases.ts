@@ -132,6 +132,11 @@ export class LeaseHandlers {
     }
   }
 
+  readonly leaseHandover: Handler<"lease.handover"> = async () => ({
+    secret: "",
+    handover: { id: "", leaseId: "", createdAt: 0 },
+  });
+
   readonly leaseRelease: Handler<"lease.release"> = async (input) => {
     await this.options.leases.release(input.leaseId, "explicit");
     return { leaseId: input.leaseId };

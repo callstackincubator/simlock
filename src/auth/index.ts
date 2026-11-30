@@ -15,6 +15,7 @@ import { AuthError, type AuthConfig, type AuthStrategyDefinition } from "./strat
 import { authStrategies } from "./strategies/index.js";
 import { AdminSecretManager } from "./admin-secret.js";
 import { AdminAuthenticationFailedError } from "./hello.js";
+import { HandoverStore, handoversOwner, type HandoverOperations } from "./handover-store.js";
 import { TokenStore, tokensOwner } from "./token-store.js";
 import { isExpired, type TokenOperations } from "./tokens.js";
 
@@ -22,7 +23,8 @@ export { AuthError } from "./strategy.js";
 export type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
 export type { Identity } from "./identity.js";
 export type { TokenOperations, TokenRole } from "./tokens.js";
-export { authStrategies, tokensOwner };
+export type { HandoverOperations, HandoverRecord } from "./handover-store.js";
+export { authStrategies, handoversOwner, tokensOwner };
 export { AdminAuthenticationFailedError, resolveAgentRole } from "./hello.js";
 export type { SessionRoleResolver } from "./hello.js";
 
@@ -56,6 +58,7 @@ export interface Auth {
     claimedWorkerId: string | undefined,
   ): Promise<UplinkAnswer>;
   readonly tokens: TokenOperations;
+  readonly handovers: HandoverOperations;
   readonly adminSecret: { persist(): Promise<void>; remove(): Promise<void> };
 }
 
@@ -64,6 +67,12 @@ export function createAuthFrom(
   options: AuthOptions,
 ): Auth {
   const store = new TokenStore({
+    clock: options.clock,
+    database: options.database,
+    idGenerator: options.idGenerator,
+    secrets: options.secrets,
+  });
+  const handovers = new HandoverStore({
     clock: options.clock,
     database: options.database,
     idGenerator: options.idGenerator,
@@ -126,6 +135,10 @@ export function createAuthFrom(
       list: () => store.list(),
       revoke: (id) => store.revoke(id),
       verify: (secret) => store.verify(secret),
+    },
+    handovers: {
+      create: (lease) => handovers.create(lease),
+      verify: (secret) => handovers.verify(secret),
     },
     adminSecret: {
       persist: () => adminSecret.persist(),

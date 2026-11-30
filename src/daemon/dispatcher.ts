@@ -72,6 +72,7 @@ export class Dispatcher {
       "lease.cancel": this.#leases.leaseCancel,
       "lease.renew": this.#leases.leaseRenew,
       "lease.release": this.#leases.leaseRelease,
+      "lease.handover": this.#leases.leaseHandover,
       "lease.list": this.#leases.leaseList,
       "lease.get": this.#leases.leaseGet,
       "driver.passthrough": this.#exec.driverPassthrough,
