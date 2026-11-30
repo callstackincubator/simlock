@@ -57,6 +57,7 @@ export class LeaseNoticeBuffer {
   }
 
   /** why: a renew passes the lease's grant time, so it takes only that grant's notices and leaves an earlier lease's with the same id buffered (ADR 0098 §3). */
+  // fallow-ignore-next-line unused-class-member -- called through the app's notice port.
   drain(leaseId: string, grantedAt: number): LeaseNotice[] {
     const buffered = this.#buffered.get(leaseId) ?? [];
     const rest = buffered.filter((stamped) => stamped.grantedAt !== grantedAt);
