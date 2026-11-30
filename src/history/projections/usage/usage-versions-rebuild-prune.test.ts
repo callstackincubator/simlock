@@ -116,7 +116,7 @@ describe("usage projection: rebuild", () => {
     execOn(path, "ALTER TABLE minute_rows DROP COLUMN knownMs");
 
   it("a rebuild given rebuildBatch 10 replays 25 events in three batches of 10, 10 and 5, each in its own turn of the event loop", async () => {
-    // why: the three tests below need three batches, so at the default batch of 1,000 each writes 2,100 events, one transaction each (#1911).
+    // why: the three tests below each need two or more batches (this one three, the stop test stops after the first, the throw test fails in the second), so at the default batch of 1,000 each would write 2,100 events in one transaction (#1911).
     let turn = 0;
     const turns: number[] = [];
     const recorded = (check: boolean): HistoryProjectionDefinition => ({
@@ -239,16 +239,23 @@ describe("usage projection: rebuild", () => {
       start: false,
     });
     const starting = second.history.start();
+    let stoppedAtTurn = 0;
     const stopping = new Promise<void>((resolve) => {
+      let turn = 0;
       const wait = (): void => {
+        turn += 1;
         const status = second.history.status();
-        if (status.opened && status.rebuiltAt === undefined)
-          void second.history.stop().then(resolve);
-        else setImmediate(wait);
+        // why: the second turn after the file opens is after batch one commits and before the last batch (each batch is one turn).
+        if (status.opened && status.rebuiltAt === undefined) stoppedAtTurn += 1;
+        if (stoppedAtTurn === 2) void second.history.stop().then(resolve);
+        else if (turn < 1000) setImmediate(wait);
+        else resolve();
       };
       setImmediate(wait);
     });
     await Promise.all([starting, stopping]);
+    expect(stoppedAtTurn).toBe(2);
+    expect(second.history.status()).not.toHaveProperty("rebuiltAt");
 
     const third = await rig({ at: T0 + 2 * MIN, directory: first.directory });
     expect(third.history.status().rebuiltAt).toBe(T0 + 2 * MIN);
