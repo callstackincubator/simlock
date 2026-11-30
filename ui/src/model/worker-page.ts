@@ -430,6 +430,12 @@ function leaseIdOnPage(worker: WorkerView, id: string, listed: ReadonlySet<strin
   return listed.has(qualified) ? qualified : id;
 }
 
+function tagsLine(device: WorkerDevice): string | undefined {
+  return device.tags === undefined || device.tags.length === 0
+    ? undefined
+    : `tags ${device.tags.join(", ")}`;
+}
+
 function deviceRow(
   device: WorkerDevice,
   worker: WorkerView,
@@ -455,10 +461,7 @@ function deviceRow(
     ...defined({
       timeNote: timeNoteOf(device, entered),
       udid: device.physical ? device.driverDeviceId : undefined,
-      tags:
-        device.tags === undefined || device.tags.length === 0
-          ? undefined
-          : `tags ${device.tags.join(", ")}`,
+      tags: tagsLine(device),
       baseline:
         device.spec.baseline === undefined
           ? undefined

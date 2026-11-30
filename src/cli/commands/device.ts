@@ -63,6 +63,19 @@ function parseDeviceArgs(
     throw new UsageError(withHelpHint(`device ${command} takes exactly one <id>`));
   }
   if (command === "remove") return { id, json, platform: undefined, tags: undefined };
+  return parseAddArgs(id, json, values);
+}
+
+function parseAddArgs(
+  id: string,
+  json: boolean,
+  values: Readonly<Record<string, unknown>>,
+): {
+  readonly id: string;
+  readonly json: boolean;
+  readonly platform: "ios" | "android";
+  readonly tags: readonly string[] | undefined;
+} {
   if (values.platform !== "ios" && values.platform !== "android") {
     throw new UsageError(
       withHelpHint(
