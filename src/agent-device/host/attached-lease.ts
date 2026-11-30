@@ -341,9 +341,7 @@ export class AttachedLeases {
     // why: the registry check, the read of the lease's grant and the attach's record are one step, so an open on a lease that ended is refused here and none outlives the lease.
     const attach = target.live() ? this.#attach(target) : undefined;
     if (classifyCall(call.method, call.params) !== "allocate") {
-      return attach === undefined
-        ? send(carried(request, call.text))
-        : attach.pass(carried(request, call.text), tenant, call, send);
+      return passed(attach, request, call, tenant, send);
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
@@ -372,6 +370,18 @@ export class AttachedLeases {
     }
     return attach;
   }
+}
+
+// why: a call that is not an allocate goes on as it came, and the attach of its lease, when there is one, sees it.
+function passed(
+  attach: Attach | undefined,
+  request: Request,
+  call: Call,
+  tenant: string,
+  send: Send,
+): Promise<Response> {
+  const own = carried(request, call.text);
+  return attach === undefined ? send(own) : attach.pass(own, tenant, call, send);
 }
 
 function keyOf(lease: { readonly leaseId: string; readonly grantedAt: number }): string {
