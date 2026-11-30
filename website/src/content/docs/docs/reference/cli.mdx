@@ -174,6 +174,26 @@ simlock lease renew <lease-id> [--ttl <duration>]
 
 Prints the renewed lease as one JSON line.
 
+### simlock lease handover
+
+Make a credential for one lease that you can give to an agent you do not fully trust. Only the lease's owner, or an operator, can make one. Make it after the lease is granted: the grant never carries a secret.
+
+```text
+simlock lease handover <lease-id>
+```
+
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `<lease-id>` | The lease to hand over. Required. | — |
+
+Prints one JSON line with the secret, shown once, and the handover:
+
+```json
+{"secret":"slk_c3…","handover":{"id":"hov_77","leaseId":"lse_4b2e","createdAt":1790000000000}}
+```
+
+Give the secret to the agent as its `SIMLOCK_TOKEN`, with `--url` for a farm. With it the agent can read, renew, release and rotate that one lease, and use its screen stream, input, tunnels and files. It is refused `exec`, every other lease, new leases, another handover and every admin command. It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. You can make more than one for a lease, and each is its own. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
+
 ## simlock release
 
 Give a lease back. The command returns as soon as the lease ends; the device is cleaned in the background. See [Keep a device for a long task](/simlock/docs/using-devices/keep-a-device).
@@ -877,7 +897,7 @@ Most output is JSON lines, so agents and scripts can read it.
 
 | Stream | What goes there |
 | --- | --- |
-| stdout | The command's result. JSON by default, one line, for `lease`, `lease renew`, `release`, `list`, `events`, `cleanup`, `doctor`, `nuke`, `config`, `config get`, `token`, `component`, and `worker drain`, `undrain` and `remove`. A text view by default, with `--json` for one JSON line, for `status`, `catalog`, `stats`, `whoami`, `daemon`, `worker list`, `alerts test`, `device` and `warm forget`. `list --requests`, `config set` and `lease --export-env` print text only. |
+| stdout | The command's result. JSON by default, one line, for `lease`, `lease renew`, `lease handover`, `release`, `list`, `events`, `cleanup`, `doctor`, `nuke`, `config`, `config get`, `token`, `component`, and `worker drain`, `undrain` and `remove`. A text view by default, with `--json` for one JSON line, for `status`, `catalog`, `stats`, `whoami`, `daemon`, `worker list`, `alerts test`, `device` and `warm forget`. `list --requests`, `config set` and `lease --export-env` print text only. |
 | stderr | Progress and notices as JSON lines, and the error line when a command fails. `doctor` also writes the findings you must act on here as text. |
 
 A lease in progress writes lines like these to stderr:

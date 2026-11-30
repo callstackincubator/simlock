@@ -82,6 +82,8 @@ export type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRecord,
   LeaseRequestInput,

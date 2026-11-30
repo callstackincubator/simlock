@@ -74,6 +74,8 @@ import type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRequestInput,
   ListGetInput,
@@ -189,6 +191,10 @@ class SimlockClientImpl {
 
   releaseRunLeases(input: LeaseReleaseRunInput): Promise<LeaseReleaseRunOutput> {
     return this.#call("lease.release-run", this.#parseInput("lease.release-run", input));
+  }
+
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput> {
+    return this.#call("lease.handover", input);
   }
 
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord> {
