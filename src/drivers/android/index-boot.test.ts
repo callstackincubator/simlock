@@ -572,7 +572,7 @@ describe("AndroidDriver", () => {
         const handle = originalSpawn(command, args, options);
         if (command !== binaries.emulator || !args.includes("-avd")) return handle;
         handle.kill("SIGKILL");
-        // why: whichever way the driver keeps the emulator's output (a log file or a pipe), it gets these lines.
+        // why: the driver keeps the emulator's output in the log file it passes as `stdio.file`, so the lines go there.
         const written =
           typeof options?.stdio === "object"
             ? harness.filesystem.writeFileAtomic(options.stdio.file, `${output.join("\n")}\n`)
