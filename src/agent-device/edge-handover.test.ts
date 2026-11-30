@@ -560,6 +560,24 @@ describe("the agent-device front under a handover credential", () => {
         })
       ).status,
     ).toBe(401);
+
+    const phones = await setUpWithPhone();
+    const phoneOwner = sessionFor(principals.one);
+    const phoneGrant = await phones.daemon.dispatch(
+      "lease.request",
+      { physical: true, platform: "android", requesterId: "coordinator" },
+      phoneOwner,
+    );
+    const phoneSecret = await handedOverLease(phones, phoneGrant.lease.id);
+    const { platform: _android, ...phoneOpen } = allocateParams(1);
+    await rpc(phones, "agent_device.lease.allocate", phoneOpen, { token: phoneSecret });
+    expect(phones.phone.leases.has(hex(1))).toBe(true);
+
+    await phones.daemon.dispatch("lease.release", { leaseId: phoneGrant.lease.id }, phoneOwner);
+
+    await expect.poll(() => phones.phone.leases.has(hex(1))).toBe(false);
+    expect(phones.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
+    expect((await runCommand(phones, "snapshot", 1, {}, { token: phoneSecret })).status).toBe(401);
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
