@@ -393,6 +393,88 @@ describe("opening Enrol phone…", () => {
   });
 });
 
+describe("the Enrol dialog's list", () => {
+  const LISTED = [
+    { id: "00008110-001A2B3C4D5E", platform: "ios" },
+    { id: "R5CT1234ABC", platform: "android" },
+  ] as const;
+
+  async function openEnrol(attached: Routes[string]) {
+    const view = renderConsole({
+      mode: "worker",
+      path: "/fleet/wrk_1",
+      routes: {
+        "/v1/attached-phones": attached,
+        "/v1/workers": { body: { workers: [HOST] } },
+        "POST /v1/devices": { body: enrolledPhone({ id: "dev_x" }) },
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    return { dialog: await screen.findByRole("dialog", { name: "Enrol a phone" }), view };
+  }
+
+  it("lists the phones with the first chosen, or the empty line, an unreadable platform, a refused read or the loading line, always with Another id, whose empty id keeps Enrol disabled", async () => {
+    const phones = await openEnrol({ body: attachedPhones({ phones: [...LISTED] }) });
+    const [first, second, other] = await within(phones.dialog).findAllByRole("radio");
+    expect(phones.dialog).toHaveTextContent("iOS 00008110-001A2B3C4D5E");
+    expect(phones.dialog).toHaveTextContent("Android R5CT1234ABC");
+    expect([first, second, other].map((radio) => (radio as HTMLInputElement).checked)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(within(phones.dialog).getByRole("button", { name: "Enrol" })).toBeEnabled();
+    phones.view.unmount();
+
+    const none = await openEnrol({ body: attachedPhones() });
+    expect(
+      await within(none.dialog).findByText("No phone without a record is plugged in."),
+    ).toBeVisible();
+    expect(within(none.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
+    expect(none.dialog).toHaveTextContent(
+      "The UDID from xcrun devicectl list devices, the serial from adb devices -l, or a network phone's address.",
+    );
+    const enrol = within(none.dialog).getByRole("button", { name: "Enrol" });
+    expect(enrol).toBeDisabled();
+    await none.view.user.click(within(none.dialog).getByRole("radio", { name: "Android" }));
+    await none.view.user.type(within(none.dialog).getByRole("textbox", { name: "Phone id" }), "x");
+    expect(enrol).toBeEnabled();
+    none.view.unmount();
+
+    const unreadable = await openEnrol({
+      body: attachedPhones({
+        phones: [LISTED[0]],
+        unreadable: [
+          { message: "could not read the device list (adb devices -l)", platform: "android" },
+        ],
+      }),
+    });
+    expect(
+      await within(unreadable.dialog).findByText(
+        "Android phones could not be listed: could not read the device list (adb devices -l)",
+      ),
+    ).toBeVisible();
+    expect(unreadable.dialog).toHaveTextContent("iOS 00008110-001A2B3C4D5E");
+    unreadable.view.unmount();
+
+    const refused = await openEnrol({ status: 404 });
+    expect(await within(refused.dialog).findByText("The daemon answered 404")).toBeVisible();
+    expect(within(refused.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
+    await refused.view.user.type(
+      within(refused.dialog).getByRole("textbox", { name: "Phone id" }),
+      "00008110-001A",
+    );
+    await refused.view.user.click(within(refused.dialog).getByRole("button", { name: "Enrol" }));
+    await waitFor(() => expect(refused.view.callsTo("POST", "/v1/devices")).toHaveLength(1));
+    refused.view.unmount();
+
+    const loading = await openEnrol(() => new Promise(() => undefined));
+    expect(within(loading.dialog).getByText("Looking for phones…")).toBeVisible();
+    expect(within(loading.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
+    expect(loading.view.callsTo("POST", "/v1/devices")).toHaveLength(0);
+  });
+});
+
 describe("Remove phone", () => {
   const ENROLLED = device({
     driverDeviceId: "00008110-001A",
