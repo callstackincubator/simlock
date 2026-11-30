@@ -97,6 +97,27 @@ async function hangUpOnOpen(refusing: boolean): Promise<void> {
   await nextOpenWorks(hungUp, dropped.secret);
 }
 
+// why: an open whose reply is lost, with the lease made and with the allocate answered by something that is not a reply.
+async function lostReplyOpens(): Promise<void> {
+  const badGateway = "<html>bad gateway</html>";
+  const lostReplies = [
+    (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
+    (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
+  ];
+  for (const lose of lostReplies) {
+    const lost = await setUp();
+    lost.fake.enforceIssuedIds();
+    const mute = await handedOver(lost);
+    lose(lost.fake);
+    const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
+    expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
+    expect(lost.fake.leases.has(hex(1))).toBe(false);
+    expect(allocatesReceived(lost, 1)).toHaveLength(2);
+    expect(released(lost, 1)).toHaveLength(1);
+    await nextOpenWorks(lost, mute.secret);
+  }
+}
+
 describe("the agent-device front under a handover credential", () => {
   it("B10: open attaches agent-device on the handed-over lease's device, leases nothing and keeps the platform, backend and retainOnClose", async () => {
     const rig = await setUp();
@@ -181,23 +202,7 @@ describe("the agent-device front under a handover credential", () => {
     const hangUps = [false, true];
     for (const refusing of hangUps) await hangUpOnOpen(refusing);
 
-    const badGateway = "<html>bad gateway</html>";
-    const lostReplies = [
-      (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
-      (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
-    ];
-    for (const lose of lostReplies) {
-      const lost = await setUp();
-      lost.fake.enforceIssuedIds();
-      const mute = await handedOver(lost);
-      lose(lost.fake);
-      const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
-      expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
-      expect(lost.fake.leases.has(hex(1))).toBe(false);
-      expect(allocatesReceived(lost, 1)).toHaveLength(2);
-      expect(released(lost, 1)).toHaveLength(1);
-      await nextOpenWorks(lost, mute.secret);
-    }
+    await lostReplyOpens();
 
     const issued = await setUp();
     issued.fake.enforceIssuedIds();

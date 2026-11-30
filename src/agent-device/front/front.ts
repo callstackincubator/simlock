@@ -419,6 +419,17 @@ function namesLease(context: FrontContext, request: Request, probe: boolean): bo
   );
 }
 
+function unavailableReply(
+  context: FrontContext,
+  request: Request,
+  status: LinkStatus,
+  probe: boolean,
+): Response | undefined {
+  if (status.state !== "unavailable" || namesLease(context, request, probe)) return undefined;
+  const reply = notAvailable(status.reason, status.retriable);
+  return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, undefined);
+}
+
 function beforeOpen(context: FrontContext): boolean {
   return context.scoped !== undefined && context.scoped.agentDeviceLeaseId === undefined;
 }
@@ -432,10 +443,8 @@ async function handlePlain(
   const status = await context.link.status(undefined, identity);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const probe = request.method === "GET" && path === "/health";
-  if (status.state === "unavailable" && !namesLease(context, request, probe)) {
-    const reply = notAvailable(status.reason, status.retriable);
-    return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, undefined);
-  }
+  const down = unavailableReply(context, request, status, probe);
+  if (down !== undefined) return down;
   if (!isKnownRoute(request.method, path)) {
     return frontReply(refusal(`refused: unknown route ${request.method} ${path}`, 404), undefined);
   }
