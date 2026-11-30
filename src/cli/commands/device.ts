@@ -5,7 +5,7 @@ import { commandArgs, subcommandOrUsage, UsageError, withHelpHint } from "../arg
 import type { CommandContext } from "../tree.js";
 
 const DEVICE_USAGE =
-  "Usage: simlock device add --platform <ios|android> <id> [--json]\n" +
+  "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
   "       simlock device remove <id> [--json]\n";
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
@@ -26,7 +26,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const { line, result } =
       parsed.platform === undefined
         ? await removeDevice(client, parsed.id)
-        : await addDevice(client, parsed.id, parsed.platform);
+        : await addDevice(client, parsed.id, parsed.platform, parsed.tags);
     environment.stdout.write(`${parsed.json ? JSON.stringify(result) : line}\n`);
     return 0;
   } finally {
@@ -42,12 +42,15 @@ function parseDeviceArgs(
       readonly id: string;
       readonly json: boolean;
       readonly platform: "ios" | "android" | undefined;
+      readonly tags: readonly string[] | undefined;
     }
   | "help" {
   const values = commandArgs(argv, {
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },
-    ...(command === "add" ? { platform: { type: "string" as const } } : {}),
+    ...(command === "add"
+      ? { platform: { type: "string" as const }, tags: { type: "string" as const } }
+      : {}),
   });
   if (values.help) return "help";
   const [id, ...extra] = values.positionals;
@@ -55,7 +58,7 @@ function parseDeviceArgs(
     throw new UsageError(withHelpHint(`device ${command} takes exactly one <id>`));
   }
   const json = values.json === true;
-  if (command === "remove") return { id, json, platform: undefined };
+  if (command === "remove") return { id, json, platform: undefined, tags: undefined };
   if (values.platform !== "ios" && values.platform !== "android") {
     throw new UsageError(
       withHelpHint(
@@ -63,15 +66,29 @@ function parseDeviceArgs(
       ),
     );
   }
-  return { id, json, platform: values.platform };
+  return {
+    id,
+    json,
+    platform: values.platform,
+    tags: typeof values.tags === "string" ? splitTags(values.tags) : undefined,
+  };
+}
+
+function splitTags(text: string): string[] {
+  return text === "" ? [] : text.split(",");
 }
 
 async function addDevice(
   client: SimlockAdminClient,
   id: string,
   platform: "ios" | "android",
+  tags: readonly string[] | undefined,
 ): Promise<{ readonly line: string; readonly result: unknown }> {
-  const result = await client.addDevice({ id, platform });
+  const result = await client.addDevice({
+    id,
+    platform,
+    ...(tags === undefined ? {} : { tags: [...tags] }),
+  });
   return { line: describeEnrolled(result), result };
 }
 

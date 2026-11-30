@@ -150,7 +150,11 @@ export class PhysicalEnrollment {
       }
       const device = await this.options.decisions.run(() => {
         this.#requireOneRecord(platform, id, again);
-        return this.options.registry.reenrollPhysical(existing.id, { ...again, platform });
+        return this.options.registry.reenrollPhysical(existing.id, {
+          ...again,
+          platform,
+          ...(tags === undefined ? {} : { tags }),
+        });
       });
       this.options.physicalDeviceReady?.(device.id);
       return { device, reenrolled: true };

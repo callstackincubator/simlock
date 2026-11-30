@@ -37,7 +37,7 @@ Commands:
   baseline list [--json]      List the baselines on this worker
   baseline remove <name> [--yes]
                               Delete a baseline nobody uses
-  device add --platform <ios|android> <id> [--json]
+  device add --platform <ios|android> [--tags <a,b>] <id> [--json]
                               Enrol a physical device plugged into this host
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
   rotate <orientation> [--lease <id>]
