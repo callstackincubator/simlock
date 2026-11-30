@@ -1,0 +1,35 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import { recordingRegistry } from "../helpers/recording-registry.js";
+import { waitFor } from "../helpers/wait.js";
+import { startDaemon } from "./fixtures.js";
+
+// why: the Playwright console lane's daemons start from `startDaemon`, which copies `process.env` into theirs, so pointing the registry here shows whether the version check asks npm (#1885).
+describe("the console lane's daemons", () => {
+  let registry: Awaited<ReturnType<typeof recordingRegistry>> | undefined;
+  const before = process.env.npm_config_registry;
+
+  afterEach(async () => {
+    if (before === undefined) delete process.env.npm_config_registry;
+    else process.env.npm_config_registry = before;
+    await registry?.close();
+  });
+
+  it("ask no npm registry for the latest Simlock, worker and gateway alike", async () => {
+    registry = await recordingRegistry();
+    process.env.npm_config_registry = registry.url;
+    const paths = registry.paths;
+    let worker: Awaited<ReturnType<typeof startDaemon>> | undefined;
+    let gateway: Awaited<ReturnType<typeof startDaemon>> | undefined;
+    try {
+      worker = await startDaemon("worker");
+      gateway = await startDaemon("gateway");
+      // why: npm boots and asks within a few seconds of the start, so a daemon that asks shows a path inside this window.
+      await waitFor(() => paths.length >= 2, { timeout: 10_000 }).catch(() => undefined);
+      expect(paths).toEqual([]);
+    } finally {
+      await worker?.dispose();
+      await gateway?.dispose();
+    }
+  });
+});
