@@ -6,7 +6,7 @@ import type { MenuEntry } from "../ds";
 import type { LoadView } from "../ds/loaded";
 import type { Paging } from "../ds/pager";
 import type { LeaseDetails, LeaseList, TokenList } from "../model/leases";
-import { enrolActions, workerActions } from "../model/actions";
+import { deviceActions, enrolActions, workerActions } from "../model/actions";
 import { listSearch, readQuery, TABLE_SIZES, writeQuery } from "../model/paging";
 import { type FleetAddress, fleetAddress } from "../model/paths";
 import {
@@ -95,6 +95,25 @@ export function useWorkerPageMenu(page: WorkerPage): readonly MenuEntry[] {
     ),
     ...enrolActions({ id: page.id, name: page.title }, mode),
   ]);
+}
+
+// why: a device row's and the drawer's actions read the one list of actions a device offers (ADR 0037 §3).
+export function useDeviceActions(workerId: string): (device: DeviceRow) => readonly MenuEntry[] {
+  const { entries } = useActions();
+  const mode = useDaemonMode();
+  return (device) =>
+    entries(
+      deviceActions(
+        {
+          key: `${workerId}/${device.id}`,
+          model: device.model,
+          physical: device.physical,
+          state: device.state,
+          udid: device.udid,
+        },
+        mode,
+      ),
+    );
 }
 
 export interface WorkerPageView extends WorkerPage {
