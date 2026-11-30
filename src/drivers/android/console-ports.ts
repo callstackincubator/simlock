@@ -93,7 +93,7 @@ class PortAllocator {
   }
 }
 
-async function consolePortsInUse(tcpProbe: TcpProbe, consolePort: number): Promise<boolean> {
+export async function consolePortsInUse(tcpProbe: TcpProbe, consolePort: number): Promise<boolean> {
   const listening = await Promise.all([
     tcpProbe.isListening(consolePort),
     tcpProbe.isListening(consolePort + 1),
