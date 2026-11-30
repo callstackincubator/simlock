@@ -55,6 +55,8 @@ export interface ProvisionDeviceOptions {
   readonly label?: string;
   readonly onProgress?: (progress: ProvisionProgress) => void;
   readonly reservation: CapacityReservation;
+  /** why: the warm pool's stop cancels a creation still inside the driver; a lease request passes none. */
+  readonly signal?: AbortSignal;
 }
 
 /** Provisions a new driver device, registers it, and makes it ready. */
@@ -136,7 +138,10 @@ export class DeviceProvisioner {
         stage: "provisioning",
         etaMs: driver.estimate({ operation: "provision" }, spec),
       });
-      driverDevice = await driver.provision(spec, source === undefined ? undefined : { source });
+      driverDevice = await driver.provision(spec, {
+        ...(source === undefined ? {} : { source }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
     } catch (error: unknown) {
       releaseClaim();
       made.hold();

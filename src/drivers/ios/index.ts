@@ -382,7 +382,7 @@ export class IosSimctlDriver implements Driver {
 
   async provision(
     spec: VirtualSpec,
-    options?: { readonly source?: string },
+    options?: { readonly source?: string; readonly signal?: AbortSignal },
   ): Promise<DriverDevice> {
     requireIosPlatform(spec.platform);
     const resolved = await this.#catalog.resolvedSpec(spec);
