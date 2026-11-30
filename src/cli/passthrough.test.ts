@@ -1,6 +1,8 @@
-import { constants } from "node:os";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { spawnPassthrough } from "./passthrough.js";
 
@@ -14,10 +16,25 @@ const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 // why: Windows has no POSIX signals: a tool is ended outright and its exit code is not 128 plus a signal.
 const signalTest = it.skipIf(process.platform === "win32");
 
+const toolDirs: string[] = [];
+
+// why: the tool writes `ready` once its handlers exist and ends 200 ms after the test removes it, so
+// a signal never races the tool's start or its exit; the 15 s guard ends a tool a failed test orphaned.
+function signalTool() {
+  const dir = mkdtempSync(join(tmpdir(), "simlock-passthrough-"));
+  toolDirs.push(dir);
+  const ready = join(dir, "ready");
+  const script = `${startsLate}const fs=require("node:fs");process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));fs.writeFileSync(${JSON.stringify(ready)},"");setTimeout(()=>process.exit(1),15000);const poll=setInterval(()=>{if(fs.existsSync(${JSON.stringify(ready)}))return;clearInterval(poll);setTimeout(()=>process.exit(0),200)},20)`;
+  const untilReady = () =>
+    vi.waitFor(() => expect(existsSync(ready)).toBe(true), { interval: 10, timeout: 10_000 });
+  return { ready, script, untilReady };
+}
+
 describe("spawnPassthrough", () => {
   const originalPort = process.env.ANDROID_ADB_SERVER_PORT;
 
   afterEach(() => {
+    for (const dir of toolDirs.splice(0)) rmSync(dir, { force: true, recursive: true });
     if (originalPort === undefined) delete process.env.ANDROID_ADB_SERVER_PORT;
     else process.env.ANDROID_ADB_SERVER_PORT = originalPort;
   });
@@ -76,17 +93,18 @@ describe("spawnPassthrough", () => {
   signalTest(
     "passes a SIGTERM on as SIGINT to `simctl io recordVideo`, the only signal it finalizes its file on, when the tool starts late",
     async () => {
-      const tool = `${startsLate}process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
+      const { ready, script, untilReady } = signalTool();
       const known = new Set(process.listeners("SIGTERM"));
       const done = spawnPassthrough({
-        args: ["-e", tool, "io", "recordVideo"],
+        args: ["-e", script, "io", "recordVideo"],
         command: process.execPath,
         env: {},
       });
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await untilReady();
       for (const listener of process.listeners("SIGTERM").filter((l) => !known.has(l))) {
         listener("SIGTERM");
       }
+      rmSync(ready);
       expect(await done).toBe(40);
     },
   );
@@ -94,15 +112,15 @@ describe("spawnPassthrough", () => {
   signalTest(
     "forwards SIGINT to its tool only when stdin is not a terminal, and keeps a SIGINT listener either way, SIGTERM always forwarded, when the tool starts late",
     async () => {
-      const tool = `${startsLate}process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));setTimeout(()=>process.exit(0),1500)`;
+      const { ready, script, untilReady } = signalTool();
       const original = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
       // why: a signal is delivered to our own handler only, so other listeners of the test process never run.
       const deliver = async (isTTY: boolean, signal: "SIGINT" | "SIGTERM") => {
         Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: isTTY });
         const known = new Set(process.listeners(signal));
-        const done = spawnPassthrough(nodeCommand(tool));
-        // why: the handlers are installed after the spawn's dynamic imports, and the tool needs time to install its own.
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        const done = spawnPassthrough(nodeCommand(script));
+        // why: the handlers are installed after the spawn's dynamic imports, and the tool installs its own before it writes `ready`.
+        await untilReady();
         const ours = process.listeners(signal).filter((listener) => !known.has(listener));
         // why: without our listener Node's default ends the CLI on the signal, orphaning a tool that still has to flush.
         expect(
@@ -110,6 +128,7 @@ describe("spawnPassthrough", () => {
           `${signal} listener installed (stdin terminal: ${String(isTTY)})`,
         ).toHaveLength(1);
         for (const listener of ours) listener(signal);
+        rmSync(ready);
         return done;
       };
       try {
