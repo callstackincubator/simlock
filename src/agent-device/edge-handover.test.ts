@@ -72,6 +72,9 @@ const nextOpenWorks = async (rig: Rig, secret: string) => {
   expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
 };
 
+const alreadyOpen = (id: string) =>
+  refusal(`refused: lease ${id} is already open in agent-device; close it first`);
+
 // why: the agent hangs up on an open that agent-device then makes a lease for, and on one it then refuses.
 async function hangUpOnOpen(refusing: boolean): Promise<void> {
   const hungUp = await setUp();
@@ -100,9 +103,20 @@ async function hangUpOnOpen(refusing: boolean): Promise<void> {
 // why: an open whose reply is lost, with the lease made and with the allocate answered by something that is not a reply.
 async function lostReplyOpens(): Promise<void> {
   const badGateway = "<html>bad gateway</html>";
+  // why: the proxy cuts an allocate it waited on too long and answers an RPC error while agent-device goes on to make the lease.
+  const timedOut = JSON.stringify({
+    error: {
+      code: -32_000,
+      data: { code: "COMMAND_FAILED", message: "upstream timed out" },
+      message: "upstream timed out",
+    },
+    id: 1,
+    jsonrpc: "2.0",
+  });
   const lostReplies = [
     (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: badGateway }),
     (fake: Rig["fake"]) => fake.answerNextAllocateWith(badGateway),
+    (fake: Rig["fake"]) => fake.scriptAllocates({ lostReply: timedOut }),
   ];
   for (const lose of lostReplies) {
     const lost = await setUp();
@@ -139,8 +153,6 @@ describe("the agent-device front under a handover credential", () => {
     });
     expect(allocatesReceived(rig)).toHaveLength(1);
 
-    const alreadyOpen = (id: string) =>
-      refusal(`refused: lease ${id} is already open in agent-device; close it first`);
     const second = await envelopeOf(
       await rpc(rig, "agent_device.lease.allocate", allocateParams(2), { token: secret }),
     );
@@ -203,6 +215,30 @@ describe("the agent-device front under a handover credential", () => {
     for (const refusing of hangUps) await hangUpOnOpen(refusing);
 
     await lostReplyOpens();
+
+    // why: the owner's allocate under L1's id has been forwarded and agent-device has not answered, so neither the owner's map nor the record holds it yet.
+    const waitingOwner = await setUp();
+    const ownerOpening = track(
+      (async () => {
+        waitingOwner.fake.holdAllocate();
+        return rpc(waitingOwner, "agent_device.lease.allocate", allocateParams(1), {
+          token: secrets.one,
+        });
+      })(),
+    );
+    await expect.poll(() => allocatesReceived(waitingOwner, 1).length).toBe(1);
+    const waitingSecret = await handedOverLease(waitingOwner, hex(1));
+    for (const id of [2, 1]) {
+      const attempt = track(opens(waitingOwner, waitingSecret, id));
+      // why: a refusal answers at once; an open sent on would wait for the held allocate.
+      await expect.poll(() => attempt.done(), { timeout: 2_000 }).toBe(true);
+      expect((await envelopeOf(await attempt.promise)).error).toMatchObject(alreadyOpen(hex(1)));
+    }
+    expect(allocatesReceived(waitingOwner)).toHaveLength(1);
+    waitingOwner.fake.letAllocateGo();
+    expect((await envelopeOf(await ownerOpening.promise)).result).toMatchObject({ ok: true });
+    expect(waitingOwner.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
+    expect(waitingOwner.fake.leases.has(hex(1))).toBe(true);
 
     const issued = await setUp();
     issued.fake.enforceIssuedIds();

@@ -43,8 +43,8 @@ function createAgentDeviceEdgeParts(
 ): AgentDeviceEdgeParts {
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
-  const simulatorAttached = new AttachedLeases(upstream, clock);
-  const phoneAttached = new AttachedLeases(phoneUpstream, clock);
+  const simulatorAttached = new AttachedLeases(upstream, clock, simulatorRecord);
+  const phoneAttached = new AttachedLeases(phoneUpstream, clock, phoneRecord);
   return {
     attached: new AttachedMap(),
     leaseEnds: [

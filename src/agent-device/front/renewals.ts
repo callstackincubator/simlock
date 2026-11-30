@@ -1,7 +1,7 @@
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
 import type { Clock } from "../../ports/index.js";
-import { simlockIdOf, type FrontContext } from "./context.js";
+import { dropAttachedWhenRefused, simlockIdOf, type FrontContext } from "./context.js";
 import { errorMessage } from "../../shared/index.js";
 
 export type RenewOutcome =
@@ -38,14 +38,7 @@ export async function renewLease(
     return { kind: "renewed" };
   } catch (error) {
     const code = mapError(error).code;
-    // why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes with the answer.
-    if (
-      entry.identity.scope !== undefined &&
-      (code === "UNAUTHENTICATED" || code === "UNKNOWN_LEASE")
-    ) {
-      context.attached.drop(entry.identity.scope);
-      return { kind: "gone" };
-    }
+    if (dropAttachedWhenRefused(context, entry.identity, error)) return { kind: "gone" };
     if (code === "UNKNOWN_LEASE") return { kind: "gone" };
     return { kind: "failed", message: errorMessage(error) };
   }

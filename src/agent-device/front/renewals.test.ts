@@ -8,6 +8,7 @@ import { AttachedMap } from "./attached-map.js";
 import type { FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { renewLease, Renewals } from "./renewals.js";
+import { tokenDevices } from "./token-devices.js";
 
 const agent: Identity = tokenIdentity("tok_a");
 const longestTimerDelayMs = 2 ** 31 - 1;
@@ -72,18 +73,30 @@ describe("the renewals", () => {
 
     await expect
       .poll(() =>
-        dispatch.mock.calls.filter(([op]) => op === "lease.renew").map(([, input]) => input),
+        dispatch.mock.calls
+          .filter(([op]) => op === "lease.renew")
+          .map(([, input]) => (input as { leaseId: string }).leaseId)
+          .sort(),
       )
-      .toEqual(expect.arrayContaining([expect.objectContaining({ leaseId: id })]));
+      .toEqual([id, "lse_1"]);
     renewals.dispose();
   });
 
-  it("drops a handed-over lease's attached entry when its lease.list is answered UNAUTHENTICATED or UNKNOWN_LEASE, and keeps it for any other failure", async () => {
-    for (const { code, status, kept } of [
-      { code: "UNAUTHENTICATED", kept: false, status: 401 },
-      { code: "UNKNOWN_LEASE", kept: false, status: 404 },
-      { code: "INTERNAL_ERROR", kept: true, status: 500 },
-    ] as const) {
+  it("drops a handed-over lease's attached entry when its lease.list is answered UNAUTHENTICATED or UNKNOWN_LEASE, whichever call asked, and keeps it for any other failure", async () => {
+    const asks = [
+      (context: FrontContext, id: string) => renewLease(context, id, 30_000),
+      (context: FrontContext, _id: string, identity: Identity) =>
+        tokenDevices(context, identity).catch(() => undefined),
+    ];
+    for (const { ask, code, status, kept } of asks.flatMap((ask) =>
+      (
+        [
+          { code: "UNAUTHENTICATED", kept: false, status: 401 },
+          { code: "UNKNOWN_LEASE", kept: false, status: 404 },
+          { code: "INTERNAL_ERROR", kept: true, status: 500 },
+        ] as const
+      ).map((outcome) => ({ ask, ...outcome })),
+    )) {
       const clock = new FakeClock(1_000);
       const dispatch = vi.fn(() => Promise.reject(new HttpApiError(status, code, "no")));
       const attached = new AttachedMap();
@@ -106,7 +119,7 @@ describe("the renewals", () => {
         ttlMs: 30_000,
       });
 
-      await renewLease(attachment?.context as FrontContext, id, 30_000);
+      await ask(attachment?.context as FrontContext, id, { ...agent, scope: grant });
 
       expect(attached.get(grant) !== undefined, code).toBe(kept);
     }

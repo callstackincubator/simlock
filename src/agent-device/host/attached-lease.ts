@@ -1,6 +1,12 @@
 import type { Clock } from "../../ports/index.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
-import { frontReply, leaseEndedByHost, notAvailable, refusal } from "../shared/replies.js";
+import {
+  alreadyOpen,
+  frontReply,
+  leaseEndedByHost,
+  notAvailable,
+  refusal,
+} from "../shared/replies.js";
 import {
   classifyCall,
   leaseCallFields,
@@ -12,7 +18,7 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import type { EndedLease } from "../../leasing/index.js";
-import { sendRpc, sessionFolderNames } from "./lease-end.js";
+import { sendRpc, sessionFolderNames, type ReleaseScopeRecord } from "./lease-end.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 
 // why: the lease a handed-over call belongs to, as the worker's registry knows it; `live` reads the registry again, so a lease that ended between the link's check and a call's turn is seen.
@@ -79,7 +85,8 @@ class Attach {
   #opened: OpenLease | undefined;
   #ended = false;
   #tenant: string | undefined;
-  readonly #ids = new Set<string>();
+  // why: an id maps to the agent-device generation that accepted it; a restart makes agent-device forget the id, so a later holder of it owns its folders.
+  readonly #ids = new Map<string, number | undefined>();
   readonly #sessions = new Set<string>();
 
   constructor(
@@ -133,7 +140,7 @@ class Attach {
       const accepted = scope !== undefined && !request.signal.aborted;
       if (accepted) {
         // why: only an id agent-device accepted names folders this attach made; a refused id is another lease's, the owner's included.
-        this.#ids.add(made.agentDeviceLeaseId);
+        this.#ids.set(made.agentDeviceLeaseId, this.#generation());
         this.#opened = { ...made, scope };
         this.#recorded = undefined;
       }
@@ -156,7 +163,10 @@ class Attach {
     }
     const { response, text } = sent;
     const scope = scopeOf(text);
-    if (scope !== undefined) this.#opened = { ...opened, scope };
+    if (scope !== undefined) {
+      this.#opened = { ...opened, scope };
+      this.#ids.set(opened.agentDeviceLeaseId, this.#generation());
+    }
     return withoutBodyHeaders(response, text);
   }
 
@@ -194,7 +204,15 @@ class Attach {
     if (this.#opened !== undefined) await this.#release(this.#opened, signal);
     const tenant = this.#tenant;
     if (tenant === undefined) return [];
-    return [...this.#ids].flatMap((id) => sessionFolderNames(tenant, id, this.#sessions));
+    const now = this.#generation();
+    return [...this.#ids]
+      .filter(([, accepted]) => now === undefined || accepted === undefined || accepted === now)
+      .flatMap(([id]) => sessionFolderNames(tenant, id, this.#sessions));
+  }
+
+  #generation(): number | undefined {
+    const current = this.upstream.current();
+    return current.state === "running" ? current.generation : undefined;
   }
 
   // why: an earlier lease or an unsettled open must be gone before another open starts.
@@ -273,6 +291,8 @@ export class AttachedLeases {
   constructor(
     private readonly upstream: AgentDeviceUpstream,
     private readonly clock: Clock,
+    // why: read only, to see whether the owner has agent-device's lease on L1's own id, open or waiting (S4); a handed-over call never writes it.
+    private readonly owner: ReleaseScopeRecord,
   ) {}
 
   async forward(
@@ -299,6 +319,12 @@ export class AttachedLeases {
       return send(carried(request, call.text));
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
+    if (
+      this.owner.get(target.leaseId) !== undefined ||
+      this.owner.allocating(target.leaseId) !== undefined
+    ) {
+      return frontReply(alreadyOpen(target.leaseId), call);
+    }
     return attach.open(request, call, tenant, send);
   }
 

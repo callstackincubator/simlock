@@ -188,6 +188,20 @@ export async function heldForAnother(
   }
 }
 
+// why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes with the answer to any scoped call toward simlock.
+export function dropAttachedWhenRefused(
+  context: FrontContext,
+  identity: Identity,
+  error: unknown,
+): boolean {
+  const code = mapError(error).code;
+  if (identity.scope === undefined || (code !== "UNAUTHENTICATED" && code !== "UNKNOWN_LEASE")) {
+    return false;
+  }
+  context.attached.drop(identity.scope);
+  return true;
+}
+
 const LIST_TIMEOUT_MS = 5_000;
 
 export async function listLeases(context: FrontContext, identity: Identity) {
@@ -203,6 +217,9 @@ export async function listLeases(context: FrontContext, identity: Identity) {
       timeout,
     ]);
     return leases.map((lease) => ({ id: lease.id, ttlDeadline: lease.ttlDeadline }));
+  } catch (error) {
+    dropAttachedWhenRefused(context, identity, error);
+    throw error;
   } finally {
     if (timer !== undefined) context.clock.cancel(timer);
   }

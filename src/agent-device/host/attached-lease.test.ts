@@ -44,7 +44,7 @@ function allocate(fake: FakeAgentDevice, n: number): Request {
 
 function setUp() {
   const fake = new FakeAgentDevice();
-  const attached = new AttachedLeases(fake, new FakeClock(0));
+  const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
   const registry = { live: true };
   const target = { ...granted, live: () => registry.live };
   return {
@@ -115,6 +115,31 @@ describe("the attach of a handed-over lease", () => {
     ).toHaveLength(0);
   });
 
+  it("names the folders of an id agent-device accepted in its current run, and none of one it accepted before a restart, since that id is free for another lease", async () => {
+    const stale = setUp();
+    await stale.open(1);
+    stale.fake.restart();
+    stale.fake.failNextRelease({
+      code: "UNAUTHORIZED",
+      details: { reason: "LEASE_NOT_FOUND" },
+      message: "lease not found",
+    });
+    expect(await answered(await stale.open(2))).toEqual({ ok: true });
+
+    const staleFolders = await stale.attached.end(granted, new AbortController().signal);
+
+    expect(staleFolders).toContain(hex(2));
+    expect(staleFolders).not.toContain(hex(1));
+
+    const restored = setUp();
+    await restored.open(1);
+    restored.fake.restart();
+    // why: the front's re-allocate after a restart names the id the attach holds, and agent-device accepts it again.
+    expect(await answered(await restored.open(1))).toEqual({ ok: true });
+
+    expect(await restored.attached.end(granted, new AbortController().signal)).toContain(hex(1));
+  });
+
   it("counts a release answered as an already gone lease as released, so the next open goes on, and keeps the lease when agent-device refuses the release otherwise", async () => {
     const gone = setUp();
     await gone.open(1);
@@ -147,7 +172,7 @@ describe("the attach of a handed-over lease", () => {
       fake,
       ["ios"],
       record,
-      new AttachedLeases(fake, new FakeClock(0)),
+      new AttachedLeases(fake, new FakeClock(0), record),
     );
     const identity: Identity = {
       ambient: false,
@@ -210,7 +235,7 @@ describe("the attach of a handed-over lease", () => {
 
   it("keeps two grants of one lease id apart: the second grant's open releases nothing of the first, and the first grant's end releases only its own agent-device lease", async () => {
     const fake = new FakeAgentDevice();
-    const attached = new AttachedLeases(fake, new FakeClock(0));
+    const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
     const send = (request: Request) => fake.fetch(request);
     const grants = [
       { ...granted, live: () => true },

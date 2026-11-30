@@ -73,6 +73,11 @@ export function refusal(message: string, status = 400): FrontReply {
   };
 }
 
+// why: the owner's own agent-device call holds agent-device's one place on the lease, so a handed-over open is refused until it is closed (I8).
+export function alreadyOpen(leaseId: string): FrontReply {
+  return refusal(`refused: lease ${leaseId} is already open in agent-device; close it first`);
+}
+
 export function failure(message: string, status = 502, retriable = false): FrontReply {
   return {
     code: "COMMAND_FAILED",

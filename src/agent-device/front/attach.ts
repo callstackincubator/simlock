@@ -1,5 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import { frontReply, leaseEndedByHost, refusal, workerUnreachable } from "../shared/replies.js";
+import { alreadyOpen, frontReply, leaseEndedByHost, workerUnreachable } from "../shared/replies.js";
 import { leaseCallFields, leaseIdOf } from "../shared/rpc.js";
 import {
   BACKEND_OF_PLATFORM,
@@ -81,10 +81,7 @@ export async function attach(
     ? undefined
     : context.attached.begin(context, scope);
   if (attachment === undefined) {
-    return frontReply(
-      refusal(`refused: lease ${scope.leaseId} is already open in agent-device; close it first`),
-      call,
-    );
+    return frontReply(alreadyOpen(scope.leaseId), call);
   }
   const facts = context.link.attachedLease?.(identity);
   if (facts === undefined) {
