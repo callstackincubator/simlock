@@ -121,6 +121,16 @@ class WriteHookFilesystem extends MemoryFilesystem {
   }
 }
 
+/** why: aborts a signal at the moment a folder is removed, so a test can land an abort between a stale seed's deletion and the make that follows. */
+class RemoveHookFilesystem extends MemoryFilesystem {
+  onRemove: ((path: string) => void) | undefined;
+
+  override async rm(path: string, ...rest: unknown[]): Promise<void> {
+    await super.rm(path, ...(rest as []));
+    this.onRemove?.(path);
+  }
+}
+
 /** why: holds the make of the seed open at its first filesystem step, so a test can add callers and abort a signal while it runs. */
 class HeldMakeFilesystem extends CopyRecordingFilesystem {
   #gate: Promise<void> | undefined;
@@ -291,6 +301,37 @@ describe("Seeds", () => {
       expect(await harness.filesystem.exists(seedHome)).toBe(false);
       expect(later.runner.calls.filter((call) => call.args[0] === "create")).toHaveLength(1);
       await expect(later.seeds.listSources()).resolves.toMatchObject([{ id: "seed_five" }]);
+    });
+
+    it("rejects with the signal's reason and starts no command after it when a caller aborts as the stale seed is destroyed", async () => {
+      const filesystem = new RemoveHookFilesystem(Number.MAX_SAFE_INTEGER);
+      const harness = await seedHarness(makingTheSeed(), { filesystem });
+      await harness.seeds.provision(harness.spec);
+      const newer = "Android emulator version 36.2.0";
+      const later = await reopened(harness, [
+        processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+        processResult(binaries.emulator, ["-version"], newer),
+        ...makingTheSeed(join(sources, "seed_five"), newer),
+      ]);
+      const reason = new Error("stop");
+      const controller = new AbortController();
+      let callsAtAbort = -1;
+      filesystem.onRemove = (path) => {
+        if (path !== seedHome) return;
+        callsAtAbort = later.runner.calls.length;
+        controller.abort(reason);
+      };
+
+      await expect(
+        later.seeds.provision(harness.spec, { signal: controller.signal }),
+        "aborted as the stale seed was destroyed",
+      ).rejects.toBe(reason);
+
+      expect(callsAtAbort, "the stale seed was destroyed").toBeGreaterThan(-1);
+      expect(
+        later.runner.calls.slice(callsAtAbort).map((call) => call.args.join(" ")),
+        "commands started after the abort",
+      ).toEqual([]);
     });
 
     it("removes a seed's folder and row and throws when making it fails at any step", async () => {
@@ -852,6 +893,10 @@ describe("Seeds", () => {
       await expect(making, "the make of the other call").resolves.toBeDefined();
       expect(await aborted, "aborted while it waits for the lock").toBe(reason);
       expect(filesystem.copies, "only the other call copied").toHaveLength(1);
+      expect(
+        waiting.runner.calls.filter((call) => call.args.includes("-version")),
+        "the aborted call, which had the lock only after the abort, judged no seed stale",
+      ).toHaveLength(1);
     });
 
     it("returns the device when a caller aborts after the copy of the finished seed began", async () => {
