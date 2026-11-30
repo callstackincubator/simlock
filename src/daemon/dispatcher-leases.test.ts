@@ -3,6 +3,7 @@ import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/index.js";
 import { type Config, UnknownLeaseError } from "../core/index.js";
 import { RequestCancelledError } from "../leasing/index.js";
+import { checkedFarmUrl } from "../simlock-client/farm-url.js";
 import { buildDispatcher, gibibyte, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: ownership", () => {
@@ -214,6 +215,51 @@ describe("Dispatcher: ownership", () => {
       await expect(
         dispatcher.dispatch("lease.request", request, session({ ...agent })),
       ).resolves.toMatchObject({ lease: { id: expect.any(String) } });
+    });
+
+    it("tells a refused caller an address it can use, and details to match, from the worker's gateway.url", async () => {
+      const lead = "This worker takes leases only through its gateway";
+      const tail = "or on the gateway's own machine pass --gateway";
+      const usual = (address: string) =>
+        `${lead}. Set SIMLOCK_URL=${address} and SIMLOCK_TOKEN to an agent token, ${tail}`;
+      const plain = (address: string) =>
+        `${lead}. Set SIMLOCK_URL=${address}, SIMLOCK_ALLOW_INSECURE_HTTP=1 (the token is sent unencrypted) and SIMLOCK_TOKEN to an agent token, ${tail}`;
+      const cases = [
+        ["wss://gw.example.com", "https://gw.example.com", usual("https://gw.example.com"), "A"],
+        ["wss://gw.example.com/", "https://gw.example.com", usual("https://gw.example.com"), "A"],
+        ["ws://127.0.0.1:4700", "http://127.0.0.1:4700", usual("http://127.0.0.1:4700"), "A"],
+        ["ws://10.0.0.5:4700", "http://10.0.0.5:4700", plain("http://10.0.0.5:4700"), "B"],
+        ["ws://localhost:4700", "http://localhost:4700", usual("http://localhost:4700"), "A"],
+        [
+          "wss://u:p@gw.example.com/?k=v#f",
+          "https://gw.example.com",
+          usual("https://gw.example.com"),
+          "A",
+        ],
+        [
+          "wss://gw.example.com/simlock/",
+          "https://gw.example.com/simlock",
+          `${lead} (https://gw.example.com/simlock). Use the gateway's HTTP API with an agent token, ${tail}`,
+          "C",
+        ],
+      ] as const;
+
+      for (const [url, gatewayUrl, message, form] of cases) {
+        const { dispatcher } = await buildDispatcher({
+          gatewayJoin: { localLeases: "deny", url },
+        });
+
+        await expect(
+          dispatcher.dispatch("lease.request", request, session({ ...agent })),
+          url,
+        ).rejects.toMatchObject({ code: "LOCAL_LEASES_DENIED", details: { gatewayUrl }, message });
+        if (form !== "C") {
+          expect(
+            checkedFarmUrl(gatewayUrl, "SIMLOCK_URL", { allowed: form === "B", hint: "" }),
+            url,
+          ).toBe(gatewayUrl);
+        }
+      }
     });
   });
 
