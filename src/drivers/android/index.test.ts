@@ -192,15 +192,24 @@ describe("AndroidDriver.create", () => {
       recordKept: false,
     },
     {
+      // why: adb lists an emulator as offline for a moment after its process is gone; nothing of it outlives the daemon, so the server is reaped.
+      attached: "an emulator is listed offline with no console port open",
+      devices: "List of devices attached\nemulator-5586\toffline\n",
+      listening: [adbServerPort],
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
+    {
       // why: an emulator that outlives the daemon starts its own `fork-server` on the port once the server is gone, and the next daemon refuses that one as occupied.
       attached: "an emulator is still attached",
       devices: "List of devices attached\nemulator-5586\tdevice\n",
+      listening: [adbServerPort, 5586, 5587],
       signals: [],
       recordKept: true,
     },
   ])(
     "when the daemon disposes of the adb server it adopted and $attached, the server gets $signals and the record is kept: $recordKept",
-    async ({ devices, recordKept, signals }) => {
+    async ({ devices, listening, recordKept, signals }) => {
       const filesystem = await androidFilesystem();
       const processSupervisor = new FakeProcessSupervisor([adbServerPid]);
       processSupervisor.answerCommandLine(
@@ -221,7 +230,7 @@ describe("AndroidDriver.create", () => {
         processRunner: runner,
         processSupervisor,
         simlockHome,
-        tcpProbe: new FakeTcpProbe([adbServerPort]),
+        tcpProbe: new FakeTcpProbe(listening ?? [adbServerPort]),
       });
       processSupervisor.markDead(adbServerPid);
 

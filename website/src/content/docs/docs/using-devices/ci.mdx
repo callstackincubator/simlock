@@ -108,15 +108,95 @@ This page uses the [`e2e` runner](https://www.npmjs.com/package/@e2e-dev/mobile)
 | `ttlMs` | `180000` | The lease time in milliseconds, at least `30000`. The provider renews each lease every third of it. |
 | `queueMs` | `1200000` | How long a test worker waits for a free device, in milliseconds. |
 | `installConcurrency` | `3` | How many app installs run at once from this machine. |
+| `setup` | none | A function that runs once on every device the run leases, after the apps are installed and before any test. See [Prepare each device](#prepare-each-device). |
 | `runId` | `SIMLOCK_RUN`, else GitHub Actions' run id, else the runner's | The run id every lease carries. 1 to 128 letters, digits, `.`, `_` or `-`. |
 
 The provider sends `deviceMode` and `deviceBaseline` only when you set them.
+
+## Prepare each device
+
+**Result:** every device a run leases is in a known state, such as one language and no animations, before the first test.
+
+Give `simlockDevices` a `setup` function. The provider runs it once for each device it leases, after the app and every `extraApps` entry are installed and before the device goes to a test. It does not run between tests: put per-test state in the suite's own fixtures. A function that returns a promise is awaited, and what it returns is ignored. A run with no `setup` makes the same calls as before.
+
+`setup` receives the device:
+
+| Field | Meaning |
+| --- | --- |
+| `platform` | `"ios"` or `"android"`. |
+| `deviceId` | The simulator's UDID or the emulator's serial. |
+| `leaseId` | The lease's id. |
+| `app` | The bundle id or package of the app under test, or `undefined`. |
+| `signal` | The run's abort signal. |
+| `log(line)` | Writes a line to the runner's log. |
+| `exec(args, { stdin })` | Runs `simctl` (iOS) or `adb` (Android) on this device and resolves with `{ stdout, stderr }`. `stdin` is optional. |
+
+`exec` takes the arguments after the tool and leaves the device out: Simlock fills it in, and a command that names another device is refused. It rejects when the command exits with a non-zero code.
+
+On iOS, set the language and turn on reduced motion:
+
+```ts
+simlockDevices({
+  url: process.env.SIMLOCK_URL!,
+  token: process.env.SIMLOCK_TOKEN!,
+  platform: "ios",
+  device: "iPhone 17 Pro",
+  setup: async ({ exec }) => {
+    await exec(["spawn", "defaults", "write", ".GlobalPreferences", "AppleLanguages", "-array", "en-US"]);
+    await exec(["spawn", "defaults", "write", "com.apple.Accessibility", "ReduceMotionEnabled", "-bool", "true"]);
+  },
+});
+```
+
+On Android, turn the animations off:
+
+```ts
+simlockDevices({
+  url: process.env.SIMLOCK_URL!,
+  token: process.env.SIMLOCK_TOKEN!,
+  platform: "android",
+  device: "Pixel 9",
+  setup: async ({ exec }) => {
+    for (const scale of ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"]) {
+      await exec(["shell", "settings", "put", "global", scale, "0"]);
+    }
+  },
+});
+```
+
+A setting written this way takes effect for a program started after it, with no reboot.
+
+The log shows `simlock: setup done in <n> ms` when it ends. When `setup` throws, the provider logs `simlock: setup on <device> failed (<message>); leasing another device`, gives the device back and leases one other, once. A second failure fails the acquire with `simlock: could not set up a device after 2 tries: <message>`. A run that is aborted while `setup` runs ends at once, and the device is given back. There is no time limit on `setup` itself; each command has the worker's `exec.timeoutMs`, and the job's own limit ends a function that hangs.
+
+A failed `exec` rejects with a `DeviceCommandError`, whose message names the tool and the first argument only, because later arguments can hold a password:
+
+| Message | Cause |
+| --- | --- |
+| `<cmd> exited <code>: <line>` | The command exited with a non-zero code. The line is the last one it printed to stderr, else to stdout, cut at 300 characters. With no output the message is `<cmd> exited <code>`. |
+| `<cmd> failed: <code>` | The farm refused or stopped the command, for example `EXEC_TIMEOUT` or `PASSTHROUGH_REFUSED`. The farm's own text quotes every argument, so it is only on the error's `farmMessage`. |
+| `<cmd> failed: the farm answered <status>` | Something other than the farm answered, such as a proxy's error page. |
+| `<cmd> failed: the connection closed before the command ended` | The answer was cut short. |
+| `<cmd> failed: could not reach the farm` | No connection to the farm. |
+| `exec needs a command` | `exec` got an empty list. |
+
+The error also carries `exitCode`, `stdout`, `stderr` and `code` as properties that do not print. `exec` does not retry; a suite that wants a retry catches the error in its `setup`.
+
+<Aside type="caution" title="The last line of a failed command reaches the CI log">
+The message of a failed command holds the last line it printed. A command that prints a secret on failure shows it in the CI log.
+</Aside>
+
+### Other tools for the same job
+
+- **Permissions:** set `app.permissions` in the runner's config. It applies them on every fresh launch of the app.
+- **Keychain between tests:** call `device.clearKeychain()` from the runner. It resets the whole keychain of an iOS simulator and is not supported on Android.
+- **One app's language:** pass `AppleLanguages` and `AppleLocale` as launch arguments of that app.
+- **The same state for every run:** use a baseline instead of `setup`. An operator saves it on each worker once, and a lease starts from a copy ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). A baseline keeps language, locale, reduced motion and permission grants.
 
 ## What to expect
 
 - **Size the run to the farm.** The runner asks for one device per test worker, all at once. A farm with room for two iOS devices serves `workers: 4` two at a time. Set `workers` to the number of devices to hold, and make sure the farm and `lease.maxPerRequester` allow that many.
 - **A full farm makes it wait, not fail.** The provider asks again every 10 to 15 seconds, with a new lease id each time, and logs `simlock: no free ios device on the farm; waiting for one` once, for up to `queueMs`.
-- **A failed install swaps the device once.** The provider gives that device back and leases one other. An upload that was cut, or an answer saying a retry may work, sends the install again to the same device, up to three tries.
+- **A failed install or setup swaps the device once.** The provider gives that device back and leases one other. An upload that was cut, or an answer saying a retry may work, sends the install again to the same device, up to three tries.
 - **The run ends, the devices go.** When the run ends, fails or is interrupted, the provider gives every device back at once. Closing a test session does not release a device.
 - **A killed job's devices expire.** A killed job cannot release or renew, so its leases run out within `ttlMs` (3 minutes by default), unless the cleanup step frees them sooner. Keep `ttlMs` short for that reason.
 
@@ -136,7 +216,7 @@ The same cleanup step frees what it leased. More: [Use an existing farm](/simloc
 
 ## Other runners
 
-A Maestro, Detox or Appium job leases a device with the same token through the HTTP API or agent-device: lease a device, run the tests against it, renew the lease while they run, and release it at the end. A lease you do not renew ends after its TTL. See [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
+A Maestro, Detox or Appium job leases a device with the same token through the HTTP API or agent-device: lease a device, run the tests against it, renew the lease while they run, and release it at the end. To prepare the device first, run `simctl` or `adb` commands on it with `POST /v1/leases/<id>/exec`, as `exec` does. A lease you do not renew ends after its TTL. See [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
 
 <Aside type="caution" title="Proxies that cut long requests">
 An app upload is one request. If the runner reaches the farm through a proxy or tunnel that cuts long requests, such as Cloudflare at 100 seconds, a large app on a slow link fails to upload. Keep the app small, run the job close to the farm, or reach the farm without such a proxy. `installConcurrency` limits how many uploads share the link.
@@ -147,8 +227,10 @@ An app upload is one request. If the runner reaches the farm through a proxy or 
 | Message | Cause | Fix |
 | --- | --- | --- |
 | `simlock: no free ios device on the farm within 20 min` | No device was free within `queueMs`. | Lower `workers`, raise `queueMs`, or add capacity. |
-| `simlock: could not set up a device after 2 tries: <message>` | The install failed on two devices. | Read the message; check `appPath` and that the build is for a simulator or emulator. |
+| `simlock: could not set up a device after 2 tries: <message>` | The install or `setup` failed on two devices. | Read the message; check `appPath` and that the build is for a simulator or emulator, and the commands in `setup`. |
 | `simlock: lease <id> was ended by the farm; failures on its device are infrastructure, not tests` | An operator released the lease while the run lived. | Run the job again. |
+| `simlock: setup on <device> failed (<message>); leasing another device` | `setup` threw on one device. | Read the message; a command's failure names its tool and first argument. |
+| `simlockDevices: setup must be a function; got <value>` | `setup` is a list, `null` or a string. | Give a function. |
 | The config throws with an option's name | A bad or unknown option, or a bad `SIMLOCK_RUN`. | Fix the option. |
 | The run fails at once, without waiting | The farm refused the request, for example a bad token. | Read the reason; see [agent-device errors](/simlock/docs/using-devices/agent-device#when-it-fails). |
 | An upload fails after three tries | A proxy cuts long requests. | See the caution above. |
