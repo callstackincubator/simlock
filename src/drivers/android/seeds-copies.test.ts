@@ -660,6 +660,58 @@ describe("Seeds", () => {
       expect(creations(later), "the later call made its own seed").toBe(2);
     });
 
+    it("rejects with the signal's reason and makes and copies nothing when the signal is aborted before a make of its own runs", async () => {
+      const reason = new Error("stop");
+      const staleCheck = processResult(
+        binaries.emulator,
+        ["-version"],
+        "Android emulator version 36.1.9",
+      );
+      const before = await seedHarness([]);
+      const early = new AbortController();
+      early.abort(reason);
+      const callsBefore = before.runner.calls.length;
+
+      await expect(
+        before.seeds.provision(before.spec, { signal: early.signal }),
+        "aborted before the call",
+      ).rejects.toBe(reason);
+      expect(before.runner.calls, "aborted before the call").toHaveLength(callsBefore);
+
+      const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
+      const waiting = await seedHarness([...makingTheSeed(), staleCheck], { filesystem });
+      const held = filesystem.holdMake();
+      const making = waiting.seeds.provision(waiting.spec);
+      await held.started;
+      const controller = new AbortController();
+      const aborted = waiting.seeds
+        .provision(waiting.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      controller.abort(reason);
+      held.release();
+
+      await expect(making, "the make of the other call").resolves.toBeDefined();
+      expect(await aborted, "aborted while it waits for the lock").toBe(reason);
+      expect(filesystem.copies, "only the other call copied").toHaveLength(1);
+    });
+
+    it("returns the device when a caller aborts after the copy of the finished seed began", async () => {
+      const filesystem = new CopyRecordingFilesystem(Number.MAX_SAFE_INTEGER);
+      const harness = await seedHarness(makingTheSeed(), { filesystem });
+      const held = filesystem.holdCopies();
+      const controller = new AbortController();
+      const provisioning = harness.seeds.provision(harness.spec, { signal: controller.signal });
+      await held.started;
+
+      controller.abort(new Error("stop"));
+      held.release();
+
+      await expect(provisioning).resolves.toMatchObject({ driverData: { avdName: "simlock" } });
+      expect(filesystem.copies).toHaveLength(1);
+    });
+
     it("waits for the seed's emulator to exit after killing it before removing the folder of a failed make (#1765)", async () => {
       const stage = seedStages();
       const filesystem = new RecordingRemovalFilesystem();
