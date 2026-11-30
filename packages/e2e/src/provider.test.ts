@@ -788,12 +788,12 @@ function exited(exitCode: number): string {
   return `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`;
 }
 
-// why: each part is flushed and the loop yields before the next, so the client can see them as separate chunks.
+// why: each part is flushed and the loop waits 5 ms before the next, so the client reads them as separate chunks; a yield to the event loop alone lets the socket merge them.
 async function sse(response: ServerResponse, parts: readonly (string | Buffer)[]): Promise<void> {
   response.writeHead(200, { "content-type": "text/event-stream" });
   response.write(": open\n\n");
   for (const part of parts) {
-    await new Promise<void>((resolve) => response.write(part, () => setImmediate(resolve)));
+    await new Promise<void>((resolve) => response.write(part, () => setTimeout(resolve, 5)));
   }
   response.end();
 }
@@ -1116,7 +1116,14 @@ describe("createProvider acquire runs setup", () => {
     const hung = new Promise<void>((resolve) => {
       hungRequest = resolve;
     });
-    const silent = await execFarm(() => hungRequest());
+    let cutRequest!: () => void;
+    const cut = new Promise<void>((resolve) => {
+      cutRequest = resolve;
+    });
+    const silent = await execFarm((_call, response) => {
+      response.on("close", cutRequest);
+      hungRequest();
+    });
     const cases: [string, Record<string, unknown>][] = [
       ["setup never ends", { setup: () => new Promise(() => undefined) }],
       [
@@ -1165,6 +1172,11 @@ describe("createProvider acquire runs setup", () => {
         device.of("release").map((call) => call.options["leaseId"]),
         title,
       ).toEqual([device.of("allocate")[0]?.options["leaseId"]]);
+      if (title === "an exec in flight is cut") {
+        // why: the farm sees the connection close only when the abort reaches the request itself.
+        const gone = new Promise((resolve) => setTimeout(() => resolve("still open"), 2000));
+        expect(await Promise.race([cut.then(() => "closed"), gone]), title).toBe("closed");
+      }
     }
 
     const run = new AbortController();

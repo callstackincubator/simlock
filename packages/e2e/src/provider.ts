@@ -88,7 +88,6 @@ async function runSetup(
       request.signal,
     );
   } catch (error) {
-    if (request.signal.aborted) throw request.signal.reason;
     throw new DeviceSetupFailed(messageOf(error), deviceId, error, "setup");
   }
   request.log(`simlock: setup done in ${String(Date.now() - started)} ms`);
