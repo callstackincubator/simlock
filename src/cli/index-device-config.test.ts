@@ -187,7 +187,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     );
   });
 
-  it("device tag sends the names in order and prints the phone's tags, none as no tags, and the output with --json", async () => {
+  it("device tag sends the names in order and prints the phone's tags escaped, none as no tags, and the output with --json", async () => {
     const run = async (argv: string[]) => {
       const sent: unknown[] = [];
       const output = outputCapture();
@@ -209,6 +209,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     const two = await run(["dev_1", "public-net,eu-west"]);
     const none = await run(["dev_1"]);
     const json = await run(["dev_1", "public-net", "--json"]);
+    const control = await run(["dev_1", "a\u001b[31mb"]);
 
     expect(two).toEqual({
       code: 0,
@@ -221,6 +222,8 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       stdout: "dev_1: no tags\n",
     });
     expect(JSON.parse(json.stdout)).toEqual({ id: "dev_1", tags: ["public-net"] });
+    expect(control.stdout).not.toContain("\u001b");
+    expect(control.stdout).toContain("tags a");
   });
 
   it("prints the operation's output for remove with --json", async () => {

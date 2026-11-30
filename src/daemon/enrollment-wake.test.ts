@@ -17,8 +17,30 @@ describe("wakingQueueAfter", () => {
     expect(add).toHaveBeenCalledWith("ios", "UDID");
     expect(wake).toHaveBeenCalledTimes(1);
 
+    add.mockResolvedValueOnce({ device, reenrolled: true });
+    const options = { initiator: "operator", tags: ["public-net"] } as const;
+    await enrollment.add("ios", "UDID", options);
+    expect(add).toHaveBeenLastCalledWith("ios", "UDID", options);
+    expect(wake).toHaveBeenCalledTimes(2);
+
     add.mockRejectedValueOnce(new Error("busy"));
     await expect(enrollment.add("ios", "UDID")).rejects.toThrow("busy");
+    expect(wake).toHaveBeenCalledTimes(2);
+  });
+
+  it("wakes once after a tag change commits, answers what setTags answered, and wakes nothing when it is refused", async () => {
+    const wake = vi.fn();
+    const setTags = vi.fn().mockResolvedValueOnce(device);
+    const enrollment = wakingQueueAfter({ add: vi.fn(), remove: vi.fn(), setTags }, wake);
+
+    const tagged = await enrollment.setTags("UDID", ["public-net"]);
+
+    expect(tagged).toBe(device);
+    expect(setTags).toHaveBeenCalledWith("UDID", ["public-net"]);
+    expect(wake).toHaveBeenCalledTimes(1);
+
+    setTags.mockRejectedValueOnce(new Error("unknown"));
+    await expect(enrollment.setTags("UDID", [])).rejects.toThrow("unknown");
     expect(wake).toHaveBeenCalledTimes(1);
   });
 

@@ -768,7 +768,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
   });
 
   it("status appends ', tags a, b' to a physical device's line in the order held, escaped, and nothing for a phone with none or an emulator", async () => {
-    const physical = (id: string, tags?: string[]) => ({
+    const physical = (id: string, tags?: string[], stalled?: true) => ({
       class: "phone",
       id,
       physical: true,
@@ -776,6 +776,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
       spec: { model: "Pixel 8", osVersion: "15", physical: true, platform: "android" },
       state: "ready",
       ...(tags === undefined ? {} : { tags }),
+      ...(stalled === undefined ? {} : { stalled }),
     });
     const emulator = {
       id: "dev_emu",
@@ -791,6 +792,8 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
         physical("dev_two", ["public-net", "eu-west"]),
         physical("dev_none"),
         physical("dev_ctl", ["a\u001b[31mb"]),
+        physical("dev_empty", []),
+        physical("dev_stalled", ["public-net"], true),
         emulator,
       ],
     } as unknown as StatusGetOutput;
@@ -806,6 +809,8 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     const lines = output.stdout.split("\n");
     expect(lines).toContain("Device dev_two: ready, physical phone, tags public-net, eu-west");
     expect(lines).toContain("Device dev_none: ready, physical phone");
+    expect(lines).toContain("Device dev_empty: ready, physical phone");
+    expect(lines).toContain("Device dev_stalled: ready, physical phone, tags public-net (stalled)");
     expect(lines).toContain("Device dev_emu: ready, mode slim, serves default mode: yes");
     expect(output.stdout).not.toContain("\u001b");
   });

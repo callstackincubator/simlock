@@ -213,6 +213,7 @@ describe("the worker page", () => {
           devices: [
             phone("dev_two", "Pixel 8", ["public-net", "eu-west"]),
             phone("dev_none", "Galaxy S23"),
+            phone("dev_empty", "Moto G", []),
             device({ id: "dev_emu", state: "ready" }),
           ],
           id: "wrk_host",
@@ -230,6 +231,7 @@ describe("the worker page", () => {
       );
     expect(rowOf("Pixel 8").getByText("tags public-net, eu-west")).toBeVisible();
     expect(rowOf("Galaxy S23").queryByText(/^tags /)).not.toBeInTheDocument();
+    expect(rowOf("Moto G").queryByText(/^tags/)).not.toBeInTheDocument();
     expect(rowOf("iPhone 16").queryByText(/^tags /)).not.toBeInTheDocument();
   });
 

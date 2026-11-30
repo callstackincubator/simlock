@@ -212,6 +212,14 @@ describe("device tags in routing", () => {
     expect(policy.select(REQUEST, [untagged, tagged])).toMatchObject({ workerId: "wrk_b" });
     expect(policy.assess(REQUEST, [untagged, tagged]).kind).toBe("route-or-wait");
     expect(policy.select(REQUEST, [untagged, leased])).toBeUndefined();
+    const mixed = worker("wrk_e", [
+      phone("dev_5", "ready"),
+      phone("dev_6", "leased", ["public-net"]),
+    ]);
+    expect(policy.select(REQUEST, [mixed])).toBeUndefined();
+    expect(policy.explain(REQUEST, [mixed])).toEqual([
+      { workerId: "wrk_e", zero: { reason: "no-free-physical" } },
+    ]);
     expect(policy.assess(REQUEST, [untagged, leased]).kind).toBe("route-or-wait");
     expect(policy.assess(REQUEST, [untagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
     expect(policy.assess(REQUEST, [otherModel, untagged])).toMatchObject({

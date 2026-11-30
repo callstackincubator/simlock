@@ -848,7 +848,7 @@ describe("Dispatcher: device.add and device.remove", () => {
     }
   });
 
-  it("device tag replaces a phone's tags with the names given, and none clears them", async () => {
+  it("device tag replaces a phone's tags with the names given, by its id or the UDID typed at enrolment, and none clears them", async () => {
     const { dispatcher, registry } = await withEnrollment();
     const { id } = await dispatcher.dispatch(
       "device.add",
@@ -859,10 +859,14 @@ describe("Dispatcher: device.add and device.remove", () => {
       const device = registry.snapshot.devices[0];
       return device?.physical === true ? (device.tags ?? []) : undefined;
     };
-    const steps = [{ tags: ["eu-west", "a-first"] }, { tags: [] }];
+    const steps = [
+      { tags: ["eu-west", "a-first"], typed: id },
+      { tags: ["by-udid"], typed: UDID },
+      { tags: [], typed: id },
+    ];
 
-    for (const { tags } of steps) {
-      const answered = await dispatcher.dispatch("device.tag", { id, tags }, admin());
+    for (const { tags, typed } of steps) {
+      const answered = await dispatcher.dispatch("device.tag", { id: typed, tags }, admin());
 
       expect(answered).toEqual({ id, tags });
       expect(stored()).toEqual(tags);
