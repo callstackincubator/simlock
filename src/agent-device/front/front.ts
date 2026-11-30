@@ -1,6 +1,6 @@
 import type { HttpMount } from "../../http/app.js";
 import type { Identity } from "../../auth/index.js";
-import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER } from "../shared/paths.js";
+import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER, RESTORE_HEADER } from "../shared/paths.js";
 import {
   failure,
   frontReply,
@@ -505,6 +505,8 @@ function scopedContext(context: FrontContext, identity: Identity): FrontContext 
 export function createFront(context: FrontContext): HttpMount {
   return {
     handle: async (request, identity) => {
+      // why: only the front marks a re-allocate, so a client's copy of the mark never reaches the host.
+      request.headers.delete(RESTORE_HEADER);
       const isRpc =
         request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
       if (identity.role !== "agent") {

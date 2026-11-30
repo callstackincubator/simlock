@@ -1,5 +1,13 @@
 import type { Identity } from "../../auth/index.js";
-import { failure, frontReply, leaseEndedByHost, notAvailable, refusal } from "../shared/replies.js";
+import { RESTORE_HEADER } from "../shared/paths.js";
+import {
+  failure,
+  frontReply,
+  leaseEndedByHost,
+  leaseNotOpen,
+  notAvailable,
+  refusal,
+} from "../shared/replies.js";
 import {
   leaseCallFields,
   leaseGoneReason,
@@ -110,6 +118,7 @@ const RESTORE_TIMEOUT_MS = 10_000;
 type Restore =
   | { readonly kind: "restored"; readonly reply: Exchange }
   | { readonly kind: "ended" }
+  | { readonly kind: "not-open" }
   | { readonly kind: "retry" }
   | { readonly kind: "relay"; readonly reply: Exchange };
 
@@ -144,15 +153,18 @@ async function allocateAgain(
       { once: true },
     );
   });
+  const reallocate = leaseCall(
+    request,
+    "agent_device.lease.allocate",
+    params,
+    call.id,
+    abort.signal,
+  );
+  // why: the host takes an allocate of a handed-over lease for an open unless the front marks it as the re-allocate of the open it holds.
+  if (identity.scope !== undefined) reallocate.headers.set(RESTORE_HEADER, "1");
   try {
     return await Promise.race([
-      exchange(
-        context,
-        leaseCall(request, "agent_device.lease.allocate", params, call.id, abort.signal),
-        identity,
-        "allocate",
-        leaseId,
-      ),
+      exchange(context, reallocate, identity, "allocate", leaseId),
       silent,
     ]);
   } finally {
@@ -196,7 +208,12 @@ async function restoreLease(
     { ...entry, platform: entry.platform },
     leaseId,
   );
-  if (allocated.reading.kind !== "success") return { kind: "retry" };
+  if (allocated.reading.kind !== "success") {
+    // why: the host answers LEASE_NOT_FOUND to a re-allocate it holds no open for, which a retry would never change.
+    return identity.scope !== undefined && leaseGoneReason(allocated.reading) === "LEASE_NOT_FOUND"
+      ? { kind: "not-open" }
+      : { kind: "retry" };
+  }
   context.map.markRestored(leaseId);
   const again = await exchange(
     context,
@@ -246,6 +263,10 @@ async function restored(
     return renewHeld(context, call, entry, leaseId, outcome.reply);
   }
   if (outcome.kind === "relay") return relay(outcome.reply);
+  if (outcome.kind === "not-open") {
+    if (identity.scope !== undefined) context.attached.drop(identity.scope);
+    return frontReply(leaseNotOpen(), call);
+  }
   if (outcome.kind === "retry") return frontReply(notAvailable(RESTORING), call);
   return releaseOurs(context, identity, leaseId, call, true);
 }
