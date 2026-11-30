@@ -1,7 +1,11 @@
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import type { DeviceReleaseContext, DeviceRequest } from "@e2e-dev/mobile";
 import type { createAgentDeviceClient } from "agent-device";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DeviceCommandError } from "./index.js";
 import { checkOptions, type SimlockDevicesOptions } from "./options.js";
 import { createProvider } from "./provider.js";
 
@@ -766,5 +770,722 @@ describe("createProvider release", () => {
       provider(idle.load).release({ id: "0".repeat(32) }, ending()),
     ).resolves.toBeUndefined();
     expect(idle.calls).toEqual([]);
+  });
+});
+
+interface ExecCall {
+  readonly method: string | undefined;
+  readonly path: string | undefined;
+  readonly authorization: string | undefined;
+  readonly body: unknown;
+}
+
+function output(stream: "stdout" | "stderr", chunk: string): string {
+  return `event: output\ndata: ${JSON.stringify({ chunk, stream })}\n\n`;
+}
+
+function exited(exitCode: number): string {
+  return `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`;
+}
+
+// why: each part is flushed and the loop waits 5 ms before the next, so the client reads them as separate chunks; a yield to the event loop alone lets the socket merge them.
+async function sse(response: ServerResponse, parts: readonly (string | Buffer)[]): Promise<void> {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  response.write(": open\n\n");
+  for (const part of parts) {
+    await new Promise<void>((resolve) => response.write(part, () => setTimeout(resolve, 5)));
+  }
+  response.end();
+}
+
+// why: the farm's exec route is the only HTTP the package speaks itself, so a real local server answers it.
+async function execFarm(answer: (call: ExecCall, response: ServerResponse) => void): Promise<{
+  url: string;
+  calls: ExecCall[];
+}> {
+  const calls: ExecCall[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      const call = {
+        method: incoming.method,
+        path: incoming.url,
+        authorization: incoming.headers.authorization,
+        body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown,
+      };
+      calls.push(call);
+      answer(call, response);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(server);
+  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, calls };
+}
+
+const servers: ReturnType<typeof createServer>[] = [];
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    ),
+  );
+});
+
+const credentialChain = (error: unknown): string[] =>
+  error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
+
+const spelled = (scheme: string, user: string, password: string, host: string): string =>
+  `${scheme}${user}${password === "" ? "" : `:${password}`}@${host}/farm/`;
+
+// why: one spelling of a url with credentials must reach the farm with the bearer token, and must leave its username and password out of the error, its causes and the log when the farm is unreachable.
+async function checkSpelling(
+  [scheme, user, password]: [string, string, string],
+  closedUrl: string,
+): Promise<void> {
+  const reached = await execFarm((_call, response) => void sse(response, [exited(0)]));
+  const host = reached.url.slice("http://".length);
+  const lease = await provider(farm().load, {
+    url: spelled(scheme, user, password, host),
+    setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+      await device.exec(["spawn", "x"]);
+    },
+  }).acquire(request().request);
+  expect(
+    reached.calls.map((call) => [call.path, call.authorization]),
+    scheme + user,
+  ).toEqual([[`/farm/v1/leases/${lease.id}/exec`, "Bearer agent-token"]]);
+
+  let withCredentials: unknown;
+  const asked = request();
+  await provider(farm().load, {
+    url: spelled(scheme, user, password, closedUrl.slice("http://".length)),
+    setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+      try {
+        await device.exec(["spawn", "x"]);
+      } catch (error) {
+        withCredentials = error;
+      }
+    },
+  }).acquire(asked.request);
+  expect(withCredentials).toBeInstanceOf(DeviceCommandError);
+  const chain = [...credentialChain(withCredentials), ...asked.lines].join("\n");
+  expect(
+    (((withCredentials as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)?.code,
+  ).toBe("ECONNREFUSED");
+  for (const secret of [
+    user,
+    password,
+    decodeURIComponent(password),
+    encodeURIComponent(password),
+    ...(user === "admin" ? ["123"] : []),
+  ]) {
+    if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
+  }
+}
+
+describe("createProvider acquire runs setup", () => {
+  it("runs the command setup's exec sends on this lease's device and ends with its stdout and stderr", async () => {
+    const accented = Buffer.from(output("stdout", "é\n"));
+    const cut = accented.indexOf(0xc3) + 1;
+    const cases: {
+      title: string;
+      platform: "ios" | "android";
+      args: string[];
+      stdin?: string;
+      parts: (string | Buffer)[];
+      body: unknown;
+      result: { stdout: string; stderr: string };
+    }[] = [
+      {
+        title: "iOS sends tool simctl and leaves stdin out",
+        platform: "ios",
+        args: ["spawn", "defaults", "read", "-g"],
+        parts: [output("stdout", "en-US\n"), exited(0)],
+        body: { tool: "simctl", args: ["spawn", "defaults", "read", "-g"] },
+        result: { stdout: "en-US\n", stderr: "" },
+      },
+      {
+        title: "Android sends tool adb and the stdin it was given",
+        platform: "android",
+        args: ["shell", "sh"],
+        stdin: "settings put global window_animation_scale 0\n",
+        parts: [exited(0)],
+        body: {
+          tool: "adb",
+          args: ["shell", "sh"],
+          stdin: "settings put global window_animation_scale 0\n",
+        },
+        result: { stdout: "", stderr: "" },
+      },
+      {
+        title: "stdout and stderr are kept apart in order",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [output("stdout", "a"), output("stderr", "b"), output("stdout", "c"), exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "ac", stderr: "b" },
+      },
+      {
+        title: "a message cut across two chunks is read whole",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: ['event: output\ndata: {"chunk":"he', 'llo","stream":"stdout"}\n\n', exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "hello", stderr: "" },
+      },
+      {
+        title: "a multi-byte character cut across two chunks is read whole",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [
+          accented.subarray(0, cut),
+          Buffer.concat([accented.subarray(cut), Buffer.from(exited(0))]),
+        ],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "é\n", stderr: "" },
+      },
+      {
+        title: "comment lines are ignored",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [": keepalive\n\n", output("stdout", "a"), ": keepalive\n\n", exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "a", stderr: "" },
+      },
+    ];
+    for (const wanted of cases) {
+      const exec = await execFarm((_call, response) => void sse(response, wanted.parts));
+      let seen: unknown;
+      const lease = await provider(farm().load, {
+        url: exec.url,
+        platform: wanted.platform,
+        setup: async (device: {
+          exec: (args: string[], options?: { stdin: string }) => Promise<unknown>;
+        }) => {
+          seen = await device.exec(
+            wanted.args,
+            wanted.stdin === undefined ? undefined : { stdin: wanted.stdin },
+          );
+        },
+      }).acquire(request({ platform: wanted.platform }).request);
+      expect(exec.calls, wanted.title).toEqual([
+        {
+          method: "POST",
+          path: `/v1/leases/${lease.id}/exec`,
+          authorization: "Bearer agent-token",
+          body: wanted.body,
+        },
+      ]);
+      expect(seen, wanted.title).toEqual(wanted.result);
+    }
+  });
+
+  it("rejects exec with a DeviceCommandError that names the tool and its first argument and keeps the farm's text out of the message and causes", async () => {
+    const json =
+      (status: number, body: string, type = "application/json") =>
+      (_call: ExecCall, response: ServerResponse): void => {
+        response.writeHead(status, { "content-type": type });
+        response.end(body);
+      };
+    const stream =
+      (...parts: string[]) =>
+      (_call: ExecCall, response: ServerResponse): void =>
+        void sse(response, parts);
+    const errorEvent = (code: string, message: string): string =>
+      `event: error\ndata: ${JSON.stringify({ error: { code, message } })}\n\n`;
+    const long = "x".repeat(400);
+    interface Failure {
+      title: string;
+      args?: string[];
+      answer?: (call: ExecCall, response: ServerResponse) => void;
+      message: string;
+      fields: Record<string, unknown>;
+      requests?: number;
+    }
+    const nothing = {
+      exitCode: undefined,
+      stdout: undefined,
+      stderr: undefined,
+      code: undefined,
+      farmMessage: undefined,
+    };
+    const failures: Failure[] = [
+      {
+        title: "exit 1 with stderr",
+        answer: stream(output("stdout", "out\n"), output("stderr", "first\nboom\n\n"), exited(1)),
+        message: "simctl spawn exited 1: boom",
+        fields: { ...nothing, exitCode: 1, stdout: "out\n", stderr: "first\nboom\n\n" },
+      },
+      {
+        title: "exit 1 with stdout only",
+        answer: stream(output("stdout", "one\ntwo\n"), exited(1)),
+        message: "simctl spawn exited 1: two",
+        fields: { ...nothing, exitCode: 1, stdout: "one\ntwo\n", stderr: "" },
+      },
+      {
+        title: "exit 1 with no output",
+        answer: stream(exited(1)),
+        message: "simctl spawn exited 1",
+        fields: { ...nothing, exitCode: 1, stdout: "", stderr: "" },
+      },
+      {
+        title: "a last line over 300 characters is cut",
+        answer: stream(output("stderr", long), exited(2)),
+        message: `simctl spawn exited 2: ${long.slice(0, 300)}`,
+        fields: { ...nothing, exitCode: 2, stdout: "", stderr: long },
+      },
+      {
+        title: "stream error",
+        answer: stream(errorEvent("EXEC_TIMEOUT", "it was killed")),
+        message: "simctl spawn failed: EXEC_TIMEOUT",
+        fields: { ...nothing, code: "EXEC_TIMEOUT", farmMessage: "it was killed" },
+      },
+      {
+        title: "JSON error before the start",
+        answer: json(
+          404,
+          JSON.stringify({ error: { code: "UNKNOWN_LEASE", message: "no lease" } }),
+        ),
+        message: "simctl spawn failed: UNKNOWN_LEASE",
+        fields: { ...nothing, code: "UNKNOWN_LEASE", farmMessage: "no lease" },
+      },
+      {
+        title: "non-JSON answer",
+        answer: json(502, "<html>bad gateway</html>", "text/html"),
+        message: "simctl spawn failed: the farm answered 502",
+        fields: nothing,
+      },
+      {
+        title: "stream ends with neither exit nor error",
+        answer: stream(output("stdout", "half")),
+        message: "simctl spawn failed: the connection closed before the command ended",
+        fields: nothing,
+      },
+      {
+        title: "a 200 answer that is not an event stream",
+        answer: json(200, "<html>sign in</html>", "text/html"),
+        message: "simctl spawn failed: the farm answered 200",
+        fields: nothing,
+      },
+      {
+        title: "stream cut in the middle of the command",
+        answer: (_call, response) => {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.write(output("stdout", "half"), () => response.destroy());
+        },
+        message: "simctl spawn failed: the connection closed before the command ended",
+        fields: nothing,
+      },
+      {
+        title: "empty args send no request",
+        args: [],
+        message: "exec needs a command",
+        fields: nothing,
+        requests: 0,
+      },
+    ];
+    for (const failure of failures) {
+      const exec = await execFarm(failure.answer ?? json(500, ""));
+      let caught: unknown;
+      await provider(farm().load, {
+        url: exec.url,
+        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+          try {
+            await device.exec(failure.args ?? ["spawn", "defaults", "write"]);
+          } catch (error) {
+            caught = error;
+          }
+        },
+      }).acquire(request().request);
+      expect(caught, failure.title).toBeInstanceOf(DeviceCommandError);
+      const error = caught as DeviceCommandError;
+      expect(error.message, failure.title).toBe(failure.message);
+      expect(error, failure.title).toMatchObject(failure.fields);
+      expect(Object.keys(error), failure.title).toEqual([]);
+      expect(exec.calls, failure.title).toHaveLength(failure.requests ?? 1);
+    }
+
+    const refused = await execFarm(json(500, ""));
+    const url = refused.url;
+    await Promise.all(
+      servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))),
+    );
+    let unreachable: unknown;
+    await provider(farm().load, {
+      url,
+      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+        try {
+          await device.exec(["spawn", "x"]);
+        } catch (error) {
+          unreachable = error;
+        }
+      },
+    }).acquire(request().request);
+    expect(unreachable).toBeInstanceOf(DeviceCommandError);
+    expect((unreachable as Error).message).toBe("simctl spawn failed: could not reach the farm");
+    expect(((unreachable as Error).cause as Error).message).toBe("fetch failed");
+
+    expect(
+      (((unreachable as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)?.code,
+    ).toBe("ECONNREFUSED");
+
+    const spellings: [string, string, string][] = [
+      ["http://", "user", "hunter2"],
+      ["http://", "TOKEN", ""],
+      ["http://", "user", "c2VjcmV0="],
+      ["http://", "user", "p^w|rd;x"],
+      ["http://", "user", "a%2Fb"],
+      ["http://", "user", "p@ss:w"],
+      [" http://", "user", "hunter2"],
+      ["http:/", "user", "hunter2"],
+      ["http:///", "user", "hunter2"],
+      ["http:\\\\", "user", "hunter2"],
+      ["http://", "admin", "admin123"],
+      ["ht\ttp://", "user", "hun\tter2"],
+    ];
+    for (const spelling of spellings) await checkSpelling(spelling, url);
+  });
+
+  it("keeps a later argument out of the error's message and causes and out of the log when the farm's text quotes every argument", async () => {
+    const texts = [
+      [
+        "EXEC_TIMEOUT",
+        "`simctl spawn defaults write SECRETPASS` exceeded exec.timeoutMs (600000ms) and was killed",
+        "stream",
+      ],
+      [
+        "PASSTHROUGH_REFUSED",
+        "Refusing `simctl spawn defaults write SECRETPASS`: it names device X, and this lease holds Y. Leave the device out; Simlock fills it in.",
+        "json",
+      ],
+    ] as const;
+    for (const [code, text, answeredAs] of texts) {
+      const exec = await execFarm((_call, response) => {
+        const body = JSON.stringify({ error: { code, message: text } });
+        if (answeredAs === "json") {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(body);
+        } else void sse(response, [`event: error\ndata: ${body}\n\n`]);
+      });
+      const asked = request();
+      let raised: unknown;
+      const failed = await outcome(
+        provider(farm().load, {
+          url: exec.url,
+          setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+            try {
+              await device.exec(["spawn", "defaults", "write", "SECRETPASS"]);
+            } catch (error) {
+              raised = error;
+              throw error;
+            }
+          },
+        }).acquire(asked.request),
+      );
+      expect(failed.ok, code).toBe(false);
+      const chain = (error: unknown): string[] =>
+        error instanceof Error ? [error.message, ...chain(error.cause)] : [];
+      const seen = [
+        ...chain(raised),
+        ...chain((failed as { error: unknown }).error),
+        ...asked.lines,
+      ].join("\n");
+      expect(seen, code).toContain(`simctl spawn failed: ${code}`);
+      expect(seen, code).not.toContain("SECRETPASS");
+      expect((raised as DeviceCommandError).farmMessage, code).toBe(text);
+    }
+  });
+
+  it("rejects acquire with the abort's reason at once when the run aborts while setup runs, gives the device back and leases no other", async () => {
+    // why: a real abort reason is a DOMException, which the cut exec carries as its cause.
+    const reason = new DOMException("run aborted", "AbortError");
+    let hungRequest!: () => void;
+    const hung = new Promise<void>((resolve) => {
+      hungRequest = resolve;
+    });
+    let closed = false;
+    let cutExec: unknown;
+    const silent = await execFarm((_call, response) => {
+      response.on("close", () => {
+        closed = true;
+      });
+      hungRequest();
+    });
+    const cases: [string, Record<string, unknown>][] = [
+      ["setup never ends", { setup: () => new Promise(() => undefined) }],
+      [
+        "setup rejects because of the abort",
+        {
+          setup: (context: { signal: AbortSignal }) =>
+            new Promise((_, reject) =>
+              context.signal.addEventListener("abort", () => reject(new Error("stopped"))),
+            ),
+        },
+      ],
+      [
+        "an exec in flight is cut",
+        {
+          url: silent.url,
+          setup: (context: { exec: (args: string[]) => Promise<unknown> }) =>
+            context.exec(["spawn", "sleep", "99"]).catch((error: unknown) => {
+              cutExec = error;
+              throw error;
+            }),
+        },
+      ],
+    ];
+    for (const [title, patch] of cases) {
+      const run = new AbortController();
+      const device = farm();
+      const asked = request({ signal: run.signal });
+      let entered!: () => void;
+      const inSetup = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const inner = patch["setup"] as (context: unknown) => unknown;
+      const pending = outcome(
+        provider(device.load, {
+          ...patch,
+          setup: (context: unknown) => {
+            entered();
+            return inner(context);
+          },
+        }).acquire(asked.request),
+      );
+      await (title === "an exec in flight is cut" ? hung : inSetup);
+      run.abort(reason);
+      // why: "at once" is one turn of the event loop after the abort, not a deadline in milliseconds.
+      const next = new Promise((resolve) => setImmediate(() => resolve("still waiting")));
+      expect(await Promise.race([pending, next]), title).toEqual({ ok: false, error: reason });
+      expect(device.of("allocate"), title).toHaveLength(1);
+      expect(
+        device.of("release").map((call) => call.options["leaseId"]),
+        title,
+      ).toEqual([device.of("allocate")[0]?.options["leaseId"]]);
+      expect(
+        asked.lines.filter((line) => line.includes("leasing another device")),
+        title,
+      ).toEqual([]);
+      if (title === "an exec in flight is cut") {
+        // why: the farm sees the connection close only when the abort reaches the request itself; the wait counts turns of the loop, so a slow runner only makes it longer.
+        for (let turn = 0; turn < 400 && !closed; turn += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(closed, title).toBe(true);
+        expect(cutExec, "the cut exec rejects as a device command error").toBeInstanceOf(
+          DeviceCommandError,
+        );
+      }
+    }
+
+    const swapRun = new AbortController();
+    const swapped = farm();
+    let setups = 0;
+    let inSecond!: () => void;
+    const reachedSecond = new Promise<void>((resolve) => {
+      inSecond = resolve;
+    });
+    const swapAsked = request({ signal: swapRun.signal });
+    const swapping = outcome(
+      provider(swapped.load, {
+        setup: () => {
+          setups += 1;
+          if (setups === 1) throw new Error("first device is broken");
+          inSecond();
+          return new Promise(() => undefined);
+        },
+      }).acquire(swapAsked.request),
+    );
+    await reachedSecond;
+    swapRun.abort(reason);
+    expect(await swapping, "an abort during the second device's setup").toEqual({
+      ok: false,
+      error: reason,
+    });
+    expect(swapped.of("allocate")).toHaveLength(2);
+
+    const run = new AbortController();
+    let started = false;
+    const duringInstall = farm({ install: () => run.abort(reason) });
+    expect(
+      await outcome(
+        provider(duringInstall.load, {
+          setup: () => {
+            started = true;
+          },
+        }).acquire(request({ signal: run.signal, appPath: "/p/Example.app" }).request),
+      ),
+    ).toEqual({ ok: false, error: reason });
+    expect(started).toBe(false);
+    expect(duringInstall.of("allocate")).toHaveLength(1);
+  });
+});
+
+describe("createProvider acquire runs setup once per device", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs setup once, after the app and every extra app are installed and before acquire ends, with the device's context, logs how long it took, and renews the lease meanwhile", async () => {
+    const cases = [
+      { platform: "ios", app: "com.example.app", deviceId: UDID, plain: false },
+      { platform: "android", app: undefined, deviceId: "emulator-5554", plain: true },
+      { platform: "ios", app: undefined, deviceId: UDID, plain: false },
+    ] as const;
+    for (const wanted of cases) {
+      const order: string[] = [];
+      const device = farm({ install: () => order.push("install") });
+      let contexts: Record<string, unknown>[] = [];
+      const setup = (context: Record<string, unknown>): unknown => {
+        contexts.push(context);
+        order.push("setup");
+        return undefined;
+      };
+      const asked = request({
+        platform: wanted.platform,
+        appPath: "/p/Example.app",
+        ...(wanted.app === undefined ? {} : { app: wanted.app }),
+      });
+      const lease = await provider(device.load, {
+        platform: wanted.platform,
+        extraApps: ["/x/a"],
+        setup: wanted.plain ? setup : async (context: Record<string, unknown>) => setup(context),
+      }).acquire(asked.request);
+      order.push("acquired");
+      expect(order, wanted.platform).toEqual(["install", "install", "setup", "acquired"]);
+      expect(contexts).toEqual([
+        {
+          platform: wanted.platform,
+          deviceId: wanted.deviceId,
+          leaseId: lease.id,
+          app: wanted.app,
+          signal: asked.request.signal,
+          log: expect.any(Function),
+          exec: expect.any(Function),
+        },
+      ]);
+      expect(asked.lines.slice(-1)).toEqual([
+        expect.stringMatching(/^simlock: setup done in \d+ ms$/u),
+      ]);
+      const [given] = contexts as [Record<string, unknown>];
+      (given["log"] as (line: string) => void)("from setup");
+      expect(asked.lines.slice(-1), wanted.platform).toEqual(["from setup"]);
+      contexts = [];
+    }
+
+    const without = farm();
+    const bare = request({ appPath: "/p/Example.app" });
+    await provider(without.load).acquire(bare.request);
+    expect(bare.lines.filter((line) => line.includes("setup"))).toEqual([]);
+
+    const slow = farm();
+    const pending = provider(slow.load, {
+      setup: () => new Promise((resolve) => setTimeout(resolve, 130_000)),
+    }).acquire(request().request);
+    await vi.advanceTimersByTimeAsync(130_000);
+    await pending;
+    expect(slow.of("heartbeat")).toHaveLength(2);
+  });
+
+  it("gives back a device whose setup threw and leases one other, once, and fails the acquire when the second setup fails too", async () => {
+    const SECOND = "6B1E0000-AAAA-BBBB-CCCC-000000000002";
+    const failures: [string, () => unknown, string][] = [
+      [
+        "throws an Error",
+        () => {
+          throw new Error("no");
+        },
+        "no",
+      ],
+      ["rejects", () => Promise.reject(new Error("no")), "no"],
+      [
+        "throws a string",
+        () => {
+          throw "no";
+        },
+        "no",
+      ],
+    ];
+    for (const [title, fail, message] of failures) {
+      const swap = farm({
+        allocate: (options, nth) =>
+          grant(options, nth === 0 ? {} : { deviceKey: `ios:mobile:${SECOND}` }),
+      });
+      let calls = 0;
+      const swapped = request({ appPath: "/p/Example.app" });
+      const lease = await provider(swap.load, {
+        setup: (context: { deviceId: string }) => {
+          calls += 1;
+          return context.deviceId === UDID ? fail() : undefined;
+        },
+      }).acquire(swapped.request);
+      const [one, two] = swap.of("allocate");
+      expect(lease.id, title).toBe(two?.options["leaseId"]);
+      expect(calls, title).toBe(2);
+      expect(
+        swap.of("release").map((call) => call.options["leaseId"]),
+        title,
+      ).toEqual([one?.options["leaseId"]]);
+      expect(
+        swap.of("install").map((call) => call.options["udid"]),
+        title,
+      ).toEqual([UDID, SECOND]);
+      expect(swapped.lines, title).toContain(
+        `simlock: setup on ${UDID} failed (${message}); leasing another device`,
+      );
+    }
+
+    const both = farm();
+    const failed = request({ appPath: "/p/Example.app" });
+    expect(
+      await outcome(
+        provider(both.load, {
+          setup: () => {
+            throw new Error("no");
+          },
+        }).acquire(failed.request),
+      ),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        message: "simlock: could not set up a device after 2 tries: no",
+      }),
+    });
+    expect(both.of("release").map((call) => call.options["leaseId"])).toEqual(
+      both.of("allocate").map((call) => call.options["leaseId"]),
+    );
+
+    const mixed = farm({
+      install: (_options, nth) => {
+        if (nth === 0) throw failing({ reason: "SIMLOCK_FAILED" });
+        return {};
+      },
+    });
+    const mixedRun = request({ appPath: "/p/Example.app" });
+    expect(
+      await outcome(
+        provider(mixed.load, {
+          setup: () => {
+            throw new Error("later");
+          },
+        }).acquire(mixedRun.request),
+      ),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        message: "simlock: could not set up a device after 2 tries: later",
+      }),
+    });
+    expect(mixedRun.lines).toContain(
+      `simlock: install on ${UDID} failed (the farm said no); leasing another device`,
+    );
   });
 });

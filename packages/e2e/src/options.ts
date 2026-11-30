@@ -1,3 +1,15 @@
+import type { Exec } from "./exec.js";
+
+export interface SetupDevice {
+  readonly platform: "ios" | "android";
+  readonly deviceId: string;
+  readonly leaseId: string;
+  readonly app: string | undefined;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+  readonly exec: Exec;
+}
+
 export interface SimlockDevicesOptions {
   url: string;
   token: string;
@@ -12,6 +24,7 @@ export interface SimlockDevicesOptions {
   queueMs?: number | undefined;
   installConcurrency?: number | undefined;
   runId?: string | undefined;
+  setup?: ((device: SetupDevice) => unknown) | undefined;
 }
 
 export interface ProviderOptions {
@@ -28,6 +41,7 @@ export interface ProviderOptions {
   queueMs: number;
   installConcurrency: number;
   runId?: string;
+  setup?: (device: SetupDevice) => unknown;
 }
 
 const KNOWN = new Set([
@@ -44,6 +58,7 @@ const KNOWN = new Set([
   "queueMs",
   "installConcurrency",
   "runId",
+  "setup",
 ]);
 
 const DEFAULT_TTL_MS = 180_000;
@@ -132,6 +147,13 @@ function checkExtraApps(value: unknown): readonly string[] {
   return apps;
 }
 
+function checkSetup(value: unknown): ProviderOptions["setup"] {
+  if (value !== undefined && typeof value !== "function") {
+    fail(`setup must be a function; got ${show(value)}`);
+  }
+  return value as ProviderOptions["setup"];
+}
+
 const RUN_ID_RULE = "must be 1 to 128 letters, digits, ., _ or -";
 const RUN_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
@@ -170,6 +192,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
   const imageTag = checkOptionalString("imageTag", given["imageTag"]);
   const deviceBaseline = checkOptionalString("deviceBaseline", given["deviceBaseline"]);
   const runId = pickRunId(given["runId"]);
+  const setup = checkSetup(given["setup"]);
   return {
     url,
     token,
@@ -180,6 +203,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
     ...(deviceMode === undefined ? {} : { deviceMode }),
     ...(deviceBaseline === undefined ? {} : { deviceBaseline }),
     ...(runId === undefined ? {} : { runId }),
+    ...(setup === undefined ? {} : { setup }),
     extraApps,
     ttlMs: checkNumber(
       "ttlMs",
