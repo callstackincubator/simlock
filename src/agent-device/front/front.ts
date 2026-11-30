@@ -95,7 +95,7 @@ async function notRunning(
     !(
       isDevicesCall(read) &&
       context.link.readsLeaseHeader &&
-      (await anyUnreachable(context, identity, context.map.liveOf(identity.principal)))
+      (await anyUnreachable(context, identity, context.map.liveOf(identity)))
     )
   ) {
     return frontReply(notAvailable(status.reason, status.retriable), read);

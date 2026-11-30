@@ -91,10 +91,17 @@ export class FrontMap {
     return this.#held.get(leaseId);
   }
 
-  liveOf(requesterId: string): readonly (HeldView & { readonly leaseId: string })[] {
+  // why: the entries a handover identity opened are its own, and the owner's token does not list them, so neither sees the other's.
+  liveOf(identity: Identity): readonly (HeldView & { readonly leaseId: string })[] {
     this.#prune();
+    const scope = identity.scope?.leaseId;
     return [...this.#held]
-      .filter(([, held]) => held.identity.principal === requesterId && held.endedAt === undefined)
+      .filter(
+        ([, held]) =>
+          held.identity.principal === identity.principal &&
+          held.endedAt === undefined &&
+          held.simlockLeaseId === scope,
+      )
       .map(([leaseId, held]) => ({ ...held, leaseId }));
   }
 

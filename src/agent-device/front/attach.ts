@@ -1,4 +1,4 @@
-import { frontReply, leaseEndedByHost } from "../shared/replies.js";
+import { frontReply, leaseEndedByHost, refusal } from "../shared/replies.js";
 import { leaseCallFields, leaseIdOf } from "../shared/rpc.js";
 import { forwardedBody, holderReply, refusalFor, type AllocateArguments } from "./allocate.js";
 import { exchange, leaseCall, relay, unreachableReply, type FrontContext } from "./context.js";
@@ -11,6 +11,14 @@ export async function attach(
   const refused = refusalFor(call.params, false);
   if (refused !== undefined) return frontReply(refused, call);
   const leaseId = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
+  if (context.map.liveOf(identity).length > 0) {
+    return frontReply(
+      refusal(
+        `refused: lease ${identity.scope?.leaseId} is already open in agent-device; close it first`,
+      ),
+      call,
+    );
+  }
   const facts = context.link.attachedLease?.(identity);
   if (facts === undefined) return frontReply(leaseEndedByHost(), call);
   const holder = await context.link.status(leaseId, identity);

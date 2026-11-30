@@ -16,7 +16,7 @@ export async function tokenDevices(
   context: FrontContext,
   identity: Identity,
 ): Promise<readonly TokenDevice[]> {
-  const held = context.map.liveOf(identity.principal);
+  const held = context.map.liveOf(identity);
   if (held.length === 0) return held;
   let listed: Awaited<ReturnType<typeof listLeases>>;
   try {
@@ -29,7 +29,7 @@ export async function tokenDevices(
     if (context.link.stillHeld?.(entry.leaseId) !== true) context.map.markEnded(entry.leaseId);
   }
   return context.map
-    .liveOf(identity.principal)
+    .liveOf(identity)
     .filter((entry) => listed.some((lease) => lease.id === entry.leaseId));
 }
 
@@ -49,9 +49,7 @@ export async function namedTokenDevices(
     learned = true;
   }
   return learned
-    ? context.map
-        .liveOf(identity.principal)
-        .filter((entry) => held.some((h) => h.leaseId === entry.leaseId))
+    ? context.map.liveOf(identity).filter((entry) => held.some((h) => h.leaseId === entry.leaseId))
     : held;
 }
 
