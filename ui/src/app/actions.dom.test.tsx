@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { WorkerDevice } from "../model/workers";
@@ -486,6 +486,23 @@ describe("while an Enrol is out", () => {
       { id: "first", platform: "ios" },
       { id: "second", platform: "ios" },
     ]);
+  });
+});
+
+describe("an Enrol dialog open when the session ends", () => {
+  it("is gone after the next sign-in, and a new Enrol phone… opens one dialog that Cancel closes", async () => {
+    const enrol = await openEnrol({ body: attachedPhones() });
+
+    act(() => enrol.view.session.signOut());
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
+    act(() => enrol.view.session.signIn("tok_operator"));
+
+    expect(await screen.findByRole("button", { name: "Enrol phone…" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Enrol a phone" })).not.toBeInTheDocument();
+    await enrol.view.user.click(screen.getByRole("button", { name: "Enrol phone…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
+    await enrol.view.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 

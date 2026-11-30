@@ -115,7 +115,9 @@ function PhoneChoices(props: {
             checked={chosen === keyOf(listed)}
             onChange={() => choose(keyOf(listed))}
           />
-          <span className="mono">{listed.label}</span>
+          <span className="mono enrol-label" title={listed.label}>
+            {listed.label}
+          </span>
         </label>
       ))}
       <label className="enrol-choice">

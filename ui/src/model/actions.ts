@@ -370,7 +370,7 @@ export function enrolActions(
   ];
 }
 
-// why: I8's words of the Enrol dialog, fixed here so no surface words it differently.
+// why: the words of the Enrol dialog, fixed here so no surface words it differently.
 export const ENROL_WORDS = {
   android: "Android",
   another: "Another id",

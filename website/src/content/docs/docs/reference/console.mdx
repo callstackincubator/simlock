@@ -23,7 +23,7 @@ The console mostly shows. These are the changes it makes; each asks to confirm w
 | **Remove phone** | An enrolled phone that is not leased, in its Devices row, its drawer and the search, on a worker | Unenrols the phone after a confirm, as `simlock device remove`. Nothing on the phone changes. |
 | **Remove worker** | A disconnected worker, on a gateway | Forgets the worker, after you type its name. It can join again with a worker token. |
 
-A gateway's console offers neither phone action: a gateway refuses device changes, which belong to the worker the phone is plugged into. The list in **Enrol phone…** is the one `simlock device attached` prints, read again every 5 seconds while the dialog is open. Enrolling can take up to two minutes. A refusal, such as a locked phone, shows in an error toast with **Retry**.
+A gateway's console offers neither phone action: a gateway refuses device changes, which belong to the worker the phone is plugged into. The list in **Enrol phone…** is the one `simlock device attached` prints, read again every 5 seconds while the dialog is open, the tab is shown and the connection is up. Enrolling can take up to two minutes. A refusal, such as a locked phone, shows in an error toast with **Retry**.
 
 Everything else (saving baselines, settings, tokens) is done on the command line.
 
