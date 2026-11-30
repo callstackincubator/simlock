@@ -37,7 +37,8 @@ auto-enroll to enable first, so §1 narrows it.
 #1130 also asks to delete an idle simulator or emulator. Under ADR 0061
 every virtual device serves one lease and is destroyed after it, so an
 idle one is either kept by the warm pool, which refills a target on the pass a
-delete triggers (held only for `warmPool.refillDelayMs` after a grant), or
+delete triggers (held for `warmPool.refillDelayMs` after a grant, and while memory
+pressure, an unserved waiter or a failure backoff stops the fill), or
 about to be deleted by the idle rules.
 
 ## Decision
@@ -52,9 +53,10 @@ reason. It is its own operation and route, not a filter of
 with no record is not one.
 
 A phone is left out when a live record holds its id or its hardware
-serial. A phone that is enrolled under one id and listed under another
-gets through: one enrolled by USB serial and also connected over Wi-Fi,
-or one whose network address changed. Only an inspection reads which
+serial. A phone enrolled by Wi-Fi address and listed by its USB serial is left
+out, because the record holds that serial. The reverse gets through: one
+enrolled by USB serial and also listed by its Wi-Fi address, or one whose
+network address changed since it was enrolled. Only an inspection reads which
 phone an address is. `device add` then refuses it as enrolled under
 another id, and the console shows that refusal. A removed phone that is
 still plugged in is listed: auto-enroll keeps it out (ADR 0073 §3), but the operator may
@@ -143,7 +145,8 @@ the warm pool keeps is changed through the pool's own controls.
   reader tell the two apart.
 - **Delete an idle simulator or emulator with `device remove`** (the
   first draft of this feature). Rejected: under ADR 0061 an idle device
-  is either remade by the pool on the pass the delete triggers or deleted
+  is either remade by the pool on the pass the delete triggers (unless a refill
+  delay, memory pressure, a waiter or a failure backoff holds the fill) or deleted
   by the idle rules (10 minutes idle, then 60 more after shutdown, at the
   defaults), so the action rarely does what the operator
   wants; lowering what the pool keeps does.
