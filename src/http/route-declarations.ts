@@ -35,7 +35,12 @@ export const statusRoute = declareRoute({
   reply: OPERATIONS["status.get"].output,
 });
 
-const deviceAddBodySchema = z.object({ id: z.string(), platform: z.string() }).strict();
+// why: the names are checked by the operation's own schema, so the HTTP body takes its field as written there.
+const deviceTagsField = OPERATIONS["device.tag"].input.shape.tags;
+
+const deviceAddBodySchema = z
+  .object({ id: z.string(), platform: z.string(), tags: deviceTagsField.optional() })
+  .strict();
 
 export const deviceAddRoute = declareRoute({
   method: "post",
@@ -96,6 +101,25 @@ export const identityRoute = declareRoute({
   errorExtras: { 401: { fields: { signInUrl: z.string().optional() } } },
 });
 
+export const deviceTagRoute = declareRoute({
+  method: "put",
+  path: "/v1/devices/{id}/tags",
+  tag: "Devices",
+  summary: "Replace an enrolled phone's tags",
+  role: "admin",
+  notes:
+    "An empty list clears them. A lease already held keeps its device; the new tags apply from the next grant.",
+  request: {
+    params: z.object({ id: z.string() }),
+    json: z.object({ tags: deviceTagsField }).strict(),
+  },
+  reply: OPERATIONS["device.tag"].output,
+  errors: {
+    404: ["UNKNOWN_DEVICE"],
+    501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
+  },
+});
+
 export const deviceRemoveRoute = declareRoute({
   method: "delete",
   path: "/v1/devices/{id}",
@@ -130,6 +154,7 @@ export const DECLARED_ROUTES = [
   statusRoute,
   catalogRoute,
   deviceAddRoute,
+  deviceTagRoute,
   deviceRemoveRoute,
   identityRoute,
   devicesRoute,

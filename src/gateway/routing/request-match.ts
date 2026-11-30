@@ -15,6 +15,7 @@ import {
   type FittableSpec,
   fits,
   fitsPhysical,
+  unmetNames,
 } from "../../core/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
@@ -198,7 +199,9 @@ export function physicalMatch(
   worker: WorkerView,
   request: RoutableRequest,
   which: "enrolled" | "pickable",
+  byTags = false,
 ): boolean {
+  const tags = byTags ? unservedNames(worker, request) : [];
   return (worker.devices ?? []).some((device) => {
     if (device.physical !== true || device.state === "deleted") return false;
     if (which === "pickable" && (device.state !== "ready" || device.presence?.present === false)) {
@@ -206,10 +209,27 @@ export function physicalMatch(
     }
     const { spec } = device;
     return fitsPhysical(
-      { spec, ...(device.class === undefined ? {} : { class: device.class }) },
-      request,
+      {
+        spec,
+        ...(device.class === undefined ? {} : { class: device.class }),
+        ...(device.tags === undefined ? {} : { tags: device.tags }),
+      },
+      { ...request, tags },
     );
   });
+}
+
+/** why: ADR 0092 §3: the names of `requires` the worker's own available capabilities do not hold; a phone's tags must. */
+export function unservedNames(
+  worker: WorkerView,
+  request: RoutableRequest,
+  deviceTags: readonly string[] = [],
+): readonly string[] {
+  if (request.requires === undefined) return [];
+  const workerCapabilities = (worker.capabilities ?? [])
+    .filter((entry) => entry.state === "available")
+    .map((entry) => entry.name);
+  return unmetNames(request.requires, { deviceTags, workerCapabilities });
 }
 
 export function hasPlatform(worker: WorkerView, request: RoutableRequest): boolean {

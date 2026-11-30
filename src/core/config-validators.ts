@@ -260,12 +260,14 @@ export function configValidators(
       defaultModels: defaultModelsValidator,
       modes: modesValidator,
       virtualDevices: booleanValue,
+      virtualTags: tagsValidator(modules),
     }),
     android: objectValidator({
       ...driverValidators(driverSections, "android"),
       defaultImageTag: imageTagValidator,
       defaultModels: defaultModelsValidator,
       virtualDevices: booleanValue,
+      virtualTags: tagsValidator(modules),
     }),
     stalledTransition: objectValidator({
       thresholdMultiplier: numberAtLeast(1),

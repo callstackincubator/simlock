@@ -37,6 +37,14 @@ export class NukeCancelledError extends Error {
   }
 }
 
+/** why: ADR 0092 §3: a phone fits the model, OS and class, but none holds every name `requires` asks of the device. */
+export class PhysicalCapabilityMissingError extends Error {
+  constructor(readonly capabilities: readonly string[]) {
+    super(`This worker cannot serve ${capabilities.join(", ")}`);
+    this.name = "PhysicalCapabilityMissingError";
+  }
+}
+
 export class PhysicalUnknownModelError extends UnknownModelError {
   constructor(request: PhysicalRequest) {
     super(request.platform, request.model, request.model === undefined ? request.class : undefined);

@@ -31,7 +31,8 @@ export class StatusHandlers {
   readonly catalogGet: Handler<"catalog.get"> = async (input) => ({
     platforms: (await this.options.catalog.listCatalog(input.platform))
       .map(fitPlatformCatalog)
-      .map((entry) => this.#withDefaults(entry)),
+      .map((entry) => this.#withDefaults(entry))
+      .map((entry) => this.#withVirtualTags(entry)),
   });
 
   /** why: ADR 0066 §5 and ADR 0078 §3: a gateway routes by the worker's default mode and served modes (iOS) and default image tag (Android), which only config knows. */
@@ -55,6 +56,13 @@ export class StatusHandlers {
       return { ...entry, defaultImageTag: android.defaultImageTag };
     }
     return entry;
+  }
+
+  /** why: ADR 0092 §2: sent only when non-empty, so an entry with none is what a worker from before it sends. */
+  #withVirtualTags<Entry extends { readonly platform: string }>(entry: Entry): Entry {
+    const { ios, android } = this.options.config;
+    const tags = entry.platform === "ios" ? ios.virtualTags : android.virtualTags;
+    return tags.length === 0 ? entry : { ...entry, virtualTags: tags };
   }
 
   readonly statusGet: Handler<"status.get"> = async (_input, session) => {

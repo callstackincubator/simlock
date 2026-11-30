@@ -11,9 +11,13 @@ import {
   type VirtualSpec,
 } from "../core/index.js";
 
-export function physicalRequestOf(request: DeviceRequest): PhysicalRequest {
+export function physicalRequestOf(
+  request: DeviceRequest,
+  deviceTags: readonly string[] = [],
+): PhysicalRequest {
   return {
     platform: request.platform,
+    ...(deviceTags.length === 0 ? {} : { tags: deviceTags }),
     ...(request.model === undefined ? {} : { model: request.model }),
     ...(request.class === undefined ? {} : { class: request.class }),
     ...(request.osVersion === undefined ? {} : { osVersion: request.osVersion }),

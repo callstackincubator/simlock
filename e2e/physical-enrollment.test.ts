@@ -92,7 +92,7 @@ describe("simlock device add", () => {
     });
   });
 
-  it("with --json prints the registry ID, canonical ID, model, OS version, class, app count and reenrolled", async () => {
+  it("with --json prints the registry ID, canonical ID, model, OS version, class, app count, reenrolled and tags", async () => {
     const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
 
     const added = await add(env, "ios", UDID);
@@ -106,6 +106,7 @@ describe("simlock device add", () => {
       osVersion: "18.4",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     });
     expect((await rows(env)).map((row) => row.id)).toEqual([added.id]);
   });

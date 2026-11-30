@@ -106,6 +106,8 @@ export type DeviceAddInput = OpInput<"device.add">;
 export type DeviceAddOutput = OpOutput<"device.add">;
 export type DeviceRemoveInput = OpInput<"device.remove">;
 export type DeviceRemoveOutput = OpOutput<"device.remove">;
+export type DeviceTagInput = OpInput<"device.tag">;
+export type DeviceTagOutput = OpOutput<"device.tag">;
 
 export type LeaseProgress = z.infer<typeof leaseProgressSchema>;
 export type EventPush = z.infer<(typeof PUSH_SCHEMAS)["event"]>;

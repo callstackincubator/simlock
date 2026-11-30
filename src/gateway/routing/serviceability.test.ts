@@ -355,6 +355,18 @@ describe("assess for a physical request", () => {
     }
   });
 
+  it("fails a physical request with UNKNOWN_MODEL, not CAPABILITY_MISSING, when the worker serves every name of requires but no enrolled phone fits", () => {
+    const views = [
+      withDevices("wrk_a", [physicalDeviceFixture("dev_p", "ready")], {
+        capabilities: [{ name: "agent-device", state: "available" }],
+      }),
+    ];
+
+    expect(
+      rejectionOf(views, { ...PHYSICAL, model: "iPhone 99", requires: ["agent-device"] }).code,
+    ).toBe("UNKNOWN_MODEL");
+  });
+
   it("routes or waits a physical request whose worker's catalog lists no model or runtime for it but has an enrolled match", () => {
     const catalogOnly: CatalogEntry = {
       models: ["iPhone 16"],

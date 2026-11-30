@@ -214,6 +214,8 @@ export async function buildDispatcher(
     readonly iosModes?: readonly ("slim" | "full")[];
     /** why: the `android.defaultImageTag` `config.get` reports. */
     readonly androidDefaultImageTag?: string;
+    /** why: the `<platform>.virtualTags` `catalog.get` reports (ADR 0092 §2). */
+    readonly virtualTags?: Readonly<Partial<Record<"ios" | "android", readonly string[]>>>;
     /** why: a platform a test turns `<platform>.virtualDevices` off for (ADR 0084). */
     readonly virtualDevices?: Readonly<Partial<Record<"ios" | "android", boolean>>>;
     /** why: the two boot deadlines `config.get` reports. */
@@ -288,6 +290,7 @@ export async function buildDispatcher(
   const ios: Config["ios"] = {
     ...baseConfig.ios,
     ...(modes === undefined ? {} : { modes }),
+    ...(overrides.virtualTags?.ios === undefined ? {} : { virtualTags: overrides.virtualTags.ios }),
     ...(overrides.iosDefaultMode === undefined
       ? modes?.length === 1
         ? { defaultMode: modes[0]! }
@@ -300,10 +303,19 @@ export async function buildDispatcher(
   const config: Config = withVirtualDevices(
     {
       ...baseConfig,
-      ...(overrides.androidDefaultImageTag === undefined
+      ...(overrides.androidDefaultImageTag === undefined &&
+      overrides.virtualTags?.android === undefined
         ? {}
         : {
-            android: { ...baseConfig.android, defaultImageTag: overrides.androidDefaultImageTag },
+            android: {
+              ...baseConfig.android,
+              ...(overrides.androidDefaultImageTag === undefined
+                ? {}
+                : { defaultImageTag: overrides.androidDefaultImageTag }),
+              ...(overrides.virtualTags?.android === undefined
+                ? {}
+                : { virtualTags: overrides.virtualTags.android }),
+            },
           }),
       warmPool: { ...baseConfig.warmPool, ...overrides.warmPool },
       ...(overrides.diskPressureThreshold === undefined
