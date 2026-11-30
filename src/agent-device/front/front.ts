@@ -104,6 +104,18 @@ async function notRunning(
   return frontReply(workerUnreachable(), read);
 }
 
+// why: a handover identity is held to the one lease it opened agent-device on, so a call naming any other, the owner's included, is refused before anything is forwarded.
+function refuseScopedLease(
+  context: FrontContext,
+  identity: Identity,
+  named: string | undefined,
+  read: RpcRequest,
+): Response | undefined {
+  if (identity.scope === undefined || named === undefined) return undefined;
+  if (heldBy(context.map.get(named), identity)) return undefined;
+  return frontReply(refusal(`refused: lease ${named} is not one of yours`, 403), read);
+}
+
 async function handleRpc(
   context: FrontContext,
   request: Request,
@@ -117,12 +129,8 @@ async function handleRpc(
     return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
   }
   const kind = classifyCall(read.method, read.params);
-  const named = leaseOf(kind, read);
-  if (identity.scope !== undefined && named !== undefined) {
-    if (!heldBy(context.map.get(named), identity)) {
-      return frontReply(refusal(`refused: lease ${named} is not one of yours`, 403), read);
-    }
-  }
+  const foreign = refuseScopedLease(context, identity, leaseOf(kind, read), read);
+  if (foreign !== undefined) return foreign;
   const status = await context.link.status(leaseOf(kind, read), identity);
   if (status.state !== "running") return notRunning(context, identity, read, status);
   if (kind === "wrapped-lease") {

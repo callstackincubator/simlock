@@ -156,6 +156,15 @@ export class ReleaseScopeRecord {
     }
   }
 
+  // why: one place turns a named call into what the record keeps, under the handed-over lease's key when the agent-device lease is joined to one.
+  follow(named: NamedCall, reply: Promise<Response>, signal: AbortSignal): Promise<Response> {
+    const key = this.keyOf(named.leaseId);
+    if (named.tenantId !== undefined) this.serve(key, named.tenantId, named.session);
+    if (named.kind === "allocate") return this.trackAllocate(key, reply);
+    if (named.kind === "release") return this.trackRelease(key, reply, signal);
+    return reply;
+  }
+
   // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   drop(leaseId: string): void {
     this.#scopes.delete(leaseId);
@@ -171,15 +180,8 @@ export function recordingFetch(
   return async (request) => {
     const named = await nameCall(request);
     const reply = upstream.fetch(request);
-    const key = named === undefined ? undefined : record.keyOf(named.leaseId);
-    if (named?.tenantId !== undefined && key !== undefined) {
-      record.serve(key, named.tenantId, named.session);
-    }
-    if (named?.kind === "allocate" && key !== undefined) return record.trackAllocate(key, reply);
-    if (named?.kind === "release" && key !== undefined) {
-      return record.trackRelease(key, reply, request.signal);
-    }
-    return reply;
+    if (named === undefined) return reply;
+    return record.follow(named, reply, request.signal);
   };
 }
 

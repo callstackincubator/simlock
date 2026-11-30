@@ -102,6 +102,12 @@ function refuseRequest(request: Request, message: string, status?: number): Prom
   return frontReplyFor(request, refusal(message, status));
 }
 
+function stripPins(request: Request): void {
+  request.headers.delete("x-agent-device-instance");
+  request.headers.delete("x-agent-device-upstream-instance");
+  request.headers.delete(ATTACH_HEADER);
+}
+
 export class RelayHostLink implements HostLink {
   readonly leaseRequires: readonly string[] = ["agent-device"];
   readonly readsLeaseHeader = true;
@@ -127,21 +133,29 @@ export class RelayHostLink implements HostLink {
 
   async forward(request: Request, identity: Identity, leaseId?: string): Promise<Response> {
     // why: a client pins the daemon it read `/health` from, which with several workers is often not the lease's worker's daemon, and that daemon refuses every pinned call as an instance mismatch (409).
-    request.headers.delete("x-agent-device-instance");
-    request.headers.delete("x-agent-device-upstream-instance");
-    request.headers.delete(ATTACH_HEADER);
+    stripPins(request);
     const { instanceId } = this.options.fleet;
-    const scoped = identity.scope?.leaseId;
-    if (leaseId === undefined && (scoped === undefined || isHealth(request))) {
+    // why: a handover identity's calls all belong to its one lease, the ones naming none included, so they go to that lease's worker with that lease's tenant.
+    const held = identity.scope?.leaseId ?? leaseId;
+    if (held === undefined || (leaseId === undefined && isHealth(request))) {
       return this.#forwardBare(request, relayTenant(instanceId, identity.principal, undefined));
     }
-    // why: a handover identity's calls all belong to its one lease, the ones naming none included, so they go to that lease's worker with that lease's tenant.
-    const placed = this.#place(scoped ?? (leaseId as string));
+    return this.#forwardHeld(request, identity, held, leaseId);
+  }
+
+  #forwardHeld(
+    request: Request,
+    identity: Identity,
+    held: string,
+    leaseId: string | undefined,
+  ): Promise<Response> {
+    const placed = this.#place(held);
     if (placed === undefined || placed.ownerId !== identity.principal) {
-      return refuseRequest(request, notYours(scoped ?? (leaseId as string)), FORBIDDEN);
+      return Promise.resolve(refuseRequest(request, notYours(held), FORBIDDEN));
     }
-    if (scoped !== undefined) request.headers.set(ATTACH_HEADER, placed.workerLeaseId ?? scoped);
-    const tenant = relayTenant(instanceId, identity.principal, scoped ?? leaseId);
+    if (identity.scope !== undefined)
+      request.headers.set(ATTACH_HEADER, placed.workerLeaseId ?? held);
+    const tenant = relayTenant(this.options.fleet.instanceId, identity.principal, held);
     return this.#relay(placed.workerId, request, tenant, leaseId);
   }
 
@@ -150,15 +164,19 @@ export class RelayHostLink implements HostLink {
   }
 
   adoptable(identity: Identity): readonly AdoptableLease[] {
+    return this.#adoptables(
+      identity,
+      (facts) => facts.requesterId === facts.leaseId && !this.#asked.has(facts.leaseId),
+    );
+  }
+
+  #adoptables(
+    identity: Identity,
+    wanted: (facts: FleetLeaseFacts) => boolean,
+  ): readonly AdoptableLease[] {
     return this.options.fleet.leasesOf(identity.principal).flatMap((facts) => {
       const { listed } = facts;
-      if (
-        facts.requesterId !== facts.leaseId ||
-        this.#asked.has(facts.leaseId) ||
-        !facts.connected ||
-        !facts.refreshed ||
-        listed === undefined
-      ) {
+      if (!wanted(facts) || !facts.connected || !facts.refreshed || listed === undefined) {
         return [];
       }
       return [
@@ -178,23 +196,7 @@ export class RelayHostLink implements HostLink {
 
   attachedLease(identity: Identity): AdoptableLease | undefined {
     const scoped = identity.scope?.leaseId;
-    const facts = this.options.fleet
-      .leasesOf(identity.principal)
-      .find((candidate) => candidate.leaseId === scoped);
-    const listed = facts?.listed;
-    if (facts === undefined || listed === undefined || !facts.connected || !facts.refreshed) {
-      return undefined;
-    }
-    return {
-      address: listed.address,
-      leaseId: facts.leaseId,
-      model: listed.model,
-      platform: listed.platform,
-      ...(listed.physical === undefined ? {} : { physical: listed.physical }),
-      target: TARGET_OF_CLASS[listed.deviceClass ?? ""] ?? "mobile",
-      ttlDeadline: listed.ttlDeadline,
-      ttlMs: listed.ttlMs,
-    };
+    return this.#adoptables(identity, (facts) => facts.leaseId === scoped)[0];
   }
 
   dispose(): void {
