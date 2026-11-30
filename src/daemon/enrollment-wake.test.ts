@@ -68,4 +68,18 @@ describe("wakingQueueAfter", () => {
     await expect(enrollment.remove("UDID")).rejects.toThrow("leased");
     expect(wake).toHaveBeenCalledTimes(1);
   });
+
+  it("answers what attached answered and wakes nothing, since a list changes no record", async () => {
+    const wake = vi.fn();
+    const listed = { phones: [{ id: "UDID", platform: "ios" as const }], unreadable: [] };
+    const attached = vi.fn().mockResolvedValueOnce(listed);
+    const enrollment = wakingQueueAfter(
+      { add: vi.fn(), attached, remove: vi.fn(), setTags: vi.fn() },
+      wake,
+    );
+
+    expect(await enrollment.attached()).toBe(listed);
+    expect(attached).toHaveBeenCalledTimes(1);
+    expect(wake).not.toHaveBeenCalled();
+  });
 });
