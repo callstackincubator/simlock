@@ -864,6 +864,10 @@ export class WarmPool {
       return attempt.ok ? attempt.reservation : undefined;
     });
     if (reservation === undefined) return false;
+    if (this.#cancelCreations.signal.aborted) {
+      reservation.release();
+      return false;
+    }
     try {
       const handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot" },

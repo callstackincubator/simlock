@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TargetResolution } from "../domain.js";
-import { device, harness, minute, now } from "./test-fixtures.js";
+import { openMemoryState } from "../testing.js";
+import { LearnedKinds, warmPoolOwner } from "./learned.js";
+import { device, harness, iosListing, minute, now } from "./test-fixtures.js";
 import { iphone17, kind, ofKind, held, flush } from "./test-converger.js";
 
+// why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger and learned-kinds parts directly.
 describe("warm pool targets", () => {
   it("reports and logs nothing before its first pass", () => {
     const rig = harness([ofKind("ready", "ready")], { targets: [iphone17] });
@@ -146,6 +149,51 @@ describe("warm pool targets", () => {
     expect(rig.provisionCalls).toHaveLength(1);
     expect(rig.state.devices).toHaveLength(1);
     expect(rig.clock.pendingTimerCount).toBe(0);
+  });
+
+  it("counts no failure for a creation the drain cancels, so a learned kind that failed twice is still learned", async () => {
+    const phone = device("d1", "ready", 0).spec;
+    const state = await openMemoryState([warmPoolOwner]);
+    new LearnedKinds(state).learn(phone, "l1", now - 2 * minute);
+    new LearnedKinds(state).ended("l1", now - minute);
+    const rig = harness([], {
+      catalog: async () => [iosListing],
+      provision: async (_spec, attempt, signal) => {
+        if (attempt < 3) throw new Error("creation failed");
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+      state,
+    });
+    for (let round = 0; round < 2; round += 1) {
+      await rig.pool.pass();
+      await rig.pool.settle();
+      rig.clock.advance(10 * minute);
+    }
+    await rig.pool.pass();
+    await flush();
+    expect(rig.provisionCalls).toHaveLength(3);
+
+    await rig.pool.drain();
+
+    expect(new LearnedKinds(state).kinds(rig.clock.now())).toHaveLength(1);
+  });
+
+  it("never calls the provisioner for a creation whose reservation is taken as the drain begins, and gives the reservation back", async () => {
+    // why: assigned after the harness is built, since the hook needs the pool it is passed to.
+    let drain: (() => void) | undefined;
+    const rig = harness([], {
+      onReserveProvisioning: () => drain?.(),
+      targets: [iphone17],
+    });
+    drain = () => void rig.pool.drain();
+
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect(rig.provisionReservations).toEqual([{ released: 1 }]);
+    expect(rig.provisionCalls).toEqual([]);
   });
 
   it("logs a boot or creation that throws outside the driver, holds the target back and asks for no immediate retry", async () => {
