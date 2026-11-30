@@ -658,6 +658,38 @@ describe("Seeds", () => {
       expect(await cancelled).toBe(reason);
       await expect(arriving, "a call with no signal after the abort").resolves.toBeDefined();
       expect(creations(later), "the later call made its own seed").toBe(2);
+
+      const stageAtSecond = seedStages(secondHome);
+      const hangsAtSecondHome = [
+        stageAtSecond.version,
+        stageAtSecond.create,
+        stageAtSecond.devices,
+        ...stageAtSecond.firstBoot,
+        { ...stageAtSecond.sync, hangs: true },
+      ];
+      const afterFinished = await seedHarness(
+        [
+          stage.version,
+          { ...stage.create, result: { code: 1, stderr: "no such package", stdout: "" } },
+          ...hangsAtSecondHome,
+        ],
+        { ids: ["one", "two", "three", "four", "five"] },
+      );
+      await writeSeedFiles(afterFinished.filesystem, secondHome);
+      await expect(
+        afterFinished.seeds.provision(afterFinished.spec),
+        "a call with no signal that has finished",
+      ).rejects.toThrow("no such package");
+      const abortedLater = new AbortController();
+      let laterOutcome: unknown = "pending";
+      void settled(
+        afterFinished.seeds.provision(afterFinished.spec, { signal: abortedLater.signal }),
+      ).then((outcome) => (laterOutcome = outcome));
+      await reachedSync(afterFinished);
+      abortedLater.abort(reason);
+      await vi.waitFor(() =>
+        expect(laterOutcome, "an aborted call after a call with no signal finished").toBe(reason),
+      );
     });
 
     it("rejects with the signal's reason and makes and copies nothing when the signal is aborted before a make of its own runs", async () => {
