@@ -117,9 +117,7 @@ describe("the upgrade router's lease socket", () => {
 // why: the session's keep-alive pings run on the same clock; its ticks are left out so advancing days reaches only the expiry, the one timer this test is about.
 class ExpiryOnlyClock extends FakeClock {
   override setTimer(delayMs: number, callback: () => void): TimerHandle {
-    return delayMs === 15_000
-      ? super.setTimer(2 ** 40, callback)
-      : super.setTimer(delayMs, callback);
+    return delayMs === 15_000 ? ({} as TimerHandle) : super.setTimer(delayMs, callback);
   }
 }
 

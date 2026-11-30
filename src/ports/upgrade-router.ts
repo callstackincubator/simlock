@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 
-import { type Clock, SystemClock } from "./clock.js";
+import { type Clock, setTimerAt, SystemClock } from "./clock.js";
 import { subscribeListener } from "./ipc.js";
 import type { LeaseSocket, LeaseSocketAccept } from "./lease-socket.js";
 import type { SessionConnection, SessionOutcome } from "./session-socket.js";
@@ -209,10 +209,8 @@ function wrapSession(
   keepAlive(client, clock);
   // why: ADR 0081 §2: a session opened by an identity with an expiry (a proxy JWT) ends then, as HTTP streams do.
   if (expiresAt !== undefined) {
-    const expiry = clock.setTimer(Math.max(0, expiresAt - clock.now()), () =>
-      client.close(4001, "identity expired"),
-    );
-    client.once("close", () => clock.cancel(expiry));
+    const cancelExpiry = setTimerAt(clock, expiresAt, () => client.close(4001, "identity expired"));
+    client.once("close", cancelExpiry);
   }
   client.on("message", (data: RawData, isBinary: boolean) => {
     // why: once the socket is closing (revoked, expired, refused) a peer that has not answered the close yet is served no more, for the 30 s ws waits.
