@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/index.js";
 import { type Config, UnknownLeaseError } from "../core/index.js";
@@ -161,6 +161,22 @@ describe("Dispatcher: ownership", () => {
       expect(registry.leaseRequests()).toEqual([]);
       expect(registry.snapshot.leases).toEqual([]);
       expect(eventBus.replay()).toHaveLength(eventsBefore);
+    });
+
+    it("refuses a repeat whose stored request is evicted after the handler looked, and starts no lease", async () => {
+      const { dispatcher, registry } = await buildDispatcher({ gatewayJoin: joined });
+      const key = { idempotencyKey: "key-1", requesterId: "r-1" };
+      // why: the handler's first look sees the record; the decision lock finds it gone, as when the book's cap evicts it between the two.
+      vi.spyOn(registry, "leaseRequests").mockReturnValueOnce([
+        { ...key, id: "req_old" } as ReturnType<typeof registry.leaseRequests>[number],
+      ]);
+
+      await expect(
+        dispatcher.dispatch("lease.request", { ...request, ...key }, session({ ...agent })),
+      ).rejects.toMatchObject({ code: "LOCAL_LEASES_DENIED" });
+
+      expect(registry.leaseRequests()).toEqual([]);
+      expect(registry.snapshot.leases).toEqual([]);
     });
 
     it("leases for the gateway's uplink as before: a probe with fleetRequestId and noWait is granted", async () => {

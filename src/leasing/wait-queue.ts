@@ -46,6 +46,10 @@ export interface LeaseRequestOptions {
    */
   readonly fleetRequestId?: string;
   readonly onAdmitted?: (requestId: string, replayed: boolean) => void;
+  /**
+   * why: ADR 0097: the caller's refusal of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
+   */
+  readonly refuseNew?: () => Error;
 }
 
 export class QueueTimeoutError extends Error {

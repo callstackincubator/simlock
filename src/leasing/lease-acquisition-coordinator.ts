@@ -94,6 +94,7 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
       admitted = await this.options.decisions.run(async () => {
         const replay = this.options.requests.replay(request, options);
         if (replay !== undefined) return { replay };
+        if (options.refuseNew !== undefined) throw options.refuseNew();
         const requestId = newLeaseRequestId(this.options.idGenerator);
         if (this.#gates.updateHold) {
           this.#admission.refuseForUpdate(requestId, request, options);

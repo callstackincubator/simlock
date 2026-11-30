@@ -50,14 +50,11 @@ export class LeaseHandlers {
           );
         }
       }
-      // why: ADR 0097: a joined worker that denies local leases starts one only for its gateway's uplink, before anything is stored; a replay of a stored request starts nothing, so it is answered as always.
+      // why: ADR 0097: a joined worker that denies local leases starts one only for its gateway's uplink, before anything is stored; a replay of a stored request starts nothing, so it is answered as always. The look here spares a new request the capability check; leasing refuses again inside its decision lock, where a record evicted since cannot slip through.
       const { localLeases, url: gatewayUrl } = this.options.config.gateway;
-      if (
-        localLeases === "deny" &&
-        gatewayUrl !== undefined &&
-        session.isGatewayUplink !== true &&
-        !this.options.leases.hasRequest(requesterId, input.idempotencyKey)
-      ) {
+      const refusesLocal =
+        localLeases === "deny" && gatewayUrl !== undefined && session.isGatewayUplink !== true;
+      if (refusesLocal && !this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
         throw localLeasesDenied(gatewayUrl);
       }
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
@@ -84,6 +81,7 @@ export class LeaseHandlers {
           ...(session.onProgress === undefined ? {} : { onProgress: session.onProgress }),
           onAdmitted: admittedHook(session.onRequestAdmitted),
           ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+          ...(refusesLocal ? { refuseNew: () => localLeasesDenied(gatewayUrl) } : {}),
           ...(input.leaseId === undefined ? {} : { leaseId: input.leaseId }),
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(input.label === undefined ? {} : { label: input.label }),
