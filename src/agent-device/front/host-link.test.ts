@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+
+import type { Identity } from "../../auth/index.js";
+import type { ModuleRegistryView } from "../../modules/index.js";
+import { AgentDeviceHost } from "../host/host.js";
+import { ATTACH_HEADER } from "../shared/paths.js";
+import { FakeAgentDevice } from "../testing.js";
+import { RoutedHostLink } from "./host-link.js";
+
+const handover: Identity = {
+  ambient: false,
+  name: "agent",
+  principal: "tok_one",
+  role: "agent",
+  scope: { grantedAt: 1_000, handoverId: "hov_1", leaseId: "lse_1" },
+  via: "token",
+};
+
+function registryOf(physical: boolean): ModuleRegistryView {
+  return {
+    snapshot: {
+      devices: [
+        {
+          address: "emulator-5554",
+          driverDeviceId: "R58Y61A60HN",
+          id: "dev_1",
+          spec: { model: "Pixel 8", physical, platform: "android" },
+        },
+      ],
+      leases: [
+        {
+          deviceId: "dev_1",
+          grantedAt: 1_000,
+          id: "lse_1",
+          ownerId: "tok_one",
+          requesterId: "coordinator",
+          ttlDeadline: 10_000,
+          ttlMs: 9_000,
+        },
+      ],
+    },
+  } as unknown as ModuleRegistryView;
+}
+
+function link(physical: boolean) {
+  const simulators = new FakeAgentDevice();
+  const phones = new FakeAgentDevice();
+  return {
+    link: new RoutedHostLink(
+      {
+        phones: new AgentDeviceHost(phones, ["android"]),
+        simulators: new AgentDeviceHost(simulators, ["android"]),
+      },
+      registryOf(physical),
+    ),
+    phones,
+    simulators,
+  };
+}
+
+function snapshot(): Request {
+  return new Request("http://worker.test/v1/agent-device/rpc", {
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: "2.0",
+      method: "agent_device.command",
+      params: { command: "snapshot", positionals: [] },
+    }),
+    headers: { "content-type": "application/json", [ATTACH_HEADER]: "lse_1" },
+    method: "POST",
+  });
+}
+
+async function replied(response: Response): Promise<string | undefined> {
+  const body = (await response.json()) as { error?: { message?: string } };
+  return body.error?.message;
+}
+
+// why: the front checks the phone daemon before it forwards, so a daemon that went down after that check shows only on the link itself.
+describe("the routed link's call on a handed-over lease", () => {
+  it("answers 'not available' with the phone daemon's reason when the lease is on a phone and that daemon is down, and sends the simulator daemon nothing", async () => {
+    const up = link(true);
+    expect(await replied(await up.link.forward(snapshot(), handover))).toBeUndefined();
+    expect(up.phones.rpcRequests("agent_device.command")).toHaveLength(1);
+
+    const down = link(true);
+    down.phones.setUnavailable("agent-device phone daemon stopped");
+
+    const message = await replied(await down.link.forward(snapshot(), handover));
+
+    expect(message).toBe(
+      "agent-device is not available on this simlock: phone daemon: agent-device phone daemon stopped",
+    );
+    expect(down.phones.rpcRequests("agent_device.command")).toHaveLength(0);
+    expect(down.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+  });
+});
