@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { relayTenant } from "./shared/tenant.js";
 import {
   allocate,
   allocatesReceived,
@@ -140,6 +141,24 @@ describe(
       expect(member.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
       expect(member.phone.rpcRequests("agent_device.command")).toHaveLength(2);
       expect(member.fake.requests.filter((request) => request.path.endsWith("/rpc"))).toEqual([]);
+    });
+
+    it("B11: through a gateway, a call naming none is sent with the handed-over lease's tenant, as one naming it is", async () => {
+      const rig = await setUp();
+      const member = first(rig);
+      const { l1, secret } = await handedOver(rig);
+      const token = { token: secret };
+      await allocate(rig, 1, {}, token);
+      const tenant = (): string | undefined => member.fake.requests.at(-1)?.tenant;
+      await command(rig, "snapshot", 1, token);
+      const named = tenant();
+      await command(rig, "session_list", undefined, token);
+      const unnamed = tenant();
+      await command(rig, "close", undefined, token, { flags: { shutdown: true } });
+
+      expect(named).toBe(relayTenant(String(named?.split(".")[1]), principals.one, l1));
+      expect(unnamed).toBe(named);
+      expect(tenant()).toBe(named);
     });
 
     it("B13: after a gateway restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open releases the worker's earlier agent-device lease first or answers try again", async () => {
