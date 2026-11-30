@@ -219,6 +219,29 @@ describe(
       await expect.poll(async () => (await fleetLeases(closing)).length).toBe(0);
       expect((await heartbeat(closing, 1, {}, { token: agent.secret })).status).toBe(401);
       expect(joined.fake.leases.has(hex(1))).toBe(false);
+
+      const waiting = await setUp();
+      const worker = first(waiting);
+      worker.fake.enforceIssuedIds();
+      const pending = await handedOver(waiting);
+      worker.fake.holdAllocate();
+      const opening = track(allocate(waiting, 1, {}, { token: pending.secret }));
+      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+      const ending = track(
+        waiting.gateway.dispatch("lease.release", { leaseId: pending.l1 }, pending.owner),
+      );
+      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(2);
+      worker.fake.letAllocateGo();
+      await expect.poll(() => ending.done(), { timeout: 5_000 }).toBe(true);
+
+      expect((await envelopeOf(await opening.promise)).result).toBeUndefined();
+      expect(worker.fake.leases.has(hex(1))).toBe(false);
+      expect(
+        worker.fake
+          .rpcRequests("agent_device.lease.release")
+          .filter((request) => request.params?.["leaseId"] === hex(1)),
+      ).toHaveLength(1);
+      expect((await allocate(waiting, 2, {}, { token: pending.secret })).status).toBe(401);
     });
   },
 );
