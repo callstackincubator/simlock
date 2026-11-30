@@ -151,11 +151,16 @@ export function createAuthFrom(
     handovers: {
       create: (lease) => handovers.create(lease),
       verify: (secret) => handovers.verify(secret),
+      list: () => handovers.list(),
       remove: (id) => handovers.remove(id),
       removeForOwner: (ownerId) => handovers.removeForOwner(ownerId),
     },
+    // why: the first bind is the daemon's start, so rows of a lease the daemon knows ended go now; an `unknown` lease keeps its row.
     bindLiveLeases: async (bound) => {
       liveLeases = bound;
+      for (const row of await handovers.list()) {
+        if (bound.liveLease(row.leaseId).state === "ended") await handovers.remove(row.id);
+      }
     },
     adminSecret: {
       persist: () => adminSecret.persist(),

@@ -92,6 +92,10 @@ class FakeHandovers implements HandoverOperations {
     return undefined;
   }
 
+  async list(): Promise<HandoverRecord[]> {
+    return this.records;
+  }
+
   async remove(): Promise<void> {}
 
   async removeForOwner(): Promise<void> {}

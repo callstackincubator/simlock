@@ -39,7 +39,13 @@ export function fakeAuth(identities: ReadonlyMap<string, Identity>): Auth {
     resolveHelloRole: unused,
     authenticateUplink: unused,
     tokens: { create: unused, list: unused, revoke: unused, verify: unused },
-    handovers: { create: unused, verify: unused, remove: unused, removeForOwner: unused },
+    handovers: {
+      create: unused,
+      verify: unused,
+      list: unused,
+      remove: unused,
+      removeForOwner: unused,
+    },
     bindLiveLeases: async () => undefined,
     adminSecret: { persist: unused, remove: unused },
   };

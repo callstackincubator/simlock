@@ -180,7 +180,7 @@ export async function composeWorker(
     },
     state,
   });
-  auth.bindLiveLeases(registryLiveLeases(registry));
+  await auth.bindLiveLeases(registryLiveLeases(registry));
   // why: Before discovery, because every root a driver validates is checked against it, and it
   // is written exactly once per home and never regenerated (ADR 0001, decision 2).
   const instanceId = await loadInstanceId({

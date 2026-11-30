@@ -41,6 +41,7 @@ export interface HandoverOperations {
     readonly ownerId: string;
   }): Promise<{ record: HandoverRecord; secret: string }>;
   verify(secret: string): Promise<HandoverRecord | undefined>;
+  list(): Promise<HandoverRecord[]>;
   remove(id: string): Promise<void>;
   removeForOwner(ownerId: string): Promise<void>;
 }
@@ -94,6 +95,13 @@ export class HandoverStore implements HandoverOperations {
         );
     });
     return { record, secret };
+  }
+
+  async list(): Promise<HandoverRecord[]> {
+    return this.#database
+      .prepare("SELECT * FROM lease_handovers ORDER BY rowid")
+      .all()
+      .map(toRecord);
   }
 
   async remove(id: string): Promise<void> {
