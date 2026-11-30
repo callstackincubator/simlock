@@ -1123,6 +1123,7 @@ describe("Dispatcher: device.attached", () => {
     const pending = slow.dispatcher.dispatch("device.attached", {}, admin());
     const settled = vi.fn();
     void pending.then(settled);
+    await flush();
     slow.clock.advance(7_999);
     await flush();
     expect(settled).not.toHaveBeenCalled();
