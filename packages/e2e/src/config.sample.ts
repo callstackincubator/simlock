@@ -20,6 +20,16 @@ export const allOptions: unknown = mobile({
     ttlMs: 180_000,
     queueMs: 1_200_000,
     installConcurrency: 3,
+    setup: ({ exec }) =>
+      exec([
+        "spawn",
+        "defaults",
+        "write",
+        "com.apple.Accessibility",
+        "ReduceMotionEnabled",
+        "-bool",
+        "true",
+      ]),
   }),
 });
 

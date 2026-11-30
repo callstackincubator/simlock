@@ -147,6 +147,13 @@ function checkExtraApps(value: unknown): readonly string[] {
   return apps;
 }
 
+function checkSetup(value: unknown): ProviderOptions["setup"] {
+  if (value !== undefined && typeof value !== "function") {
+    fail(`setup must be a function; got ${show(value)}`);
+  }
+  return value as ProviderOptions["setup"];
+}
+
 const RUN_ID_RULE = "must be 1 to 128 letters, digits, ., _ or -";
 const RUN_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
@@ -185,7 +192,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
   const imageTag = checkOptionalString("imageTag", given["imageTag"]);
   const deviceBaseline = checkOptionalString("deviceBaseline", given["deviceBaseline"]);
   const runId = pickRunId(given["runId"]);
-  const setup = given["setup"] as ProviderOptions["setup"];
+  const setup = checkSetup(given["setup"]);
   return {
     url,
     token,
