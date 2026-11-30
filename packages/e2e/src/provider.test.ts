@@ -855,6 +855,79 @@ describe("createProvider acquire runs setup", () => {
     ]);
     expect(seen).toEqual({ stdout: "en-US\n", stderr: "" });
   });
+
+  it("rejects acquire with the abort's reason at once when the run aborts while setup runs, gives the device back and leases no other", async () => {
+    const reason = new Error("run aborted");
+    let hungRequest!: () => void;
+    const hung = new Promise<void>((resolve) => {
+      hungRequest = resolve;
+    });
+    const silent = await execFarm(() => hungRequest());
+    const cases: [string, Record<string, unknown>][] = [
+      ["setup never ends", { setup: () => new Promise(() => undefined) }],
+      [
+        "setup rejects because of the abort",
+        {
+          setup: (context: { signal: AbortSignal }) =>
+            new Promise((_, reject) =>
+              context.signal.addEventListener("abort", () => reject(new Error("stopped"))),
+            ),
+        },
+      ],
+      [
+        "an exec in flight is cut",
+        {
+          url: silent.url,
+          setup: (context: { exec: (args: string[]) => Promise<unknown> }) =>
+            context.exec(["spawn", "sleep", "99"]),
+        },
+      ],
+    ];
+    for (const [title, patch] of cases) {
+      const run = new AbortController();
+      const device = farm();
+      const asked = request({ signal: run.signal });
+      let entered!: () => void;
+      const inSetup = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const inner = patch["setup"] as (context: unknown) => unknown;
+      const pending = outcome(
+        provider(device.load, {
+          ...patch,
+          setup: (context: unknown) => {
+            entered();
+            return inner(context);
+          },
+        }).acquire(asked.request),
+      );
+      await (title === "an exec in flight is cut" ? hung : inSetup);
+      run.abort(reason);
+      // why: "at once" is one turn of the event loop after the abort, not a deadline in milliseconds.
+      const next = new Promise((resolve) => setImmediate(() => resolve("still waiting")));
+      expect(await Promise.race([pending, next]), title).toEqual({ ok: false, error: reason });
+      expect(device.of("allocate"), title).toHaveLength(1);
+      expect(
+        device.of("release").map((call) => call.options["leaseId"]),
+        title,
+      ).toEqual([device.of("allocate")[0]?.options["leaseId"]]);
+    }
+
+    const run = new AbortController();
+    let started = false;
+    const duringInstall = farm({ install: () => run.abort(reason) });
+    expect(
+      await outcome(
+        provider(duringInstall.load, {
+          setup: () => {
+            started = true;
+          },
+        }).acquire(request({ signal: run.signal, appPath: "/p/Example.app" }).request),
+      ),
+    ).toEqual({ ok: false, error: reason });
+    expect(started).toBe(false);
+    expect(duringInstall.of("allocate")).toHaveLength(1);
+  });
 });
 
 describe("createProvider acquire runs setup once per device", () => {
