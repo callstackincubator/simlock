@@ -11,7 +11,9 @@ import type { createAgentDeviceClient, Lease, LeaseScopedOptions } from "agent-d
 import type { ProviderOptions } from "./options.js";
 import { DeviceSetupFailed, installAll, limiter, type Installation } from "./install.js";
 import { messageOf } from "./errors.js";
+import { createExec } from "./exec.js";
 import { allocateQueued } from "./queue.js";
+import { untilAborted } from "./pause.js";
 import { startRenewal } from "./renew.js";
 
 type AgentDeviceClientFactory = typeof createAgentDeviceClient;
@@ -53,6 +55,43 @@ function scopeOf(lease: Lease, runId: string, sentClientId: string) {
     clientId: lease.clientId ?? sentClientId,
     ...(lease.deviceKey === undefined ? {} : { deviceKey: lease.deviceKey }),
   } satisfies LeaseScopedOptions;
+}
+
+async function runSetup(
+  options: ProviderOptions,
+  request: DeviceRequest,
+  leaseId: string,
+  deviceId: string,
+): Promise<void> {
+  if (options.setup === undefined) return;
+  request.signal.throwIfAborted();
+  const started = Date.now();
+  try {
+    await untilAborted(
+      Promise.resolve(
+        options.setup({
+          platform: options.platform,
+          deviceId,
+          leaseId,
+          app: request.app,
+          signal: request.signal,
+          log: request.log,
+          exec: createExec({
+            url: options.url,
+            token: options.token,
+            leaseId,
+            tool: options.platform === "ios" ? "simctl" : "adb",
+            signal: request.signal,
+          }),
+        }),
+      ),
+      request.signal,
+    );
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    throw new DeviceSetupFailed(messageOf(error), deviceId, error, "setup");
+  }
+  request.log(`simlock: setup done in ${String(Date.now() - started)} ms`);
 }
 
 export function createProvider(
@@ -134,6 +173,7 @@ export function createProvider(
         log: request.log,
       };
       await installAll(on, request, options.extraApps);
+      await runSetup(options, request, lease.leaseId, deviceId);
       held.set(lease.leaseId, { stop: stopRenewing, scope: leased });
       return request.appPath !== undefined && request.app !== undefined
         ? { ...granted, installedApp: request.app }
@@ -160,7 +200,7 @@ export function createProvider(
     } catch (first) {
       if (!(first instanceof DeviceSetupFailed)) throw first;
       request.log(
-        `simlock: install on ${first.deviceId} failed (${first.message}); leasing another device`,
+        `simlock: ${first.step} on ${first.deviceId} failed (${first.message}); leasing another device`,
       );
       try {
         return await leaseOnce(request, 1, deadline);
