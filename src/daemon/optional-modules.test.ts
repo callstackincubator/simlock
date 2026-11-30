@@ -1,5 +1,7 @@
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../core/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "../agent-device/testing.js";
 import { fakeModule } from "../modules/testing.js";
 import type { DaemonServer } from "./server.js";
@@ -187,6 +189,27 @@ describe("optional modules: virtual tags", () => {
         request: { requires: ["eu-west", "bank-network"] },
       },
       {
+        name: "an Android request, only iOS is tagged",
+        missing: "bank-network",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: {
+          model: "Pixel 8",
+          osVersion: "36",
+          platform: "android",
+          requires: ["bank-network"],
+        },
+      },
+      {
+        name: "an Android request, Android is tagged",
+        overrides: { android: { virtualTags: ["bank-network"] } },
+        request: {
+          model: "Pixel 8",
+          osVersion: "36",
+          platform: "android",
+          requires: ["bank-network"],
+        },
+      },
+      {
         name: "no requires",
         overrides: { ios: { virtualTags: ["bank-network"] } },
         request: {},
@@ -200,9 +223,23 @@ describe("optional modules: virtual tags", () => {
     ];
 
     for (const { missing, name, overrides, request } of cases) {
+      const android = request.platform === "android";
       const { daemon } = await start({
         modules: definitions(fakeModule({ name: "stream" })),
         overrides,
+        ...(android
+          ? {
+              extra: {
+                drivers: [
+                  new FakeDriver({
+                    availableOsVersions: ["36"],
+                    clock: new FakeClock(1_000),
+                    platform: "android",
+                  }),
+                ],
+              },
+            }
+          : {}),
       });
       const lease = daemon.dispatch("lease.request", { ...ios, ...request }, agent);
 
