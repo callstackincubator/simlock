@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -112,9 +112,10 @@ function installedAndroidImages(): boolean {
   if (!existsSync(root)) return false;
   try {
     const dirs = (path: string) =>
-      readdirSync(path, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name);
+      readdirSync(path).filter(
+        // why: the driver follows links, so a folder counts by its target; a plain file or a dangling link does not.
+        (name) => statSync(join(path, name), { throwIfNoEntry: false })?.isDirectory() === true,
+      );
     return dirs(root).some((api) =>
       dirs(join(root, api)).some((tag) => existsSync(join(root, api, tag, HOST_ABI))),
     );
