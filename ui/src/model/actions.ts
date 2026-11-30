@@ -6,7 +6,7 @@ import type { InboxItem } from "./inbox";
 import { workerNameOfLease } from "./leases";
 import { devicePath } from "./paths";
 import { isBehind, type UpdateFacts, updateFactsFrom } from "./versions";
-import { type WorkerView, workerName } from "./workers";
+import { type WorkerDevice, type WorkerView, workerName } from "./workers";
 
 export type DaemonModeName = "gateway" | "worker";
 
@@ -301,6 +301,21 @@ export function workerActions(
     });
   }
   return actions;
+}
+
+export interface DeviceActionInput {
+  readonly key: string;
+  readonly model: string;
+  readonly physical: boolean;
+  readonly state: WorkerDevice["state"];
+  readonly udid?: string;
+}
+
+export function deviceActions(
+  _device: DeviceActionInput,
+  _mode: DaemonModeName | undefined,
+): readonly ItemAction[] {
+  return [];
 }
 
 export interface EnrolActionInput {

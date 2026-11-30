@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxActions, leaseActions, requestActions, workerActions } from "./actions";
+import {
+  type DeviceActionInput,
+  deviceActions,
+  inboxActions,
+  leaseActions,
+  requestActions,
+  workerActions,
+} from "./actions";
 import { inboxItems } from "../../../src/contract/inbox";
 import type { LeaseRecord } from "./leases";
 import type { UpdateFacts } from "./versions";
@@ -460,5 +467,46 @@ describe("the actions each kind of item offers", () => {
     checksWorker();
     checksNoWorkerActionOffHost();
     checksInbox();
+  });
+});
+
+describe("the phone actions", () => {
+  const phone: DeviceActionInput = {
+    key: "wrk_1/dev_phone",
+    model: "iPhone 15",
+    physical: true,
+    state: "ready",
+    udid: "00008110/001A",
+  };
+
+  it("offers Remove phone on an enrolled phone not in use, in worker mode only, with its confirm and words", () => {
+    const offered = (device: Partial<DeviceActionInput>, mode: "gateway" | "worker" | undefined) =>
+      deviceActions({ ...phone, ...device }, mode).map((action) => action.id);
+    for (const state of ["ready", "absent", "quarantined"] as const) {
+      expect(offered({ state }, "worker"), state).toEqual(["remove-phone"]);
+    }
+    for (const state of ["leased", "reclaiming", "deleted"] as const) {
+      expect(offered({ state }, "worker"), state).toEqual([]);
+    }
+    expect(offered({}, "gateway")).toEqual([]);
+    expect(offered({}, undefined)).toEqual([]);
+    expect(offered({ physical: false }, "worker")).toEqual([]);
+
+    const [remove] = deviceActions(phone, "worker");
+    expect(remove).toMatchObject({
+      confirm: {
+        body: "Simlock stops leasing it and forgets its app list. Nothing on the phone changes. To use it again, enrol it again; with auto-enroll on, unplug it and plug it back in.",
+        busy: "Removing…",
+        confirm: "Remove phone",
+        title: "Remove iPhone 15 (00008110/001A)?",
+      },
+      danger: true,
+      failure: "Couldn't remove iPhone 15",
+      label: "Remove phone",
+      method: "DELETE",
+      path: "/v1/devices/00008110%2F001A",
+      success: { title: "Removed iPhone 15" },
+    });
+    expect(remove?.confirm?.typeToConfirm).toBeUndefined();
   });
 });
