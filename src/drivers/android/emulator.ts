@@ -392,7 +392,10 @@ export class Emulator {
     // as another emulator runs, the `netsimd` qemu started. So a handle still running after the
     // grace, with adb no longer listing the killed emulator, is the wrapper alone, and is ended.
     let exited = await this.waitForExit(handle, WRAPPER_GRACE_MS);
+    // why: `adb devices` is a command, so a stop that landed in the grace ends the shutdown with its reason, and the make's own cleanup kill ends the handle.
+    if (!exited) signal?.throwIfAborted();
     if (!exited && !(killed && (await this.#serialLeft(data)))) {
+      signal?.throwIfAborted();
       exited = await this.waitForExit(handle, EMULATOR_EXIT_TIMEOUT_MS - WRAPPER_GRACE_MS);
     }
     if (!exited) {

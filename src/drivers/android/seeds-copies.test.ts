@@ -7,6 +7,7 @@ import {
   MemoryFilesystem,
   NoopLogger,
   type Logger,
+  type ProcessHandle,
   type ProcessResult,
   type ScriptedProcessExpectation,
 } from "../../ports/index.js";
@@ -942,6 +943,45 @@ describe("Seeds", () => {
       expect(
         harness.runner.calls.slice(callsBefore),
         "commands started by an aborted shutdown",
+      ).toEqual([]);
+    });
+
+    it("starts no adb devices when a caller aborts the shutdown it passed its signal to in the wait on a handle that ignores SIGKILL", async () => {
+      const stage = seedStages();
+      const clock = new FakeClock();
+      const harness = await seedHarness([stage.probe, stage.kill], { clock });
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const handle: ProcessHandle = {
+        pid: 1,
+        stderr: (async function* () {})(),
+        stdout: (async function* () {})(),
+        kill: () => undefined,
+        unref: () => undefined,
+        wait: () => new Promise<ProcessResult>(() => undefined),
+      };
+      const outcome = harness.emulator
+        .shutdown(
+          {
+            avdHome: seedHome,
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          handle,
+          controller.signal,
+        )
+        .catch((error: unknown) => error);
+      await vi.waitFor(() => expect(clock.pendingTimerCount).toBeGreaterThan(0));
+
+      controller.abort(reason);
+      clock.advance(30_000);
+
+      expect(await outcome, "shutdown ended with the reason").toBe(reason);
+      expect(
+        harness.runner.calls.filter((call) => call.args[0] === "devices"),
+        "adb devices commands started after the abort",
       ).toEqual([]);
     });
 
