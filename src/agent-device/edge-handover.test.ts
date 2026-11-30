@@ -650,6 +650,7 @@ describe("the agent-device front under a handover credential", () => {
       (await envelopeOf(await rpc(first, "agent_device.lease.allocate", allocateParams(1), token)))
         .result,
     ).toMatchObject({ ok: true });
+    await granted(first, 3, {}, { token: secrets.one });
     // why: a worker restart restarts its agent-device daemons, which keep their leases in memory.
     const rig = await first.restart(() => first.fake.restart());
     const notFound = { code: "UNAUTHORIZED", details: { reason: "LEASE_NOT_FOUND" } };
@@ -663,7 +664,9 @@ describe("the agent-device front under a handover credential", () => {
       await rpc(rig, "agent_device.lease.allocate", allocateParams(2), token),
     );
     expect(again.result).toMatchObject({ ok: true });
-    expect(await leases(rig)).toHaveLength(1);
+    expect(await leases(rig)).toHaveLength(2);
     await forwarded(rig, () => runCommand(rig, "snapshot", 2, {}, token));
+    const owners = await envelopeOf(await heartbeat(rig, 3, {}, { token: secrets.one }));
+    expect(owners.result).toMatchObject({ ok: true });
   });
 });
