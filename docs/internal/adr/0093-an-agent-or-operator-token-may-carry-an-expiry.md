@@ -48,7 +48,9 @@ expired gives an identity with `expiresAt` set, so every path that ends
 a proxy identity's work at its expiry ends a token's too. One piece is
 new: a timer cannot hold more than 2^31-1 ms (24.8 days) and the session
 timer passes the whole remaining time to it, so an expiry farther off is
-re-armed when the timer fires, and nothing closes early. `token list` shows the expiry, and an expired token stays
+re-armed when the timer fires, and the session does not close early. The
+event and screen streams already end at that cap and the client
+reconnects (`src/http/sse.ts:86`, `src/stream/service.ts:126`); that stays. `token list` shows the expiry, and an expired token stays
 listed until it is revoked, so an operator sees what ran out.
 
 ## Consequences
