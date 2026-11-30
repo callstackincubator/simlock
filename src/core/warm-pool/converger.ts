@@ -131,6 +131,8 @@ export class WarmPool {
   #again = false;
   #disposed = false;
   #draining = false;
+  /** why: aborted once by the drain, so a creation still inside the driver ends with the stop. */
+  readonly #cancelCreations = new AbortController();
   #started = false;
   /** why: the `readingAt` of the reading the last shed was proposed for: a reading sheds once, however many passes run on it. */
   #shedAt: number | undefined;
@@ -356,6 +358,7 @@ export class WarmPool {
    */
   async drain(): Promise<void> {
     this.close();
+    this.#cancelCreations.abort(new Error("the warm pool was drained"));
     await this.settle();
   }
 
@@ -865,10 +868,18 @@ export class WarmPool {
       const handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot" },
         reservation,
+        signal: this.#cancelCreations.signal,
       });
       await this.options.decisions.run(() => handoff.claim.release());
       this.#schedule.succeeded(target);
     } catch (error: unknown) {
+      if (error === this.#cancelCreations.signal.reason) {
+        this.#logger.info("warm pool creation of a device was cancelled by the stop", {
+          model: spec.model,
+          platform: spec.platform,
+        });
+        return true;
+      }
       this.#logger.warn("warm pool creation of a device failed", {
         model: spec.model,
         step: "provision",

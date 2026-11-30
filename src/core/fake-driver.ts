@@ -173,6 +173,7 @@ export class FakeDriver implements Driver {
   readonly #fullCleanReclaimEstimateMs: number | undefined;
   readonly #failures = new Map<string, Error>();
   #hangMakeReady = false;
+  #hangProvision = false;
   #sources: readonly DriverSource[] = [];
   readonly #deviceFiles = new Map<string, Map<string, string>>();
   readonly #deviceSpecs = new Map<string, VirtualSpec>();
@@ -196,6 +197,7 @@ export class FakeDriver implements Driver {
   readonly #passthrough: FakeDriverOptions["passthrough"];
   #nextDeviceNumber = 1;
   readonly #pendingMakeReady: (() => void)[] = [];
+  readonly #pendingProvisions: (() => void)[] = [];
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
   readonly #destroyed = new Set<string>();
   readonly #legacyDevices: Map<string, LegacyDevice>;
@@ -497,9 +499,10 @@ export class FakeDriver implements Driver {
 
   async provision(
     spec: VirtualSpec,
-    options?: { readonly source?: string },
+    options?: { readonly source?: string; readonly signal?: AbortSignal },
   ): Promise<DriverDevice> {
     await this.#beforeCall("provision", spec);
+    if (this.#hangProvision) await this.#heldUntilAborted(options?.signal);
     this.#assertMatchingPlatform(spec.platform);
 
     const deviceId = `fake-${this.platform}-${this.#nextDeviceNumber}`;
@@ -760,7 +763,16 @@ export class FakeDriver implements Driver {
   }
 
   /** why: holds each later `provision` until `releaseProvision` or its `signal` aborts. */
-  hangProvision(): void {}
+  hangProvision(): void {
+    this.#hangProvision = true;
+  }
+
+  releaseProvision(): void {
+    this.#hangProvision = false;
+    for (const resolve of this.#pendingProvisions.splice(0)) {
+      resolve();
+    }
+  }
 
   hangMakeReady(): void {
     this.#hangMakeReady = true;
@@ -811,6 +823,14 @@ export class FakeDriver implements Driver {
     if (platform !== this.platform) {
       throw new Error(`Fake ${this.platform} driver cannot handle ${platform} requests`);
     }
+  }
+
+  #heldUntilAborted(signal: AbortSignal | undefined): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted === true) return reject(signal.reason);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      this.#pendingProvisions.push(resolve);
+    });
   }
 
   #delay(milliseconds: number): Promise<void> {
