@@ -68,6 +68,8 @@ interface PhysicalEnrollmentResult {
   readonly reenrolled: boolean;
 }
 
+const PLATFORMS: readonly Platform[] = ["android", "ios"];
+
 export interface AttachedPhones {
   readonly phones: readonly { readonly platform: Platform; readonly id: string }[];
   readonly unreadable: readonly { readonly platform: Platform; readonly message: string }[];
@@ -202,7 +204,27 @@ export class PhysicalEnrollment {
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
   async attached(): Promise<AttachedPhones> {
-    return { phones: [], unreadable: [] };
+    const lists = await Promise.all(
+      PLATFORMS.map(async (platform) => ({
+        ids: await this.options.drivers.get(platform).listAttachedPhysical(),
+        platform,
+      })),
+    );
+    const held = await this.options.decisions.run(() => this.#liveRecordIds());
+    const phones = lists.flatMap(({ ids, platform }) =>
+      ids.filter((id) => !held.has(id)).map((id) => ({ id, platform })),
+    );
+    return { phones, unreadable: [] };
+  }
+
+  #liveRecordIds(): Set<string> {
+    const held = new Set<string>();
+    for (const device of this.options.registry.snapshot.devices) {
+      if (!device.physical || device.state === "deleted") continue;
+      held.add(device.driverDeviceId);
+      if (device.hardwareSerial !== undefined) held.add(device.hardwareSerial);
+    }
+    return held;
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
