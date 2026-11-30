@@ -9,7 +9,7 @@ import {
   replyFacts,
   type AllocateArguments,
 } from "./allocate.js";
-import { exchange, relay, type FrontContext } from "./context.js";
+import { exchange, relay, unreachableReply, type FrontContext } from "./context.js";
 import type { AdoptableLease } from "./host-link.js";
 
 type Scope = NonNullable<Identity["scope"]>;
@@ -88,9 +88,13 @@ export async function attach(
     "allocate",
     leaseId,
   );
-  if (reply.reading.kind !== "success") {
+  // why: an open the CLI hung up on is the host's to settle, since agent-device may hold a lease the agent was never told of.
+  if (reply.reading.kind !== "success" || arguments_.request.signal.aborted) {
     context.attached.drop(scope);
-    return relay(reply);
+    if (arguments_.request.signal.aborted) return undefined;
+    return reply.reading.kind === "error"
+      ? relay(reply)
+      : unreachableReply(reply, call, "agent-device did not answer the allocate");
   }
   attachment.map.add(leaseId, {
     address: facts.address,

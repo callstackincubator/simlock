@@ -253,32 +253,20 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
   }
 
   async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<void> {
-    const current = this.upstream.current();
-    if (current.state !== "running") return;
-    let text: string;
+    let text: string | undefined;
     try {
-      const response = await this.upstream.fetch(
-        new Request(`${current.baseUrl}/rpc`, {
-          body: JSON.stringify({
-            id: "simlock-lease-end",
-            jsonrpc: "2.0",
-            method: "agent_device.lease.release",
-            params: { ...scope, leaseId },
-          }),
-          headers: {
-            authorization: `Bearer ${current.token}`,
-            "content-type": "application/json",
-            "x-agent-device-tenant": scope.tenantId,
-          },
-          method: "POST",
-          signal,
-        }),
+      text = await sendRpc(
+        this.upstream,
+        "agent_device.lease.release",
+        { ...scope, leaseId },
+        scope.tenantId,
+        signal,
       );
-      text = await response.text();
     } catch (error) {
       if (signal.aborted) return;
       throw error;
     }
+    if (text === undefined) return;
     const reading = readReply(text);
     if (reading.kind === "success") return;
     throw new Error(
@@ -287,4 +275,29 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
         : "agent-device did not answer the lease release",
     );
   }
+}
+
+// why: a call simlock makes to agent-device itself, with the daemon's own token and the tenant of the lease it is about, bypassing the proxy.
+export async function sendRpc(
+  upstream: AgentDeviceUpstream,
+  method: string,
+  params: Record<string, unknown>,
+  tenant: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const current = upstream.current();
+  if (current.state !== "running") return undefined;
+  const response = await upstream.fetch(
+    new Request(`${current.baseUrl}/rpc`, {
+      body: JSON.stringify({ id: "simlock-lease-end", jsonrpc: "2.0", method, params }),
+      headers: {
+        authorization: `Bearer ${current.token}`,
+        "content-type": "application/json",
+        "x-agent-device-tenant": tenant,
+      },
+      method: "POST",
+      signal,
+    }),
+  );
+  return response.text();
 }

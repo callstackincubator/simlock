@@ -14,6 +14,7 @@ import {
 } from "./host/agent-device-supervisor.js";
 import { agentDeviceFindings, isAbsentByDefault } from "./host/availability-findings.js";
 import { type AgentDeviceHealthProbe, NodeAgentDeviceHealthProbe } from "./host/health.js";
+import { AttachedLeases } from "./host/attached-lease.js";
 import { AgentDeviceHost } from "./host/host.js";
 import { AgentDeviceLeaseEnd, ReleaseScopeRecord } from "./host/lease-end.js";
 import { SupervisorAgentDeviceUpstream, type AgentDeviceUpstream } from "./host/upstream.js";
@@ -56,8 +57,18 @@ function createAgentDeviceEdgeParts(
     ],
     link: new RoutedHostLink(
       {
-        phones: new AgentDeviceHost(phoneUpstream, platforms, phoneRecord),
-        simulators: new AgentDeviceHost(upstream, platforms, simulatorRecord),
+        phones: new AgentDeviceHost(
+          phoneUpstream,
+          platforms,
+          phoneRecord,
+          new AttachedLeases(phoneUpstream, clock),
+        ),
+        simulators: new AgentDeviceHost(
+          upstream,
+          platforms,
+          simulatorRecord,
+          new AttachedLeases(upstream, clock),
+        ),
       },
       registry,
     ),

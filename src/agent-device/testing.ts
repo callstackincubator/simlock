@@ -80,6 +80,8 @@ export interface FakeAllocateReplyEdit {
   readonly clientId?: string | undefined;
 }
 
+type AllocateStep = "hang" | { readonly lostReply: string };
+
 interface Gate {
   readonly promise: Promise<void>;
   open(): void;
@@ -200,6 +202,9 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #replyDeviceKey: string | undefined;
   #anyTenantReleases = false;
   #allocateGate: Gate | undefined;
+  readonly #allocateScript: AllocateStep[] = [];
+  readonly #issued = new Set<string>();
+  #issuedIdsEnforced = false;
   #commandGate: Gate | undefined;
   #streamChunks: readonly string[] | undefined;
   #restarts = 0;
@@ -289,6 +294,15 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   // why: a daemon that finds a lease whichever tenant names it lets a cross-tenant release through to agent-device; only the simlock release is guarded by the front's owner check.
   letAnyTenantRelease(): void {
     this.#anyTenantReleases = true;
+  }
+
+  // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
+  scriptAllocates(...steps: readonly AllocateStep[]): void {
+    this.#allocateScript.push(...steps);
+  }
+
+  enforceIssuedIds(): void {
+    this.#issuedIdsEnforced = true;
   }
 
   holdAllocate(): void {
@@ -494,7 +508,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   ): Promise<Response> {
     switch (method.replace(/^agent[_-]device\./, "")) {
       case "lease.allocate":
-        return this.#allocate(id, params, tenant);
+        return this.#allocate(request, id, params, tenant);
       case "lease.heartbeat":
         await this.onHeartbeat?.();
         return this.#heartbeat(id, params, tenant);
@@ -515,10 +529,16 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   async #allocate(
+    request: Request,
     id: unknown,
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
+    const step = this.#allocateScript.shift();
+    if (step === "hang") {
+      await untilAborted(request.signal);
+      throw new Error("aborted");
+    }
     if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
     const raw = this.#allocateBody;
     this.#allocateBody = undefined;
@@ -528,6 +548,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (failure !== undefined) return errorEnvelope(id, failure);
     const leaseId = String(params["leaseId"]);
     const address = addressOf(params);
+    const repeated = this.#repeatedAllocate(id, leaseId, params, tenant);
+    if (repeated !== undefined) return repeated;
     if (address !== undefined && this.#claimed(address)) {
       return errorEnvelope(id, {
         code: "DEVICE_IN_USE",
@@ -559,6 +581,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       tenant,
       ttlMs: params["ttlMs"],
     });
+    this.#issued.add(leaseId);
+    if (step !== undefined) return new Response(step.lostReply, { status: 200 });
     return envelope(id, {
       data: {
         ...replyDevice(picked, address),
@@ -572,6 +596,37 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
         },
       },
       ok: true,
+    });
+  }
+
+  // why: agent-device 0.21.41 never issues an id twice, and answers a repeated allocate of a held lease, with the same id and scope, with the lease the first one made (v0.21.41 `allocateLease`).
+  #repeatedAllocate(
+    id: unknown,
+    leaseId: string,
+    params: Record<string, unknown>,
+    tenant: string | undefined,
+  ): Response | undefined {
+    if (!this.#issuedIdsEnforced) return undefined;
+    const held = this.leases.get(leaseId);
+    if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
+      return envelope(id, {
+        data: {
+          lease: {
+            ...held.scope,
+            leaseId,
+            tenantId: tenant,
+            ttlMs: held.ttlMs,
+            ...(held.retainOnClose ? { retainOnClose: true } : {}),
+          },
+        },
+        ok: true,
+      });
+    }
+    if (!this.#issued.has(leaseId)) return undefined;
+    return errorEnvelope(id, {
+      code: "INVALID_ARGS",
+      details: { reason: "LEASE_ID_IN_USE" },
+      message: "lease id already issued",
     });
   }
 

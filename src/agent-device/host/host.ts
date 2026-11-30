@@ -100,7 +100,7 @@ export class AgentDeviceHost {
     readonly upstream: AgentDeviceUpstream,
     readonly platforms: readonly AgentDevicePlatform[],
     record: ReleaseScopeRecord = new ReleaseScopeRecord(),
-    private readonly attached: AttachedLeases = new AttachedLeases(),
+    private readonly attached?: AttachedLeases,
   ) {
     this.#upstreamFetch = recordingFetch(upstream, record);
     // why: the gateway's first status.get reads this host's status, and must not pay for the proxy module's load.
@@ -173,7 +173,8 @@ export class AgentDeviceHost {
         this.#identities.delete(tag);
       }
     };
-    return attach === undefined ? send(proxied) : this.attached.forward(attach, proxied, send);
+    if (attach === undefined || this.attached === undefined) return send(proxied);
+    return this.attached.forward(attach, proxied, tenant ?? identity.principal, send);
   }
 
   #load(): Promise<ProxyModule | undefined> {
