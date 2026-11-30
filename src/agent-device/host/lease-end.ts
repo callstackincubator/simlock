@@ -10,6 +10,7 @@ import {
   readRpcBody,
   replyData,
 } from "../shared/rpc.js";
+import type { AttachedLeases } from "./attached-lease.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 
 // why: the ids of ended leases are remembered so a late reply writes nothing; the cap keeps that memory bounded.
@@ -24,6 +25,20 @@ const UNSAFE_FOLDER_CHARACTER = /[^A-Za-z0-9._-]/g;
 interface Served {
   readonly tenantId: string;
   readonly sessions: Set<string>;
+}
+
+// why: the folders agent-device made for a lease: one named by the lease id, and one per session address (the lease id and each `--session` name, behind the tenant).
+export function sessionFolderNames(
+  tenantId: string,
+  leaseId: string,
+  sessions: Iterable<string>,
+): readonly string[] {
+  return [
+    ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
+    ...[leaseId, ...sessions].map((name) =>
+      `${tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
+    ),
+  ];
 }
 
 export class ReleaseScopeRecord {
@@ -46,13 +61,9 @@ export class ReleaseScopeRecord {
   // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   folderNames(leaseId: string): readonly string[] {
     const served = this.#served.get(leaseId);
-    if (served === undefined) return [];
-    return [
-      ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
-      ...[leaseId, ...served.sessions].map((name) =>
-        `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
-      ),
-    ];
+    return served === undefined
+      ? []
+      : sessionFolderNames(served.tenantId, leaseId, served.sessions);
   }
 
   get(leaseId: string): ReleaseScope | undefined {
@@ -210,26 +221,31 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     readonly upstream: AgentDeviceUpstream,
     readonly record: ReleaseScopeRecord,
     readonly folders: SessionFolders,
+    // why: a handed-over lease's agent-device lease is the attach's, so its end is the attach's too.
+    readonly attached?: AttachedLeases,
   ) {}
 
   async leaseEnded(ended: EndedLease, signal: AbortSignal): Promise<void> {
     const { leaseId } = ended;
     this.record.own(leaseId);
+    const attached = this.attached?.end(ended, signal);
     try {
       await this.#end(leaseId, signal);
     } finally {
       try {
-        await this.#removeFolders(leaseId);
+        await this.#removeFolders(leaseId, (await attached) ?? []);
       } finally {
         this.record.drop(leaseId);
       }
     }
   }
 
-  async #removeFolders(leaseId: string): Promise<void> {
+  async #removeFolders(leaseId: string, more: readonly string[]): Promise<void> {
     const { directory, filesystem } = this.folders;
     await Promise.all(
-      this.record.folderNames(leaseId).map((name) => filesystem.rm(`${directory}/${name}`)),
+      [...this.record.folderNames(leaseId), ...more].map((name) =>
+        filesystem.rm(`${directory}/${name}`),
+      ),
     );
   }
 

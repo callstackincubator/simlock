@@ -43,32 +43,28 @@ function createAgentDeviceEdgeParts(
 ): AgentDeviceEdgeParts {
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
+  const simulatorAttached = new AttachedLeases(upstream, clock);
+  const phoneAttached = new AttachedLeases(phoneUpstream, clock);
   return {
     attached: new AttachedMap(),
     leaseEnds: [
-      new AgentDeviceLeaseEnd(upstream, simulatorRecord, {
-        directory: `${home}/agent-device/sessions`,
-        filesystem,
-      }),
-      new AgentDeviceLeaseEnd(phoneUpstream, phoneRecord, {
-        directory: `${home}/agent-device-phones/sessions`,
-        filesystem,
-      }),
+      new AgentDeviceLeaseEnd(
+        upstream,
+        simulatorRecord,
+        { directory: `${home}/agent-device/sessions`, filesystem },
+        simulatorAttached,
+      ),
+      new AgentDeviceLeaseEnd(
+        phoneUpstream,
+        phoneRecord,
+        { directory: `${home}/agent-device-phones/sessions`, filesystem },
+        phoneAttached,
+      ),
     ],
     link: new RoutedHostLink(
       {
-        phones: new AgentDeviceHost(
-          phoneUpstream,
-          platforms,
-          phoneRecord,
-          new AttachedLeases(phoneUpstream, clock),
-        ),
-        simulators: new AgentDeviceHost(
-          upstream,
-          platforms,
-          simulatorRecord,
-          new AttachedLeases(upstream, clock),
-        ),
+        phones: new AgentDeviceHost(phoneUpstream, platforms, phoneRecord, phoneAttached),
+        simulators: new AgentDeviceHost(upstream, platforms, simulatorRecord, simulatorAttached),
       },
       registry,
     ),
@@ -187,6 +183,7 @@ export function createWorkerWith(
             await Promise.all(parts.leaseEnds.map((end) => end.leaseEnded(ended, signal)));
           } finally {
             parts.link.forget(ended.leaseId);
+            parts.attached.forget(ended.leaseId, ended.grantedAt);
           }
         },
         beforeDrain: async () => {

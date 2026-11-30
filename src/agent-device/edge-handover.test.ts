@@ -279,4 +279,30 @@ describe("the agent-device front under a handover credential", () => {
     const ownerSnapshot = await forwarded(rig, () => runCommand(rig, "snapshot", 2));
     expect(ownerSnapshot["meta"]).toMatchObject({ leaseId: hex(2) });
   });
+  it("B12: the owner's release ends agent-device's lease and its folders, and the credential is refused after, a call and an open alike", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    const token = { token: secret };
+    const opened = await envelopeOf(
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token),
+    );
+    expect(opened.result).toMatchObject({ ok: true });
+    await granted(rig, 2);
+    await forwarded(rig, () => runCommand(rig, "snapshot", 1, {}, token));
+    const before = rig.fake.rpcRequests("agent_device.lease.release").length;
+
+    await rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: grant.lease.id },
+      sessionFor(principals.one),
+    );
+
+    await expect
+      .poll(() => rig.fake.rpcRequests("agent_device.lease.release").length, { timeout: 5_000 })
+      .toBe(before + 1);
+    const after = await runCommand(rig, "snapshot", 1, {}, token);
+    expect(after.status).toBe(401);
+    const again = await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token);
+    expect(again.status).toBe(401);
+  });
 });
