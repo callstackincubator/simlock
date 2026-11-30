@@ -1113,11 +1113,17 @@ describe("Dispatcher: device.attached", () => {
       return { clock, dispatcher };
     };
 
-    const thrown = await attach({ failIos: new Error("usbmuxd went away") });
-    await expect(thrown.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
-      phones: [{ id: "R5CT-NEW", platform: "android" }],
-      unreadable: [{ message: "usbmuxd went away", platform: "ios" }],
-    });
+    for (const [thrown, message] of [
+      [new Error("usbmuxd went away"), "usbmuxd went away"],
+      [new Error("x".repeat(300)), "x".repeat(200)],
+      [new Error(""), "the list failed with no message"],
+    ] as const) {
+      const failing = await attach({ failIos: thrown });
+      await expect(failing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+        phones: [{ id: "R5CT-NEW", platform: "android" }],
+        unreadable: [{ message, platform: "ios" }],
+      });
+    }
 
     const slow = await attach({ ios: { listAttachedPhysical: 20_000 } });
     const pending = slow.dispatcher.dispatch("device.attached", {}, admin());

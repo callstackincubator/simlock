@@ -248,7 +248,8 @@ export class PhysicalEnrollment {
       }
       return { ids, platform };
     } catch (error: unknown) {
-      return { message: errorMessage(error).slice(0, UNREADABLE_MESSAGE_LIMIT), platform };
+      const message = errorMessage(error).slice(0, UNREADABLE_MESSAGE_LIMIT);
+      return { message: message === "" ? "the list failed with no message" : message, platform };
     } finally {
       if (timer !== undefined) this.options.clock.cancel(timer);
     }
