@@ -13,6 +13,7 @@ import { DeviceSetupFailed, installAll, limiter, type Installation } from "./ins
 import { messageOf } from "./errors.js";
 import { createExec } from "./exec.js";
 import { allocateQueued } from "./queue.js";
+import { untilAborted } from "./pause.js";
 import { startRenewal } from "./renew.js";
 
 type AgentDeviceClientFactory = typeof createAgentDeviceClient;
@@ -136,23 +137,30 @@ export function createProvider(
       };
       await installAll(on, request, options.extraApps);
       const setupStarted = Date.now();
+      request.signal.throwIfAborted();
       try {
-        await options.setup?.({
-          platform: options.platform,
-          deviceId,
-          leaseId: lease.leaseId,
-          app: request.app,
-          signal: request.signal,
-          log: request.log,
-          exec: createExec({
-            url: options.url,
-            token: options.token,
-            leaseId: lease.leaseId,
-            tool: options.platform === "ios" ? "simctl" : "adb",
-            signal: request.signal,
-          }),
-        });
+        await untilAborted(
+          Promise.resolve(
+            options.setup?.({
+              platform: options.platform,
+              deviceId,
+              leaseId: lease.leaseId,
+              app: request.app,
+              signal: request.signal,
+              log: request.log,
+              exec: createExec({
+                url: options.url,
+                token: options.token,
+                leaseId: lease.leaseId,
+                tool: options.platform === "ios" ? "simctl" : "adb",
+                signal: request.signal,
+              }),
+            }),
+          ),
+          request.signal,
+        );
       } catch (error) {
+        if (request.signal.aborted) throw request.signal.reason;
         throw new DeviceSetupFailed(messageOf(error), deviceId, error, "setup");
       }
       if (options.setup !== undefined) {
