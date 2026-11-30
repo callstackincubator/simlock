@@ -143,6 +143,22 @@ The reply to `open` names the model, OS and image tag you got, and the baseline 
 
 If every matching device is taken, `open` waits up to 330 seconds, then fails with `timed out waiting for a device; nothing was leased`.
 
+## Open a handed-over lease
+
+An owner who leased a device can give one agent that device without their own token: `simlock lease handover <lease-id>` prints a secret ([Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent)). The agent connects with the secret and opens, with no lease id to pass:
+
+```sh
+agent-device connect proxy --daemon-base-url https://<host>/v1/agent-device --daemon-auth-token <secret>
+agent-device open
+```
+
+`open` leases nothing: agent-device opens on the handed-over lease's device, and the platform follows that device. It works on a standalone worker and through a gateway.
+
+- **Every call is held to that lease.** A call that names another lease, one of the owner's included, is refused with `refused: lease <id> is not one of yours`. A call that names none, such as `session list` or `devices`, sees only this lease.
+- **One agent-device lease at a time.** A second `open` while one is open is refused: `refused: lease <id> is already open in agent-device; close it first`.
+- **`close` ends the lease**, and the secret stops working, unless `open` passed `retainOnClose`: then both stay until a release or the TTL. When the owner runs `simlock release`, or the TTL ends it, Simlock ends the agent-device lease and removes its session folders, and the agent's next call is refused with 401.
+- **After a restart, `open` again.** A restart adopts nothing for a handover secret; the lease and the secret stay while the lease lives.
+
 ## What to expect
 
 - **Each lease is its own.** Every lease has its own agent-device sessions, uploads and artifacts, so two runs on one token never share a session, even under the same session name. A call that names no lease, such as `session list`, sees the whole token's.

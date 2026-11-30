@@ -44,6 +44,13 @@ Front:
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
 
+A handover identity ([ADR 0098](../../docs/internal/adr/0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md) §4):
+
+- Its `open` leases nothing: `attach.ts` opens agent-device under the CLI's own lease id on the handed-over lease's device (`HostLink.attachedLease`). The map entry is keyed by that id and carries `simlockLeaseId`; every call toward simlock goes through `simlockIdOf`.
+- Every call is held to that lease: one naming another lease, the owner's included, is refused 403, and one naming none gets the handed-over lease's tenant. `liveOf` and `heldBy` keep its entries apart from the owner's.
+- The link sets `ATTACH_HEADER` with the worker's id of the handed-over lease, and the host joins agent-device's id to it (`ReleaseScopeRecord.attach`), so the lease's end releases agent-device's lease by its own id. An open that replaces an earlier one releases the earlier lease first.
+- After a restart nothing is adopted: the agent opens again.
+
 Lease end and stop:
 
 - `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, sends `agent_device.lease.release` with the recorded scope under leasing's signal, then removes that lease's folders under its daemon's `sessions` folder: agent-device removes none itself.
