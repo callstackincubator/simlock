@@ -17,6 +17,7 @@ import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
   DaemonUpdatingError,
   NukeCancelledError,
+  PhysicalCapabilityMissingError,
   PhysicalUnknownModelError,
   ProvisionFailedError,
 } from "./acquisition-errors.js";
@@ -118,16 +119,26 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     absent: ReadonlySet<string>,
   ): Extract<AcquisitionPlan, { readonly kind: "grant-physical" }> | undefined {
-    const request = physicalRequestOf(waiter.request);
+    const { deviceTags = [] } = waiter.options;
+    const request = physicalRequestOf(waiter.request, deviceTags);
     const enrolled = this.options.registry.snapshot.devices;
-    if (
-      !enrolled.some(
-        (device) => device.physical && device.state !== "deleted" && fitsPhysical(device, request),
-      )
-    ) {
+    const fits = (candidate: PhysicalRequest) =>
+      enrolled.some(
+        (device) =>
+          device.physical && device.state !== "deleted" && fitsPhysical(device, candidate),
+      );
+    if (!fits(physicalRequestOf(waiter.request))) {
       this.options.outcomes.reject(
         waiter,
         new PhysicalUnknownModelError(request),
+        "unresolvable-spec",
+      );
+      return undefined;
+    }
+    if (!fits(request)) {
+      this.options.outcomes.reject(
+        waiter,
+        new PhysicalCapabilityMissingError(deviceTags),
         "unresolvable-spec",
       );
       return undefined;
@@ -156,7 +167,7 @@ export class AcquisitionWorkflow {
     for (const other of this.options.queue.pending()) {
       if (other === waiter) break;
       if (lineOf(other.request) === "physical" && other.state === "queued") {
-        older.push(physicalRequestOf(other.request));
+        older.push(physicalRequestOf(other.request, other.options.deviceTags));
       }
     }
     return (device: PhysicalDevice) => older.some((request) => fitsPhysical(device, request));

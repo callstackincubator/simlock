@@ -723,6 +723,7 @@ export function fitsPhysical(device: FittablePhysical, request: PhysicalRequest)
   } else if (spec.model.toLowerCase() !== request.model.toLowerCase()) {
     return false;
   }
+  if (!(request.tags ?? []).every((name) => device.tags?.includes(name) === true)) return false;
   if (request.osVersion === undefined) return true;
   const constraint = parseOsConstraint(request.osVersion);
   return constraint.ok && satisfies(spec.osVersion, constraint.constraint);
