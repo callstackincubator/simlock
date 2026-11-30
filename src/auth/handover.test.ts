@@ -98,4 +98,26 @@ describe("the handover strategy", () => {
     await expect(auth.handovers.verify(ofLasting.secret)).resolves.toBeUndefined();
     await expect(auth.handovers.verify(ofLocal.secret)).resolves.toBeDefined();
   });
+
+  it("sweeps at bind the rows whose lease is known ended, and keeps the rows of a live or a not yet known lease", async () => {
+    const { auth } = await setup();
+    const rows = new Map<string, string>();
+    for (const leaseId of ["L1", "L2", "L3"]) {
+      const made = await auth.handovers.create({ leaseId, grantedAt: 500, ownerId: "agent-1" });
+      rows.set(leaseId, made.secret);
+    }
+
+    await auth.bindLiveLeases({
+      liveLease: (id) =>
+        id === "L1"
+          ? { state: "live", ownerId: "agent-1", grantedAt: 500 }
+          : id === "L2"
+            ? { state: "ended" }
+            : { state: "unknown" },
+    });
+
+    await expect(auth.handovers.verify(rows.get("L1") as string)).resolves.toBeDefined();
+    await expect(auth.handovers.verify(rows.get("L2") as string)).resolves.toBeUndefined();
+    await expect(auth.handovers.verify(rows.get("L3") as string)).resolves.toBeDefined();
+  });
 });

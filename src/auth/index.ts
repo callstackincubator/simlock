@@ -62,7 +62,7 @@ export interface Auth {
   readonly tokens: TokenOperations;
   readonly handovers: HandoverOperations;
   // why: the daemon binds its registry or lease index once it exists, after auth is built before the mode branch.
-  bindLiveLeases(liveLeases: LiveLeases): void;
+  bindLiveLeases(liveLeases: LiveLeases): Promise<void>;
   readonly adminSecret: { persist(): Promise<void>; remove(): Promise<void> };
 }
 
@@ -154,7 +154,7 @@ export function createAuthFrom(
       remove: (id) => handovers.remove(id),
       removeForOwner: (ownerId) => handovers.removeForOwner(ownerId),
     },
-    bindLiveLeases: (bound) => {
+    bindLiveLeases: async (bound) => {
       liveLeases = bound;
     },
     adminSecret: {
