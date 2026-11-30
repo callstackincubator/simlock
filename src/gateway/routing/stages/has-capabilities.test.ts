@@ -153,7 +153,11 @@ describe("virtual tags in routing", () => {
     expect(policy.select(ANDROID, [untagged, busy])).toBeUndefined();
     expect(policy.assess(ANDROID, [untagged, busy]).kind).toBe("route-or-wait");
     expect(policy.assess(ANDROID, [untagged, unread as WorkerView]).kind).toBe("route-or-wait");
-    expect(policy.assess(physical, [worker("wrk_d", { ios: ["bank-network"] })])).toMatchObject({
+    const phone = {
+      ...worker("wrk_d", { ios: ["bank-network"] }),
+      devices: [physicalDeviceFixture("dev_p", "ready", { model: "iPhone 17" })],
+    };
+    expect(policy.assess(physical, [phone])).toMatchObject({
       code: "CAPABILITY_MISSING",
     });
   });
