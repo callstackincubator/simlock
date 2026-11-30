@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,7 +66,12 @@ async function startDaemon(
     const started = await cli([...gatewayFlag, "daemon", "start"], env, { timeout: 30_000 });
     if (started.code !== 0) throw new Error(`daemon start failed: ${started.stderr}`);
   } catch (error: unknown) {
+    // why: the start's own error rarely names the lost port, but the daemon's log does; `startOnFreePort` retries on the code.
+    const log = await readFile(join(dataDirectory, "daemon.log"), "utf8").catch(() => "");
     await dispose();
+    if (log.includes("EADDRINUSE") && error instanceof Error) {
+      throw Object.assign(error, { code: "EADDRINUSE" });
+    }
     throw error;
   }
   return { cli: (args) => cli([...gatewayFlag, ...args], env), dispose };

@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -35,7 +38,14 @@ describe("the e2e lane's daemons", () => {
         const set = await setGatewayPort(beside, port);
         expect(set.code, set.stderr).toBe(0);
         const started = await beside.cli(["--gateway", "daemon", "start"]);
-        if (started.code !== 0) throw new Error(started.stderr);
+        if (started.code === 0) return;
+        // why: the start's stderr rarely names the lost port, but the gateway's log does; `startOnFreePort` retries on the code.
+        const log = await readFile(join(beside.home, "gateway", "daemon.log"), "utf8").catch(
+          () => "",
+        );
+        throw Object.assign(new Error(started.stderr), {
+          code: log.includes("EADDRINUSE") ? "EADDRINUSE" : undefined,
+        });
       });
       const paths = registry.paths;
       // why: the check starts with the daemon; npm boots and asks within a few seconds, so a lane daemon that asks shows a path well inside this window.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { startOnFreePort } from "../helpers/port.js";
+import { holdLoopbackPort, startOnFreePort } from "../helpers/port.js";
 import { recordingRegistry } from "../helpers/recording-registry.js";
 import { waitFor } from "../helpers/wait.js";
 import { startGateway, startWorker } from "./lane.js";
@@ -32,4 +32,14 @@ describe("the real-proxy lane's daemons", () => {
       await gateway.dispose();
     }
   });
+
+  // why: a daemon that loses its port must reject with the code `startOnFreePort` retries on, whatever its start error says.
+  it("a gateway start on a taken port rejects with EADDRINUSE", async () => {
+    const holder = await holdLoopbackPort();
+    try {
+      await expect(startGateway(holder.port)).rejects.toMatchObject({ code: "EADDRINUSE" });
+    } finally {
+      await holder.release();
+    }
+  }, 60_000);
 });
