@@ -596,6 +596,8 @@ describe("startDaemon stop with a creation inside the driver", () => {
 
 describe("startDaemon stop with a request queued behind a warm target's creation", () => {
   const turnOfTheEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+  // why: four daemon starts in one test, on a Windows runner that took longer than the default 1 s to reach a creation (CI run 46414349110).
+  const POLL_TIMEOUT_MS = 10_000;
 
   it("starts no creation for the queued request when the stop cancels the creation holding its slot, even when another creation that ignores the signal ends after the cancel", async () => {
     // why: an iOS creation that ignores the signal, held until the test lets it end.
@@ -649,9 +651,14 @@ describe("startDaemon stop with a request queued behind a warm target's creation
       await expect
         .poll(() => android.calls.filter((call) => call.operation === "provision").length, {
           message: label,
+          timeout: POLL_TIMEOUT_MS,
         })
         .toBe(1);
-      if (secondFlight) await expect.poll(() => ios.holding, { message: label }).toBe(true);
+      if (secondFlight) {
+        await expect
+          .poll(() => ios.holding, { message: label, timeout: POLL_TIMEOUT_MS })
+          .toBe(true);
+      }
       let outcome = "pending";
       void daemon
         .dispatch(
@@ -683,7 +690,7 @@ describe("startDaemon stop with a request queued behind a warm target's creation
                 (record) =>
                   record.message === "warm pool creation of a device was cancelled by the stop",
               ),
-            { message: label },
+            { message: label, timeout: POLL_TIMEOUT_MS },
           )
           .toBe(true);
         ios.finish();
