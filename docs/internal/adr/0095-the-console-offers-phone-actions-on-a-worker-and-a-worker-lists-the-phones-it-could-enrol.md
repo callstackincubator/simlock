@@ -9,7 +9,10 @@
   ADR 0037 (the console acts through the HTTP routes), ADR 0050
   (`device remove` is for phones only), ADR 0061 (every virtual device is
   a copy), ADR 0073 (auto-enroll), ADR 0080 (network phones). Extends
-  0037 §3's action lists with one for devices and one more for a worker.
+  0037 §3's action lists with one for devices and one more for a worker,
+  and narrows 0037 §3 so that neither is offered on the Inbox. Narrows
+  0073 §5: the host's list of plugged-in phones is read whole for
+  `device.attached` whether or not `devices.autoEnroll` is on.
 
 ## Context
 
@@ -27,12 +30,15 @@ answers their routes with 501.
 The worker already knows which phones are plugged in: each driver lists
 them (`listAttachedPhysical`), and auto-enroll reads that list. No route
 gives it to a caller. `GET /v1/devices` lists the records Simlock holds,
-which is a different thing.
+which is a different thing. ADR 0073 §5 allows that whole read only under
+`devices.autoEnroll`; the operator who clicks **Enrol phone…** has no
+auto-enroll to enable first, so §1 narrows it.
 
 #1130 also asks to delete an idle simulator or emulator. Under ADR 0061
 every virtual device serves one lease and is destroyed after it, so an
-idle one is either kept by the warm pool, which boots a new one a minute
-after a delete, or about to be deleted by the idle rules.
+idle one is either kept by the warm pool, which refills a target on the pass a
+delete triggers (held only for `warmPool.refillDelayMs` after a grant), or
+about to be deleted by the idle rules.
 
 ## Decision
 
@@ -46,11 +52,12 @@ reason. It is its own operation and route, not a filter of
 with no record is not one.
 
 A phone is left out when a live record holds its id or its hardware
-serial. One case gets through: a phone enrolled by USB serial and also
-connected over Wi-Fi is listed by its address, since only an inspection
-reads which phone an address is. `device add` then refuses it as enrolled
-under another id, and the console shows that refusal. A removed phone that is still plugged in is
-listed: auto-enroll keeps it out (ADR 0073 §3), but the operator may
+serial. A phone that is enrolled under one id and listed under another
+gets through: one enrolled by USB serial and also connected over Wi-Fi,
+or one whose network address changed. Only an inspection reads which
+phone an address is. `device add` then refuses it as enrolled under
+another id, and the console shows that refusal. A removed phone that is
+still plugged in is listed: auto-enroll keeps it out (ADR 0073 §3), but the operator may
 enrol it again.
 
 Each platform's list is bounded, and a slow or failed one is reported,
@@ -70,7 +77,9 @@ sequenceDiagram
   D-->>C: { phones, unreadable }
 ```
 
-A gateway refuses it, as it refuses `device.add` and `device.remove`.
+The list is read whether or not `devices.autoEnroll` is on, and it only
+lists: no inspection runs until the operator enrols a phone. A gateway
+refuses it, as it refuses `device.add` and `device.remove`.
 The answer is a new shape, so the protocol rises.
 
 ### 2. The console offers phone actions on a worker only
@@ -85,13 +94,16 @@ page's device rows, the device drawer and ⌘K:
 A worker gains **Enrol phone…** in worker mode, on its page, its Fleet
 row and ⌘K. It opens a dialog that reads §1's list while open and offers
 each phone, and a typed platform and id for any phone the list misses,
-such as a network phone not yet connected. It sends `POST /v1/devices`.
+such as a platform whose list could not be read. It sends `POST /v1/devices`.
 The console checks only that a typed id is not empty: the daemon's rule
 stays in one place, and its refusal shows in the error toast.
 
 These are the first actions offered in worker mode rather than gateway
 mode. The console reads the mode as ADR 0037 §4 says, and offers none of
-them when it is `gateway` or unknown.
+them when it is `gateway` or unknown. Neither action is on the Inbox,
+though a quarantined or absent phone is an Inbox item: the operator
+removes it from its row or drawer. This narrows ADR 0037 §3's rule that
+every surface reads the same list.
 
 ```mermaid
 flowchart LR
@@ -116,10 +128,11 @@ the warm pool keeps is changed through the pool's own controls.
   looking an id up, and can list them from the CLI and HTTP API.
 - A worker answers one more admin read; it runs the same driver list
   auto-enroll runs, at most once a few seconds while a dialog is open.
-- A console on a gateway still sends the operator to the worker's own
-  console or CLI for phones.
-- An older worker answers the console's list with 404; the dialog shows
-  the daemon's message and still takes a typed id.
+- A console on a gateway offers no phone action. A joined worker refuses
+  HTTP (ADR 0039), so the operator uses the CLI on the worker for phones.
+- An older worker answers the console's list with a plain 404; the dialog
+  shows the console's fallback `The daemon answered 404` and still takes a
+  typed id.
 
 ## Alternatives considered
 
@@ -130,8 +143,9 @@ the warm pool keeps is changed through the pool's own controls.
   reader tell the two apart.
 - **Delete an idle simulator or emulator with `device remove`** (the
   first draft of this feature). Rejected: under ADR 0061 an idle device
-  is either remade by the pool within a minute or deleted by the idle
-  rules within the hour, so the action rarely does what the operator
+  is either remade by the pool on the pass the delete triggers or deleted
+  by the idle rules (10 minutes idle, then 60 more after shutdown, at the
+  defaults), so the action rarely does what the operator
   wants; lowering what the pool keeps does.
 - **Read each phone's model and OS for the list.** Rejected: that is the
   enrolment's inspection, several reads of up to 30 s each per phone;
