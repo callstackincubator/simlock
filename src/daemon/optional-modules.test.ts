@@ -251,7 +251,7 @@ describe("optional modules: virtual tags", () => {
 });
 
 describe("optional modules: device tags", () => {
-  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it", async () => {
+  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it, as is its replay under the same idempotency key", async () => {
     const clock = new FakeClock(1_000);
     const phone = { apps: [], class: "phone", model: "iPhone 15 Pro", osVersion: "18.4" } as const;
     const driver = new FakeDriver({
@@ -295,13 +295,18 @@ describe("optional modules: device tags", () => {
       .catch((error: unknown) => error);
     const waiting = daemon.dispatch(
       "lease.request",
-      { ...physical, requesterId: "waiting", requires: ["public-net"] },
+      { ...physical, idempotencyKey: "retry", requesterId: "waiting", requires: ["public-net"] },
       agent,
     ) as Promise<{ device: { driverDeviceId: string } }>;
     const early = await Promise.race([
       waiting,
       new Promise((resolve) => setTimeout(() => resolve("waiting"), 25)),
     ]);
+    const replayed = daemon.dispatch(
+      "lease.request",
+      { ...physical, idempotencyKey: "retry", requesterId: "waiting", requires: ["public-net"] },
+      agent,
+    ) as Promise<{ device: { driverDeviceId: string } }>;
     await daemon.dispatch("device.tag", { id: plain.id, tags: ["public-net"] }, admin);
 
     expect(first.device.driverDeviceId).toBe("UDID-TAGGED");
@@ -312,6 +317,7 @@ describe("optional modules: device tags", () => {
     });
     expect(early).toBe("waiting");
     expect((await waiting).device.driverDeviceId).toBe("UDID-PLAIN");
+    expect((await replayed).device.driverDeviceId).toBe("UDID-PLAIN");
   });
 });
 
