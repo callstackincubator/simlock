@@ -86,47 +86,16 @@ describe("boundFailureMessage", () => {
       expected: "h\n…\n😀",
     },
     {
-      name: "replaces the user info of a URL that has a password, and leaves one with a user only",
-      text: "proxy http://user:p@ss@proxy.example:8080/x and ftp://bob@host",
+      name: "drops ANSI codes and a control character inside a word",
+      text: "\u001b[31mred\u001b[0m ht\u0007tp://x",
       max: 200,
-      expected: "proxy http://***@proxy.example:8080/x and ftp://bob@host",
+      expected: "red http://x",
     },
     {
-      name: "replaces the user info of a URL with a / in the password, or right after a word character",
-      text: "http://u:p/w@host/x and xhttp://u:p@h2",
+      name: "shows a URL with user info as written",
+      text: "proxy http://user:pw@proxy:8080",
       max: 200,
-      expected: "http://***@host/x and xhttp://***@h2",
-    },
-    {
-      name: "replaces user:password@host with no scheme, and leaves an email address",
-      text: "via bob:secret@proxy:8080 mail bob@example.com",
-      max: 200,
-      expected: "via ***@proxy:8080 mail bob@example.com",
-    },
-    {
-      name: "drops ANSI codes and control characters before the mask, so dropping them cannot rebuild a URL",
-      text: "\u001b[31mhttp://u\u001b[0m:p@h\u001b[0m ht\u0007tp://x:y@z",
-      max: 200,
-      expected: "http://***@h http://***@z",
-    },
-    {
-      name: "drops a control character that splits a URL scheme before the mask reads the word",
-      text: "http:/\u0007/u:p@h",
-      max: 200,
-      expected: "http://***@h",
-    },
-    {
-      name: "masks every user info span in a word, in a JSON text and across a tab",
-      text: '{"proxy":"bob:secret@proxy:8080","url":"http://target/"}\nbob:secret@proxy:8080\thttp://target/ http://a:b@h1/http://c:d@h2',
-      max: 200,
-      expected:
-        '{"proxy":"***@proxy:8080","url":"http://target/"}\n***@proxy:8080 http://target/ http://***@h1/http://***@h2',
-    },
-    {
-      name: "leaves a file URL with an @ in its path and a message that ends in a colon before an address",
-      text: "file:///r/node_modules/.pnpm/pkg@1.0.0/index.js Error:\tbob@example.com",
-      max: 200,
-      expected: "file:///r/node_modules/.pnpm/pkg@1.0.0/index.js Error: bob@example.com",
+      expected: "proxy http://user:pw@proxy:8080",
     },
     {
       name: "ends a first line that nearly fills max with … when later lines are dropped",

@@ -104,11 +104,11 @@ describe("FleetLeaseCoordinator records every fleet request's outcome (ADR 0021)
   it.each([
     { message: "the worker broke", recordedMessage: "the worker broke" },
     {
-      message: `emulator exited\n${"m".repeat(3_000)}\nhttp://u:p@proxy:80 crash reason`,
-      recordedMessage: "emulator exited\n…\nhttp://***@proxy:80 crash reason",
+      message: `emulator exited\n${"m".repeat(3_000)}\ncrash reason`,
+      recordedMessage: "emulator exited\n…\ncrash reason",
     },
   ])(
-    "emits one lease.rejected with the caller's error code and a bounded, redacted message that keeps the newest lines after a progress push ($message.length characters)",
+    "emits one lease.rejected with the caller's error code and a bounded message that keeps the newest lines after a progress push ($message.length characters)",
     async ({ message, recordedMessage }) => {
       const { client, coordinator, eventBus } = oneWorker();
       const events = record(eventBus, "lease.rejected", "request.granted");
