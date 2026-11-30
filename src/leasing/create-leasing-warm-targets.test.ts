@@ -96,6 +96,12 @@ describe("createLeasing warm targets", () => {
       harness.registry.snapshot.devices.map((device) => device.state),
       stopped.name,
     ).toEqual(stopped.stays);
+    expect(
+      harness.registry.snapshot.devices.filter((device) =>
+        harness.engine.core.claims.isClaimed(device.id),
+      ),
+      `${stopped.name}: a device still claimed`,
+    ).toEqual([]);
   }
 
   async function drain(
