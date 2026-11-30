@@ -59,4 +59,43 @@ describe("the handover strategy", () => {
     expect(refusal).toBeInstanceOf(AuthError);
     expect(refusal).toMatchObject({ status: 401, message: "Unknown bearer token" });
   });
+
+  it("dies with its owner's token: expiry shows through, an expired or revoked token ends it and the revoke deletes its rows", async () => {
+    const { auth, clock, leases } = await setup();
+    const expiring = await auth.tokens.create("agent", "expiring", 60_000);
+    const lasting = await auth.tokens.create("agent", "lasting");
+    const handover = async (leaseId: string, ownerId: string) => {
+      leases.set(leaseId, { state: "live", ownerId, grantedAt: 500 });
+      return auth.handovers.create({ leaseId, grantedAt: 500, ownerId });
+    };
+    const ofExpiring = await handover("L1", expiring.record.id);
+    const ofLasting = await handover("L2", lasting.record.id);
+    const ofLocal = await handover("L3", "local-agent");
+
+    await expect(auth.authenticateRequest(bearer(ofExpiring.secret))).resolves.toMatchObject({
+      principal: expiring.record.id,
+      expiresAt: expiring.record.expiresAt,
+    });
+    const lastingIdentity = await auth.authenticateRequest(bearer(ofLasting.secret));
+    expect(lastingIdentity.expiresAt).toBeUndefined();
+    await expect(auth.authenticateRequest(bearer(ofLocal.secret))).resolves.toMatchObject({
+      principal: "local-agent",
+    });
+
+    clock.advance(60_000);
+    await expect(auth.authenticateRequest(bearer(ofExpiring.secret))).rejects.toMatchObject({
+      status: 401,
+      message: "Unknown bearer token",
+    });
+    await expect(auth.authenticateRequest(bearer(ofLasting.secret))).resolves.toBeDefined();
+
+    await auth.tokens.revoke(lasting.record.id);
+
+    await expect(auth.authenticateRequest(bearer(ofLasting.secret))).rejects.toMatchObject({
+      status: 401,
+      message: "Unknown bearer token",
+    });
+    await expect(auth.handovers.verify(ofLasting.secret)).resolves.toBeUndefined();
+    await expect(auth.handovers.verify(ofLocal.secret)).resolves.toBeDefined();
+  });
 });
