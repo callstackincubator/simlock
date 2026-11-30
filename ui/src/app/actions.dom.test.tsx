@@ -2,7 +2,16 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { type Answer, type Routes, renderConsole } from "../test/console";
-import { device, lease, NOW, request, worker, workerItem } from "../test/fixtures";
+import {
+  attachedPhones,
+  device,
+  enrolledPhone,
+  lease,
+  NOW,
+  request,
+  worker,
+  workerItem,
+} from "../test/fixtures";
 
 const PHONE = device({ id: "dev_1" });
 const HOST = worker({ devices: [PHONE], id: "wrk_1", label: "mac-studio-01" });
@@ -320,6 +329,36 @@ describe("the console acts", () => {
     expect(await screen.findByRole("link", { name: /mac-studio-01/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: WORKER_ACTION })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("Enrol phone…", () => {
+  it("sends one POST /v1/devices with the phone chosen from the list, and a toast follows", async () => {
+    const view = renderConsole({
+      mode: "worker",
+      path: "/fleet/wrk_1",
+      routes: {
+        "/v1/attached-phones": {
+          body: attachedPhones({ phones: [{ id: "00008110-001A2B3C4D5E", platform: "ios" }] }),
+        },
+        "/v1/workers": { body: { workers: [HOST] } },
+        "POST /v1/devices": { body: enrolledPhone() },
+      },
+    });
+
+    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
+    expect(
+      await within(dialog).findByRole("radio", { name: /00008110-001A2B3C4D5E/ }),
+    ).toBeChecked();
+    expect(view.callsTo("POST", "/v1/devices")).toHaveLength(0);
+    await view.user.click(within(dialog).getByRole("button", { name: "Enrol" }));
+
+    expect(await screen.findByText("Enrolled iPhone 15 (iOS 18.5)")).toBeVisible();
+    expect(screen.getByText("3 user apps recorded.")).toBeVisible();
+    expect(view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
+      { id: "00008110-001A2B3C4D5E", platform: "ios" },
+    ]);
   });
 });
 
