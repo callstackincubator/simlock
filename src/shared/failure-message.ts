@@ -1,28 +1,41 @@
 const ANSI_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
 const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029]/gu;
-const TOKEN = /\S+/g;
+const WORD = /[^\s",;<>(){}[\]]+/g;
 const CUT = "\n…\n";
 
 function dropControl(text: string): string {
   return text
     .replace(/\r\n?/g, "\n")
     .replace(ANSI_SEQUENCE, "")
+    .replace(/[\t\v\f]/g, " ")
     .replace(CONTROL_CHARACTERS, (char) => (char === "\n" ? char : ""));
 }
 
-// why: one pass over the text, one slice per word, so a long text costs its length and no more. A
-// word with `://` has its user info (up to the last `@` of the word, so a `/` or `@` in the password
-// is covered) replaced, and a word that reads `user:password@host` has the part before the last `@`
-// replaced; an address with no `:` before its `@` is left alone.
+// why: one pass over the text, one slice per user info span, so a long text costs its length and no
+// more. A word ends at whitespace or one of `",;<>(){}[]`; a span starts at the word's start and
+// after each `://`, and ends at the next `://` or the word's end. It is masked when it starts with
+// neither `/` nor `@` and holds a `:` between a non-empty user and a non-empty password, up to the
+// last `@` of the span: a path (`file:///a/pkg@1.0.0`) and an address (`bob@example.com`) stay.
+function maskWord(word: string): string {
+  const starts = [0];
+  for (let at = word.indexOf("://"); at >= 0; at = word.indexOf("://", at + 3)) starts.push(at + 3);
+  let out = "";
+  let cursor = 0;
+  for (const [k, start] of starts.entries()) {
+    const next = starts[k + 1];
+    const end = next === undefined ? word.length : next - 3;
+    const span = word.slice(start, end);
+    const at = span.lastIndexOf("@");
+    const colon = span.indexOf(":");
+    if (span.startsWith("/") || colon < 1 || colon + 1 >= at) continue;
+    out += `${word.slice(cursor, start)}***`;
+    cursor = start + at;
+  }
+  return out + word.slice(cursor);
+}
+
 function maskUserInfo(text: string): string {
-  return text.replace(TOKEN, (word) => {
-    const at = word.lastIndexOf("@");
-    if (at < 0) return word;
-    const scheme = word.indexOf("://");
-    if (scheme >= 0)
-      return scheme + 3 <= at ? `${word.slice(0, scheme + 3)}***${word.slice(at)}` : word;
-    return word.indexOf(":") >= 0 && word.indexOf(":") < at ? `***${word.slice(at)}` : word;
-  });
+  return text.replace(WORD, maskWord);
 }
 
 function ellipsize(text: string, max: number): string {
@@ -41,10 +54,10 @@ function tailOf(text: string, max: number): string {
 // why: a driver's failure text (an emulator's log tail, a worker's error) goes into an event that
 // history.db keeps, and its crash reason is on the newest lines: keep the first line and the newest
 // lines that fit `max`, with `…` where the middle was cut. Newlines stay, ANSI codes and every other
-// control character go (before the mask, so dropping them cannot rebuild a URL), no surrogate pair
-// is split, and the user info of a URL or of a `user:password@host` word (the emulator inherits a
-// proxy variable) is replaced by `***`. Nothing else is masked: a token in a query or a bearer
-// header stays, so this is best effort.
+// control character go (before the mask, so dropping them cannot rebuild a URL; a tab, vertical tab
+// or form feed becomes a space), no surrogate pair is split, and the user info of a URL or of a
+// `user:password@host` word (the emulator inherits a proxy variable) is replaced by `***`. Nothing
+// else is masked: a token in a query or a bearer header stays, so this is best effort.
 export function boundFailureMessage(text: string, max: number): string {
   const clean = maskUserInfo(dropControl(text));
   if (clean.length <= max) return clean;
