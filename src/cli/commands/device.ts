@@ -7,13 +7,15 @@ import type { CommandContext } from "../tree.js";
 const DEVICE_USAGE =
   "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
   "       simlock device tag <id> [<a,b>] [--json]\n" +
-  "       simlock device remove <id> [--json]\n";
+  "       simlock device remove <id> [--json]\n" +
+  "       simlock device attached [--json]\n";
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
   const parsedSubcommand = subcommandOrUsage(argv, context.path, environment.stdout, DEVICE_USAGE);
   if (parsedSubcommand === 0) return 0;
   const { command, flagArgs } = parsedSubcommand;
+  if (command === "attached") return await runAttached(flagArgs, context);
   if (command !== "add" && command !== "remove" && command !== "tag") {
     throw new UsageError(withHelpHint(`Unknown device command: ${String(command)}`));
   }
@@ -35,6 +37,47 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   } finally {
     await client.close();
   }
+}
+
+async function runAttached(
+  flagArgs: readonly string[],
+  { environment, token }: CommandContext,
+): Promise<number> {
+  const values = commandArgs(flagArgs, {
+    help: { type: "boolean", short: "h" },
+    json: { type: "boolean" },
+  });
+  if (values.help) {
+    environment.stdout.write(DEVICE_USAGE);
+    return 0;
+  }
+  if (values.positionals.length > 0) {
+    throw new UsageError(withHelpHint("device attached takes no <id>"));
+  }
+  const client = await connectDaemonClient(environment, token);
+  try {
+    const result = await client.listAttachedPhones();
+    environment.stdout.write(
+      values.json === true ? `${JSON.stringify(result)}\n` : describeAttached(result),
+    );
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
+function describeAttached(result: {
+  readonly phones: readonly { readonly id: string; readonly platform: string }[];
+  readonly unreadable: readonly { readonly message: string; readonly platform: string }[];
+}): string {
+  const phones =
+    result.phones.length === 0
+      ? ["No phone without a record is plugged in."]
+      : result.phones.map(({ id, platform }) => `${platform.padEnd(9)}${esc(id)}`);
+  const unreadable = result.unreadable.map(
+    ({ message, platform }) => `${platform}: could not list phones: ${esc(message)}`,
+  );
+  return `${[...phones, ...unreadable].join("\n")}\n`;
 }
 
 function parseDeviceArgs(
