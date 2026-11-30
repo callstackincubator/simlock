@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { addressField } from "./shared/selectors.js";
-import { advance, track } from "./test-edge.js";
+import { advance, heartbeat, simlockPicks, tapDispatch, track } from "./test-edge.js";
 import {
   allocateParams,
   allocatesReceived,
+  forwarded,
   granted,
   envelopeOf,
   hex,
@@ -13,6 +14,8 @@ import {
   principals,
   receivedAllocate,
   refusal,
+  refused,
+  runCommand,
   rpc,
   scope,
   secrets,
@@ -188,5 +191,92 @@ describe("the agent-device front under a handover credential", () => {
     expect(allocatesReceived(silent, 2)).toHaveLength(0);
     await nextOpenWorks(silent, quiet.secret);
     expect(released(silent, 1)).toHaveLength(1);
+  });
+
+  it("B11: every call is held to the handed-over lease: sent with its tenant, named or not, and any other lease, the owner's included, refused", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    const address = grant.device.address as string;
+    // why: the tenant of a worker's call is the principal and the lease id, each with `_` written `_5f_`, joined by a dot.
+    const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${grant.lease.id.replace(/_/gu, "_5f_")}`;
+    const token = { token: secret };
+    const lastTenant = () => rig.fake.requests.at(-1)?.tenant;
+    const listedIds = async (response: Response): Promise<unknown> => {
+      const data = (await envelopeOf(response)).result?.["data"] as { devices: { id: string }[] };
+      return data.devices.map((device) => device.id);
+    };
+    rig.fake.listDevices([{ id: address }, { id: "d-other" }]);
+
+    expect(await listedIds(await runCommand(rig, "devices", undefined, {}, token))).toEqual([
+      address,
+    ]);
+    expect(lastTenant()).toBe(tenant);
+    const before = rig.fake.requests.length;
+    const notOpen = await envelopeOf(await runCommand(rig, "snapshot", undefined, {}, token));
+    expect(notOpen.error?.data).toMatchObject({
+      code: "UNAUTHORIZED",
+      details: { reason: "LEASE_NOT_FOUND" },
+    });
+    expect(rig.fake.requests).toHaveLength(before);
+
+    const deviceKey = "ios:mobile:00008110-001A2B3C4D5E";
+    rig.fake.nameDeviceKeyInNextReply(deviceKey);
+    const opened = await envelopeOf(
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(1), { token: secret }),
+    );
+    expect(opened.result).toMatchObject({ ok: true });
+    await granted(rig, 2);
+
+    await forwarded(rig, () => runCommand(rig, "snapshot", 1, {}, token));
+    expect(lastTenant()).toBe(tenant);
+    await forwarded(rig, () => runCommand(rig, "session_list", undefined, {}, token));
+    expect(lastTenant()).toBe(tenant);
+    await forwarded(rig, () =>
+      runCommand(rig, "close", undefined, { flags: { shutdown: true } }, token),
+    );
+    expect(lastTenant()).toBe(tenant);
+    expect(await listedIds(await runCommand(rig, "devices", undefined, {}, token))).toEqual([
+      address,
+    ]);
+    await refused(
+      rig,
+      () => runCommand(rig, "snapshot", 2, {}, token),
+      `refused: lease ${hex(2)} is not one of yours`,
+      403,
+    );
+
+    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { flags: { udid: address } }, token));
+    await forwarded(rig, () =>
+      runCommand(rig, "snapshot", undefined, { flags: { udid: address } }, token),
+    );
+    await forwarded(rig, () => runCommand(rig, "snapshot", 1, { meta: { deviceKey } }, token));
+    await refused(
+      rig,
+      () => runCommand(rig, "snapshot", 1, { flags: { udid: "another" } }, token),
+      simlockPicks,
+    );
+    await refused(
+      rig,
+      () => runCommand(rig, "snapshot", 1, { meta: { deviceKey: "ios:mobile:other" } }, token),
+      simlockPicks,
+    );
+
+    await advance(rig, 1_000);
+    const tap = tapDispatch(rig);
+    const beat = await envelopeOf(await heartbeat(rig, 1, { ttlMs: 700_000 }, token));
+    expect(beat.result).toMatchObject({ ok: true });
+    expect(tap.operations).toContain("lease.renew");
+    expect((await leases(rig)).find((lease) => lease.id === grant.lease.id)?.ttlDeadline).toBe(
+      rig.clock.now() + 700_000,
+    );
+
+    await runCommand(rig, "orientation", 1, { positionals: ["landscape-left"] }, token);
+    expect(tap.operations).toContain("device.rotate");
+    expect(rig.fake.rpcRequests("agent_device.command").at(-1)?.params?.["command"]).not.toBe(
+      "orientation",
+    );
+
+    const ownerSnapshot = await forwarded(rig, () => runCommand(rig, "snapshot", 2));
+    expect(ownerSnapshot["meta"]).toMatchObject({ leaseId: hex(2) });
   });
 });

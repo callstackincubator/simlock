@@ -359,7 +359,8 @@ function buildCheck(
   kind: Unit["kind"],
   request: Request,
 ): Check {
-  const leaseId = kind === "command" ? commandLeaseId(params) : undefined;
+  const leaseId =
+    kind === "command" ? (commandLeaseId(params) ?? context.scoped?.agentDeviceLeaseId) : undefined;
   const held = leaseId === undefined ? undefined : context.map.get(leaseId);
   let devices: Promise<readonly TokenDevice[]> | undefined;
   const meta = asRecord(params["meta"]) ?? {};

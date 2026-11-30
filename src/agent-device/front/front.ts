@@ -5,9 +5,11 @@ import {
   failure,
   frontReply,
   isUnreachableAnswer,
+  leaseNotOpen,
   notAvailable,
   refusal,
   workerUnreachable,
+  type FrontReply,
 } from "../shared/replies.js";
 import { isKnownRoute } from "../shared/routes.js";
 import { commandName, asRecord } from "../shared/selectors.js";
@@ -22,7 +24,7 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
-import { attach } from "./attach.js";
+import { attach, attachedEntry } from "./attach.js";
 import { relay, type FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
@@ -54,6 +56,33 @@ function leaseOf(
     return leaseIdOf(leaseCallFields(read.params).leaseId);
   }
   return kind === "command" ? commandLeaseId(read.params) : undefined;
+}
+
+// why: under a handover identity a command that names no lease belongs to the attached one, as every call is held to it.
+function heldLease(
+  context: FrontContext,
+  kind: CallClass,
+  read: RpcRead & { readonly kind: "request" },
+): string | undefined {
+  return (
+    leaseOf(kind, read) ?? (kind === "command" ? context.scoped?.agentDeviceLeaseId : undefined)
+  );
+}
+
+// why: a handover identity is held to the lease it opened agent-device on: another lease, the owner's included, is refused, and until an open there is nothing to call but `devices` (X34).
+function scopedRefusal(
+  context: FrontContext,
+  kind: CallClass,
+  read: RpcRead & { readonly kind: "request" },
+): FrontReply | undefined {
+  const view = context.scoped;
+  if (view === undefined || kind === "allocate") return undefined;
+  if (view.agentDeviceLeaseId === undefined)
+    return isDevicesCall(read) ? undefined : leaseNotOpen();
+  const named = leaseOf(kind, read);
+  return named === undefined || named === view.agentDeviceLeaseId
+    ? undefined
+    : refusal(`refused: lease ${named} is not one of yours`, 403);
 }
 
 const AGENT_TOKEN_ONLY = "refused: agent-device through simlock needs an agent token";
@@ -117,12 +146,20 @@ async function handleRpc(
     return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
   }
   const kind = classifyCall(read.method, read.params);
-  const status = await context.link.status(leaseOf(kind, read), identity);
+  const scopedRefused = scopedRefusal(context, kind, read);
+  if (scopedRefused !== undefined) return frontReply(scopedRefused, read);
+  const status = await context.link.status(heldLease(context, kind, read), identity);
   if (status.state !== "running") return notRunning(context, identity, read, status);
   if (kind === "wrapped-lease") {
     return frontReply(refusal("refused: send lease calls as lease RPCs"), read);
   }
-  const refused = await checkBootLease(context, identity, read, kind, leaseOf(kind, read));
+  const refused = await checkBootLease(
+    context,
+    identity,
+    read,
+    kind,
+    heldLease(context, kind, read),
+  );
   if (refused !== undefined) return refused;
   const checked = await checkRequest(context, identity, read, status.platforms, request);
   if (checked.kind === "refused") return frontReply(checked.reply, read);
@@ -149,13 +186,15 @@ async function routeCall(
     });
     return untilHangUp(request.signal, work);
   }
-  if (isBootCall(kind, read)) return answerBoot(context, identity, read, leaseOf(kind, read));
+  if (isBootCall(kind, read)) {
+    return answerBoot(context, identity, read, heldLease(context, kind, read));
+  }
   const forwarded = carry(request, read.text);
   if (kind === "heartbeat") {
     return heartbeat(context, { call: read, identity, leaseMaxTtlMs, request: forwarded });
   }
   if (kind === "release") return release(context, identity, read, forwarded);
-  const leaseId = leaseOf(kind, read);
+  const leaseId = heldLease(context, kind, read);
   if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
   return runCommand(context, request, identity, read, leaseId);
 }
@@ -347,7 +386,7 @@ function refuseForeignLease(
   identity: Identity,
   leaseId: string,
 ): Response | undefined {
-  if (context.link.stillHeld !== undefined) return undefined;
+  if (context.scoped === undefined && context.link.stillHeld !== undefined) return undefined;
   if (context.map.get(leaseId)?.identity.principal === identity.principal) return undefined;
   return frontReply(refusal(`refused: lease ${leaseId} is not one of yours`, 403), undefined);
 }
@@ -420,15 +459,15 @@ function adoptLeases(context: FrontContext, identity: Identity): void {
   }
 }
 
-// why: a handover identity's calls run against the attached lease's own map, or an empty one while nothing is open, so the owner's entries are never read.
-function scopedContext(context: FrontContext, scope: NonNullable<Identity["scope"]>): FrontContext {
-  return (
-    context.attached.get(scope)?.context ?? {
-      ...context,
-      map: new FrontMap(context.clock),
-      scoped: { leaseId: scope.leaseId, ownerMap: context.map },
-    }
-  );
+// why: a handover identity's calls run against the attached lease's own map; until an open it holds the lease's device alone, which is all `devices` may show (X34), and never the owner's entries.
+function scopedContext(context: FrontContext, identity: Identity): FrontContext {
+  const scope = identity.scope as NonNullable<Identity["scope"]>;
+  const attached = context.attached.get(scope)?.context;
+  if (attached !== undefined) return attached;
+  const map = new FrontMap(context.clock);
+  const facts = context.link.attachedLease?.(identity);
+  if (facts !== undefined) map.add(scope.leaseId, attachedEntry(facts, identity));
+  return { ...context, map, scoped: { leaseId: scope.leaseId, ownerMap: context.map } };
 }
 
 export function createFront(context: FrontContext): HttpMount {
@@ -439,7 +478,7 @@ export function createFront(context: FrontContext): HttpMount {
       if (identity.role !== "agent") {
         return frontReply(refusal(AGENT_TOKEN_ONLY, 403), isRpc ? { id: null } : undefined);
       }
-      const held = identity.scope === undefined ? context : scopedContext(context, identity.scope);
+      const held = identity.scope === undefined ? context : scopedContext(context, identity);
       adoptLeases(held, identity);
       if (isRpc) return handleRpc(held, request, identity);
       return handlePlain(held, request, identity);

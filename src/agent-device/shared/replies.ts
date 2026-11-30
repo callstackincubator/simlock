@@ -23,6 +23,17 @@ export function leaseEndedByHost(): FrontReply {
   };
 }
 
+// why: what agent-device answers for a lease it does not hold, so the CLI's own `open` allocates a new one; the handover identity's `open` then attaches again.
+export function leaseNotOpen(): FrontReply {
+  return {
+    code: "UNAUTHORIZED",
+    details: { reason: "LEASE_NOT_FOUND" },
+    message: "agent-device is not open on the handed-over lease; run open",
+    status: 200,
+    retriable: false,
+  };
+}
+
 export function notAvailable(reason: string, retriable = true): FrontReply {
   return {
     code: "COMMAND_FAILED",

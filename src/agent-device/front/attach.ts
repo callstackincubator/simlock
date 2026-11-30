@@ -48,6 +48,21 @@ function ownerHolds(context: FrontContext, leaseId: string): boolean {
   );
 }
 
+// why: the map entry of the handed-over lease, from what the link knows of its device.
+export function attachedEntry(facts: AdoptableLease, identity: Identity) {
+  return {
+    address: facts.address,
+    bootTarget: facts.target,
+    deadline: facts.ttlDeadline,
+    identity,
+    model: facts.model,
+    physical: facts.physical === true,
+    platform: facts.platform,
+    target: facts.target,
+    ttlMs: facts.ttlMs,
+  };
+}
+
 // why: a handover credential names its lease, so `open` leases nothing: agent-device opens its own lease, under the id the CLI made up, on the handed-over lease's device.
 export async function attach(
   context: FrontContext,
@@ -97,16 +112,8 @@ export async function attach(
       : unreachableReply(reply, call, "agent-device did not answer the allocate");
   }
   attachment.map.add(leaseId, {
-    address: facts.address,
-    bootTarget: facts.target,
-    deadline: facts.ttlDeadline,
-    identity,
-    model: facts.model,
-    physical: facts.physical === true,
-    platform: facts.platform,
+    ...attachedEntry(facts, identity),
     ...(call.params["retainOnClose"] === true ? { retainOnClose: true } : {}),
-    target: facts.target,
-    ttlMs: facts.ttlMs,
     ...replyFacts(reply.reading.result),
   });
   attachment.open(leaseId);

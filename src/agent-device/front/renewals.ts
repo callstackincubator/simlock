@@ -1,7 +1,7 @@
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
 import type { Clock } from "../../ports/index.js";
-import type { FrontContext } from "./context.js";
+import { simlockIdOf, type FrontContext } from "./context.js";
 import { errorMessage } from "../../shared/index.js";
 
 export type RenewOutcome =
@@ -22,15 +22,16 @@ export async function renewLease(
   const entry = context.map.get(leaseId);
   if (entry === undefined) return { kind: "gone" };
   const session = buildHttpSession(entry.identity);
+  const simlockId = simlockIdOf(context, leaseId);
   try {
     const { leases } = await context.dispatch("lease.list", {}, session);
-    const listed = leases.find((lease) => lease.id === leaseId);
+    const listed = leases.find((lease) => lease.id === simlockId);
     if (listed === undefined) {
-      if (context.link.stillHeld?.(leaseId) !== true) return { kind: "gone" };
+      if (context.link.stillHeld?.(simlockId) !== true) return { kind: "gone" };
       return { kind: "unlisted" };
     }
     if (context.clock.now() + ttlMs > listed.ttlDeadline) {
-      await context.dispatch("lease.renew", { leaseId, ttlMs }, session);
+      await context.dispatch("lease.renew", { leaseId: simlockId, ttlMs }, session);
       // why: the map's deadline is what a restore reads when the gateway's list leaves a lease out, so a renewal moves it.
       context.map.setDeadline(leaseId, context.clock.now() + ttlMs);
     } else context.map.setDeadline(leaseId, listed.ttlDeadline);
