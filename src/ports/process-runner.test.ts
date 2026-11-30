@@ -32,7 +32,7 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<v
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
-// why: a loaded host starts a child later than any fixed wait; this child does nothing for `ms`.
+// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
 const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
 
 describe("ScriptedProcessRunner", () => {
