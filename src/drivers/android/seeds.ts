@@ -589,7 +589,7 @@ export class Seeds {
       );
       const settledAfterMs = this.#clock.now() - readyAt;
       await this.#saveBootSnapshot(settleId, booted);
-      await this.#emulator.shutdown(booted, state.handle, signal);
+      await this.#emulator.shutdown(booted, state.handle);
       state.handle = undefined;
       return { reason, settledAfterMs };
     } finally {
@@ -985,7 +985,7 @@ export class Seeds {
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });
-      await this.#awaitSeedPowerOff(sourceId, booted, state);
+      await this.#awaitSeedPowerOff(sourceId, booted, state, signal);
       await this.#bootToSnapshot(sourceId, "second boot", booted, state, signal);
     } finally {
       signal.removeEventListener("abort", stop);
@@ -1066,6 +1066,7 @@ export class Seeds {
     sourceId: string,
     seed: AndroidDriverData,
     state: DeviceState,
+    signal: AbortSignal,
   ): Promise<void> {
     const running = state.handle;
     if (running === undefined) return;
@@ -1073,7 +1074,11 @@ export class Seeds {
       state.handle = undefined;
       return;
     }
-    if (await this.#ownership.serialIsOwn(seed)) {
+    // why: a stop that lands during or before the ownership probe must send no `emu kill`.
+    signal.throwIfAborted();
+    const own = await this.#ownership.serialIsOwn(seed);
+    signal.throwIfAborted();
+    if (own) {
       await this.#processRunner.run(this.#adb, ["-s", seed.serial, "emu", "kill"], {
         env: this.#adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,

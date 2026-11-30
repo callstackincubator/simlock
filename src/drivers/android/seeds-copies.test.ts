@@ -830,6 +830,50 @@ describe("Seeds", () => {
       }
     });
 
+    it("sends no emu kill when a caller aborts a make whose emulator ignored the power-off, as the ownership probe runs or just before it", async () => {
+      const reason = new Error("stop");
+      for (const landing of ["as the ownership probe runs", "just before the ownership probe"]) {
+        const stage = seedStages();
+        const clock = new FakeClock();
+        const controller = new AbortController();
+        const probing = landing === "as the ownership probe runs";
+        const harness = await seedHarness(
+          [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...bootingAt(seedHome, ["-no-snapshot-load"], true),
+            stage.sync,
+            stage.powerOff,
+            probing ? { ...stage.probe, onSpawn: () => controller.abort(reason) } : stage.probe,
+            stage.kill,
+          ],
+          { clock },
+        );
+        // why: the stuck emulator ignores `reboot -p`; only the 60 s deadline ends the wait.
+        harness.runner.ignoresEmuKill = true;
+        const outcome = harness.seeds
+          .provision(harness.spec, { signal: controller.signal })
+          .catch((error: unknown) => error);
+        await vi.waitFor(() =>
+          expect(harness.runner.calls.some((call) => call.args.includes("reboot"))).toBe(true),
+        );
+
+        clock.advance(60_000);
+        if (!probing) controller.abort(reason);
+
+        expect(await outcome, `provision ended with the reason, aborted ${landing}`).toBe(reason);
+        expect(
+          harness.runner.calls.filter((call) => call.args.includes("kill")),
+          `emu kill commands, aborted ${landing}`,
+        ).toEqual([]);
+        expect(
+          harness.runner.calls.filter((call) => call.args.includes("path")).length,
+          `avd path probes (the first boot's two, and the power-off's when the abort comes as it runs), aborted ${landing}`,
+        ).toBe(probing ? 3 : 2);
+      }
+    });
+
     it("rejects with the signal's reason, logs the warning and keeps the making row when the folder of an aborted make cannot be removed", async () => {
       const stage = seedStages();
       const warnings: string[] = [];
