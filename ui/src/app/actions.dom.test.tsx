@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import type { WorkerDevice } from "../model/workers";
 import { type Answer, type Routes, renderConsole } from "../test/console";
 import {
   attachedPhones,
@@ -359,6 +360,60 @@ describe("Enrol phone…", () => {
     expect(view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
       { id: "00008110-001A2B3C4D5E", platform: "ios" },
     ]);
+  });
+});
+
+describe("Remove phone", () => {
+  const ENROLLED = device({
+    driverDeviceId: "00008110-001A",
+    id: "dev_phone",
+    physical: true,
+    spec: { model: "iPhone 15", osVersion: "18.5", physical: true, platform: "ios" },
+  } as Partial<WorkerDevice>);
+
+  it("is offered on an idle phone's row and drawer, removes it after a confirm, and its row leaves the Devices tab once the event arrives", async () => {
+    let phones = [ENROLLED];
+    const view = renderConsole({
+      mode: "worker",
+      path: "/fleet/wrk_1/dev_phone?tab=devices",
+      routes: {
+        "/v1/workers": () => ({ body: { workers: [{ ...HOST, devices: phones }] } }),
+        "DELETE /v1/devices/*": () => {
+          phones = [];
+          return { body: { driverDeviceId: "00008110-001A", id: "dev_phone" } };
+        },
+      },
+    });
+    const drawer = await screen.findByRole("dialog", { name: /iPhone 15/ });
+    await view.user.click(within(drawer).getByRole("button", { name: "Actions for iPhone 15" }));
+    await view.user.click(screen.getByRole("menuitem", { name: "Remove phone" }));
+    const keep = await screen.findByRole("alertdialog", {
+      name: "Remove iPhone 15 (00008110-001A)?",
+    });
+    await view.user.click(within(keep).getByRole("button", { name: "Keep" }));
+    expect(view.callsTo("DELETE", "/v1/devices/00008110-001A")).toHaveLength(0);
+
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await view.user.click(await screen.findByRole("button", { name: "Actions for iPhone 15" }));
+    await view.user.click(screen.getByRole("menuitem", { name: "Remove phone" }));
+    await view.user.click(
+      within(
+        await screen.findByRole("alertdialog", { name: "Remove iPhone 15 (00008110-001A)?" }),
+      ).getByRole("button", { name: "Remove phone" }),
+    );
+
+    expect(await screen.findByText("Removed iPhone 15")).toBeVisible();
+    expect(view.callsTo("DELETE", "/v1/devices/00008110-001A")).toHaveLength(1);
+    view.events.push("device.deleted", {
+      event: "device.deleted",
+      id: "evt_d",
+      payload: { deviceId: "dev_phone" },
+      seq: 1,
+      timestamp: NOW,
+    });
+    expect(await screen.findByText("No devices.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Actions for iPhone 15" })).not.toBeInTheDocument();
   });
 });
 
