@@ -364,9 +364,7 @@ describe("IosSimctlDriver", () => {
 
       const catalog = await driver.listCatalog();
 
-      expect(catalog.models).toEqual(
-        expect.arrayContaining(["Mystery Device", "HomePod"]),
-      );
+      expect(catalog.models).toEqual(expect.arrayContaining(["Mystery Device", "HomePod"]));
       expect(catalog.modelClasses).toEqual({
         "Apple TV 4K": "tv",
         "Apple Vision Pro": "vision",
