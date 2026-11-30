@@ -836,6 +836,58 @@ afterEach(async () => {
   );
 });
 
+const credentialChain = (error: unknown): string[] =>
+  error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
+
+const spelled = (scheme: string, user: string, password: string, host: string): string =>
+  `${scheme}${user}${password === "" ? "" : `:${password}`}@${host}/farm/`;
+
+// why: one spelling of a url with credentials must reach the farm with the bearer token, and must leave its username and password out of the error, its causes and the log when the farm is unreachable.
+async function checkSpelling(
+  [scheme, user, password]: [string, string, string],
+  closedUrl: string,
+): Promise<void> {
+  const reached = await execFarm((_call, response) => void sse(response, [exited(0)]));
+  const host = reached.url.slice("http://".length);
+  const lease = await provider(farm().load, {
+    url: spelled(scheme, user, password, host),
+    setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+      await device.exec(["spawn", "x"]);
+    },
+  }).acquire(request().request);
+  expect(
+    reached.calls.map((call) => [call.path, call.authorization]),
+    scheme + user,
+  ).toEqual([[`/farm/v1/leases/${lease.id}/exec`, "Bearer agent-token"]]);
+
+  let withCredentials: unknown;
+  const asked = request();
+  await provider(farm().load, {
+    url: spelled(scheme, user, password, closedUrl.slice("http://".length)),
+    setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+      try {
+        await device.exec(["spawn", "x"]);
+      } catch (error) {
+        withCredentials = error;
+      }
+    },
+  }).acquire(asked.request);
+  expect(withCredentials).toBeInstanceOf(DeviceCommandError);
+  const chain = [...credentialChain(withCredentials), ...asked.lines].join("\n");
+  expect(
+    (((withCredentials as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)?.code,
+  ).toBe("ECONNREFUSED");
+  for (const secret of [
+    user,
+    password,
+    decodeURIComponent(password),
+    encodeURIComponent(password),
+    ...(user === "admin" ? ["123"] : []),
+  ]) {
+    if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
+  }
+}
+
 describe("createProvider acquire runs setup", () => {
   it("runs the command setup's exec sends on this lease's device and ends with its stdout and stderr", async () => {
     const accented = Buffer.from(output("stdout", "é\n"));
@@ -1082,8 +1134,6 @@ describe("createProvider acquire runs setup", () => {
       (((unreachable as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)?.code,
     ).toBe("ECONNREFUSED");
 
-    const credentialChain = (error: unknown): string[] =>
-      error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
     const spellings: [string, string, string][] = [
       ["http://", "user", "hunter2"],
       ["http://", "TOKEN", ""],
@@ -1098,50 +1148,7 @@ describe("createProvider acquire runs setup", () => {
       ["http://", "admin", "admin123"],
       ["ht\ttp://", "user", "hun\tter2"],
     ];
-    const spelled = (scheme: string, user: string, password: string, host: string): string =>
-      `${scheme}${user}${password === "" ? "" : `:${password}`}@${host}/farm/`;
-    for (const [scheme, user, password] of spellings) {
-      const reached = await execFarm((_call, response) => void sse(response, [exited(0)]));
-      const host = reached.url.slice("http://".length);
-      const lease = await provider(farm().load, {
-        url: spelled(scheme, user, password, host),
-        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
-          await device.exec(["spawn", "x"]);
-        },
-      }).acquire(request().request);
-      expect(
-        reached.calls.map((call) => [call.path, call.authorization]),
-        scheme + user,
-      ).toEqual([[`/farm/v1/leases/${lease.id}/exec`, "Bearer agent-token"]]);
-
-      let withCredentials: unknown;
-      const asked = request();
-      await provider(farm().load, {
-        url: spelled(scheme, user, password, url.slice("http://".length)),
-        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
-          try {
-            await device.exec(["spawn", "x"]);
-          } catch (error) {
-            withCredentials = error;
-          }
-        },
-      }).acquire(asked.request);
-      expect(withCredentials).toBeInstanceOf(DeviceCommandError);
-      const chain = [...credentialChain(withCredentials), ...asked.lines].join("\n");
-      expect(
-        (((withCredentials as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)
-          ?.code,
-      ).toBe("ECONNREFUSED");
-      for (const secret of [
-        user,
-        password,
-        decodeURIComponent(password),
-        encodeURIComponent(password),
-        ...(user === "admin" ? ["123"] : []),
-      ]) {
-        if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
-      }
-    }
+    for (const spelling of spellings) await checkSpelling(spelling, url);
   });
 
   it("keeps a later argument out of the error's message and causes and out of the log when the farm's text quotes every argument", async () => {
