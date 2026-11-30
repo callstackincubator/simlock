@@ -4,6 +4,9 @@ import { createWorkerWith } from "./worker.js";
 import type { AgentDeviceHealthProbe } from "./host/health.js";
 import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./host/upstream.js";
 
+// why: the slow lane (e2e) may import only a module's testing entry, and runs the same table on agent-device's own daemon (I10).
+export { leaseCases, leaseReplyFacts } from "./lease-cases.js";
+
 type Answer = { readonly body: unknown } | { readonly error: Error } | "never";
 
 export class FakeAgentDeviceHealth implements AgentDeviceHealthProbe {

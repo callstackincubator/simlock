@@ -14,6 +14,7 @@ import {
   onTestFinished,
 } from "vitest";
 
+import { leaseCases, leaseReplyFacts } from "../src/agent-device/testing.js";
 import {
   assertPinnedAgentDevice,
   cleanupAgents,
@@ -242,7 +243,54 @@ function defineSuite(target: Target): void {
   );
 
   it(
-    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    "every case of the shared lease-call table gets from agent-device's own daemon the facts the fake answers (I10)",
+    { timeout: 120_000 },
+    async () => {
+      await awaitAgentDevice();
+      const daemon = JSON.parse(
+        await readFile(join(env.home, "agent-device", "daemon.json"), "utf8"),
+      ) as { httpPort: number; token: string };
+      // why: the daemon keeps every lease it granted, so each case gets its own ids, scope and device key and no case sees another's lease.
+      const fresh = (text: string, n: number): string =>
+        text
+          .replaceAll("a".repeat(32), `a${String(n).padStart(31, "0")}`)
+          .replaceAll("b".repeat(32), `b${String(n).padStart(31, "0")}`)
+          .replaceAll("client-1", `client-${String(n)}-1`)
+          .replaceAll("client-2", `client-${String(n)}-2`)
+          .replaceAll("run-1", `run-${String(n)}-1`)
+          .replaceAll("run-2", `run-${String(n)}-2`)
+          .replaceAll("no-such-device", `no-such-device-${String(n)}`);
+      for (const [n, { name, steps }] of leaseCases.entries()) {
+        for (const { call, expect: expected } of steps) {
+          const answer = await fetch(`http://127.0.0.1:${String(daemon.httpPort)}/rpc`, {
+            body: fresh(
+              JSON.stringify({
+                id: 1,
+                jsonrpc: "2.0",
+                method: `agent_device.lease.${call.method}`,
+                params: call.params,
+              }),
+              n,
+            ),
+            headers: {
+              authorization: `Bearer ${daemon.token}`,
+              "content-type": "application/json",
+              ...(call.tenantHeader === undefined
+                ? {}
+                : { "x-agent-device-tenant": call.tenantHeader }),
+            },
+            method: "POST",
+          });
+          expect(leaseReplyFacts(await answer.text()), `${name}: ${call.method}`).toEqual(
+            JSON.parse(fresh(JSON.stringify(expected), n)),
+          );
+        }
+      }
+    },
+  );
+
+  it(
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends only agent-device's lease: the simlock lease stays, the same secret opens again, and releasing the simlock lease refuses the secret",
     { timeout: 900_000 },
     async () => {
       const { leaseId, secret } = await handOverLease(env, platform);
@@ -255,6 +303,13 @@ function defineSuite(target: Target): void {
       ok(await a.run(["screenshot", png]));
       expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       ok(await a.run(["close"]));
+      expect(
+        (await listLeases(env)).map((lease) => lease.id),
+        "close leaves the simlock lease",
+      ).toEqual([leaseId]);
+      ok(await open(a));
+      const released = await env.cli(["release", leaseId, "--yes"], { timeout: 60_000 });
+      expect(released.code, released.stderr).toBe(0);
       expect(await listLeases(env)).toEqual([]);
       const after = await a.run(["snapshot"]);
       expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
