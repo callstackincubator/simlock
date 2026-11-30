@@ -87,9 +87,11 @@ export class RoutedHostLink implements HostLink {
       }
       dropInstancePins(request);
     }
-    // why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant here.
+    // why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant here, and a handover identity's calls all get the handed-over lease's, whatever lease they name.
     const tenant =
-      identity.via === "relay" ? identity.principal : workerTenant(identity.principal, leaseId);
+      identity.via === "relay"
+        ? identity.principal
+        : workerTenant(identity.principal, identity.scope?.leaseId ?? leaseId);
     return this.hosts[role].forward(request, identity, tenant);
   }
 

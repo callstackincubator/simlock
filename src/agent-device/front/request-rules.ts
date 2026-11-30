@@ -16,6 +16,7 @@ import {
   type Fields,
 } from "../shared/selectors.js";
 import type { FrontContext } from "./context.js";
+import { heldBy } from "./front-map.js";
 import { LeaseCheckFailed, namedTokenDevices, type TokenDevice } from "./token-devices.js";
 
 type RpcRequest = Extract<RpcRead, { kind: "request" }>;
@@ -368,10 +369,7 @@ function buildCheck(
     context,
     identity,
     leaseId,
-    leased:
-      leaseId !== undefined && held?.identity.principal === identity.principal
-        ? { ...held, leaseId }
-        : undefined,
+    leased: leaseId !== undefined && heldBy(held, identity) ? { ...held, leaseId } : undefined,
     meta,
     platforms,
     tokenDevices: () => (devices ??= namedTokenDevices(context, identity, request)),

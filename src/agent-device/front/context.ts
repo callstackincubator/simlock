@@ -107,13 +107,22 @@ export type SimlockRelease =
   | { readonly kind: "released" | "unknown" | "forbidden" }
   | { readonly kind: "failed"; readonly message: string };
 
+// why: the simlock lease a map entry stands for: its own id, or for an entry a handover credential opened, the handed-over lease's.
+export function simlockIdOf(context: FrontContext, leaseId: string): string {
+  return context.map.get(leaseId)?.simlockLeaseId ?? leaseId;
+}
+
 export async function releaseSimlock(
   context: FrontContext,
   identity: Identity,
   leaseId: string,
 ): Promise<SimlockRelease> {
   try {
-    await context.dispatch("lease.release", { leaseId }, buildHttpSession(identity));
+    await context.dispatch(
+      "lease.release",
+      { leaseId: simlockIdOf(context, leaseId) },
+      buildHttpSession(identity),
+    );
     return { kind: "released" };
   } catch (error) {
     const code = mapError(error).code;

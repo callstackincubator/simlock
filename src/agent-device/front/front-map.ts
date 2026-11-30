@@ -61,6 +61,12 @@ interface Held extends Omit<DeviceFacts, "deviceKey" | "name" | "named" | "resto
   releasing: boolean;
 }
 
+// why: an entry a handover identity opened belongs to that handover's one lease and to nobody else the owner's token could be mistaken for; any other identity holds the entries of its own principal.
+export function heldBy(entry: HeldView | undefined, identity: Identity): entry is HeldView {
+  if (entry === undefined || entry.identity.principal !== identity.principal) return false;
+  return identity.scope === undefined || entry.simlockLeaseId === identity.scope.leaseId;
+}
+
 export class FrontMap {
   readonly #held = new Map<string, Held>();
   readonly #waiting = new Map<string, number>();
@@ -160,9 +166,11 @@ export class FrontMap {
     const byPrincipal = new Map<string, { identity: Identity; oldest: number; ids: string[] }>();
     for (const [id, held] of this.#held) {
       if (held.endedAt !== undefined || held.deadline > now) continue;
-      const group = byPrincipal.get(held.identity.principal);
+      // why: a handover identity lists only its own lease, so it is asked for apart from the owner's token.
+      const key = `${held.identity.principal}\u0000${held.identity.scope?.handoverId ?? ""}`;
+      const group = byPrincipal.get(key);
       if (group === undefined) {
-        byPrincipal.set(held.identity.principal, {
+        byPrincipal.set(key, {
           identity: held.identity,
           ids: [id],
           oldest: held.deadline,
@@ -186,9 +194,10 @@ export class FrontMap {
         for (const id of group.ids) {
           const held = this.#held.get(id);
           if (held === undefined) continue;
-          const found = listed.find((lease) => lease.id === id);
+          const simlockId = held.simlockLeaseId ?? id;
+          const found = listed.find((lease) => lease.id === simlockId);
           if (found === undefined) {
-            if (!stillHeld(id)) this.markEnded(id);
+            if (!stillHeld(simlockId)) this.markEnded(id);
           } else held.deadline = found.ttlDeadline;
         }
       }),

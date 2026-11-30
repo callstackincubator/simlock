@@ -26,6 +26,7 @@ import { attach } from "./attach.js";
 import { relay, type FrontContext } from "./context.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
+import { heldBy } from "./front-map.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
 import { answerBoot, checkBootLease, isBootCall } from "./boot.js";
@@ -116,6 +117,12 @@ async function handleRpc(
     return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
   }
   const kind = classifyCall(read.method, read.params);
+  const named = leaseOf(kind, read);
+  if (identity.scope !== undefined && named !== undefined) {
+    if (!heldBy(context.map.get(named), identity)) {
+      return frontReply(refusal(`refused: lease ${named} is not one of yours`, 403), read);
+    }
+  }
   const status = await context.link.status(leaseOf(kind, read), identity);
   if (status.state !== "running") return notRunning(context, identity, read, status);
   if (kind === "wrapped-lease") {
@@ -346,8 +353,8 @@ function refuseForeignLease(
   identity: Identity,
   leaseId: string,
 ): Response | undefined {
-  if (context.link.stillHeld !== undefined) return undefined;
-  if (context.map.get(leaseId)?.identity.principal === identity.principal) return undefined;
+  if (identity.scope === undefined && context.link.stillHeld !== undefined) return undefined;
+  if (heldBy(context.map.get(leaseId), identity)) return undefined;
   return frontReply(refusal(`refused: lease ${leaseId} is not one of yours`, 403), undefined);
 }
 
