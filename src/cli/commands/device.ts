@@ -134,10 +134,11 @@ function describeEnrolled(result: {
   readonly osVersion: string;
   readonly platform: "ios" | "android";
   readonly reenrolled: boolean;
+  readonly tags: readonly string[];
 }): string {
   const os = `${result.platform === "ios" ? "iOS" : "Android"} ${esc(result.osVersion)}`;
   const apps = `${String(result.appCount)} user app${result.appCount === 1 ? "" : "s"}`;
-  return `Enrolled ${esc(result.model)} (${os}) as ${esc(result.driverDeviceId)}${result.reenrolled ? " again" : ""}, ${apps} recorded.`;
+  return `Enrolled ${esc(result.model)} (${os}) as ${esc(result.driverDeviceId)}${result.reenrolled ? " again" : ""}, ${apps} recorded${result.tags.length === 0 ? "" : `, ${describeTags(result.tags)}`}.`;
 }
 
 export { run };

@@ -345,7 +345,7 @@ function stateLabel(device: NonNullable<StatusGetOutput["devices"]>[number]): st
 }
 
 /** why: ADR 0092 §1: a phone's tags follow its kind on every line that names it; none prints nothing. */
-export function tagsOf(tags: readonly string[] | undefined): string {
+function tagsOf(tags: readonly string[] | undefined): string {
   return tags === undefined || tags.length === 0 ? "" : `, tags ${tags.map(esc).join(", ")}`;
 }
 
