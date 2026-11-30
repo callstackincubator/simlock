@@ -139,6 +139,8 @@ export class Seeds {
   readonly #systemImages: SystemImages;
   /** why: the seeds this process is making; a `making` row not named here is a leftover of an earlier process. */
   readonly #making = new Set<string>();
+  /** why: a make is cancelled by its maker's signal only while no caller without a signal waits for it (I5); the count is per kind, taken before the lock is asked for. */
+  readonly #unsignalled = new Map<string, number>();
   /** why: copies in flight each hold their full size here, so two copies cannot both see room that fits only one. */
   readonly #copySpace = new DiskSpaceGuard();
 
@@ -680,10 +682,12 @@ export class Seeds {
   async #copyFreshSeed(
     spec: VirtualSpec,
     avdHome: string,
+    signal: AbortSignal | undefined,
   ): Promise<{ image: SystemImage; seed: SeedRecord }> {
     for (;;) {
-      const fresh = await this.#freshSeed(spec);
+      const fresh = await this.#freshSeed(spec, signal);
       const copied = await this.#turns.copy(fresh.seed.sourceId, async () => {
+        signal?.throwIfAborted();
         if (this.#sources.findRow(fresh.seed.sourceId)?.state !== "ready") return false;
         await this.#copySeed(fresh.seed, avdHome);
         this.#sources.addLease(fresh.seed.sourceId);
@@ -694,26 +698,64 @@ export class Seeds {
   }
 
   /** why: a provision and `ensureSeed` find or make the kind's seed the same way: under the kind's lock, a stale one destroyed and made again. */
-  async #freshSeed(spec: VirtualSpec): Promise<{ image: SystemImage; seed: SeedRecord }> {
+  async #freshSeed(
+    spec: VirtualSpec,
+    signal?: AbortSignal,
+  ): Promise<{ image: SystemImage; seed: SeedRecord }> {
+    signal?.throwIfAborted();
     const profile = await this.#catalog.profileFor(spec.model);
     const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
     const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
     const specKey = `${spec.model}|${packageName}`;
-    const seed = await this.#deviceTable.withLock(`seed:${specKey}`, async () => {
-      await this.#sweepLeftovers(specKey);
-      const ready = this.#sources.findReadySeed(specKey);
-      if (ready !== undefined) {
-        const reason = await this.#staleReasonOf(
-          ready,
-          await this.#systemImages.installedImages(),
-          await this.#adbTools.emulatorVersion(),
-        );
-        if (reason === undefined) return ready;
-        await this.#removeSeed(ready);
-      }
-      return this.#makeSeed({ image, packageName, profile, spec, specKey });
-    });
-    return { image, seed };
+    if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) + 1);
+    try {
+      const seed = await this.#deviceTable.withLock(`seed:${specKey}`, async () => {
+        signal?.throwIfAborted();
+        return await this.#findOrMakeSeed({ image, packageName, profile, spec, specKey }, signal);
+      });
+      return { image, seed };
+    } finally {
+      if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) - 1);
+    }
+  }
+
+  #unsignalledCount(specKey: string): number {
+    return this.#unsignalled.get(specKey) ?? 0;
+  }
+
+  async #findOrMakeSeed(
+    request: {
+      readonly image: SystemImage;
+      readonly packageName: string;
+      readonly profile: DeviceProfile;
+      readonly spec: VirtualSpec;
+      readonly specKey: string;
+    },
+    signal: AbortSignal | undefined,
+  ): Promise<SeedRecord> {
+    const { specKey } = request;
+    await this.#sweepLeftovers(specKey);
+    const ready = this.#sources.findReadySeed(specKey);
+    if (ready !== undefined) {
+      const reason = await this.#staleReasonOf(
+        ready,
+        await this.#systemImages.installedImages(),
+        await this.#adbTools.emulatorVersion(),
+      );
+      if (reason === undefined) return ready;
+      await this.#removeSeed(ready);
+    }
+    signal?.throwIfAborted();
+    const controller = new AbortController();
+    const cancel = (): void => {
+      if (this.#unsignalledCount(specKey) === 0) controller.abort(signal?.reason);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await this.#makeSeed({ ...request, signal: controller.signal });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
   }
 
   /** why: ADR 0090 §4: an operator names a kind's seed; it is made as a provision makes it, and no copy is taken. */
@@ -761,7 +803,7 @@ export class Seeds {
     // folder. Nothing reads it back as evidence of anything -- ownership comes from the root.
     const deviceId = `simlock_${this.#idGenerator.generate()}`;
     const avdHome = join(this.#deviceRoot, deviceId);
-    const { image, seed } = await this.#copyFreshSeed(spec, avdHome);
+    const { image, seed } = await this.#copyFreshSeed(spec, avdHome, options.signal);
     const driverData: AndroidDriverData = {
       avdHome,
       avdName: SEED_AVD_NAME,
@@ -831,8 +873,9 @@ export class Seeds {
     readonly profile: DeviceProfile;
     readonly spec: VirtualSpec;
     readonly specKey: string;
+    readonly signal: AbortSignal;
   }): Promise<SeedRecord> {
-    const { image, packageName, profile, spec, specKey } = request;
+    const { image, packageName, profile, signal, spec, specKey } = request;
     if (profile.kind === "library") {
       assertLibraryProfileWritable(profile);
     }
@@ -866,6 +909,7 @@ export class Seeds {
         ["create", "avd", "-n", SEED_AVD_NAME, "-k", packageName, "-d", seedDeviceId],
         {
           env: { ...this.#adbTools.env(), ANDROID_AVD_HOME: folder },
+          signal,
           timeoutMs: AVDMANAGER_TIMEOUT_MS,
         },
       );
@@ -876,14 +920,19 @@ export class Seeds {
         await this.#avdConfig.applyLibraryProfile(avdFolder, profile, image);
       }
       await this.#avdConfig.applyCores(avdFolder);
-      await this.#bootSeedTwice(sourceId, {
-        avdHome: folder,
-        avdName: SEED_AVD_NAME,
-        configHash: "",
-        imageIdentity,
-        port: 0,
-        serial: "",
-      });
+      await this.#bootSeedTwice(
+        sourceId,
+        {
+          avdHome: folder,
+          avdName: SEED_AVD_NAME,
+          configHash: "",
+          imageIdentity,
+          port: 0,
+          serial: "",
+        },
+        signal,
+      );
+      signal.throwIfAborted();
       // why: taken after the boots, since the emulator normalizes the config.ini it boots from; a hash from before would read as a launch-settings change at once.
       const configHash = await this.#avdConfig.currentConfigHash(
         avdFolder,
@@ -896,26 +945,38 @@ export class Seeds {
       return { configHash, folder, sourceId };
     } catch (error: unknown) {
       if (await this.#removeAfterFailure(folder)) this.#sources.remove(sourceId);
-      throw error;
+      // why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short.
+      throw signal.aborted ? signal.reason : error;
     } finally {
       this.#making.delete(sourceId);
     }
   }
 
-  async #bootSeedTwice(sourceId: string, seed: AndroidDriverData): Promise<void> {
+  async #bootSeedTwice(
+    sourceId: string,
+    seed: AndroidDriverData,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
     const state = this.#coldState(seed);
     const booted = await this.#consolePorts.withReservedPort(seed, state);
+    // why: every wait on the emulator ends with its process, so the kill is what an abort does to the waits it cannot reach.
+    const stop = (): void => state.handle?.kill("SIGKILL");
+    signal.addEventListener("abort", stop, { once: true });
     try {
-      state.handle = await this.#startSeedEmulator(sourceId, "first boot", booted);
+      state.handle = await this.#startSeedEmulator(sourceId, "first boot", booted, signal);
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "sync"], {
+        signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "reboot", "-p"], {
+        signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
       });
       await this.#awaitSeedPowerOff(sourceId, booted, state);
-      await this.#bootToSnapshot(sourceId, "second boot", booted, state);
+      await this.#bootToSnapshot(sourceId, "second boot", booted, state, signal);
     } finally {
+      signal.removeEventListener("abort", stop);
       await this.#killAndAwait(state.handle);
       if (state.port !== undefined) this.#consolePorts.release(state.port);
     }
@@ -963,9 +1024,11 @@ export class Seeds {
     sourceId: string,
     boot: string,
     booted: AndroidDriverData,
+    signal?: AbortSignal,
   ): ReturnType<Emulator["start"]> {
+    signal?.throwIfAborted();
     try {
-      return await this.#emulator.start(booted, ["-no-snapshot-load"], false);
+      return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal);
     } catch (error: unknown) {
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
@@ -980,9 +1043,10 @@ export class Seeds {
     boot: string,
     booted: AndroidDriverData,
     state: DeviceState,
+    signal?: AbortSignal,
   ): Promise<void> {
-    state.handle = await this.#startSeedEmulator(sourceId, boot, booted);
-    await this.#saveBootSnapshot(sourceId, booted);
+    state.handle = await this.#startSeedEmulator(sourceId, boot, booted, signal);
+    await this.#saveBootSnapshot(sourceId, booted, signal);
     await this.#emulator.shutdown(booted, state.handle);
     state.handle = undefined;
   }
@@ -1013,21 +1077,26 @@ export class Seeds {
   }
 
   /** why: the boot snapshot is what every copy starts from, so a save that did not list is a failed make. */
-  async #saveBootSnapshot(sourceId: string, seed: AndroidDriverData): Promise<void> {
+  async #saveBootSnapshot(
+    sourceId: string,
+    seed: AndroidDriverData,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let saved = false;
     try {
       await this.#adbTools.runOrThrow(
         this.#adb,
         ["-s", seed.serial, "emu", "avd", "snapshot", "save", BOOT_SNAPSHOT],
-        { timeoutMs: SNAPSHOT_SAVE_TIMEOUT_MS },
+        { ...(signal === undefined ? {} : { signal }), timeoutMs: SNAPSHOT_SAVE_TIMEOUT_MS },
       );
       const snapshots = await this.#adbTools.runOrThrow(
         this.#adb,
         ["-s", seed.serial, "emu", "avd", "snapshot", "list"],
-        { timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS },
+        { ...(signal === undefined ? {} : { signal }), timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS },
       );
       saved = snapshots.stdout.includes(BOOT_SNAPSHOT);
     } catch {
+      signal?.throwIfAborted();
       saved = false;
     }
     if (!saved) {

@@ -57,14 +57,21 @@ export class AdbTools {
   async runOrThrow(
     command: string,
     args: readonly string[],
-    options: { readonly timeoutMs: number; readonly env?: NodeJS.ProcessEnv },
+    options: {
+      readonly timeoutMs: number;
+      readonly env?: NodeJS.ProcessEnv;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<ProcessResult> {
+    options.signal?.throwIfAborted();
     // why: The scoped environment unless a caller supplies its own: destroyLegacy points avdmanager
     // at the legacy AVD home, and the seed avdmanager call at its scratch folder.
     const result = await this.#options.processRunner.run(command, args, {
       ...options,
       env: options.env ?? this.env(),
     });
+    // why: a child the runner ended on the abort answers a code that would read as the command's own failure.
+    options.signal?.throwIfAborted();
     if (result.code !== 0) {
       throw new DriverCrashError(
         `${command} ${args.join(" ")} failed: ${result.stderr || result.stdout}`,
@@ -132,9 +139,18 @@ export class AdbTools {
     return device.driverData;
   }
 
-  delay(milliseconds: number): Promise<void> {
+  /** why: a `signal` ends the wait at once, so a caller that checks it next stops without sitting out the interval. */
+  delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
-      this.#options.clock.setTimer(milliseconds, resolve);
+      const timer = this.#options.clock.setTimer(milliseconds, () => {
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      });
+      const stop = (): void => {
+        this.#options.clock.cancel(timer);
+        resolve();
+      };
+      signal?.addEventListener("abort", stop, { once: true });
     });
   }
 }

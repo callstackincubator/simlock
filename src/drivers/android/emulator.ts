@@ -196,10 +196,17 @@ export class Emulator {
     data: AndroidDriverData,
     startedAt: number,
     abandoned: () => boolean = () => false,
+    signal?: AbortSignal,
   ): Promise<void> {
     const { adbTools, clock, bootTimeoutMs } = this.#options;
     while (!abandoned()) {
-      const completed = await this.#bootProbe(data, startedAt, ["getprop", "sys.boot_completed"]);
+      signal?.throwIfAborted();
+      const completed = await this.#bootProbe(
+        data,
+        startedAt,
+        ["getprop", "sys.boot_completed"],
+        signal,
+      );
       if (completed.code !== 0) {
         // why: A serial that will not answer is a serial the server has no transport for, which
         // is the same evidence "absent from `adb devices`" would give and costs no extra
@@ -210,15 +217,17 @@ export class Emulator {
         }
         await adbTools.delay(
           Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+          signal,
         );
         continue;
       }
       if (completed.stdout.trim() === "1") {
-        if (await this.#bootSettled(data, startedAt)) return;
+        if (await this.#bootSettled(data, startedAt, signal)) return;
       }
 
       await adbTools.delay(
         Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+        signal,
       );
     }
   }
@@ -227,9 +236,13 @@ export class Emulator {
    * why: After a snapshot load both boot properties pass before `pm` answers, so a device granted
    * then fails its first install or package query.
    */
-  async #bootSettled(data: AndroidDriverData, startedAt: number): Promise<boolean> {
+  async #bootSettled(
+    data: AndroidDriverData,
+    startedAt: number,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean> {
     const command = ["getprop", "init.svc.bootanim"];
-    const bootAnimation = await this.#bootProbe(data, startedAt, command);
+    const bootAnimation = await this.#bootProbe(data, startedAt, command, signal);
     if (bootAnimation.code !== 0) {
       throw new DriverCrashError(
         `${this.#options.adb} -s ${data.serial} shell ${command.join(" ")} failed: ${bootAnimation.stderr || bootAnimation.stdout}`,
@@ -237,8 +250,9 @@ export class Emulator {
     }
     const stopped = bootAnimation.stdout.trim();
     if (stopped !== "" && stopped !== "stopped") return false;
+    signal?.throwIfAborted();
     await this.#options.ownership.confirmAvdAnswers(data);
-    const answer = await this.#bootProbe(data, startedAt, ["pm", "path", "android"]);
+    const answer = await this.#bootProbe(data, startedAt, ["pm", "path", "android"], signal);
     return answer.code === 0 && answer.stdout.includes("package:");
   }
 
@@ -251,6 +265,7 @@ export class Emulator {
     data: AndroidDriverData,
     startedAt: number,
     command: readonly string[],
+    signal?: AbortSignal,
   ): Promise<ProcessResult> {
     const { adb, adbTools, bootTimeoutMs, clock, processRunner } = this.#options;
     const left = bootTimeoutMs - (clock.now() - startedAt);
@@ -258,7 +273,9 @@ export class Emulator {
     const answer = await processRunner.run(adb, ["-s", data.serial, "shell", ...command], {
       env: adbTools.env(),
       timeoutMs: left,
+      ...(signal === undefined ? {} : { signal }),
     });
+    signal?.throwIfAborted();
     if (answer.endedBy === "timeout") throw new BootTimeoutError(data.avdName);
     return answer;
   }
@@ -267,10 +284,13 @@ export class Emulator {
     data: AndroidDriverData,
     launchArgs: readonly string[],
     fromSnapshot: boolean,
+    signal?: AbortSignal,
   ): Promise<ProcessHandle> {
     const startedAt = this.#options.clock.now();
     const logPath = this.#logPath(data);
     await this.#options.filesystem.writeFileInPlace(logPath, "", { mode: 0o600 });
+    const crashReportFlags = await this.#crashReportFlags();
+    signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
     // by pid, never by awaiting its exit. Left referenced, its handle and stdio pipes would hold
@@ -287,7 +307,7 @@ export class Emulator {
         "-grpc",
         String(data.port + GRPC_PORT_OFFSET),
         "-grpc-use-token",
-        ...(await this.#crashReportFlags()),
+        ...crashReportFlags,
         ...this.#flags,
         ...launchArgs,
       ],
@@ -314,7 +334,7 @@ export class Emulator {
       );
     });
     exited.catch(() => undefined);
-    const readiness = this.waitForReadiness(data, startedAt, () => !waiting);
+    const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
     try {
       await Promise.race([readiness, exited]);
@@ -322,7 +342,9 @@ export class Emulator {
       waiting = false;
       handle.kill("SIGKILL");
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
-      throw error;
+      // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
+      if (signal?.aborted === true) await readiness.catch(() => undefined);
+      throw signal?.aborted === true ? signal.reason : error;
     }
     waiting = false;
 
