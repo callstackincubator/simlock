@@ -438,10 +438,24 @@ describe("createWorkerStream", () => {
         expect(ended, label).toBe(expiresIn === 60_000);
         if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
         if (expiresIn === month) {
-          const next = reader.read().then((result) => result.done === true);
-          clock.advance(month - clock.now());
+          // why: a timer holds at most 2^31-1 ms (about 24.8 days), so the clock walks past that bound in steps under the 30 s silence bound, each with a frame, and the stream must still be open one millisecond before the deadline.
+          let done = false;
+          void (async () => {
+            while (!(await reader.read()).done) continue;
+            done = true;
+          })();
+          while (clock.now() + 29_000 < month - 1) {
+            clock.advance(29_000);
+            feeds[0]!.keyframe();
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          clock.advance(month - 1 - clock.now());
           feeds[0]!.keyframe();
-          expect(await settledWithin(next), label).toBe(true);
+          await flush();
+          expect(done, label).toBe(false);
+          clock.advance(1);
+          await flush();
+          expect(done, label).toBe(true);
           expect(clock.now(), label).toBe(month);
         }
       }
