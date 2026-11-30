@@ -1,5 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import { frontReply, leaseEndedByHost, workerUnreachable } from "../shared/replies.js";
+import { frontReply, leaseEndedByHost, refusal, workerUnreachable } from "../shared/replies.js";
 import { leaseCallFields, leaseIdOf } from "../shared/rpc.js";
 import {
   BACKEND_OF_PLATFORM,
@@ -38,6 +38,16 @@ function openRequest(
   });
 }
 
+// why: an open of the owner's own agent-device call, still open or waiting under the lease's id, holds agent-device's one place on it.
+function ownerHolds(context: FrontContext, leaseId: string): boolean {
+  const owner = context.scoped?.ownerMap;
+  return (
+    owner !== undefined &&
+    ((owner.get(leaseId) !== undefined && owner.get(leaseId)?.endedAt === undefined) ||
+      owner.waitingIds().includes(leaseId))
+  );
+}
+
 // why: a handover credential names its lease, so `open` leases nothing: agent-device opens its own lease, under the id the CLI made up, on the handed-over lease's device.
 export async function attach(
   context: FrontContext,
@@ -48,8 +58,15 @@ export async function attach(
   const refused = refusalFor(call.params, false);
   if (refused !== undefined) return frontReply(refused, call);
   const leaseId = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
-  const attachment = context.attached.begin(context, scope);
-  if (attachment === undefined) return undefined;
+  const attachment = ownerHolds(context, scope.leaseId)
+    ? undefined
+    : context.attached.begin(context, scope);
+  if (attachment === undefined) {
+    return frontReply(
+      refusal(`refused: lease ${scope.leaseId} is already open in agent-device; close it first`),
+      call,
+    );
+  }
   const facts = context.link.attachedLease?.(identity);
   if (facts === undefined) {
     context.attached.drop(scope);
