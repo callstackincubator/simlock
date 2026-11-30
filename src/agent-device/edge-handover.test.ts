@@ -518,6 +518,48 @@ describe("the agent-device front under a handover credential", () => {
     expect((await envelopeOf(await behind.promise)).result).toBeUndefined();
     expect(allocatesReceived(racedRig, 2)).toHaveLength(0);
     expect(racedRig.fake.leases.size).toBe(0);
+
+    const regranted = await setUp();
+    regranted.fake.enforceIssuedIds();
+    const owner = sessionFor(principals.one);
+    const request = {
+      leaseId: "lse_again",
+      model: "iPhone 16",
+      platform: "ios",
+      requesterId: "coordinator",
+    } as const;
+    const firstGrant = await regranted.daemon.dispatch("lease.request", request, owner);
+    const firstSecret = await handedOverLease(regranted, firstGrant.lease.id);
+    await rpc(regranted, "agent_device.lease.allocate", allocateParams(1), { token: firstSecret });
+    regranted.fake.hangNextRelease();
+    const firstEnd = track(
+      regranted.daemon.dispatch("lease.release", { leaseId: firstGrant.lease.id }, owner),
+    );
+    await advance(regranted, 10_000);
+    await expect.poll(() => firstEnd.done(), { timeout: 2_000 }).toBe(true);
+    // why: a lease id is held for a day after its end, so the owner can ask for it again only after that.
+    regranted.clock.advance(25 * 60 * 60_000);
+
+    const secondGrant = await regranted.daemon.dispatch("lease.request", request, owner);
+    const secondSecret = await handedOverLease(regranted, secondGrant.lease.id);
+    const reopened = await envelopeOf(
+      await rpc(regranted, "agent_device.lease.allocate", allocateParams(2), {
+        token: secondSecret,
+      }),
+    );
+
+    expect(reopened.result).toMatchObject({ ok: true });
+    expect(allocatesReceived(regranted, 2)).toHaveLength(1);
+    await forwarded(regranted, () =>
+      runCommand(regranted, "snapshot", 2, {}, { token: secondSecret }),
+    );
+    expect(
+      (
+        await rpc(regranted, "agent_device.lease.allocate", allocateParams(3), {
+          token: firstSecret,
+        })
+      ).status,
+    ).toBe(401);
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
