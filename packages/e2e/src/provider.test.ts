@@ -1084,10 +1084,22 @@ describe("createProvider acquire runs setup", () => {
 
     const credentialChain = (error: unknown): string[] =>
       error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
-    for (const password of ["hunter2", "c2VjcmV0=", "p^w|rd;x", "a%2Fb", "p@ss:w"]) {
+    const spellings: [string, string, string][] = [
+      ["http://", "user", "hunter2"],
+      ["http://", "user", "c2VjcmV0="],
+      ["http://", "user", "p^w|rd;x"],
+      ["http://", "user", "a%2Fb"],
+      ["http://", "user", "p@ss:w"],
+      [" http://", "user", "hunter2"],
+      ["http:/", "user", "hunter2"],
+      ["http:///", "user", "hunter2"],
+      ["http:\\\\", "user", "hunter2"],
+      ["http://", "admin", "admin123"],
+    ];
+    for (const [scheme, user, password] of spellings) {
       let withCredentials: unknown;
       await provider(farm().load, {
-        url: `http://user:${password}@127.0.0.1:1`,
+        url: `${scheme}${user}:${password}@127.0.0.1:1`,
         setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
           try {
             await device.exec(["spawn", "x"]);
@@ -1098,8 +1110,13 @@ describe("createProvider acquire runs setup", () => {
       }).acquire(request().request);
       expect(withCredentials).toBeInstanceOf(DeviceCommandError);
       const chain = credentialChain(withCredentials).join("\n");
-      expect(chain).toContain("includes credentials: http://***:***@127.0.0.1:1");
-      for (const secret of [password, decodeURIComponent(password), encodeURIComponent(password)]) {
+      expect(chain).toContain("includes credentials");
+      for (const secret of [
+        password,
+        decodeURIComponent(password),
+        encodeURIComponent(password),
+        ...(user === "admin" ? ["123"] : []),
+      ]) {
         expect(chain).not.toContain(secret);
       }
     }
@@ -1162,6 +1179,7 @@ describe("createProvider acquire runs setup", () => {
       hungRequest = resolve;
     });
     let closed = false;
+    let cutExec: unknown;
     const silent = await execFarm((_call, response) => {
       response.on("close", () => {
         closed = true;
@@ -1184,7 +1202,10 @@ describe("createProvider acquire runs setup", () => {
         {
           url: silent.url,
           setup: (context: { exec: (args: string[]) => Promise<unknown> }) =>
-            context.exec(["spawn", "sleep", "99"]),
+            context.exec(["spawn", "sleep", "99"]).catch((error: unknown) => {
+              cutExec = error;
+              throw error;
+            }),
         },
       ],
     ];
@@ -1226,6 +1247,9 @@ describe("createProvider acquire runs setup", () => {
           await new Promise((resolve) => setTimeout(resolve, 5));
         }
         expect(closed, title).toBe(true);
+        expect(cutExec, "the cut exec rejects as a device command error").toBeInstanceOf(
+          DeviceCommandError,
+        );
       }
     }
 

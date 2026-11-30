@@ -137,11 +137,15 @@ async function readOutput(body: ReadableStream<Uint8Array>, command: string): Pr
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
 }
 
-// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the password is hidden in the raw, decoded and encoded forms.
+// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the password is hidden in the raw, decoded and encoded forms, whichever way the url is spelled (a leading space, `http:/`, a backslash, a tab) since fetch reads it as the WHATWG parser does.
 function secretsIn(url: string): string[] {
-  const userinfo = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i.exec(url)?.[1] ?? "";
-  const colon = userinfo.indexOf(":");
-  const raw = colon === -1 ? [userinfo] : [userinfo.slice(0, colon), userinfo.slice(colon + 1)];
+  const parsed = URL.canParse(url.trim()) ? new URL(url.trim()) : undefined;
+  const quoted = /^\s*[a-z][a-z0-9+.-]*:[\s/\\]*([^/\\?#]*)@/i.exec(url)?.[1] ?? "";
+  const colon = quoted.indexOf(":");
+  const raw = [
+    ...(colon === -1 ? [quoted] : [quoted.slice(0, colon), quoted.slice(colon + 1)]),
+    ...(parsed === undefined ? [] : [parsed.username, parsed.password]),
+  ];
   const decoded = raw.map((part) => {
     try {
       return decodeURIComponent(part);
@@ -149,16 +153,23 @@ function secretsIn(url: string): string[] {
       return part;
     }
   });
-  return [...new Set([...raw, ...decoded, ...raw.map(encodeURIComponent)])].filter(
-    (secret) => secret !== "",
-  );
+  return [...new Set([...raw, ...decoded, ...raw.map(encodeURIComponent)])]
+    .filter((secret) => secret !== "")
+    .sort((a, b) => b.length - a.length);
 }
 
-// why: the fetch error stays the cause with its nested ECONNREFUSED, DNS or TLS error; only the text that quotes the url loses its credentials.
+// why: the fetch error stays the cause with its nested ECONNREFUSED, DNS or TLS error; only the text that quotes the url loses its credentials, longest secret first so a password that contains the username is hidden whole. An abort's DOMException has a read-only message and quotes no url.
 function hideCredentials(error: unknown, url: string): unknown {
   const secrets = secretsIn(url);
   for (let link = error; link instanceof Error; link = link.cause) {
-    link.message = secrets.reduce((shown, secret) => shown.replaceAll(secret, "***"), link.message);
+    try {
+      link.message = secrets.reduce(
+        (shown, secret) => shown.replaceAll(secret, "***"),
+        link.message,
+      );
+    } catch {
+      // why: a read-only message is not writable and holds no url.
+    }
   }
   return error;
 }
