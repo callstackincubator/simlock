@@ -126,5 +126,35 @@ describe(
       ).toEqual([hex(1), hex(1)]);
       expect(allocatesReceived(member, 2)).toHaveLength(1);
     });
+
+    it("B12: through a gateway, the owner's release and the agent's close end agent-device's lease on the worker and the secret is refused after", async () => {
+      const rig = await setUp();
+      const member = first(rig);
+      const { l1, owner, secret } = await handedOver(rig);
+      const token = { token: secret };
+      const released = () =>
+        member.fake
+          .rpcRequests("agent_device.lease.release")
+          .map((request) => request.params?.["leaseId"]);
+      await allocate(rig, 1, {}, token);
+      await command(rig, "snapshot", 1, token);
+
+      await rig.gateway.dispatch("lease.release", { leaseId: l1 }, owner);
+
+      await expect.poll(released).toEqual([hex(1)]);
+      expect((await heartbeat(rig, 1, {}, token)).status).toBe(401);
+
+      const closing = await setUp();
+      const joined = first(closing);
+      const agent = await handedOver(closing);
+      await allocate(closing, 1, {}, { token: agent.secret });
+      await command(closing, "open", 1, { token: agent.secret });
+
+      await command(closing, "close", 1, { token: agent.secret });
+
+      await expect.poll(async () => (await fleetLeases(closing)).length).toBe(0);
+      expect((await heartbeat(closing, 1, {}, { token: agent.secret })).status).toBe(401);
+      expect(joined.fake.leases.has(hex(1))).toBe(false);
+    });
   },
 );

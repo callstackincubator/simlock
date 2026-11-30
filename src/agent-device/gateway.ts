@@ -137,6 +137,10 @@ export function createGateway(ctx: Context): GatewayModule {
     ctx.clock,
     ctx.daemonConfig.lease.maxTtlMs,
   );
+  // why: a handed-over lease's attached entry is gone once the index drops the lease, with no open needed to clear it.
+  ctx.leases.onRemoved((entry) => {
+    parts.attached.forget(entry.gatewayLeaseId, entry.grantedAt);
+  });
   return {
     hooks: {
       beforeDrain: async () => {
