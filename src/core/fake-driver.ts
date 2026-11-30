@@ -197,7 +197,6 @@ export class FakeDriver implements Driver {
   readonly #passthrough: FakeDriverOptions["passthrough"];
   #nextDeviceNumber = 1;
   readonly #pendingMakeReady: (() => void)[] = [];
-  readonly #pendingProvisions: (() => void)[] = [];
   readonly #devices = new Map<string, "provisioned" | "ready" | "shutdown">();
   readonly #destroyed = new Set<string>();
   readonly #legacyDevices: Map<string, LegacyDevice>;
@@ -765,15 +764,9 @@ export class FakeDriver implements Driver {
     this.#failures.set(failureKey(operation, callNumber), error);
   }
 
-  /** why: holds the next `provision` call only, until `releaseProvision` or its `signal` aborts; later calls pass. */
+  /** why: holds the next `provision` call only, until its `signal` aborts, and for ever without one; later calls pass. */
   hangProvision(): void {
     this.#hangProvision = true;
-  }
-
-  releaseProvision(): void {
-    for (const resolve of this.#pendingProvisions.splice(0)) {
-      resolve();
-    }
   }
 
   hangMakeReady(): void {
@@ -828,10 +821,9 @@ export class FakeDriver implements Driver {
   }
 
   #heldUntilAborted(signal: AbortSignal | undefined): Promise<void> {
-    return new Promise((resolve, reject) => {
+    return new Promise((_resolve, reject) => {
       if (signal?.aborted === true) return reject(signal.reason);
       signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-      this.#pendingProvisions.push(resolve);
     });
   }
 

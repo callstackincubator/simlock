@@ -319,12 +319,7 @@ export class AcquisitionWorkflow {
       this.options.outcomes.defer(waiter, blockedReason(plan));
       return undefined;
     }
-    if (
-      this.options.gates.stopCreations &&
-      (operation.kind === "provision" ||
-        operation.kind === "evict-running" ||
-        operation.kind === "evict-managed")
-    ) {
+    if (this.refusedByStop(operation)) {
       releasePlanResources(operation);
       return undefined;
     }
@@ -337,6 +332,16 @@ export class AcquisitionWorkflow {
       return undefined;
     }
     return operation;
+  }
+
+  /** why: after the stop closes creations, a plan that makes or evicts a device starts nothing, and the plan gives its reservation or claim back. */
+  private refusedByStop(operation: { readonly kind: string }): boolean {
+    return (
+      this.options.gates.stopCreations &&
+      (operation.kind === "provision" ||
+        operation.kind === "evict-running" ||
+        operation.kind === "evict-managed")
+    );
   }
 
   async decideGrantReady(
