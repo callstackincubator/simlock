@@ -63,6 +63,11 @@ Boundaries:
   port forwards inside the device die with it; the holder gets
   `device-unhealthy` and must rebuild them. Detection takes up to
   `health.probeIntervalMs` × `health.stableObservations`.
+- **Lost queue wakes and stop races, from the lease model.** Rerun each with `SIMLOCK_MODEL_STRICT=<n> SIMLOCK_MODEL_SEED=<seed> pnpm exec vitest run --project unit src/leasing/lease-model.test.ts`:
+  1 (seed 1): a request whose lease write failed waits beside its ready device, past its deadline too, until another event wakes the queue.
+  2 (seed 1): a start fails when the driver's shutdown fails on a device a killed worker left reclaiming.
+  3 (seed 3): a release begun just before a stop reclaims its device after the stop.
+  4 (seed 1): device work that ends without a grant (a failed provision or eviction, a no-wait refusal) can leave the next waiter unwoken.
 - **Abort does not stop device work.** `lease.cancel` during provisioning
   answers `not-cancellable`. The client waits, releases a late grant, and
   reports `CANCELLED`. Use a tight `timeoutMs` instead.

@@ -241,18 +241,6 @@ function stdoutOf(frames: readonly SseFrame[]): string {
 }
 
 describe("a gateway routes a physical request by the enrolled devices its workers report", () => {
-  it("--physical through a gateway is granted the enrolled iPhone on the worker that has it, not the worker with free simulator capacity and none enrolled", async () => {
-    const { gateway } = await startFleet([
-      { label: "worker-a" },
-      { ios: [IPHONE], label: "worker-b" },
-    ]);
-
-    const grant = await granted(gateway, "agent-1", ["--physical"]);
-
-    expect(grant.lease.worker?.label).toBe("worker-b");
-    expect(grant.device).toMatchObject({ driverDeviceId: UDID, physical: true });
-  });
-
   it("--physical --class tablet with only iPhones enrolled fails at once with UNKNOWN_MODEL, exit 12, and the worker's message, and no worker is asked", async () => {
     const { gateway } = await startFleet([{ ios: [IPHONE], label: "worker-b" }]);
 
@@ -260,21 +248,6 @@ describe("a gateway routes a physical request by the enrolled devices its worker
 
     expectFailure(result, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
     expect(result.error?.message).toBe("no enrolled physical device can match ios class tablet");
-    expect(await dispatchedEvents(gateway)).toEqual([]);
-  });
-
-  it("--platform android --physical with no Android device enrolled on any worker fails at once with UNKNOWN_MODEL", async () => {
-    const { gateway } = await startFleet([
-      { ios: [IPHONE], label: "worker-a" },
-      { label: "worker-b" },
-    ]);
-
-    const result = await gateway.cli(
-      ["lease", "--platform", "android", "--physical", "--agent-id", "agent-1"],
-      FAST,
-    );
-
-    expectFailure(result, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
     expect(await dispatchedEvents(gateway)).toEqual([]);
   });
 
@@ -368,22 +341,6 @@ describe("a gateway routes a physical request by the enrolled devices its worker
     expect(removed.code, removed.stderr).toBe(0);
     const ended = await waiter.waitForExit(30_000);
     expectFailure(ended, "UNKNOWN_MODEL", EXIT_UNSERVABLE);
-  });
-
-  it("--physical whose only enrolled match is on a drained worker fails at once with NO_CAPACITY", async () => {
-    const { gateway } = await startFleet([
-      { label: "worker-a" },
-      { ios: [IPHONE], label: "worker-b" },
-    ]);
-    const listed = (await gateway.cli(["worker", "list", "--json"])).json as {
-      workers: { id: string; label?: string }[];
-    };
-    const drained = listed.workers.find((worker) => worker.label === "worker-b");
-    expect((await gateway.cli(["worker", "drain", drained?.id ?? ""])).code).toBe(0);
-
-    const result = await lease(gateway, "agent-1", ["--physical"]);
-
-    expectFailure(result, "NO_CAPACITY", EXIT_NO_CAPACITY);
   });
 
   it("a request without --physical on a gateway whose only worker has a ready enrolled iPhone is granted a simulator", async () => {

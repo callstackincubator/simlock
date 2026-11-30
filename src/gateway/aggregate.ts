@@ -21,6 +21,7 @@ type CatalogOutput = z.infer<(typeof OPERATIONS)["catalog.get"]["output"]>;
 type StatusCapacity = NonNullable<StatusOutput["capacity"]>;
 type PlatformCatalog = CatalogOutput["platforms"][number];
 type CatalogImage = NonNullable<PlatformCatalog["images"]>[number];
+type ModelDetail = NonNullable<PlatformCatalog["modelDetails"]>[string];
 
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 
@@ -182,7 +183,8 @@ function sumRamBudget(
  * another having a runtime does not make the pair leasable anywhere.
  *
  * `modelClasses` is the union over workers; when two class one model differently, the first
- * worker in id order wins. `customModels` lists a model when any worker that lists it marks it custom, and is absent when
+ * worker in id order wins; `modelDetails` the same, except its `modes`: the union over every worker that
+ * lists the model, absent once one of them serves both modes. `customModels` lists a model when any worker that lists it marks it custom, and is absent when
  * none does. `modelAliases` is the union per model, deduplicated ignoring case. `images` is the union by
  * runtime, tag, and ABI, and is absent when no worker reports the field at all. Each worker's
  * lists fit the contract's bounds but their union may not, so both are cut to those bounds after
@@ -209,6 +211,9 @@ interface CatalogBucket {
   readonly modelRuntimes: Map<string, Set<string>>;
   readonly modelAliases: Map<string, Map<string, string>>;
   readonly modelClasses: Map<string, DeviceClass>;
+  readonly modelDetails: Map<string, ModelDetail>;
+  /** why: per model, the modes of the workers listing it; `both` once one of them serves both (or names none). */
+  readonly modelModes: Map<string, Set<"slim" | "full"> | "both">;
   images: Map<string, CatalogImage> | undefined;
   readonly customModels: Set<string>;
   readonly slimCategories: Set<string>;
@@ -251,6 +256,8 @@ function addCatalogEntry(
   byPlatform.set(entry.platform, bucket);
   addNames(bucket, entry, workerId);
   addModelClasses(bucket.modelClasses, entry);
+  addModelDetails(bucket.modelDetails, entry);
+  addModelModes(bucket.modelModes, entry);
   addCustomModels(bucket.customModels, entry);
   bucket.phonesOnly &&= entry.virtualDevices === false;
   for (const category of entry.slimCategories ?? []) bucket.slimCategories.add(category);
@@ -278,6 +285,8 @@ function emptyBucket(): CatalogBucket {
     images: undefined,
     modelAliases: new Map<string, Map<string, string>>(),
     modelClasses: new Map<string, DeviceClass>(),
+    modelDetails: new Map<string, ModelDetail>(),
+    modelModes: new Map<string, Set<"slim" | "full"> | "both">(),
     modelRuntimes: new Map<string, Set<string>>(),
     models: new Map<string, string[]>(),
     runtimes: new Map<string, string[]>(),
@@ -324,6 +333,38 @@ function addModelClasses(index: Map<string, DeviceClass>, entry: PlatformCatalog
   for (const [model, deviceClass] of Object.entries(entry.modelClasses)) {
     if (entry.models.includes(model) && !index.has(model)) index.set(model, deviceClass);
   }
+}
+
+/** why: like `addModelClasses`: the first worker in id order that gives a model it lists a detail keeps it. */
+function addModelDetails(index: Map<string, ModelDetail>, entry: PlatformCatalog): void {
+  for (const [model, detail] of Object.entries(entry.modelDetails ?? {})) {
+    if (entry.models.includes(model) && !index.has(model)) index.set(model, detail);
+  }
+}
+
+function addModelModes(
+  index: Map<string, Set<"slim" | "full"> | "both">,
+  entry: PlatformCatalog,
+): void {
+  for (const model of entry.models) {
+    const seen = index.get(model) ?? new Set<"slim" | "full">();
+    if (seen === "both" || entry.modes === undefined) {
+      index.set(model, "both");
+      continue;
+    }
+    for (const mode of entry.modes) seen.add(mode);
+    index.set(model, seen);
+  }
+}
+
+function withMergedModes(
+  model: string,
+  detail: ModelDetail,
+  modelModes: ReadonlyMap<string, Set<"slim" | "full"> | "both">,
+): ModelDetail {
+  const { modes: _workerModes, ...rest } = detail;
+  const merged = modelModes.get(model);
+  return merged === undefined || merged === "both" ? rest : { ...rest, modes: [...merged].sort() };
 }
 
 function addCustomModels(index: Set<string>, entry: PlatformCatalog): void {
@@ -401,6 +442,16 @@ function renderPlatform(platform: Platform, bucket: CatalogBucket): PlatformCata
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .slice(0, CATALOG_LIST_LIMITS.aliasedModels),
     ),
+    ...(bucket.modelDetails.size === 0
+      ? {}
+      : {
+          modelDetails: Object.fromEntries(
+            [...bucket.modelDetails]
+              .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+              .slice(0, CATALOG_LIST_LIMITS.aliasedModels)
+              .map(([model, detail]) => [model, withMergedModes(model, detail, bucket.modelModes)]),
+          ),
+        }),
     modelRuntimes: Object.fromEntries(
       [...bucket.modelRuntimes].map(([model, paired]) => [model, [...paired].sort()]),
     ),

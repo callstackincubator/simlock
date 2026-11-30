@@ -142,6 +142,26 @@ describe("Dispatcher: the download policy clamp applies regardless of caller", (
     expect(catalog.platforms[0]?.customModels).toEqual(["My Tablet"]);
   });
 
+  it("catalog.get carries the driver's model details beside unchanged modelRuntimes, without an entry the contract refuses, in an answer the contract accepts", async () => {
+    const long = "x".repeat(300);
+    const runtimes = { "My Tablet": ["26.5"], "Pixel 9": ["26.5"], [long]: ["26.5"] };
+    const { dispatcher } = await buildDispatcher({
+      driverOptions: {
+        knownModels: ["Pixel 9", "My Tablet", long],
+        modelDetails: { "Pixel 9": { id: "pixel_9", legacy: false }, [long]: { id: "long" } },
+        modelRuntimes: runtimes,
+      },
+    });
+
+    const catalog = await dispatcher.dispatch("catalog.get", {}, session());
+
+    expect(() => OPERATIONS["catalog.get"].output.parse(catalog)).not.toThrow();
+    expect(catalog.platforms[0]?.modelRuntimes).toEqual(runtimes);
+    expect(catalog.platforms[0]?.modelDetails).toEqual({
+      "Pixel 9": { id: "pixel_9", legacy: false },
+    });
+  });
+
   it.each(["never", "on-request", "always"] as const)(
     "catalog.get lists exactly the images the driver finds installed under downloads.policy '%s'",
     async (downloadsPolicy) => {
