@@ -104,26 +104,34 @@ interface Data {
   readonly error?: { readonly code: string; readonly message: string };
 }
 
+function finish(data: Data, command: string, output: { stdout: string; stderr: string }): never {
+  const line = lastLine(output.stderr, output.stdout);
+  throw new DeviceCommandError(
+    `${command} exited ${String(data.exitCode)}${line === undefined ? "" : `: ${line}`}`,
+    { exitCode: data.exitCode, ...output },
+  );
+}
+
+function farmFailure(data: Data, command: string): DeviceCommandError | undefined {
+  if (data.error === undefined) return undefined;
+  return new DeviceCommandError(`${command} failed: ${data.error.code}`, {
+    code: data.error.code,
+    farmMessage: data.error.message,
+  });
+}
+
 async function readOutput(body: ReadableStream<Uint8Array>, command: string): Promise<ExecOutput> {
-  let stdout = "";
-  let stderr = "";
+  const output = { stdout: "", stderr: "" };
   for await (const message of messages(body)) {
     const data = JSON.parse(message.data) as Data;
     if (message.event === "output") {
-      if (data.stream === "stderr") stderr += data.chunk;
-      else stdout += data.chunk;
+      output[data.stream === "stderr" ? "stderr" : "stdout"] += data.chunk;
     } else if (message.event === "exit") {
-      if (data.exitCode === 0) return { stdout, stderr };
-      const line = lastLine(stderr, stdout);
-      throw new DeviceCommandError(
-        `${command} exited ${String(data.exitCode)}${line === undefined ? "" : `: ${line}`}`,
-        { exitCode: data.exitCode, stdout, stderr },
-      );
-    } else if (message.event === "error" && data.error !== undefined) {
-      throw new DeviceCommandError(`${command} failed: ${data.error.code}`, {
-        code: data.error.code,
-        farmMessage: data.error.message,
-      });
+      if (data.exitCode === 0) return output;
+      finish(data, command, output);
+    } else if (message.event === "error") {
+      const failure = farmFailure(data, command);
+      if (failure !== undefined) throw failure;
     }
   }
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
