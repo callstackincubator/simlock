@@ -161,6 +161,20 @@ describe("Dispatcher: ownership", () => {
       expect(registry.snapshot.leases).toEqual([]);
       expect(eventBus.replay()).toHaveLength(eventsBefore);
     });
+
+    it("leases for the gateway's uplink as before: a probe with fleetRequestId and noWait is granted", async () => {
+      const { dispatcher, registry } = await buildDispatcher({ gatewayJoin: joined });
+
+      await dispatcher.dispatch(
+        "lease.request",
+        { ...request, fleetRequestId: "req_gw1", noWait: true },
+        session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" }),
+      );
+
+      expect(registry.leaseRequests()).toEqual([
+        expect.objectContaining({ fleetRequestId: "req_gw1", state: "granted" }),
+      ]);
+    });
   });
 
   it("a worker with no gateway accepts a request's metadata and stores and emits none of it", async () => {
