@@ -38,6 +38,8 @@ interface Times {
 }
 
 const TIMES: Readonly<Record<string, Times>> = {
+  // why: plugging a phone in sends no event, so the Enrol dialog polls the list while it is open.
+  "attached-phones": { freshMs: FRESH_MS, pollMs: 5_000 },
   baselines: { freshMs: FRESH_MS, pollMs: 15_000 },
   config: { freshMs: 30_000 },
   inbox: { freshMs: FRESH_MS, pollMs: 10_000 },

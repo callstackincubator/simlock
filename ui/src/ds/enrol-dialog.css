@@ -1,0 +1,35 @@
+/* The Enrol dialog: the confirm's panel with a list of phones to choose from and, under the last
+ * choice, the fields of a typed phone. */
+
+.enrol {
+  max-height: calc(100% - var(--space-8));
+  overflow-y: auto;
+}
+
+.enrol-choices,
+.enrol-platform {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.enrol-platform {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.enrol-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.enrol-typed {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}

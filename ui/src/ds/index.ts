@@ -4,6 +4,15 @@ export { Button, ButtonLink } from "./button";
 export { AgentChip } from "./chip";
 export { CommandPalette, type PaletteGroup } from "./command-palette";
 export { ConfirmHost, createConfirmer, type ConfirmSpec } from "./confirm-dialog";
+export {
+  createEnroller,
+  EnrolDialog,
+  type EnrolDialogProps,
+  type EnrolInput,
+  type Enroller,
+  type Enrolling,
+  type EnrolWords,
+} from "./enrol-dialog";
 export { Drawer } from "./drawer";
 export { Bars, ChartPanel, MinuteChart, MinuteTable } from "./chart";
 export { ChoiceChips, Tabs } from "./choice";

@@ -3,7 +3,8 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { ApiClient, Fetch } from "../data/api";
 import type { Preferences } from "../data/preferences";
 import type { Session } from "../data/session";
-import type { ConfirmSpec, ToastSpec } from "../ds";
+import type { ConfirmSpec, EnrolInput, ToastSpec } from "../ds";
+import type { ItemAction } from "../model/actions";
 
 interface ConsoleServices {
   readonly api: ApiClient;
@@ -14,6 +15,11 @@ interface ConsoleServices {
   // what draws it.
   readonly notify: (toast: ToastSpec) => void;
   readonly confirm: (spec: ConfirmSpec, work: () => Promise<void>) => Promise<void>;
+  // why: opens the form of an action that has one; `submit` is the write with what was typed there.
+  readonly enrol: (
+    action: ItemAction,
+    submit: (input: EnrolInput) => Promise<void>,
+  ) => Promise<void>;
 }
 
 const ConsoleContext = createContext<ConsoleServices | undefined>(undefined);
@@ -51,4 +57,8 @@ export function useNotify(): ConsoleServices["notify"] {
 
 export function useConfirm(): ConsoleServices["confirm"] {
   return useServices().confirm;
+}
+
+export function useEnrol(): ConsoleServices["enrol"] {
+  return useServices().enrol;
 }

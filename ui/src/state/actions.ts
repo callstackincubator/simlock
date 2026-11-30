@@ -2,9 +2,9 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { ApiError } from "../data/api";
 import type { MenuEntry, ToastSpec } from "../ds";
-import type { ItemAction } from "../model/actions";
+import { enrolWrite, type ItemAction } from "../model/actions";
 import { navigate } from "./router";
-import { useApi, useConfirm, useNotify } from "./services";
+import { useApi, useConfirm, useEnrol, useNotify } from "./services";
 
 // why: the in-flight flag is kept per item key, outside any component, so every surface that offers
 // an item's actions (its row, its drawer, the Inbox) sees the same flag and disables the same entries.
@@ -67,44 +67,51 @@ function successToast(
 export function useActions(): Actions {
   const api = useApi();
   const confirm = useConfirm();
+  const enrol = useEnrol();
   const notify = useNotify();
   const busy = useSyncExternalStore(subscribe, current, current);
   const run = useCallback(
-    async (action: ItemAction): Promise<void> => {
-      if (inFlight.has(action.itemKey)) return;
-      const perform = async (): Promise<void> => {
-        if (inFlight.has(action.itemKey)) return;
-        setInFlight(action.itemKey, true);
-        try {
-          const answer = await api.write(action.method, action.path, {
-            ...(action.body === undefined ? {} : { body: action.body }),
-            ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
-          });
-          notify(successToast(action, answer, run));
-        } catch (error: unknown) {
-          // why: a 401 has already signed the session out, and that is not a toast.
-          if (error instanceof ApiError && error.status === 401) return;
-          notify({
-            action: {
-              label: "Retry",
-              onClick: () => {
-                void perform();
+    async (opened: ItemAction): Promise<void> => {
+      if (inFlight.has(opened.itemKey)) return;
+      // why: an action with a form is sent from what the form collects, so what it sends, and
+      // what its toasts say, is that write's.
+      const send = async (action: ItemAction): Promise<void> => {
+        const perform = async (): Promise<void> => {
+          if (inFlight.has(action.itemKey)) return;
+          setInFlight(action.itemKey, true);
+          try {
+            const answer = await api.write(action.method, action.path, {
+              ...(action.body === undefined ? {} : { body: action.body }),
+              ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
+            });
+            notify(successToast(action, answer, run));
+          } catch (error: unknown) {
+            // why: a 401 has already signed the session out, and that is not a toast.
+            if (error instanceof ApiError && error.status === 401) return;
+            notify({
+              action: {
+                label: "Retry",
+                onClick: () => {
+                  void perform();
+                },
               },
-            },
-            // why: anything but the daemon's own refusal is a write that got no answer (a dropped
-            // connection or the client's timeout).
-            description: error instanceof ApiError ? error.message : "The daemon did not answer.",
-            title: action.failure,
-            tone: "error",
-          });
-        } finally {
-          setInFlight(action.itemKey, false);
-        }
+              // why: anything but the daemon's own refusal is a write that got no answer (a dropped
+              // connection or the client's timeout).
+              description: error instanceof ApiError ? error.message : "The daemon did not answer.",
+              title: action.failure,
+              tone: "error",
+            });
+          } finally {
+            setInFlight(action.itemKey, false);
+          }
+        };
+        if (action.confirm === undefined) await perform();
+        else await confirm(action.confirm, perform);
       };
-      if (action.confirm === undefined) await perform();
-      else await confirm(action.confirm, perform);
+      if (opened.form === undefined) await send(opened);
+      else await enrol(opened, (input) => send(enrolWrite(opened, input)));
     },
-    [api, confirm, notify],
+    [api, confirm, enrol, notify],
   );
   const entries = useCallback(
     (actions: readonly ItemAction[]) =>
