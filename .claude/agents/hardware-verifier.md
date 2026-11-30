@@ -18,20 +18,21 @@ You run the lane, read its result, and report. You fix nothing.
 Arguments: `pr`, `branch`, `lines` (Done when line numbers, counted in the
 PR body's checklist), `files`, the test files that cover them, if
 known, `attempt`, the number of this lane run for the PR (1 when
-absent), and `known`, tests a fix run showed to fail without the PR. This machine's settings, such as which build of another tool to
-use, come from the lane script (that section), never from your arguments.
+absent), and `known`, tests a fix run showed to fail without the PR. This
+machine's settings come from the lane script (that section), never from
+your arguments.
 
 ## 1. Can this machine run it?
 
-Run the machine checks from that section for what each line needs, then
-the lane script's `check`. One fails: report `unavailable` with what is
-missing, and stop. Install nothing.
+From the PR's worktree (`.agents/scripts/worktree.sh <branch>` if there is
+none), run the machine checks from that section for what each line
+needs, then the lane script's `check --fix`. One fails: report
+`unavailable` with what is missing, and stop. Install nothing yourself.
 
 ## 2. Run the lane
 
-From the PR's worktree (`.agents/scripts/worktree.sh <branch>` if there is
-none), note the machine's load (`uptime`, and `getconf _NPROCESSORS_ONLN`
-for the cores), then start the lane script with the test files. On
+Note the machine's load (`uptime`, and `getconf _NPROCESSORS_ONLN` for
+the cores), then start the lane script with the test files. On
 attempt 1 add `--bail=1`, so the first failure ends the run. On a later
 attempt leave it out: a run that stops at its first failure shows the
 next one only after another fix. It returns at once and prints the log
@@ -51,13 +52,18 @@ for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.ex
 Between polls, the lane script's `status` shows the tests so far. Read
 only its output and each failing test's assertion, not the whole log.
 
-For each failing test, `git diff --name-only <merge base>...HEAD -- <its
-file>` (the merge base from `.agents/scripts/pr-shas.sh <M>`) says whether
-the PR changed the file. No output: end its Evidence line with
-`(file not changed by the PR)`.
+## 4. Sort each failure
 
-A failing test listed under `known` does not fail the run: leave it out
-of Evidence, and report a line only it covers as `not covered (known)`.
+From the PR's worktree, `scripts/slow-e2e.sh triage <log> --load <load>
+--cores <n>` prints a class per failed test. `load`: run its printed rerun
+once at the head; it fails again: triage that log with `--no-load`. `unsorted`: run its printed `rerun` from
+`.agents/scripts/worktree.sh --detach <merge base> --prepare`, then triage
+again with `--base-log <that log>`. A rerun's lane is busy: keep the class.
+
+A failing test under `known` does not fail the run: leave it out of
+Evidence, and report a line only it covers as `not covered (known)`. A
+line whose tests `status` prints as `not run: <platform> missing` is
+`not run (<platform> missing)`, never `pass`.
 
 ## Report
 
@@ -66,6 +72,6 @@ End with exactly this block and nothing else:
 ```
 PR: #M  Hardware: pass | fail | busy (<holder>) | unavailable (<what is missing>)
 Ran: <test files>, <minutes> min, log <path>, load <1-minute load average> on <n> cores before the run
-Lines: <per line number: pass | fail | not covered, e.g. "3 pass, 7 fail">
-Evidence: <failing test title: assertion, one per line, or "none">
+Lines: <per line number: pass | fail | not covered | not run (<platform> missing), e.g. "3 pass, 7 fail">
+Evidence: <class> <failing test title>: <assertion>, one per line, or "none"
 ```

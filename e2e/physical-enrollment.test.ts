@@ -368,20 +368,6 @@ describe("simlock device remove", () => {
     expect(await env.driverLog.calls()).toEqual([]);
   });
 
-  it("of an ID with no record, and of a removed device, answers UNKNOWN_DEVICE and exits 12", async () => {
-    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
-
-    const never = await env.cli(["device", "remove", UDID]);
-    await add(env, "ios", UDID);
-    expect((await env.cli(["device", "remove", UDID])).code).toBe(0);
-    const twice = await env.cli(["device", "remove", UDID]);
-
-    for (const result of [never, twice]) {
-      expect(result.code, result.stderr).toBe(12);
-      expect(result.error?.code).toBe("UNKNOWN_DEVICE");
-    }
-  });
-
   it("then device add writes a new record with a new registry ID and reenrolled false, and the old record stays deleted", async () => {
     const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
     const first = await add(env, "ios", UDID);

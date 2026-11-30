@@ -227,7 +227,7 @@ export async function createHarness(
 }
 
 export async function seedReady(
-  harness: Awaited<ReturnType<typeof createHarness>>,
+  harness: Pick<Awaited<ReturnType<typeof createHarness>>, "driver" | "registry">,
   spec: VirtualSpec = { ...request, physical: false },
   mode: DeviceMode = "full",
   driver: FakeDriver = harness.driver,

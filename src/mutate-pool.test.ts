@@ -39,7 +39,7 @@ interface JsonReport {
 }
 
 describe("the mutation suite's pool", () => {
-  // why: the umask cases skip on Windows, so there is nothing there for a pool to break.
+  // why: the mode assertions in these cases are POSIX-only, so a Windows run proves little about the pool, and it pays for a full vitest run.
   it.skipIf(process.platform === "win32")(
     "runs the tests that set the umask or overflow the stack, and passes them, in the pool Stryker runs it in",
     { timeout: 120_000 },

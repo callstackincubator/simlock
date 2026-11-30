@@ -110,6 +110,7 @@ export function createPart(
   const catalog = new Catalog({
     avdmanager: binaries.avdmanager,
     avdmanagerEnv: () => adbTools.env(),
+    clock,
     deviceProfileSources: options.deviceProfileSources,
     env,
     filesystem,

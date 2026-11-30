@@ -1,7 +1,7 @@
 export default {
   testRunner: "vitest",
   plugins: ["@stryker-mutator/vitest-runner"],
-  // why: Stryker's default pool is threads, where process.umask() and process.env.TZ do not work.
+  // why: a worker thread (Stryker's default pool) refuses process.umask() and ignores process.env.TZ; a forked process honours both.
   vitest: { configFile: "vitest.mutate.config.ts", pool: "forks" },
   coverageAnalysis: "perTest",
   // why: Unit tests spawn processes and watch timers; more runners than this starve them.

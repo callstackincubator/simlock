@@ -229,6 +229,7 @@ export {
 } from "./physical-presence.js";
 export {
   type DriverCatalogImage,
+  type DriverModelDetail,
   type MissingPrerequisite,
   type ObservedMark,
   type PassthroughContext,

@@ -119,7 +119,7 @@ function inputs(
   const out = stdout.trim().split("\n").at(-1) ?? "";
   const read = (name: string) =>
     existsSync(join(out, name)) ? readFileSync(join(out, name), "utf8") : null;
-  return { read };
+  return { read, out };
 }
 
 const FEATURE = {
@@ -237,5 +237,34 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toContain("fix.test.ts");
     expect(result.read("diff.patch")).not.toContain("a.test.ts");
+  });
+
+  it("copies the findings file the check of the previous commit left in its inputs, and no other", () => {
+    const revParse = () =>
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    const commit = (name: string) => {
+      writeFileSync(join(work, "src", `${name}.ts`), `${name}\n`);
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "-m", `fix: ${name}`);
+      git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
+      return revParse();
+    };
+    const first = commit("round-one");
+    const roundOne = inputs(BUG, []);
+    writeFileSync(join(roundOne.out, "findings.json"), '{"findings": [{"id": "R1"}]}');
+    const other = inputs(BUG, []);
+    writeFileSync(join(other.out, "commit"), "0".repeat(40));
+    writeFileSync(join(other.out, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    const second = commit("round-two");
+
+    const later = inputs(BUG, [], first);
+
+    expect(later.read("commit")).toBe(`${second}\n`);
+    expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
+    const beforeFirst = execFileSync("git", ["rev-parse", `${first}^`], {
+      cwd: work,
+      encoding: "utf8",
+    }).trim();
+    expect(inputs(BUG, [], beforeFirst).read("findings.json")).toBeNull();
   });
 });

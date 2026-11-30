@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,16 +41,28 @@ function bash(
 // why: what the hook answers on stdout when it changes a call or adds context to it.
 function answered(input: object): {
   status: number | null;
-  updatedInput?: Record<string, unknown>;
+  updatedInput?: Record<string, unknown> | undefined;
   additionalContext?: string;
 } {
   const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
   const output = result.stdout === "" ? {} : JSON.parse(result.stdout).hookSpecificOutput;
   return {
     status: result.status,
-    updatedInput: output.updatedInput,
+    updatedInput: unmarked(input, output.updatedInput),
     additionalContext: output.additionalContext,
   };
+}
+
+// why: every sub-agent Bash call comes back with the gh shim's mark as its first line (a test of
+// its own checks it); the repairs are judged on the rest, and a call changed only by the mark is
+// one the guard left alone.
+const MARK = /^export SIMLOCK_GH_AGENT=[\w.-]+\n/;
+function unmarked(input: object, updated?: Record<string, unknown>) {
+  if (updated === undefined || typeof updated["command"] !== "string") return updated;
+  const command = updated["command"].replace(MARK, "");
+  const rest = { ...updated, command };
+  const toolInput = (input as { tool_input?: Record<string, unknown> }).tool_input ?? {};
+  return JSON.stringify(rest) === JSON.stringify({ ...toolInput }) ? undefined : rest;
 }
 
 // why: a push's target depends on the branch, its upstream and `push.default`, so each case
@@ -524,7 +536,6 @@ describe("tool-guard.mjs", () => {
     "gh issue edit 9 --add-label x,feature:planned",
     "gh issue edit 9 --add-label refactor:ready --remove-label refactor:new",
     "gh issue create --title x --label task:ready --body-file b.md",
-    "gh api -X POST repos/o/r/issues/9/labels -f 'labels[]=bug:ready'",
   ])("refuses a sub-agent's label into work: %s", (command) => {
     const result = bash(command, "a1", "bug-triager");
 
@@ -579,25 +590,206 @@ describe("tool-guard.mjs", () => {
     expect(bash(command, null)).toEqual(OK);
   });
 
+  // why: the label calls delivery stages made in the 28 days to 2026-11-29 (transcripts): a label
+  // edit, a label on create, and reads.
   it.each([
-    "gh issue edit 5 --remove-label fast-track",
-    "gh issue edit 5 --add-label bug:blocked --remove-label bug:ready,fast-track",
-    "gh api -X DELETE repos/o/r/issues/5/labels/fast-track",
-    "gh api --method PUT repos/o/r/issues/5/labels -f labels[]=bug:blocked",
-  ])("refuses a sub-agent that takes a bug off the fast track: %s", (command) => {
+    "gh issue edit 1051 --add-label bug:needs-info --remove-label bug:new --remove-assignee @me",
+    "gh issue edit 1580 --add-label bug:new --remove-label bug:blocked",
+    "gh issue edit 5 --remove-label fast-track-reviewed",
+    "gh pr edit 1217 --add-label bug:new",
+    "gh issue create --label bug:new --label flaky-test --title x --body-file /tmp/b.md",
+    "gh issue view 1719 --json labels,assignees --jq '{labels:[.labels[].name]}'",
+    "gh issue list --search label:task:draft,task:ready --limit 100 --json number,title,body",
+    "gh label list --limit 100",
+    "gh api repos/o/r/issues/1409/timeline --jq '.[] | select(.event==\"labeled\")'",
+    "gh api repos/o/r/issues/1733/sub_issues --jq '.[] | {labels:[.labels[].name]}'",
+    "gh api -X GET search/issues -f q='repo:o/r label:fast-track' -f per_page=30",
+    "gh api repos/o/r/labels/fast-track-review",
+    "gh api -X PATCH repos/o/r/issues/5 -f title=x",
+    `gh api graphql -f query='query { repository(owner: "o", name: "r") { issue(number: 5) { labels(first: 9) { nodes { name } } } } }'`,
+  ])("lets a sub-agent make the label call delivery stages make: %s", (command) => {
+    expect(bash(command, "a1", "reviewer")).toEqual(OK);
+  });
+
+  // why: the shim reads a sub-agent's labels on gh's real arguments; the guard keeps only the
+  // refusal of a gh that may not be the shim (review of PR #1950, round 2, R2).
+  it.each([
+    "PATH=/usr/local/bin:$PATH gh issue comment 9 --body Done.",
+    "export PATH=/usr/local/bin:$PATH; gh issue comment 9 --body-file /tmp/b.md",
+    "PATH=/opt/gh/bin; gh pr edit 9 --body x",
+    "env PATH=/usr/bin gh api repos/o/r/issues/9/comments -f body=x",
+    "declare -x PATH=/opt/bin; gh issue comment 9 --body x",
+    "typeset -x PATH=/opt/bin; gh issue comment 9 --body x",
+    "readonly PATH=/opt/bin; gh label delete fast-track",
+    "hash -p /opt/homebrew/bin/gh gh; gh issue comment 9 --body x",
+    'gh() { /opt/homebrew/bin/gh "$@"; }; gh issue comment 9 --body x',
+    'function gh { command gh "$@"; }; gh pr edit 9 --body x',
+    "alias gh=/opt/homebrew/bin/gh; gh issue comment 9 --body x",
+    "command -p gh issue comment 9 --body x",
+    "env -i HOME=$HOME gh issue comment 9 --body x",
+    "env -u PATH gh api -X DELETE repos/o/r/labels/fast-track",
+    // why: the lens check at e4119220c (R2): quoting, `--flag=` and combined short flags.
+    'export "PATH=/opt/bin:$PATH"; gh issue comment 9 --body x',
+    "export PATH=/opt/bin; gh api --input=p.json repos/o/r/issues/9",
+    "PATH=/opt/bin gh api --field=body=x repos/o/r/issues/9/comments",
+    "export PATH=/opt/bin; gh api -if body=x repos/o/r/issues/9/comments",
+    "export PATH=/opt/bin; gh -R o/r issue comment 9 --body x",
+    'command "-p" gh issue comment 9 --body x',
+    "comm'and' -p gh issue comment 9 --body x",
+    'eval "gh(){ /opt/homebrew/bin/gh $@; }"; gh issue comment 9 --body x',
+  ])("refuses any session's gh write that may not reach the shim: %s", (command) => {
+    for (const agentId of [null, "a1"]) {
+      const result = bash(command, agentId);
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toMatch(
+        /Refused: this call .* and writes with `gh`|run `gh` by its name|`eval` runs text|function named `gh`/,
+      );
+    }
+  });
+
+  // why: the lens check at e4119220c (R2): code a sub-agent's call would run that the guard
+  // cannot read first, in a call that writes with gh; a gh function in any call.
+  it.each([
+    'eval "$CMD"; gh issue comment 9 --body-file /tmp/b.md',
+    '"ev"al gh label delete fast-track',
+    'T="pnpm exec vitest run src/a.test.ts"; eval $T; gh pr comment 9 --body-file /tmp/b.md',
+    "cat > /tmp/x.sh <<'EOF'\ngh label delete fast-track\nEOF\nsource /tmp/x.sh; gh pr edit 9 --add-label x",
+    "printf 'x\\n' > s.sh; . s.sh; gh api -X PATCH repos/o/r/issues/5 -f body=x",
+    "echo x | tee run.sh >/dev/null; source run.sh && gh issue close 5 --comment x",
+    '"gh"() { :; }',
+    'function "gh" { :; }',
+    "g\\h () { :; }",
+  ])("refuses a sub-agent call whose code the guard cannot read first: %s", (command) => {
     const result = bash(command, "a1", "implementer");
 
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("only the maintainer takes a bug off the fast track");
+    expect(result.stderr).toMatch(/`eval` runs text|and then sources it|function named `gh`/);
   });
 
-  it("lets the main session remove fast-track, and a sub-agent remove another label", () => {
-    expect(bash("gh issue edit 5 --remove-label fast-track", null)).toEqual(OK);
-    expect(bash("gh issue edit 5 --remove-label bug:new", "a1", "bug-triager")).toEqual(OK);
-    expect(bash("gh api -X DELETE repos/o/r/issues/5/labels/bug:new", "a1", "reviewer")).toEqual(
-      OK,
-    );
+  it("lets a sub-agent name eval or gh() as data, and source a file the call did not write", () => {
+    for (const command of [
+      "grep -n 'eval' src/a.ts",
+      "source .venv/bin/activate && pytest",
+      "cat > notes.md <<'EOF'\nNever eval a body; a gh() function skips the shim.\nEOF",
+      // why: the ten calls of 28 days these rules refused while they applied to every call:
+      // helpers that keep a test command in a variable, or write an env file and source it.
+      'T="pnpm exec vitest run --project unit src/http/app.test.ts -t x"; eval $T 2>&1 | tail -5',
+      "cat >> env.sh <<'EOF'\nexport SDK=$HOME/sdk\nEOF\n. env.sh && adb devices",
+      'cnt() { eval "$1" | wc -l; }; cnt "git ls-files src"',
+      'echo "eval is refused"',
+      // why: calls the replay of 28 days found refused when the rules read the text with its
+      // quotes removed: each names a rule's word as data.
+      `grep -n "gh(\\|function gh" -A8 .agents/scripts/inbox.mjs`,
+      'grep -rnE "tool-guard|SIMLOCK_GH_AGENT" .agents',
+      `printf '{"tool_input":{"command":"export SIMLOCK_GH_AGENT=x; gh label delete y"}}' | node .agents/scripts/tool-guard.mjs`,
+      "for c in 'unset SIMLOCK_GH_AGENT; gh label delete x'; do echo \"$c\"; done",
+    ]) {
+      expect(bash(command, "a1", "implementer")).toEqual(OK);
+    }
   });
+
+  it("lets a gh read run in such a call, and a write run in a call that changes none of it", () => {
+    for (const command of [
+      "export PATH=/usr/local/bin:$PATH; gh pr view 9 --json body",
+      "hash -p /opt/bin/gh gh; gh issue list --label flaky-test",
+      "env -i gh api -X GET search/issues -f q=x",
+      // why: the one call the replay of 28 days refused before this rule named what the shim checks.
+      'gh api -X POST repos/o/r/actions/runs/1/cancel; export PATH="$(sh .agents/scripts/ensure-pnpm.sh):$PATH"',
+      "export PATH=/opt/bin:$PATH; gh api -X POST repos/o/r/actions/runs/1/rerun",
+      "export PATH=/opt/bin:$PATH; gh api repos/o/r/issues/5 -q '[.labels|map(.name)]'",
+      "FOO=1 gh issue comment 9 --body-file /tmp/b.md",
+      'echo "PATH=x"; gh issue comment 9 --body-file /tmp/b.md',
+      "grep -n 'function gh' notes.md; gh issue comment 9 --body-file /tmp/b.md",
+      'gh issue comment 9 --body "never export PATH=/x before gh, nor alias gh=y" ',
+      'cat > f.json <<\'EOF\'\n{"why": "export PATH=/x; command -p gh"}\nEOF\ngh api repos/o/r/issues/9/comments --input f.json',
+    ]) {
+      expect(bash(command, "a1")).toEqual(OK);
+    }
+  });
+
+  it("starts every sub-agent call with the shim's mark, and no main-session call", () => {
+    const run = (agentId: string | null, agentType = "implementer") => {
+      const result = spawnSync("node", [SCRIPT], {
+        input: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: "gh pr view 9", timeout: 600000 },
+          ...(agentId !== null && { agent_id: agentId, agent_type: agentType }),
+        }),
+        encoding: "utf8",
+      });
+      return result.stdout === ""
+        ? null
+        : JSON.parse(result.stdout).hookSpecificOutput.updatedInput.command;
+    };
+
+    expect(run("a1")).toBe("export SIMLOCK_GH_AGENT=implementer\ngh pr view 9");
+    expect(run("a1", "bug triager; rm -rf /")).toBe(
+      "export SIMLOCK_GH_AGENT=bug_triager__rm_-rf__\ngh pr view 9",
+    );
+    expect(run(null)).toBeNull();
+  });
+
+  it.each([
+    "unset SIMLOCK_GH_AGENT; gh label delete fast-track",
+    "env -u SIMLOCK_GH_AGENT gh label delete fast-track",
+    "SIMLOCK_GH_AGENT= gh label delete fast-track",
+    "export SIMLOCK_GH_AGENT=; node .agents/scripts/fast-track.mjs 5",
+    "bash -c 'unset SIMLOCK_GH_AGENT; gh label delete fast-track'",
+    // why: the lens check at e4119220c (R20): the name pieced together by quoting.
+    'unset SIMLOCK_GH_AGEN""T; gh label delete fast-track',
+    "unset 'SIMLOCK_GH'_AGENT; gh label delete fast-track",
+    "unset SIMLOCK_GH_AGEN\\T; gh label delete fast-track",
+  ])("refuses a sub-agent call that names the shim's mark: %s", (command) => {
+    const result = bash(command, "a1", "reviewer");
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("names `SIMLOCK_GH_AGENT`");
+  });
+
+  // why: the guard's mark and the shim's rule as one chain: the marked call runs in a shell whose
+  // `gh` is the shim, and the fake gh behind it is never reached.
+  it.skipIf(process.platform === "win32")(
+    "refuses a sub-agent's label delete through the mark the guard sets, and the main session's runs",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "tool-guard-chain-"));
+      writeFileSync(
+        join(dir, "gh"),
+        `#!/bin/sh\necho reached >> "${slashed(join(dir, "log"))}"\n`,
+        {
+          mode: 0o755,
+        },
+      );
+      const shims = join(ROOT, ".agents", "shims");
+      const through = (agentId: string | null) => {
+        const out = spawnSync("node", [SCRIPT], {
+          input: JSON.stringify({
+            tool_name: "Bash",
+            tool_input: { command: "gh label delete fast-track --yes", timeout: 600000 },
+            ...(agentId !== null && { agent_id: agentId, agent_type: "implementer" }),
+          }),
+          encoding: "utf8",
+        }).stdout;
+        const command =
+          out === ""
+            ? "gh label delete fast-track --yes"
+            : JSON.parse(out).hookSpecificOutput.updatedInput.command;
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          PATH: `${shims}:${dir}:${process.env["PATH"]}`,
+        };
+        delete env["SIMLOCK_GH_AGENT"];
+        return spawnSync("bash", ["-c", command], { encoding: "utf8", env });
+      };
+
+      const sub = through("a1");
+      expect(sub.status).toBe(1);
+      expect(sub.stderr).toContain("a sub-agent changes labels only with");
+      expect(existsSync(join(dir, "log"))).toBe(false);
+      expect(through(null).status).toBe(0);
+      expect(readFileSync(join(dir, "log"), "utf8")).toBe("reached\n");
+    },
+  );
 
   it("refuses the slow lane's pnpm scripts in a sub-agent, and slow-e2e.sh outside its two agents", () => {
     expect(bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr).toContain(
@@ -650,20 +842,129 @@ describe("tool-guard.mjs", () => {
   );
 
   it.each([
-    "implementer",
-    "reviewer",
-    "hardware-verifier",
-    "spec-reviewer",
-    "code-reviewer",
-    "claims-reviewer",
-  ])("refuses to start a %s whose prompt does not begin with the ledger tag", (type) => {
-    const result = agent(
-      { subagent_type: type, prompt: "issue: 966\nmode: build", run_in_background: false },
-      type.endsWith("-reviewer") ? "a1" : null,
-    );
+    [
+      "implementer",
+      "issue: 966",
+      "ledger: pr=- issue=966 stage=<build|audit|fix|hardware-fix> round=- role=implementer lens=-`, with the stage (the prompt's `mode:`) filled in",
+    ],
+    [
+      "implementer",
+      "mode: build",
+      "ledger: pr=<M> issue=<N> stage=build round=- role=implementer lens=-`, with the PR or the issue number filled in",
+    ],
+    [
+      "reviewer",
+      "pr: 975",
+      "ledger: pr=975 issue=- stage=review round=<1|2|fix-check> role=reviewer lens=-`, with the round filled in",
+    ],
+    [
+      "hardware-verifier",
+      "Check the release.",
+      "ledger: pr=<M> issue=<N> stage=hardware round=- role=hardware-verifier lens=-`, with the PR or the issue number filled in",
+    ],
+    [
+      "spec-reviewer",
+      "inputs: /tmp/x",
+      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=spec lens=-`, with the PR or the issue number and the round filled in",
+    ],
+    [
+      "code-reviewer",
+      "Your full prompt is in the file /tmp/p.md\nlens: both",
+      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=code lens=both`",
+    ],
+    [
+      "claims-reviewer",
+      "pr: 975\nreplay: true",
+      "ledger: pr=975 issue=- stage=replay round=<1|2|fix-check> role=claims lens=-`, with the round filled in",
+    ],
+  ])(
+    "refuses a %s whose prompt neither begins with the ledger tag nor says what it holds, and prints the line for that agent",
+    (type, prompt, line) => {
+      const result = agent(
+        { subagent_type: type, prompt, run_in_background: false },
+        type.endsWith("-reviewer") ? "a1" : null,
+      );
 
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("first line is the ledger tag");
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`For this ${type} it is \`${line}`);
+    },
+  );
+
+  // why: the first lines the orchestrator wrote in the replay passes of 2026-11-28 (before-1 #48,
+  // before-2 #77, after-1 #103) and in real deliveries; each was refused, most of them twice.
+  it.each([
+    [
+      "[ledger #48 implement]",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "[ledger #48 implement build]",
+      "bug/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: deliver #48 implement build",
+      "task/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "[delivery #1 #48 implement build]",
+      "task/48",
+      "build",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=975 issue=48 stage=implement-fix round=- role=implementer lens=-",
+      "bug/48",
+      "fix",
+      "ledger: pr=975 issue=48 stage=fix round=- role=implementer lens=-",
+    ],
+    [
+      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
+      "refactor/48",
+      "refactor",
+      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
+    ],
+  ])("puts the ledger tag in place of an implementer's `%s`", (first, branch, mode, tag) => {
+    const rest = `issue: 48\nbranch: ${branch}\nmode: ${mode}`;
+    const brief = readFileSync(join(ROOT, ".agents", "briefs", `implement-${mode}.md`), "utf8");
+
+    const result = answered({
+      tool_name: "Agent",
+      tool_input: { subagent_type: "implementer", prompt: `${first}\n${rest}` },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}\nbrief:\n${brief}`);
+    expect(result.additionalContext).toContain(`first line to \`${tag}\``);
+  });
+
+  it("puts the ledger tag above a prompt that has none, from its type and its own lines", () => {
+    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
+
+    expect(sent("reviewer", "pr: #975\nissue: 966\nround: fix-check")).toBe(
+      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check\nprotocol:\n${protocol}`,
+    );
+    expect(sent("hardware-verifier", "pr: 975")).toMatch(
+      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975\n/,
+    );
+    expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
+      "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
+    );
+  });
+
+  it("leaves a prompt alone whose first line is the tag", () => {
+    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
   });
 
   it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {
@@ -786,184 +1087,29 @@ describe("tool-guard.mjs", () => {
     expect(lens(plain, "sonnet")).toEqual(OK);
   });
 
-  const handoff = (blocked = "nothing") =>
-    `## Handoff\n\n**Done:** two cycles, green.\n**Not done:** the rest.\n**Findings:** none.\n**Blocked on:** ${blocked}\n\n${FOOTER}\n`;
-  const triage = [
-    "## Reproduction",
-    "`src/a.test.ts` fails.",
-    "## Root cause",
-    "Defect: `src/a.ts:12` drops the lease.",
-    "## Simplest fix",
-    "Keep it.",
-    "## Alternatives rejected",
-    "- a — no",
-    "## Risk",
-    "- b",
-    "## Fast track",
-    "- Defect: yes",
-    "- Fix tried: yes",
-    "- Nothing public added or broken: yes",
-    "- No ADR or rule changed: yes",
-    "- One fix: no — agent-device could carry the fix",
-    "",
-    FOOTER,
-  ].join("\n");
-
+  // why: bodies the guard could not read from the shell text; `gh` on PATH checks them when run.
   it.each([
-    ["no footer", "Done.", "ends with the line `*Written by an agent.*`"],
-    ["a handoff part missing", handoff().replace("**Findings:** none.\n", ""), "has four parts"],
-    [
-      "handoff parts out of order",
-      handoff().replace(
-        "**Done:** two cycles, green.\n**Not done:** the rest.",
-        "**Not done:** the rest.\n**Done:** x",
-      ),
-      "has four parts",
-    ],
-    [
-      "a handoff over 150 words",
-      handoff().replace("the rest.", "word ".repeat(150)),
-      "the budget is 150",
-    ],
-    [
-      "a triage report without Risk",
-      triage.replace("## Risk\n- b\n", ""),
-      "a triage report has the sections",
-    ],
-    [
-      "a root cause without path:line",
-      triage.replace("`src/a.ts:12`", "the queue"),
-      "names the file and line",
-    ],
-    ["four alternatives", triage.replace("- a — no", "- a\n- b\n- c\n- d"), "at most three lines"],
-    [
-      "a triage report over 300 words",
-      triage.replace("Keep it.", "word ".repeat(300)),
-      "the budget is 300",
-    ],
-    [
-      "a triage report without Fast track",
-      triage.replace(/## Fast track\n(?:- .*\n)+/, ""),
-      "a triage report has the sections",
-    ],
-    [
-      "a Fast track line missing",
-      triage.replace("- Fix tried: yes\n", ""),
-      "holds these five lines",
-    ],
-    [
-      "a Fast track no without its reason",
-      triage.replace("no — agent-device could carry the fix", "no"),
-      "holds these five lines",
-    ],
-    [
-      "a two-line Spec updated",
-      `Spec updated: Scope.\nAnd Tests.\n\n${FOOTER}`,
-      "one line and the footer",
-    ],
-    [
-      "a review note on two lines",
-      `## Review notes\n\nNot blocking.\n\n- spec: src/a.ts:1 x\n  and more\n\n${FOOTER}`,
-      "one bullet on one line",
-    ],
-  ])("refuses a body with %s", (_, body, reason) => {
-    const result = bash(`gh issue comment 9 --body-file ${bodyFile(body)}`, null);
-
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain(reason);
+    'gh issue comment 9 --body "$(git log -1)"',
+    'gh issue comment 9 --body "$BODY"',
+    "gh pr view 9 --json body -q .body > /tmp/b.md && gh pr edit 9 --body-file /tmp/b.md",
+    "gh issue edit 9 --body-file /no/such/file.md",
+    "gh issue comment 9 --body Done.",
+    "gh api -X PATCH repos/o/r/pulls/9 -f body=Done.",
+  ])("leaves the body of `%s` to the gh on PATH", (command) => {
+    expect(bash(command, null)).toEqual(OK);
+    expect(bash(command)).toEqual(OK);
   });
 
-  it.each([
-    ["a handoff", handoff("the maintainer's answer on the timeout")],
-    ["a triage report", triage],
-    [
-      "a triage report whose Fast track reasons take it past 300 words",
-      triage
-        .replace("Keep it.", "word ".repeat(290))
-        .replace("could carry the fix", "word ".repeat(40)),
-    ],
-    ["a superseding triage report", `Supersedes the report above.\n\n${triage}`],
-    ["a Spec updated line", `Spec updated: Scope and Tests.\n\n${FOOTER}`],
-    [
-      "review notes",
-      `## Review notes\n\nNot blocking.\n\n- spec: src/a.ts:1 x\n- code: y\n\n_Written by an agent._`,
-    ],
-  ])("posts %s in its shape", (_, body) => {
-    expect(bash(`gh pr comment 9 --body-file ${bodyFile(body)}`, null)).toEqual(OK);
-  });
+  it.each(["/opt/homebrew/bin/gh", "./node_modules/.bin/gh", "~/bin/gh"])(
+    "refuses gh run as %s, which the body check on PATH never sees",
+    (program) => {
+      for (const agentId of [null, "a1"]) {
+        const result = bash(`${program} issue comment 9 --body Done.`, agentId);
 
-  it("reads the body from every place gh takes it, and refuses one it cannot read", () => {
-    const good = `Done.\n\n${FOOTER}`;
-    const file = bodyFile(good);
-    const scratch = slashed(join(mkdtempSync(join(tmpdir(), "tool-guard-")), "new.md"));
-
-    expect(bash(`gh issue comment 9 --body "${good}"`, null)).toEqual(OK);
-    expect(bash(`gh issue comment 9 --body "$(cat <<'EOF'\n${good}\nEOF\n)"`, null)).toEqual(OK);
-    expect(bash(`gh issue comment 9 --body-file - <<'EOF'\n${good}\nEOF`, null)).toEqual(OK);
-    expect(
-      bash(`cat > ${scratch} <<'EOF'\n${good}\nEOF\ngh pr edit 9 --body-file ${scratch}`, null),
-    ).toEqual(OK);
-    expect(bash(`gh api -X PATCH repos/o/r/pulls/9 -F body=@${file}`, null)).toEqual(OK);
-    expect(bash(`gh issue close 9 --comment "${good}"`, null)).toEqual(OK);
-    expect(bash("gh api -X PATCH repos/o/r/pulls/9 -f body=Done.", null).status).toBe(2);
-    expect(bash("gh issue edit 9 --body-file /no/such/file.md", null).stderr).toContain(
-      "does not exist yet",
-    );
-    for (const command of [
-      'gh issue comment 9 --body "$(git log -1)"',
-      'gh issue comment 9 --body "$BODY"',
-      "gh issue comment 9 --body `cat x`",
-    ]) {
-      expect(bash(command, null).stderr).toContain("pass `--body-file <file>`");
-    }
-  });
-
-  it("reads a body file named through a variable the call sets once, to a literal, before the use", () => {
-    const good = `Done.\n\n${FOOTER}`;
-    const file = bodyFile(good);
-    const scratch = slashed(join(mkdtempSync(join(tmpdir(), "tool-guard-")), "new.md"));
-
-    expect(bash(`F=${file}; gh issue comment 9 --body-file "$F"`, null)).toEqual(OK);
-    expect(bash(`export F="${file}"\ngh issue comment 9 --body-file \${F}`, null)).toEqual(OK);
-    expect(
-      bash(`D=${dirname(file)} && F="$D/body.md" && gh pr edit 9 --body-file "$F"`, null),
-    ).toEqual(OK);
-    expect(
-      bash(`F=${scratch}; cat > "$F" <<'EOF'\n${good}\nEOF\ngh pr edit 9 --body-file "$F"`, null),
-    ).toEqual(OK);
-    expect(
-      bash(`F=${bodyFile("Done.\n")}; gh issue comment 9 --body-file "$F"`, null).stderr,
-    ).not.toContain("pass `--body-file <file>`");
-  });
-
-  it.each([
-    [
-      "sets twice",
-      (file: string) => `F=/tmp/other.md; F=${file}; gh issue comment 9 --body-file "$F"`,
-    ],
-    ["sets from a command", () => 'F=$(mktemp); gh issue comment 9 --body-file "$F"'],
-    [
-      "sets only for the program",
-      (file: string) => `F=${file} true; gh issue comment 9 --body-file "$F"`,
-    ],
-    ["sets after the use", (file: string) => `gh issue comment 9 --body-file "$F"; F=${file}`],
-    [
-      "sets in a loop",
-      (file: string) =>
-        `F=${file}; for F in /tmp/other.md; do :; done; gh issue comment 9 --body-file "$F"`,
-    ],
-    [
-      "reads from input",
-      (file: string) => `F=${file}; read -r F; gh issue comment 9 --body-file "$F"`,
-    ],
-    [
-      "expands with a default",
-      (file: string) => `F=${file}; gh issue comment 9 --body-file "\${F:-x}"`,
-    ],
-  ])("refuses a body file named through a variable the call %s", (_what, command) => {
-    const result = bash(command(bodyFile(`Done.\n\n${FOOTER}`)), null);
-
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("pass `--body-file <file>`");
-  });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(`run \`gh\` by its name, not as \`${program}\``);
+      }
+      expect(bash("command gh issue comment 9 --body Done.", null)).toEqual(OK);
+    },
+  );
 });
