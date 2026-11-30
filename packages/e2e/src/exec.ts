@@ -97,58 +97,73 @@ async function refusal(response: Response, command: string): Promise<DeviceComma
   return new DeviceCommandError(`${command} failed: the farm answered ${String(response.status)}`);
 }
 
+interface Data {
+  readonly chunk?: string;
+  readonly stream?: string;
+  readonly exitCode?: number;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+async function readOutput(body: ReadableStream<Uint8Array>, command: string): Promise<ExecOutput> {
+  let stdout = "";
+  let stderr = "";
+  for await (const message of messages(body)) {
+    const data = JSON.parse(message.data) as Data;
+    if (message.event === "output") {
+      if (data.stream === "stderr") stderr += data.chunk;
+      else stdout += data.chunk;
+    } else if (message.event === "exit") {
+      if (data.exitCode === 0) return { stdout, stderr };
+      const line = lastLine(stderr, stdout);
+      throw new DeviceCommandError(
+        `${command} exited ${String(data.exitCode)}${line === undefined ? "" : `: ${line}`}`,
+        { exitCode: data.exitCode, stdout, stderr },
+      );
+    } else if (message.event === "error" && data.error !== undefined) {
+      throw new DeviceCommandError(`${command} failed: ${data.error.code}`, {
+        code: data.error.code,
+        farmMessage: data.error.message,
+      });
+    }
+  }
+  throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
+}
+
+async function send(
+  on: Target,
+  args: readonly string[],
+  options: ExecOptions | undefined,
+  command: string,
+): Promise<Response> {
+  try {
+    return await fetch(`${on.url}/v1/leases/${on.leaseId}/exec`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${on.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        tool: on.tool,
+        args,
+        ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+      }),
+      signal: on.signal,
+    });
+  } catch (error) {
+    throw new DeviceCommandError(`${command} failed: could not reach the farm`, {}, error);
+  }
+}
+
 export function createExec(on: Target): Exec {
   return async (args, options) => {
     if (args.length === 0) throw new DeviceCommandError("exec needs a command");
     const command = `${on.tool} ${args[0]}`;
-    let response: Response;
-    try {
-      response = await fetch(`${on.url}/v1/leases/${on.leaseId}/exec`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${on.token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          tool: on.tool,
-          args,
-          ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
-        }),
-        signal: on.signal,
-      });
-    } catch (error) {
-      throw new DeviceCommandError(`${command} failed: could not reach the farm`, {}, error);
-    }
+    const response = await send(on, args, options, command);
     if (!response.ok || response.body === null) throw await refusal(response, command);
-    let stdout = "";
-    let stderr = "";
     try {
-      for await (const message of messages(response.body)) {
-        const data = JSON.parse(message.data) as {
-          chunk?: string;
-          stream?: string;
-          exitCode?: number;
-          error?: { code: string; message: string };
-        };
-        if (message.event === "output") {
-          if (data.stream === "stderr") stderr += data.chunk;
-          else stdout += data.chunk;
-        } else if (message.event === "exit") {
-          if (data.exitCode === 0) return { stdout, stderr };
-          const line = lastLine(stderr, stdout);
-          throw new DeviceCommandError(
-            `${command} exited ${String(data.exitCode)}${line === undefined ? "" : `: ${line}`}`,
-            { exitCode: data.exitCode, stdout, stderr },
-          );
-        } else if (message.event === "error" && data.error !== undefined) {
-          throw new DeviceCommandError(`${command} failed: ${data.error.code}`, {
-            code: data.error.code,
-            farmMessage: data.error.message,
-          });
-        }
-      }
+      return await readOutput(response.body, command);
     } catch (error) {
       if (error instanceof DeviceCommandError) throw error;
+      throw new DeviceCommandError(
+        `${command} failed: the connection closed before the command ended`,
+      );
     }
-    throw new DeviceCommandError(
-      `${command} failed: the connection closed before the command ended`,
-    );
   };
 }
