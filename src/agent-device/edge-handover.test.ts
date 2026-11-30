@@ -504,8 +504,20 @@ describe("the agent-device front under a handover credential", () => {
 
     await advance(rig, 1_000);
     const tap = tapDispatch(rig);
-    const renewed = await envelopeOf(await heartbeat(rig, attachedId, { ttlMs: 700_000 }, token));
+    const renewed = await envelopeOf(
+      await heartbeat(rig, attachedId, { session: "mine", ttlMs: 700_000 }, token),
+    );
     expect(renewed.result).toMatchObject({ ok: true });
+    // why: a lease call runs in the session the caller named, so the host names it for its tenant, and a command keeps the CLI's (X38).
+    const leaseSession = `${tenant}:lease`;
+    expect(opensOf(rig, 1)[0]?.params?.["session"]).toBe(leaseSession);
+    expect(rig.fake.rpcRequests("agent_device.lease.heartbeat").at(-1)?.params?.["session"]).toBe(
+      leaseSession,
+    );
+    const snapshot = await forwarded(rig, () =>
+      runCommand(rig, "snapshot", attachedId, { session: "mine" }, token),
+    );
+    expect(snapshot["session"]).toBe("mine");
     expect(tap.operations).toContain("lease.renew");
     expect((await leases(rig)).find((lease) => lease.id === grant.lease.id)?.ttlDeadline).toBe(
       rig.clock.now() + 700_000,
