@@ -792,4 +792,55 @@ describe("gateway fleet", () => {
       ),
     );
   }, 300_000);
+
+  it("refuses a local lease on a joined worker with gateway.localLeases deny with exit 16 and the address to use, and the printed SIMLOCK_URL with an agent token leases a device of that worker", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const worker = await withDaemon({
+      configOverrides: {
+        gateway: {
+          label: "closed-worker",
+          localLeases: "deny",
+          token: await mintJoinToken(gateway),
+          url: `ws://127.0.0.1:${port}`,
+        },
+      },
+      driverScript: { ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] } },
+    });
+    await waitForWorkers(
+      gateway,
+      (views) =>
+        views.length === 1 &&
+        views.every((view) => view.connection === "connected" && view.catalog.length > 0),
+      "the worker connected with its catalog",
+    );
+    const lease = ["lease", "--platform", "ios", "--device", "iPhone 16", "--detach"];
+    const address = `http://127.0.0.1:${String(port)}`;
+
+    for (const flags of [[], ["--local"]]) {
+      const refused = await worker.cli([...flags, ...lease], { timeout: 30_000 });
+      expect(refused.code, refused.stderr).toBe(16);
+      expect(refused.error).toMatchObject({
+        code: "LOCAL_LEASES_DENIED",
+        message: expect.stringContaining(`SIMLOCK_URL=${address} `),
+      });
+    }
+
+    const minted = await gateway.cli(["token", "create", "--role", "agent"]);
+    expect(minted.code, minted.stderr).toBe(0);
+    const granted = await worker.cli(lease, {
+      env: {
+        SIMLOCK_TOKEN: (minted.json as { secret: string }).secret,
+        SIMLOCK_URL: address,
+      },
+      timeout: 30_000,
+    });
+    expect(granted.code, granted.stderr).toBe(0);
+    expect((granted.json as { lease: { worker?: { label?: string } } }).lease.worker?.label).toBe(
+      "closed-worker",
+    );
+  }, 120_000);
 });
