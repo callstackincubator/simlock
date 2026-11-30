@@ -93,7 +93,7 @@ export function createAuthFrom(
     .map((definition) =>
       definition.create({
         config: options.config,
-        tokens: store,
+        tokens: { verify: (secret) => store.verify(secret), byId: (id) => store.byId(id) },
         handovers,
         liveLeases: { liveLease: (leaseId) => liveLeases.liveLease(leaseId) },
         clock: options.clock,
