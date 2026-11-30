@@ -649,10 +649,22 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
   async setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice> {
     const { device, index } = this.#requireDeviceRecord(deviceId);
     if (!device.physical) throw new RegistryEventError(`Cannot tag device: ${deviceId}`);
-    const { tags: _previous, ...rest } = device;
+    const { tags: previous, ...rest } = device;
+    const before = previous ?? [];
+    if (
+      before.length === tags.length &&
+      before.every((name, position) => name === tags[position])
+    ) {
+      return this.#committed(deviceId) as PhysicalDevice;
+    }
     const devices = [...this.#devices];
     devices[index] = { ...rest, ...tagsField(tags) };
     this.#commit(devices, this.#leases);
+    this.options.eventBus.emit(
+      "device.tags-changed",
+      { deviceId, platform: device.spec.platform, tags: [...tags] },
+      "registry",
+    );
     return this.#committed(deviceId) as PhysicalDevice;
   }
 
@@ -698,7 +710,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
-        tags: [],
+        tags: [...(device.tags ?? [])],
       },
       "registry",
     );
