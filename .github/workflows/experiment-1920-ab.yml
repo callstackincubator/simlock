@@ -12,7 +12,13 @@ env:
 
 jobs:
   ab:
-    name: killChildren test A/B
+    name: fresh ${{ matrix.arm }} ${{ matrix.copy }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        arm: ["10d4e2e49", "cc0abbb5e"]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -32,10 +38,12 @@ jobs:
           corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
       - name: One checkout per commit
         run: |
-          for arm in 10d4e2e49 83bc799ee cc0abbb5e; do
+          for arm in ${{ matrix.arm }}; do
             git worktree add --detach "../ab/$arm" "$arm"
             (cd "../ab/$arm" && pnpm install --frozen-lockfile --ignore-scripts)
           done
           (cd ../ab && echo "AB_ROOT=$(pwd -W)" >> "$GITHUB_ENV")
       - name: Experiment, A/B of one unit test
+        env:
+          AB_FRESH: ${{ matrix.arm }}
         run: node .github/experiment-1920-ab.mjs

@@ -27,8 +27,8 @@ function one([label, arm, args]) {
   const out = join(root, `ab-${count}.json`);
   const t0 = Date.now();
   const r = spawnSync(
-    `pnpm exec vitest run --project unit ${FILE} ${args} --reporter=json --outputFile="${out}"`,
-    { cwd: join(root, arm), shell: true, encoding: "utf8", timeout: 400_000 },
+    `pnpm exec vitest run --project unit ${args} --reporter=json --outputFile="${out}"`,
+    { cwd: join(root, arm), shell: true, encoding: "utf8", timeout: 1_500_000 },
   );
   const tests = report(out);
   const target = tests.filter((t) => t.title.startsWith(TEST)).map(brief)[0];
@@ -55,13 +55,20 @@ function summary() {
     }
 }
 
+const FRESH = process.env.AB_FRESH;
 const times = (n, runs) => Array.from({ length: n }, () => runs).flat();
+
+function fresh() {
+  one(["fresh VM, CI's shard 3 of 3", FRESH, "--shard=3/3"]);
+  one(["then the file alone", FRESH, FILE]);
+}
 
 function main() {
   for (const arm of ARMS)
     console.log(run("git", ["-C", join(root, arm), "log", "-1", "--oneline"]));
-  const single = ARMS.map((arm) => ["one test", arm, `-t "${TEST}"`]);
-  const whole = ["10d4e2e49", "cc0abbb5e"].map((arm) => ["whole file", arm, ""]);
+  if (FRESH !== undefined) return fresh();
+  const single = ARMS.map((arm) => ["one test", arm, `${FILE} -t "${TEST}"`]);
+  const whole = ["10d4e2e49", "cc0abbb5e"].map((arm) => ["whole file", arm, FILE]);
   for (const spec of [...times(20, single), ...times(5, whole)]) one(spec);
   summary();
 }

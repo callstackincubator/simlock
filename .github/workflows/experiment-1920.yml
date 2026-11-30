@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [pair, daemon]
+        phase: [daemon, direct]
     defaults:
       run:
         shell: bash
@@ -46,6 +46,11 @@ jobs:
           git switch --quiet --detach "$GITHUB_SHA"
           pnpm run build:daemon:run
           ls dist-parent/ports/headless-stdin.js dist/ports/headless-stdin.js || true
+      - name: Experiment, the daemon without conhost (a control)
+        if: matrix.phase == 'direct'
+        env:
+          E1920_MODE: direct
+        run: node .github/experiment-1920-daemon.mjs
       - name: Experiment, one helper
         if: matrix.phase == 'pair'
         run: node .github/experiment-1920-pair.mjs

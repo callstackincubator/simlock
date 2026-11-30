@@ -14,7 +14,7 @@ import {
   listener,
   named,
   ps,
-  show,
+  run,
   taskkill,
   text,
   until,
@@ -27,7 +27,17 @@ const LOG = join(home, "daemon.log");
 const CLI = fileURLToPath(new URL("../dist/cli/main.js", import.meta.url));
 const PRELOAD = fileURLToPath(new URL("./experiment-1920-preload.cjs", import.meta.url));
 const TIMES = join(tmp, "times");
-const env = { ...process.env, SIMLOCK_HOME: home, SIMLOCK_AGENT_ID: "e1920" };
+const DIRECT = process.env.E1920_MODE === "direct";
+const preload = {
+  NODE_OPTIONS: `--require "${PRELOAD.replaceAll("\\", "/")}"`,
+  E1920_TIMES: TIMES,
+};
+const env = {
+  ...process.env,
+  SIMLOCK_HOME: home,
+  SIMLOCK_AGENT_ID: "e1920",
+  ...(DIRECT ? preload : {}),
+};
 const results = [];
 let calls = 0;
 
@@ -133,33 +143,61 @@ async function sampleWithoutDaemon(before) {
   return `20 s without a daemon, lost: [${[...lost].join(" ")}]`;
 }
 
-async function restart(name, how, lease) {
+const endDaemon = {
+  stop: () => console.log(`stop ${brief(simlock(["daemon", "stop"], 60_000))}`),
+  kill: () => {
+    for (const p of daemonPids()) console.log(taskkill("/F", "/PID", String(p)));
+  },
+};
+
+function adbSees(when, serial) {
+  console.log(`  ${when} devices ${devices().replace(/\s+/g, " ")}`);
+  const ask = (...args) =>
+    run(adb, ["-P", "5038", "-s", serial, ...args], { timeout: 10_000 }).replace(/\s+/g, " ");
+  const t0 = Date.now();
+  console.log(`  ${when} name ${ask("shell", "getprop ro.boot.qemu.avd_name")}`);
+  console.log(`  ${when} path ${ask("emu", "avd", "path")} both in ${Date.now() - t0}ms`);
+}
+
+function showDebug(from) {
+  for (const l of newLog(from, /"message":"process"|release|device/).slice(0, 60))
+    console.log(`    log ${l}`);
+}
+
+async function restart([name, how]) {
   console.log(`\n=== ${name}`);
+  const lease = leaseDevice();
+  say(`${name} lease granted=${lease.ok} serial=${lease.serial}; ${status()}`);
+  await sleep(45_000);
+  console.log(`new windows ${JSON.stringify(windows().filter((w) => !firstWindows.includes(w)))}`);
+  adbSees("before the end", lease.serial);
   const before = ids();
   console.log(`before ${before.join(" ")}\n${status()}`);
   const owner = listener(5038);
-  const pids = daemonPids();
-  if (how === "stop") console.log(`stop ${brief(simlock(["daemon", "stop"], 60_000))}`);
-  else for (const p of pids) console.log(taskkill("/F", "/PID", String(p)));
+  endDaemon[how]();
   const ms = await stopped();
-  console.log(`daemon ${pids} gone after ${ms}ms`);
   const gap = await sampleWithoutDaemon(before);
+  adbSees("without a daemon", lease.serial);
   const { from, r } = await startOnce();
   await sleep(3000);
-  const after = ids();
-  const gone = before.filter((p) => !after.includes(p));
+  const gone = before.filter((p) => !ids().includes(p));
   const st = status();
-  showLog(from);
+  adbSees("after the start", lease.serial);
+  showDebug(from);
   const renew = simlock(["lease", "renew", String(lease.id)]);
-  const prop = bootProperty(lease.serial);
-  console.log(`after ${after.join(" ")}\nadb record ${text(join(home, "adb-server.json"))}`);
-  console.log(`devices ${devices()}`);
+  console.log(`events ${simlock(["events", "--since", "10m"]).out.slice(-2500)}`);
   say(
-    `${name} | ${gap} | kept ${before.length - gone.length}/${before.length} lost [${gone.join(" ")}] | 5038 owner ${owner} -> ${listener(5038)} | start ${brief(r)} | bad log lines ${newLog(from).length} | ${st} | renew exit=${renew.code} ${renew.err.slice(0, 200)} | getprop ${prop}`,
+    `${name} | daemon gone after ${ms}ms | ${gap} | kept ${before.length - gone.length}/${before.length} lost [${gone.join(" ")}] | 5038 owner ${owner} -> ${listener(5038)} | start ${brief(r)} | bad log lines ${newLog(from).length} | ${st} | renew exit=${renew.code} ${renew.err.slice(0, 200)} | getprop ${bootProperty(lease.serial)}`,
   );
+  const released = simlock(["release", String(lease.id)]);
+  await sleep(25_000);
+  say(`${name} release ${brief(released)}; left: ${ids().join(" ")}`);
 }
 
+let firstWindows = [];
+
 const config = {
+  log: { level: "debug" },
   warmPool: { enabled: false },
   update: { check: false },
   capacity: { strategy: "fixed", config: { maxRunning: 1 } },
@@ -191,35 +229,18 @@ async function leaseCases() {
   console.log(`daemon start ${brief((await startOnce()).r)}`);
   console.log(`doctor ${JSON.stringify(simlock(["doctor"]).out.slice(0, 1500))}`);
   console.log(`catalog ${simlock(["catalog"]).out.slice(0, 600)}`);
-  const before = windows();
-  const lease = leaseDevice();
-  say(`6 lease granted=${lease.ok} serial=${lease.serial}; ${status()}`);
-  const running = named(...ANDROID).map((p) => `  ${show(p)}`);
-  console.log(running.join("\n"));
-  console.log(`new windows ${JSON.stringify(windows().filter((w) => !before.includes(w)))}`);
-  for (const [n, how] of [
+  firstWindows = windows();
+  const order = [
     ["6a", "stop"],
     ["6b", "kill"],
     ["6a again", "stop"],
     ["6b again", "kill"],
-  ])
-    await restart(`${n} ${how} and start`, how, lease);
-  const r = simlock(["release", String(lease.id)]);
-  await sleep(25_000);
-  say(`6 release ${brief(r)}; left: ${ids().join(" ")}; ${status()}`);
-  console.log(`stop ${brief(simlock(["daemon", "stop"], 60_000))}`);
-  await stopped();
-  await sleep(3000);
-  say(`6 after the last stop: ${ids().join(" ")}`);
+  ];
+  for (const spec of order) await restart(spec);
 }
 
 async function coldStarts() {
-  for (let i = 1; i <= 12; i += 1) await coldStart(i);
-  const timed = {
-    NODE_OPTIONS: `--require "${PRELOAD.replaceAll("\\", "/")}"`,
-    E1920_TIMES: TIMES,
-  };
-  for (let i = 1; i <= 4; i += 1) await coldStart(`timed ${i}`, timed);
+  for (let i = 1; i <= 2; i += 1) await coldStart(i);
   console.log(`times\n${text(TIMES)}`);
   console.log(`first log lines\n${text(LOG).slice(0, 3000)}`);
 }

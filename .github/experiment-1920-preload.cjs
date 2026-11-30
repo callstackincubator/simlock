@@ -15,10 +15,16 @@ if (String(process.argv[1]).replaceAll("\\", "/").endsWith("dist/daemon/main.js"
     return fd;
   };
   const { spawn } = cp;
+  const direct = (command, args, options) => {
+    if (process.env.E1920_MODE !== "direct") return spawn(command, args, options);
+    const stdio = ["ignore", ...options.stdio.slice(1, 3)];
+    return spawn(args[1], args.slice(2), { ...options, stdio });
+  };
   cp.spawn = (command, ...rest) => {
     const t0 = performance.now();
-    const child = spawn(command, ...rest);
-    if (/conhost/i.test(String(command)))
+    const isConhost = /conhost/i.test(String(command));
+    const child = isConhost ? direct(command, ...rest) : spawn(command, ...rest);
+    if (isConhost)
       log(`conhost spawn pid=${child.pid} took ${(performance.now() - t0).toFixed(1)}ms`);
     return child;
   };
