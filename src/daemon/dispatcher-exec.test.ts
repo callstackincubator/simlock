@@ -11,6 +11,7 @@ import {
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
+  type StreamingProcessHandle,
 } from "../ports/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
@@ -727,30 +728,43 @@ describe("Dispatcher: device.exec", () => {
     }, 30_000);
 
     it("reports EXEC_TIMEOUT, not the stalled-delivery error it provokes, when a consumer that stopped reading is why the command outran its timeout", async () => {
+      const processRunner = new NodeProcessRunner({ exitDeferralCapMs: 100 });
+      const spawned = vi.spyOn(processRunner, "spawnStreaming");
       const { clock, dispatcher, leaseId } = await withLease({
         exec: { timeoutMs: 50 },
-        passthroughOverride: realCommand("process.stdout.write('x'); setInterval(() => {}, 1000);"),
-        processRunner: new NodeProcessRunner({ exitDeferralCapMs: 100 }),
+        passthroughOverride: realCommand(
+          "process.stdout.write('x'); setTimeout(() => process.exit(1), 15_000);",
+        ),
+        processRunner,
       });
+      const seen: string[] = [];
 
       const pending = dispatcher.dispatch(
         "device.exec",
         { args: [], leaseId, tool: "simctl" },
         session({
-          onOutput: () =>
-            new Promise<void>(() => {
+          onOutput: (_stream, chunk) => {
+            seen.push(chunk);
+            return new Promise<void>(() => {
               // why: Never resolves: the stream is paused on this chunk's delivery for the rest
               // of the test, exactly as a client that opened the stream and stopped reading
               // would leave it.
-            }),
+            });
+          },
           principal: "tok_agent",
         }),
       );
 
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // why: the timeout must expire with a delivery pending, so wait for the chunk, not a fixed
+      // time a slow child start would outrun. The child ends itself after 15 s if never killed.
+      await vi.waitFor(() => expect(seen).toEqual(["x"]), { interval: 10, timeout: 10_000 });
       clock.advance(50);
 
       await expect(pending).rejects.toMatchObject({ code: "EXEC_TIMEOUT" });
+      // why: the answer above proves something only when the command's own outcome was the
+      // stalled delivery; without one, any timeout gives the same answer.
+      const child = spawned.mock.results[0]?.value as StreamingProcessHandle;
+      await expect(child.wait()).rejects.toThrow(ExecOutputDeliveryStalledError);
     }, 30_000);
   });
 });
