@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { addressField } from "./shared/selectors.js";
 import {
   allocateParams,
+  allocatesReceived,
+  notAvailable,
+  refusal,
   envelopeOf,
   hex,
   leases,
@@ -31,7 +34,7 @@ async function handedOver(rig: Rig) {
 }
 
 describe("the agent-device front under a handover credential", () => {
-  it("B10: open attaches agent-device on the handed-over lease's device and leases nothing", async () => {
+  it("B10: open attaches agent-device on the handed-over lease's device and leases nothing; where agent-device is off the open is the front's not-available reply, and a second open while attached is refused", async () => {
     const rig = await setUp();
     const { grant, secret } = await handedOver(rig);
 
@@ -45,5 +48,24 @@ describe("the agent-device front under a handover credential", () => {
       [addressField("ios")]: grant.device.address,
       leaseId: hex(1),
     });
+
+    const second = await envelopeOf(
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(2), { token: secret }),
+    );
+    expect(second.error).toMatchObject(
+      refusal(`refused: lease ${grant.lease.id} is already open in agent-device; close it first`),
+    );
+    expect(allocatesReceived(rig)).toHaveLength(1);
+
+    const off = await setUp();
+    const away = await handedOver(off);
+    off.fake.setUnavailable("agent-device is off");
+    const unavailable = await envelopeOf(
+      await rpc(off, "agent_device.lease.allocate", allocateParams(1), { token: away.secret }),
+    );
+    expect(unavailable.error).toMatchObject(
+      refusal(`${notAvailable}agent-device is off`, "COMMAND_FAILED"),
+    );
+    expect(await leases(off)).toHaveLength(1);
   });
 });
