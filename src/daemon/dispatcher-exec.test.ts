@@ -824,17 +824,28 @@ describe("Dispatcher: device.add and device.remove", () => {
     expect(registry.snapshot.devices[0]?.state).toBe("deleted");
   });
 
-  it("enrolls a phone with tags: the answer and the record carry them, in order", async () => {
+  it("enrolls a phone with tags in order; a re-enrolment keeps them unless it names tags, which replace them", async () => {
     const { dispatcher, registry } = await withEnrollment();
+    const enrol = (tags?: string[]) =>
+      dispatcher.dispatch(
+        "device.add",
+        { id: UDID, platform: "ios", ...(tags === undefined ? {} : { tags }) },
+        admin(),
+      );
+    const steps = [
+      { call: ["public-net"], answered: ["public-net"] },
+      { call: undefined, answered: ["public-net"] },
+      { call: ["eu-west", "a-first"], answered: ["eu-west", "a-first"] },
+      { call: [], answered: [] },
+    ];
 
-    const added = await dispatcher.dispatch(
-      "device.add",
-      { id: UDID, platform: "ios", tags: ["public-net"] },
-      admin(),
-    );
+    for (const { call, answered } of steps) {
+      const added = await enrol(call);
 
-    expect(added.tags).toEqual(["public-net"]);
-    expect(registry.snapshot.devices[0]).toMatchObject({ tags: ["public-net"] });
+      expect(added.tags).toEqual(answered);
+      const stored = registry.snapshot.devices[0];
+      expect(stored?.physical === true ? (stored.tags ?? []) : undefined).toEqual(answered);
+    }
   });
 
   it("answers a refusal as DEVICE_NOT_ENROLLABLE with the ID as typed, the platform, the reason and the driver's message", async () => {
