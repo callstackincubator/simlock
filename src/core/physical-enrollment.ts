@@ -68,6 +68,11 @@ interface PhysicalEnrollmentResult {
   readonly reenrolled: boolean;
 }
 
+export interface AttachedPhones {
+  readonly phones: readonly { readonly platform: Platform; readonly id: string }[];
+  readonly unreadable: readonly { readonly platform: Platform; readonly message: string }[];
+}
+
 export interface PhysicalEnrollmentOptions {
   readonly claims: Pick<DeviceOperationClaims, "claim" | "tryClaim">;
   readonly decisions: Pick<SerializedDecision, "run">;
@@ -193,6 +198,11 @@ export class PhysicalEnrollment {
       }
       return this.options.registry.setPhysicalTags(existing.id, tags);
     });
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
+  async attached(): Promise<AttachedPhones> {
+    return { phones: [], unreadable: [] };
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.

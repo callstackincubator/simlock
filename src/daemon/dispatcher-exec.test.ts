@@ -14,6 +14,7 @@ import {
 } from "../ports/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
+import { FakeDriver } from "../core/testing.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 interface RecordedPassthrough {
@@ -1018,5 +1019,70 @@ describe("Dispatcher: device.add and device.remove", () => {
       dispatcher.dispatch("device.remove", { id: UDID }, session()),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(driver.calls.filter((call) => call.operation === "inspectPhysical")).toEqual([]);
+  });
+});
+
+describe("Dispatcher: device.attached", () => {
+  const admin = () => session({ principal: "tok_operator", role: "admin" });
+  const record = (driverDeviceId: string, state: string) => ({
+    createdAt: 1,
+    driverDeviceId,
+    enrolledApps: [],
+    id: `dev_${driverDeviceId}`,
+    spec: { class: "phone", model: "iPhone", osVersion: "18.5" },
+    state,
+  });
+
+  it("lists the phones plugged in that have no live record, by platform then id, and nothing when none is plugged in", async () => {
+    const plugged = (...ids: string[]) => ids.map((id) => ({ ids: [id] }));
+    const clock = new FakeClock(1_000);
+    const iosIds = ["IOS-B", "IOS-A", "IOS-READY", "IOS-LEASED", "IOS-ABSENT", "IOS-QUARANTINED"];
+    const androidIds = ["R5CT-NEW", "R5CT-WIFI", "192.168.1.5:5555"];
+    const android = new FakeDriver({
+      clock,
+      physicalDevices: plugged(...androidIds),
+      platform: "android",
+    });
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: { physicalDevices: plugged(...iosIds, "IOS-DELETED") },
+      extraDrivers: [android],
+      includeEnrollment: true,
+      physicalDevices: [
+        record("IOS-READY", "ready"),
+        record("IOS-LEASED", "leased"),
+        record("IOS-ABSENT", "absent"),
+        record("IOS-QUARANTINED", "quarantined"),
+        record("IOS-DELETED", "deleted"),
+        record("192.168.1.5:5555", "ready"),
+      ],
+      seedState: (state) => {
+        state.database
+          .prepare("UPDATE devices SET hardware_serial = ? WHERE driver_device_id = ?")
+          .run("R5CT-WIFI", "192.168.1.5:5555");
+      },
+    });
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, true);
+    for (const id of androidIds) android.setPhysicalPresence(id, true);
+
+    const listed = await dispatcher.dispatch("device.attached", {}, admin());
+
+    expect(listed).toEqual({
+      phones: [
+        { id: "R5CT-NEW", platform: "android" },
+        { id: "IOS-A", platform: "ios" },
+        { id: "IOS-B", platform: "ios" },
+        { id: "IOS-DELETED", platform: "ios" },
+      ],
+      unreadable: [],
+    });
+
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, false);
+    for (const id of androidIds) android.setPhysicalPresence(id, false);
+
+    await expect(dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [],
+      unreadable: [],
+    });
   });
 });
