@@ -529,7 +529,7 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
       const refused = outputCapture();
       await expect(
         runCli(
-          ["token", "create", "--role", "agent", "--expires-in", duration],
+          ["token", "create", "--role", "agent", `--expires-in=${duration}`],
           refused.environmentWith({ connectAdmin: async () => client }),
         ),
       ).resolves.toBe(2);
