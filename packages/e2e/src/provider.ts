@@ -135,6 +135,7 @@ export function createProvider(
         log: request.log,
       };
       await installAll(on, request, options.extraApps);
+      const setupStarted = Date.now();
       await options.setup?.({
         platform: options.platform,
         deviceId,
@@ -150,6 +151,9 @@ export function createProvider(
           signal: request.signal,
         }),
       });
+      if (options.setup !== undefined) {
+        request.log(`simlock: setup done in ${String(Date.now() - setupStarted)} ms`);
+      }
       held.set(lease.leaseId, { stop: stopRenewing, scope: leased });
       return request.appPath !== undefined && request.app !== undefined
         ? { ...granted, installedApp: request.app }
