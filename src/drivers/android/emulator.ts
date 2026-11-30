@@ -392,7 +392,7 @@ export class Emulator {
     // as another emulator runs, the `netsimd` qemu started. So a handle still running after the
     // grace, with adb no longer listing the killed emulator, is the wrapper alone, and is ended.
     let exited = await this.waitForExit(handle, WRAPPER_GRACE_MS);
-    // why: `adb devices` is a command, so a stop that landed in the grace ends the shutdown with its reason, and the make's own cleanup kill ends the handle.
+    // why: `adb devices` is a command, so a stop that landed in the grace starts none.
     if (!exited) signal?.throwIfAborted();
     if (!exited && !(killed && (await this.#serialLeft(data)))) {
       signal?.throwIfAborted();
@@ -404,7 +404,7 @@ export class Emulator {
     }
   }
 
-  /** why: true when `emu kill` was sent; the probe and the kill are commands, so a stop that lands before either ends the shutdown with its reason. */
+  /** why: true when `emu kill` was sent; the probe and the kill are commands, so a stop that lands before either starts none. */
   async #killIfOwn(data: AndroidDriverData, signal: AbortSignal | undefined): Promise<boolean> {
     if (data.port <= 0) return false;
     signal?.throwIfAborted();
