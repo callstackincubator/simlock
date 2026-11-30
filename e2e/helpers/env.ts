@@ -179,6 +179,15 @@ export interface TestEnv {
 }
 
 /**
+ * why: a test that makes a gateway present writes its config with the CLI, outside `seedConfig`, so the gateway's version check is pinned off here with the port (#1885).
+ */
+export async function setGatewayPort(env: TestEnv, port: number): Promise<CliResult> {
+  const off = await env.cli(["--gateway", "config", "set", "update.check", "false"]);
+  if (off.code !== 0) return off;
+  return env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+}
+
+/**
  * why: Allocates an isolated `SIMLOCK_HOME`, wires the fake driver in, and returns a
  * `TestEnv`. Registers itself with the module-level `activeEnvs` registry so the one
  * real `afterEach` above tears it down at the end of the current test: kills any
@@ -220,6 +229,9 @@ function processEnv(
   };
 }
 
+// why: the daemon's version check runs `npm view simlock@latest` at every start (`update.check` is on by default), and a lane daemon must not ask the registry (#1885).
+const NO_UPDATE_CHECK = { update: { check: false } } as const;
+
 // why: a standalone worker serves HTTP and agent-device by default (ADR 0046); a test gets neither unless it asks, and two daemons would clash on port 4701. A gateway keeps its HTTP, which it cannot do without.
 const STANDALONE_OFF: Record<string, unknown> = {
   capabilities: { "agent-device": { enabled: false } },
@@ -233,8 +245,8 @@ const STANDALONE_OFF: Record<string, unknown> = {
 function seedConfig(
   options: WithDaemonOptions,
   adbServerPort: number | undefined,
-): Record<string, unknown> | undefined {
-  const pinned = options.role === "gateway" ? {} : STANDALONE_OFF;
+): Record<string, unknown> {
+  const pinned = mergeDeep(NO_UPDATE_CHECK, options.role === "gateway" ? {} : STANDALONE_OFF);
   if (options.driver === undefined || options.driver === "fake") {
     return mergeDeep(mergeDeep(pinned, FAKE_LANE_BASE_CONFIG), options.configOverrides ?? {});
   }
@@ -244,9 +256,7 @@ function seedConfig(
       options.configOverrides ?? {},
     );
   }
-  return options.role === "gateway"
-    ? options.configOverrides
-    : mergeDeep(pinned, options.configOverrides ?? {});
+  return mergeDeep(pinned, options.configOverrides ?? {});
 }
 
 async function buildEnv(
@@ -265,11 +275,12 @@ async function buildEnv(
 
   const adbServerPort = options.driver === "real" ? await freeLoopbackPort() : undefined;
   if (keepSeeds) await putKeptSeedsBack(home, env, configPath, socketPath, adbServerPort);
-  const seededConfig = seedConfig(options, adbServerPort);
-  if (seededConfig !== undefined) {
-    await mkdir(dataDirectory, { recursive: true });
-    await writeFile(configPath, `${JSON.stringify(seededConfig, null, 2)}\n`, "utf8");
-  }
+  await mkdir(dataDirectory, { recursive: true });
+  await writeFile(
+    configPath,
+    `${JSON.stringify(seedConfig(options, adbServerPort), null, 2)}\n`,
+    "utf8",
+  );
 
   const backgroundProcesses = new Set<CliBackgroundHandle>();
   const mcpClients = new Set<McpClientHandle>();
@@ -447,7 +458,7 @@ async function startStopAndRestore(
   socketPath: string,
   adbServerPort: number | undefined,
 ): Promise<void> {
-  const config = mergeDeep(STANDALONE_OFF, {
+  const config = mergeDeep(mergeDeep(NO_UPDATE_CHECK, STANDALONE_OFF), {
     drivers: { android: { adbServerPort } },
     warmPool: { enabled: false },
   });
