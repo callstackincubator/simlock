@@ -596,8 +596,6 @@ describe("startDaemon stop with a creation inside the driver", () => {
 
 describe("startDaemon stop with a request queued behind a warm target's creation", () => {
   const turnOfTheEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
-  // why: four daemon starts in one test, on a Windows runner that took longer than the default 1 s to reach a creation (CI run 46414349110).
-  const POLL_TIMEOUT_MS = 10_000;
 
   it("starts no creation for the queued request when the stop cancels the creation holding its slot, even when another creation that ignores the signal ends after the cancel", async () => {
     // why: an iOS creation that ignores the signal, held until the test lets it end.
@@ -638,6 +636,8 @@ describe("startDaemon stop with a request queued behind a warm target's creation
             strategy: "fixed",
           },
           warmPool: {
+            // why: the default is a quarter of the host's CPUs, 1 on a CI runner, and the held android creation would then keep the iOS creation from starting.
+            maxConcurrentBoots: 2,
             targets: [
               { count: 1, model: "Pixel 9", osVersion: "36", platform: "android" },
               ...(secondFlight
@@ -651,13 +651,10 @@ describe("startDaemon stop with a request queued behind a warm target's creation
       await expect
         .poll(() => android.calls.filter((call) => call.operation === "provision").length, {
           message: label,
-          timeout: POLL_TIMEOUT_MS,
         })
         .toBe(1);
       if (secondFlight) {
-        await expect
-          .poll(() => ios.holding, { message: label, timeout: POLL_TIMEOUT_MS })
-          .toBe(true);
+        await expect.poll(() => ios.holding, { message: label }).toBe(true);
       }
       let outcome = "pending";
       void daemon
@@ -690,7 +687,7 @@ describe("startDaemon stop with a request queued behind a warm target's creation
                 (record) =>
                   record.message === "warm pool creation of a device was cancelled by the stop",
               ),
-            { message: label, timeout: POLL_TIMEOUT_MS },
+            { message: label },
           )
           .toBe(true);
         ios.finish();
