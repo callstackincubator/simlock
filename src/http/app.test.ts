@@ -258,6 +258,7 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
     osVersion: "18.4",
     platform: "ios",
     reenrolled: false,
+    tags: [],
   };
 
   it("dispatches device.add with the body's platform and id, and answers its result as JSON", async () => {

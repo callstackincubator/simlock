@@ -5,7 +5,6 @@ import {
   toDriverDevice,
   UnknownEnrolledDeviceError,
   UnknownLeaseError,
-  type PhysicalEnrollment,
 } from "../core/index.js";
 import { DispatchError } from "./dispatch.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -55,7 +54,10 @@ export class DeviceHandlers {
 
   readonly deviceAdd: Handler<"device.add"> = async (input) => {
     try {
-      const { device, reenrolled } = await this.#requireEnrollment().add(input.platform, input.id);
+      const { device, reenrolled } = await this.#requireEnrollment().add(input.platform, input.id, {
+        initiator: "operator",
+        ...(input.tags === undefined ? {} : { tags: input.tags }),
+      });
       return {
         appCount: device.enrolledApps.length,
         class: device.spec.class,
@@ -65,7 +67,7 @@ export class DeviceHandlers {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
-        tags: [],
+        tags: [...(device.tags ?? [])],
       };
     } catch (error: unknown) {
       throw describeEnrollmentError(error);
@@ -81,7 +83,7 @@ export class DeviceHandlers {
     }
   };
 
-  #requireEnrollment(): Pick<PhysicalEnrollment, "add" | "remove"> {
+  #requireEnrollment(): NonNullable<DispatcherOptions["enrollment"]> {
     if (this.options.enrollment === undefined) {
       throw new DispatchError("INTERNAL", "Device enrollment is unavailable");
     }

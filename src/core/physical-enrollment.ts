@@ -76,7 +76,11 @@ export interface PhysicalEnrollmentRegistry {
 export class PhysicalEnrollment {
   constructor(private readonly options: PhysicalEnrollmentOptions) {}
 
-  async add(platform: Platform, id: string): Promise<PhysicalEnrollmentResult>;
+  async add(
+    platform: Platform,
+    id: string,
+    options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
+  ): Promise<PhysicalEnrollmentResult>;
   async add(
     platform: Platform,
     id: string,
@@ -85,9 +89,11 @@ export class PhysicalEnrollment {
   async add(
     platform: Platform,
     id: string,
-    options: { readonly initiator: "operator" | "auto" } = { initiator: "operator" },
+    options: { readonly initiator: "operator" | "auto"; readonly tags?: readonly string[] } = {
+      initiator: "operator",
+    },
   ): Promise<PhysicalEnrollmentResult | "skipped"> {
-    const { initiator } = options;
+    const { initiator, tags } = options;
     this.#refuseVirtual(platform, id);
     const driver = this.options.drivers.get(platform);
     const recordsBefore = this.#recordIds(id);
@@ -105,7 +111,12 @@ export class PhysicalEnrollment {
       if (existing === undefined) {
         this.#requireOneRecord(platform, id, read);
         return {
-          created: await this.options.registry.enrollPhysical({ ...read, initiator, platform }),
+          created: await this.options.registry.enrollPhysical({
+            ...read,
+            initiator,
+            platform,
+            ...(tags === undefined ? {} : { tags }),
+          }),
         };
       }
       if (initiator === "auto") return "skipped" as const;

@@ -266,6 +266,7 @@ describe("connectSimlock: handshake", () => {
       osVersion: "18.4",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     };
 
     const addPromise = client.addDevice({ id: "ALIAS", platform: "ios" });

@@ -577,6 +577,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
       driverDeviceId: input.driverDeviceId,
       enrolledApps: [...input.apps],
       ...(input.hardwareSerial === undefined ? {} : { hardwareSerial: input.hardwareSerial }),
+      ...(input.tags === undefined || input.tags.length === 0 ? {} : { tags: [...input.tags] }),
       id: `dev_${this.options.idGenerator.generate()}`,
       physical: true,
       readyAt: now,

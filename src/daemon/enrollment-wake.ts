@@ -8,8 +8,11 @@ type Enrollment = NonNullable<DispatcherOptions["enrollment"]>;
  */
 export function wakingQueueAfter(enrollment: Enrollment, wake: () => void): Enrollment {
   return {
-    add: async (platform, id) => {
-      const added = await enrollment.add(platform, id);
+    add: async (platform, id, options) => {
+      const added =
+        options === undefined
+          ? await enrollment.add(platform, id)
+          : await enrollment.add(platform, id, options);
       wake();
       return added;
     },
