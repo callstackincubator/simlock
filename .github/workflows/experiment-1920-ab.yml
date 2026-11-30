@@ -1,0 +1,41 @@
+name: Experiment 1920 AB
+
+on:
+  push:
+    branches: [experiment/1920-windows-stdin-pair]
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_PROJECT_SPEC: "0"
+
+jobs:
+  ab:
+    name: killChildren test A/B
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 40
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
+      - name: One checkout per commit
+        run: |
+          for arm in 10d4e2e49 83bc799ee cc0abbb5e; do
+            git worktree add --detach "../ab/$arm" "$arm"
+            (cd "../ab/$arm" && pnpm install --frozen-lockfile --ignore-scripts)
+          done
+          (cd ../ab && echo "AB_ROOT=$(pwd -W)" >> "$GITHUB_ENV")
+      - name: Experiment, A/B of one unit test
+        run: node .github/experiment-1920-ab.mjs
