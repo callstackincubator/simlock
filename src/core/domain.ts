@@ -372,6 +372,8 @@ export interface PhysicalDevice extends DeviceRecordFields {
   readonly enrolledApps: readonly string[];
   /** why: a network phone's `ro.serialno`, kept so every presence read can check the address still reaches that phone (ADR 0080 §2); absent for a USB phone. */
   readonly hardwareSerial?: string;
+  /** why: ADR 0092 §1: names the operator gave this phone; a lease may require them. Absent when there are none. */
+  readonly tags?: readonly string[];
   readonly reclaimingSince?: number;
   readonly absentReason?: AbsentReason;
   readonly mode?: undefined;

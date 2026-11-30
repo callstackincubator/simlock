@@ -451,6 +451,7 @@ describe("CLI text output escapes control characters in remote text", () => {
           osVersion: text,
           platform: "android",
           reenrolled: false,
+          tags: [],
         }),
       });
 

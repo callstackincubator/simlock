@@ -818,9 +818,23 @@ describe("Dispatcher: device.add and device.remove", () => {
       osVersion: "18.5",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     });
     expect(removed).toEqual({ driverDeviceId: UDID, id: registry.snapshot.devices[0]?.id });
     expect(registry.snapshot.devices[0]?.state).toBe("deleted");
+  });
+
+  it("enrolls a phone with tags: the answer and the record carry them, in order", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+
+    const added = await dispatcher.dispatch(
+      "device.add",
+      { id: UDID, platform: "ios", tags: ["public-net"] },
+      admin(),
+    );
+
+    expect(added.tags).toEqual(["public-net"]);
+    expect(registry.snapshot.devices[0]).toMatchObject({ tags: ["public-net"] });
   });
 
   it("answers a refusal as DEVICE_NOT_ENROLLABLE with the ID as typed, the platform, the reason and the driver's message", async () => {

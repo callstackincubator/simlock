@@ -65,6 +65,7 @@ export class DeviceHandlers {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
+        tags: [],
       };
     } catch (error: unknown) {
       throw describeEnrollmentError(error);

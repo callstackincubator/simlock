@@ -3,6 +3,7 @@ import { defineOperation } from "./operation-definition.js";
 import { daemonUpdate } from "./operations-admin.js";
 import { componentVersionSchema, leaseIdSchema } from "./operations-lease-request.js";
 import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "./relay.js";
+import { deviceTagsSchema } from "./schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,
@@ -213,7 +214,13 @@ export const deviceAdd = defineOperation({
   name: "device.add",
   role: "admin",
   effect: "write",
-  input: z.object({ platform: platformSchema, id: enrollmentDeviceIdSchema }).strict(),
+  input: z
+    .object({
+      platform: platformSchema,
+      id: enrollmentDeviceIdSchema,
+      tags: deviceTagsSchema.optional(),
+    })
+    .strict(),
   output: z.object({
     id: z.string(),
     driverDeviceId: z.string(),
@@ -223,6 +230,7 @@ export const deviceAdd = defineOperation({
     class: z.enum(["phone", "tablet"]),
     appCount: z.number().int().nonnegative(),
     reenrolled: z.boolean(),
+    tags: deviceTagsSchema,
   }),
 });
 

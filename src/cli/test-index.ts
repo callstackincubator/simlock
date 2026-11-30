@@ -330,6 +330,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         osVersion: "18.4",
         platform: input.platform,
         reenrolled: false,
+        tags: [],
       }),
     removeDevice: (input) => Promise.resolve({ driverDeviceId: input.id, id: input.id }),
     ...overrides,

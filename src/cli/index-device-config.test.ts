@@ -127,6 +127,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
               osVersion: "15",
               platform: "android" as const,
               reenrolled: true,
+              tags: [],
             }),
         }),
       }),
