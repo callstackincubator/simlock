@@ -597,4 +597,32 @@ describe("FleetLeaseCoordinator routes a physical request by the enrolled device
 
     expect(leaseRequests(client).slice(3)).toEqual([`lease.request:${GATEWAY_PREFIX}agent-2`]);
   });
+
+  it("in one dispatch pass, two waiting physical requests that differ only in requires, each met by one of worker 1's phones, are both sent to it", async () => {
+    const tagged = (id: string, tags: string[]) =>
+      physicalDeviceFixture(id, "ready", { tags }) as ReturnType<typeof deviceFixture>;
+    const { client, clock, coordinator, workers } = oneWorker(
+      [tagged("dev_p", ["public-net"]), tagged("dev_q", ["eu-west"])],
+      saturatedIos(),
+    );
+    client.requestLeaseQueue.push(
+      { error: noCapacityError(), kind: "error" },
+      { error: noCapacityError(), kind: "error" },
+      { kind: "hang" },
+      { kind: "hang" },
+    );
+    const request = physicalRequest({ model: "iPhone 15 Pro", osVersion: "18.4" });
+    await start(coordinator, request, { ...owner("agent-1"), requires: ["public-net"] });
+    await start(coordinator, request, { ...owner("agent-2"), requires: ["eu-west"] });
+    expect(leaseRequests(client)).toHaveLength(2);
+
+    clock.advance(1_000);
+    workers.refresh("wrk_a", { capacity: roomierIos() });
+    await tick();
+
+    expect(leaseRequests(client).slice(2).sort()).toEqual([
+      `lease.request:${GATEWAY_PREFIX}agent-1`,
+      `lease.request:${GATEWAY_PREFIX}agent-2`,
+    ]);
+  });
 });
