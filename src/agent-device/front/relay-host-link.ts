@@ -2,10 +2,11 @@ import type { Identity } from "../../auth/index.js";
 import type { Clock, TimerHandle } from "../../ports/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
-import { FRONT_PREFIX } from "../shared/paths.js";
+import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
 import { relayTenant } from "../shared/tenant.js";
 import {
   frontReplyFor,
+  leaseEndedByHost,
   markUnreachableAnswer,
   refusal,
   workerUnreachable,
@@ -22,6 +23,8 @@ export interface FleetWorker {
 export interface PlacedLease {
   readonly workerId: string;
   readonly ownerId: string;
+  // why: the worker's own id for the lease, which a handover identity's call names to the worker's host.
+  readonly workerLeaseId: string;
 }
 
 // why: a lease the index holds for a principal, with what the view of its worker says.
@@ -84,6 +87,22 @@ function isRpcCall(request: Request): boolean {
   return request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
 }
 
+// why: a lease's device is read from its worker's view, which is usable only while the worker is connected and its view was read since.
+function readable(facts: FleetLeaseFacts): AdoptableLease | undefined {
+  const { listed } = facts;
+  if (!facts.connected || !facts.refreshed || listed === undefined) return undefined;
+  return {
+    address: listed.address,
+    leaseId: facts.leaseId,
+    model: listed.model,
+    platform: listed.platform,
+    ...(listed.physical === undefined ? {} : { physical: listed.physical }),
+    target: TARGET_OF_CLASS[listed.deviceClass ?? ""] ?? "mobile",
+    ttlDeadline: listed.ttlDeadline,
+    ttlMs: listed.ttlMs,
+  };
+}
+
 interface Kept extends PlacedLease {
   readonly since: number;
 }
@@ -123,7 +142,10 @@ export class RelayHostLink implements HostLink {
     // why: a client pins the daemon it read `/health` from, which with several workers is often not the lease's worker's daemon, and that daemon refuses every pinned call as an instance mismatch (409).
     request.headers.delete("x-agent-device-instance");
     request.headers.delete("x-agent-device-upstream-instance");
+    request.headers.delete(ATTACH_HEADER);
     const { instanceId } = this.options.fleet;
+    if (identity.scope !== undefined)
+      return this.#forwardAttached(request, identity, identity.scope.leaseId);
     if (leaseId === undefined) {
       return this.#forwardBare(request, relayTenant(instanceId, identity.principal, undefined));
     }
@@ -135,35 +157,34 @@ export class RelayHostLink implements HostLink {
     return this.#relay(placed.workerId, request, tenant, leaseId);
   }
 
+  // why: the handed-over lease is relayed to its worker under the tenant of its own gateway lease id, and the worker's id for it travels in a header the worker's link reads, since the call names agent-device's id.
+  async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
+    const placed = this.options.fleet.leaseOf(leaseId);
+    if (placed === undefined || placed.ownerId !== identity.principal) {
+      return frontReplyFor(request, leaseEndedByHost());
+    }
+    request.headers.set(ATTACH_HEADER, placed.workerLeaseId);
+    const tenant = relayTenant(this.options.fleet.instanceId, identity.principal, leaseId);
+    return this.#relay(placed.workerId, request, tenant);
+  }
+
   asked(leaseId: string): void {
     this.#asked.add(leaseId);
   }
 
   adoptable(identity: Identity): readonly AdoptableLease[] {
     return this.options.fleet.leasesOf(identity.principal).flatMap((facts) => {
-      const { listed } = facts;
-      if (
-        facts.requesterId !== facts.leaseId ||
-        this.#asked.has(facts.leaseId) ||
-        !facts.connected ||
-        !facts.refreshed ||
-        listed === undefined
-      ) {
-        return [];
-      }
-      return [
-        {
-          address: listed.address,
-          leaseId: facts.leaseId,
-          model: listed.model,
-          platform: listed.platform,
-          ...(listed.physical === undefined ? {} : { physical: listed.physical }),
-          target: TARGET_OF_CLASS[listed.deviceClass ?? ""] ?? "mobile",
-          ttlDeadline: listed.ttlDeadline,
-          ttlMs: listed.ttlMs,
-        },
-      ];
+      if (facts.requesterId !== facts.leaseId || this.#asked.has(facts.leaseId)) return [];
+      const adopted = readable(facts);
+      return adopted === undefined ? [] : [adopted];
     });
+  }
+
+  attachedLease(identity: Identity): AdoptableLease | undefined {
+    const facts = this.options.fleet
+      .leasesOf(identity.principal)
+      .find((candidate) => candidate.leaseId === identity.scope?.leaseId);
+    return facts === undefined ? undefined : readable(facts);
   }
 
   dispose(): void {
@@ -237,6 +258,7 @@ export class RelayHostLink implements HostLink {
       ownerId: lease.ownerId,
       since: this.options.clock.now(),
       workerId: lease.workerId,
+      workerLeaseId: lease.workerLeaseId,
     });
     this.#armSweep();
   }

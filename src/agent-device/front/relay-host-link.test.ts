@@ -17,7 +17,7 @@ const maxTtlMs = 120_000;
 
 function setUp() {
   const clock = new FakeClock(1_000);
-  const index = new Map<string, PlacedLease>();
+  const index = new Map<string, Omit<PlacedLease, "workerLeaseId">>();
   let removed: ((lease: PlacedLease & { readonly leaseId: string }) => void) | undefined;
   const facts: FleetLeaseFacts[] = [];
   const reach = { connected: true, refreshed: true };
@@ -28,7 +28,10 @@ function setUp() {
     capableWorkers: () => [worker],
     holder: () => worker,
     instanceId: "gw1",
-    leaseOf: (leaseId) => index.get(leaseId),
+    leaseOf: (leaseId) => {
+      const lease = index.get(leaseId);
+      return lease === undefined ? undefined : { ...lease, workerLeaseId: `${leaseId}-on-worker` };
+    },
     leasesOf: () => facts,
     reach: () => reach,
     startedAt: -1_000_000,
@@ -42,7 +45,7 @@ function setUp() {
     const lease = index.get(leaseId);
     if (lease === undefined) throw new Error("no such lease");
     index.delete(leaseId);
-    removed?.({ ...lease, leaseId });
+    removed?.({ ...lease, leaseId, workerLeaseId: `${leaseId}-on-worker` });
   };
   return {
     clock,
