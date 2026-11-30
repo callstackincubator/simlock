@@ -11,3 +11,5 @@ export function simlockDevices(options: SimlockDevicesOptions): DeviceProvider {
     async () => (await import("agent-device")).createAgentDeviceClient,
   );
 }
+export { DeviceCommandError } from "./exec.js";
+export type { ExecOptions, ExecOutput } from "./exec.js";

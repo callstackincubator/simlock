@@ -5,6 +5,7 @@ import type { DeviceReleaseContext, DeviceRequest } from "@e2e-dev/mobile";
 import type { createAgentDeviceClient } from "agent-device";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DeviceCommandError } from "./index.js";
 import { checkOptions, type SimlockDevicesOptions } from "./options.js";
 import { createProvider } from "./provider.js";
 
@@ -929,6 +930,183 @@ describe("createProvider acquire runs setup", () => {
         },
       ]);
       expect(seen, wanted.title).toEqual(wanted.result);
+    }
+  });
+
+  it("rejects exec with a DeviceCommandError that names the tool and its first argument and keeps the farm's text out of the message and causes", async () => {
+    const json =
+      (status: number, body: string, type = "application/json") =>
+      (_call: ExecCall, response: ServerResponse): void => {
+        response.writeHead(status, { "content-type": type });
+        response.end(body);
+      };
+    const stream =
+      (...parts: string[]) =>
+      (_call: ExecCall, response: ServerResponse): void =>
+        void sse(response, parts);
+    const errorEvent = (code: string, message: string): string =>
+      `event: error\ndata: ${JSON.stringify({ error: { code, message } })}\n\n`;
+    const long = "x".repeat(400);
+    interface Failure {
+      title: string;
+      args?: string[];
+      answer?: (call: ExecCall, response: ServerResponse) => void;
+      message: string;
+      fields: Record<string, unknown>;
+      requests?: number;
+    }
+    const nothing = {
+      exitCode: undefined,
+      stdout: undefined,
+      stderr: undefined,
+      code: undefined,
+      farmMessage: undefined,
+    };
+    const failures: Failure[] = [
+      {
+        title: "exit 1 with stderr",
+        answer: stream(output("stdout", "out\n"), output("stderr", "first\nboom\n\n"), exited(1)),
+        message: "simctl spawn exited 1: boom",
+        fields: { ...nothing, exitCode: 1, stdout: "out\n", stderr: "first\nboom\n\n" },
+      },
+      {
+        title: "exit 1 with stdout only",
+        answer: stream(output("stdout", "one\ntwo\n"), exited(1)),
+        message: "simctl spawn exited 1: two",
+        fields: { ...nothing, exitCode: 1, stdout: "one\ntwo\n", stderr: "" },
+      },
+      {
+        title: "exit 1 with no output",
+        answer: stream(exited(1)),
+        message: "simctl spawn exited 1",
+        fields: { ...nothing, exitCode: 1, stdout: "", stderr: "" },
+      },
+      {
+        title: "a last line over 300 characters is cut",
+        answer: stream(output("stderr", long), exited(2)),
+        message: `simctl spawn exited 2: ${long.slice(0, 300)}`,
+        fields: { ...nothing, exitCode: 2, stdout: "", stderr: long },
+      },
+      {
+        title: "stream error",
+        answer: stream(errorEvent("EXEC_TIMEOUT", "it was killed")),
+        message: "simctl spawn failed: EXEC_TIMEOUT",
+        fields: { ...nothing, code: "EXEC_TIMEOUT", farmMessage: "it was killed" },
+      },
+      {
+        title: "JSON error before the start",
+        answer: json(
+          404,
+          JSON.stringify({ error: { code: "UNKNOWN_LEASE", message: "no lease" } }),
+        ),
+        message: "simctl spawn failed: UNKNOWN_LEASE",
+        fields: { ...nothing, code: "UNKNOWN_LEASE", farmMessage: "no lease" },
+      },
+      {
+        title: "non-JSON answer",
+        answer: json(502, "<html>bad gateway</html>", "text/html"),
+        message: "simctl spawn failed: the farm answered 502",
+        fields: nothing,
+      },
+      {
+        title: "stream ends with neither exit nor error",
+        answer: stream(output("stdout", "half")),
+        message: "simctl spawn failed: the connection closed before the command ended",
+        fields: nothing,
+      },
+      {
+        title: "empty args send no request",
+        args: [],
+        message: "exec needs a command",
+        fields: nothing,
+        requests: 0,
+      },
+    ];
+    for (const failure of failures) {
+      const exec = await execFarm(failure.answer ?? json(500, ""));
+      let caught: unknown;
+      await provider(farm().load, {
+        url: exec.url,
+        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+          try {
+            await device.exec(failure.args ?? ["spawn", "defaults", "write"]);
+          } catch (error) {
+            caught = error;
+          }
+        },
+      }).acquire(request().request);
+      expect(caught, failure.title).toBeInstanceOf(DeviceCommandError);
+      const error = caught as DeviceCommandError;
+      expect(error.message, failure.title).toBe(failure.message);
+      expect(error, failure.title).toMatchObject(failure.fields);
+      expect(Object.keys(error), failure.title).toEqual([]);
+      expect(exec.calls, failure.title).toHaveLength(failure.requests ?? 1);
+    }
+
+    const refused = await execFarm(json(500, ""));
+    const url = refused.url;
+    await Promise.all(
+      servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))),
+    );
+    let unreachable: unknown;
+    await provider(farm().load, {
+      url,
+      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+        try {
+          await device.exec(["spawn", "x"]);
+        } catch (error) {
+          unreachable = error;
+        }
+      },
+    }).acquire(request().request);
+    expect(unreachable).toBeInstanceOf(DeviceCommandError);
+    expect((unreachable as Error).message).toBe("simctl spawn failed: could not reach the farm");
+    expect(((unreachable as Error).cause as Error).message).toBe("fetch failed");
+  });
+
+  it("keeps a later argument out of the error's message and causes and out of the log when the farm's text quotes every argument", async () => {
+    const texts = [
+      [
+        "EXEC_TIMEOUT",
+        "`simctl spawn defaults write SECRETPASS` exceeded exec.timeoutMs (600000ms) and was killed",
+      ],
+      [
+        "PASSTHROUGH_REFUSED",
+        "Refusing `simctl spawn defaults write SECRETPASS`: it names device X, and this lease holds Y. Leave the device out; Simlock fills it in.",
+      ],
+    ] as const;
+    for (const [code, text] of texts) {
+      const exec = await execFarm((_call, response) => {
+        void sse(response, [
+          `event: error\ndata: ${JSON.stringify({ error: { code, message: text } })}\n\n`,
+        ]);
+      });
+      const asked = request();
+      let raised: unknown;
+      const failed = await outcome(
+        provider(farm().load, {
+          url: exec.url,
+          setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+            try {
+              await device.exec(["spawn", "defaults", "write", "SECRETPASS"]);
+            } catch (error) {
+              raised = error;
+              throw error;
+            }
+          },
+        }).acquire(asked.request),
+      );
+      expect(failed.ok, code).toBe(false);
+      const chain = (error: unknown): string[] =>
+        error instanceof Error ? [error.message, ...chain(error.cause)] : [];
+      const seen = [
+        ...chain(raised),
+        ...chain((failed as { error: unknown }).error),
+        ...asked.lines,
+      ].join("\n");
+      expect(seen, code).toContain(`simctl spawn failed: ${code}`);
+      expect(seen, code).not.toContain("SECRETPASS");
+      expect((raised as DeviceCommandError).farmMessage, code).toBe(text);
     }
   });
 

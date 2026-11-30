@@ -7,6 +7,26 @@ export interface ExecOutput {
   readonly stderr: string;
 }
 
+export interface DeviceCommandFields {
+  readonly exitCode?: number | undefined;
+  readonly stdout?: string | undefined;
+  readonly stderr?: string | undefined;
+  readonly code?: string | undefined;
+  readonly farmMessage?: string | undefined;
+}
+
+export class DeviceCommandError extends Error {
+  declare readonly exitCode: number | undefined;
+  declare readonly stdout: string | undefined;
+  declare readonly stderr: string | undefined;
+  declare readonly code: string | undefined;
+  declare readonly farmMessage: string | undefined;
+
+  constructor(message: string, fields: DeviceCommandFields = {}, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+  }
+}
+
 export type Exec = (args: readonly string[], options?: ExecOptions) => Promise<ExecOutput>;
 
 interface Target {
