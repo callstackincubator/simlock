@@ -352,7 +352,7 @@ const DOM_FILES = [
 ] as const;
 
 describe("the mutation config (vitest.mutate.config.ts)", () => {
-  it("runs the console's DOM test files with the DOM the `ui-dom` project gives them, in Stryker's thread pool, and they pass", () => {
+  it("runs the console's DOM test files with the DOM the `ui-dom` project gives them, in Stryker's fork pool, and they pass", () => {
     const out = mkdtempSync(join(tmpdir(), "mutate-config-"));
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
@@ -365,7 +365,7 @@ describe("the mutation config (vitest.mutate.config.ts)", () => {
         "--config",
         "vitest.mutate.config.ts",
         "--pool",
-        "threads",
+        "forks",
         "--reporter",
         "json",
         "--outputFile",
