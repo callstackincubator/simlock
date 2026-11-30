@@ -9,6 +9,7 @@ import {
   holdLoopbackPort,
   REPO_ROOT,
   startOnFreePort,
+  setGatewayPort,
   type TestEnv,
   waitFor,
   withDaemon,
@@ -81,7 +82,7 @@ describe("daemon lifecycle & recovery", () => {
       // gateway binds it; a daemon whose log gains EADDRINUSE while it starts is run again on a new port.
       const { started } = await startOnFreePort(async (port) => {
         if (args.length > 0) {
-          const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+          const set = await setGatewayPort(env, port);
           expect(set.code, set.stderr).toBe(0);
         }
         const logged = (await readLog()).length;
@@ -188,7 +189,7 @@ describe("daemon lifecycle & recovery", () => {
 
     const held = await holdLoopbackPort();
     try {
-      const set = await env.cli(["--gateway", "config", "set", "http.port", String(held.port)]);
+      const set = await setGatewayPort(env, held.port);
       expect(set.code, set.stderr).toBe(0);
       expect(await runDaemonEntry(env, ["--gateway"])).toBe(1);
     } finally {

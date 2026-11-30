@@ -372,6 +372,8 @@ export interface PhysicalDevice extends DeviceRecordFields {
   readonly enrolledApps: readonly string[];
   /** why: a network phone's `ro.serialno`, kept so every presence read can check the address still reaches that phone (ADR 0080 §2); absent for a USB phone. */
   readonly hardwareSerial?: string;
+  /** why: ADR 0092 §1: names the operator gave this phone; a lease may require them. Absent when there are none. */
+  readonly tags?: readonly string[];
   readonly reclaimingSince?: number;
   readonly absentReason?: AbsentReason;
   readonly mode?: undefined;
@@ -695,12 +697,15 @@ export type LeaseProgress =
 
 export interface PhysicalRequest {
   readonly platform: Platform;
+  /** why: ADR 0092 §3: the names of `requires` the worker does not serve; a phone fits only when its own tags hold every one. */
+  readonly tags?: readonly string[];
   readonly model?: string;
   readonly class?: DeviceClass;
   readonly osVersion?: string;
 }
 
 export interface FittablePhysical {
+  readonly tags?: readonly string[];
   readonly spec: {
     readonly platform: Platform;
     readonly model: string;
@@ -718,6 +723,7 @@ export function fitsPhysical(device: FittablePhysical, request: PhysicalRequest)
   } else if (spec.model.toLowerCase() !== request.model.toLowerCase()) {
     return false;
   }
+  if (!(request.tags ?? []).every((name) => device.tags?.includes(name) === true)) return false;
   if (request.osVersion === undefined) return true;
   const constraint = parseOsConstraint(request.osVersion);
   return constraint.ok && satisfies(spec.osVersion, constraint.constraint);

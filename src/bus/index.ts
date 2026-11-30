@@ -202,6 +202,12 @@ export interface EventMap {
     readonly appCount: number;
     readonly reenrolled: boolean;
     readonly initiator: "operator" | "auto";
+    readonly tags: readonly string[];
+  };
+  "device.tags-changed": {
+    readonly deviceId: string;
+    readonly platform: string;
+    readonly tags: readonly string[];
   };
   "device.slimmed": {
     readonly deviceId: string;

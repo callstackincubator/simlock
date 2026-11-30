@@ -36,7 +36,8 @@
                   "newLeaseRequestId",
                   "noPhysicalMatch",
                   "pairedRuntimes",
-                  "redactConfig"
+                  "redactConfig",
+                  "unmetNames"
                 ],
                 "message": "the gateway may import only the names its allow-list gives"
               },
