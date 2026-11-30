@@ -202,6 +202,19 @@ describe("Dispatcher: ownership", () => {
         "release",
       ).resolves.toEqual({ leaseId });
     });
+
+    it.each([
+      ["the key not set", {}],
+      ["allow", { localLeases: "allow" }],
+    ] as const)("leases a local caller as before with %s", async (_name, join) => {
+      const { dispatcher } = await buildDispatcher({
+        gatewayJoin: { url: "wss://gw.example.com", ...join },
+      });
+
+      await expect(
+        dispatcher.dispatch("lease.request", request, session({ ...agent })),
+      ).resolves.toMatchObject({ lease: { id: expect.any(String) } });
+    });
   });
 
   it("a worker with no gateway accepts a request's metadata and stores and emits none of it", async () => {
