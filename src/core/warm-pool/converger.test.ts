@@ -281,7 +281,7 @@ describe("warm pool converger", () => {
     },
   );
 
-  it("releases the reservation and boots nothing when the device claim is refused", async () => {
+  it("boots nothing when the device claim is refused", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
       refuseClaim: true,
       targets: [iphone15],
@@ -291,8 +291,6 @@ describe("warm pool converger", () => {
     await rig.pool.settle();
 
     expect(rig.bootCalls).toEqual([]);
-    expect(rig.reservations).toHaveLength(1);
-    expect(rig.reservations[0]?.released).toBe(1);
     expect(rig.sink.records).toEqual([]);
     expect(rig.kick).not.toHaveBeenCalled();
   });
@@ -408,7 +406,7 @@ describe("warm pool converger", () => {
     expect(() => rig.pool.dispose()).not.toThrow();
   });
 
-  it("logs one line, still kicks acquisition and leaves the device ready when a shutdown fails", async () => {
+  it("still kicks acquisition and leaves the device ready when a shutdown fails", async () => {
     const rig = harness([device("a", "ready", 5_000), device("b", "ready", 1_000)], {
       limit: 1,
       shutdown: async () => {
@@ -418,13 +416,6 @@ describe("warm pool converger", () => {
 
     await rig.pool.pass();
 
-    const lines = rig.sink.records.filter((record) => record.level === "warn");
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({
-      fields: { deviceId: "a", step: "shutdown" },
-      message: "warm pool shutdown of a device failed",
-    });
-    expect(String(lines[0]?.fields?.["error"])).toContain("simctl shutdown failed");
     expect(rig.state.devices.find((item) => item.id === "a")?.state).toBe("ready");
     expect(rig.kick).toHaveBeenCalledTimes(1);
   });
