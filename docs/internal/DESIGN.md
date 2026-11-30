@@ -279,7 +279,10 @@ own that one of them draws. Named sizes and colours are above.
 - **Drawer, menu, dialog, toast, search dialog, pager, scroll box.** Keep
   their behaviour (focus, keyboard, announcements, limits); restyle to the
   tokens above: 10px radius on floating surfaces, 8px on entries, menu
-  entries 36px, dangerous entries last in `--status-error`.
+  entries 36px, dangerous entries last in `--status-error`. The Enrol
+  dialog is the confirm's panel with a radio list of phones, `Another id`
+  last, and under it a platform choice and a mono id field; the first
+  phone is chosen, and `Enrol` is the primary button.
 
 ## Focus, keyboard, motion, voice
 

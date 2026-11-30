@@ -262,6 +262,8 @@ describe("device.add and device.remove ids (ADR 0022 §2)", () => {
       false,
     );
     expect(OPERATIONS["device.remove"].input.safeParse({}).success).toBe(false);
+    expect(OPERATIONS["device.attached"].input.safeParse({}).success).toBe(true);
+    expect(OPERATIONS["device.attached"].input.safeParse({ id: "A" }).success).toBe(false);
   });
 });
 

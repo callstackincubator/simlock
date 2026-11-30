@@ -42,6 +42,7 @@ Commands:
   device tag <id> [<a,b>] [--json]
                               Replace an enrolled phone's tags; no names clears them
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
+  device attached [--json]    List the phones plugged into this host that have no record
   rotate <orientation> [--lease <id>]
                               Turn the leased iOS simulator: portrait, portrait-upside-down,
                               landscape-left or landscape-right

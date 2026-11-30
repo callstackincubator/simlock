@@ -52,6 +52,7 @@ import {
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
+  attachedPhonesRoute,
   catalogRoute,
   deviceAddRoute,
   deviceRemoveRoute,
@@ -212,6 +213,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
       200,
     );
   });
+
+  app.openapi({ ...attachedPhonesRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("device.attached", {}, buildHttpSession(c.get("identity"))), 200),
+  );
 
   app.openapi({ ...deviceAddRoute, middleware: [agentAuth] }, async (c) =>
     c.json(

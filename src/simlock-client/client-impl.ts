@@ -42,6 +42,7 @@ import type {
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
@@ -419,6 +420,10 @@ class SimlockClientImpl {
 
   addDevice(input: DeviceAddInput): Promise<DeviceAddOutput> {
     return this.#call("device.add", input);
+  }
+
+  listAttachedPhones(): Promise<DeviceAttachedOutput> {
+    return this.#call("device.attached", {});
   }
 
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput> {

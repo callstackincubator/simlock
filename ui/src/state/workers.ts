@@ -6,7 +6,7 @@ import type { MenuEntry } from "../ds";
 import type { LoadView } from "../ds/loaded";
 import type { Paging } from "../ds/pager";
 import type { LeaseDetails, LeaseList, TokenList } from "../model/leases";
-import { workerActions } from "../model/actions";
+import { deviceActions, enrolActions, workerActions } from "../model/actions";
 import { listSearch, readQuery, TABLE_SIZES, writeQuery } from "../model/paging";
 import { type FleetAddress, fleetAddress } from "../model/paths";
 import {
@@ -52,13 +52,16 @@ export type {
 export { fleetRow, WORKER_FILTERS, workerPageOf } from "../model/worker-page";
 export type { WorkerView } from "../model/workers";
 
-// why: the row's ⋯ menu reads the one list of actions a worker offers (ADR 0037 §3); on a single host
-// or before the mode is known it is empty.
+// why: the row's ⋯ menu reads the one list of actions a worker offers (ADR 0037 §3): the worker
+// actions on a gateway, Enrol phone… on a worker, and none before the mode is known.
 export function useWorkerMenu(): (row: WorkerRow) => readonly MenuEntry[] {
   const { entries } = useActions();
   const mode = useDaemonMode();
   return (row) => {
-    const own = entries(workerActions({ ...row, drained: !row.takesLeases }, mode));
+    const own = entries([
+      ...workerActions({ ...row, drained: !row.takesLeases }, mode),
+      ...enrolActions({ id: row.id, name: row.name }, mode),
+    ]);
     // why: a worker that is gone holds leases that still need an owner's eye, so its menu opens on the
     // way to them, before any action.
     if (row.connection !== "disconnected") return own;
@@ -79,8 +82,8 @@ export function useWorkerMenu(): (row: WorkerRow) => readonly MenuEntry[] {
 export function useWorkerPageMenu(page: WorkerPage): readonly MenuEntry[] {
   const { entries } = useActions();
   const mode = useDaemonMode();
-  return entries(
-    workerActions(
+  return entries([
+    ...workerActions(
       {
         connection: page.connection,
         drained: page.drained,
@@ -90,7 +93,27 @@ export function useWorkerPageMenu(page: WorkerPage): readonly MenuEntry[] {
       },
       mode,
     ),
-  );
+    ...enrolActions({ id: page.id, name: page.title }, mode),
+  ]);
+}
+
+// why: a device row's and the drawer's actions read the one list of actions a device offers (ADR 0037 §3).
+export function useDeviceActions(workerId: string): (device: DeviceRow) => readonly MenuEntry[] {
+  const { entries } = useActions();
+  const mode = useDaemonMode();
+  return (device) =>
+    entries(
+      deviceActions(
+        {
+          key: `${workerId}/${device.id}`,
+          model: device.model,
+          physical: device.physical,
+          state: device.state,
+          udid: device.udid,
+        },
+        mode,
+      ),
+    );
 }
 
 export interface WorkerPageView extends WorkerPage {

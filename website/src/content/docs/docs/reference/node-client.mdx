@@ -145,6 +145,7 @@ On `simlock/admin` only, with an admin session.
 | `removeBaseline({ name, workerId? })` | `simlock baseline remove` | `{ name, versions, deletedDevices }`. `workerId` is required on a gateway. |
 | `addDevice({ platform, id, tags? })` | `simlock device add` | `{ id, driverDeviceId, platform, model, osVersion, class, appCount, reenrolled, tags }` |
 | `tagDevice({ id, tags })` | `simlock device tag` | `{ id, tags }`. `tags` replaces the phone's tags; an empty list clears them. |
+| `listAttachedPhones()` | `simlock device attached` | `{ phones, unreadable }`: `phones` is `{ platform, id }` for each plugged-in phone with no live record; `unreadable` is `{ platform, message }` for each platform that could not be read. |
 | `removeDevice({ id })` | `simlock device remove` | `{ id, driverDeviceId }` |
 
 ### Update the daemon

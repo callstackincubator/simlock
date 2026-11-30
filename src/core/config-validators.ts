@@ -17,6 +17,7 @@ import {
   ADMISSION_TIMEOUT_MAX_MS,
 } from "./config-defaults.js";
 import {
+  LOCAL_LEASES_POLICIES,
   ROUTING_POLICIES,
   type DownloadPolicy,
   type DriverConfigEntry,
@@ -166,6 +167,7 @@ export function configValidators(
       url: stringValue,
       token: stringValue,
       label: stringValue,
+      localLeases: stringUnion(LOCAL_LEASES_POLICIES),
       headers: headersValidator,
       disconnectedRetentionMs: positiveNumber,
       execTimeoutMs: positiveNumber,
