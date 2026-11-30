@@ -4,6 +4,7 @@ import {
   type DeviceActionInput,
   deviceActions,
   enrolActions,
+  enrolWrite,
   inboxActions,
   leaseActions,
   requestActions,
@@ -537,5 +538,14 @@ describe("the phone actions", () => {
     ]);
     expect(enrolActions(input, "gateway")).toEqual([]);
     expect(enrolActions(input, undefined)).toEqual([]);
+
+    const [open] = enrolActions(input, "worker");
+    expect(enrolWrite(open!, { id: "192.168.1.5:5555", platform: "android" })).toMatchObject({
+      body: { id: "192.168.1.5:5555", platform: "android" },
+      failure: "Couldn't enrol 192.168.1.5:5555",
+      method: "POST",
+      path: "/v1/devices",
+      timeoutMs: 120_000,
+    });
   });
 });
