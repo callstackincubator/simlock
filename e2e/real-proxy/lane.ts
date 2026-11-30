@@ -31,6 +31,7 @@ const FAKE_CAPACITY = {
   ramBudget: { iosBytesPerDevice: 1024 * 1024, androidBytesPerDevice: 1024 * 1024 },
 };
 
+// why: the daemon's version check runs `npm view simlock@latest` at every start, and a lane daemon must not ask the registry (#1885).
 async function startDaemon(
   mode: "worker" | "gateway",
   config: Readonly<Record<string, unknown>>,
@@ -39,7 +40,10 @@ async function startDaemon(
   const dataDirectory = mode === "gateway" ? join(home, "gateway") : home;
   const gatewayFlag = mode === "gateway" ? ["--gateway"] : [];
   await mkdir(dataDirectory, { recursive: true });
-  await writeFile(join(dataDirectory, "config.json"), JSON.stringify(config));
+  await writeFile(
+    join(dataDirectory, "config.json"),
+    JSON.stringify({ ...config, update: { check: false } }),
+  );
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     SIMLOCK_HOME: home,

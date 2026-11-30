@@ -1,4 +1,3 @@
-import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -8,26 +7,13 @@ import {
   withDaemon,
   withHttpDaemon,
 } from "./helpers/index.js";
-
-// why: a daemon's version check runs `npm view simlock@latest` at start, and the npm child inherits the daemon's environment, so `npm_config_registry` sends what it asks to this server instead of the real registry (#1885).
-async function recordingRegistry(): Promise<{ server: Server; url: string; paths: string[] }> {
-  const paths: string[] = [];
-  const server = createServer((request, response) => {
-    paths.push(request.url ?? "");
-    response.writeHead(404, { "content-type": "application/json" });
-    response.end("{}");
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("no registry port");
-  return { server, url: `http://127.0.0.1:${String(address.port)}/`, paths };
-}
+import { recordingRegistry } from "./helpers/recording-registry.js";
 
 describe("the e2e lane's daemons", () => {
   let registry: Awaited<ReturnType<typeof recordingRegistry>> | undefined;
 
   afterEach(async () => {
-    await new Promise((resolve) => registry?.server.close(resolve));
+    await registry?.close();
   });
 
   it("ask no npm registry for the latest Simlock, worker and gateway alike", async () => {
