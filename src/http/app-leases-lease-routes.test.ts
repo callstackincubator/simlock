@@ -235,9 +235,18 @@ describe("lease routes", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("a handover credential through the app reaches its own lease and is refused /v1/agent-device/*, a dot segment, a percent segment and another lease", async () => {
-    const { app } = buildHarness({
-      mounts: [{ prefix: "agent-device", handle: async () => Response.json({ reached: true }) }],
+  it("a handover credential through the app reaches its own lease with its scope on the dispatched session, and a mounted /v1/agent-device route is refused before its handler", async () => {
+    let mounted = 0;
+    const { app, dispatcher, registry } = buildHarness({
+      mounts: [
+        {
+          prefix: "agent-device",
+          handle: async () => {
+            mounted += 1;
+            return Response.json({ reached: true });
+          },
+        },
+      ],
       identities: {
         slk_handover: {
           ...tokenIdentity("tok_agent"),
@@ -246,24 +255,20 @@ describe("lease routes", () => {
         },
       },
     });
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
     const headers = { authorization: "Bearer slk_handover" };
 
     const own = await app.request("/v1/leases/lse_1", { headers });
-    const statuses = [];
-    for (const path of [
-      "/v1/agent-device/rpc",
-      "/v1/leases/lse_1/%2e%2e/lse_2",
-      "/v1/leases/lse_%32",
-      "/v1/leases/lse_2",
-    ]) {
-      statuses.push([path, (await app.request(path, { headers })).status]);
-    }
+    const device = await app.request("/v1/agent-device/rpc", { headers });
 
-    expect(own.status).not.toBe(403);
-    expect(
-      statuses.every(([, status]) => status === 403),
-      JSON.stringify(statuses),
-    ).toBe(true);
+    expect(own.status).toBe(200);
+    expect(dispatcher.calls.at(-1)?.session).toMatchObject({
+      via: "handover",
+      scope: { leaseId: "lse_1", handoverId: "hov_1" },
+    });
+    expect(device.status).toBe(403);
+    expect(mounted).toBe(0);
   });
 
   it.each([

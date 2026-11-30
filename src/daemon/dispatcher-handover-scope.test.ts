@@ -66,6 +66,15 @@ describe("Dispatcher: a handover identity", () => {
     await expect(
       call("device.rotate", { leaseId: first, orientation: "landscape_left" }),
     ).rejects.toMatchObject({ message: "Device input is unavailable" });
+    const ofAnotherOwner = session({ ...handover, principal: "tok_other" });
+    await expect(
+      dispatcher.dispatch("lease.get", { leaseId: first }, ofAnotherOwner),
+    ).rejects.toMatchObject({ code: "UNAUTHENTICATED", message: "Unknown bearer token" });
+
     await expect(call("lease.release", { leaseId: first })).resolves.toEqual({ leaseId: first });
+    await expect(call("lease.get", { leaseId: first })).rejects.toMatchObject({
+      code: "UNAUTHENTICATED",
+      message: "Unknown bearer token",
+    });
   });
 });

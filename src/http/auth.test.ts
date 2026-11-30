@@ -118,10 +118,21 @@ describe("requireAuth's scope gate", () => {
     );
     return app;
   }
-  const call = (app: ReturnType<typeof appFor>, method: string, path: string) =>
-    app.request(path, { method, headers: { authorization: "Bearer slk_x" } });
+  // why: a standard `Request` normalizes dot segments before Hono sees the path, so the request keeps its `url` as written: only then does the gate's own refusal of a dot or an escaped percent segment show.
+  const call = (app: ReturnType<typeof appFor>, method: string, path: string) => {
+    const request = new Request("http://localhost/", {
+      method,
+      headers: { authorization: "Bearer slk_x" },
+    });
+    return app.fetch(
+      new Proxy(request, {
+        get: (target, key) =>
+          key === "url" ? `http://localhost${path}` : Reflect.get(target, key, target),
+      }),
+    );
+  };
 
-  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path", async () => {
+  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path, a dot segment and an escaped percent included", async () => {
     const app = appFor(scoped);
     const passed = [
       ["GET", "/v1/leases"],
@@ -136,6 +147,8 @@ describe("requireAuth's scope gate", () => {
       ["POST", "/v1/leases/L2/exec"],
       ["GET", "/v1/leases/L10"],
       ["GET", "/v1/leases/L1/../L2"],
+      ["GET", "/v1/leases/L1/./x"],
+      ["GET", "/v1/leases/L1/%252e/x"],
       ["GET", "/v1/leases/%4C2"],
       ["GET", "/v1/agent-device/rpc"],
       ["POST", "/v1/lease-requests"],
