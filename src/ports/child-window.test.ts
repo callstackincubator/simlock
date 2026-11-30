@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { Socket } from "node:net";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   NodeProcessRunner,
   NodeUpdaterLauncher,
 } from "./index.js";
+import { HeadlessStdin, HeadlessStdinError, type StdinPairSource } from "./headless-stdin.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -137,10 +139,14 @@ describe("a child that outlives its caller is detached on every platform, and on
           _command: string,
           _args: string[],
           options: object,
-        ) => actual.spawn(...quiet, options)) as unknown as typeof spawn);
+        ) => actual.spawn(...quiet, { ...options, stdio: "ignore" })) as unknown as typeof spawn);
       }
 
-      await new NodeProcessRunner().spawn(...quiet, { outlivesCaller, stdio: { file } }).wait();
+      // why: the pair is the second describe's subject; here the platform mock must not open a Windows pipe off Windows.
+      const headlessStdin = { pair: () => ({ stdin: 7, writeEnd: new Socket() }) };
+      await new NodeProcessRunner({ headlessStdin })
+        .spawn(...quiet, { outlivesCaller, stdio: { file } })
+        .wait();
 
       expect(vi.mocked(spawn)).toHaveBeenCalledWith(
         headless ? expect.stringMatching(/conhost\.exe$/i) : process.execPath,
@@ -155,11 +161,14 @@ describe("a child that outlives its caller is detached on every platform, and on
  * why: `conhost.exe --headless` reads its stdin as the console's input and exits at once, exit 0,
  * when that input ends; Node's `"ignore"` hands a child the NUL device, which ends before it is
  * read, so conhost never starts the program it was given and Simlock's adb server and every
- * emulator never run (#1920). conhost cannot run off Windows, so this checks only the stdio option
- * `spawn` hands Node with the platform set; `windows-command.test.ts` runs the real conhost.
+ * emulator never run (#1920). The runner gives such a child the connected pair of
+ * `HeadlessStdin`: one end as its stdin, the other as a fourth handle. conhost cannot run off
+ * Windows, so this checks only the stdio option `spawn` hands Node with the platform set;
+ * `windows-command.test.ts` runs the real conhost.
  */
-describe("a child under conhost --headless that logs to a file is spawned with a stdin pipe, not ignore", () => {
+describe("a child under conhost --headless that logs to a file is spawned with the stdin pair, any other with ignore", () => {
   const original = Object.getOwnPropertyDescriptor(process, "platform");
+  const pair = { stdin: 7, writeEnd: new Socket() };
   let directory: string | undefined;
 
   afterEach(async () => {
@@ -169,33 +178,74 @@ describe("a child under conhost --headless that logs to a file is spawned with a
     directory = undefined;
   });
 
-  it.each([
-    ["win32", "the adb server's", "pipe", { outlivesCaller: true }],
-    ["win32", "an emulator's", "pipe", { killChildren: true, outlivesCaller: true }],
-    ["win32", "a short-lived child's", "ignore", { outlivesCaller: false }],
-    ["darwin", "the adb server's", "ignore", { outlivesCaller: true }],
-    ["linux", "an emulator's", "ignore", { killChildren: true, outlivesCaller: true }],
-  ] as const)("on %s, %s options give stdin %s", async (platform, _caller, stdin, options) => {
+  async function runnerOn(platform: NodeJS.Platform, headlessStdin: StdinPairSource) {
     directory = await mkdtemp(join(tmpdir(), "simlock-child-stdin-"));
-    const file = join(directory, "child.log");
     Object.defineProperty(process, "platform", { value: platform });
-    if (platform === "win32" && options.outlivesCaller) {
-      // why: conhost.exe does not exist off Windows; the quiet program stands in for it.
+    if (platform === "win32") {
+      // why: conhost.exe and cmd.exe do not exist off Windows; the quiet program stands in, started with plain stdio.
       const actual =
         await vi.importActual<typeof import("node:child_process")>("node:child_process");
       vi.mocked(spawn).mockImplementationOnce(((
         _command: string,
         _args: string[],
         spawnOptions: object,
-      ) => actual.spawn(...quiet, spawnOptions)) as unknown as typeof spawn);
+      ) =>
+        actual.spawn(...quiet, { ...spawnOptions, stdio: "ignore" })) as unknown as typeof spawn);
     }
+    return new NodeProcessRunner({ headlessStdin });
+  }
 
-    await new NodeProcessRunner().spawn(...quiet, { ...options, stdio: { file } }).wait();
+  it.each([
+    ["win32", "the adb server's", "the stdin pair", quiet, { outlivesCaller: true }],
+    [
+      "win32",
+      "an emulator's",
+      "the stdin pair",
+      quiet,
+      { killChildren: true, outlivesCaller: true },
+    ],
+    ["win32", "a short-lived child's", "ignore", quiet, { outlivesCaller: false }],
+    [
+      "win32",
+      "a batch file's, which runs under no conhost,",
+      "ignore",
+      ["C:\\sdk\\tool.cmd", []],
+      { outlivesCaller: true },
+    ],
+    ["darwin", "the adb server's", "ignore", quiet, { outlivesCaller: true }],
+    ["linux", "an emulator's", "ignore", quiet, { killChildren: true, outlivesCaller: true }],
+  ] as const)(
+    "on %s, %s options give %s",
+    async (platform, _caller, expected, command, options) => {
+      const runner = await runnerOn(platform, { pair: () => pair });
 
-    expect(vi.mocked(spawn)).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ stdio: [stdin, expect.any(Number), expect.any(Number)] }),
-    );
+      await runner
+        .spawn(command[0], command[1], {
+          ...options,
+          stdio: { file: join(directory!, "child.log") },
+        })
+        .wait();
+
+      const log = expect.any(Number);
+      expect(vi.mocked(spawn).mock.calls[0]?.[2]?.stdio).toEqual(
+        expected === "ignore" ? ["ignore", log, log] : [pair.stdin, log, log, pair.writeEnd],
+      );
+    },
+  );
+
+  it("on win32, a stdin pair that cannot be had fails the spawn for the caller and starts nothing", async () => {
+    const failing = new HeadlessStdin(() => Promise.reject(new Error("no pipe")));
+    await vi.waitFor(() => {
+      expect(() => failing.pair()).toThrow(HeadlessStdinError);
+    });
+    const runner = await runnerOn("win32", failing);
+
+    expect(() =>
+      runner.spawn(...quiet, {
+        outlivesCaller: true,
+        stdio: { file: join(directory!, "child.log") },
+      }),
+    ).toThrow(HeadlessStdinError);
+    expect(vi.mocked(spawn)).not.toHaveBeenCalled();
   });
 });
