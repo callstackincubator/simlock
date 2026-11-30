@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { identityGet } from "../daemon/dispatch.js";
 import { DispatchError } from "../daemon/dispatcher.js";
-import {
-  agentAuth,
-  type App,
-  buildHarness,
-  createLeaseRequest,
-  operatorAuth,
-  otherAgentAuth,
-  readSseFrames,
-} from "./test-app.js";
+import { agentAuth, type App, buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
 import { makeDevice, makeLease, waitForDispatch } from "./test-fakes.js";
 
 describe("GET /v1/healthz", () => {
@@ -215,7 +207,11 @@ describe("GET /v1/components", () => {
   };
 
   it.each([
-    ["passing the platform query through", "/v1/components?platform=android", { platform: "android" }],
+    [
+      "passing the platform query through",
+      "/v1/components?platform=android",
+      { platform: "android" },
+    ],
     ["listing every platform when none is asked for", "/v1/components", {}],
   ])("answers an agent token with component.list, %s", async (_label, path, expectedInput) => {
     const { app, dispatcher } = buildHarness();

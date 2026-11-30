@@ -39,7 +39,10 @@ describe("warm pool converger", () => {
 
   it.each([
     ["is leased", (rig: Rig) => rig.lease("b")],
-    ["gets a lease record before its state does", (rig: Rig) => void rig.state.leases.push(leaseOn("b"))],
+    [
+      "gets a lease record before its state does",
+      (rig: Rig) => void rig.state.leases.push(leaseOn("b")),
+    ],
     [
       "changes state to reclaiming",
       (rig: Rig) => {
@@ -66,7 +69,7 @@ describe("warm pool converger", () => {
         {
           limit: 1,
           shutdown: async (target) => {
-            // The first shutdown runs outside the decision gate; `b` changes while it does.
+            // why: the first shutdown runs outside the decision gate; `b` changes while it does.
             change(rig);
             return { ...target, state: "shutdown" };
           },
@@ -237,10 +240,7 @@ describe("warm pool converger", () => {
   });
 
   it.each([
-    [
-      "is claimed for eviction",
-      (rig: Rig) => void rig.claims.tryClaim("y", "eviction"),
-    ],
+    ["is claimed for eviction", (rig: Rig) => void rig.claims.tryClaim("y", "eviction")],
     [
       "is no longer shut down",
       (rig: Rig) => {
@@ -249,22 +249,25 @@ describe("warm pool converger", () => {
         );
       },
     ],
-  ])("does not boot a shut-down device that %s between the proposal and its boot", async (_change, change) => {
-    const rig: Rig = harness([device("x", "shutdown", 1_000), device("y", "shutdown", 2_000)], {
-      maxConcurrentBoots: 2,
-      onAdmit: (id) => {
-        if (id === "y") change(rig);
-      },
-      targets: [{ ...iphone15, count: 2 }],
-    });
+  ])(
+    "does not boot a shut-down device that %s between the proposal and its boot",
+    async (_change, change) => {
+      const rig: Rig = harness([device("x", "shutdown", 1_000), device("y", "shutdown", 2_000)], {
+        maxConcurrentBoots: 2,
+        onAdmit: (id) => {
+          if (id === "y") change(rig);
+        },
+        targets: [{ ...iphone15, count: 2 }],
+      });
 
-    await rig.pool.pass();
-    await rig.pool.settle();
+      await rig.pool.pass();
+      await rig.pool.settle();
 
-    expect(rig.bootCalls).toEqual(["x"]);
-    expect(rig.reservations).toHaveLength(1);
-    expect(rig.sink.records).toEqual([]);
-  });
+      expect(rig.bootCalls).toEqual(["x"]);
+      expect(rig.reservations).toHaveLength(1);
+      expect(rig.sink.records).toEqual([]);
+    },
+  );
 
   it("boots nothing when the device claim is refused", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
