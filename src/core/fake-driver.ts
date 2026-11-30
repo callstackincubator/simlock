@@ -502,7 +502,10 @@ export class FakeDriver implements Driver {
     options?: { readonly source?: string; readonly signal?: AbortSignal },
   ): Promise<DriverDevice> {
     await this.#beforeCall("provision", spec);
-    if (this.#hangProvision) await this.#heldUntilAborted(options?.signal);
+    if (this.#hangProvision) {
+      this.#hangProvision = false;
+      await this.#heldUntilAborted(options?.signal);
+    }
     this.#assertMatchingPlatform(spec.platform);
 
     const deviceId = `fake-${this.platform}-${this.#nextDeviceNumber}`;
@@ -762,13 +765,12 @@ export class FakeDriver implements Driver {
     this.#failures.set(failureKey(operation, callNumber), error);
   }
 
-  /** why: holds each later `provision` until `releaseProvision` or its `signal` aborts. */
+  /** why: holds the next `provision` call only, until `releaseProvision` or its `signal` aborts; later calls pass. */
   hangProvision(): void {
     this.#hangProvision = true;
   }
 
   releaseProvision(): void {
-    this.#hangProvision = false;
     for (const resolve of this.#pendingProvisions.splice(0)) {
       resolve();
     }
