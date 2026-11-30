@@ -21,6 +21,9 @@ const execFileAsync = promisify(execFile);
  * Run only through `scripts/slow-e2e.sh e2e/slow-warm-pool.test.ts`, never in CI.
  */
 
+/** why: an emulator listens on its console port, the adb port above it and, a fixed 3000 above the console port, its gRPC port (`GRPC_PORT_OFFSET` in the driver). */
+const GRPC_PORT_OFFSET = 3000;
+
 /** why: The ABI an emulator runs natively on this host; an image of the other ABI is listed but cannot boot. */
 const HOST_ABI = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
 
@@ -126,8 +129,8 @@ async function missingPlatform(): Promise<string | undefined> {
   return undefined;
 }
 
-/** why: Simlock's emulators live on Simlock's own adb server, so that is the one to ask. */
-async function onlineEmulators(adbServerPort: number): Promise<string[]> {
+/** why: Simlock's emulators live on Simlock's own adb server, so that is the one to ask; `any` lists an emulator in whatever state adb shows it. */
+async function onlineEmulators(adbServerPort: number, any = false): Promise<string[]> {
   const { stdout } = await runSdkTool(
     requireAndroidSdk().adb,
     ["-P", String(adbServerPort), "devices"],
@@ -143,7 +146,7 @@ async function onlineEmulators(adbServerPort: number): Promise<string[]> {
     .split("\n")
     .slice(1)
     .map((line) => line.trim())
-    .filter((line) => line.endsWith("device"))
+    .filter((line) => (any ? line.startsWith("emulator-") : line.endsWith("device")))
     .map((line) => line.split(/\s+/)[0] as string);
 }
 
@@ -834,6 +837,22 @@ describe(
             ),
           );
 
+          // why: the console port is the one this daemon's emulator got, so the check names it and never a port another emulator on the host may hold.
+          const emulatorPorts = await step("the emulator's ports", 2 * MINUTE, async () => {
+            let serials: string[] = [];
+            await waitFor(
+              async () => {
+                serials = await onlineEmulators(started.adbServerPort, true);
+                return serials.length > 0;
+              },
+              { interval: 500, label: "the seed's emulator in adb", timeout: 2 * MINUTE },
+            );
+            return serials.flatMap((serial) => {
+              const port = Number(serial.replace("emulator-", ""));
+              return [port, port + 1, port + GRPC_PORT_OFFSET];
+            });
+          });
+
           const stopped = await step("daemon stop", 2 * MINUTE, () =>
             started.env.cli(["daemon", "stop"], { timeout: 2 * MINUTE }),
           );
@@ -842,7 +861,7 @@ describe(
           const log = await readFile(started.env.logPath, "utf8");
           expect(log).toContain("warm pool creation of a device was cancelled by the stop");
           expect(readdirSync(sources), "sources/ holds no folder").toEqual([]);
-          for (const port of [5586, 5587, 8586, started.adbServerPort]) {
+          for (const port of [...emulatorPorts, started.adbServerPort]) {
             expect(await listening(port), `nothing listens on ${port}`).toBe(false);
           }
 
