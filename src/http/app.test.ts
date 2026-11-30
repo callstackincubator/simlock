@@ -239,6 +239,7 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
     osVersion: "18.4",
     platform: "ios",
     reenrolled: false,
+    tags: [],
   };
 
   it("dispatches device.add with the body's platform and id, and answers its result as JSON", async () => {
@@ -259,6 +260,43 @@ describe("POST /v1/devices and DELETE /v1/devices/{id}", () => {
     expect(response.headers.get("content-type")).toMatch(/application\/json/);
     expect(await response.json()).toEqual(enrolled);
     expect(seen).toEqual([{ id: "00008110-001A2B3C4D5E", platform: "ios" }]);
+  });
+
+  it("dispatches device.tag with the path's id and the body's tags, and POST /v1/devices passes its tags on", async () => {
+    const { app, dispatcher } = buildHarness();
+    const seen: unknown[] = [];
+    dispatcher.handlers["device.tag"] = (input: { id: string; tags: string[] }) => {
+      seen.push(input);
+      return { id: input.id, tags: input.tags };
+    };
+    dispatcher.handlers["device.add"] = (input) => {
+      seen.push(input);
+      return enrolled;
+    };
+    const send = (path: string, method: string, body: unknown) =>
+      app.request(path, {
+        body: JSON.stringify(body),
+        headers: { ...operatorAuth, "content-type": "application/json" },
+        method,
+      });
+
+    const tagged = await send("/v1/devices/dev_1/tags", "PUT", { tags: ["public-net", "eu-west"] });
+    const cleared = await send("/v1/devices/dev_1/tags", "PUT", { tags: [] });
+    const added = await send("/v1/devices", "POST", {
+      id: "A",
+      platform: "ios",
+      tags: ["public-net"],
+    });
+
+    expect(tagged.status).toBe(200);
+    expect(await tagged.json()).toEqual({ id: "dev_1", tags: ["public-net", "eu-west"] });
+    expect(cleared.status).toBe(200);
+    expect(added.status).toBe(200);
+    expect(seen).toEqual([
+      { id: "dev_1", tags: ["public-net", "eu-west"] },
+      { id: "dev_1", tags: [] },
+      { id: "A", platform: "ios", tags: ["public-net"] },
+    ]);
   });
 
   it.each([

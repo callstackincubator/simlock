@@ -10,7 +10,7 @@ import {
   statusDeviceSchema,
 } from "./device-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
-import { CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
+import { capabilityNameSchema, CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
 
 const runningCapacityEntrySchema = z.object({
   running: z.number(),
@@ -158,7 +158,7 @@ const CATALOG_CUSTOM_MODELS_MAX = CATALOG_ALIASED_MODELS_MAX;
 const CATALOG_SLIM_CATEGORIES_MAX = 32;
 const CATALOG_VIRTUAL_TAGS_MAX = 8;
 
-export const capabilityNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+export { capabilityNameSchema } from "./schema-parts.js";
 
 /**
  * why: the list bounds above, for a producer that merges lists the schema checked one by one: a

@@ -46,6 +46,8 @@ export type {
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   ExecInput,
   ExecOutput,

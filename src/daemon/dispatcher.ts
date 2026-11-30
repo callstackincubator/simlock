@@ -105,6 +105,7 @@ export class Dispatcher {
       "component.remove": this.#components.componentRemove,
       "device.add": this.#devices.deviceAdd,
       "device.remove": this.#devices.deviceRemove,
+      "device.tag": this.#devices.deviceTag,
       "daemon.update": this.#admin.daemonUpdate,
       "worker.list": this.#fleet.workerList,
       "worker.drain": unsupportedOnWorker("worker.drain"),

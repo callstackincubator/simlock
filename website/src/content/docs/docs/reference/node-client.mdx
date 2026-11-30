@@ -143,7 +143,8 @@ On `simlock/admin` only, with an admin session.
 | `saveBaseline({ leaseId, name, note? })` | `simlock baseline save` | `{ baseline, leaseId }`. `baseline` is `{ name, version, platform, model, osVersion, mode, imageTag?, note?, sizeBytes?, savedAt, staleReason? }`. |
 | `listBaselines()` | `simlock baseline list` | `{ baselines }`, the newest version of each. On a gateway each has its `workerId`. |
 | `removeBaseline({ name, workerId? })` | `simlock baseline remove` | `{ name, versions, deletedDevices }`. `workerId` is required on a gateway. |
-| `addDevice({ platform, id })` | `simlock device add` | `{ id, driverDeviceId, platform, model, osVersion, class, appCount, reenrolled }` |
+| `addDevice({ platform, id, tags? })` | `simlock device add` | `{ id, driverDeviceId, platform, model, osVersion, class, appCount, reenrolled, tags }` |
+| `tagDevice({ id, tags })` | `simlock device tag` | `{ id, tags }`. `tags` replaces the phone's tags; an empty list clears them. |
 | `removeDevice({ id })` | `simlock device remove` | `{ id, driverDeviceId }` |
 
 ### Update the daemon
