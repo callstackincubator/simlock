@@ -163,6 +163,42 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     );
   });
 
+  it("device tag sends the names in order and prints the phone's tags, none as no tags, and the output with --json", async () => {
+    const run = async (argv: string[]) => {
+      const sent: unknown[] = [];
+      const output = outputCapture();
+      const code = await runCli(
+        ["device", "tag", ...argv],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            tagDevice: (input) => {
+              sent.push(input);
+              return fakeClient().tagDevice(input);
+            },
+          }),
+        }),
+      );
+      return { code, sent, stdout: output.stdout };
+    };
+
+    const two = await run(["dev_1", "public-net,eu-west"]);
+    const none = await run(["dev_1"]);
+    const json = await run(["dev_1", "public-net", "--json"]);
+
+    expect(two).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: ["public-net", "eu-west"] }],
+      stdout: "dev_1: tags public-net, eu-west\n",
+    });
+    expect(none).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: [] }],
+      stdout: "dev_1: no tags\n",
+    });
+    expect(JSON.parse(json.stdout)).toEqual({ id: "dev_1", tags: ["public-net"] });
+  });
+
   it("prints the operation's output for remove with --json", async () => {
     const result = await runDevice(["device", "remove", "UDID-1", "--json"]);
 

@@ -333,6 +333,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         tags: [],
       }),
     removeDevice: (input) => Promise.resolve({ driverDeviceId: input.id, id: input.id }),
+    tagDevice: (input) => Promise.resolve({ id: input.id, tags: input.tags }),
     ...overrides,
   };
   return base;
