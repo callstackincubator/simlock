@@ -22,11 +22,9 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
-import { attach } from "./attach.js";
 import { relay, type FrontContext } from "./context.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
-import { heldBy } from "./front-map.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
 import { answerBoot, checkBootLease, isBootCall } from "./boot.js";
@@ -96,24 +94,12 @@ async function notRunning(
     !(
       isDevicesCall(read) &&
       context.link.readsLeaseHeader &&
-      (await anyUnreachable(context, identity, context.map.liveOf(identity)))
+      (await anyUnreachable(context, identity, context.map.liveOf(identity.principal)))
     )
   ) {
     return frontReply(notAvailable(status.reason, status.retriable), read);
   }
   return frontReply(workerUnreachable(), read);
-}
-
-// why: a handover identity is held to the one lease it opened agent-device on, so a call naming any other, the owner's included, is refused before anything is forwarded.
-function refuseScopedLease(
-  context: FrontContext,
-  identity: Identity,
-  named: string | undefined,
-  read: RpcRequest,
-): Response | undefined {
-  if (identity.scope === undefined || named === undefined) return undefined;
-  if (heldBy(context.map.get(named), identity)) return undefined;
-  return frontReply(refusal(`refused: lease ${named} is not one of yours`, 403), read);
 }
 
 async function handleRpc(
@@ -129,8 +115,6 @@ async function handleRpc(
     return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
   }
   const kind = classifyCall(read.method, read.params);
-  const foreign = refuseScopedLease(context, identity, leaseOf(kind, read), read);
-  if (foreign !== undefined) return foreign;
   const status = await context.link.status(leaseOf(kind, read), identity);
   if (status.state !== "running") return notRunning(context, identity, read, status);
   if (kind === "wrapped-lease") {
@@ -154,8 +138,7 @@ async function routeCall(
   { identity, kind, leaseMaxTtlMs, read, request }: Routed,
 ): Promise<Response> {
   if (kind === "allocate") {
-    const open = identity.scope === undefined ? allocate : attach;
-    const work = open(context, { call: read, identity, request }).catch((error: unknown) => {
+    const work = allocate(context, { call: read, identity, request }).catch((error: unknown) => {
       context.logger.error("agent-device allocate failed", {
         message: errorMessage(error),
       });
@@ -170,20 +153,8 @@ async function routeCall(
   }
   if (kind === "release") return release(context, identity, read, forwarded);
   const leaseId = leaseOf(kind, read);
-  if (leaseId === undefined) return forwardUnleased(context, forwarded, identity, read);
+  if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
   return runCommand(context, request, identity, read, leaseId);
-}
-
-// why: a command that names no lease (a handover credential's `close`) can still end the leases agent-device names in its reply.
-async function forwardUnleased(
-  context: FrontContext,
-  request: Request,
-  identity: Identity,
-  read: RpcRequest,
-): Promise<Response> {
-  const response = await forwardCommand(context, request, identity, read, undefined);
-  if (!isUnreachableAnswer(response)) releaseEndedLeases(context, identity, response);
-  return response;
 }
 
 async function runCommand(
@@ -373,8 +344,8 @@ function refuseForeignLease(
   identity: Identity,
   leaseId: string,
 ): Response | undefined {
-  if (identity.scope === undefined && context.link.stillHeld !== undefined) return undefined;
-  if (heldBy(context.map.get(leaseId), identity)) return undefined;
+  if (context.link.stillHeld !== undefined) return undefined;
+  if (context.map.get(leaseId)?.identity.principal === identity.principal) return undefined;
   return frontReply(refusal(`refused: lease ${leaseId} is not one of yours`, 403), undefined);
 }
 
@@ -429,8 +400,6 @@ async function handlePlain(
 
 // why: after a gateway restart the map is empty, so the token's leases are rebuilt from what the gateway knows before any rule reads the map.
 function adoptLeases(context: FrontContext, identity: Identity): void {
-  // why: a handover identity opens agent-device again after a restart (ADR 0098 §4), and an entry adopted under it would be taken for the agent's, not the owner's.
-  if (identity.scope !== undefined) return;
   for (const lease of context.link.adoptable?.(identity) ?? []) {
     if (context.map.get(lease.leaseId) !== undefined) continue;
     context.map.add(lease.leaseId, {

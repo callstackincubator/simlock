@@ -5,7 +5,6 @@ import {
   classifyCall,
   type CallClass,
   commandLeaseId,
-  LEASE_GONE,
   leaseIdOf,
   readReply,
   readRpcBody,
@@ -33,44 +32,6 @@ export class ReleaseScopeRecord {
   readonly #releasing = new Map<string, Promise<boolean>>();
   readonly #ended = new Set<string>();
   readonly #served = new Map<string, Served>();
-  // why: a handover credential's open names agent-device's own lease id, while the scope, the served names and the lease end are all kept under the handed-over lease's id; these maps join them, and an open joins its ids only once agent-device answered it.
-  readonly #keyOf = new Map<string, string>();
-  readonly #agentIdsOf = new Map<string, string[]>();
-  readonly #opening = new Map<string, string>();
-
-  // why: the front tells the host which handed-over lease an open belongs to before the call reaches the proxy; a lease id the owner chose can be granted again, so an open on it also lifts the mark its earlier end left.
-  expectOpen(agentId: string, leaseId: string): void {
-    this.#ended.delete(leaseId);
-    this.#opening.set(agentId, leaseId);
-    if (this.#opening.size > MAX_ENDED_IDS) {
-      const oldest = this.#opening.keys().next().value;
-      if (oldest !== undefined) this.#opening.delete(oldest);
-    }
-  }
-
-  #attach(agentId: string, leaseId: string): void {
-    this.#keyOf.set(agentId, leaseId);
-    const ids = this.#agentIdsOf.get(leaseId) ?? [];
-    if (!ids.includes(agentId)) ids.push(agentId);
-    this.#agentIdsOf.set(leaseId, ids);
-    if (this.#keyOf.size > MAX_ENDED_IDS) {
-      const oldest = this.#keyOf.keys().next().value;
-      if (oldest !== undefined) this.#keyOf.delete(oldest);
-    }
-  }
-
-  keyOf(leaseId: string): string {
-    return this.#keyOf.get(leaseId) ?? leaseId;
-  }
-
-  // why: the lease id agent-device holds the handed-over lease under: the latest open's, or the lease's own when no handover credential opened it.
-  agentIdOf(leaseId: string): string {
-    return this.#agentIdsOf.get(leaseId)?.at(-1) ?? leaseId;
-  }
-
-  detach(leaseId: string): void {
-    this.#scopes.delete(leaseId);
-  }
 
   // why: the lease end needs the tenant and the `--session` names to find the folders agent-device made, and only a call through this daemon names them.
   serve(leaseId: string, tenantId: string, session: string | undefined): void {
@@ -86,10 +47,9 @@ export class ReleaseScopeRecord {
   folderNames(leaseId: string): readonly string[] {
     const served = this.#served.get(leaseId);
     if (served === undefined) return [];
-    const own = this.#agentIdsOf.get(leaseId) ?? [leaseId];
     return [
-      ...own.filter((id) => FOLDER_PART.test(id)),
-      ...[...own, ...served.sessions].map((name) =>
+      ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
+      ...[leaseId, ...served.sessions].map((name) =>
         `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
       ),
     ];
@@ -109,11 +69,7 @@ export class ReleaseScopeRecord {
     return this.#releasing.get(leaseId);
   }
 
-  async trackAllocate(
-    leaseId: string,
-    reply: Promise<Response>,
-    opened?: string,
-  ): Promise<Response> {
+  async trackAllocate(leaseId: string, reply: Promise<Response>): Promise<Response> {
     const scope = reply.then(
       async (response) => {
         const text = await response.clone().text();
@@ -122,10 +78,7 @@ export class ReleaseScopeRecord {
           reading.kind === "success"
             ? readReleaseScope(replyData(reading.result)?.["lease"])
             : undefined;
-        if (read !== undefined && !this.#ended.has(leaseId)) {
-          this.#scopes.set(leaseId, read);
-          if (opened !== undefined) this.#attach(opened, leaseId);
-        }
+        if (read !== undefined && !this.#ended.has(leaseId)) this.#scopes.set(leaseId, read);
         return read;
       },
       () => undefined,
@@ -135,7 +88,6 @@ export class ReleaseScopeRecord {
       await scope;
     } finally {
       if (this.#allocating.get(leaseId) === scope) this.#allocating.delete(leaseId);
-      if (opened !== undefined) this.#opening.delete(opened);
     }
     return reply;
   }
@@ -175,23 +127,10 @@ export class ReleaseScopeRecord {
     }
   }
 
-  // why: one place turns a named call into what the record keeps, under the handed-over lease's key when the agent-device lease is joined to one.
-  follow(named: NamedCall, reply: Promise<Response>, signal: AbortSignal): Promise<Response> {
-    const opening = named.kind === "allocate" ? this.#opening.get(named.leaseId) : undefined;
-    const key = opening ?? this.keyOf(named.leaseId);
-    if (named.tenantId !== undefined) this.serve(key, named.tenantId, named.session);
-    if (named.kind === "allocate") {
-      return this.trackAllocate(key, reply, opening === undefined ? undefined : named.leaseId);
-    }
-    if (named.kind === "release") return this.trackRelease(key, reply, signal);
-    return reply;
-  }
-
   // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   drop(leaseId: string): void {
     this.#scopes.delete(leaseId);
     this.#served.delete(leaseId);
-    this.#agentIdsOf.delete(leaseId);
   }
 }
 
@@ -202,8 +141,12 @@ export function recordingFetch(
   return async (request) => {
     const named = await nameCall(request);
     const reply = upstream.fetch(request);
-    if (named === undefined) return reply;
-    return record.follow(named, reply, request.signal);
+    if (named?.tenantId !== undefined) {
+      record.serve(named.leaseId, named.tenantId, named.session);
+    }
+    if (named?.kind === "allocate") return record.trackAllocate(named.leaseId, reply);
+    if (named?.kind === "release") return record.trackRelease(named.leaseId, reply, request.signal);
+    return reply;
   };
 }
 
@@ -212,26 +155,6 @@ interface NamedCall {
   readonly leaseId: string;
   readonly tenantId: string | undefined;
   readonly session: string | undefined;
-}
-
-// why: the host learns which handed-over lease an open belongs to from the front, before the call reaches the proxy, which forwards none of the caller's headers; only an open names a new agent-device lease, so no other call joins an id to a lease.
-export async function attachCall(
-  upstream: AgentDeviceUpstream,
-  record: ReleaseScopeRecord,
-  request: Request,
-  leaseId: string,
-): Promise<void> {
-  const named = await nameCall(request);
-  if (named?.kind !== "allocate") return;
-  const earlier = record.agentIdOf(leaseId);
-  const scope = record.get(leaseId);
-  // why: an open that replaces an earlier one (after a gateway restart the worker's agent-device lease may still be open) ends the earlier lease first; when that fails the open fails, and the lease's end still finds the earlier one.
-  if (scope !== undefined && earlier !== leaseId && earlier !== named.leaseId) {
-    await releaseOnDaemon(upstream, earlier, scope, request.signal);
-    if (request.signal.aborted) return;
-    record.detach(leaseId);
-  }
-  record.expectOpen(named.leaseId, leaseId);
 }
 
 async function nameCall(request: Request): Promise<NamedCall | undefined> {
@@ -274,54 +197,6 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | typ
       },
     );
   });
-}
-
-// why: the one way the host asks agent-device to end a lease by its own id, for a lease's end and for an open that replaces an earlier one.
-async function releaseOnDaemon(
-  upstream: AgentDeviceUpstream,
-  agentId: string,
-  scope: ReleaseScope,
-  signal: AbortSignal,
-): Promise<void> {
-  const current = upstream.current();
-  if (current.state !== "running") return;
-  let text: string;
-  try {
-    const response = await upstream.fetch(
-      new Request(`${current.baseUrl}/rpc`, {
-        body: JSON.stringify({
-          id: "simlock-lease-end",
-          jsonrpc: "2.0",
-          method: "agent_device.lease.release",
-          params: { ...scope, leaseId: agentId },
-        }),
-        headers: {
-          authorization: `Bearer ${current.token}`,
-          "content-type": "application/json",
-          "x-agent-device-tenant": scope.tenantId,
-        },
-        method: "POST",
-        signal,
-      }),
-    );
-    text = await response.text();
-  } catch (error) {
-    if (signal.aborted) return;
-    throw error;
-  }
-  settleRelease(readReply(text));
-}
-
-function settleRelease(reading: ReturnType<typeof readReply>): void {
-  if (reading.kind === "success") return;
-  // why: a lease agent-device no longer holds is as ended as one it just released.
-  if (reading.kind === "error" && reading.code !== undefined && LEASE_GONE.has(reading.code))
-    return;
-  throw new Error(
-    reading.kind === "error"
-      ? `agent-device refused the lease release: ${reading.code ?? "no code"}`
-      : "agent-device did not answer the lease release",
-  );
 }
 
 export interface SessionFolders {
@@ -378,6 +253,38 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
   }
 
   async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<void> {
-    await releaseOnDaemon(this.upstream, this.record.agentIdOf(leaseId), scope, signal);
+    const current = this.upstream.current();
+    if (current.state !== "running") return;
+    let text: string;
+    try {
+      const response = await this.upstream.fetch(
+        new Request(`${current.baseUrl}/rpc`, {
+          body: JSON.stringify({
+            id: "simlock-lease-end",
+            jsonrpc: "2.0",
+            method: "agent_device.lease.release",
+            params: { ...scope, leaseId },
+          }),
+          headers: {
+            authorization: `Bearer ${current.token}`,
+            "content-type": "application/json",
+            "x-agent-device-tenant": scope.tenantId,
+          },
+          method: "POST",
+          signal,
+        }),
+      );
+      text = await response.text();
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
+    }
+    const reading = readReply(text);
+    if (reading.kind === "success") return;
+    throw new Error(
+      reading.kind === "error"
+        ? `agent-device refused the lease release: ${reading.code ?? "no code"}`
+        : "agent-device did not answer the lease release",
+    );
   }
 }

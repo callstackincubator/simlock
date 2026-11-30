@@ -13,8 +13,6 @@ interface DeviceFacts {
   // why: a re-allocate after agent-device restarts must keep the lease open after the runner's `close`, as the first allocate asked.
   readonly retainOnClose?: boolean;
   readonly deviceKey?: string;
-  // why: set for a lease a handover credential opened agent-device on: the key is agent-device's lease id, and this is the simlock lease every call toward simlock names.
-  readonly simlockLeaseId?: string;
   // why: an adopted entry was rebuilt after a gateway restart and has no device key until a call names one.
   readonly adopted?: boolean;
   // why: agent-device's device list was read for this lease's name, so a device it did not name is not asked about again.
@@ -61,37 +59,9 @@ interface Held extends Omit<DeviceFacts, "deviceKey" | "name" | "named" | "resto
   releasing: boolean;
 }
 
-// why: an entry a handover identity opened belongs to that handover's one lease and to nobody else the owner's token could be mistaken for; any other identity holds the entries of its own principal.
-export function heldBy(entry: HeldView | undefined, identity: Identity): entry is HeldView {
-  if (entry === undefined || entry.identity.principal !== identity.principal) return false;
-  return identity.scope === undefined || openedUnder(entry, identity.scope);
-}
-
-// why: a lease id the owner chose can be granted again, and an entry of the earlier grant must not pass for the new one's.
-function openedUnder(
-  entry: Pick<HeldView, "identity" | "simlockLeaseId">,
-  scope: NonNullable<Identity["scope"]>,
-): boolean {
-  return (
-    entry.simlockLeaseId === scope.leaseId && entry.identity.scope?.grantedAt === scope.grantedAt
-  );
-}
-
 export class FrontMap {
   readonly #held = new Map<string, Held>();
   readonly #waiting = new Map<string, number>();
-  readonly #opening = new Set<string>();
-
-  // why: a handover credential opens agent-device once at a time, and the open's entry is made only when agent-device answers.
-  beginOpening(simlockLeaseId: string): boolean {
-    if (this.#opening.has(simlockLeaseId)) return false;
-    this.#opening.add(simlockLeaseId);
-    return true;
-  }
-
-  endOpening(simlockLeaseId: string): void {
-    this.#opening.delete(simlockLeaseId);
-  }
 
   startWaiting(leaseId: string): void {
     this.#waiting.set(leaseId, (this.#waiting.get(leaseId) ?? 0) + 1);
@@ -119,18 +89,10 @@ export class FrontMap {
     return this.#held.get(leaseId);
   }
 
-  // why: the entries a handover identity opened are its own, and the owner's token does not list them, so neither sees the other's.
-  liveOf(identity: Identity): readonly (HeldView & { readonly leaseId: string })[] {
+  liveOf(requesterId: string): readonly (HeldView & { readonly leaseId: string })[] {
     this.#prune();
     return [...this.#held]
-      .filter(
-        ([, held]) =>
-          held.identity.principal === identity.principal &&
-          held.endedAt === undefined &&
-          (identity.scope === undefined
-            ? held.simlockLeaseId === undefined
-            : openedUnder(held, identity.scope)),
-      )
+      .filter(([, held]) => held.identity.principal === requesterId && held.endedAt === undefined)
       .map(([leaseId, held]) => ({ ...held, leaseId }));
   }
 
@@ -189,11 +151,9 @@ export class FrontMap {
     const byPrincipal = new Map<string, { identity: Identity; oldest: number; ids: string[] }>();
     for (const [id, held] of this.#held) {
       if (held.endedAt !== undefined || held.deadline > now) continue;
-      // why: a handover identity lists only its own lease, so it is asked for apart from the owner's token.
-      const key = `${held.identity.principal}\u0000${held.identity.scope?.handoverId ?? ""}`;
-      const group = byPrincipal.get(key);
+      const group = byPrincipal.get(held.identity.principal);
       if (group === undefined) {
-        byPrincipal.set(key, {
+        byPrincipal.set(held.identity.principal, {
           identity: held.identity,
           ids: [id],
           oldest: held.deadline,
@@ -217,10 +177,9 @@ export class FrontMap {
         for (const id of group.ids) {
           const held = this.#held.get(id);
           if (held === undefined) continue;
-          const simlockId = held.simlockLeaseId ?? id;
-          const found = listed.find((lease) => lease.id === simlockId);
+          const found = listed.find((lease) => lease.id === id);
           if (found === undefined) {
-            if (!stillHeld(simlockId)) this.markEnded(id);
+            if (!stillHeld(id)) this.markEnded(id);
           } else held.deadline = found.ttlDeadline;
         }
       }),

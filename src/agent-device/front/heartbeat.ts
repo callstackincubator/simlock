@@ -17,14 +17,13 @@ import {
   releaseAgentDevice,
   releaseSimlock,
   relay,
-  simlockIdOf,
   unreachableReply,
   scopeOf,
   type Exchange,
   type FrontContext,
 } from "./context.js";
 import { BACKEND_OF_PLATFORM } from "./allocate.js";
-import { heldBy, type HeldView } from "./front-map.js";
+import type { HeldView } from "./front-map.js";
 import { renewLease } from "./renewals.js";
 import { chosenTtl } from "./ttl.js";
 
@@ -167,11 +166,10 @@ async function stillHeld(
   deadline: number,
 ): Promise<boolean | undefined> {
   try {
-    const simlockId = simlockIdOf(context, leaseId);
-    const listed = (await listLeases(context, identity)).some((lease) => lease.id === simlockId);
+    const listed = (await listLeases(context, identity)).some((lease) => lease.id === leaseId);
     if (listed) return true;
     // why: a gateway's list trails a worker that is still starting, so a lease its index holds is not gone; one past its deadline is, whatever the index still says.
-    const indexed = context.link.stillHeld?.(simlockIdOf(context, leaseId)) === true;
+    const indexed = context.link.stillHeld?.(leaseId) === true;
     return indexed && deadline > context.clock.now() ? undefined : false;
   } catch {
     return undefined;
@@ -252,7 +250,7 @@ async function restored(
 
 function ownEntry(context: FrontContext, leaseId: string, identity: Identity) {
   const entry = context.map.get(leaseId);
-  return heldBy(entry, identity) ? entry : undefined;
+  return entry?.identity.principal === identity.principal ? entry : undefined;
 }
 
 function badTtl(call: Call): boolean {

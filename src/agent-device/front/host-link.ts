@@ -2,7 +2,7 @@ import type { Identity } from "../../auth/index.js";
 import type { ModuleRegistryView } from "../../modules/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import type { AgentDeviceHost } from "../host/host.js";
-import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
+import { FRONT_PREFIX } from "../shared/paths.js";
 import { frontReplyFor, notAvailable } from "../shared/replies.js";
 import { classifyCall, readRpcBody } from "../shared/rpc.js";
 import { workerTenant } from "../shared/tenant.js";
@@ -39,8 +39,6 @@ export interface HostLink {
   forward(request: Request, identity: Identity, leaseId?: string): Promise<Response>;
   // why: a link adopts leases made before the front's map was empty: the gateway's from its index, a worker's from its registry snapshot.
   adoptable?(identity: Identity): readonly AdoptableLease[];
-  // why: the lease a handover identity is held to, with what the front needs to open agent-device on its device; undefined when this link no longer holds it.
-  attachedLease?(identity: Identity): AdoptableLease | undefined;
   // why: a lease the front asked for in this process is its allocate's to keep or release, never to adopt.
   asked?(leaseId: string): void;
   // why: only a link that serves many hosts can tell a lease its list left out for a moment from one the host ended; a worker's list is the source, so a lease missing there is final.
@@ -61,14 +59,6 @@ function dropInstancePins(request: Request): void {
   request.headers.delete("x-agent-device-upstream-instance");
 }
 
-// why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant, and a handover identity's calls all get the handed-over lease's, whatever lease they name. The header names the lease the host ends agent-device's by: a worker's own scoped call sets it, a relayed one carries the gateway's, and a client's copy goes.
-function tenantOf(request: Request, identity: Identity, leaseId: string | undefined): string {
-  if (identity.via === "relay") return identity.principal;
-  request.headers.delete(ATTACH_HEADER);
-  if (identity.scope !== undefined) request.headers.set(ATTACH_HEADER, identity.scope.leaseId);
-  return workerTenant(identity.principal, identity.scope?.leaseId ?? leaseId);
-}
-
 // why: a worker runs one agent-device daemon for simulators and one for phones; this link holds a host for each and remembers which daemon each lease was allocated on.
 export class RoutedHostLink implements HostLink {
   readonly readsLeaseHeader = true;
@@ -80,16 +70,14 @@ export class RoutedHostLink implements HostLink {
     private readonly registry: ModuleRegistryView,
   ) {}
 
-  async status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
-    const held = identity?.scope?.leaseId ?? leaseId;
-    const role = held === undefined ? undefined : this.#roles.get(held);
+  async status(leaseId?: string): Promise<LinkStatus> {
+    const role = leaseId === undefined ? undefined : this.#roles.get(leaseId);
     if (role !== "phones") return this.hosts.simulators.status();
     return this.#phoneStatus();
   }
 
   async forward(request: Request, identity: Identity, leaseId?: string): Promise<Response> {
-    // why: a handover identity's role is kept under its one lease, whatever agent-device lease id each call names, so the lease's end forgets it.
-    const role = await this.#roleOf(request, identity.scope?.leaseId ?? leaseId);
+    const role = await this.#roleOf(request, leaseId);
     if (role === "phones") {
       const status = await this.#phoneStatus();
       if (status.state === "unavailable") {
@@ -97,7 +85,9 @@ export class RoutedHostLink implements HostLink {
       }
       dropInstancePins(request);
     }
-    const tenant = tenantOf(request, identity, leaseId);
+    // why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant here.
+    const tenant =
+      identity.via === "relay" ? identity.principal : workerTenant(identity.principal, leaseId);
     return this.hosts[role].forward(request, identity, tenant);
   }
 
@@ -129,33 +119,10 @@ export class RoutedHostLink implements HostLink {
     device: ModuleRegistryView["snapshot"]["devices"][number] | undefined,
   ): AdoptableLease | undefined {
     if (device === undefined) return undefined;
-    const adopted = this.#facts(lease, device);
-    if (adopted !== undefined && device.spec.physical) this.#roles.set(lease.id, "phones");
-    return adopted;
-  }
-
-  attachedLease(identity: Identity): AdoptableLease | undefined {
-    const { devices, leases } = this.registry.snapshot;
-    const lease = leases.find(
-      (candidate) =>
-        candidate.id === identity.scope?.leaseId && candidate.ownerId === identity.principal,
-    );
-    return lease === undefined
-      ? undefined
-      : this.#facts(
-          lease,
-          devices.find((candidate) => candidate.id === lease.deviceId),
-        );
-  }
-
-  #facts(
-    lease: ModuleRegistryView["snapshot"]["leases"][number],
-    device: ModuleRegistryView["snapshot"]["devices"][number] | undefined,
-  ): AdoptableLease | undefined {
-    if (device === undefined) return undefined;
     const { spec } = device;
     const address = spec.physical ? device.driverDeviceId : device.address;
     if (address === undefined || address === "") return undefined;
+    if (spec.physical) this.#roles.set(lease.id, "phones");
     return {
       address,
       leaseId: lease.id,

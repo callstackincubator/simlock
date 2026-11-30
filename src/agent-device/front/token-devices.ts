@@ -16,7 +16,7 @@ export async function tokenDevices(
   context: FrontContext,
   identity: Identity,
 ): Promise<readonly TokenDevice[]> {
-  const held = context.map.liveOf(identity);
+  const held = context.map.liveOf(identity.principal);
   if (held.length === 0) return held;
   let listed: Awaited<ReturnType<typeof listLeases>>;
   try {
@@ -24,15 +24,13 @@ export async function tokenDevices(
   } catch {
     throw new LeaseCheckFailed();
   }
-  const simlockIdOfEntry = (entry: TokenDevice) => entry.simlockLeaseId ?? entry.leaseId;
   for (const entry of held) {
-    const simlockId = simlockIdOfEntry(entry);
-    if (listed.some((lease) => lease.id === simlockId)) continue;
-    if (context.link.stillHeld?.(simlockId) !== true) context.map.markEnded(entry.leaseId);
+    if (listed.some((lease) => lease.id === entry.leaseId)) continue;
+    if (context.link.stillHeld?.(entry.leaseId) !== true) context.map.markEnded(entry.leaseId);
   }
   return context.map
-    .liveOf(identity)
-    .filter((entry) => listed.some((lease) => lease.id === simlockIdOfEntry(entry)));
+    .liveOf(identity.principal)
+    .filter((entry) => listed.some((lease) => lease.id === entry.leaseId));
 }
 
 // why: agent-device's allocate reply names no device, and it matches `--device` against the session's device by name alone, so each lease's name is read once from its device list, when a rule first needs it.
@@ -51,7 +49,9 @@ export async function namedTokenDevices(
     learned = true;
   }
   return learned
-    ? context.map.liveOf(identity).filter((entry) => held.some((h) => h.leaseId === entry.leaseId))
+    ? context.map
+        .liveOf(identity.principal)
+        .filter((entry) => held.some((h) => h.leaseId === entry.leaseId))
     : held;
 }
 

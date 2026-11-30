@@ -1,7 +1,6 @@
 import type { Identity } from "../../auth/index.js";
 import { leaseCallFields, leaseIdOf, type RpcRead } from "../shared/rpc.js";
 import { exchange, relay, releaseSimlock, unreachableReply, type FrontContext } from "./context.js";
-import { heldBy } from "./front-map.js";
 
 export async function release(
   context: FrontContext,
@@ -25,7 +24,7 @@ export async function endSimlockLease(
   leaseId: string,
 ): Promise<void> {
   const entry = context.map.get(leaseId);
-  if (!heldBy(entry, identity)) {
+  if (entry === undefined || entry.identity.principal !== identity.principal) {
     // why: a lease the map does not hold for this token (as after a daemon restart) is freed by simlock's own ownership check, which refuses another token's lease.
     await releaseSimlock(context, identity, leaseId);
   } else if (entry.endedAt === undefined) {

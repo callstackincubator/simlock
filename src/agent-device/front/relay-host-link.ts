@@ -2,7 +2,7 @@ import type { Identity } from "../../auth/index.js";
 import type { Clock, TimerHandle } from "../../ports/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
-import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
+import { FRONT_PREFIX } from "../shared/paths.js";
 import { relayTenant } from "../shared/tenant.js";
 import {
   frontReplyFor,
@@ -22,8 +22,6 @@ export interface FleetWorker {
 export interface PlacedLease {
   readonly workerId: string;
   readonly ownerId: string;
-  // why: the id the worker knows the lease by, which a handed-over lease's worker needs to end agent-device's lease; a gateway-made id differs from it.
-  readonly workerLeaseId?: string;
 }
 
 // why: a lease the index holds for a principal, with what the view of its worker says.
@@ -82,10 +80,6 @@ const FORBIDDEN = 403;
 
 const UNREACHABLE: LinkStatus = { state: "unreachable" };
 
-function isHealth(request: Request): boolean {
-  return request.method === "GET" && new URL(request.url).pathname === `${FRONT_PREFIX}/health`;
-}
-
 function isRpcCall(request: Request): boolean {
   return request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
 }
@@ -100,12 +94,6 @@ function notYours(leaseId: string): string {
 
 function refuseRequest(request: Request, message: string, status?: number): Promise<Response> {
   return frontReplyFor(request, refusal(message, status));
-}
-
-function stripPins(request: Request): void {
-  request.headers.delete("x-agent-device-instance");
-  request.headers.delete("x-agent-device-upstream-instance");
-  request.headers.delete(ATTACH_HEADER);
 }
 
 export class RelayHostLink implements HostLink {
@@ -125,7 +113,7 @@ export class RelayHostLink implements HostLink {
 
   status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
     if (leaseId === undefined || identity === undefined) return Promise.resolve(this.#anyStatus());
-    const placed = this.#place(identity.scope?.leaseId ?? leaseId);
+    const placed = this.#place(leaseId);
     if (placed === undefined && this.#inStartWindow()) return Promise.resolve(UNREACHABLE);
     if (placed?.ownerId !== identity.principal) return Promise.resolve(this.#anyStatus());
     return Promise.resolve(this.#holderStatus(placed));
@@ -133,29 +121,17 @@ export class RelayHostLink implements HostLink {
 
   async forward(request: Request, identity: Identity, leaseId?: string): Promise<Response> {
     // why: a client pins the daemon it read `/health` from, which with several workers is often not the lease's worker's daemon, and that daemon refuses every pinned call as an instance mismatch (409).
-    stripPins(request);
+    request.headers.delete("x-agent-device-instance");
+    request.headers.delete("x-agent-device-upstream-instance");
     const { instanceId } = this.options.fleet;
-    // why: a handover identity's calls all belong to its one lease, the ones naming none included, so they go to that lease's worker with that lease's tenant.
-    const held = identity.scope?.leaseId ?? leaseId;
-    if (held === undefined || (leaseId === undefined && isHealth(request))) {
+    if (leaseId === undefined) {
       return this.#forwardBare(request, relayTenant(instanceId, identity.principal, undefined));
     }
-    return this.#forwardHeld(request, identity, held, leaseId);
-  }
-
-  #forwardHeld(
-    request: Request,
-    identity: Identity,
-    held: string,
-    leaseId: string | undefined,
-  ): Promise<Response> {
-    const placed = this.#place(held);
+    const placed = this.#place(leaseId);
     if (placed === undefined || placed.ownerId !== identity.principal) {
-      return Promise.resolve(refuseRequest(request, notYours(held), FORBIDDEN));
+      return refuseRequest(request, notYours(leaseId), FORBIDDEN);
     }
-    if (identity.scope !== undefined)
-      request.headers.set(ATTACH_HEADER, placed.workerLeaseId ?? held);
-    const tenant = relayTenant(this.options.fleet.instanceId, identity.principal, held);
+    const tenant = relayTenant(instanceId, identity.principal, leaseId);
     return this.#relay(placed.workerId, request, tenant, leaseId);
   }
 
@@ -164,19 +140,15 @@ export class RelayHostLink implements HostLink {
   }
 
   adoptable(identity: Identity): readonly AdoptableLease[] {
-    return this.#adoptables(
-      identity,
-      (facts) => facts.requesterId === facts.leaseId && !this.#asked.has(facts.leaseId),
-    );
-  }
-
-  #adoptables(
-    identity: Identity,
-    wanted: (facts: FleetLeaseFacts) => boolean,
-  ): readonly AdoptableLease[] {
     return this.options.fleet.leasesOf(identity.principal).flatMap((facts) => {
       const { listed } = facts;
-      if (!wanted(facts) || !facts.connected || !facts.refreshed || listed === undefined) {
+      if (
+        facts.requesterId !== facts.leaseId ||
+        this.#asked.has(facts.leaseId) ||
+        !facts.connected ||
+        !facts.refreshed ||
+        listed === undefined
+      ) {
         return [];
       }
       return [
@@ -192,11 +164,6 @@ export class RelayHostLink implements HostLink {
         },
       ];
     });
-  }
-
-  attachedLease(identity: Identity): AdoptableLease | undefined {
-    const scoped = identity.scope?.leaseId;
-    return this.#adoptables(identity, (facts) => facts.leaseId === scoped)[0];
   }
 
   dispose(): void {

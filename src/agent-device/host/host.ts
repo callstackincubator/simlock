@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import type { Identity } from "../../auth/index.js";
 import type { AgentDevicePlatform } from "./agent-device-supervisor.js";
-import { ATTACH_HEADER, FRONT_PREFIX, PROXY_BASE_PATH } from "../shared/paths.js";
+import { FRONT_PREFIX, PROXY_BASE_PATH } from "../shared/paths.js";
 import { frontReply, refusal } from "../shared/replies.js";
-import { attachCall, recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
+import { recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 import { errorMessage } from "../../shared/index.js";
 
@@ -98,7 +98,7 @@ export class AgentDeviceHost {
   constructor(
     readonly upstream: AgentDeviceUpstream,
     readonly platforms: readonly AgentDevicePlatform[],
-    private readonly record: ReleaseScopeRecord = new ReleaseScopeRecord(),
+    record: ReleaseScopeRecord = new ReleaseScopeRecord(),
   ) {
     this.#upstreamFetch = recordingFetch(upstream, record);
     // why: the gateway's first status.get reads this host's status, and must not pay for the proxy module's load.
@@ -152,10 +152,7 @@ export class AgentDeviceHost {
         }),
       };
     }
-    const attached = request.headers.get(ATTACH_HEADER);
-    request.headers.delete(ATTACH_HEADER);
     const proxied = this.#rewrite(request);
-    if (attached !== null) await attachCall(this.upstream, this.record, proxied, attached);
     const tag = this.tag(proxied, identity, tenant);
     try {
       const response = await this.#proxy.proxy.handle(proxied);
