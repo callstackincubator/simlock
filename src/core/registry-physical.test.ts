@@ -250,7 +250,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     expect(registry.snapshot.devices[0]).toMatchObject({ id: device.id, state: "deleted" });
   });
 
-  it("emits device.tags-changed after the commit and only when the list changed, on a leased phone too, and device.enrolled carries the tags", async () => {
+  it("emits device.tags-changed after the commit and only when the list changed, on a leased and an absent phone, and device.enrolled carries the tags, none for an auto-enrolled phone", async () => {
     const { bus, registry } = await load();
     const seen: unknown[] = [];
     const enrolled: unknown[] = [];
@@ -263,7 +263,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     });
     bus.subscribe("device.enrolled", (envelope) => enrolled.push(envelope.payload));
     const device = await registry.enrollPhysical({ ...input, tags: ["public-net"] });
-    await registry.createLease({
+    const lease = await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
       requesterId: "agent",
@@ -274,16 +274,29 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     for (const tags of [["eu-west", "a-first"], ["eu-west", "a-first"], []]) {
       await registry.setPhysicalTags(device.id, tags);
     }
+    const leasedState = registry.snapshot.devices[0]?.state;
+    await registry.endLeaseAndMarkDeviceAbsent(lease.id, "locked", () => {});
+    await registry.setPhysicalTags(device.id, ["lab"]);
+    await registry.enrollPhysical({
+      ...input,
+      driverDeviceId: "auto-1",
+      initiator: "auto",
+    });
 
-    expect(enrolled).toEqual([expect.objectContaining({ tags: ["public-net"] })]);
+    expect(enrolled).toEqual([
+      expect.objectContaining({ initiator: "operator", tags: ["public-net"] }),
+      expect.objectContaining({ initiator: "auto", tags: [] }),
+    ]);
     expect(seen).toEqual([
       {
         payload: { deviceId: device.id, platform: "ios", tags: ["eu-west", "a-first"] },
         stored: ["eu-west", "a-first"],
       },
       { payload: { deviceId: device.id, platform: "ios", tags: [] }, stored: undefined },
+      { payload: { deviceId: device.id, platform: "ios", tags: ["lab"] }, stored: ["lab"] },
     ]);
-    expect(registry.snapshot.devices[0]?.state).toBe("leased");
+    expect(leasedState).toBe("leased");
+    expect(registry.snapshot.devices[0]?.state).toBe("absent");
   });
 
   it("keeps a physical record's tags through a reload, and none for a record enrolled without", async () => {
