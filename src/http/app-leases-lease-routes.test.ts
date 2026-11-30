@@ -206,6 +206,34 @@ describe("lease routes", () => {
     ]);
   });
 
+  it("POST /v1/leases/:id/handovers answers 201 with the secret and the handover of the dispatcher, and an unknown lease 404", async () => {
+    const { app, dispatcher } = buildHarness();
+    const made = {
+      secret: "slk_handed",
+      handover: { id: "hov_1", leaseId: "lse_1", createdAt: 5 },
+    };
+    dispatcher.handlers["lease.handover"] = (input) => {
+      if ((input as { leaseId: string }).leaseId !== "lse_1") throw new UnknownLeaseError("lse_x");
+      return made;
+    };
+
+    const response = await app.request("/v1/leases/lse_1/handovers", {
+      headers: agentAuth,
+      method: "POST",
+    });
+    const missing = await app.request("/v1/leases/lse_x/handovers", {
+      headers: agentAuth,
+      method: "POST",
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual(made);
+    expect(dispatcher.calls.filter((call) => call.operation === "lease.handover")[0]).toMatchObject(
+      { input: { leaseId: "lse_1" } },
+    );
+    expect(missing.status).toBe(404);
+  });
+
   it.each([
     ["renew", "/v1/leases/lse_1/renew", '{"ttlMs":60000}', "lease.renew"],
     ["exec", "/v1/leases/lse_1/exec", '{"args":["list"],"tool":"simctl"}', "device.exec"],
