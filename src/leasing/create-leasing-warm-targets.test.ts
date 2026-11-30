@@ -161,6 +161,40 @@ describe("createLeasing warm targets", () => {
     }
   });
 
+  it("on a graceful drain waits for a creation whose driver ignores the signal, and the device ends ready", async () => {
+    // why: a driver that does not read `signal`, as iOS does, holds its creation until the test lets it end.
+    class IgnoringDriver extends FakeDriver {
+      finish: () => void = () => undefined;
+      override async provision(
+        spec: Parameters<FakeDriver["provision"]>[0],
+      ): ReturnType<FakeDriver["provision"]> {
+        await new Promise<void>((resolve) => {
+          this.finish = resolve;
+        });
+        return super.provision(spec);
+      }
+    }
+    const clock = new FakeClock(1_000);
+    const driver = new IgnoringDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    const harness = await createHarness({ driver, limits: roomy, warmPool: { targets: [target] } });
+    await harness.engine.convergeRunningCapacity();
+    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    await flush();
+
+    let drained = false;
+    const draining = harness.engine.core.drain().then(() => {
+      drained = true;
+    });
+    await flush();
+    expect(drained).toBe(false);
+    driver.finish();
+    await drain(harness, clock);
+    await draining;
+
+    expect(harness.registry.snapshot.devices.map((device) => device.state)).toEqual(["ready"]);
+    expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
+  });
+
   it("creates no device for a target once the warm pool is closed for a stop", async () => {
     const harness = await createHarness({ limits: roomy, warmPool: { targets: [target] } });
     await harness.engine.convergeRunningCapacity();
