@@ -103,6 +103,8 @@ class Attach {
   #ended = false;
   // why: made with the attach and never sent by a caller, so every folder agent-device makes for this lease starts with it and no other lease's does (X36).
   readonly tenant = randomHex();
+  // why: a lease call runs in the session the caller named, and agent-device writes its events to `sessions/<session>`, so each of this lease's calls names one behind its tenant (X38).
+  readonly #session = `${this.tenant}:lease`;
 
   constructor(
     private readonly upstream: AgentDeviceUpstream,
@@ -142,7 +144,7 @@ class Attach {
     }
     // why: the id the CLI sent is never used; agent-device names the lease the CLI uses from then on (X37).
     const id = randomHex();
-    const params = { ...call.params, leaseId: id };
+    const params = { ...call.params, leaseId: id, session: this.#session };
     this.#recorded = { agentDeviceLeaseId: id, params };
     const text = JSON.stringify({ ...call.body, params });
     const outcome = await this.#try(request, text, send);
@@ -182,7 +184,7 @@ class Attach {
     const timer = this.clock.setTimer(STEP_MS, () => limit.abort());
     let sent: { response: Response; text: string };
     try {
-      sent = await this.#sendOwn(request, call.text, send, limit.signal);
+      sent = await this.#sendOwn(request, this.inSession(call), send, limit.signal);
     } finally {
       this.clock.cancel(timer);
     }
@@ -215,6 +217,11 @@ class Attach {
     });
     const response = await Promise.race([send(own, this.tenant), cut]);
     return { response, text: await Promise.race([response.text(), cut]) };
+  }
+
+  // why: the body of a lease call as it is sent: the call's own, in this lease's session.
+  inSession(call: Call): string {
+    return JSON.stringify({ ...call.body, params: { ...call.params, session: this.#session } });
   }
 
   // why: a lease's end cuts whatever call this attach has running, then settles an unsettled open and releases the lease, under leasing's signal alone.
@@ -277,7 +284,7 @@ class Attach {
       return await sendRpc(
         this.upstream,
         method,
-        { ...params, tenantId: this.tenant },
+        { ...params, session: this.#session, tenantId: this.tenant },
         this.tenant,
         ending ?? AbortSignal.any([limit.signal, this.#abort.signal]),
       );
@@ -317,8 +324,10 @@ export class AttachedLeases {
       return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
-    if (classifyCall(call.method, call.params) !== "allocate") {
-      return send(carried(request, call.text), attach.tenant);
+    const kind = classifyCall(call.method, call.params);
+    if (kind !== "allocate") {
+      const lease = kind === "heartbeat" || kind === "release";
+      return send(carried(request, lease ? attach.inSession(call) : call.text), attach.tenant);
     }
     if (request.headers.get(RESTORE_HEADER) === "1") return attach.restore(request, call, send);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
