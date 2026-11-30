@@ -91,6 +91,36 @@ describe("boundFailureMessage", () => {
       max: 200,
       expected: "proxy http://***@proxy.example:8080/x and ftp://***@host",
     },
+    {
+      name: "replaces the user info of a URL with a / in the password, or right after a word character",
+      text: "http://u:p/w@host/x and xhttp://u:p@h2",
+      max: 200,
+      expected: "http://***@host/x and xhttp://***@h2",
+    },
+    {
+      name: "replaces user:password@host with no scheme, and leaves an email address",
+      text: "via bob:secret@proxy:8080 mail bob@example.com",
+      max: 200,
+      expected: "via ***@proxy:8080 mail bob@example.com",
+    },
+    {
+      name: "drops ANSI codes and control characters before the mask, so dropping them cannot rebuild a URL",
+      text: "\u001b[31mhttp://u\u001b[0m:p@h\u001b[0m ht\u0007tp://x:y@z",
+      max: 200,
+      expected: "http://***@h http://***@z",
+    },
+    {
+      name: "ends a first line that nearly fills max with … when later lines are dropped",
+      text: "abcde\nxy",
+      max: 7,
+      expected: "abcde…",
+    },
+    {
+      name: "cuts a first line exactly max long when later lines are dropped",
+      text: "abcdefg\nxy",
+      max: 7,
+      expected: "abcdef…",
+    },
   ])("$name", ({ text, max, expected }) => {
     const bounded = boundFailureMessage(text, max);
     expect(bounded).toBe(expected);
