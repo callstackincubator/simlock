@@ -29,6 +29,7 @@ Seeds and copies (ADR 0061):
 - A seed is judged stale on every provision (its system image, the emulator's version, its launch settings), then destroyed and made again. `listSources` reports the reason, which clears when things match.
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's own copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time. `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
+- A provision's `signal` cancels the seed's make only while no caller without a signal waits for that kind's seed (`ensureSeed` counts as one); the cancel kills the make's emulator, removes its folder and row, and rejects with the signal's reason. A copy that began is never cancelled.
 - A `making` row of an earlier process, or a make's older than any make takes, is swept at the next listing or make of its kind; its emulator is stopped by its path first.
 - `removeComponent` destroys the image's seeds after the uninstall; one that fails stays, listed stale.
 - The driver counts the user's own AVDs that name an image (`foreignDevices`), and core refuses the removal while there are any.
