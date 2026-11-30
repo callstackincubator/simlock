@@ -154,6 +154,7 @@ describe("requireAuth's scope gate", () => {
       ["GET", "/v1/leases/%4C2"],
       ["GET", "/v1/agent-device/../leases/L2"],
       ["GET", "/v1/agent-device-x/rpc"],
+      ["GET", "/v2/agent-device/rpc"],
       ["POST", "/v1/lease-requests"],
       ["GET", "/v1/tokens"],
       ["GET", "/v1/devices"],
