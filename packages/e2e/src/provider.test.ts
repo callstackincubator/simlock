@@ -787,10 +787,13 @@ function exited(exitCode: number): string {
   return `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`;
 }
 
-function sse(response: ServerResponse, parts: readonly string[]): void {
+// why: each part is flushed and the loop yields before the next, so the client can see them as separate chunks.
+async function sse(response: ServerResponse, parts: readonly (string | Buffer)[]): Promise<void> {
   response.writeHead(200, { "content-type": "text/event-stream" });
   response.write(": open\n\n");
-  for (const part of parts) response.write(part);
+  for (const part of parts) {
+    await new Promise<void>((resolve) => response.write(part, () => setImmediate(resolve)));
+  }
   response.end();
 }
 
@@ -833,27 +836,100 @@ afterEach(async () => {
 });
 
 describe("createProvider acquire runs setup", () => {
-  it("runs the command setup's exec sends on this lease's device and ends with its output", async () => {
-    const exec = await execFarm((_call, response) => {
-      sse(response, [output("stdout", "en-US\n"), exited(0)]);
-    });
-    const ios = farm();
-    let seen: unknown;
-    const lease = await provider(ios.load, {
-      url: exec.url,
-      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
-        seen = await device.exec(["spawn", "defaults", "read", "-g"]);
-      },
-    }).acquire(request().request);
-    expect(exec.calls).toEqual([
+  it("runs the command setup's exec sends on this lease's device and ends with its stdout and stderr", async () => {
+    const accented = Buffer.from(output("stdout", "é\n"));
+    const cut = accented.indexOf(0xc3) + 1;
+    const cases: {
+      title: string;
+      platform: "ios" | "android";
+      args: string[];
+      stdin?: string;
+      parts: (string | Buffer)[];
+      body: unknown;
+      result: { stdout: string; stderr: string };
+    }[] = [
       {
-        method: "POST",
-        path: `/v1/leases/${lease.id}/exec`,
-        authorization: "Bearer agent-token",
+        title: "iOS sends tool simctl and leaves stdin out",
+        platform: "ios",
+        args: ["spawn", "defaults", "read", "-g"],
+        parts: [output("stdout", "en-US\n"), exited(0)],
         body: { tool: "simctl", args: ["spawn", "defaults", "read", "-g"] },
+        result: { stdout: "en-US\n", stderr: "" },
       },
-    ]);
-    expect(seen).toEqual({ stdout: "en-US\n", stderr: "" });
+      {
+        title: "Android sends tool adb and the stdin it was given",
+        platform: "android",
+        args: ["shell", "sh"],
+        stdin: "settings put global window_animation_scale 0\n",
+        parts: [exited(0)],
+        body: {
+          tool: "adb",
+          args: ["shell", "sh"],
+          stdin: "settings put global window_animation_scale 0\n",
+        },
+        result: { stdout: "", stderr: "" },
+      },
+      {
+        title: "stdout and stderr are kept apart in order",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [output("stdout", "a"), output("stderr", "b"), output("stdout", "c"), exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "ac", stderr: "b" },
+      },
+      {
+        title: "a message cut across two chunks is read whole",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: ['event: output\ndata: {"chunk":"he', 'llo","stream":"stdout"}\n\n', exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "hello", stderr: "" },
+      },
+      {
+        title: "a multi-byte character cut across two chunks is read whole",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [
+          accented.subarray(0, cut),
+          Buffer.concat([accented.subarray(cut), Buffer.from(exited(0))]),
+        ],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "é\n", stderr: "" },
+      },
+      {
+        title: "comment lines are ignored",
+        platform: "ios",
+        args: ["spawn", "x"],
+        parts: [": keepalive\n\n", output("stdout", "a"), ": keepalive\n\n", exited(0)],
+        body: { tool: "simctl", args: ["spawn", "x"] },
+        result: { stdout: "a", stderr: "" },
+      },
+    ];
+    for (const wanted of cases) {
+      const exec = await execFarm((_call, response) => void sse(response, wanted.parts));
+      let seen: unknown;
+      const lease = await provider(farm().load, {
+        url: exec.url,
+        platform: wanted.platform,
+        setup: async (device: {
+          exec: (args: string[], options?: { stdin: string }) => Promise<unknown>;
+        }) => {
+          seen = await device.exec(
+            wanted.args,
+            wanted.stdin === undefined ? undefined : { stdin: wanted.stdin },
+          );
+        },
+      }).acquire(request({ platform: wanted.platform }).request);
+      expect(exec.calls, wanted.title).toEqual([
+        {
+          method: "POST",
+          path: `/v1/leases/${lease.id}/exec`,
+          authorization: "Bearer agent-token",
+          body: wanted.body,
+        },
+      ]);
+      expect(seen, wanted.title).toEqual(wanted.result);
+    }
   });
 
   it("rejects acquire with the abort's reason at once when the run aborts while setup runs, gives the device back and leases no other", async () => {
