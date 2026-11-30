@@ -1,3 +1,5 @@
+import { dirname, join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { addressField } from "./shared/selectors.js";
@@ -17,6 +19,7 @@ import {
   receivedAllocate,
   rpc,
   sessionFor,
+  sleep,
   setUp,
   type Rig,
 } from "./test-support.js";
@@ -107,5 +110,54 @@ describe("the agent-device front under a handover credential", () => {
       before,
     );
     expect(owner.result).toMatchObject({ ok: true });
+  });
+
+  it("B12: the agent's close ends the handed-over lease and the secret with it, a close after retainOnClose keeps both leases and the secret, and the owner's release ends agent-device's lease by its own id, removes its session folders and refuses the secret", async () => {
+    const attached = async (extra: Record<string, unknown> = {}) => {
+      const rig = await setUp();
+      const { grant, secret } = await handedOver(rig);
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(1, extra), { token: secret });
+      await command(rig, "snapshot", 1, { token: secret });
+      return { l1: grant.lease.id as string, rig, secret };
+    };
+    const refusedStatus = (rig: Rig, secret: string) =>
+      heartbeat(rig, 1, {}, { token: secret }).then((answer) => answer.status);
+
+    const closing = await attached();
+    await command(closing.rig, "close", 1, { token: closing.secret });
+    await expect.poll(async () => (await leases(closing.rig)).length).toBe(0);
+    expect(closing.rig.fake.leases.has(hex(1))).toBe(false);
+    expect(await refusedStatus(closing.rig, closing.secret)).toBe(401);
+
+    const retained = await attached({ retainOnClose: true });
+    await command(retained.rig, "close", 1, { token: retained.secret });
+    await sleep(20);
+    expect((await leases(retained.rig)).map((lease) => lease.id)).toEqual([retained.l1]);
+    expect(retained.rig.fake.leases.has(hex(1))).toBe(true);
+    expect(await refusedStatus(retained.rig, retained.secret)).toBe(200);
+
+    const owned = await attached();
+    const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${owned.l1.replace(/_/gu, "_5f_")}`;
+    const folder = join(
+      dirname(owned.rig.stateDbPath),
+      "agent-device",
+      "sessions",
+      `${tenant}_${hex(1)}`,
+    );
+    await owned.rig.filesystem.mkdirp(folder);
+    await owned.rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: owned.l1 },
+      sessionFor(principals.one),
+    );
+    await expect
+      .poll(() => owned.rig.fake.rpcRequests("agent_device.lease.release").length)
+      .toBe(1);
+    expect(owned.rig.fake.rpcRequests("agent_device.lease.release")[0]).toMatchObject({
+      params: { leaseId: hex(1) },
+      tenant,
+    });
+    await expect.poll(() => owned.rig.filesystem.exists(folder)).toBe(false);
+    expect(await refusedStatus(owned.rig, owned.secret)).toBe(401);
   });
 });
