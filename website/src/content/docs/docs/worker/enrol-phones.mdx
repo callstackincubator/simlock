@@ -53,6 +53,19 @@ Enrol a device in one Simlock installation only. A second installation would uni
    adb devices -l
    ```
 
+   Or let Simlock list the phones plugged in that it has no record of:
+
+   ```sh
+   simlock device attached
+   ```
+
+   ```text
+   ios      00008110-001A2B3C4D5E
+   android  R5CT20ABCDE
+   ```
+
+   With none, it prints `No phone without a record is plugged in.` A platform whose tools fail or take over 8 seconds gets a line, `android: could not list phones: <message>`, and the other platform's phones are still listed. A phone you removed that is still plugged in is listed too. The list holds IDs only. A worker answers it; a gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`. The HTTP API has `GET /v1/attached-phones`.
+
 2. Enrol it, naming the platform:
 
    ```sh
