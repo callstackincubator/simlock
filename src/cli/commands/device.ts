@@ -6,6 +6,7 @@ import type { CommandContext } from "../tree.js";
 
 const DEVICE_USAGE =
   "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
+  "       simlock device tag <id> [<a,b>] [--json]\n" +
   "       simlock device remove <id> [--json]\n";
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
@@ -13,7 +14,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const parsedSubcommand = subcommandOrUsage(argv, context.path, environment.stdout, DEVICE_USAGE);
   if (parsedSubcommand === 0) return 0;
   const { command, flagArgs } = parsedSubcommand;
-  if (command !== "add" && command !== "remove") {
+  if (command !== "add" && command !== "remove" && command !== "tag") {
     throw new UsageError(withHelpHint(`Unknown device command: ${String(command)}`));
   }
   const parsed = parseDeviceArgs(command, flagArgs);
@@ -24,9 +25,11 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const client = await connectDaemonClient(environment, token);
   try {
     const { line, result } =
-      parsed.platform === undefined
-        ? await removeDevice(client, parsed.id)
-        : await addDevice(client, parsed.id, parsed.platform, parsed.tags);
+      command === "tag"
+        ? await tagDevice(client, parsed.id, parsed.tags ?? [])
+        : parsed.platform === undefined
+          ? await removeDevice(client, parsed.id)
+          : await addDevice(client, parsed.id, parsed.platform, parsed.tags);
     environment.stdout.write(`${parsed.json ? JSON.stringify(result) : line}\n`);
     return 0;
   } finally {
@@ -35,7 +38,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
 }
 
 function parseDeviceArgs(
-  command: "add" | "remove",
+  command: "add" | "remove" | "tag",
   argv: readonly string[],
 ):
   | {
@@ -54,6 +57,13 @@ function parseDeviceArgs(
   });
   if (values.help) return "help";
   const [id, ...extra] = values.positionals;
+  if (command === "tag") {
+    const [names, ...surplus] = extra;
+    if (id === undefined || surplus.length > 0) {
+      throw new UsageError(withHelpHint("device tag takes one <id> and one list of names"));
+    }
+    return { id, json: values.json === true, platform: undefined, tags: splitTags(names ?? "") };
+  }
   if (id === undefined || extra.length > 0) {
     throw new UsageError(withHelpHint(`device ${command} takes exactly one <id>`));
   }
@@ -98,6 +108,19 @@ async function removeDevice(
 ): Promise<{ readonly line: string; readonly result: unknown }> {
   const result = await client.removeDevice({ id });
   return { line: describeRemoved(result), result };
+}
+
+async function tagDevice(
+  client: SimlockAdminClient,
+  id: string,
+  tags: readonly string[],
+): Promise<{ readonly line: string; readonly result: unknown }> {
+  const result = await client.tagDevice({ id, tags: [...tags] });
+  return { line: `${esc(result.id)}: ${describeTags(result.tags)}`, result };
+}
+
+function describeTags(tags: readonly string[]): string {
+  return tags.length === 0 ? "no tags" : `tags ${tags.map(esc).join(", ")}`;
 }
 
 function describeRemoved(result: { readonly driverDeviceId: string }): string {

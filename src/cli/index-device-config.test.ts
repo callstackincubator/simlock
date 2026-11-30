@@ -85,6 +85,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(result.connected).toBe(false);
     expect(result.stdout).toBe(
       "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
+        "       simlock device tag <id> [<a,b>] [--json]\n" +
         "       simlock device remove <id> [--json]\n",
     );
   });
