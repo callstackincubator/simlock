@@ -363,6 +363,27 @@ describe("createLeasing with physical devices", () => {
     }
   });
 
+  it("does not grant a phone whose tags were cleared during its presence read, and plans the waiter again for another phone that holds them", async () => {
+    const harness = await createHarness();
+    const first = await enrollModel(harness, "UDID-A", "iPhone 15 Pro", ["public-net"]);
+    const second = await enrollModel(harness, "UDID-B", "iPhone 15 Pro", ["public-net"]);
+    harness.driver.holdPresenceReads("UDID-A");
+
+    const promise = harness.engine.request(
+      physicalRequest,
+      asking("agent", { deviceTags: ["public-net"] }),
+    );
+    await flush();
+    expect(claimKind(harness, first)).toBe("grant");
+    await harness.registry.setPhysicalTags(first.id, []);
+    harness.driver.releasePresenceReads();
+    const result = await outcome(promise);
+
+    expect(result).toMatchObject({ device: { id: second.id } });
+    expect(stateOf(harness, first)).toBe("ready");
+    expect(harness.engine.core.claims.isClaimed(first.id)).toBe(false);
+  });
+
   it("waits for a busy tagged phone and never takes an untagged one, and an older waiter that needs a tag does not hold an untagged phone", async () => {
     const harness = await createHarness();
     const tagged = await enrollModel(harness, "UDID-TAGGED", "iPhone 15 Pro", ["public-net"]);

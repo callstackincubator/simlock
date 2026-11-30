@@ -251,7 +251,7 @@ describe("optional modules: virtual tags", () => {
 });
 
 describe("optional modules: device tags", () => {
-  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it, as is its replay under the same idempotency key, and status.get lists each phone's tags", async () => {
+  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it, as is its replay under the same idempotency key, and a replay of the refused request is CAPABILITY_MISSING too, and status.get and list.get list each phone's tags", async () => {
     const clock = new FakeClock(1_000);
     const phone = { apps: [], class: "phone", model: "iPhone 15 Pro", osVersion: "18.4" } as const;
     const driver = new FakeDriver({
@@ -289,7 +289,12 @@ describe("optional modules: device tags", () => {
     const missing = daemon
       .dispatch(
         "lease.request",
-        { ...physical, requesterId: "missing", requires: ["bank-network", "stream"] },
+        {
+          ...physical,
+          idempotencyKey: "missing-retry",
+          requesterId: "missing",
+          requires: ["bank-network", "stream"],
+        },
         agent,
       )
       .catch((error: unknown) => error);
@@ -315,6 +320,23 @@ describe("optional modules: device tags", () => {
       details: { capabilities: ["bank-network", "stream"] },
       message: "This worker cannot serve bank-network, stream",
     });
+    expect(
+      await daemon
+        .dispatch(
+          "lease.request",
+          {
+            ...physical,
+            idempotencyKey: "missing-retry",
+            requesterId: "missing",
+            requires: ["bank-network", "stream"],
+          },
+          agent,
+        )
+        .catch((error: unknown) => error),
+    ).toMatchObject({
+      code: "CAPABILITY_MISSING",
+      message: "This worker cannot serve bank-network, stream",
+    });
     expect(early).toBe("waiting");
     expect((await waiting).device.driverDeviceId).toBe("UDID-PLAIN");
     expect((await replayed).device.driverDeviceId).toBe("UDID-PLAIN");
@@ -325,6 +347,47 @@ describe("optional modules: device tags", () => {
       ["UDID-PLAIN", ["public-net"]],
       ["UDID-TAGGED", ["public-net"]],
     ]);
+    const listed = (await daemon.dispatch("list.get", { kind: "devices" }, admin)) as {
+      driverDeviceId?: string;
+      tags?: string[];
+    }[];
+    expect(listed.map((device) => [device.driverDeviceId, device.tags])).toEqual([
+      ["UDID-PLAIN", ["public-net"]],
+      ["UDID-TAGGED", ["public-net"]],
+    ]);
+  });
+
+  it("device add --tags and device tag take the worker's own tag names and refuse a module name", async () => {
+    const driver = new FakeDriver({
+      clock: new FakeClock(1_000),
+      physicalDevices: [
+        { apps: [], class: "phone", ids: ["UDID-A"], model: "iPhone 15 Pro", osVersion: "18.4" },
+      ],
+      platform: "ios",
+    });
+    driver.setPhysicalPresence("UDID-A", true);
+    const { daemon } = await start({
+      extra: { drivers: [driver] },
+      modules: definitions(fakeModule({ name: "stream" })),
+      overrides: { tags: ["eu-west"] },
+    });
+
+    const added = await daemon.dispatch(
+      "device.add",
+      { id: "UDID-A", platform: "ios", tags: ["eu-west"] },
+      admin,
+    );
+    const tagged = await daemon.dispatch("device.tag", { id: "UDID-A", tags: ["eu-west"] }, admin);
+    const refusal = await daemon
+      .dispatch("device.tag", { id: "UDID-A", tags: ["stream"] }, admin)
+      .catch((error: unknown) => error);
+
+    expect(added).toMatchObject({ tags: ["eu-west"] });
+    expect(tagged).toMatchObject({ tags: ["eu-west"] });
+    expect(refusal).toMatchObject({
+      code: "BAD_REQUEST",
+      message: 'tags: no module name, "stream" names an optional module',
+    });
   });
 });
 

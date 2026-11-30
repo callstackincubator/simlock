@@ -53,10 +53,12 @@ export class DeviceHandlers {
     return { leaseId: input.leaseId, orientation: input.orientation };
   };
 
-  /** why: ADR 0091 §1: a tag that names a module would hide that module's real state; the contract cannot know the modules. */
+  /** why: ADR 0091 §1: a tag that names a module would hide that module's real state; the contract cannot know the modules. The worker's own tags are among the capability sources and name no module (config refuses it), so they are left out. */
   #refuseModuleTags(tags: readonly string[]): void {
-    const module = tags.find((name) =>
-      this.options.capabilitySources?.some((source) => source.name === name),
+    const module = tags.find(
+      (name) =>
+        !this.options.config.tags.includes(name) &&
+        this.options.capabilitySources?.some((source) => source.name === name),
     );
     if (module !== undefined) {
       throw new DispatchError(

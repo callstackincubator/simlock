@@ -201,7 +201,12 @@ export class AcquisitionWorkflow {
         const current = this.options.registry.snapshot.devices.find(
           (candidate) => candidate.id === device.id,
         );
-        if (!present || !this.options.claims.isActive(claim) || current?.state !== "ready") {
+        if (
+          !present ||
+          !this.options.claims.isActive(claim) ||
+          current?.state !== "ready" ||
+          !fitsPhysical(current, physicalRequestOf(waiter.request, waiter.options.deviceTags))
+        ) {
           absent.add(device.id);
           replan = true;
           return;

@@ -245,6 +245,7 @@ export const deviceRecordSchema = z
     stalled: z.boolean().optional(),
     servesDefaultMode: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true));
 
