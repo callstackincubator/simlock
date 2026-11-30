@@ -744,7 +744,11 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const lease = this.leases.get(leaseId);
     if (lease === undefined) return envelope(id, { data: { released: false }, ok: true });
     if (!this.#anyTenantReleases && lease.tenant !== tenant) {
-      return errorEnvelope(id, { code: "LEASE_NOT_FOUND", message: "lease not found" });
+      return errorEnvelope(id, {
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_SCOPE_MISMATCH" },
+        message: "lease scope mismatch",
+      });
     }
     const keys = ["leaseProvider", "clientId", "deviceKey"] as const;
     if (keys.some((key) => present(lease.scope[key]) && !present(params[key]))) {

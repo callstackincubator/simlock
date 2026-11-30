@@ -101,6 +101,21 @@ export const leaseCases: readonly LeaseCase[] = [
     ],
   },
   {
+    name: "a release naming no tenant and no run, and a release naming another tenant",
+    steps: [
+      { call: allocate(A), expect: { lease: A } },
+      {
+        call: release(A, { runId: undefined, tenantId: undefined }),
+        expect: { code: "UNAUTHORIZED", reason: "LEASE_SCOPE_REQUIRED" },
+      },
+      {
+        call: release(A, { tenantId: "tenant-2" }),
+        expect: { code: "UNAUTHORIZED", reason: "LEASE_SCOPE_MISMATCH" },
+      },
+      { call: release(A), expect: { released: true } },
+    ],
+  },
+  {
     name: "a heartbeat of an unknown id",
     steps: [
       {

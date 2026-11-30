@@ -124,4 +124,13 @@ describe("the routed link's call on a handed-over lease", () => {
     expect(earlier.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
     expect(earlier.link.attachedLease(stale)).toBeUndefined();
   });
+  it("sends nothing of a lease its principal does not own, though the identity carries that lease's scope", async () => {
+    const owned = link(false);
+    const other: Identity = { ...handover, principal: "tok_two" };
+
+    const message = await replied(await owned.link.forward(snapshot(), other));
+
+    expect(message).toBe("lease ended by simlock; run disconnect, then open");
+    expect(owned.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+  });
 });
