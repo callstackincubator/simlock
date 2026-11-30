@@ -141,7 +141,7 @@ export class GatewayUplink {
     } catch (error: unknown) {
       const delayMs = this.#nextDelayMs();
       // why: `warn`, not `error`: a gateway that is down is an expected state for a worker, which
-      // goes on serving its local agents throughout. The `reason` is what tells an operator a
+      // goes on serving its local agents throughout (unless `gateway.localLeases` is `deny`, which refuses new local leases even then). The `reason` is what tells an operator a
       // revoked token apart from an unreachable gateway -- both retry, only one is fixable by
       // waiting.
       this.#logger.warn("Uplink to gateway failed; retrying", {
