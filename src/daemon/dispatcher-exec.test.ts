@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   PassthroughRefusedError,
@@ -8,6 +11,7 @@ import {
   ExecOutputDeliveryStalledError,
   FakeClock,
   NodeProcessRunner,
+  NodeProcessSupervisor,
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
@@ -661,48 +665,82 @@ describe("Dispatcher: device.exec", () => {
     // default, and a short guard would leave one slow child-process spawn on a busy machine
     // between it and a false failure.
 
-    it("delivers every chunk in full, in order, even when one delivery stalls past the exit grace window", async () => {
-      const seen: string[] = [];
-      let releaseFirst!: () => void;
-      const firstDelivery = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
-      const { dispatcher, leaseId } = await withLease({
-        passthroughOverride: realCommand(
-          "process.stdout.write('before-exit-A');" +
-            "setTimeout(() => { process.stdout.write('before-exit-B'); process.exit(0); }, 20);",
-        ),
-        processRunner: new NodeProcessRunner({ exitGraceMs: 300 }),
-      });
+    it("delivers every chunk in full, in order, even when the child starts late and one delivery stalls past the exit grace window", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
+      try {
+        const go = join(folder, "go");
+        const seen: string[] = [];
+        let releaseFirst!: () => void;
+        const firstDelivery = new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        const processRunner = new NodeProcessRunner({
+          exitDeferralCapMs: 30_000,
+          exitGraceMs: 300,
+        });
+        const spawned = vi.spyOn(processRunner, "spawnStreaming");
+        // why: the child writes its second chunk only once the test holds the first, so a slow
+        // start or a busy event loop can neither skip the stalled state nor merge the two chunks;
+        // the 15 s exit is an orphan guard.
+        const { dispatcher, leaseId } = await withLease({
+          passthroughOverride: realCommand(
+            "const fs = require('node:fs');" +
+              "process.stdout.write('before-exit-A');" +
+              "setTimeout(() => process.exit(1), 15000);" +
+              "setInterval(() => { if (fs.existsSync(" +
+              JSON.stringify(go) +
+              ")) { process.stdout.write('before-exit-B'); process.exit(0); } }, 10);",
+          ),
+          processRunner,
+        });
 
-      const pending = dispatcher.dispatch(
-        "device.exec",
-        { args: [], leaseId, tool: "simctl" },
-        session({
-          onOutput: (_stream, chunk) => {
-            seen.push(chunk);
-            // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
-            // this handle used to settle on regardless.
-            return seen.length === 1 ? firstDelivery : undefined;
-          },
-          principal: "tok_agent",
-        }),
-      );
+        const pending = dispatcher.dispatch(
+          "device.exec",
+          { args: [], leaseId, tool: "simctl" },
+          session({
+            onOutput: (_stream, chunk) => {
+              seen.push(chunk);
+              // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
+              // this handle used to settle on regardless.
+              return seen.length === 1 ? firstDelivery : undefined;
+            },
+            principal: "tok_agent",
+          }),
+        );
 
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      let settledEarly = false;
-      void pending.then(() => {
-        settledEarly = true;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        settledEarly,
-        "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
-      ).toBe(false);
+        await vi.waitFor(() => expect(seen).toEqual(["before-exit-A"]), {
+          interval: 10,
+          timeout: 10_000,
+        });
+        writeFileSync(go, "");
+        const child = spawned.mock.results[0]?.value as { readonly pid: number };
+        const supervisor = new NodeProcessSupervisor({
+          platform: process.platform,
+          processRunner,
+        });
+        await vi.waitFor(() => expect(supervisor.isAlive(child.pid)).toBe(false), {
+          interval: 10,
+          timeout: 10_000,
+        });
+        // why: the exit grace starts at the child's exit, so this sleep starts there too; a
+        // correct runner never settles in it, so a slow host cannot fail it.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        let settledEarly = false;
+        void pending.then(() => {
+          settledEarly = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(
+          settledEarly,
+          "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
+        ).toBe(false);
 
-      releaseFirst();
-      await expect(pending).resolves.toEqual({ exitCode: 0 });
-      expect(seen).toEqual(["before-exit-A", "before-exit-B"]);
+        releaseFirst();
+        await expect(pending).resolves.toEqual({ exitCode: 0 });
+        expect(seen).toEqual(["before-exit-A", "before-exit-B"]);
+      } finally {
+        rmSync(folder, { force: true, recursive: true });
+      }
     }, 30_000);
 
     it("fails device.exec loudly, rather than answering a truncated exit code, when a chunk's delivery never resolves", async () => {
