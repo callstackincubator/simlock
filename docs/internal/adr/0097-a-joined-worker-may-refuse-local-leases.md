@@ -1,6 +1,6 @@
 # 0097. A joined worker may refuse local leases
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-11-30
 - **Issue:** [#1966](https://github.com/callstackincubator/simlock/issues/1966) (request [#1247](https://github.com/callstackincubator/simlock/issues/1247)). The key, the error and its message are in the feature's design tables.
 - **Narrows:** [ADR 0005](0005-gateway-and-worker-modes.md) requirement 12
