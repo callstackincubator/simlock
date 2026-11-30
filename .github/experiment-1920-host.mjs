@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { release } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -71,7 +71,6 @@ export const accepts = (port) =>
   });
 
 export const text = (f) => (existsSync(f) ? readFileSync(f, "utf8") : "");
-export const size = (f) => (existsSync(f) ? statSync(f).size : 0);
 export const beats = (f) =>
   text(f)
     .split("\n")
@@ -96,7 +95,7 @@ public static class J {
 '@
 `;
 
-export const jobs = (pids) =>
+const jobs = (pids) =>
   ps(`${jobType}\n@(${pids.join(",")}) | % { "$_=" + [J]::In($_) }`).replace(/\s+/g, " ");
 
 export function hostFacts(adb) {
