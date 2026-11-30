@@ -12,6 +12,7 @@ export interface SimlockDevicesOptions {
   queueMs?: number | undefined;
   installConcurrency?: number | undefined;
   runId?: string | undefined;
+  setup?: ((device: unknown) => unknown) | undefined;
 }
 
 export interface ProviderOptions {
@@ -44,6 +45,7 @@ const KNOWN = new Set([
   "queueMs",
   "installConcurrency",
   "runId",
+  "setup",
 ]);
 
 const DEFAULT_TTL_MS = 180_000;

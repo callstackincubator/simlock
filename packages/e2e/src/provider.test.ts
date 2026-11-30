@@ -1,3 +1,6 @@
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import type { DeviceReleaseContext, DeviceRequest } from "@e2e-dev/mobile";
 import type { createAgentDeviceClient } from "agent-device";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -766,5 +769,90 @@ describe("createProvider release", () => {
       provider(idle.load).release({ id: "0".repeat(32) }, ending()),
     ).resolves.toBeUndefined();
     expect(idle.calls).toEqual([]);
+  });
+});
+
+interface ExecCall {
+  readonly method: string | undefined;
+  readonly path: string | undefined;
+  readonly authorization: string | undefined;
+  readonly body: unknown;
+}
+
+function output(stream: "stdout" | "stderr", chunk: string): string {
+  return `event: output\ndata: ${JSON.stringify({ chunk, stream })}\n\n`;
+}
+
+function exited(exitCode: number): string {
+  return `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`;
+}
+
+function sse(response: ServerResponse, parts: readonly string[]): void {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  response.write(": open\n\n");
+  for (const part of parts) response.write(part);
+  response.end();
+}
+
+// why: the farm's exec route is the only HTTP the package speaks itself, so a real local server answers it.
+async function execFarm(answer: (call: ExecCall, response: ServerResponse) => void): Promise<{
+  url: string;
+  calls: ExecCall[];
+}> {
+  const calls: ExecCall[] = [];
+  const server = createServer((incoming, response) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      const call = {
+        method: incoming.method,
+        path: incoming.url,
+        authorization: incoming.headers.authorization,
+        body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown,
+      };
+      calls.push(call);
+      answer(call, response);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(server);
+  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, calls };
+}
+
+const servers: ReturnType<typeof createServer>[] = [];
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    ),
+  );
+});
+
+describe("createProvider acquire runs setup", () => {
+  it("runs the command setup's exec sends on this lease's device and ends with its output", async () => {
+    const exec = await execFarm((_call, response) => {
+      sse(response, [output("stdout", "en-US\n"), exited(0)]);
+    });
+    const ios = farm();
+    let seen: unknown;
+    const lease = await provider(ios.load, {
+      url: exec.url,
+      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+        seen = await device.exec(["spawn", "defaults", "read", "-g"]);
+      },
+    }).acquire(request().request);
+    expect(exec.calls).toEqual([
+      {
+        method: "POST",
+        path: `/v1/leases/${lease.id}/exec`,
+        authorization: "Bearer agent-token",
+        body: { tool: "simctl", args: ["spawn", "defaults", "read", "-g"] },
+      },
+    ]);
+    expect(seen).toEqual({ stdout: "en-US\n", stderr: "" });
   });
 });
