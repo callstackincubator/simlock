@@ -499,30 +499,38 @@ describe("a poll of the Enrol dialog's list", () => {
     Reflect.deleteProperty(globalThis, "jest");
   });
 
-  it("leaves nothing chosen, and Enrol disabled, when the chosen phone has left the list", async () => {
-    let plugged: readonly { id: string; platform: "ios" | "android" }[] = [
-      { id: "00008110-001A2B3C4D5E", platform: "ios" },
-      { id: "R5CT1234ABC", platform: "android" },
-    ];
-    const view = renderConsole({
-      fakeTimers: true,
-      mode: "worker",
-      path: "/fleet/wrk_1",
-      routes: {
-        "/v1/attached-phones": () => ({ body: attachedPhones({ phones: [...plugged] }) }),
-        "/v1/workers": { body: { workers: [HOST] } },
-      },
-    });
-    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
-    await view.user.click(await within(dialog).findByRole("radio", { name: /R5CT1234ABC/ }));
-    plugged = [{ id: "00008110-001A2B3C4D5E", platform: "ios" }];
+  it.each([
+    ["picked", /R5CT1234ABC/, "R5CT1234ABC", "Android R5CT1234ABC"],
+    ["defaulted", undefined, "00008110-001A2B3C4D5E", "iOS 00008110-001A2B3C4D5E"],
+  ])(
+    "leaves nothing chosen, and Enrol disabled, when the %s phone has left the list",
+    async (_how, pick, gone, label) => {
+      let plugged: readonly { id: string; platform: "ios" | "android" }[] = [
+        { id: "00008110-001A2B3C4D5E", platform: "ios" },
+        { id: "R5CT1234ABC", platform: "android" },
+      ];
+      const view = renderConsole({
+        fakeTimers: true,
+        mode: "worker",
+        path: "/fleet/wrk_1",
+        routes: {
+          "/v1/attached-phones": () => ({ body: attachedPhones({ phones: [...plugged] }) }),
+          "/v1/workers": { body: { workers: [HOST] } },
+        },
+      });
+      await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+      const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
+      if (pick !== undefined) {
+        await view.user.click(await within(dialog).findByRole("radio", { name: pick }));
+      }
+      plugged = plugged.filter((phone) => phone.id !== gone);
 
-    await vi.advanceTimersByTimeAsync(5_000);
-    await waitFor(() => expect(within(dialog).queryByText("Android R5CT1234ABC")).toBeNull());
-    for (const radio of within(dialog).getAllByRole("radio")) expect(radio).not.toBeChecked();
-    expect(within(dialog).getByRole("button", { name: "Enrol" })).toBeDisabled();
-  });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitFor(() => expect(within(dialog).queryByText(label)).toBeNull());
+      for (const radio of within(dialog).getAllByRole("radio")) expect(radio).not.toBeChecked();
+      expect(within(dialog).getByRole("button", { name: "Enrol" })).toBeDisabled();
+    },
+  );
 });
 
 describe("opening Enrol phone…", () => {
@@ -709,6 +717,38 @@ describe("Remove phone", () => {
     });
     expect(await screen.findByText("No devices.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Actions for iPhone 15" })).not.toBeInTheDocument();
+  });
+
+  it("a Retry left from another item's refusal still sends over an open Enrol dialog", async () => {
+    const view = renderConsole({
+      mode: "worker",
+      path: "/fleet/wrk_1?tab=devices",
+      routes: {
+        "/v1/attached-phones": { body: attachedPhones() },
+        "/v1/workers": { body: { workers: [{ ...HOST, devices: [ENROLLED] }] } },
+        "DELETE /v1/devices/*": () => ({
+          body: { error: { code: "DEVICE_IN_USE", message: "in use" } },
+          status: 409,
+        }),
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: "Actions for iPhone 15" }));
+    await view.user.click(screen.getByRole("menuitem", { name: "Remove phone" }));
+    await view.user.click(
+      within(
+        await screen.findByRole("alertdialog", { name: "Remove iPhone 15 (00008110-001A)?" }),
+      ).getByRole("button", { name: "Remove phone" }),
+    );
+    const retry = await within(
+      await screen.findByRole("region", { name: "Notifications" }),
+    ).findByText("Retry", { exact: true });
+    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
+    await screen.findByRole("dialog", { name: "Enrol a phone" });
+
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(view.callsTo("DELETE", "/v1/devices/00008110-001A")).toHaveLength(2),
+    );
   });
 });
 

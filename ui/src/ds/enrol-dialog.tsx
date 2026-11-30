@@ -172,11 +172,14 @@ export function EnrolDialog(props: EnrolDialogProps) {
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [platform, setPlatform] = useState<EnrolInput["platform"]>("ios");
   const [typed, setTyped] = useState("");
-  // why: the first listed phone is chosen until the operator chooses, and a typed id or a platform
-  // is a choice of Another id, so a list that arrives later never replaces either; a chosen phone
-  // that leaves the list leaves nothing chosen and Enrol disabled.
+  const [defaulted, setDefaulted] = useState<string | undefined>(undefined);
+  // why: the first listed phone is chosen until the operator chooses, and is remembered once chosen;
+  // a typed id or a platform is a choice of Another id, so a list that arrives later never replaces
+  // either, and a chosen phone, picked or default, that leaves the list leaves nothing chosen and
+  // Enrol disabled.
   const first = phones[0];
-  const chosen = picked ?? (first ? keyOf(first) : OTHER);
+  if (defaulted === undefined && first !== undefined) setDefaulted(keyOf(first));
+  const chosen = picked ?? defaulted ?? (first ? keyOf(first) : OTHER);
   const phone = phones.find((candidate) => keyOf(candidate) === chosen);
   const typing = chosen === OTHER;
   const send = () => {

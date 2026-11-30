@@ -22,6 +22,7 @@ Session:
 - The live connection asks `session.lost()` when it loses the stream. In a proxy session that is the same check, and its answer is to reconnect at once, back off as for an unreachable daemon, or stop while the session ends.
 - `src/data/mode.ts` reads the daemon's mode and versions once the live connection starts and again after each reconnect. It repeats the read on a timer (`RE_READ_MS`) because the daily update check emits no event. A failed repeat keeps the last values, and the timer stops with the live connection.
 - The worker actions are offered only when `useDaemonMode` says `gateway`; while the mode is unknown the console never guesses it.
+- No device or enrol action is offered unless the mode is `worker`, unknown included.
 
 Reads:
 
@@ -38,6 +39,7 @@ Actions and search:
 
 - An action is described once per kind of item in `src/model/actions.ts` (ADR 0037 §3). A screen never builds one.
 - `useActions().run` (`src/state/actions.ts`) is the one runner: it confirms, writes and notifies, and keeps an in-flight flag per item key, shared by the row, the drawer, the Inbox and the search, so a second click sends nothing.
+- The Enrol dialog's host stays inside `LiveProvider`, unlike the confirm's, because it reads the phone list.
 - A write goes through the same path as a read, but a network error or a timeout on a write throws without asking whether the session ended.
 - The search keeps each read as it stood the first time it settled, so a group fills in once and then never changes while the dialog is open.
 - The palette keeps its highlight by result id. Base UI's Autocomplete keeps an index it resets when the items change, so the listbox is written in `src/ds/`; do not swap it back.
