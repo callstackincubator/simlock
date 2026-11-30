@@ -697,12 +697,15 @@ export type LeaseProgress =
 
 export interface PhysicalRequest {
   readonly platform: Platform;
+  /** why: ADR 0092 §3: the names of `requires` the worker does not serve; a phone fits only when its own tags hold every one. */
+  readonly tags?: readonly string[];
   readonly model?: string;
   readonly class?: DeviceClass;
   readonly osVersion?: string;
 }
 
 export interface FittablePhysical {
+  readonly tags?: readonly string[];
   readonly spec: {
     readonly platform: Platform;
     readonly model: string;
