@@ -131,7 +131,9 @@ platform runs the deferred reclaim (step 21.2).
    cleanup run in flight (scheduled, dry-run or rule-scoped) and every health tick or
    recovery reboot in flight to end; dispose physical watcher.
 5. Settle — later converge steps are skipped; leasing drains the physical
-   watcher and background reclaims; core drains the warm pool.
+   watcher and background reclaims; `leasing.stopCreations()` makes planning start no creation
+   and no eviction; core drains the warm pool, which cancels a creation still inside a driver
+   (an Android seed's make kills its emulator and removes its folder) and waits for the rest.
    Then core shuts down every ready device with no lease (`core.shutdownIdle`, initiator
    `daemon-stop`; leased devices keep running), before any driver is disposed.
 6. Dispose — core and leasing timers, `ComponentInstaller.close`, then leasing stops planning

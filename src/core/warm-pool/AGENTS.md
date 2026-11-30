@@ -23,7 +23,7 @@ Passes:
 - Target and `waiting-request` boots and creations run beside the pass. Every attempted action ends in `kick()`, whether it worked or not.
 - While nuke holds acquisition closed the pool does nothing, and a device shut down then is never booted back unasked. Nuke also clears the learned record, only the platform's kinds when it names one.
 - A device of a platform whose driver was refused at discovery is never proposed, boot or shutdown. It still holds its capacity slot, and `targeted()` still lists it to the reaper.
-- Stop: `close()` at stop start; `drain()` finishes the pass and running boots and starts nothing; `dispose()` cancels the timers.
+- Stop: `close()` at stop start; `drain()` aborts the signal every creation passes to `driver.provision`, then finishes the pass and running boots and starts nothing; `dispose()` cancels the timers. A driver that honours the signal ends its creation with the signal's reason, which is logged (`warm pool creation of a device was cancelled by the stop`) and counts as no failure and wakes no queue; one that ignores it finishes, and the drain waits for it. A boot is never cancelled.
 
 The plan (`evaluate`), in this order: pool off → over budget → the queue → never-leased idle devices → configured targets → learned kinds.
 
