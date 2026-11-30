@@ -86,7 +86,7 @@ heartbeat, release, a command), and a non-RPC call that carries
 and an artifact download. agent-device files uploads and artifacts under
 the caller's tenant and refuses them to another, so an `install` from an
 upload must share its lease's tenant. On a gateway the gateway makes the
-tenant (`gw.<instance>.<principal>.<lease id>`) and the worker uses it as it
+tenant (`gw.<instance>.<principal>.<lease part>`, the lease id when it is 32 hex characters, else a 32-hex hash of it) and the worker uses it as it
 is. The tenant is cut to agent-device's 128 characters with a hash when
 longer, the way the gateway tenant is cut today. A call that names no lease
 keeps the principal's tenant. Two leases never share a session, whatever

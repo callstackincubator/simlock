@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AttachedMap } from "./front/attached-map.js";
 
 import { addressField } from "./shared/selectors.js";
+import { workerTenant } from "./shared/tenant.js";
 import {
   advance,
   heartbeat,
@@ -383,8 +384,8 @@ describe("the agent-device front under a handover credential", () => {
     const rig = await setUp();
     const { grant, secret } = await handedOver(rig);
     const address = grant.device.address as string;
-    // why: the tenant of a worker's call is the principal and the lease id, each with `_` written `_5f_`, joined by a dot.
-    const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${grant.lease.id.replace(/_/gu, "_5f_")}`;
+    // why: the tenant of a worker's call is `workerTenant`: the principal and the lease's hash, as the lease id is not 32 hex characters.
+    const tenant = workerTenant(principals.one, grant.lease.id);
     const token = { token: secret };
     const lastTenant = () => rig.fake.requests.at(-1)?.tenant;
     const listedIds = async (response: Response): Promise<unknown> => {
@@ -531,7 +532,7 @@ describe("the agent-device front under a handover credential", () => {
     await forwarded(rig, () => runCommand(rig, "snapshot", 1, { session: "my-session" }, token));
     const before = rig.fake.rpcRequests("agent_device.lease.release").length;
     const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
-    const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${grant.lease.id.replace(/_/gu, "_5f_")}`;
+    const tenant = workerTenant(principals.one, grant.lease.id);
     const made = [
       join(sessions, hex(1)),
       join(sessions, `${tenant}_${hex(1)}`),

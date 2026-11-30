@@ -6,6 +6,7 @@ import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
 import { FakeAgentDevice } from "../testing.js";
 import { AttachedLeases } from "./attached-lease.js";
 import { AgentDeviceHost } from "./host.js";
+import { workerTenant } from "../shared/tenant.js";
 import { ReleaseScopeRecord } from "./lease-end.js";
 
 const hex = (n: number): string => n.toString(16).padStart(32, "0");
@@ -162,6 +163,22 @@ describe("the attach of a handed-over lease", () => {
     const released = await lost();
     expect(await released.attached.end(granted, new AbortController().signal)).toContain(hex(1));
 
+    // why: agent-device's own answer to a release of an id it does not hold is `{ok: true, released: false}`, which does not confirm the id.
+    const unknown = await lost();
+    unknown.fake.leases.delete(hex(1));
+    const unknownFolders = await unknown.attached.end(granted, new AbortController().signal);
+    expect(unknown.fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+    expect(unknownFolders).toContain(own(1));
+    expect(unknownFolders).not.toContain(hex(1));
+
+    // why: while agent-device is not running no id is accepted or confirmed, so the bare folder stays, though the open was accepted earlier.
+    const stopped = setUp();
+    await stopped.open(1);
+    stopped.fake.setUnavailable("stopped");
+    const stoppedFolders = await stopped.attached.end(granted, new AbortController().signal);
+    expect(stoppedFolders).toContain(own(1));
+    expect(stoppedFolders).not.toContain(hex(1));
+
     const beaten = await lost();
     const heartbeat = new Request(`${beaten.fake.baseUrl}/rpc`, {
       body: JSON.stringify({
@@ -182,6 +199,36 @@ describe("the attach of a handed-over lease", () => {
     );
     beaten.fake.failNextRelease(gone);
     expect(await beaten.attached.end(granted, new AbortController().signal)).toContain(hex(1));
+  });
+
+  it("gives two leases whose ids and sessions spell one folder name through the tenant's escaping folders of their own, so the end of one names none of the other's", async () => {
+    const fake = new FakeAgentDevice();
+    const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
+    const send = (request: Request) => fake.fetch(request);
+    const lease = async (leaseId: string, session: string, n: number) => {
+      const target = { grantedAt: 1_000, leaseId, live: () => true };
+      const own = workerTenant("tok_one", leaseId);
+      await attached.forward(target, allocate(fake, n), own, send);
+      const command = new Request(`${fake.baseUrl}/rpc`, {
+        body: JSON.stringify({
+          id: 5,
+          jsonrpc: "2.0",
+          method: "agent_device.command",
+          params: { command: "snapshot", meta: { leaseId: hex(n) }, session },
+        }),
+        headers: { authorization: `Bearer ${fake.token}`, "content-type": "application/json" },
+        method: "POST",
+      });
+      await attached.forward(target, command, own, send);
+      return target;
+    };
+    const first = await lease("ci", "5f_2_s2", 1);
+    const second = await lease("ci_2", "s2", 2);
+
+    const firstFolders = await attached.end(first, new AbortController().signal);
+    const secondFolders = await attached.end(second, new AbortController().signal);
+
+    expect(firstFolders.filter((folder) => secondFolders.includes(folder))).toEqual([]);
   });
 
   it("counts a release answered as an already gone lease as released, so the next open goes on, and keeps the lease when agent-device refuses the release otherwise", async () => {

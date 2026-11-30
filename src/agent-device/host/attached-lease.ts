@@ -282,7 +282,10 @@ class Attach {
     if (text === undefined) return false;
     const reading = readReply(text);
     if (reading.kind !== "success" && leaseGoneReason(reading) === undefined) return false;
-    if (reading.kind === "success") this.confirm(lease.agentDeviceLeaseId);
+    // why: agent-device answers a release of an id it does not hold as `{ok: true, released: false}`, which shows nothing about whose the id is.
+    if (reading.kind === "success" && reading.result["released"] === true) {
+      this.confirm(lease.agentDeviceLeaseId);
+    }
     if (this.#opened === lease) this.#opened = undefined;
     return true;
   }
