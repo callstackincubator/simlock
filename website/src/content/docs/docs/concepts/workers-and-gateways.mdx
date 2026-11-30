@@ -109,7 +109,7 @@ A drained worker gets no new requests from the gateway. Its leases keep running,
 A joined worker gives its gateway the rights of an operator on that worker. Anyone who controls the gateway, or holds an operator token for it, can lease and release any device on the worker, install and remove runtimes there, and read its configuration. Join a worker only to a gateway you trust as much as the worker itself.
 </Aside>
 
-- **Local agents keep working**, and share the worker's devices with the fleet: a device a local agent holds is not free for the gateway, and the other way round.
+- **Local agents keep working**, unless the worker refuses local leases (see below). They share the worker's devices with the fleet: a device a local agent holds is not free for the gateway, and the other way round.
 - **The worker starts without the gateway.** If the gateway is down, the worker serves local agents, unless it refuses local leases, and keeps trying to join.
 - **The worker's own HTTP API and console stay off.** Use the gateway's. A worker with `gateway.url` set refuses `http.enabled: true`.
 - **One join token belongs to one worker.** The first worker that joins with a token keeps it; any other machine is refused. A reinstalled worker gets a new id and needs a new token.
