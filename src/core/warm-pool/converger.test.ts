@@ -148,7 +148,7 @@ describe("warm pool converger", () => {
     expect(rig.shutdownCalls).toEqual(["a"]);
   });
 
-  it("holds a device through its boot, and boots it again once the boot has committed", async () => {
+  it("holds a boot reservation and a boot claim through the boot, releases both when it commits, and boots it again once the boot has committed", async () => {
     let finish: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       finish = resolve;
@@ -173,8 +173,17 @@ describe("warm pool converger", () => {
 
     expect(rig.bootCalls).toEqual(["shut"]);
 
+    expect(rig.reservations).toHaveLength(1);
+    expect(rig.reservations[0]).toMatchObject({
+      claimedAtBoot: true,
+      released: 0,
+      releasedAtBoot: 0,
+    });
+
     finish();
     await rig.pool.settle();
+    expect(rig.reservations[0]?.released).toBe(1);
+    expect(rig.claims.isClaimed("shut")).toBe(false);
     rig.state.devices = rig.state.devices.map((item) => ({ ...item, state: "shutdown" }));
     await rig.pool.pass();
     await rig.pool.settle();
@@ -182,7 +191,7 @@ describe("warm pool converger", () => {
     expect(rig.bootCalls).toEqual(["shut", "shut"]);
   });
 
-  it("boots a device again after its boot failed", async () => {
+  it("releases the boot reservation and the claim when the boot fails, and boots the device again", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
       boot: async () => {
         throw new Error("boot failed");
@@ -193,6 +202,9 @@ describe("warm pool converger", () => {
     await rig.pool.pass();
     await rig.pool.settle();
 
+    expect(rig.reservations).toHaveLength(1);
+    expect(rig.reservations[0]?.released).toBe(1);
+    expect(rig.claims.isClaimed("shut")).toBe(false);
     const lines = rig.sink.records.filter(
       (record) => record.level === "warn" && record.message.startsWith("warm pool boot"),
     );
@@ -269,7 +281,7 @@ describe("warm pool converger", () => {
     },
   );
 
-  it("boots nothing when the device claim is refused", async () => {
+  it("releases the reservation and boots nothing when the device claim is refused", async () => {
     const rig = harness([device("shut", "shutdown", 1_000)], {
       refuseClaim: true,
       targets: [iphone15],
@@ -279,6 +291,8 @@ describe("warm pool converger", () => {
     await rig.pool.settle();
 
     expect(rig.bootCalls).toEqual([]);
+    expect(rig.reservations).toHaveLength(1);
+    expect(rig.reservations[0]?.released).toBe(1);
     expect(rig.sink.records).toEqual([]);
     expect(rig.kick).not.toHaveBeenCalled();
   });
