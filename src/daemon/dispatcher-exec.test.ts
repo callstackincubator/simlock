@@ -8,6 +8,7 @@ import {
   ExecOutputDeliveryStalledError,
   FakeClock,
   NodeProcessRunner,
+  NodeProcessSupervisor,
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
@@ -660,18 +661,21 @@ describe("Dispatcher: device.exec", () => {
     // default, and a short guard would leave one slow child-process spawn on a busy machine
     // between it and a false failure.
 
-    it("delivers every chunk in full, in order, even when one delivery stalls past the exit grace window", async () => {
+    it("delivers every chunk in full, in order, even when the child starts late and one delivery stalls past the exit grace window", async () => {
       const seen: string[] = [];
       let releaseFirst!: () => void;
       const firstDelivery = new Promise<void>((resolve) => {
         releaseFirst = resolve;
       });
+      const processRunner = new NodeProcessRunner({ exitGraceMs: 300 });
+      const spawned = vi.spyOn(processRunner, "spawnStreaming");
       const { dispatcher, leaseId } = await withLease({
         passthroughOverride: realCommand(
-          "process.stdout.write('before-exit-A');" +
+          "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);" +
+            "process.stdout.write('before-exit-A');" +
             "setTimeout(() => { process.stdout.write('before-exit-B'); process.exit(0); }, 20);",
         ),
-        processRunner: new NodeProcessRunner({ exitGraceMs: 300 }),
+        processRunner,
       });
 
       const pending = dispatcher.dispatch(
@@ -694,6 +698,15 @@ describe("Dispatcher: device.exec", () => {
         settledEarly = true;
       });
       await new Promise((resolve) => setTimeout(resolve, 0));
+      const child = spawned.mock.results[0]?.value as { readonly pid: number };
+      // why: the check below proves something only when the child has exited while the first
+      // chunk's delivery is still pending.
+      const supervisor = new NodeProcessSupervisor({ platform: process.platform, processRunner });
+      const childRunning = supervisor.isAlive(child.pid);
+      expect({ childRunning, firstChunk: seen[0] }).toEqual({
+        childRunning: false,
+        firstChunk: "before-exit-A",
+      });
       expect(
         settledEarly,
         "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
