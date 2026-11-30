@@ -41,6 +41,7 @@ export interface HandoverOperations {
     readonly ownerId: string;
   }): Promise<{ record: HandoverRecord; secret: string }>;
   verify(secret: string): Promise<HandoverRecord | undefined>;
+  remove(id: string): Promise<void>;
 }
 
 export interface HandoverStoreOptions {
@@ -92,6 +93,12 @@ export class HandoverStore implements HandoverOperations {
         );
     });
     return { record, secret };
+  }
+
+  async remove(id: string): Promise<void> {
+    inTransaction(this.#database, () => {
+      this.#database.prepare("DELETE FROM lease_handovers WHERE id = ?").run(id);
+    });
   }
 
   async verify(secret: string): Promise<HandoverRecord | undefined> {

@@ -13,6 +13,7 @@ import type { Role } from "../contract/index.js";
 import type { Identity } from "./identity.js";
 import { AuthError, type AuthConfig, type AuthStrategyDefinition } from "./strategy.js";
 import { authStrategies } from "./strategies/index.js";
+import { UNBOUND_LIVE_LEASES, type LiveLeases } from "./live-leases.js";
 import { AdminSecretManager } from "./admin-secret.js";
 import { AdminAuthenticationFailedError } from "./hello.js";
 import { HandoverStore, handoversOwner, type HandoverOperations } from "./handover-store.js";
@@ -23,6 +24,7 @@ export { AuthError } from "./strategy.js";
 export type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
 export type { Identity } from "./identity.js";
 export type { TokenOperations, TokenRole } from "./tokens.js";
+export type { LiveLease, LiveLeases } from "./live-leases.js";
 export type { HandoverOperations, HandoverRecord } from "./handover-store.js";
 export { authStrategies, handoversOwner, tokensOwner };
 export { AdminAuthenticationFailedError, resolveAgentRole } from "./hello.js";
@@ -59,6 +61,8 @@ export interface Auth {
   ): Promise<UplinkAnswer>;
   readonly tokens: TokenOperations;
   readonly handovers: HandoverOperations;
+  // why: the daemon binds its registry or lease index once it exists, after auth is built before the mode branch.
+  bindLiveLeases(liveLeases: LiveLeases): void;
   readonly adminSecret: { persist(): Promise<void>; remove(): Promise<void> };
 }
 
@@ -83,12 +87,15 @@ export function createAuthFrom(
     secrets: options.secrets,
     path: join(options.dataDirectory, "admin.token"),
   });
+  let liveLeases: LiveLeases = UNBOUND_LIVE_LEASES;
   const strategies = definitions
     .filter((definition) => definition.enabled(options.config))
     .map((definition) =>
       definition.create({
         config: options.config,
         tokens: store,
+        handovers,
+        liveLeases: { liveLease: (leaseId) => liveLeases.liveLease(leaseId) },
         clock: options.clock,
         logger: options.logger,
         keySetFetcher: options.keySetFetcher,
@@ -139,6 +146,10 @@ export function createAuthFrom(
     handovers: {
       create: (lease) => handovers.create(lease),
       verify: (secret) => handovers.verify(secret),
+      remove: (id) => handovers.remove(id),
+    },
+    bindLiveLeases: (bound) => {
+      liveLeases = bound;
     },
     adminSecret: {
       persist: () => adminSecret.persist(),

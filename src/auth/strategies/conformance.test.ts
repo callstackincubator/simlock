@@ -28,7 +28,9 @@ const proxyFixture: Fixture = {
     keySetFetcher.answer({ status: 200, body: keySetBody(proxyKey) });
     return {
       config: authConfigWith(),
-      tokens: { verify: async () => undefined },
+      tokens: { verify: async () => undefined, byId: async () => undefined },
+      handovers: { verify: async () => undefined, remove: async () => undefined },
+      liveLeases: { liveLease: () => ({ state: "unknown" }) },
       clock: new FakeClock(PROXY_NOW),
       logger: new NoopLogger(),
       keySetFetcher,
