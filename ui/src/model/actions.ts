@@ -311,11 +311,36 @@ export interface DeviceActionInput {
   readonly udid?: string;
 }
 
+// why: the states the daemon's `device remove` accepts (ADR 0022); in any other a phone is in use
+// or already gone, and the daemon would refuse.
+const REMOVABLE_STATES: readonly WorkerDevice["state"][] = ["ready", "absent", "quarantined"];
+
+// why: ADR 0095 §2. Only an enrolled phone has a record to remove, `device remove` is for phones
+// only (ADR 0050), and a gateway or an unknown mode never offers it.
 export function deviceActions(
-  _device: DeviceActionInput,
-  _mode: DaemonModeName | undefined,
+  device: DeviceActionInput,
+  mode: DaemonModeName | undefined,
 ): readonly ItemAction[] {
-  return [];
+  if (mode !== "worker" || !device.physical || device.udid === undefined) return [];
+  if (!REMOVABLE_STATES.includes(device.state)) return [];
+  return [
+    {
+      confirm: {
+        body: "Simlock stops leasing it and forgets its app list. Nothing on the phone changes. To use it again, enrol it again; with auto-enroll on, unplug it and plug it back in.",
+        busy: "Removing…",
+        confirm: "Remove phone",
+        title: `Remove ${device.model} (${device.udid})?`,
+      },
+      danger: true,
+      failure: `Couldn't remove ${device.model}`,
+      id: "remove-phone",
+      itemKey: device.key,
+      label: "Remove phone",
+      method: "DELETE",
+      path: `/v1/devices/${encodeURIComponent(device.udid)}`,
+      success: { title: `Removed ${device.model}` },
+    },
+  ];
 }
 
 export interface EnrolActionInput {
