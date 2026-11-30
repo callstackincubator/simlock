@@ -1,6 +1,6 @@
 # 0099. The daemon owns config.json while it runs, and the console edits settings through it
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-11-30
 - **Feature:** #1151 (request #1130). Shapes, messages, limits and the
   console's words are in the feature's design tables.
