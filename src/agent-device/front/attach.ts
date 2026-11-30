@@ -1,0 +1,93 @@
+import type { Identity } from "../../auth/index.js";
+import { frontReply, leaseEndedByHost, workerUnreachable } from "../shared/replies.js";
+import { leaseCallFields, leaseIdOf } from "../shared/rpc.js";
+import {
+  BACKEND_OF_PLATFORM,
+  forwardedBody,
+  holderReply,
+  refusalFor,
+  replyFacts,
+  type AllocateArguments,
+} from "./allocate.js";
+import { exchange, relay, type FrontContext } from "./context.js";
+import type { AdoptableLease } from "./host-link.js";
+
+type Scope = NonNullable<Identity["scope"]>;
+
+function openRequest(
+  { request, call }: AllocateArguments,
+  facts: AdoptableLease,
+  ceiling: number,
+): Request {
+  // why: the open names no platform, so the device decides it and the backend that rents it.
+  const body = forwardedBody(call, facts, facts.address, ceiling);
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    body: JSON.stringify({
+      ...body,
+      params: {
+        ...body.params,
+        backend: BACKEND_OF_PLATFORM[facts.platform],
+        platform: facts.platform,
+      },
+    }),
+    headers,
+    method: "POST",
+    signal: request.signal,
+  });
+}
+
+// why: a handover credential names its lease, so `open` leases nothing: agent-device opens its own lease, under the id the CLI made up, on the handed-over lease's device.
+export async function attach(
+  context: FrontContext,
+  arguments_: AllocateArguments,
+): Promise<Response | undefined> {
+  const { identity, call } = arguments_;
+  const scope = identity.scope as Scope;
+  const refused = refusalFor(call.params, false);
+  if (refused !== undefined) return frontReply(refused, call);
+  const leaseId = leaseIdOf(leaseCallFields(call.params).leaseId) as string;
+  const attachment = context.attached.begin(context, scope);
+  if (attachment === undefined) return undefined;
+  const facts = context.link.attachedLease?.(identity);
+  if (facts === undefined) {
+    context.attached.drop(scope);
+    const seen = await context.link.status(scope.leaseId, identity);
+    return frontReply(
+      seen.state === "unreachable" ? workerUnreachable() : leaseEndedByHost(),
+      call,
+    );
+  }
+  const holder = await context.link.status(scope.leaseId, identity);
+  if (holder.state !== "running" || holder.leaseMaxTtlMs === undefined) {
+    context.attached.drop(scope);
+    return frontReply(holderReply(holder), call);
+  }
+  const reply = await exchange(
+    context,
+    openRequest(arguments_, facts, holder.leaseMaxTtlMs),
+    identity,
+    "allocate",
+    leaseId,
+  );
+  if (reply.reading.kind !== "success") {
+    context.attached.drop(scope);
+    return relay(reply);
+  }
+  attachment.map.add(leaseId, {
+    address: facts.address,
+    bootTarget: facts.target,
+    deadline: facts.ttlDeadline,
+    identity,
+    model: facts.model,
+    physical: facts.physical === true,
+    platform: facts.platform,
+    ...(call.params["retainOnClose"] === true ? { retainOnClose: true } : {}),
+    target: facts.target,
+    ttlMs: facts.ttlMs,
+    ...replyFacts(reply.reading.result),
+  });
+  attachment.open(leaseId);
+  return relay(reply);
+}

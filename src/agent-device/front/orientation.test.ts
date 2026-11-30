@@ -7,6 +7,7 @@ import type { HttpDispatch } from "../../http/dispatcher-session.js";
 import { FakeClock, NoopLogger } from "../../ports/index.js";
 import { FRONT_PREFIX } from "../shared/paths.js";
 import type { FrontContext } from "./context.js";
+import { AttachedMap } from "./attached-map.js";
 import { FrontMap } from "./front-map.js";
 import { createFront } from "./front.js";
 import type { HostLink } from "./host-link.js";
@@ -72,6 +73,7 @@ function rig(options: RigOptions): Rig {
     return Promise.resolve({});
   }) as unknown as HttpDispatch;
   const context: FrontContext = {
+    attached: new AttachedMap(),
     clock,
     dispatch,
     link,

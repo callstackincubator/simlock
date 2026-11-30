@@ -3,6 +3,7 @@ import type { Identity } from "../auth/index.js";
 import type { Clock, Filesystem } from "../ports/index.js";
 import type { ModuleRegistryView, WorkerContext, WorkerModule } from "../modules/index.js";
 import type { AgentDeviceModuleConfig } from "./definition.js";
+import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";
 import { RoutedHostLink, type LinkStatus } from "./front/host-link.js";
 import { Renewals } from "./front/renewals.js";
@@ -42,6 +43,7 @@ function createAgentDeviceEdgeParts(
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
   return {
+    attached: new AttachedMap(),
     leaseEnds: [
       new AgentDeviceLeaseEnd(upstream, simulatorRecord, {
         directory: `${home}/agent-device/sessions`,

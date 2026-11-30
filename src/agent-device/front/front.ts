@@ -22,7 +22,9 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
+import { attach } from "./attach.js";
 import { relay, type FrontContext } from "./context.js";
+import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
@@ -138,7 +140,8 @@ async function routeCall(
   { identity, kind, leaseMaxTtlMs, read, request }: Routed,
 ): Promise<Response> {
   if (kind === "allocate") {
-    const work = allocate(context, { call: read, identity, request }).catch((error: unknown) => {
+    const open = identity.scope === undefined ? allocate : attach;
+    const work = open(context, { call: read, identity, request }).catch((error: unknown) => {
       context.logger.error("agent-device allocate failed", {
         message: errorMessage(error),
       });
@@ -417,6 +420,17 @@ function adoptLeases(context: FrontContext, identity: Identity): void {
   }
 }
 
+// why: a handover identity's calls run against the attached lease's own map, or an empty one while nothing is open, so the owner's entries are never read.
+function scopedContext(context: FrontContext, scope: NonNullable<Identity["scope"]>): FrontContext {
+  return (
+    context.attached.get(scope)?.context ?? {
+      ...context,
+      map: new FrontMap(context.clock),
+      scoped: { leaseId: scope.leaseId, ownerMap: context.map },
+    }
+  );
+}
+
 export function createFront(context: FrontContext): HttpMount {
   return {
     handle: async (request, identity) => {
@@ -425,9 +439,10 @@ export function createFront(context: FrontContext): HttpMount {
       if (identity.role !== "agent") {
         return frontReply(refusal(AGENT_TOKEN_ONLY, 403), isRpc ? { id: null } : undefined);
       }
-      adoptLeases(context, identity);
-      if (isRpc) return handleRpc(context, request, identity);
-      return handlePlain(context, request, identity);
+      const held = identity.scope === undefined ? context : scopedContext(context, identity.scope);
+      adoptLeases(held, identity);
+      if (isRpc) return handleRpc(held, request, identity);
+      return handlePlain(held, request, identity);
     },
     prefix: FRONT_MOUNT,
   };

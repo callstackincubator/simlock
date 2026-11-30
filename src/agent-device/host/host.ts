@@ -4,6 +4,7 @@ import type { Identity } from "../../auth/index.js";
 import type { AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { FRONT_PREFIX, PROXY_BASE_PATH } from "../shared/paths.js";
 import { frontReply, refusal } from "../shared/replies.js";
+import { AttachedLeases, type AttachTarget } from "./attached-lease.js";
 import { recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 import { errorMessage } from "../../shared/index.js";
@@ -99,6 +100,7 @@ export class AgentDeviceHost {
     readonly upstream: AgentDeviceUpstream,
     readonly platforms: readonly AgentDevicePlatform[],
     record: ReleaseScopeRecord = new ReleaseScopeRecord(),
+    private readonly attached: AttachedLeases = new AttachedLeases(),
   ) {
     this.#upstreamFetch = recordingFetch(upstream, record);
     // why: the gateway's first status.get reads this host's status, and must not pay for the proxy module's load.
@@ -131,7 +133,12 @@ export class AgentDeviceHost {
     return tagged === undefined ? null : { tenantId: tagged.tenant };
   }
 
-  async forward(request: Request, identity: Identity, tenant?: string): Promise<Response> {
+  async forward(
+    request: Request,
+    identity: Identity,
+    tenant?: string,
+    attach?: AttachTarget,
+  ): Promise<Response> {
     const status = await this.status();
     if (status.state === "unavailable") throw new Error(status.reason);
     const module = await this.#load();
@@ -153,16 +160,20 @@ export class AgentDeviceHost {
       };
     }
     const proxied = this.#rewrite(request);
-    const tag = this.tag(proxied, identity, tenant);
-    try {
-      const response = await this.#proxy.proxy.handle(proxied);
-      if (new URL(proxied.url).pathname === PREFLIGHT_PATH) {
-        return await this.#withTicketPrefix(response);
+    const proxy = this.#proxy.proxy;
+    const send = async (outgoing: Request): Promise<Response> => {
+      const tag = this.tag(outgoing, identity, tenant);
+      try {
+        const response = await proxy.handle(outgoing);
+        if (new URL(outgoing.url).pathname === PREFLIGHT_PATH) {
+          return await this.#withTicketPrefix(response);
+        }
+        return capped(response);
+      } finally {
+        this.#identities.delete(tag);
       }
-      return capped(response);
-    } finally {
-      this.#identities.delete(tag);
-    }
+    };
+    return attach === undefined ? send(proxied) : this.attached.forward(attach, proxied, send);
   }
 
   #load(): Promise<ProxyModule | undefined> {
