@@ -170,8 +170,20 @@ async function routeCall(
   }
   if (kind === "release") return release(context, identity, read, forwarded);
   const leaseId = leaseOf(kind, read);
-  if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
+  if (leaseId === undefined) return forwardUnleased(context, forwarded, identity, read);
   return runCommand(context, request, identity, read, leaseId);
+}
+
+// why: a command that names no lease (a handover credential's `close`) can still end the leases agent-device names in its reply.
+async function forwardUnleased(
+  context: FrontContext,
+  request: Request,
+  identity: Identity,
+  read: RpcRequest,
+): Promise<Response> {
+  const response = await forwardCommand(context, request, identity, read, undefined);
+  if (!isUnreachableAnswer(response)) releaseEndedLeases(context, identity, response);
+  return response;
 }
 
 async function runCommand(

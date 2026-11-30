@@ -724,6 +724,22 @@ export function leaveOutOfNextListing(
   return { cut: () => cut };
 }
 
+// why: the gateway closes the worker's socket as a network drop does; the worker redials only when its clock moves.
+export async function dropUplink(rig: Rig, member: Member): Promise<void> {
+  const view = await viewOf(rig, member.label);
+  expect(view?.id).toBeDefined();
+  await rig.uplinks.closeWorkerLink(view?.id as string);
+  await vi.waitFor(
+    async () => expect((await viewOf(rig, member.label))?.connection).toBe("disconnected"),
+    { timeout: 10_000 },
+  );
+}
+
+export async function untilConnected(rig: Rig, member: Member): Promise<void> {
+  await advance(rig, 2_000, 500);
+  await untilRead(rig, member);
+}
+
 export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
   await rig.restart();
   // why: the worker's redial delay doubles with each restart in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth restart can outrun.

@@ -64,12 +64,34 @@ interface Held extends Omit<DeviceFacts, "deviceKey" | "name" | "named" | "resto
 // why: an entry a handover identity opened belongs to that handover's one lease and to nobody else the owner's token could be mistaken for; any other identity holds the entries of its own principal.
 export function heldBy(entry: HeldView | undefined, identity: Identity): entry is HeldView {
   if (entry === undefined || entry.identity.principal !== identity.principal) return false;
-  return identity.scope === undefined || entry.simlockLeaseId === identity.scope.leaseId;
+  return identity.scope === undefined || openedUnder(entry, identity.scope);
+}
+
+// why: a lease id the owner chose can be granted again, and an entry of the earlier grant must not pass for the new one's.
+function openedUnder(
+  entry: Pick<HeldView, "identity" | "simlockLeaseId">,
+  scope: NonNullable<Identity["scope"]>,
+): boolean {
+  return (
+    entry.simlockLeaseId === scope.leaseId && entry.identity.scope?.grantedAt === scope.grantedAt
+  );
 }
 
 export class FrontMap {
   readonly #held = new Map<string, Held>();
   readonly #waiting = new Map<string, number>();
+  readonly #opening = new Set<string>();
+
+  // why: a handover credential opens agent-device once at a time, and the open's entry is made only when agent-device answers.
+  beginOpening(simlockLeaseId: string): boolean {
+    if (this.#opening.has(simlockLeaseId)) return false;
+    this.#opening.add(simlockLeaseId);
+    return true;
+  }
+
+  endOpening(simlockLeaseId: string): void {
+    this.#opening.delete(simlockLeaseId);
+  }
 
   startWaiting(leaseId: string): void {
     this.#waiting.set(leaseId, (this.#waiting.get(leaseId) ?? 0) + 1);
@@ -100,13 +122,14 @@ export class FrontMap {
   // why: the entries a handover identity opened are its own, and the owner's token does not list them, so neither sees the other's.
   liveOf(identity: Identity): readonly (HeldView & { readonly leaseId: string })[] {
     this.#prune();
-    const scope = identity.scope?.leaseId;
     return [...this.#held]
       .filter(
         ([, held]) =>
           held.identity.principal === identity.principal &&
           held.endedAt === undefined &&
-          held.simlockLeaseId === scope,
+          (identity.scope === undefined
+            ? held.simlockLeaseId === undefined
+            : openedUnder(held, identity.scope)),
       )
       .map(([leaseId, held]) => ({ ...held, leaseId }));
   }

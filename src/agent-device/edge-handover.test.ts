@@ -3,11 +3,12 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { addressField } from "./shared/selectors.js";
-import { heartbeat } from "./test-edge.js";
+import { heartbeat, setUpWithPhone, track } from "./test-edge.js";
 import {
   allocateParams,
   allocatesReceived,
   command,
+  forwarded,
   granted,
   refused,
   notAvailable,
@@ -18,6 +19,7 @@ import {
   principals,
   receivedAllocate,
   rpc,
+  runCommand,
   sessionFor,
   sleep,
   setUp,
@@ -44,17 +46,25 @@ describe("the agent-device front under a handover credential", () => {
   it("B10: open attaches agent-device on the handed-over lease's device and leases nothing; where agent-device is off the open is the front's not-available reply, and a second open while attached is refused", async () => {
     const rig = await setUp();
     const { grant, secret } = await handedOver(rig);
+    const { platform: _named, ...unnamed } = allocateParams(1);
+    const deviceKey = "ios:mobile:00008110-001A2B3C4D5E";
+    rig.fake.nameDeviceKeyInNextReply(deviceKey);
 
     const answer = await envelopeOf(
-      await rpc(rig, "agent_device.lease.allocate", allocateParams(1), { token: secret }),
+      await rpc(rig, "agent_device.lease.allocate", unnamed, { token: secret }),
     );
 
     expect(answer.result).toMatchObject({ ok: true });
     expect(await leases(rig)).toHaveLength(1);
     expect(receivedAllocate(rig, 1)).toMatchObject({
       [addressField("ios")]: grant.device.address,
+      backend: "ios-instance",
       leaseId: hex(1),
+      platform: "ios",
     });
+    await forwarded(rig, () =>
+      runCommand(rig, "snapshot", 1, { meta: { deviceKey } }, { token: secret }),
+    );
 
     const second = await envelopeOf(
       await rpc(rig, "agent_device.lease.allocate", allocateParams(2), { token: secret }),
@@ -63,6 +73,66 @@ describe("the agent-device front under a handover credential", () => {
       refusal(`refused: lease ${grant.lease.id} is already open in agent-device; close it first`),
     );
     expect(allocatesReceived(rig)).toHaveLength(1);
+
+    const racing = await setUp();
+    const raced = await handedOver(racing);
+    racing.fake.holdAllocate();
+    const opening = track(
+      rpc(racing, "agent_device.lease.allocate", allocateParams(1), { token: raced.secret }),
+    );
+    await expect.poll(() => allocatesReceived(racing, 1).length).toBe(1);
+    const other = track(
+      rpc(racing, "agent_device.lease.allocate", allocateParams(2), { token: raced.secret }),
+    );
+    await expect.poll(() => other.done()).toBe(true);
+    const meanwhile = await envelopeOf(await other.promise);
+    expect(meanwhile.error).toMatchObject(
+      refusal(
+        `refused: lease ${raced.grant.lease.id} is already open in agent-device; close it first`,
+      ),
+    );
+    racing.fake.letAllocateGo();
+    expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
+    expect(allocatesReceived(racing)).toHaveLength(1);
+
+    const hungUp = await setUp();
+    const dropped = await handedOver(hungUp);
+    hungUp.fake.holdAllocate();
+    const hangUp = new AbortController();
+    const waiting = track(
+      rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
+        signal: hangUp.signal,
+        token: dropped.secret,
+      }),
+    );
+    await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
+    hangUp.abort();
+    await waiting.promise.catch(() => undefined);
+    await sleep(50);
+    hungUp.fake.letAllocateGo();
+    await expect.poll(() => hungUp.fake.leases.has(hex(1))).toBe(false);
+    const retried = await envelopeOf(
+      await rpc(hungUp, "agent_device.lease.allocate", allocateParams(2), {
+        token: dropped.secret,
+      }),
+    );
+    expect(retried.result).toMatchObject({ ok: true });
+
+    const lost = await setUp();
+    const mute = await handedOver(lost);
+    lost.fake.answerNextAllocateWith("<html>bad gateway</html>");
+    const noReply = await envelopeOf(
+      await rpc(lost, "agent_device.lease.allocate", allocateParams(1), { token: mute.secret }),
+    );
+    expect(noReply.error?.data?.code).toBe("COMMAND_FAILED");
+    expect(lost.fake.rpcRequests("agent_device.lease.release")).toMatchObject([
+      { params: { leaseId: hex(1) } },
+    ]);
+    expect(await leases(lost)).toHaveLength(1);
+    const again = await envelopeOf(
+      await rpc(lost, "agent_device.lease.allocate", allocateParams(2), { token: mute.secret }),
+    );
+    expect(again.result).toMatchObject({ ok: true });
 
     const off = await setUp();
     const away = await handedOver(off);
@@ -96,6 +166,13 @@ describe("the agent-device front under a handover credential", () => {
       rig,
       () => command(rig, "snapshot", 2, agent),
       `refused: lease ${hex(2)} is not one of yours`,
+      403,
+    );
+    await refused(
+      rig,
+      () => rpc(rig, "agent_device.lease.allocate", allocateParams(2), agent),
+      `refused: lease ${hex(2)} is not one of yours`,
+      403,
     );
     await command(rig, "devices", undefined, agent);
     rig.clock.advance(100_000);
@@ -110,6 +187,29 @@ describe("the agent-device front under a handover credential", () => {
       before,
     );
     expect(owner.result).toMatchObject({ ok: true });
+
+    const phones = await setUpWithPhone();
+    const phone = await phones.daemon.dispatch(
+      "lease.request",
+      { model: "Pixel 8", physical: true, platform: "android", requesterId: "coordinator" },
+      sessionFor(principals.one),
+    );
+    const { secret: phoneSecret } = await phones.daemon.dispatch(
+      "lease.handover",
+      { leaseId: phone.lease.id },
+      sessionFor(principals.one),
+    );
+    await rpc(phones, "agent_device.lease.allocate", allocateParams(1, { platform: "android" }), {
+      token: phoneSecret,
+    });
+    await command(phones, "snapshot", undefined, { token: phoneSecret });
+    expect(phones.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+    expect(
+      phones.phone
+        .rpcRequests("agent_device.command")
+        .filter((request) => request.params?.["command"] === "snapshot"),
+    ).toHaveLength(1);
+    expect(phones.fake.rpcRequests("agent_device.command")).toEqual([]);
   });
 
   it("B12: the agent's close ends the handed-over lease and the secret with it, a close after retainOnClose keeps both leases and the secret, and the owner's release ends agent-device's lease by its own id, removes its session folders and refuses the secret", async () => {
@@ -136,6 +236,25 @@ describe("the agent-device front under a handover credential", () => {
     expect(retained.rig.fake.leases.has(hex(1))).toBe(true);
     expect(await refusedStatus(retained.rig, retained.secret)).toBe(200);
 
+    const restored = await attached({ retainOnClose: true });
+    restored.rig.fake.restart();
+    expect((await heartbeat(restored.rig, 1, {}, { token: restored.secret })).status).toBe(200);
+    await command(restored.rig, "snapshot", 1, { token: restored.secret });
+    await command(restored.rig, "close", 1, { token: restored.secret });
+    await sleep(20);
+    expect((await leases(restored.rig)).map((lease) => lease.id)).toEqual([restored.l1]);
+
+    const unnamed = await attached();
+    unnamed.rig.fake.streamNextCommand([
+      `${JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        result: { command: "close", data: { endedLeases: [{ leaseId: hex(1) }] }, ok: true },
+      })}\n`,
+    ]);
+    await command(unnamed.rig, "close", undefined, { token: unnamed.secret });
+    await expect.poll(async () => (await leases(unnamed.rig)).length).toBe(0);
+
     const owned = await attached();
     const tenant = `${principals.one.replace(/_/gu, "_5f_")}.${owned.l1.replace(/_/gu, "_5f_")}`;
     const folder = join(
@@ -159,6 +278,24 @@ describe("the agent-device front under a handover credential", () => {
     });
     await expect.poll(() => owned.rig.filesystem.exists(folder)).toBe(false);
     expect(await refusedStatus(owned.rig, owned.secret)).toBe(401);
+
+    // why: the owner chose the lease id, so it can be granted again, and the new grant's open is its own.
+    owned.rig.clock.advance(1_000);
+    const owner = sessionFor(principals.one);
+    const again = await owned.rig.daemon.dispatch(
+      "lease.request",
+      { leaseId: owned.l1, model: "iPhone 16", platform: "ios", requesterId: "coordinator" },
+      owner,
+    );
+    const { secret } = await owned.rig.daemon.dispatch(
+      "lease.handover",
+      { leaseId: again.lease.id },
+      owner,
+    );
+    const reopened = await envelopeOf(
+      await rpc(owned.rig, "agent_device.lease.allocate", allocateParams(1), { token: secret }),
+    );
+    expect(reopened).toMatchObject({ result: { ok: true } });
   });
 
   it("B13: after a worker restart nothing of the owner's is adopted under the handover credential, its calls naming the old open are refused, open attaches again, and the owner's own lease still renews", async () => {
@@ -173,11 +310,13 @@ describe("the agent-device front under a handover credential", () => {
       rig,
       () => command(rig, "snapshot", 1, { token: secret }),
       `refused: lease ${hex(1)} is not one of yours`,
+      403,
     );
     await refused(
       rig,
       () => command(rig, "snapshot", 2, { token: secret }),
       `refused: lease ${hex(2)} is not one of yours`,
+      403,
     );
     const again = await envelopeOf(
       await rpc(rig, "agent_device.lease.allocate", allocateParams(3), { token: secret }),

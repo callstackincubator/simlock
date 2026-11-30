@@ -72,14 +72,16 @@ export class RoutedHostLink implements HostLink {
     private readonly registry: ModuleRegistryView,
   ) {}
 
-  async status(leaseId?: string): Promise<LinkStatus> {
-    const role = leaseId === undefined ? undefined : this.#roles.get(leaseId);
+  async status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
+    const held = identity?.scope?.leaseId ?? leaseId;
+    const role = held === undefined ? undefined : this.#roles.get(held);
     if (role !== "phones") return this.hosts.simulators.status();
     return this.#phoneStatus();
   }
 
   async forward(request: Request, identity: Identity, leaseId?: string): Promise<Response> {
-    const role = await this.#roleOf(request, leaseId);
+    // why: a handover identity's role is kept under its one lease, whatever agent-device lease id each call names, so the lease's end forgets it.
+    const role = await this.#roleOf(request, identity.scope?.leaseId ?? leaseId);
     if (role === "phones") {
       const status = await this.#phoneStatus();
       if (status.state === "unavailable") {

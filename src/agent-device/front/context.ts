@@ -199,6 +199,10 @@ export async function listLeases(context: FrontContext, identity: Identity) {
       timeout,
     ]);
     return leases.map((lease) => ({ id: lease.id, ttlDeadline: lease.ttlDeadline }));
+  } catch (error) {
+    // why: a handover credential whose lease ended is refused as unknown, and a list that answers nothing is how the map learns its entries ended.
+    if (identity.scope !== undefined && mapError(error).code === "UNAUTHENTICATED") return [];
+    throw error;
   } finally {
     if (timer !== undefined) context.clock.cancel(timer);
   }

@@ -5,6 +5,7 @@ import {
   allocate,
   allocatesReceived,
   command,
+  dropUplink,
   envelopeOf,
   first,
   fleetLeases,
@@ -14,6 +15,8 @@ import {
   restarted,
   sessionFor,
   setUp,
+  untilConnected,
+  type Member,
   workerLeases,
   type Rig,
 } from "./test-gateway.js";
@@ -67,11 +70,22 @@ describe(
       expect((await heartbeat(rig, 1, {}, agent)).status).toBe(401);
     });
 
-    it("B13: after a gateway restart an open attaches again and releases the worker's earlier agent-device lease first", async () => {
-      const rig = await setUp();
-      const member = first(rig);
+    it("B13: with the worker's uplink down an open answers try again, and after a gateway restart an open attaches again and releases the worker's earlier agent-device lease first", async () => {
+      const rig = await setUp({ workers: [{ label: "w1" }, { label: "w2" }] });
       const { secret } = await handedOver(rig);
       const agent = { token: secret };
+      const holders = await Promise.all(
+        rig.members.map(async (m) => ((await workerLeases(m)).length > 0 ? m : undefined)),
+      );
+      const member = holders.find((m) => m !== undefined) as Member;
+
+      await dropUplink(rig, member);
+      const down = await envelopeOf(await allocate(rig, 1, {}, agent));
+      expect(down.result).toBeUndefined();
+      expect(down.error).toMatchObject({
+        data: { details: { reason: "WORKER_UNREACHABLE" }, retriable: true },
+      });
+      await untilConnected(rig, member);
       await allocate(rig, 1, {}, agent);
 
       await restarted(rig, member, 1);
