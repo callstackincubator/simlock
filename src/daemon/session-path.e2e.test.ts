@@ -400,6 +400,7 @@ describe("the session path", () => {
     };
     const first = await lease("a");
     const second = await lease("b");
+    const third = await lease("c");
     const handover = async (leaseId: string) => {
       const made = await owner.request("lease.handover", { leaseId });
       expect(made.ok, JSON.stringify(made.error)).toBe(true);
@@ -419,6 +420,10 @@ describe("the session path", () => {
     expect((await handed.request("lease.handover", { leaseId: first })).error).toMatchObject({
       code: "FORBIDDEN",
     });
+
+    await owner.request("lease.release", { leaseId: third });
+    await handed.request("identity.get");
+    expect(handed.frames.filter((frame) => frame.push !== undefined)).toEqual([]);
 
     await owner.request("lease.release", { leaseId: first });
     expect((await handed.request("lease.get", { leaseId: first })).error).toMatchObject({

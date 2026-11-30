@@ -6,6 +6,12 @@ import type { IpcConnection, Logger } from "../ports/index.js";
 import type { SeedKind } from "./dispatch.js";
 import { type Connection, parseOutput, writeFrame } from "./server-connection.js";
 
+// why: a handover session shares its owner's principal but is held to one lease (ADR 0098 §2), so a push about another lease never reaches it.
+function reachesLease(connection: Connection, leaseId: string): boolean {
+  const scope = connection.session?.scope;
+  return scope === undefined || scope.leaseId === leaseId;
+}
+
 interface ConnectionPushesOptions {
   readonly connections: ReadonlySet<Connection>;
   readonly eventBus: EventBus;
@@ -178,7 +184,7 @@ export class ConnectionPushes {
       // (see `selfInitiatedReleases`'s comment) -- every other connection sharing the owner
       // still gets pushed, which is the owner-routed fan-out this PR adds.
       if (connection.selfInitiatedReleases.delete(leaseId)) continue;
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId)) continue;
       void this.#pushLeaseLost(connection.socket, { deviceId, leaseId, reason });
     }
   }
@@ -200,7 +206,7 @@ export class ConnectionPushes {
 
   notifyDeviceUnhealthy(leaseId: string, deviceId: string, ownerId: string): void {
     for (const connection of this.options.connections) {
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId)) continue;
       void this.#pushDeviceUnhealthy(connection.socket, { deviceId, leaseId, reason: "crashed" });
     }
   }
@@ -227,7 +233,7 @@ export class ConnectionPushes {
     ownerId: string,
   ): void {
     for (const connection of this.options.connections) {
-      if (connection.principal !== ownerId) continue;
+      if (connection.principal !== ownerId || !reachesLease(connection, leaseId)) continue;
       void this.#pushDeviceRecovered(connection.socket, { attempts, deviceId, leaseId });
     }
   }
