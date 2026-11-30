@@ -176,13 +176,11 @@ export function readReply(text: string, call?: CallClass): ReplyReading {
   return { kind: "unusable" };
 }
 
-const LEASE_GONE_REASONS = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
-
 export function leaseGoneReason(reading: ReplyReading): string | undefined {
   return reading.kind === "error" &&
     reading.code === "UNAUTHORIZED" &&
     reading.reason !== undefined &&
-    LEASE_GONE_REASONS.has(reading.reason)
+    LEASE_GONE.has(reading.reason)
     ? reading.reason
     : undefined;
 }
