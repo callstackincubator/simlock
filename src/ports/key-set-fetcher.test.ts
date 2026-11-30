@@ -38,10 +38,15 @@ describe("NodeKeySetFetcher against a real server", () => {
     expect(requested).toEqual(["/keys"]);
   });
 
-  it("ends a request the server never answers when its signal aborts", async () => {
+  it("ends a request its server receives late and never answers when its signal aborts", async () => {
     let received = false;
     const base = await serve(() => {
       received = true;
+    });
+    // why: a loaded host stops the process for longer than any fixed wait, between the
+    // connection and the request.
+    server?.once("connection", () => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     });
     const controller = new AbortController();
 
