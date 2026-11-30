@@ -136,21 +136,25 @@ export function createProvider(
       };
       await installAll(on, request, options.extraApps);
       const setupStarted = Date.now();
-      await options.setup?.({
-        platform: options.platform,
-        deviceId,
-        leaseId: lease.leaseId,
-        app: request.app,
-        signal: request.signal,
-        log: request.log,
-        exec: createExec({
-          url: options.url,
-          token: options.token,
+      try {
+        await options.setup?.({
+          platform: options.platform,
+          deviceId,
           leaseId: lease.leaseId,
-          tool: options.platform === "ios" ? "simctl" : "adb",
+          app: request.app,
           signal: request.signal,
-        }),
-      });
+          log: request.log,
+          exec: createExec({
+            url: options.url,
+            token: options.token,
+            leaseId: lease.leaseId,
+            tool: options.platform === "ios" ? "simctl" : "adb",
+            signal: request.signal,
+          }),
+        });
+      } catch (error) {
+        throw new DeviceSetupFailed(messageOf(error), deviceId, error, "setup");
+      }
       if (options.setup !== undefined) {
         request.log(`simlock: setup done in ${String(Date.now() - setupStarted)} ms`);
       }
@@ -180,7 +184,7 @@ export function createProvider(
     } catch (first) {
       if (!(first instanceof DeviceSetupFailed)) throw first;
       request.log(
-        `simlock: install on ${first.deviceId} failed (${first.message}); leasing another device`,
+        `simlock: ${first.step} on ${first.deviceId} failed (${first.message}); leasing another device`,
       );
       try {
         return await leaseOnce(request, 1, deadline);
