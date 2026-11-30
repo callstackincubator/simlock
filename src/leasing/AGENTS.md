@@ -45,6 +45,7 @@ Ending a lease:
 Holds, stop and start:
 
 - `holdForUpdate()` is apart from `beginMaintenance`, so the warm pool and reclaim go on: nuke stops them, an update does not. It refuses every request not provisioning right now; one already provisioning is granted. Renew and release never go through admission.
+- `stopCreations()` runs in the daemon's stop before the warm pool drains and nothing clears it: from then on a plan to create a device or evict one is given back (its reservation or claim released) and starts nothing, while a plan that grants a ready device or boots a shut-down one runs as before. A creation already under way ends in a grant.
 - `settleAcquisitions()` stops planning for good and waits for every request already provisioning or booting. The daemon calls it in `dispose` before any driver is disposed, so a stop never disposes a driver under a running boot (#1200).
 - A daemon start fails every request the previous process left open, as `daemon-restarted`.
 - The gateway forwards renews; it runs no timers of its own.

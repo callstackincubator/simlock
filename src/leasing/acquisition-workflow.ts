@@ -319,6 +319,10 @@ export class AcquisitionWorkflow {
       this.options.outcomes.defer(waiter, blockedReason(plan));
       return undefined;
     }
+    if (this.refusedByStop(operation)) {
+      releasePlanResources(operation);
+      return undefined;
+    }
     // why: a refusal means the queue has just rejected this waiter at its deadline, so the device
     // work this plan stands for would run for a requester who was already answered. The plan holds
     // a capacity reservation or a device claim, so it gives those back here rather than at a
@@ -328,6 +332,16 @@ export class AcquisitionWorkflow {
       return undefined;
     }
     return operation;
+  }
+
+  /** why: after the stop closes creations, a plan that makes or evicts a device starts nothing, and the plan gives its reservation or claim back. */
+  private refusedByStop(operation: { readonly kind: string }): boolean {
+    return (
+      this.options.gates.stopCreations &&
+      (operation.kind === "provision" ||
+        operation.kind === "evict-running" ||
+        operation.kind === "evict-managed")
+    );
   }
 
   async decideGrantReady(

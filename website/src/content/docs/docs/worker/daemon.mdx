@@ -36,7 +36,7 @@ Daemon stopping
 With no daemon running, `stop` prints `Daemon not running` and exits 0. It never starts a daemon.
 
 - **Stopping ends no lease.** It shuts down every device that has no lease. Leased devices keep running, and the next daemon picks them up.
-- **`stop` returns once the daemon has exited.** The daemon first finishes the work it started. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
+- **`stop` returns once the daemon has exited.** The daemon first finishes the work it started, except a seed the warm pool is making: it cancels that make, stops its emulator and removes what it left. After 300 seconds the command gives up with `SERVICE_FAILED`. Commands sent in the meantime fail with `DAEMON_STOPPING`.
 
 To restart, for example after `simlock config set`:
 
