@@ -10,7 +10,7 @@ export function run(cmd, args, opts = {}) {
   return `exit=${r.status}${failure} ${`${r.stdout}${r.stderr}`.trim()}`;
 }
 
-export function ps(script) {
+function ps(script) {
   const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
     timeout: 60_000,
