@@ -113,7 +113,14 @@ function targetsByName<T>(
 }
 
 // why: a module's lease route is `/v1/leases/:id/<name>`; these are the sub-routes the HTTP app registers itself, and a module may not take one.
-const CORE_LEASE_SUBROUTES: readonly string[] = ["exec", "files", "renew", "rotate"];
+const CORE_LEASE_SUBROUTES: readonly string[] = [
+  "events",
+  "exec",
+  "files",
+  "handovers",
+  "renew",
+  "rotate",
+];
 
 // why: doctor.run has no client time limit, so this bounds how long a slow module can hold a doctor run or the start's reconcile.
 const FINDINGS_DEADLINE_MS = 15_000;

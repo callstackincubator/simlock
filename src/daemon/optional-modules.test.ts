@@ -421,8 +421,8 @@ describe("optional modules: HTTP routes", () => {
     );
   });
 
-  it("a module named like a core lease sub-route (renew, exec, rotate, files) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
-    for (const name of ["renew", "exec", "rotate", "files"]) {
+  it("a module named like a core lease sub-route (renew, exec, rotate, files, events, handovers) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
+    for (const name of ["renew", "exec", "rotate", "files", "events", "handovers"]) {
       await expect(start({ modules: definitions(fakeModule({ name })) })).rejects.toThrow(name);
     }
 
