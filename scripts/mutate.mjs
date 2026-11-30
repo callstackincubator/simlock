@@ -227,7 +227,7 @@ function described({ path, location: { start, end }, mutatorName, replacement, s
 // that imports a barrel re-exporting a mutated file counts when it sits in that barrel's
 // directory; tests elsewhere import the barrel as callers and are left to the wide pass. A
 // mutated file that only re-exports has no mutant, so its importers are not taken for it. The
-// test files are vitest.mutate.config.ts's unit set.
+// test files are vitest.mutate.config.ts's unit and ui-dom sets.
 function nearTests(files) {
   const reExport = /^\s*export\s+(?:type\s+)?(?:\*|\{[^}]*\})\s+from\s+["'](\.[^"']+)["'];?/gm;
   const importLine = /^\s*import\s[^;]*?from\s+["'][^"']+["'];?/gm;
