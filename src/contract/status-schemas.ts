@@ -156,6 +156,9 @@ const CATALOG_IMAGES_MAX = 1024;
 const CATALOG_CUSTOM_MODELS_MAX = CATALOG_ALIASED_MODELS_MAX;
 
 const CATALOG_SLIM_CATEGORIES_MAX = 32;
+const CATALOG_VIRTUAL_TAGS_MAX = 8;
+
+export const capabilityNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 /**
  * why: the list bounds above, for a producer that merges lists the schema checked one by one: a
@@ -330,6 +333,8 @@ export const platformCatalogSchema = z.object({
   defaultImageTag: imageTagSchema.optional(),
   /** why: ADR 0084 §3: `false` says this worker serves only enrolled physical devices of the platform; absent means it makes virtual devices. */
   virtualDevices: z.literal(false).optional(),
+  /** why: ADR 0092 §2: the tags every virtual device of this platform on the worker carries; sent only when there are some, so a worker from before it means none. */
+  virtualTags: z.array(capabilityNameSchema).max(CATALOG_VIRTUAL_TAGS_MAX).optional(),
 });
 
 /**
@@ -384,7 +389,6 @@ export function fitPlatformCatalog<
         }),
   } as unknown as Entry;
 }
-export const capabilityNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 const protocolRangeShapeSchema = z.object({ min: z.number().int(), max: z.number().int() });
 

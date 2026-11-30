@@ -107,3 +107,63 @@ describe("has-capabilities' reason", () => {
     });
   });
 });
+
+describe("virtual tags in routing", () => {
+  const policy = createRoutingPolicy("warm-then-free");
+  const ANDROID = { model: "Pixel 9", platform: "android" as const, requires: ["bank-network"] };
+  const catalogWith = (tags: { readonly android?: string[]; readonly ios?: string[] }) =>
+    catalogFixture([
+      {
+        models: ["Pixel 9"],
+        platform: "android",
+        runtimes: ["35"],
+        ...(tags.android === undefined ? {} : { virtualTags: tags.android }),
+      },
+      {
+        models: ["iPhone 17"],
+        platform: "ios",
+        runtimes: ["26.0"],
+        ...(tags.ios === undefined ? {} : { virtualTags: tags.ios }),
+      },
+    ]).platforms;
+  const worker = (id: string, tags: { android?: string[]; ios?: string[] }) =>
+    view(id, [], { catalog: catalogWith(tags) });
+
+  it("a virtual request with requires is placed on a worker whose platform carries every name, fails CAPABILITY_MISSING where none does, and waits for a busy or unread one", () => {
+    const tagged = worker("wrk_b", { android: ["bank-network"] });
+    const untagged = worker("wrk_a", {});
+    const iosOnly = worker("wrk_c", { ios: ["bank-network"] });
+    const capacity = statusFixture().capacity;
+    const busy = {
+      ...tagged,
+      capacity: { ...capacity, android: { ...capacity.android, maxRunning: 0 } },
+    };
+    const { catalog: _catalog, catalogReadAt: _readAt, ...unread } = tagged;
+    const physical = {
+      model: "iPhone 17",
+      physical: true as const,
+      platform: "ios" as const,
+      requires: ["bank-network"],
+    };
+
+    expect(policy.select(ANDROID, [untagged, tagged])).toMatchObject({ workerId: "wrk_b" });
+    expect(policy.assess(ANDROID, [untagged, tagged]).kind).toBe("route-or-wait");
+    expect(policy.assess(ANDROID, [untagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    const both = { ...ANDROID, requires: ["bank-network", "eu-west"] };
+    expect(policy.assess(both, [tagged])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    expect(
+      policy.select(both, [tagged, worker("wrk_e", { android: ["bank-network", "eu-west"] })]),
+    ).toMatchObject({ workerId: "wrk_e" });
+    expect(policy.assess(ANDROID, [iosOnly])).toMatchObject({ code: "CAPABILITY_MISSING" });
+    expect(policy.select(ANDROID, [untagged, busy])).toBeUndefined();
+    expect(policy.assess(ANDROID, [untagged, busy]).kind).toBe("route-or-wait");
+    expect(policy.assess(ANDROID, [untagged, unread as WorkerView]).kind).toBe("route-or-wait");
+    const phone = {
+      ...worker("wrk_d", { ios: ["bank-network"] }),
+      devices: [physicalDeviceFixture("dev_p", "ready", { model: "iPhone 17" })],
+    };
+    expect(policy.assess(physical, [phone])).toMatchObject({
+      code: "CAPABILITY_MISSING",
+    });
+  });
+});

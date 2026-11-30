@@ -156,11 +156,13 @@ export function defaultConfig(
       defaultModels: {},
       modes: ["slim", "full"],
       virtualDevices: true,
+      virtualTags: [],
     },
     android: {
       ...driverDefaults(driverSections, "android"),
       defaultModels: {},
       virtualDevices: true,
+      virtualTags: [],
     },
     gateway: {
       disconnectedRetentionMs: DEFAULT_DISCONNECTED_RETENTION_MS,

@@ -294,6 +294,42 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(output("not a tag!"))).toThrow();
   });
 
+  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 8 capability names", async () => {
+    const android = () =>
+      new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });
+    const entries = async (virtualTags: { ios?: string[]; android?: string[] }) =>
+      (
+        await (
+          await buildDispatcher({ extraDrivers: [android()], virtualTags })
+        ).dispatcher.dispatch("catalog.get", {}, admin)
+      ).platforms;
+
+    const androidOnly = await entries({ android: ["bank-network", "eu-west"] });
+    const neither = await entries({ android: [], ios: [] });
+    const iosOnly = await entries({ ios: ["lab-wifi"] });
+
+    expect(androidOnly.find((entry) => entry.platform === "android")?.virtualTags).toEqual([
+      "bank-network",
+      "eu-west",
+    ]);
+    expect(androidOnly.find((entry) => entry.platform === "ios")).not.toHaveProperty("virtualTags");
+    expect(iosOnly.find((entry) => entry.platform === "ios")?.virtualTags).toEqual(["lab-wifi"]);
+    expect(iosOnly.find((entry) => entry.platform === "android")).not.toHaveProperty("virtualTags");
+    for (const entry of neither) expect(entry).not.toHaveProperty("virtualTags");
+    const output = (virtualTags: string[]) => ({
+      platforms: androidOnly.map((entry) =>
+        entry.platform === "android" ? { ...entry, virtualTags } : entry,
+      ),
+    });
+    expect(() =>
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 8 }, () => "a"))),
+    ).not.toThrow();
+    expect(() =>
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 9 }, () => "a"))),
+    ).toThrow();
+    expect(() => OPERATIONS["catalog.get"].output.parse(output(["Bank"]))).toThrow();
+  });
+
   it("a worker's own worker.list carries its load with readAt taken when its status answered, not after its catalog read", async () => {
     const clock = new FakeClock(10_000);
     const base = await buildDispatcher({ clock });

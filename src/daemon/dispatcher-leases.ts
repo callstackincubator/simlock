@@ -51,7 +51,11 @@ export class LeaseHandlers {
       }
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
-        await requireCapabilities(this.options, input.requires);
+        await requireCapabilities(
+          this.options,
+          input.requires,
+          input.physical === true ? [] : this.options.config[input.platform].virtualTags,
+        );
       }
       const ownerId = input.owner ?? session.principal;
       try {

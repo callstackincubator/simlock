@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { unmetNames } from "../core/index.js";
 import { capabilityReason, type capabilitySchema } from "../contract/index.js";
 import type { TimerHandle } from "../ports/index.js";
 import { DispatchError } from "./dispatch.js";
@@ -54,6 +55,7 @@ async function readCapability(
 export async function requireCapabilities(
   options: DispatcherOptions,
   requires: readonly string[] | undefined,
+  deviceTags: readonly string[],
 ): Promise<void> {
   if (requires === undefined || requires.length === 0) return;
   const sources = options.capabilitySources ?? [];
@@ -63,7 +65,10 @@ export async function requireCapabilities(
       return source === undefined ? undefined : readCapability(options, source);
     }),
   );
-  const missing = requires.filter((_name, index) => states[index]?.state !== "available");
+  const missing = unmetNames(requires, {
+    deviceTags,
+    workerCapabilities: requires.filter((_name, index) => states[index]?.state === "available"),
+  });
   if (missing.length === 0) return;
   throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${missing.join(", ")}`, {
     capabilities: missing,

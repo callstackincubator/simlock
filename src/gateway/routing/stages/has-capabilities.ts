@@ -1,21 +1,30 @@
+import { unmetNames } from "../../../core/index.js";
+import type { WorkerView } from "../../worker-registry.js";
+import { catalogOf } from "../request-match.js";
 import type { FilterStage } from "../pipeline.js";
 
 export const hasCapabilities: FilterStage = {
   check(worker, request) {
-    return listsAllAvailable(worker.capabilities, request.requires)
-      ? undefined
-      : { reason: "capability-missing" };
+    return listsAll(worker, request) ? undefined : { reason: "capability-missing" };
   },
   appliesToPhysical: true,
   kind: "filter",
 };
 
-function listsAllAvailable(
-  capabilities: readonly { readonly name: string; readonly state: string }[] | undefined,
-  requires: readonly string[] | undefined,
+// why: ADR 0092 §3: a virtual request is also met by the platform's virtual tags; a physical one never is.
+function listsAll(
+  worker: WorkerView,
+  request: {
+    readonly platform: "ios" | "android";
+    readonly physical?: boolean;
+    readonly requires?: readonly string[];
+  },
 ): boolean {
-  if (requires === undefined) return true;
-  return requires.every((name) =>
-    capabilities?.some((entry) => entry.name === name && entry.state === "available"),
-  );
+  if (request.requires === undefined) return true;
+  const workerCapabilities = (worker.capabilities ?? [])
+    .filter((entry) => entry.state === "available")
+    .map((entry) => entry.name);
+  const deviceTags =
+    request.physical === true ? [] : (catalogOf(worker, request)?.virtualTags ?? []);
+  return unmetNames(request.requires, { deviceTags, workerCapabilities }).length === 0;
 }
