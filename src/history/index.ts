@@ -96,6 +96,8 @@ export interface EventHistoryOptions {
   readonly projectionOptions: HistoryProjectionOptions;
   /** why: an e2e test holds the rebuild until it has proved what the daemon does meanwhile; production leaves it out. */
   readonly beforeRebuild?: (isStopped: () => boolean) => Promise<void>;
+  /** why: a unit test needs several batches without writing a thousand events; production leaves it out and keeps 1,000. */
+  readonly rebuildBatch?: number;
 }
 
 interface RunningProjection {
@@ -304,6 +306,9 @@ class EventHistory implements EventHistoryHandle {
       const outcome = await rebuildProjections({
         database,
         isStopped: () => this.#stopped,
+        ...(this.#options.rebuildBatch === undefined
+          ? {}
+          : { batchSize: this.#options.rebuildBatch }),
         resume: () => {
           for (const { projector } of targets) this.#suspended.delete(projector);
           this.#rebuiltAt = this.#options.clock.now();
