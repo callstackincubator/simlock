@@ -228,6 +228,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late, so wait for its first chunk; only the pause after it is a fixed time.
+    await waitUntil(() => seen.length > 0);
     // why: Long enough for an unpaused stream to have delivered the rest several times over.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(seen).toHaveLength(1);
@@ -332,6 +334,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late; its exit is where the 100 ms grace window starts.
+    await waitUntil(() => seen.join("") === "before-exit-Abefore-exit-B" && !isAlive(handle.pid));
     // why: 400 ms is comfortably past the child's own exit (20ms) and past the exit-to-close grace window
     // (100ms here) the old code settled on, while the first chunk's delivery is deliberately still
     // unresolved.
