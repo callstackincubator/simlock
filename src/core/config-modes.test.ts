@@ -31,6 +31,7 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(config.mode).toBe("worker");
     expect(config.http.enabled).toBe(true);
     expect(config.gateway).toEqual({
+      localLeases: "allow",
       disconnectedRetentionMs: 24 * 60 * 60_000,
       execTimeoutMs: 11 * 60_000,
       leaseRequestTimeoutMs: 5 * 60_000,
@@ -229,6 +230,41 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(config.gateway.url).toBe("wss://fleet.example");
     expect(config.gateway.token).toBe("join-secret");
     expect(config.gateway.label).toBe("mac-1");
+  });
+
+  it("loads gateway.localLeases as the config table says: allow by default, deny with a gateway.url, refused without one or with another value, ignored with a warning in a gateway's file", async () => {
+    const joined = { token: "join-secret", url: "wss://fleet.example" };
+    const started: readonly (readonly [string, Record<string, unknown>, string])[] = [
+      ["not set, no url", {}, "allow"],
+      ["not set, url set", joined, "allow"],
+      ["allow, no url", { localLeases: "allow" }, "allow"],
+      ["allow, url set", { ...joined, localLeases: "allow" }, "allow"],
+      ["deny, url set", { ...joined, localLeases: "deny" }, "deny"],
+    ];
+    for (const [name, gateway, expected] of started) {
+      const config = await load({ gateway });
+      expect(config.gateway.localLeases, name).toBe(expected);
+    }
+
+    await expect(load({ gateway: { localLeases: "deny" } })).rejects.toThrow(
+      'Invalid config value for "gateway.localLeases": expected gateway.url to be set too, since gateway.localLeases is "deny"',
+    );
+    await expect(load({ gateway: { ...joined, localLeases: "via-gateway" } })).rejects.toThrow(
+      '"gateway.localLeases"',
+    );
+
+    const warn = vi.fn();
+    const gateway = await load({ gateway: { localLeases: "deny" } }, { role: "gateway", warn });
+    expect(gateway.mode).toBe("gateway");
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      'Ignoring "gateway.localLeases": it points a worker at its gateway, and this daemon runs in gateway mode.',
+    ]);
+
+    const overridden = await load(
+      { gateway: { localLeases: "deny" } },
+      { overrides: { gateway: joined } },
+    );
+    expect(overridden.gateway.localLeases).toBe("deny");
   });
 
   it("refuses a worker that names a gateway but no join token, and the reverse", async () => {
