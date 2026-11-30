@@ -1145,4 +1145,34 @@ describe("Dispatcher: device.attached", () => {
       unreadable: [],
     });
   });
+
+  it("takes no decision lock while a list is pending, leaves no timer behind, and leaves out a phone enrolled while it waited", async () => {
+    const clock = new FakeClock(1_000);
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: {
+        latencyMs: { listAttachedPhysical: 5_000 },
+        physicalDevices: [{ ids: ["IOS-A"] }, { ids: ["IOS-B"] }],
+      },
+      includeEnrollment: true,
+    });
+    driver.setPhysicalPresence("IOS-A", true);
+    driver.setPhysicalPresence("IOS-B", true);
+
+    const timersBefore = clock.pendingTimerCount;
+    const pending = dispatcher.dispatch("device.attached", {}, admin());
+    await flush();
+    const added = dispatcher.dispatch("device.add", { id: "IOS-A", platform: "ios" }, admin());
+    const settled = vi.fn();
+    void added.then(settled);
+    await flush();
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ driverDeviceId: "IOS-A" }));
+    clock.advance(5_000);
+
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "IOS-B", platform: "ios" }],
+      unreadable: [],
+    });
+    expect(clock.pendingTimerCount).toBe(timersBefore);
+  });
 });

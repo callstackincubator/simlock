@@ -100,10 +100,10 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       {
         argv: ["device", "attached"],
         answer: {
-          phones: [{ id: "R5CT1234ABC", platform: "android" as const }],
+          phones: [{ id: "R5CT\u001b[31m1", platform: "android" as const }],
           unreadable: [{ message: "x\u001b[31my", platform: "ios" as const }],
         },
-        stdout: "android  R5CT1234ABC\nios: could not list phones: x\\u001b[31my\n",
+        stdout: "android  R5CT\\u001b[31m1\nios: could not list phones: x\\u001b[31my\n",
       },
     ];
 
@@ -160,6 +160,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     ["device -h", ["device", "-h"]],
     ["device add --help", ["device", "add", "--help"]],
     ["device remove -h", ["device", "remove", "-h"]],
+    ["device attached --help", ["device", "attached", "--help"]],
   ])("prints the usage and contacts nobody for %s", async (_case, argv) => {
     const result = await runDevice(argv);
 
@@ -193,13 +194,15 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(await messages(["device", "remove", "--platform", "ios", "X"])).toContain(
       "Unknown option '--platform'",
     );
+    expect(await messages(["device", "attached", "X"])).toContain("device attached takes no <id>");
   });
 
-  it("closes the connection after an enrollment and after a removal", async () => {
+  it("closes the connection after an enrollment, a removal and a list of attached phones", async () => {
     const closed: string[] = [];
     for (const argv of [
       ["device", "add", "--platform", "ios", "U"],
       ["device", "remove", "U"],
+      ["device", "attached"],
     ]) {
       const output = outputCapture();
       await runCli(
@@ -216,7 +219,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       );
     }
 
-    expect(closed).toEqual(["add", "remove"]);
+    expect(closed).toEqual(["add", "remove", "attached"]);
   });
 
   it("says again for a re-enrollment, one user app in the singular, and the Android OS name", async () => {
