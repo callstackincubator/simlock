@@ -21,6 +21,8 @@ const SILENCE_TIMEOUT_MS = 45_000;
 const CLOSE_NORMAL = 1000;
 // why: the farm closes a session with this code when the token behind it was revoked.
 const CLOSE_TOKEN_REVOKED = 4003;
+// why: the farm gives this close reason when a handover session's lease ended, which is not a revoked token.
+const LEASE_ENDED_REASON = "lease ended";
 
 interface RemoteSessionOptions {
   readonly token: string;
@@ -147,7 +149,7 @@ function refusalOf(origin: string, error: unknown): AnySimlockError {
     return new SimlockError(
       "UNAUTHENTICATED",
       "protocol",
-      `${origin} refused the token: create one with \`simlock token create\` on the worker or gateway`,
+      `${origin} refused the token: create one with \`simlock token create\` on the worker or gateway, or ask the owner of the lease for a new handover credential if this one was handed over`,
       {},
     );
   }
@@ -197,7 +199,7 @@ class SessionLines implements IpcConnection {
       for (const listener of this.#data) listener(chunk);
     });
     socket.onPing(() => this.#listen());
-    socket.onClose((code) => this.#end(code));
+    socket.onClose((code, reason) => this.#end(code, reason));
     this.#listen();
   }
 
@@ -239,7 +241,7 @@ class SessionLines implements IpcConnection {
     });
   }
 
-  #end(code: number | undefined): void {
+  #end(code: number | undefined, reason = ""): void {
     if (this.#closed) return;
     this.#closed = true;
     if (this.#silence !== undefined) this.#clock.cancel(this.#silence);
@@ -247,7 +249,9 @@ class SessionLines implements IpcConnection {
       const revoked = new SimlockError(
         "UNAUTHENTICATED",
         "protocol",
-        `${this.#origin} ended the session: the token was revoked`,
+        `${this.#origin} ended the session: ${
+          reason === LEASE_ENDED_REASON ? "the lease ended" : "the token was revoked"
+        }`,
         {},
       );
       for (const listener of this.#errors) listener(revoked);
