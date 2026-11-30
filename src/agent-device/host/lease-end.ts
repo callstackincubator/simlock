@@ -185,10 +185,12 @@ interface NamedCall {
 
 // why: the host learns which handed-over lease an agent-device lease id belongs to from the front, before the call reaches the proxy, which forwards none of the caller's headers.
 export async function attachCall(
+  upstream: AgentDeviceUpstream,
   record: ReleaseScopeRecord,
   request: Request,
   leaseId: string,
 ): Promise<void> {
+  void upstream;
   const named = await nameCall(request);
   if (named !== undefined) record.attach(named.leaseId, leaseId);
 }

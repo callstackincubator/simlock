@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 import { MemoryFilesystem } from "../../ports/index.js";
 import type { EndedLease } from "../../leasing/index.js";
 import { FakeAgentDevice } from "../testing.js";
-import { AgentDeviceLeaseEnd, recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
+import {
+  AgentDeviceLeaseEnd,
+  attachCall,
+  recordingFetch,
+  ReleaseScopeRecord,
+} from "./lease-end.js";
 
 const hex = (n: number): string => n.toString(16).padStart(32, "0");
 const scope = { clientId: "client-1", leaseProvider: "proxy", runId: "run-1" } as const;
@@ -212,5 +217,23 @@ describe("the host's lease-end participant and recording wrapper", () => {
 
     expect(sending.done()).toBe(false);
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+  });
+
+  it("B13: a second open on a handed-over lease releases agent-device's earlier lease on the host first, and the lease's end then releases only the new one", async () => {
+    const { fake, leaseEnd, record, through } = setUp();
+    const open = async (n: number) => {
+      const request = rpc(fake, "agent_device.lease.allocate", allocateParams(n));
+      await attachCall(fake, record, request.clone(), "lse_1");
+      await through(request);
+    };
+
+    await open(1);
+    await open(2);
+    await leaseEnd.leaseEnded({ ...ended(1), leaseId: "lse_1" }, new AbortController().signal);
+
+    expect(
+      fake.rpcRequests("agent_device.lease.release").map((request) => request.params?.["leaseId"]),
+    ).toEqual([hex(1), hex(2)]);
+    expect([...fake.leases.keys()]).toEqual([]);
   });
 });

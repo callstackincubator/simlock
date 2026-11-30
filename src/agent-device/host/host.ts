@@ -155,7 +155,7 @@ export class AgentDeviceHost {
     const attached = request.headers.get(ATTACH_HEADER);
     request.headers.delete(ATTACH_HEADER);
     const proxied = this.#rewrite(request);
-    if (attached !== null) await attachCall(this.record, proxied, attached);
+    if (attached !== null) await attachCall(this.upstream, this.record, proxied, attached);
     const tag = this.tag(proxied, identity, tenant);
     try {
       const response = await this.#proxy.proxy.handle(proxied);
