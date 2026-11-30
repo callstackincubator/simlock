@@ -47,6 +47,31 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ driverDeviceId: "SER-1", platform: "android" });
   });
 
+  it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
+    const sent: unknown[] = [];
+    for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", ...extra, "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: (input) => {
+              sent.push(input);
+              return fakeClient().addDevice(input);
+            },
+          }),
+        }),
+      );
+    }
+
+    expect(sent).toEqual([
+      { id: "SER-1", platform: "android", tags: ["public-net", "eu-west"] },
+      { id: "SER-1", platform: "android", tags: ["public-net"] },
+      { id: "SER-1", platform: "android" },
+    ]);
+  });
+
   it.each([
     ["device", ["device"]],
     ["device --help", ["device", "--help"]],
@@ -59,7 +84,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(result.code).toBe(0);
     expect(result.connected).toBe(false);
     expect(result.stdout).toBe(
-      "Usage: simlock device add --platform <ios|android> <id> [--json]\n" +
+      "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
         "       simlock device remove <id> [--json]\n",
     );
   });
