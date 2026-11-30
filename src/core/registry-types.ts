@@ -62,6 +62,8 @@ export interface PhysicalEnrollmentInput {
   readonly class: PhysicalClass;
   readonly apps: readonly string[];
   readonly hardwareSerial?: string;
+  /** why: ADR 0092 §1: the names the operator gave the phone at `device add --tags`; absent keeps a re-enrolled record's own. */
+  readonly tags?: readonly string[];
   /** why: who enrolled the phone, for `device.enrolled`; an operator's `device add` unless the worker's auto-enroller says otherwise. */
   readonly initiator?: "operator" | "auto";
 }

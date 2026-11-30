@@ -1,7 +1,8 @@
 export default {
   testRunner: "vitest",
   plugins: ["@stryker-mutator/vitest-runner"],
-  vitest: { configFile: "vitest.mutate.config.ts" },
+  // why: a worker thread ignores process.env.TZ, which the clock-face test sets; a forked process honours it.
+  vitest: { configFile: "vitest.mutate.config.ts", pool: "forks" },
   coverageAnalysis: "perTest",
   // why: Unit tests spawn processes and watch timers; more runners than this starve them.
   concurrency: 4,

@@ -44,7 +44,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STATE_LABEL: "^(request|bug|feature|task):"
+  STATE_LABEL: "^(request|bug|feature|task|refactor):"
   AGENT_FOOTER: "Written by an agent."
 
 jobs:

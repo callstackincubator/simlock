@@ -101,7 +101,7 @@ The left card:
 
 The right card has two tabs:
 
-- **Devices**: every device with its model, runtime and state. A leased device shows its holder, the time left and when it was granted; a ready device when it booted. **Watch** opens its screen.
+- **Devices**: every device with its model, runtime and state; a phone with tags also lists them (set with `simlock device tag`). A leased device shows its holder, the time left and when it was granted; a ready device when it booted. **Watch** opens its screen.
 - **Warm pool**: whether the worker keeps devices warm, the running slots it holds back, and per target and learned kind its origin (`configured` or `learned`), how many it wants, how many are ready and booting. A target it cannot fill shows why, such as `runtime-missing`. Under it, **Installs in progress** lists runtimes and images downloading. See [Make leases start faster](/simlock/docs/worker/warm-pool).
 
 Under the tabs, **Events on this worker** lists its events, newest first; older ones load as you scroll.

@@ -338,6 +338,11 @@ function DeviceTable(props: {
           <span className="mono cell-line" title={`${device.platform} ${device.runtime}`}>
             {device.platform} {device.runtime}
           </span>
+          {device.tags === undefined ? null : (
+            <span className="mono cell-line" title={device.tags}>
+              {device.tags}
+            </span>
+          )}
         </>
       ),
       className: "device-name-cell",

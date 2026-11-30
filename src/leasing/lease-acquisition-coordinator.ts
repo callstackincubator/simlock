@@ -29,6 +29,7 @@ export {
   DaemonUpdatingError,
   ModeUnavailableError,
   NoCapacityError,
+  PhysicalCapabilityMissingError,
   ProvisionFailedError,
 } from "./acquisition-errors.js";
 export type { LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";

@@ -45,7 +45,10 @@ export async function seededWorld() {
     });
   const enroll = (
     name: string,
-    overrides: Partial<typeof physicalInput> & { hardwareSerial?: string } = {},
+    overrides: Partial<typeof physicalInput> & {
+      hardwareSerial?: string;
+      tags?: readonly string[];
+    } = {},
   ) => {
     names.push(name);
     return registry.enrollPhysical({ ...physicalInput, ...overrides });

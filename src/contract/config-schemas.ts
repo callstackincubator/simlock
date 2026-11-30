@@ -159,10 +159,17 @@ export const configSchema = z.object({
       defaultModels: defaultModelsSchema,
       // why: optional, since a worker from before ADR 0082 sends none and serves both.
       modes: z.array(deviceModeSchema).min(1).max(2).optional(),
+      // why: optional, since a worker from before ADR 0092 sends none.
+      virtualTags: z.array(capabilityNameSchema).optional(),
     })
     .catchall(z.unknown()),
   android: z
-    .object({ defaultImageTag: imageTagSchema.optional(), defaultModels: defaultModelsSchema })
+    .object({
+      defaultImageTag: imageTagSchema.optional(),
+      defaultModels: defaultModelsSchema,
+      // why: optional, since a worker from before ADR 0092 sends none.
+      virtualTags: z.array(capabilityNameSchema).optional(),
+    })
     .catchall(z.unknown()),
   gateway: z.object({
     url: z.string().optional(),

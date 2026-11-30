@@ -59,6 +59,7 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "component.remove",
   "device.add",
   "device.remove",
+  "device.tag",
 ]);
 
 interface ConnectionRequestsOptions {

@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { CONTROL_CHARACTERS, deviceModeSchema, leaseIdentitySchema } from "./schema-parts.js";
+import {
+  CONTROL_CHARACTERS,
+  deviceModeSchema,
+  deviceTagsSchema,
+  leaseIdentitySchema,
+} from "./schema-parts.js";
 
 export const platformSchema = z.enum(["ios", "android"]);
 export type Platform = z.infer<typeof platformSchema>;
@@ -240,6 +245,7 @@ export const deviceRecordSchema = z
     stalled: z.boolean().optional(),
     servesDefaultMode: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true));
 
@@ -269,6 +275,7 @@ export const statusDeviceSchema = z
     stalled: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
     workerId: z.string().optional(),
+    tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true))
   // why: `list.get` records carry a virtual device's driver address, and a worker view parses them

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type ConsoleEvent,
   eventsOfWorker,
+  eventWorkerId,
   MAX_EVENTS,
   mergeEvents,
   payloadPairs,
@@ -118,6 +119,15 @@ describe("an event's worker", () => {
     expect(workerIdOf(event("lease.granted", "text"))).toBeUndefined();
   });
 
+  it("also reads the worker a gateway's lease.rejected names, and no other event's", () => {
+    const worker = { worker: "wrk_1" };
+    expect(eventWorkerId(event("lease.rejected", worker))).toBe("wrk_1");
+    expect(eventWorkerId(event("request.granted", worker))).toBeUndefined();
+    expect(eventWorkerId(event("lease.declined", worker))).toBeUndefined();
+    expect(eventWorkerId(event("lease.granted", { workerId: "wrk_2" }))).toBe("wrk_2");
+    expect(workerIdOf(event("lease.rejected", worker))).toBeUndefined();
+  });
+
   it("is none for worker.rejected, whose workerId is what a refused dial claimed", () => {
     expect(workerIdOf(event("worker.rejected", { workerId: "wrk_1" }))).toBeUndefined();
   });
@@ -163,14 +173,16 @@ describe("the events of one worker", () => {
     event("worker.drained", { workerId: "wrk_2" }, 3),
     event("lease.granted", { leaseId: "lse_1" }, 2),
     event("worker.rejected", { workerId: "wrk_1" }, 4),
+    event("lease.rejected", { worker: "wrk_2" }, 5),
   ];
   const ids = (list: readonly ConsoleEvent[]) => list.map((entry) => entry.id);
 
   it("are those whose payload names the worker, newest first, on a gateway and until the mode is known, and every event on a single host", () => {
     expect(ids(eventsOfWorker(events, "wrk_1", "gateway"))).toEqual(["evt_1"]);
     expect(ids(eventsOfWorker(events, "wrk_1", undefined))).toEqual(["evt_1"]);
-    expect(ids(eventsOfWorker(events, "wrk_2", "gateway"))).toEqual(["evt_3"]);
+    expect(ids(eventsOfWorker(events, "wrk_2", "gateway"))).toEqual(["evt_5", "evt_3"]);
     expect(ids(eventsOfWorker(events, "wrk_1", "worker"))).toEqual([
+      "evt_5",
       "evt_4",
       "evt_3",
       "evt_2",

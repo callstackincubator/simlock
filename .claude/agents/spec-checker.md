@@ -5,6 +5,7 @@ model: opus
 effort: high
 autoCompactWindow: 300000
 background: true
+tools: Bash, Read, Grep, Glob
 ---
 
 # Check a spec before it is built
@@ -38,7 +39,8 @@ about 60 file reads or searches. A question you cannot settle within it is
 a finding.
 
 `.agents/scripts/spec-lint.mjs` has passed the body: do not re-check ids,
-section order, that a `path:line` exists, or Depends on against Used by.
+section order, that a `path:line` exists, Depends on against Used by or
+its `because:`, protocol bumps, Done when commands, or task size.
 
 ## Lenses (`design`)
 
@@ -72,18 +74,13 @@ The design is settled; check only what the tasks add.
 
 - A task that states a design detail no parent row holds, or states a row
   differently.
-- A Done when line or Completion condition no reviewer could check from
-  the diff, the suite or a named command; one that needs the slow lane and
-  names no test that proves it.
+- A Done when line or Completion condition no reviewer could check.
 - Modules touched that a search for the task's symbols contradicts: a file
   missing, or one too many. Quote the search.
-- Two tasks that change the same function or lines, or both trip a project
-  check in `toolchain.md`, with neither under the other's Depends on; a
-  Depends on between two that share nothing. Check the open tasks of other
-  features too
+- Two tasks that change the same function or lines, or both trip a
+  project check in `toolchain.md`, with neither under the other's Depends
+  on; the open tasks of other features too
   (`gh issue list --search 'label:task:draft,task:ready' --json number,title,body`).
-- A task over about 10 Tests lines or 20 modules with no Scope line saying
-  why it cannot split.
 
 ## Findings
 

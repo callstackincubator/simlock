@@ -1,0 +1,1199 @@
+#!/usr/bin/env node
+// `node .agents/scripts/deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]...`:
+// decides a delivery's next stage, so the orchestrator walks no path by hand. Run it once to
+// start an issue and once after every stage report.
+//
+//   --report <file>    the report of the stage that just ended: the agent's output file (the
+//                      `<output-file>` of its notification, a transcript), the gate's output
+//                      file, or a text file holding either. Without it: the first build of an
+//                      issue with no PR, else the step the PR's `### Status` names again.
+//   --decision <text>  the choice taken on the `decide:` it printed for this report; the next
+//                      prompt carries it as a `decision:` line. Repeat it per choice.
+//   --restart          the maintainer resolved the park it printed: the budgets that ended it
+//                      (fix runs in a row, the gate's red runs and fix, lane failures, incomplete
+//                      reviews) start again; an incomplete review runs again, and a delivery
+//                      with no PR builds again.
+//   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
+//                      when line nothing proves, a maintainer's answer, `stack: merge
+//                      origin/<parent>` after a sync conflict); its check follows. Repeat it.
+//   --base <branch>    the build starts from this branch, and the PR waits in its feature's
+//                      stack instead of the gate. `--stacked` says only the latter.
+//   --also <n,n>       more bugs bundled into the PR (coding rule 3).
+//   --no-hardware      the slow lane is off for the run.
+//   --hardware <lines> the Done when lines the slow lane proves, in place of the audit's
+//                      `hardware:` line; `none` when no line is the lane's.
+//
+// The last five are kept from the call that gives them.
+//
+// It reads the PR with pr-shas.sh and its CI with ci-triage.mjs, re-runs the failed jobs of a
+// run whose failures are all flaky or unknown, keeps what the next step needs in the PR body's
+// `### Status` (two lines for a reader, the open Fix and Ledger lines, one `State:` line), and
+// prints one answer:
+//
+//   spawn: <agent type>      then `description:` and, under `prompt:`, the whole prompt: start
+//                            that agent in the background with exactly these
+//   park: <reason>           park the issue
+//   decide: <question>       decide it, then run the same command again with --decision
+//   finish:                  the review passed: the numbered lines are what is left to run
+//   gate: <command>          run the gate again, in the background
+//   done: <what merged>
+//
+// `note:` lines before the answer say what it did or saw (a rerun, an inherited CI failure).
+//
+// The path it walks (delivery rules 14 to 16, REVIEW.md "Synthesis and convergence"): build,
+// again while its report lists `remaining` and built a cycle since the last; audit; review round
+// 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
+// 2, one fix-check and one more fix-check when no `Spec needs` is open; the slow lane when the
+// audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
+// `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
+// the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
+// none of the six: it passes when every Lines entry passed, else the first lane run reruns once in
+// full (it ran with --bail=1); a later run, or one with no classed Evidence line, parks. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
+// failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
+// the next fix run, or get one of their own. A round 1 or 2 that reports `Assessment: incomplete`
+// having started no lens runs once more. An implementer report that says it is incomplete, or a
+// spec need, is a `decide:`. It parks on a build that built no cycle since its last run, any
+// other incomplete review, findings open past the cap, a lane that cannot run or gave up, and at
+// the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
+// gate run), a conflict after its one fix run, and anything else the gate refuses. A stacked PR
+// (`--base`, `--stacked`, or a PR based on a branch other than main) waits in its stack; sent
+// back from the stack's gate, it syncs and gates the stack's top PR.
+//
+// A report counts once per file: the same `--report` file again prints the same answer. The
+// delivery is the one the command names, never the one a report claims: a report of another
+// issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
+// directory, under `deliver-step/<issue>.md` (`--state-dir <d>` moves it); it is deleted when the
+// PR's Status is first written. A park keeps every flag; `--restart` resets only its budgets. A read
+// that fails (the Status, pr-shas.sh, ci-triage.mjs, GitHub) exits 1 and writes nothing.
+//
+// Offline, for tests and replays: `--status-file <f>` holds the Status text in place of the PR
+// body, `--shas-file <f>` and `--triage-file <f>` the two scripts' output, `--branch <kind/n>`
+// and `--pr <m>` the branch and its PR; then nothing is read from or written to GitHub. Exits 0 with an answer, 1 when it
+// cannot read its inputs, 2 on a usage error. The repo is GH_REPO, else the origin remote's.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { option, repository } from "./cli-args.mjs";
+import { parsed } from "./transcripts.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const USAGE =
+  "usage: deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]... [--fix <line>]... [--base <branch>] [--stacked] [--also <n,n>] [--no-hardware] [--hardware <lines>]";
+const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
+const LANE_RUNS = 6;
+const FIX_RUNS = 2;
+const REVIEW_KEYS = [
+  "Assessment",
+  "Risk",
+  "Spec review",
+  "Fix",
+  "Ledger",
+  "Out of scope",
+  "Notes",
+  "Rejected",
+  "Spec needs",
+  "Rerun",
+  "Why",
+  "Findings file",
+];
+const IMPLEMENTER_KEYS = [
+  "Assessment",
+  "tests",
+  "remaining",
+  "audit",
+  "fixes",
+  "run",
+  "hardware",
+  "flaky",
+  "assumptions",
+  "open",
+];
+const HARDWARE_KEYS = ["Ran", "Lines", "Evidence"];
+// why: some reviewers list under Fix a finding they then call fixed and verified.
+const FIXED = /\bfixed in [0-9a-f]{7,40}\b/i;
+
+// why: an agent's output file is its transcript; the report is its last text, and a reviewer's
+// lens runs are its Agent calls. Any other file is the report's text, lens runs unknown.
+export function readReport(raw) {
+  const records = raw.split("\n").map(parsed);
+  if (records.find(Boolean)?.type === undefined) return { text: clean(raw), lenses: null };
+  const blocks = records
+    .filter((r) => r?.type === "assistant")
+    .flatMap((r) => (Array.isArray(r.message?.content) ? r.message.content : []));
+  const texts = blocks.filter((b) => b.type === "text" && b.text?.trim());
+  return {
+    text: clean(texts.at(-1)?.text ?? ""),
+    lenses: blocks.filter((b) => b.type === "tool_use" && LENSES.has(b.input?.subagent_type))
+      .length,
+  };
+}
+
+// why: a notification's text arrives HTML-escaped, and a block is often inside a code fence.
+function clean(text) {
+  const entities = { "&gt;": ">", "&lt;": "<", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
+  return text
+    .replace(/\r/g, "")
+    .replace(/&(?:gt|lt|quot|#39|amp);/g, (e) => entities[e])
+    .split("\n")
+    .filter((l) => !/^\s*```/.test(l))
+    .join("\n");
+}
+
+// why: a key's value is the rest of its line and the lines under it, to the next key; an
+// implementer's block ends at its first line that is neither a key nor indented.
+function sections(text, keys, from, indentedOnly) {
+  const out = Object.fromEntries(keys.map((k) => [k, []]));
+  const keyOf = (line) => keys.find((k) => line.startsWith(`${k}:`));
+  let current = null;
+  for (const line of text.split("\n").slice(from)) {
+    const key = keyOf(line);
+    if (key !== undefined) {
+      current = key;
+      pushItem(out[key], line.slice(key.length + 1));
+    } else if (indentedOnly && !/^\s{2,}\S/.test(line)) {
+      current = null;
+    } else if (current !== null) {
+      pushItem(out[current], line);
+    }
+  }
+  return out;
+}
+
+function pushItem(list, raw) {
+  const item = raw.trim().replace(/^- /, "");
+  if (item !== "" && !/^none\b/i.test(item)) list.push(item);
+}
+
+const headerAt = (text, shape) => text.split("\n").findIndex((l) => shape.test(l));
+const complete = (assessment) => /^complete\b/.test(assessment[0] ?? "");
+// why: an implementer report says it is incomplete in so many words; one with no Assessment
+// line claims nothing missing.
+const claimsComplete = (assessment) => !/^incomplete\b/.test(assessment[0] ?? "");
+
+const REPORTS = [
+  {
+    kind: "implementer",
+    shape: /^issue: #?\d+\b.*\bmode: /,
+    read(text, at) {
+      const head = text.split("\n")[at];
+      const word = (key) => new RegExp(`\\b${key}: #?(\\S+)`).exec(head)?.[1] ?? null;
+      const s = sections(text, IMPLEMENTER_KEYS, at + 1, true);
+      const cycles = /\bcycles: (\d+)\/(\d+)/.exec(text);
+      return {
+        mode: word("mode"),
+        issue: Number(word("issue")),
+        branch: word("branch"),
+        pr: /^\d+$/.test(word("pr") ?? "") ? Number(word("pr")) : null,
+        complete: claimsComplete(s.Assessment),
+        assessment: s.Assessment[0] ?? "",
+        built: cycles === null ? null : Number(cycles[1]),
+        remaining: s.remaining,
+        hardware: /^(?:none|n\/a)\b/i.test(s.hardware[0] ?? "none") ? "" : s.hardware.join(", "),
+        fixes: s.fixes,
+        open: s.open,
+      };
+    },
+  },
+  {
+    kind: "review",
+    shape: /^PR: #\d+\s+Round:/,
+    read(text, at) {
+      const head = text.split("\n")[at];
+      const s = sections(text, REVIEW_KEYS, at + 1, false);
+      return {
+        pr: Number(/^PR: #(\d+)/.exec(head)[1]),
+        round: /\bRound:\s*(?:round\s*)?(1|2|fix-check)/.exec(head)?.[1] ?? null,
+        commit: /\bCommit:\s*([0-9a-f]{7,40})/.exec(head)?.[1] ?? null,
+        complete: complete(s.Assessment),
+        assessment: s.Assessment[0] ?? "",
+        fixes: s.Fix.map((l) => l.replace(/^Fix:\s*/, "")).filter((l) => !FIXED.test(l)),
+        ledger: s.Ledger,
+        specNeeds: s["Spec needs"],
+        rerun: /^(round 2|fix-check)/.exec(s.Rerun[0] ?? "")?.[1] ?? "none",
+        findings: s["Findings file"][0] ?? null,
+      };
+    },
+  },
+  {
+    kind: "hardware",
+    shape: /^PR: #\d+\s+Hardware:/,
+    read(text, at) {
+      const head = text.split("\n")[at];
+      const s = sections(text, HARDWARE_KEYS, at + 1, false);
+      return {
+        pr: Number(/^PR: #(\d+)/.exec(head)[1]),
+        result: /Hardware:\s*(pass|fail|busy|unavailable)/.exec(head)?.[1] ?? "unavailable",
+        detail: /Hardware:\s*\w+\s*(.*)$/.exec(head)?.[1] ?? "",
+        ran: s.Ran[0] ?? "",
+        lines: s.Lines.join(", "),
+        evidence: s.Evidence,
+      };
+    },
+  },
+  {
+    kind: "gate",
+    shape: /^(?:merged #\d+|not merged: )/,
+    read(text) {
+      const lines = text.split("\n");
+      const merged = lines.find((l) => /^merged #\d+/.test(l));
+      return { merged: merged ?? null, refusal: lines.find((l) => l.startsWith("not merged: ")) };
+    },
+  },
+];
+
+export function parseReport(text) {
+  for (const { kind, shape, read } of REPORTS) {
+    const at = headerAt(text, shape);
+    if (at !== -1) return { kind, ...read(text, at) };
+  }
+  return null;
+}
+
+export function parseShas(text) {
+  const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
+  return {
+    base: value("base"),
+    mergeBase: value("merge-base"),
+    head: value("head"),
+    baseRef: value("base-ref"),
+    mergeable: value("mergeable"),
+    top: /^stack .*#(\d+)\s*$/m.exec(text)?.[1] ?? null,
+  };
+}
+
+// why: after a `stale:` line the lines describe an older commit, and nobody acts on them.
+export function parseTriage(text) {
+  const out = { stale: null, reach: [], unknown: [], inherited: [], reruns: [] };
+  let into = null;
+  for (const line of text.split("\n")) {
+    const stale = /^stale: .* are (pending|missing)$/.exec(line);
+    if (stale) return { ...out, stale: stale[1] };
+    const classed = /^(reach|unknown|base|flaky) (.+)$/.exec(line);
+    const rerun = /^rerun (\d+)$/.exec(line);
+    if (rerun) out.reruns.push(rerun[1]);
+    if (classed) {
+      into = { reach: out.reach, unknown: out.unknown, base: out.inherited }[classed[1]] ?? null;
+      into?.push(classed[2]);
+    } else if (/^\s{2}\S/.test(line) && into !== null) {
+      into.push(`  ${line.trim()}`);
+    }
+  }
+  return out;
+}
+
+const EMPTY = {
+  v: 1,
+  issue: null,
+  branch: null,
+  pr: null,
+  base: null,
+  stacked: false,
+  also: null,
+  noHardware: false,
+  last: null,
+  done: null,
+  mode: null,
+  built: 0,
+  audited: false,
+  adr: false,
+  progress: true,
+  complete: true,
+  assessment: "",
+  remaining: [],
+  open: [],
+  blockers: [],
+  hardware: "",
+  rounds: [],
+  round: null,
+  commit: null,
+  checkedBase: null,
+  reviewBase: null,
+  rerun: "none",
+  lenses: null,
+  incomplete: {},
+  specNeeds: [],
+  findings: null,
+  next: null,
+  fixRuns: 0,
+  lane: { runs: 0, fails: 0, fixes: 0, ok: false, known: [] },
+  hw: null,
+  gate: { red: 0, fixes: 0, refusal: null, merged: null },
+  unknown: [],
+  decisions: [],
+  fixes: [],
+  ledger: [],
+};
+
+export function readState(status) {
+  const line = /^State: (\{.*\})\s*$/m.exec(status ?? "");
+  if (line === null) return null;
+  const list = (key) => {
+    const lines = status.split("\n");
+    const at = lines.indexOf(`${key}:`);
+    const end = at === -1 ? -1 : lines.slice(at + 1).findIndex((l) => !l.startsWith("- "));
+    return at === -1 ? [] : lines.slice(at + 1, at + 1 + end).map((l) => l.slice(2));
+  };
+  return {
+    ...structuredClone(EMPTY),
+    ...JSON.parse(line[1]),
+    fixes: list("Fix"),
+    ledger: list("Ledger"),
+  };
+}
+
+function statusText(state, answer) {
+  const { fixes, ledger, ...rest } = state;
+  const kept = Object.entries(rest).filter(
+    ([key, value]) => JSON.stringify(value) !== JSON.stringify(EMPTY[key]),
+  );
+  const block = (key, items) =>
+    items.length === 0 ? [] : [`${key}:`, ...items.map((i) => `- ${i}`)];
+  return [
+    `Implement: ${implementWord(state)}  Review: ${reviewWord(state)}  Hardware: ${hardwareWord(state)}  Gate: ${gateWord(state, answer)}`,
+    `Next: ${answer.summary}`,
+    ...block("Fix", fixes),
+    ...block("Ledger", ledger),
+    `State: ${JSON.stringify(Object.fromEntries(kept))}`,
+  ].join("\n");
+}
+
+const short = (sha) => (sha ?? "").slice(0, 7);
+const implementWord = (s) => (s.pr === null ? "build running" : `${s.mode ?? "build"} done`);
+
+function reviewWord(s) {
+  if (s.round === null) return "not run";
+  if (!s.complete && s.done === "review") return `${roundName(s.round)} incomplete`;
+  const open = s.fixes.length === 0 ? "passed" : `${s.fixes.length} fixes open`;
+  return `${roundName(s.round)} at ${short(s.commit)}, ${open}`;
+}
+
+function hardwareWord(s) {
+  if (s.hardware === "" || s.hardware === "none") return "n/a";
+  if (s.lane.ok) return "pass";
+  return s.lane.runs === 0 ? `lines ${s.hardware} not run` : `${s.hw?.result}, ${s.lane.runs} runs`;
+}
+
+function gateWord(s, answer) {
+  if (s.gate.merged !== null) return "merged";
+  if (s.stacked && answer.type === "finish") return "waiting for the stack";
+  return s.gate.red === 0 ? "not run" : `red ${s.gate.red}x`;
+}
+
+const roundName = (r) => (r === "fix-check" ? "fix-check" : `round ${r}`);
+
+// why: what each mode's report adds to the state beside the fields every report sets.
+const BY_MODE = {
+  build: (state, r) => ({
+    progress: r.built === null || r.built > state.built,
+    built: r.built ?? state.built,
+  }),
+  refactor: (state, r) => ({ ...BY_MODE.build(state, r), audited: true }),
+  audit: (state, r) => ({
+    audited: true,
+    hardware: state.hardware === "" ? r.hardware : state.hardware,
+  }),
+  fix: (state) => ({ fixes: [], fixRuns: state.fixRuns + 1 }),
+  "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
+};
+
+const ABSORB = {
+  implementer(state, r) {
+    return {
+      ...state,
+      done: r.mode,
+      mode: r.mode,
+      issue: r.issue,
+      branch: r.branch ?? state.branch,
+      pr: r.pr ?? state.pr,
+      complete: r.complete,
+      assessment: r.assessment.slice(0, 200),
+      open: specNeeds(r.open),
+      blockers: r.complete
+        ? []
+        : r.open
+            .filter((l) => !/^spec needs:/i.test(l))
+            .map((l) => l.slice(0, 160))
+            .slice(0, 5),
+      remaining: r.remaining,
+      ...BY_MODE[r.mode]?.(state, r),
+    };
+  },
+  review(state, r, lenses, shas) {
+    const next = {
+      ...state,
+      done: "review",
+      open: [],
+      round: r.round,
+      complete: r.complete,
+      assessment: r.assessment.slice(0, 200),
+      lenses,
+      fixRuns: 0,
+    };
+    if (!r.complete) {
+      next.incomplete = { ...state.incomplete, [r.round]: (state.incomplete[r.round] ?? 0) + 1 };
+      return next;
+    }
+    const trigger = r.round === "fix-check" ? `:${state.next?.trigger ?? "review"}` : "";
+    return {
+      ...next,
+      rounds: [...state.rounds, `${r.round}${trigger}:${r.commit}`],
+      commit: r.commit,
+      checkedBase: state.reviewBase ?? shas.base,
+      rerun: r.rerun,
+      fixes: r.fixes,
+      ledger: r.ledger,
+      specNeeds: r.specNeeds,
+      findings: r.findings ?? state.findings,
+      decisions: [],
+      next: null,
+      // why: fixes a check found after the lane passed may change what a device does.
+      lane: { ...state.lane, fixes: 0, ok: state.lane.ok && r.fixes.length === 0 },
+    };
+  },
+  hardware(state, r) {
+    const lane = { ...state.lane };
+    const own = r.result === "fail" && laneReach(r).length > 0;
+    if (r.result === "pass" || r.result === "fail") lane.runs += 1;
+    // why: a run that failed only on tests triage showed are not the PR's spends none of its six.
+    if (own) lane.fails += 1;
+    if (r.result === "pass" || (r.result === "fail" && !own && allPass(r))) lane.ok = true;
+    return { ...state, done: "hardware", open: [], hw: r, lane };
+  },
+  gate(state, r) {
+    const red = /CI not green/.test(r.refusal ?? "") ? 1 : 0;
+    return {
+      ...state,
+      done: "gate",
+      open: [],
+      gate: {
+        ...state.gate,
+        red: state.gate.red + red,
+        refusal: r.refusal ?? null,
+        merged: r.merged,
+      },
+    };
+  },
+};
+
+// why: the verifier starts each Evidence line with the class triage gave it; a line it could
+// not sort (`unsorted`) or one with no class may be the PR's, so it goes to the fix run too.
+const NOT_THE_PRS = /^(base|flaky|load)\b/;
+const laneReach = (hw) =>
+  hw.evidence.filter((l) => l.trim() !== "" && !/^none\b/i.test(l) && !NOT_THE_PRS.test(l));
+// why: a run stopped by --bail=1 leaves later lines `not covered` or `not run`; only `pass` proves one.
+const allPass = (hw) => {
+  const entries = hw.lines.split(/,\s*/).filter((e) => e.trim() !== "");
+  return (
+    entries.length > 0 &&
+    entries.every((e) => /\bpass\b/.test(e) && !/\b(fail|not covered|not run)\b/.test(e))
+  );
+};
+
+function laneAfterFix(lane, open) {
+  const known = open.filter((l) => l.startsWith("base fails:")).map((l) => l.slice(11).trim());
+  return { ...lane, fixes: lane.fixes + 1, known: [...new Set([...lane.known, ...known])] };
+}
+
+const specNeeds = (lines) => lines.filter((l) => /^spec needs:(?!\s*(?:none|n\/a)\b)/i.test(l));
+const park = (reason) => ({ type: "park", reason, summary: `parked: ${reason}` });
+const decide = (question) => ({ type: "decide", question, summary: `decide: ${question}` });
+
+function ledgerTag(state, stage, round) {
+  const role = { review: "reviewer", hardware: "hardware-verifier" }[stage] ?? "implementer";
+  return `ledger: pr=${state.pr ?? "-"} issue=${state.issue} stage=${stage} round=${round ?? "-"} role=${role} lens=-`;
+}
+
+const shaLines = (shas) => [
+  `base-sha: ${shas.base}`,
+  `merge-base: ${shas.mergeBase}`,
+  `head: ${shas.head}`,
+];
+const list = (key, items) => (items.length === 0 ? [] : [`${key}:`, ...items.map((i) => `  ${i}`)]);
+const optional = (key, value) => (value ? [`${key}: ${value}`] : []);
+
+function identity(state) {
+  return [
+    `issue: ${state.issue}`,
+    `branch: ${state.branch}`,
+    ...optional("pr", state.pr),
+    ...optional("also", state.also),
+  ];
+}
+
+const STAGE_NAMES = { build: "implement", refactor: "implement", fix: "implement fix" };
+
+// why: the guard's ledger tag has no `refactor` stage; a refactor is the issue's build.
+const stageOf = (mode) => (mode === "refactor" ? "build" : mode);
+
+function pins(state, env, stage) {
+  if (stage !== "build") return shaLines(env.shas);
+  return state.pr === null ? optional("base", state.base) : [];
+}
+
+function implementer(state, env, mode, extra, summary) {
+  const stage = stageOf(mode);
+  const round = mode === "fix" ? state.round : null;
+  const head = [ledgerTag(state, stage, round), ...identity(state), `mode: ${mode}`];
+  return {
+    type: "spawn",
+    agent: "implementer",
+    description: `#${state.issue} ${STAGE_NAMES[mode] ?? mode}`,
+    prompt: [...head, ...pins(state, env, stage), ...extra],
+    summary,
+  };
+}
+
+function fixRun(state, env, fixes, next) {
+  const after = next.round === "1" ? "review round 1" : roundName(next.round);
+  const answer = implementer(
+    state,
+    env,
+    "fix",
+    [
+      ...optional("previous", state.commit),
+      ...optional("findings", state.findings),
+      ...list("fixes", fixes),
+      ...list("resolution-ledger", state.ledger),
+    ],
+    `implement fix, then ${after}`,
+  );
+  return { ...answer, state: { next } };
+}
+
+function reviewer(state, env, round, trigger) {
+  const later = round !== "1";
+  const moved = later && state.checkedBase !== null && state.checkedBase !== env.shas.base;
+  return {
+    type: "spawn",
+    agent: "reviewer",
+    description: `#${state.issue} review ${round === "fix-check" ? round : `r${round}`}`,
+    prompt: [
+      ledgerTag(state, "review", round),
+      ...identity(state),
+      `round: ${round}`,
+      ...shaLines(env.shas),
+      ...(later ? optional("previous", state.commit) : []),
+      ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
+      ...(later ? optional("findings", state.findings) : []),
+      ...(later ? list("resolution-ledger", state.ledger) : []),
+    ],
+    summary: `review ${roundName(round)}`,
+    state: { next: later ? { round, trigger } : null, reviewBase: env.shas.base },
+  };
+}
+
+function verifier(state) {
+  return {
+    type: "spawn",
+    agent: "hardware-verifier",
+    description: `#${state.issue} hardware`,
+    prompt: [
+      ledgerTag(state, "hardware", null),
+      `pr: ${state.pr}`,
+      `branch: ${state.branch}`,
+      `lines: ${state.hardware}`,
+      `attempt: ${state.lane.runs + 1}`,
+      ...list("known", state.lane.known),
+    ],
+    summary: `hardware, lane run ${state.lane.runs + 1}`,
+  };
+}
+
+// why: a stacked PR merges with the whole stack, through the gate on its top PR (rule 15).
+function gateLines(state, env) {
+  if (!state.stacked) return [`.agents/scripts/merge-pr.sh ${state.pr}`];
+  const top = env.shas.top ?? state.pr;
+  return [`.agents/scripts/stack-sync.sh ${top}`, `.agents/scripts/merge-pr.sh ${top}`];
+}
+
+function ledgerLine(state) {
+  const rounds = state.rounds.map((r) => `--round ${r}`).join(" ");
+  const skipped = state.adr
+    ? " --skipped code,claims"
+    : state.branch?.startsWith("refactor/")
+      ? " --skipped spec"
+      : "";
+  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${state.findings ?? "<file>"} ${rounds}${skipped}`;
+}
+
+function finish(state, env, hold) {
+  const commands = [
+    "tick every Done when line in the PR body",
+    ledgerLine(state),
+    `gh pr ready ${state.pr}`,
+  ];
+  // why: a stacked PR that was never at the gate joins its stack; one sent back from the
+  // stack's gate goes through it again.
+  const waits = state.stacked && state.gate.refusal === null;
+  if (hold !== undefined) commands.push(`gh pr edit ${state.pr} --add-label needs-hardware`);
+  else if (waits) commands.push("the PR waits in its feature's stack: no gate");
+  else commands.push(...gateLines(state, env));
+  const then = hold === undefined ? (waits ? "the stack" : "the gate") : "park";
+  return { type: "finish", commands, park: hold, summary: `finish the PR body, then ${then}` };
+}
+
+// why: what CI and GitHub ask of the next fix run, beside the review's findings.
+function ciFixes(state, env, everyUnknown = false) {
+  const tests = env.triage.unknown.filter((l) => !l.startsWith("  "));
+  const twice = tests.filter((l) => everyUnknown || state.unknown.includes(l));
+  const reach = [...env.triage.reach, ...twice].map((l) => `ci: ${l}`);
+  const merge = env.shas.mergeable === "false" ? [`stack: merge origin/${env.shas.baseRef}`] : [];
+  return { lines: [...reach, ...merge], trigger: reach.length > 0 ? "ci" : "merge" };
+}
+
+function afterReviewPass(state, env) {
+  const ci = ciFixes(state, env);
+  if (ci.lines.length > 0)
+    return fixRun(state, env, ci.lines, { round: "fix-check", trigger: ci.trigger });
+  if (state.hardware === "" || state.hardware === "none" || state.lane.ok)
+    return finish(state, env);
+  if (state.noHardware) return finish(state, env, "needs-hardware: the run has the slow lane off");
+  return verifier(state);
+}
+
+// why: round 1, round 2 and one fix-check on review findings; a second such fix-check is the
+// one extension, and only with no Spec needs open (REVIEW.md).
+function checkAfterFixes(state) {
+  if (state.round === "1") return state.rerun === "round 2" ? "2" : "fix-check";
+  if (state.round === "2") return "fix-check";
+  const owed = state.rounds.filter((r) => r.startsWith("fix-check:review:")).length + 1;
+  return owed === 1 || (owed === 2 && state.specNeeds.length === 0) ? "fix-check" : null;
+}
+
+// why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
+function checkOwed(state) {
+  if (state.next !== null) return state.next;
+  if (state.round === null) return { round: "1", trigger: "review" };
+  return { round: checkAfterFixes(state) ?? "fix-check", trigger: "review" };
+}
+
+function afterIncompleteReview(state, env) {
+  const first = (state.incomplete[state.round] ?? 0) === 1;
+  if (first && state.round !== "fix-check" && state.lenses === 0) {
+    const answer = reviewer(state, env, state.round, state.next?.trigger ?? "review");
+    return { ...answer, summary: `${answer.summary} again: the first run started no lens` };
+  }
+  return park(`review ${roundName(state.round)} is incomplete: ${state.assessment}`);
+}
+
+// why: a spec need stops the path until the orchestrator decides; its choice is then built.
+function undecided(state) {
+  const needs = specNeeds(state.open);
+  return needs.length > 0 && state.decisions.length === 0 ? decide(needs.join("; ")) : null;
+}
+
+// why: an implementer that says its work is incomplete has blockers a person or the orchestrator
+// weighs; the path goes on only on a decision.
+function unfinished(state) {
+  if (state.complete || state.decisions.length > 0) return null;
+  const blockers =
+    state.blockers.length === 0 ? "" : ` Its open lines: ${state.blockers.join(" | ")}`;
+  return decide(
+    `the ${state.mode} reports ${state.assessment}.${blockers} Go on with --decision, or park`,
+  );
+}
+
+// why: a choice taken on a spec need is a line somebody builds before the next check.
+const decided = (state, needs = state.open) =>
+  state.decisions.length === 0 ? [] : needs.map((n) => n.replace(/^spec needs:\s*/i, "spec: "));
+
+const PLAN = {
+  start(state, env) {
+    if (state.adr) return reviewer(state, env, "1", "review");
+    const mode = state.branch.startsWith("refactor/") ? "refactor" : "build";
+    return implementer(state, env, mode, [], "implement");
+  },
+  build(state, env) {
+    const remaining = [...state.remaining, ...decided(state)];
+    if (remaining.length > 0 && !state.progress && state.decisions.length === 0)
+      return park(`the build built no cycle since its last run: ${state.assessment}`);
+    if (remaining.length > 0) {
+      const extra = list("remaining", remaining);
+      return implementer(state, env, "build", extra, "implement, the remaining Tests lines");
+    }
+    if (state.pr === null) return park("the build reported no PR");
+    return unfinished(state) ?? implementer(state, env, "audit", [], "audit, then review round 1");
+  },
+  refactor(state, env) {
+    if (state.pr === null) return park("the refactor reported no PR");
+    return unfinished(state) ?? PLAN.audit(state, env);
+  },
+  audit(state, env) {
+    const stop = unfinished(state);
+    if (stop !== null) return stop;
+    const fixes = [...decided(state), ...ciFixes(state, env).lines];
+    if (fixes.length > 0) return fixRun(state, env, fixes, { round: "1", trigger: "review" });
+    return reviewer(state, env, "1", "review");
+  },
+  fix(state, env) {
+    const stop = unfinished(state);
+    if (stop !== null) return stop;
+    // why: a fix run that came before the audit (a stack merge, a CI line) does not replace it.
+    if (!state.audited) return implementer(state, env, "audit", [], "audit, then review round 1");
+    const next = checkOwed(state);
+    const fixes = [...decided(state), ...ciFixes(state, env).lines];
+    if (fixes.length === 0) return reviewer(state, env, next.round, next.trigger);
+    if (state.fixRuns < FIX_RUNS || decided(state).length > 0)
+      return fixRun(state, env, fixes, next);
+    return park(`CI is red after ${state.fixRuns} fix runs in a row: ${fixes.join("; ")}`);
+  },
+  "hardware-fix"(state, env) {
+    const stop = unfinished(state);
+    if (stop !== null) return stop;
+    const fixes = decided(state);
+    if (fixes.length === 0) return verifier(state);
+    const extra = [...optional("previous", state.commit), ...list("fixes", fixes)];
+    return implementer(state, env, "hardware-fix", extra, "hardware-fix, then the lane again");
+  },
+  review(state, env) {
+    if (!state.complete) return afterIncompleteReview(state, env);
+    if (state.specNeeds.length > 0 && state.decisions.length === 0)
+      return decide(state.specNeeds.join("; "));
+    const open = [...state.fixes, ...decided(state, state.specNeeds)];
+    if (open.length === 0) return afterReviewPass(state, env);
+    const round = checkAfterFixes(state);
+    if (round === null) return park(`${open.length} blocking findings open after the last check`);
+    const fixes = [...open, ...ciFixes(state, env).lines];
+    return fixRun(state, env, fixes, { round, trigger: "review" });
+  },
+  hardware(state, env) {
+    const hw = state.hw;
+    if (hw.result === "busy" || hw.result === "unavailable")
+      return finish(state, env, `needs-hardware: the lane is ${hw.result} ${hw.detail}`.trim());
+    if (hw.result === "fail" && laneReach(hw).length > 0) return afterLaneFail(state, env);
+    if (hw.result === "fail" && !allPass(hw)) return afterOthersFail(state);
+    if (/not covered/.test(hw.lines) && state.lane.known.length > 0)
+      return park(`a Done when line is unproven, its test fails without the PR: ${hw.lines}`);
+    if (state.lane.fixes === 0) return finish(state, env);
+    const ci = ciFixes(state, env).lines;
+    if (ci.length > 0) return fixRun(state, env, ci, { round: "fix-check", trigger: "hardware" });
+    return reviewer(state, env, "fix-check", "hardware");
+  },
+  gate(state, env) {
+    if (state.gate.merged !== null)
+      return { type: "done", text: state.gate.merged, summary: "nothing" };
+    const refusal = state.gate.refusal ?? "the gate printed no result";
+    if (/CI not green/.test(refusal)) return afterRedGate(state, env, refusal);
+    if (/not mergeable/.test(refusal) && state.gate.fixes === 0)
+      return gateFix(state, env, [`stack: merge origin/${env.shas.baseRef}`], "merge");
+    return park(refusal);
+  },
+};
+
+// why: the first lane run stops at its first failure (--bail=1), so a failure that is not the
+// PR's may hide the lines after it: that run reruns once in full; a later run, or one with no
+// classed Evidence line, parks.
+function afterOthersFail(state) {
+  const hw = state.hw;
+  const classes = [...new Set(hw.evidence.map((l) => NOT_THE_PRS.exec(l)?.[1]).filter(Boolean))];
+  if (classes.length === 0)
+    return park(`the lane run failed with no Evidence line to sort: ${hw.lines}`);
+  if (state.lane.runs === 1)
+    return { ...verifier(state), summary: "the lane again in full: its failures are not the PR's" };
+  return park(
+    `a Done when line is unproven, its failing tests are not the PR's (${classes.join(", ")}): ${hw.lines}`,
+  );
+}
+
+function afterLaneFail(state, env) {
+  if (state.lane.fails >= LANE_RUNS) return park(`the slow lane failed ${state.lane.fails} times`);
+  const fixes = [...laneReach(state.hw), `load: ${state.hw.ran}`];
+  const extra = [...optional("previous", state.commit), ...list("fixes", fixes)];
+  return implementer(state, env, "hardware-fix", extra, "hardware-fix, then the lane again");
+}
+
+function gateFix(state, env, fixes, trigger) {
+  const answer = fixRun(state, env, fixes, { round: "fix-check", trigger });
+  const gate = { ...state.gate, fixes: state.gate.fixes + 1 };
+  return { ...answer, state: { ...answer.state, gate } };
+}
+
+// why: the gate re-runs flaky jobs itself; red once more, an unknown failure is red twice. One
+// fix run answers a red gate, and red after it parks.
+function afterRedGate(state, env, refusal) {
+  if (state.gate.fixes > 0) return park(refusal);
+  const again = state.gate.red > 1;
+  const ci = ciFixes(state, env, again);
+  if (ci.lines.length > 0) return gateFix(state, env, ci.lines, ci.trigger);
+  if (again) return gateFix(state, env, [`ci: ${refusal}`], "ci");
+  const command = gateLines(state, env).at(-1);
+  return { type: "gate", command, summary: "the gate again" };
+}
+
+// why: a park the maintainer resolved starts the budgets that ended it again: the fix runs in a
+// row, the gate's red runs and fix, the lane's failures, the incomplete reviews.
+function restarted(state) {
+  return {
+    ...state,
+    fixRuns: 0,
+    progress: true,
+    incomplete: {},
+    gate: { ...state.gate, red: 0, fixes: 0 },
+    lane: { ...state.lane, fails: 0 },
+  };
+}
+
+// why: restarted before its PR exists, the delivery builds again with its flags; restarted on an
+// incomplete review, the review runs again.
+function again(state, env, restart) {
+  if (!restart) return null;
+  if (state.pr === null) return PLAN.start(state, env);
+  if (state.done !== "review" || state.complete) return null;
+  return reviewer(state, env, state.round, state.next?.trigger ?? "review");
+}
+
+const noPath = (state) => park(`no path from a \`mode: ${state.done}\` report`);
+
+// why: a fix run the orchestrator asks for itself (a Done when line unproven, a maintainer's
+// answer, a stack conflict) is checked like any other.
+function askedFixRun(state, env, fixes) {
+  const trigger = fixes.every((f) => f.startsWith("stack:")) ? "merge" : "review";
+  const next = state.round === null ? { round: "1", trigger } : { round: "fix-check", trigger };
+  return fixRun(state, env, fixes, next);
+}
+
+// why: one step: fold the report in, unless this report was folded in already, then plan.
+const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
+const digestOf = (source) =>
+  createHash("sha1")
+    .update(source ?? `${Date.now()}:${Math.random()}`)
+    .digest("hex")
+    .slice(0, 12);
+const planned = (state, env, restart) =>
+  undecided(state) ??
+  again(state, env, restart) ??
+  (PLAN[state.done ?? "start"] ?? noPath)(state, env);
+
+// why: a report is the same one again only when it comes from the same file (an agent's output
+// file, a gate run's output file): two runs that print the same text are two reports.
+export function step(before, input) {
+  const { report, source, lenses = null, decisions = [], fixes = [], restart = false, env } = input;
+  const start = restart ? restarted(before) : before;
+  const digest = report === null ? null : digestOf(source);
+  const fresh = report !== null && digest !== before.last;
+  const state = fresh
+    ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
+    : { ...start, decisions: [...start.decisions, ...decisions] };
+  const answer = fixes.length > 0 ? askedFixRun(state, env, fixes) : planned(state, env, restart);
+  const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
+  const { state: patch = {}, ...rest } = withDecisions(answer, state.decisions);
+  return {
+    state: { ...state, ...patch, unknown: [...new Set([...state.unknown, ...reran])] },
+    answer: rest,
+  };
+}
+
+// why: a choice the orchestrator took is spec for the stage that starts next (delivery rule 3).
+function withDecisions(answer, decisions) {
+  if (answer.type !== "spawn" || decisions.length === 0) return answer;
+  const stage = answer.prompt.findIndex((l) => /^(?:mode|round): /.test(l));
+  const at = stage === -1 ? answer.prompt.findIndex((l) => l.startsWith("branch: ")) : stage;
+  const lines = decisions.map((d) => `decision: ${d}`);
+  const prompt = [...answer.prompt.slice(0, at + 1), ...lines, ...answer.prompt.slice(at + 1)];
+  return { ...answer, prompt };
+}
+
+export function render(answer) {
+  if (answer.type === "spawn")
+    return [
+      `spawn: ${answer.agent}`,
+      `description: ${answer.description}`,
+      "prompt:",
+      ...answer.prompt,
+    ];
+  if (answer.type === "finish") {
+    const lines = ["finish:", ...answer.commands.map((c, i) => `${i + 1}. ${c}`)];
+    return answer.park === undefined ? lines : [...lines, `park: ${answer.park}`];
+  }
+  if (answer.type === "gate") return [`gate: ${answer.command}`];
+  if (answer.type === "done") return [`done: ${answer.text}`];
+  return [`${answer.type}: ${answer.reason ?? answer.question}`];
+}
+
+function fail(message, code = 1) {
+  console.error(`deliver-step: ${message}`);
+  process.exit(code);
+}
+
+function run(cmd, args) {
+  const out = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return { status: out.status, stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
+}
+
+const node = (script, ...args) => run(process.execPath, [join(HERE, script), ...args]);
+
+// why: a script that failed prints a stack; the line a person acts on is its own message.
+function said(stderr) {
+  const lines = stderr.split("\n").map((l) => l.trim());
+  const own = lines.find((l) => /^(?:HTTP \d|gh: |[\w-]+\.mjs: )/.test(l));
+  return own ?? lines.find((l) => l !== "") ?? "no message";
+}
+
+export function newState(fields) {
+  return { ...structuredClone(EMPTY), ...fields };
+}
+
+function reportOf(raw) {
+  if (raw === null) return { report: null, lenses: null };
+  const { text, lenses } = readReport(raw);
+  const report = parseReport(text);
+  if (report === null)
+    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
+  return { report, lenses };
+}
+
+// why: an ADR PR's branch names its feature; a delivery branch names its issue.
+export function issueOf(branch) {
+  return Number(
+    /^(?:bug|task|refactor)\/(\d+)$|^feature\/(\d+)-adr/
+      .exec(branch ?? "")
+      ?.slice(1)
+      .find(Boolean) ?? NaN,
+  );
+}
+
+// why: the delivery is the one the command names (its branch, from GitHub or `--branch`) or the
+// one its stored state names; never the one the report under check claims to be.
+function stateFrom(input, report) {
+  const pr = input.pr ?? null;
+  const stored = readState(input.status ?? "");
+  if (stored !== null) return { ...stored, ...input.flags };
+  const branch = input.branch ?? null;
+  if (branch === null) throw new Error("no branch for this delivery: pass --branch <kind/n>");
+  const adr = /^feature\/\d+-adr/.test(branch);
+  if (report === null && pr !== null && !adr)
+    throw new Error(`#${pr} has no State line in its ### Status: pass the last report`);
+  const issue = issueOf(branch) || Number(input.n);
+  // why: an ADR PR has no audit; its review fix runs go straight to their check.
+  const fresh = newState({ issue, branch, pr, adr, stacked: adr, audited: adr });
+  return { ...fresh, ...input.flags };
+}
+
+// why: an output file of another task's agent must not move this delivery or its PR's Status.
+function owned(state, report) {
+  if (report === null || report.kind === "gate") return;
+  const issue = report.issue ?? state.issue;
+  const pr = report.pr ?? state.pr;
+  if (issue === state.issue && (state.pr === null || pr === state.pr)) return;
+  throw new Error(
+    `the report is #${issue}'s (PR #${pr ?? "none"}), not #${state.issue}'s (PR #${state.pr ?? "none"}): pass this issue's own report`,
+  );
+}
+
+function notesFor(env, pr) {
+  if (env.triage.inherited.length === 0) return [];
+  return [
+    `note: CI fails as on the base branch: run .agents/scripts/stack-sync.sh ${env.shas.top ?? pr}`,
+  ];
+}
+
+// why: everything between the reading and the writing: the Status text, the report file's text
+// and the two scripts' output in, the answer's lines and the new Status text out.
+export function answerTo(input) {
+  const { report, lenses } = reportOf(input.raw ?? null);
+  const before = stateFrom(input, report);
+  owned(before, report);
+  const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
+  readable(report?.pr ?? before.pr, env.shas);
+  const asked = {
+    decisions: input.decisions ?? [],
+    fixes: input.fixes ?? [],
+    restart: input.restart ?? false,
+  };
+  const { state, answer } = step(stacking(before, env), {
+    report,
+    source: input.source ?? null,
+    lenses,
+    ...asked,
+    env,
+  });
+  return {
+    pr: state.pr,
+    issue: state.issue,
+    lines: [...notesFor(env, state.pr), ...render(answer)],
+    status: statusText(state, answer),
+  };
+}
+
+function readable(pr, shas) {
+  if (pr !== null && [shas.base, shas.head].includes("unknown"))
+    throw new Error(`pr-shas.sh could not read #${pr}'s commits: run this again`);
+}
+
+// why: a PR based on a branch other than main sits in a stack, whatever the flags said.
+function stacking(state, env) {
+  const stacked = !["main", "unknown"].includes(env.shas.baseRef);
+  return stacked && !state.stacked ? { ...state, stacked: true } : state;
+}
+
+function github(n) {
+  const nwo = repository();
+  const api = (path) =>
+    JSON.parse(
+      execFileSync("gh", ["api", "-X", "GET", `repos/${nwo}/${path}`], { encoding: "utf8" }),
+    );
+  const issue = api(`issues/${n}`);
+  if (issue.pull_request !== undefined)
+    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref };
+  const kind = issue.labels.map((l) => /^(bug|task|refactor):/.exec(l.name)?.[1]).find(Boolean);
+  if (kind === undefined) fail(`#${n} has no bug:, task: or refactor: label, so no branch`);
+  const branch = `${kind}/${n}`;
+  const open = api(`pulls?head=${nwo.split("/")[0]}:${branch}&state=open`);
+  return { pr: open[0]?.number ?? null, branch };
+}
+
+// why: before the PR exists nothing holds these, so a flag given on any call is taken.
+function flags() {
+  const base = option("--base");
+  const given = {
+    base,
+    stacked: base !== null || process.argv.includes("--stacked") || null,
+    also: option("--also"),
+    noHardware: process.argv.includes("--no-hardware") || null,
+    hardware: option("--hardware"),
+  };
+  return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null));
+}
+
+// why: sh scripts start through Git Bash on Windows, which has no shebang.
+function prShas(pr) {
+  const script = join(HERE, "pr-shas.sh");
+  const args = process.platform === "win32" ? ["bash", [script, pr]] : [script, [pr]];
+  return run(...args).stdout;
+}
+
+const fromFile = (name) => {
+  const file = option(name);
+  return file !== null && existsSync(file) ? readFileSync(file, "utf8") : null;
+};
+
+// why: before an issue has a PR its state has no Status to live in; this checkout keeps it.
+function pendingFile(issue) {
+  const dir = option("--state-dir");
+  if (dir !== null) return join(dir, `${issue}.md`);
+  const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
+  return join(common.trim(), "deliver-step", `${issue}.md`);
+}
+
+// why: a section that is not there is a PR no step has run on; any other failure is no answer.
+function prStatus(pr) {
+  const out = node("issue-body.mjs", String(pr), "--pr", "get-section", "### Status");
+  if (out.status === 0) return out.stdout;
+  if (/no section headed/.test(out.stderr)) return "";
+  return fail(`could not read #${pr}'s ### Status: ${said(out.stderr)}; run this again`);
+}
+
+// why: exit 3 is a stale answer ci-triage still prints; any other failure is no answer.
+function ciTriage(pr) {
+  const out = node("ci-triage.mjs", String(pr));
+  if (out.status === 0 || out.status === 3) return out.stdout;
+  return fail(`ci-triage.mjs ${pr} failed: ${said(out.stderr)}; run this again`);
+}
+
+// why: offline, the PR's Status and the two scripts' output are files; the rest is the same.
+const SOURCES = {
+  offline: {
+    where: () => ({ branch: option("--branch"), pr: Number(option("--pr")) || null }),
+    status: () => fromFile("--status-file") ?? "",
+    shas: () => fromFile("--shas-file"),
+    triage: () => fromFile("--triage-file"),
+  },
+  github: {
+    where: github,
+    status: prStatus,
+    shas: (pr) => prShas(String(pr)),
+    triage: ciTriage,
+  },
+};
+const inputsFrom = () => SOURCES[option("--status-file") === null ? "github" : "offline"];
+
+function read(n, raw) {
+  const from = inputsFrom();
+  const where = from.where(n);
+  const issue = issueOf(where.branch) || Number(n);
+  const reported = raw === null ? null : parseReport(readReport(raw).text);
+  const pending = existsSync(pendingFile(issue)) ? readFileSync(pendingFile(issue), "utf8") : "";
+  const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
+  if (pr === null) return { ...where, status: pending, shas: "", triage: "" };
+  const status = from.status(pr);
+  return {
+    branch: where.branch,
+    pr,
+    status: readState(status) === null ? pending : status,
+    shas: from.shas(pr),
+    triage: from.triage(pr),
+  };
+}
+
+function rerunJobs(triage) {
+  return parseTriage(triage ?? "").reruns.map((id) => {
+    const done = run("gh", ["run", "rerun", id, "--failed"]).status === 0;
+    return `note: ${done ? "re-ran" : "could not re-run"} the failed jobs of run ${id}`;
+  });
+}
+
+// why: the state lives in the PR's Status once the PR exists, in this checkout's pending file
+// before; a park keeps it, so a restart still knows the delivery's flags.
+function write(out) {
+  const pending = pendingFile(out.issue);
+  if (out.pr === null) {
+    mkdirSync(dirname(pending), { recursive: true });
+    return writeFileSync(pending, `${out.status}\n`);
+  }
+  const statusFile = option("--status-file");
+  if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
+  else writeStatus(out.pr, out.status);
+  rmSync(pending, { force: true });
+}
+
+function writeStatus(pr, text) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
+  const path = join(dir, "status.md");
+  writeFileSync(path, `${text}\n`);
+  const done = node("issue-body.mjs", String(pr), "--pr", "set-section", "### Status", path);
+  rmSync(dir, { recursive: true, force: true });
+  if (done.status !== 0)
+    fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
+  const every = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1] ?? ""] : []));
+  const file = option("--report");
+  const raw = fromFile("--report");
+  if (file !== null && raw === null) fail(`cannot read ${file}`);
+  const asked = {
+    decisions: every("--decision"),
+    fixes: every("--fix"),
+    restart: argv.includes("--restart"),
+    flags: flags(),
+  };
+  const source = file === null ? null : realpathSync(file);
+  let inputs;
+  let out;
+  try {
+    inputs = read(argv[0], raw);
+    out = answerTo({ n: argv[0], raw, source, ...inputs, ...asked });
+  } catch (error) {
+    fail(
+      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,
+    );
+  }
+  const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
+  write(out);
+  console.log([...notes, ...out.lines].join("\n"));
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

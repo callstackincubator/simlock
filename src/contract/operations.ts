@@ -29,6 +29,7 @@ import {
   componentRemove,
   deviceAdd,
   deviceRemove,
+  deviceTag,
   identityGet,
   inboxGet,
   relayCancel,
@@ -171,6 +172,8 @@ export {
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceRemove,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  deviceTag,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   relayRequest,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   relayCancel,
@@ -267,6 +270,7 @@ export const OPERATIONS = {
   "component.remove": componentRemove,
   "device.add": deviceAdd,
   "device.remove": deviceRemove,
+  "device.tag": deviceTag,
   "relay.request": relayRequest,
   "relay.cancel": relayCancel,
   "alerts.test": alertsTest,

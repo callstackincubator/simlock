@@ -40,6 +40,7 @@ Read-only. Never downloads anything. Call it once before `lease_simulator` to pi
 | `platforms[].models`, `runtimes`, `defaultRuntime` | Model names, installed OS versions, and the one used when you name none (the newest). |
 | `platforms[].modelRuntimes` | For each model, the installed OS versions it pairs with. A listed model and a listed runtime don't always pair. |
 | `platforms[].modelAliases` | Other names a model answers to (on Android, the device profile id). |
+| `platforms[].modelDetails` | For each model, keyed like `modelRuntimes`: `id`, a stable machine id (on iOS the simctl device type identifier, such as `com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro`; on Android the hardware profile id, such as `pixel_9`), and `legacy`. On iOS, `legacy` is `true` when simctl caps the device type's newest supported OS. On Android, it is the `deprecated` flag of the SDK's own device definition. `legacy` is absent when the tools don't say, as for a custom Android profile. A model with no id of its own, such as a profile only in `devices.xml`, has no entry. iOS only: `modes` lists the modes that serve the model (`slim`, `full`), and is absent when a worker listing the model serves both modes. |
 | `platforms[].modelClasses`, `classDefaults` | Each model's class, and the model Simlock makes for each class here. |
 | `platforms[].images` | Android only: installed system images with API level, tag and ABI. |
 | `physicalDevices[]` | Enrolled phones and tablets: `platform`, `model`, `osVersion`, `class`, `state` (`ready`, `leased`, `absent` or another device state), `absentReason` (`locked`, `untrusted` or `not-present`) when absent, and `workerId` through a gateway. Never says who holds one. Empty while the daemon starts. A snapshot: leasing decides. |
@@ -56,7 +57,7 @@ Leases one simulator, emulator or enrolled phone for this session, and waits for
 | `osVersion` | string | An exact version (`18.4`) or a range: `>=`, `>`, `<=` or `<` and a version, joined by single spaces (`>=18 <26`), or a hyphen range (`18 - 26`). A range never downloads. |
 | `mode` | `slim` or `full` | iOS device mode. Default: the worker's. |
 | `except` | list of 1 to 16 category names | iOS slim only: keep these slim categories running, such as `["store"]`. |
-| `requires` | list of up to 8 capability names | Lease only from a worker that has every name, such as `["bank-network"]`: a module it runs or a tag an operator gave it. Default: any worker. |
+| `requires` | list of up to 8 capability names | Lease only from a worker that has every name, such as `["bank-network"]`: a module it runs, a tag an operator gave it, or, for a virtual device, a tag its platform carries. Default: any worker. |
 | `imageTag` | string | Android system image type, such as `google_apis_playstore`. Uses only an installed image. |
 | `baseline` | string | A saved baseline's name: you get a new copy of it. Must match any `model`, `osVersion`, `mode` or `imageTag` you pass. Not with `class`. |
 | `physical` | boolean | Lease an enrolled phone or tablet. |

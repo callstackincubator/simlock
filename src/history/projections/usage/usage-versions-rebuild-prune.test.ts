@@ -115,12 +115,56 @@ describe("usage projection: rebuild", () => {
   const breakMinuteTable = (path: string) =>
     execOn(path, "ALTER TABLE minute_rows DROP COLUMN knownMs");
 
+  it("a rebuild given rebuildBatch 10 replays 25 events in three batches of 10, 10 and 5, each in its own turn of the event loop", async () => {
+    // why: each of the three tests below needs two or more batches, so each seeds about 26 events and `rebuildBatch: 10` splits the rebuild into several batches (#1911).
+    let turn = 0;
+    const turns: number[] = [];
+    const recorded = (check: boolean): HistoryProjectionDefinition => ({
+      check: () => check,
+      create: () => ({
+        apply: () => {
+          if (!check) turns.push(turn);
+        },
+        prune: () => undefined,
+        rebuild: () => undefined,
+      }),
+      migrations: [],
+      name: "recorded",
+      version: 1,
+    });
+    const first = await rig({ projections: [recorded(true)] });
+    for (let index = 0; index < 25; index += 1)
+      first.emit("lease.requested", requested(`R${index}`));
+    await first.history.stop();
+
+    const second = await rig({
+      at: T0 + MIN,
+      directory: first.directory,
+      projections: [recorded(false)],
+      rebuildBatch: 10,
+      start: false,
+    });
+    let ticking = true;
+    const tick = (): void => {
+      turn += 1;
+      if (ticking) setImmediate(tick);
+    };
+    setImmediate(tick);
+    await second.history.start();
+    ticking = false;
+
+    const batches = [...new Set(turns)].map((at) => turns.filter((other) => other === at).length);
+    expect(second.history.status().rebuiltAt).toBe(T0 + MIN);
+    expect(batches).toEqual([10, 10, 5]);
+    await second.history.stop();
+  });
+
   it("a failed check rebuilds in batches with other work running between them: rows older than the oldest event are kept, the rest equal the live rows, an event emitted mid-rebuild is projected once, and status() gives rebuiltAt after; a start with nothing to fix gives neither field", async () => {
     const first = await rig({ eventRetention: DAY });
     first.at(T0 - 2 * DAY);
     first.emit("lease.requested", requested("OLD"));
     first.at(T0);
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = {
       facts: await factsOf(first),
       minutes: await buckets(first, { from: T0, platform: "ios", to: T0 + 5 * MIN }),
@@ -133,6 +177,7 @@ describe("usage projection: rebuild", () => {
       at: T0 + MIN,
       directory: first.directory,
       eventRetention: DAY,
+      rebuildBatch: 10,
       start: false,
     });
     let between = 0;
@@ -182,23 +227,35 @@ describe("usage projection: rebuild", () => {
 
   it("a stop mid-rebuild leaves the mark and the next start rebuilds", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     const live = await rowsOf(first);
     await first.history.stop();
     await breakMinuteTable(first.path);
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory, start: false });
+    const second = await rig({
+      at: T0 + MIN,
+      directory: first.directory,
+      rebuildBatch: 10,
+      start: false,
+    });
     const starting = second.history.start();
+    let stoppedAtTurn = 0;
     const stopping = new Promise<void>((resolve) => {
+      let turn = 0;
       const wait = (): void => {
+        turn += 1;
         const status = second.history.status();
-        if (status.opened && status.rebuiltAt === undefined)
-          void second.history.stop().then(resolve);
-        else setImmediate(wait);
+        // why: the second turn after the file opens is after batch one commits and before the last batch (each batch is one turn).
+        if (status.opened && status.rebuiltAt === undefined) stoppedAtTurn += 1;
+        if (stoppedAtTurn === 2) void second.history.stop().then(resolve);
+        else if (turn < 1000) setImmediate(wait);
+        else resolve();
       };
       setImmediate(wait);
     });
     await Promise.all([starting, stopping]);
+    expect(stoppedAtTurn).toBe(2);
+    expect(second.history.status()).not.toHaveProperty("rebuiltAt");
 
     const third = await rig({ at: T0 + 2 * MIN, directory: first.directory });
     expect(third.history.status().rebuiltAt).toBe(T0 + 2 * MIN);
@@ -208,15 +265,15 @@ describe("usage projection: rebuild", () => {
 
   it("a rebuild that throws leaves no rows for the events' window, rebuildFailed true, writing true, no rebuiltAt, one error, and later events are still written", async () => {
     const first = await rig();
-    await seed(first, 2_100);
+    await seed(first, 21);
     await first.history.stop();
     await breakMinuteTable(first.path);
     await execOn(
       first.path,
-      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R1500' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      "CREATE TRIGGER refuse BEFORE INSERT ON request_rows WHEN NEW.requestId = 'R15' BEGIN SELECT RAISE(ABORT, 'refused'); END",
     );
 
-    const second = await rig({ at: T0 + MIN, directory: first.directory });
+    const second = await rig({ at: T0 + MIN, directory: first.directory, rebuildBatch: 10 });
     second.emit("lease.requested", requested("LATER"));
     const status = second.history.status();
     const stored = await second.history.replay({ sinceTs: 0 });

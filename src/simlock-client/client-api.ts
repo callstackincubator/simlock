@@ -30,6 +30,8 @@ import type {
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -214,6 +216,9 @@ export interface SimlockAdminClient extends SimlockClient {
   addDevice(input: DeviceAddInput): Promise<DeviceAddOutput>;
 
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput>;
+
+  /** why: replaces a phone's tags (ADR 0092 §1); an empty list clears them. */
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput>;
 }
 
 export type OperationInput<Name extends OperationName> = z.infer<

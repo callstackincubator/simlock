@@ -345,6 +345,12 @@ describe("GatewayDispatcher", () => {
         "device.add enrols a device plugged into one machine; run it on the worker the device is plugged into",
       ],
       [
+        "device.tag",
+        { id: "00008110-001A2B3C4D5E", tags: ["public-net"] },
+        "admin",
+        "device.tag sets the tags of a device plugged into one machine; run it on the worker the device is plugged into",
+      ],
+      [
         "device.remove",
         { id: "00008110-001A2B3C4D5E" },
         "admin",
