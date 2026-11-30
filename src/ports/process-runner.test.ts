@@ -814,7 +814,7 @@ describe("NodeProcessRunner", () => {
       const killSpy = vi.spyOn(process, "kill");
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
-        const runner = new NodeProcessRunner({ sigkillGraceMs: 100 });
+        const runner = new NodeProcessRunner({ sigkillGraceMs: 250 });
         // why: the child exits on its own after 4 s, so a missing SIGKILL fails on the assertion.
         const outcome = runner.run(
           process.execPath,
@@ -828,7 +828,7 @@ describe("NodeProcessRunner", () => {
 
         vi.advanceTimersByTime(100);
         await waitUntil(() => readLog(log) === "ready SIGTERM");
-        vi.advanceTimersByTime(99);
+        vi.advanceTimersByTime(249);
         expect(killSpy.mock.calls.map(([, signal]) => signal)).toEqual(["SIGTERM"]);
 
         vi.advanceTimersByTime(1);
