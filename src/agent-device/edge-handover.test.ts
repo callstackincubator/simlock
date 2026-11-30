@@ -820,6 +820,49 @@ describe("the agent-device front under a handover credential", () => {
     expect((await runCommand(phones, "snapshot", 1, {}, { token: phoneSecret })).status).toBe(401);
   });
 
+  it("B12: a release the CLI sends by itself releases agent-device's lease and drops the front's entry on a release that ends one, leaves the simlock lease and the credential, and the next open works", async () => {
+    const cases = [
+      {
+        name: "released",
+        before: () => undefined,
+        dropped: true,
+      },
+      {
+        name: "agent-device forgot the lease",
+        before: (rig: Rig) => rig.fake.restart(),
+        dropped: true,
+      },
+      {
+        name: "agent-device refuses",
+        before: (rig: Rig) =>
+          rig.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" }),
+        dropped: false,
+      },
+    ] as const;
+    for (const { before, dropped, name } of cases) {
+      const rig = await setUp();
+      const { secret } = await handedOver(rig);
+      const token = { token: secret };
+      const opened = await envelopeOf(await opens(rig, secret, 1));
+      const { lease } = (opened.result ?? {})["data"] as { lease: { leaseId: string } };
+      before(rig);
+
+      await rpc(rig, "agent_device.lease.release", lease, token);
+
+      expect(await leases(rig), name).toHaveLength(1);
+      const beating = await envelopeOf(await heartbeat(rig, lease.leaseId, {}, token));
+      if (dropped) {
+        expect(beating.error?.data, name).toMatchObject({
+          code: "UNAUTHORIZED",
+          details: { reason: "LEASE_NOT_FOUND" },
+        });
+        await nextOpenWorks(rig, secret);
+      } else {
+        expect(beating.result, name).toMatchObject({ ok: true });
+      }
+    }
+  });
+
   it("B12: the worker forgets a handed-over lease's attached entry, by lease id and grant, when the lease ends, with no open after it", async () => {
     const forget = vi.spyOn(AttachedMap.prototype, "forget");
     try {
