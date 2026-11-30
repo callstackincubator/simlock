@@ -70,6 +70,65 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     );
   });
 
+  it("prints the phones plugged in with no record one per line, an empty line, an unreadable platform's line after them, and the answer with --json", async () => {
+    const answers = [
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [
+            { id: "00008110-001A2B3C4D5E", platform: "ios" as const },
+            { id: "R5CT1234ABC", platform: "android" as const },
+          ],
+          unreadable: [],
+        },
+        stdout: "ios      00008110-001A2B3C4D5E\nandroid  R5CT1234ABC\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [],
+          unreadable: [
+            {
+              message: "could not read the device list (adb devices -l)",
+              platform: "android" as const,
+            },
+          ],
+        },
+        stdout:
+          "No phone without a record is plugged in.\nandroid: could not list phones: could not read the device list (adb devices -l)\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [{ id: "R5CT1234ABC", platform: "android" as const }],
+          unreadable: [{ message: "x\u001b[31my", platform: "ios" as const }],
+        },
+        stdout: "android  R5CT1234ABC\nios: could not list phones: x\\u001b[31my\n",
+      },
+    ];
+
+    for (const { argv, answer, stdout } of answers) {
+      const output = outputCapture();
+      const code = await runCli(
+        argv,
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            listAttachedPhones: () => Promise.resolve(answer),
+          }),
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(output.stdout).toBe(stdout);
+    }
+
+    const json = await runDevice(["device", "attached", "--json"]);
+    expect(json.stdout).toBe(
+      '{"phones":[{"id":"00008110-001A2B3C4D5E","platform":"ios"},{"id":"R5CT1234ABC","platform":"android"}],"unreadable":[]}\n',
+    );
+  });
+
   it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
     const sent: unknown[] = [];
     for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
@@ -109,7 +168,8 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(result.stdout).toBe(
       "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
         "       simlock device tag <id> [<a,b>] [--json]\n" +
-        "       simlock device remove <id> [--json]\n",
+        "       simlock device remove <id> [--json]\n" +
+        "       simlock device attached [--json]\n",
     );
   });
 
