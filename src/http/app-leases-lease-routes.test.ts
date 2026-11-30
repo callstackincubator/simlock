@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
+import { tokenIdentity } from "../auth/testing.js";
 import { DispatchError } from "../daemon/dispatcher.js";
 import {
   agentAuth,
@@ -232,6 +233,37 @@ describe("lease routes", () => {
       { input: { leaseId: "lse_1" } },
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("a handover credential through the app reaches its own lease and is refused /v1/agent-device/*, a dot segment, a percent segment and another lease", async () => {
+    const { app } = buildHarness({
+      mounts: [{ prefix: "agent-device", handle: async () => Response.json({ reached: true }) }],
+      identities: {
+        slk_handover: {
+          ...tokenIdentity("tok_agent"),
+          via: "handover",
+          scope: { leaseId: "lse_1", handoverId: "hov_1" },
+        },
+      },
+    });
+    const headers = { authorization: "Bearer slk_handover" };
+
+    const own = await app.request("/v1/leases/lse_1", { headers });
+    const statuses = [];
+    for (const path of [
+      "/v1/agent-device/rpc",
+      "/v1/leases/lse_1/%2e%2e/lse_2",
+      "/v1/leases/lse_%32",
+      "/v1/leases/lse_2",
+    ]) {
+      statuses.push([path, (await app.request(path, { headers })).status]);
+    }
+
+    expect(own.status).not.toBe(403);
+    expect(
+      statuses.every(([, status]) => status === 403),
+      JSON.stringify(statuses),
+    ).toBe(true);
   });
 
   it.each([
