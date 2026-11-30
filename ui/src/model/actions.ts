@@ -308,7 +308,7 @@ export interface DeviceActionInput {
   readonly model: string;
   readonly physical: boolean;
   readonly state: WorkerDevice["state"];
-  readonly udid?: string;
+  readonly udid: string | undefined;
 }
 
 // why: the states the daemon's `device remove` accepts (ADR 0022); in any other a phone is in use
