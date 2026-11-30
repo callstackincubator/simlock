@@ -1,3 +1,5 @@
+import { messageOf } from "./errors.js";
+
 export interface ExecOptions {
   readonly stdin?: string | undefined;
 }
@@ -137,6 +139,15 @@ async function readOutput(body: ReadableStream<Uint8Array>, command: string): Pr
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
 }
 
+// why: fetch refuses a url with credentials and quotes the whole url in its message, which the runner prints with the cause.
+function withoutPassword(text: string, url: string): string {
+  const { password, username } = new URL(url);
+  return [password, username].reduce(
+    (shown, secret) => (secret === "" ? shown : shown.replaceAll(secret, "***")),
+    text,
+  );
+}
+
 async function send(
   on: Target,
   args: readonly string[],
@@ -155,7 +166,11 @@ async function send(
       signal: on.signal,
     });
   } catch (error) {
-    throw new DeviceCommandError(`${command} failed: could not reach the farm`, {}, error);
+    throw new DeviceCommandError(
+      `${command} failed: could not reach the farm`,
+      {},
+      new Error(withoutPassword(messageOf(error), on.url)),
+    );
   }
 }
 
@@ -165,6 +180,11 @@ export function createExec(on: Target): Exec {
     const command = `${on.tool} ${args[0]}`;
     const response = await send(on, args, options, command);
     if (!response.ok || response.body === null) throw await refusal(response, command);
+    if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      throw new DeviceCommandError(
+        `${command} failed: the farm answered ${String(response.status)}`,
+      );
+    }
     try {
       return await readOutput(response.body, command);
     } catch (error) {

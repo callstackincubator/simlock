@@ -1015,6 +1015,21 @@ describe("createProvider acquire runs setup", () => {
         fields: nothing,
       },
       {
+        title: "a 200 answer that is not an event stream",
+        answer: json(200, "<html>sign in</html>", "text/html"),
+        message: "simctl spawn failed: the farm answered 200",
+        fields: nothing,
+      },
+      {
+        title: "stream cut in the middle of the command",
+        answer: (_call, response) => {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.write(output("stdout", "half"), () => response.destroy());
+        },
+        message: "simctl spawn failed: the connection closed before the command ended",
+        fields: nothing,
+      },
+      {
         title: "empty args send no request",
         args: [],
         message: "exec needs a command",
@@ -1062,6 +1077,23 @@ describe("createProvider acquire runs setup", () => {
     expect(unreachable).toBeInstanceOf(DeviceCommandError);
     expect((unreachable as Error).message).toBe("simctl spawn failed: could not reach the farm");
     expect(((unreachable as Error).cause as Error).message).toBe("fetch failed");
+
+    let withCredentials: unknown;
+    await provider(farm().load, {
+      url: "http://user:hunter2@127.0.0.1:1",
+      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+        try {
+          await device.exec(["spawn", "x"]);
+        } catch (error) {
+          withCredentials = error;
+        }
+      },
+    }).acquire(request().request);
+    expect(withCredentials).toBeInstanceOf(DeviceCommandError);
+    const credentialChain = (error: unknown): string[] =>
+      error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
+    expect(credentialChain(withCredentials).length).toBeGreaterThan(0);
+    expect(credentialChain(withCredentials).join("\n")).not.toContain("hunter2");
   });
 
   it("keeps a later argument out of the error's message and causes and out of the log when the farm's text quotes every argument", async () => {
@@ -1069,17 +1101,21 @@ describe("createProvider acquire runs setup", () => {
       [
         "EXEC_TIMEOUT",
         "`simctl spawn defaults write SECRETPASS` exceeded exec.timeoutMs (600000ms) and was killed",
+        "stream",
       ],
       [
         "PASSTHROUGH_REFUSED",
         "Refusing `simctl spawn defaults write SECRETPASS`: it names device X, and this lease holds Y. Leave the device out; Simlock fills it in.",
+        "json",
       ],
     ] as const;
-    for (const [code, text] of texts) {
+    for (const [code, text, answeredAs] of texts) {
       const exec = await execFarm((_call, response) => {
-        void sse(response, [
-          `event: error\ndata: ${JSON.stringify({ error: { code, message: text } })}\n\n`,
-        ]);
+        const body = JSON.stringify({ error: { code, message: text } });
+        if (answeredAs === "json") {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(body);
+        } else void sse(response, [`event: error\ndata: ${body}\n\n`]);
       });
       const asked = request();
       let raised: unknown;
@@ -1116,12 +1152,11 @@ describe("createProvider acquire runs setup", () => {
     const hung = new Promise<void>((resolve) => {
       hungRequest = resolve;
     });
-    let cutRequest!: () => void;
-    const cut = new Promise<void>((resolve) => {
-      cutRequest = resolve;
-    });
+    let closed = false;
     const silent = await execFarm((_call, response) => {
-      response.on("close", cutRequest);
+      response.on("close", () => {
+        closed = true;
+      });
       hungRequest();
     });
     const cases: [string, Record<string, unknown>][] = [
@@ -1172,12 +1207,44 @@ describe("createProvider acquire runs setup", () => {
         device.of("release").map((call) => call.options["leaseId"]),
         title,
       ).toEqual([device.of("allocate")[0]?.options["leaseId"]]);
+      expect(
+        asked.lines.filter((line) => line.includes("leasing another device")),
+        title,
+      ).toEqual([]);
       if (title === "an exec in flight is cut") {
-        // why: the farm sees the connection close only when the abort reaches the request itself.
-        const gone = new Promise((resolve) => setTimeout(() => resolve("still open"), 2000));
-        expect(await Promise.race([cut.then(() => "closed"), gone]), title).toBe("closed");
+        // why: the farm sees the connection close only when the abort reaches the request itself; the wait counts turns of the loop, so a slow runner only makes it longer.
+        for (let turn = 0; turn < 400 && !closed; turn += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(closed, title).toBe(true);
       }
     }
+
+    const swapRun = new AbortController();
+    const swapped = farm();
+    let setups = 0;
+    let inSecond!: () => void;
+    const reachedSecond = new Promise<void>((resolve) => {
+      inSecond = resolve;
+    });
+    const swapAsked = request({ signal: swapRun.signal });
+    const swapping = outcome(
+      provider(swapped.load, {
+        setup: () => {
+          setups += 1;
+          if (setups === 1) throw new Error("first device is broken");
+          inSecond();
+          return new Promise(() => undefined);
+        },
+      }).acquire(swapAsked.request),
+    );
+    await reachedSecond;
+    swapRun.abort(reason);
+    expect(await swapping, "an abort during the second device's setup").toEqual({
+      ok: false,
+      error: reason,
+    });
+    expect(swapped.of("allocate")).toHaveLength(2);
 
     const run = new AbortController();
     let started = false;
@@ -1245,6 +1312,9 @@ describe("createProvider acquire runs setup once per device", () => {
       expect(asked.lines.slice(-1)).toEqual([
         expect.stringMatching(/^simlock: setup done in \d+ ms$/u),
       ]);
+      const [given] = contexts as [Record<string, unknown>];
+      (given["log"] as (line: string) => void)("from setup");
+      expect(asked.lines.slice(-1), wanted.platform).toEqual(["from setup"]);
       contexts = [];
     }
 
