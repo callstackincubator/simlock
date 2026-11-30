@@ -79,7 +79,10 @@ describe("the Activity view", () => {
       workers: [],
     });
 
-    expect(shown.rows.map((row) => row.name)).toContain("lease.rejected");
+    expect(shown.rows.find((row) => row.name === "lease.rejected")).toMatchObject({
+      worker: "wrk_a",
+      workerTitle: "wrk_a",
+    });
   });
 
   it("counts a facet without its own selection, so a box says what ticking it adds", () => {

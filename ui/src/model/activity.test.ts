@@ -39,7 +39,7 @@ describe("an event's one-line summary", () => {
       "mac-studio-01 · worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
     );
   });
-  it("shows a declined probe's code and first message line, and a granted request's worker field not at all", () => {
+  it("shows a declined probe's reason and first message line, and a granted request's worker field not at all", () => {
     expect(
       eventSummary(event("lease.declined", { reason: "no-wait", message: "boot failed\ntail" }), [
         studio,
