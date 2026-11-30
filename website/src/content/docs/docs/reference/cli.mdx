@@ -780,12 +780,13 @@ When idle devices were made from it, the line ends with ` Deleted 2 idle devices
 
 ## simlock device
 
-Enrol a physical device plugged into this machine, tag it, or forget one. Needs the admin role. See [Enrol a phone](/simlock/docs/worker/enrol-phones).
+Enrol a physical device plugged into this machine, tag it, forget one, or list the phones plugged in that Simlock has no record of. Needs the admin role. See [Enrol a phone](/simlock/docs/worker/enrol-phones).
 
 ```text
 simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]
 simlock device tag <id> [<a,b>] [--json]
 simlock device remove <id> [--json]
+simlock device attached [--json]
 ```
 
 | Flag | Meaning | Default |
@@ -796,7 +797,9 @@ simlock device remove <id> [--json]
 | `<a,b>` | `tag` only: the phone's new tags, in place of the old ones. No names clears them. | None |
 | `--json` | Print one JSON line in place of the text line. | Off |
 
-`add` prints a line such as `Enrolled iPhone 15 Pro (iOS 18.4) as 00008110-001A2B3C4D5E, 12 user apps recorded, tags public-net, eu-west.` The `, tags` part appears only when the phone has tags. `tag` replaces a phone's tags at once, with no restart, and prints `<id>: tags public-net, eu-west` or `<id>: no tags`. `<id>` is the ID `add` printed or the UDID or serial you typed. A lease already held keeps its device; the new tags apply from the next grant. `tag` refuses an emulator's or simulator's ID with `BAD_REQUEST` (its tags are `ios.virtualTags` and `android.virtualTags`) and an ID that is not enrolled with `UNKNOWN_DEVICE`. `remove` forgets the device and changes nothing on it. A gateway refuses all three with `UNSUPPORTED_IN_GATEWAY_MODE`.
+`attached` lists each phone a platform's tools report as plugged in that has no live record, one line each: the platform, then its ID, sorted by platform and ID. A phone you removed while it is still plugged in is listed. With none, it prints `No phone without a record is plugged in.` A platform that fails or takes over 8 seconds is not an error: its line, `<platform>: could not list phones: <message>`, follows the phones, and the other platform's phones are still listed. `--json` prints `{"phones":[{"platform":"ios","id":"00008110-001A2B3C4D5E"}],"unreadable":[]}`. It lists IDs only; the model and OS show once the phone is enrolled.
+
+`add` prints a line such as `Enrolled iPhone 15 Pro (iOS 18.4) as 00008110-001A2B3C4D5E, 12 user apps recorded, tags public-net, eu-west.` The `, tags` part appears only when the phone has tags. `tag` replaces a phone's tags at once, with no restart, and prints `<id>: tags public-net, eu-west` or `<id>: no tags`. `<id>` is the ID `add` printed or the UDID or serial you typed. A lease already held keeps its device; the new tags apply from the next grant. `tag` refuses an emulator's or simulator's ID with `BAD_REQUEST` (its tags are `ios.virtualTags` and `android.virtualTags`) and an ID that is not enrolled with `UNKNOWN_DEVICE`. `remove` forgets the device and changes nothing on it. A gateway refuses all four with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock token
 

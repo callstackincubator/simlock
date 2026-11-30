@@ -21,6 +21,7 @@ export function wakingQueueAfter(enrollment: Enrollment, wake: () => void): Enro
       wake();
       return tagged;
     },
+    attached: () => enrollment.attached(),
     remove: async (id) => {
       const removed = await enrollment.remove(id);
       wake();

@@ -72,6 +72,7 @@ const ROLE_MATRIX: ReadonlyArray<{
   },
   { name: "component.remove", input: { platform: "ios", version: "26.4" }, role: "admin" },
   { name: "device.add", input: { id: "00008110-001A2B3C4D5E", platform: "ios" }, role: "admin" },
+  { name: "device.attached", input: {}, role: "admin" },
   { name: "device.remove", input: { id: "00008110-001A2B3C4D5E" }, role: "admin" },
   {
     name: "device.tag",
@@ -176,6 +177,7 @@ const EFFECT_MATRIX: ReadonlyArray<{
   },
   { name: "component.remove", input: { platform: "ios", version: "26.4" }, effect: "write" },
   { name: "device.add", input: { id: "00008110-001A2B3C4D5E", platform: "ios" }, effect: "write" },
+  { name: "device.attached", input: {}, effect: "read" },
   { name: "device.remove", input: { id: "00008110-001A2B3C4D5E" }, effect: "write" },
   {
     name: "device.tag",

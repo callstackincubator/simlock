@@ -101,6 +101,10 @@ export class DeviceHandlers {
     }
   };
 
+  readonly deviceAttached: Handler<"device.attached"> = async () => {
+    return await this.#requireEnrollment().attached();
+  };
+
   readonly deviceRemove: Handler<"device.remove"> = async (input) => {
     try {
       const device = await this.#requireEnrollment().remove(input.id);

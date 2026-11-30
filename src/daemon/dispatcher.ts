@@ -104,6 +104,7 @@ export class Dispatcher {
       "component.list": this.#components.componentList,
       "component.remove": this.#components.componentRemove,
       "device.add": this.#devices.deviceAdd,
+      "device.attached": this.#devices.deviceAttached,
       "device.remove": this.#devices.deviceRemove,
       "device.tag": this.#devices.deviceTag,
       "daemon.update": this.#admin.daemonUpdate,
