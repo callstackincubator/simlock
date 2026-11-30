@@ -32,8 +32,10 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<v
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
-// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
-const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
+// why: a loaded host starts a child later than any fixed wait; this child does nothing for `ms`.
+const startsLateBy = (ms: number): string =>
+  `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${String(ms)});`;
+const startsLate = startsLateBy(600);
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -818,7 +820,15 @@ describe("NodeProcessRunner", () => {
     expect(Date.now() - startedAt).toBeLessThan(3_000);
   }, 15_000);
 
-  it("settles wait() when a detached grandchild keeps the stdio pipe open after the process exits", async () => {
+  it("settles wait() when a detached grandchild of a child that starts late keeps the stdio pipe open after the process exits", async ({
+    task,
+  }) => {
+    const startsAfterMs = 4_200;
+    expect(
+      task.timeout,
+      "the test's own timeout ends before the late child has started",
+    ).toBeGreaterThan(startsAfterMs);
+
     const runner = new NodeProcessRunner({ exitGraceMs: 100 });
     // why: The child forks its own detached grandchild that inherits our pipe's write
     // end, prints the grandchild's pid, then exits immediately -- reproducing the
@@ -827,6 +837,7 @@ describe("NodeProcessRunner", () => {
     const handle = runner.spawn(process.execPath, [
       "-e",
       `
+          ${startsLateBy(startsAfterMs)}
           const { spawn } = require("node:child_process");
           const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
             detached: true,
@@ -871,7 +882,7 @@ describe("NodeProcessRunner", () => {
     }
   }, 4_000);
 
-  it("keeps waiting while output is still arriving after the process exits", async () => {
+  it("keeps waiting while output of a grandchild that starts late is still arriving after the process exits", async () => {
     const runner = new NodeProcessRunner({ exitGraceMs: 300 });
     // why: same shape as above, but the pipe is still delivering when the process goes:
     // the grandchild emits a chunk every 100ms for well over a 300ms grace window, then
@@ -889,7 +900,7 @@ describe("NodeProcessRunner", () => {
               // why: console.log appends its own newline, which keeps this three-deep
               // nested source free of escape sequences that have to survive two
               // rounds of string parsing on the way down.
-              "let n = 0; const t = setInterval(() => { console.log('chunk-' + n); if (++n === 6) { clearInterval(t); setTimeout(() => {}, 3_000); } }, 100);",
+              "${startsLateBy(400)} let n = 0; const t = setInterval(() => { console.log('chunk-' + n); if (++n === 6) { clearInterval(t); setTimeout(() => {}, 3_000); } }, 100);",
             ],
             { detached: true, stdio: "inherit" },
           );
