@@ -43,7 +43,7 @@ Front:
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses it.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
 
-A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease (403 for another). The front's link sends `ATTACH_HEADER` with the lease's worker id (through a gateway the relay carries it), and the worker's host routes the call to that lease's attach (`host/attached-lease.ts`), the one owner of agent-device's lease on it: it settles a lost open, releases at the lease's end and removes the folders.
+A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease (403 for another). The link names the lease's worker id in `ATTACH_HEADER`, and the host's attach is the one owner of agent-device's lease on it.
 
 Lease end and stop:
 
