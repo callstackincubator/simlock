@@ -589,7 +589,7 @@ export class Seeds {
       );
       const settledAfterMs = this.#clock.now() - readyAt;
       await this.#saveBootSnapshot(settleId, booted);
-      await this.#emulator.shutdown(booted, state.handle);
+      await this.#emulator.shutdown(booted, state.handle, signal);
       state.handle = undefined;
       return { reason, settledAfterMs };
     } finally {
@@ -1058,7 +1058,7 @@ export class Seeds {
   ): Promise<void> {
     state.handle = await this.#startSeedEmulator(sourceId, boot, booted, signal);
     await this.#saveBootSnapshot(sourceId, booted, signal);
-    await this.#emulator.shutdown(booted, state.handle);
+    await this.#emulator.shutdown(booted, state.handle, signal);
     state.handle = undefined;
   }
 

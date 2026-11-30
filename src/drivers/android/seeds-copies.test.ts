@@ -705,6 +705,7 @@ describe("Seeds", () => {
         "the second boot's pm probe",
         "the snapshot save",
         "the snapshot list",
+        "the shutdown's ownership probe",
       ];
       const reason = new Error("stop");
       const failing = { code: 1, stderr: "killed", stdout: "" };
@@ -717,6 +718,7 @@ describe("Seeds", () => {
         readonly during: string;
         readonly emulator?: AndroidEmulatorLaunchOptions;
         readonly fails?: true;
+        readonly helpNeverAnswers?: true;
         readonly hook?: (path: string) => boolean;
         readonly library?: true;
         readonly listSucceeds?: true;
@@ -745,17 +747,23 @@ describe("Seeds", () => {
           during: "the emulator's log file written, before its spawn",
           hook: (path) => path.endsWith(".log"),
         },
+        {
+          during: "the emulator's flag probe, which never answers",
+          helpNeverAnswers: true,
+        },
       ];
 
       for (const aborting of cases) {
         const controller = new AbortController();
         const filesystem = new WriteHookFilesystem(Number.MAX_SAFE_INTEGER);
         let callsAtAbort = -1;
+        let helpRunsAtAbort = -1;
         // eslint-disable-next-line prefer-const -- why: the hooks name the harness that is built from them.
         let harness: Awaited<ReturnType<typeof seedHarness>>;
         const abort = (): void => {
           if (controller.signal.aborted) return;
           callsAtAbort = harness.runner.calls.length;
+          helpRunsAtAbort = harness.runner.helpRuns;
           controller.abort(reason);
         };
         const expectations =
@@ -789,6 +797,10 @@ describe("Seeds", () => {
         filesystem.onWrite = (path) => {
           if (aborting.hook?.(path) === true) abort();
         };
+        if (aborting.helpNeverAnswers === true) {
+          harness.runner.helpHangs = true;
+          harness.runner.onHelp = abort;
+        }
         let outcome: unknown = "pending";
         const spec =
           aborting.library === true
@@ -811,6 +823,10 @@ describe("Seeds", () => {
           harness.runner.calls.slice(callsAtAbort).map((call) => call.args.join(" ")),
           `commands started after the abort during ${aborting.during}`,
         ).toEqual([]);
+        expect(
+          harness.runner.helpRuns - helpRunsAtAbort,
+          `emulator -help runs started after the abort during ${aborting.during}`,
+        ).toBe(0);
       }
     });
 

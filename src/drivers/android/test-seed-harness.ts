@@ -41,6 +41,13 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
   /** why: a test of an emulator that ignores `emu kill` sets this. */
   ignoresEmuKill = false;
 
+  /** why: the flag probe never enters `calls`, so a test that counts commands after an abort reads its runs here. */
+  helpRuns = 0;
+
+  /** why: a test of a stop that lands during `emulator -help` makes it never answer, and is told when it starts. */
+  helpHangs = false;
+  onHelp: (() => void) | undefined;
+
   /** why: the flag probe is not one of the calls a boot test scripts, so it is answered here and never enters `calls` or the script's order. */
   override run(
     command: string,
@@ -48,6 +55,9 @@ export class EmulatorExitingRunner extends ScriptedProcessRunner {
     options: ProcessRunOptions = {},
   ): Promise<ProcessResult> {
     if (command === binaries.emulator && args[0] === "-help") {
+      this.helpRuns += 1;
+      this.onHelp?.();
+      if (this.helpHangs) return new Promise<ProcessResult>(() => undefined);
       return Promise.resolve(ok(emulatorHelpListing));
     }
     return super.run(command, args, options);

@@ -289,7 +289,8 @@ export class Emulator {
     const startedAt = this.#options.clock.now();
     const logPath = this.#logPath(data);
     await this.#options.filesystem.writeFileInPlace(logPath, "", { mode: 0o600 });
-    const crashReportFlags = await this.#crashReportFlags();
+    // why: a stop that landed during the log write must not start `emulator -help`, which holds for 30 s and has no signal of its own; one that lands during it ends this wait at once, and the shared answer is kept for the next start.
+    const crashReportFlags = await this.#untilAborted(() => this.#crashReportFlags(), signal);
     signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
@@ -371,9 +372,15 @@ export class Emulator {
       : SNAPSHOT_BOOT_ESTIMATE_MS;
   }
 
-  async shutdown(data: AndroidDriverData, handle: ProcessHandle | undefined): Promise<void> {
+  /** why: `signal` is a make's own: the ownership probe and the `emu kill` after it are commands, so neither starts once it aborted. */
+  async shutdown(
+    data: AndroidDriverData,
+    handle: ProcessHandle | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let killed = false;
     if (data.port > 0 && (await this.#options.ownership.serialIsOwn(data))) {
+      signal?.throwIfAborted();
       await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
         env: this.#options.adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
@@ -399,6 +406,22 @@ export class Emulator {
     if (!exited) {
       handle.kill("SIGKILL");
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
+    }
+  }
+
+  /** why: a wait on work that has no signal of its own (the shared flag probe) ends with the signal's reason as soon as it aborts. */
+  async #untilAborted<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+    if (signal === undefined) return work();
+    signal.throwIfAborted();
+    let stop: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      stop = () => reject(signal.reason);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    try {
+      return await Promise.race([work(), aborted]);
+    } finally {
+      if (stop !== undefined) signal.removeEventListener("abort", stop);
     }
   }
 
