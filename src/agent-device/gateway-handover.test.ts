@@ -242,6 +242,21 @@ describe(
           .filter((request) => request.params?.["leaseId"] === hex(1)),
       ).toHaveLength(1);
       expect((await allocate(waiting, 2, {}, { token: pending.secret })).status).toBe(401);
+
+      const hanging = await setUp();
+      const hung = first(hanging);
+      const stuck = await handedOver(hanging);
+      await allocate(hanging, 1, {}, { token: stuck.secret });
+      hung.fake.hangNextRelease();
+      const stuckEnd = track(
+        hanging.gateway.dispatch("lease.release", { leaseId: stuck.l1 }, stuck.owner),
+      );
+      await expect.poll(() => hung.fake.rpcRequests("agent_device.lease.release").length).toBe(1);
+      await advance(hanging, 60_000);
+
+      await expect.poll(() => stuckEnd.done(), { timeout: 5_000 }).toBe(true);
+      expect(await fleetLeases(hanging)).toEqual([]);
+      expect((await heartbeat(hanging, 1, {}, { token: stuck.secret })).status).toBe(401);
     });
   },
 );
