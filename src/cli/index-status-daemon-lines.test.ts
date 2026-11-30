@@ -767,6 +767,49 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(lines).toContain("Device dev_stray: ready, physical phone");
   });
 
+  it("status appends ', tags a, b' to a physical device's line in the order held, escaped, and nothing for a phone with none or an emulator", async () => {
+    const physical = (id: string, tags?: string[]) => ({
+      class: "phone",
+      id,
+      physical: true,
+      servesDefaultMode: false,
+      spec: { model: "Pixel 8", osVersion: "15", physical: true, platform: "android" },
+      state: "ready",
+      ...(tags === undefined ? {} : { tags }),
+    });
+    const emulator = {
+      id: "dev_emu",
+      mode: "slim",
+      physical: false,
+      servesDefaultMode: true,
+      spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
+      state: "ready",
+    };
+    const status = {
+      ...EMPTY_STATUS,
+      devices: [
+        physical("dev_two", ["public-net", "eu-west"]),
+        physical("dev_none"),
+        physical("dev_ctl", ["a\u001b[31mb"]),
+        emulator,
+      ],
+    } as unknown as StatusGetOutput;
+    const output = outputCapture();
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    const lines = output.stdout.split("\n");
+    expect(lines).toContain("Device dev_two: ready, physical phone, tags public-net, eu-west");
+    expect(lines).toContain("Device dev_none: ready, physical phone");
+    expect(lines).toContain("Device dev_emu: ready, mode slim, serves default mode: yes");
+    expect(output.stdout).not.toContain("\u001b");
+  });
+
   it("simlock status marks a stalled device", async () => {
     const device = (id: string, extra: object) => ({
       physical: false,
