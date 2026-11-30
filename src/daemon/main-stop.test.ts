@@ -539,6 +539,58 @@ describe("startDaemon stop with a warm target", () => {
   });
 });
 
+describe("startDaemon stop with a creation inside the driver", () => {
+  it("ends the stop without the creation finishing when the driver honours the signal, with the cancel logged and no failure", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    driver.hangProvision();
+    const { daemon, directory, sink } = await start({
+      clock,
+      configOverrides: {
+        capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
+        warmPool: {
+          targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
+        },
+      },
+      drivers: [driver],
+    });
+    await expect
+      .poll(() => driver.calls.filter((call) => call.operation === "provision").length)
+      .toBe(1);
+
+    await daemon.stop("test-stop-creation");
+
+    expect(sink.records).toContainEqual(
+      expect.objectContaining({
+        level: "info",
+        message: "warm pool creation of a device was cancelled by the stop",
+        fields: { model: "iPhone 16", platform: "ios" },
+      }),
+    );
+    expect(
+      sink.records.filter((record) => record.message === "warm pool creation of a device failed"),
+    ).toEqual([]);
+    expect(driver.calls.filter((call) => call.operation === "makeReady")).toEqual([]);
+    const state = await openStateDatabase({
+      dataDirectory: directory,
+      filesystem: new MemoryFilesystem(),
+      logger: new NoopLogger(),
+      oldFiles: [],
+      owners: [registryOwner, fakeDeviceDataTable],
+      sqlite: new NodeSqliteOpener(),
+      upgradeStep: "unused",
+    });
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus: new EventBus(clock),
+      idGenerator: { generate: () => "1" },
+      state,
+    });
+    expect(registry.snapshot.devices).toEqual([]);
+    state.close();
+  });
+});
+
 describe("startDaemon HTTP gateway stop-during-start race (review finding S5)", () => {
   it("never lets the HTTP gateway outlive full teardown when daemon.stop lands while the gateway is still mid-bind", async () => {
     // why: each attempt has its own data folder, since a daemon that lost the port is still stopping in its folder and holds `daemon.sock`.

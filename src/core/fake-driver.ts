@@ -759,6 +759,9 @@ export class FakeDriver implements Driver {
     this.#failures.set(failureKey(operation, callNumber), error);
   }
 
+  /** why: holds each later `provision` until `releaseProvision` or its `signal` aborts. */
+  hangProvision(): void {}
+
   hangMakeReady(): void {
     this.#hangMakeReady = true;
   }
