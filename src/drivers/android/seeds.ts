@@ -1026,7 +1026,6 @@ export class Seeds {
     booted: AndroidDriverData,
     signal?: AbortSignal,
   ): ReturnType<Emulator["start"]> {
-    signal?.throwIfAborted();
     try {
       return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal);
     } catch (error: unknown) {
@@ -1096,7 +1095,6 @@ export class Seeds {
       );
       saved = snapshots.stdout.includes(BOOT_SNAPSHOT);
     } catch {
-      signal?.throwIfAborted();
       saved = false;
     }
     if (!saved) {

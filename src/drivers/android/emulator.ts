@@ -250,8 +250,8 @@ export class Emulator {
     }
     const stopped = bootAnimation.stdout.trim();
     if (stopped !== "" && stopped !== "stopped") return false;
-    signal?.throwIfAborted();
     await this.#options.ownership.confirmAvdAnswers(data);
+    signal?.throwIfAborted();
     const answer = await this.#bootProbe(data, startedAt, ["pm", "path", "android"], signal);
     return answer.code === 0 && answer.stdout.includes("package:");
   }

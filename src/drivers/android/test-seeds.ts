@@ -182,6 +182,7 @@ export async function seedHarness(
     readonly bootTimeoutMs?: number;
     readonly clock?: FakeClock;
     readonly config?: string;
+    readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly filesystem?: MemoryFilesystem;
     readonly ids?: readonly string[];
     readonly logger?: Logger;
@@ -198,6 +199,7 @@ export async function seedHarness(
     ...(options.bootTimeoutMs === undefined ? {} : { bootTimeoutMs: options.bootTimeoutMs }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     database,
+    ...(options.emulator === undefined ? {} : { emulator: options.emulator }),
     ids: options.ids ?? ["one", "two", "three"],
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });

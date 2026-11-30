@@ -151,7 +151,7 @@ describe("warm pool targets", () => {
     expect(rig.clock.pendingTimerCount).toBe(0);
   });
 
-  it("counts no failure for a creation the drain cancels, so a learned kind that failed twice is still learned", async () => {
+  it("counts no failure and wakes no queue for a creation the drain cancels, so a learned kind that failed twice is still learned", async () => {
     const phone = device("d1", "ready", 0).spec;
     const state = await openMemoryState([warmPoolOwner]);
     new LearnedKinds(state).learn(phone, "l1", now - 2 * minute);
@@ -174,10 +174,12 @@ describe("warm pool targets", () => {
     await rig.pool.pass();
     await flush();
     expect(rig.provisionCalls).toHaveLength(3);
+    const kicksBefore = rig.kick.mock.calls.length;
 
     await rig.pool.drain();
 
     expect(new LearnedKinds(state).kinds(rig.clock.now())).toHaveLength(1);
+    expect(rig.kick.mock.calls, "a cancelled creation wakes no queue").toHaveLength(kicksBefore);
   });
 
   it("never calls the provisioner for a creation whose reservation is taken as the drain begins, and gives the reservation back", async () => {

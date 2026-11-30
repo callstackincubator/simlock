@@ -11,6 +11,7 @@ import {
 } from "../../ports/index.js";
 
 import { portAllocatorFor } from "./console-ports.js";
+import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { createPart, sources, seedHome, seedHarness } from "./test-seeds.js";
 import {
   ANDROID_SDK_ROOT as sdk,
@@ -92,6 +93,31 @@ class CopyRecordingFilesystem extends MemoryFilesystem {
       throw new Error("cp: interrupted");
     }
     return super.copyTree(from, to, options);
+  }
+}
+
+/** why: aborts a signal at the moment the make writes a file, so a test can land an abort between two commands where no process is running. */
+class WriteHookFilesystem extends MemoryFilesystem {
+  onWrite: ((path: string) => void) | undefined;
+
+  override writeFileAtomic(
+    path: string,
+    ...rest: Parameters<MemoryFilesystem["writeFileAtomic"]> extends [string, ...infer Rest]
+      ? Rest
+      : never
+  ) {
+    this.onWrite?.(path);
+    return super.writeFileAtomic(path, ...rest);
+  }
+
+  override writeFileInPlace(
+    path: string,
+    ...rest: Parameters<MemoryFilesystem["writeFileInPlace"]> extends [string, ...infer Rest]
+      ? Rest
+      : never
+  ) {
+    this.onWrite?.(path);
+    return super.writeFileInPlace(path, ...rest);
   }
 }
 
@@ -415,6 +441,21 @@ describe("Seeds", () => {
           reached: (calls) => probe(calls) === 1,
         },
         {
+          during: "the pause between two boot probes",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            stage.firstBoot[0] as ScriptedProcessExpectation,
+            processResult(
+              binaries.adb,
+              ["-s", serial, "shell", "getprop", "sys.boot_completed"],
+              "0\n",
+            ),
+          ],
+          reached: (calls) => probe(calls) === 1,
+        },
+        {
           during: "sync",
           expectations: () => [
             stage.version,
@@ -535,6 +576,90 @@ describe("Seeds", () => {
           portAllocatorFor(harness.runner, binaries.adb).allocate({}, new FakeTcpProbe([])),
           `the console port is free, aborted during ${aborting.during}`,
         ).resolves.toBe(5586);
+      }
+    });
+
+    it("starts no command after an abort that lands as one command of the make starts or between two of them", async () => {
+      const script = makingTheSeed();
+      const steps = [
+        "the emulator version",
+        "avdmanager create",
+        "adb devices",
+        "the first emulator",
+        "the first boot's boot_completed probe",
+        "the first boot's bootanim probe",
+        "the first boot's avd path probe",
+        "the first boot's pm probe",
+        "sync",
+        "power-off",
+        "the second emulator",
+        "the second boot's boot_completed probe",
+        "the second boot's bootanim probe",
+        "the second boot's avd path probe",
+        "the second boot's pm probe",
+        "the snapshot save",
+        "the snapshot list",
+      ];
+      const reason = new Error("stop");
+      const cases: {
+        readonly during: string;
+        readonly emulator?: AndroidEmulatorLaunchOptions;
+        readonly hook?: (path: string) => boolean;
+        readonly spawn?: number;
+      }[] = [
+        ...steps.map((during, spawn) => ({ during, spawn })),
+        {
+          during: "the cores written to config.ini, before the first boot",
+          emulator: { audio: true, bootAnimation: true, cores: 2, gpu: "auto", headless: false },
+          hook: (path) => path.endsWith("config.ini"),
+        },
+        {
+          during: "the emulator's log file written, before its spawn",
+          hook: (path) => path.endsWith(".log"),
+        },
+      ];
+
+      for (const aborting of cases) {
+        const controller = new AbortController();
+        const filesystem = new WriteHookFilesystem(Number.MAX_SAFE_INTEGER);
+        let callsAtAbort = -1;
+        // eslint-disable-next-line prefer-const -- why: the hooks name the harness that is built from them.
+        let harness: Awaited<ReturnType<typeof seedHarness>>;
+        const abort = (): void => {
+          if (controller.signal.aborted) return;
+          callsAtAbort = harness.runner.calls.length;
+          controller.abort(reason);
+        };
+        harness = await seedHarness(
+          script.map((expectation, index) =>
+            index === aborting.spawn ? { ...expectation, onSpawn: abort } : expectation,
+          ),
+          {
+            ...(aborting.emulator === undefined ? {} : { emulator: aborting.emulator }),
+            filesystem,
+          },
+        );
+        filesystem.onWrite = (path) => {
+          if (aborting.hook?.(path) === true) abort();
+        };
+        let outcome: unknown = "pending";
+        void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+          () => (outcome = "resolved"),
+          (error: unknown) => (outcome = error),
+        );
+
+        await vi.waitFor(() =>
+          expect(
+            outcome,
+            `provision ended with the reason, aborted during ${aborting.during}`,
+          ).toBe(reason),
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(
+          harness.runner.calls.slice(callsAtAbort).map((call) => call.args.join(" ")),
+          `commands started after the abort during ${aborting.during}`,
+        ).toEqual([]);
       }
     });
 
