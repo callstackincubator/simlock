@@ -116,7 +116,7 @@ export class NodeProcessRunner implements ProcessRunner {
       ...(options.env === undefined ? {} : { env: options.env }),
       // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
       detached: process.platform !== "win32" || options.outlivesCaller === true,
-      stdio: childStdio(options.stdio, logFd),
+      stdio: childStdio(options.stdio, logFd, options.outlivesCaller === true),
       // why: the daemon has no console, so on Windows a console program it starts (adb, the
       // emulator, node) would otherwise get a new, visible one.
       windowsHide: true,
@@ -591,8 +591,14 @@ function launchOf(
 function childStdio(
   stdio: ProcessRunOptions["stdio"],
   logFd: number | undefined,
-): "pipe" | "ignore" | ["ignore", number, number] {
-  if (logFd !== undefined) return ["ignore", logFd, logFd];
+  outlivesCaller: boolean,
+): "pipe" | "ignore" | ["pipe" | "ignore", number, number] {
+  // why: `conhost.exe --headless` (the wrapper of a child that outlives its caller on Windows)
+  // exits at once when its stdin is the NUL device `"ignore"` gives, so it gets a pipe nothing
+  // writes to (#1920).
+  if (logFd !== undefined) {
+    return [outlivesCaller && process.platform === "win32" ? "pipe" : "ignore", logFd, logFd];
+  }
   return stdio === undefined || typeof stdio === "object" ? "pipe" : stdio;
 }
 
