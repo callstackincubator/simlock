@@ -24,6 +24,10 @@ export class DeviceCommandError extends Error {
 
   constructor(message: string, fields: DeviceCommandFields = {}, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
+    // why: the runner prints an error's enumerable fields and causes, and the farm's text quotes every argument; these stay off both.
+    for (const name of ["exitCode", "stdout", "stderr", "code", "farmMessage"] as const) {
+      Object.defineProperty(this, name, { value: fields[name], enumerable: false });
+    }
   }
 }
 
@@ -65,27 +69,86 @@ async function* messages(body: ReadableStream<Uint8Array>): AsyncGenerator<Messa
   }
 }
 
+const LINE_LIMIT = 300;
+
+function lastLine(...texts: string[]): string | undefined {
+  for (const text of texts) {
+    const line = text
+      .split("\n")
+      .map((part) => part.trim())
+      .findLast((part) => part !== "");
+    if (line !== undefined) return line.slice(0, LINE_LIMIT);
+  }
+  return undefined;
+}
+
+async function refusal(response: Response, command: string): Promise<DeviceCommandError> {
+  try {
+    const { error } = (await response.json()) as { error?: { code?: unknown; message?: unknown } };
+    if (typeof error?.code === "string") {
+      return new DeviceCommandError(`${command} failed: ${error.code}`, {
+        code: error.code,
+        farmMessage: typeof error.message === "string" ? error.message : undefined,
+      });
+    }
+  } catch {
+    // why: an answer that is not the farm's JSON error (a proxy's page) is named by its status below.
+  }
+  return new DeviceCommandError(`${command} failed: the farm answered ${String(response.status)}`);
+}
+
 export function createExec(on: Target): Exec {
   return async (args, options) => {
-    const response = await fetch(`${on.url}/v1/leases/${on.leaseId}/exec`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${on.token}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        tool: on.tool,
-        args,
-        ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
-      }),
-      signal: on.signal,
-    });
+    if (args.length === 0) throw new DeviceCommandError("exec needs a command");
+    const command = `${on.tool} ${args[0]}`;
+    let response: Response;
+    try {
+      response = await fetch(`${on.url}/v1/leases/${on.leaseId}/exec`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${on.token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          tool: on.tool,
+          args,
+          ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+        }),
+        signal: on.signal,
+      });
+    } catch (error) {
+      throw new DeviceCommandError(`${command} failed: could not reach the farm`, {}, error);
+    }
+    if (!response.ok || response.body === null) throw await refusal(response, command);
     let stdout = "";
     let stderr = "";
-    for await (const message of messages(response.body!)) {
-      const data = JSON.parse(message.data) as { chunk?: string; stream?: string };
-      if (message.event === "output") {
-        if (data.stream === "stderr") stderr += data.chunk;
-        else stdout += data.chunk;
+    try {
+      for await (const message of messages(response.body)) {
+        const data = JSON.parse(message.data) as {
+          chunk?: string;
+          stream?: string;
+          exitCode?: number;
+          error?: { code: string; message: string };
+        };
+        if (message.event === "output") {
+          if (data.stream === "stderr") stderr += data.chunk;
+          else stdout += data.chunk;
+        } else if (message.event === "exit") {
+          if (data.exitCode === 0) return { stdout, stderr };
+          const line = lastLine(stderr, stdout);
+          throw new DeviceCommandError(
+            `${command} exited ${String(data.exitCode)}${line === undefined ? "" : `: ${line}`}`,
+            { exitCode: data.exitCode, stdout, stderr },
+          );
+        } else if (message.event === "error" && data.error !== undefined) {
+          throw new DeviceCommandError(`${command} failed: ${data.error.code}`, {
+            code: data.error.code,
+            farmMessage: data.error.message,
+          });
+        }
       }
+    } catch (error) {
+      if (error instanceof DeviceCommandError) throw error;
     }
-    return { stdout, stderr };
+    throw new DeviceCommandError(
+      `${command} failed: the connection closed before the command ended`,
+    );
   };
 }
