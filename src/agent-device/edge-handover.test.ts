@@ -452,4 +452,29 @@ describe("the agent-device front under a handover credential", () => {
         .filter((request) => request.params?.["leaseId"] === hex(1)),
     ).toHaveLength(1);
   });
+
+  it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
+    const first = await setUp();
+    const { secret } = await handedOver(first);
+    const token = { token: secret };
+    expect(
+      (await envelopeOf(await rpc(first, "agent_device.lease.allocate", allocateParams(1), token)))
+        .result,
+    ).toMatchObject({ ok: true });
+    // why: a worker restart restarts its agent-device daemons, which keep their leases in memory.
+    const rig = await first.restart(() => first.fake.restart());
+    const notFound = { code: "UNAUTHORIZED", details: { reason: "LEASE_NOT_FOUND" } };
+
+    const beat = await envelopeOf(await heartbeat(rig, 1, {}, token));
+    const snapshot = await envelopeOf(await runCommand(rig, "snapshot", 1, {}, token));
+
+    expect(beat.error?.data).toMatchObject(notFound);
+    expect(snapshot.error?.data).toMatchObject(notFound);
+    const again = await envelopeOf(
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(2), token),
+    );
+    expect(again.result).toMatchObject({ ok: true });
+    expect(await leases(rig)).toHaveLength(1);
+    await forwarded(rig, () => runCommand(rig, "snapshot", 2, {}, token));
+  });
 });

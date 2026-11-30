@@ -9,8 +9,11 @@ import {
   first,
   fleetLeases,
   grantedDevice,
+  heartbeat,
   hex,
   principals,
+  restarted,
+  notAvailable,
   sessionFor,
   setUp,
   track,
@@ -92,6 +95,36 @@ describe(
       expect(member.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
       expect(member.phone.rpcRequests("agent_device.command")).toHaveLength(2);
       expect(member.fake.requests.filter((request) => request.path.endsWith("/rpc"))).toEqual([]);
+    });
+
+    it("B13: after a gateway restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open releases the worker's earlier agent-device lease first or answers try again", async () => {
+      const rig = await setUp();
+      const member = first(rig);
+      const { secret } = await handedOver(rig);
+      const token = { token: secret };
+      await allocate(rig, 1, {}, token);
+      await restarted(rig, member, 1);
+
+      const beat = await envelopeOf(await heartbeat(rig, 1, {}, token));
+      expect(beat.error?.data).toMatchObject({
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_NOT_FOUND" },
+      });
+      member.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
+      const refused = await envelopeOf(await allocate(rig, 2, {}, token));
+      expect(refused.error?.message).toBe(
+        `${notAvailable}could not end an earlier open on this lease; try again`,
+      );
+      expect(allocatesReceived(member, 2)).toHaveLength(0);
+      const reopened = await envelopeOf(await allocate(rig, 2, {}, token));
+
+      expect(reopened.result).toMatchObject({ ok: true });
+      expect(
+        member.fake
+          .rpcRequests("agent_device.lease.release")
+          .map((request) => request.params?.["leaseId"]),
+      ).toEqual([hex(1), hex(1)]);
+      expect(allocatesReceived(member, 2)).toHaveLength(1);
     });
   },
 );
