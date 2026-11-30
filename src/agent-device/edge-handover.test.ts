@@ -387,8 +387,14 @@ describe("the agent-device front under a handover credential", () => {
     const again = await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token);
     expect(again.status).toBe(401);
 
-    for (const restore of [false, true]) {
+    for (const [restore, named] of [
+      [false, 1],
+      [true, 1],
+      [false, undefined],
+      [true, undefined],
+    ] as const) {
       const closing = await setUp();
+      closing.fake.findSessionsByTenant();
       const closed = await handedOver(closing);
       const agent = { token: closed.secret };
       await rpc(closing, "agent_device.lease.allocate", allocateParams(1), agent);
@@ -401,7 +407,7 @@ describe("the agent-device front under a handover credential", () => {
         await runCommand(closing, "snapshot", 1, {}, agent);
       }
 
-      await runCommand(closing, "close", 1, {}, agent);
+      await runCommand(closing, "close", named, {}, agent);
 
       await expect.poll(async () => await leases(closing)).toEqual([]);
       expect((await runCommand(closing, "snapshot", 1, {}, agent)).status).toBe(401);

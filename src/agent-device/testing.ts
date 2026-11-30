@@ -205,6 +205,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   readonly #allocateScript: AllocateStep[] = [];
   readonly #issued = new Set<string>();
   #issuedIdsEnforced = false;
+  #sessionsByTenant = false;
   #commandGate: Gate | undefined;
   #streamChunks: readonly string[] | undefined;
   #restarts = 0;
@@ -299,6 +300,11 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
   scriptAllocates(...steps: readonly AllocateStep[]): void {
     this.#allocateScript.push(...steps);
+  }
+
+  // why: a call naming no lease runs in the session its tenant opened, which agent-device finds by the tenant; only a test that asks for it gets that.
+  findSessionsByTenant(): void {
+    this.#sessionsByTenant = true;
   }
 
   enforceIssuedIds(): void {
@@ -524,7 +530,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
           return reply;
         }
       default:
-        return this.#command(request, id, params, meta);
+        return this.#command(request, id, params, meta, tenant);
     }
   }
 
@@ -720,9 +726,14 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     id: unknown,
     params: Record<string, unknown>,
     meta: Record<string, unknown>,
+    tenant: string | undefined,
   ): Promise<Response> {
     const command = String(params["command"] ?? "");
-    const leaseId = meta["leaseId"];
+    const leaseId =
+      meta["leaseId"] ??
+      (tenant === undefined || !this.#sessionsByTenant
+        ? undefined
+        : [...this.leases.values()].find((lease) => lease.tenant === tenant)?.leaseId);
     if (this.#commandGate !== undefined) {
       const finish = gate();
       const running: RunningCommand = {
