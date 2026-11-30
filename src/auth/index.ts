@@ -16,7 +16,7 @@ import { authStrategies } from "./strategies/index.js";
 import { AdminSecretManager } from "./admin-secret.js";
 import { AdminAuthenticationFailedError } from "./hello.js";
 import { TokenStore, tokensOwner } from "./token-store.js";
-import type { TokenOperations } from "./tokens.js";
+import { isExpired, type TokenOperations } from "./tokens.js";
 
 export { AuthError } from "./strategy.js";
 export type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
@@ -102,7 +102,8 @@ export function createAuthFrom(
     },
     resolveHelloRole: async (hello) => {
       if (hello.credential === undefined) return "agent";
-      if ((await store.verify(hello.credential))?.role === "operator") return "admin";
+      const record = await store.verify(hello.credential);
+      if (record?.role === "operator" && !isExpired(record, options.clock.now())) return "admin";
       if (adminSecret.verify(hello.credential)) return "admin";
       throw new AdminAuthenticationFailedError();
     },

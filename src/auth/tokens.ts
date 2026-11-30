@@ -10,6 +10,10 @@ export interface TokenRecord {
   readonly workerId?: string;
 }
 
+export function isExpired(record: TokenRecord, now: number): boolean {
+  return record.expiresAt !== undefined && now >= record.expiresAt;
+}
+
 export interface TokenOperations {
   create(
     role: TokenRole,
