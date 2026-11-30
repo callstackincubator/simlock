@@ -8,7 +8,12 @@ import {
   type StrategyAnswer,
 } from "../auth/index.js";
 import { tokensOwner } from "../auth/index.js";
-import { createAuthWith, openMemoryStateDatabase } from "../auth/testing.js";
+import {
+  createAuthWith,
+  fakeAuth,
+  openMemoryStateDatabase,
+  tokenIdentity,
+} from "../auth/testing.js";
 import {
   CryptoTokenSecrets,
   FakeClock,
@@ -95,5 +100,61 @@ describe("requireAuth over src/auth", () => {
     });
 
     expect(response.status).toBe(500);
+  });
+});
+
+describe("requireAuth's scope gate", () => {
+  const scoped = {
+    ...tokenIdentity("tok_owner"),
+    via: "handover",
+    scope: { leaseId: "L1", handoverId: "hov_1" },
+  };
+
+  function appFor(identity: typeof scoped | ReturnType<typeof tokenIdentity>) {
+    const app = new Hono<AuthEnv>();
+    app.onError((error, c) => errorResponse(c, error));
+    app.all("*", requireAuth(fakeAuth(new Map([["slk_x", identity]]))), (c) =>
+      c.json({ ok: true }),
+    );
+    return app;
+  }
+  const call = (app: ReturnType<typeof appFor>, method: string, path: string) =>
+    app.request(path, { method, headers: { authorization: "Bearer slk_x" } });
+
+  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path", async () => {
+    const app = appFor(scoped);
+    const passed = [
+      ["GET", "/v1/leases"],
+      ["GET", "/v1/leases/L1"],
+      ["GET", "/v1/leases/L1/stream"],
+      ["POST", "/v1/leases/L1/files/a.txt"],
+      ["GET", "/v1/identity"],
+      ["GET", "/v1/session"],
+    ] as const;
+    const refused = [
+      ["GET", "/v1/leases/L2"],
+      ["POST", "/v1/leases/L2/exec"],
+      ["GET", "/v1/leases/L10"],
+      ["GET", "/v1/leases/L1/../L2"],
+      ["GET", "/v1/leases/%4C2"],
+      ["GET", "/v1/agent-device/rpc"],
+      ["POST", "/v1/lease-requests"],
+      ["GET", "/v1/tokens"],
+      ["GET", "/v1/devices"],
+    ] as const;
+
+    for (const [method, path] of passed) {
+      expect((await call(app, method, path)).status, path).toBe(200);
+    }
+    for (const [method, path] of refused) {
+      const response = await call(app, method, path);
+      expect(response.status, path).toBe(403);
+      expect(await response.json(), path).toEqual({
+        error: { code: "FORBIDDEN", message: "A handover credential reaches only lease L1" },
+      });
+    }
+    expect((await call(appFor(tokenIdentity("tok_owner")), "GET", "/v1/leases/L2")).status).toBe(
+      200,
+    );
   });
 });
