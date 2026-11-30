@@ -378,16 +378,7 @@ export class Emulator {
     handle: ProcessHandle | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    let killed = false;
-    if (data.port > 0) signal?.throwIfAborted();
-    if (data.port > 0 && (await this.#options.ownership.serialIsOwn(data))) {
-      signal?.throwIfAborted();
-      await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
-        env: this.#options.adbTools.env(),
-        timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
-      });
-      killed = true;
-    }
+    const killed = await this.#killIfOwn(data, signal);
     if (handle === undefined) {
       // why: an emulator of an earlier daemon has no handle to wait on, and adb lists its serial for
       // a moment after the kill. The `destroy` that follows asks every listed serial for its AVD
@@ -408,6 +399,19 @@ export class Emulator {
       handle.kill("SIGKILL");
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
     }
+  }
+
+  /** why: true when `emu kill` was sent; the probe and the kill are commands, so a stop that lands before either ends the shutdown with its reason. */
+  async #killIfOwn(data: AndroidDriverData, signal: AbortSignal | undefined): Promise<boolean> {
+    if (data.port <= 0) return false;
+    signal?.throwIfAborted();
+    if (!(await this.#options.ownership.serialIsOwn(data))) return false;
+    signal?.throwIfAborted();
+    await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
+      env: this.#options.adbTools.env(),
+      timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
+    });
+    return true;
   }
 
   /** why: a wait on work that has no signal of its own (the shared flag probe) ends with the signal's reason as soon as it aborts. */
