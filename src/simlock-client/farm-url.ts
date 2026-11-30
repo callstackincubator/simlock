@@ -1,6 +1,7 @@
+import { isLoopbackHost } from "../shared/index.js";
+
 const MAX_URL_CHARS = 2048;
 const MAX_TOKEN_CHARS = 4096;
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 // why: a caller turns this into its own failure: `simlock tunnel` and the CLI into a usage error, the typed clients into a `TypeError`.
 export class FarmUrlError extends Error {
@@ -25,7 +26,7 @@ export function checkedFarmUrl(
   const allowed =
     parsed !== undefined &&
     (parsed.protocol === "https:" ||
-      (parsed.protocol === "http:" && (insecure.allowed || LOOPBACK_HOSTS.has(parsed.hostname))));
+      (parsed.protocol === "http:" && (insecure.allowed || isLoopbackHost(parsed.hostname))));
   if (parsed === undefined || !allowed || text.length > MAX_URL_CHARS) {
     const refusal = `${name} must be https://, or http:// only for 127.0.0.1, [::1] or localhost`;
     const refusedForItsHost =

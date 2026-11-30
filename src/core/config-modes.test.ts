@@ -31,6 +31,7 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(config.mode).toBe("worker");
     expect(config.http.enabled).toBe(true);
     expect(config.gateway).toEqual({
+      localLeases: "allow",
       disconnectedRetentionMs: 24 * 60 * 60_000,
       execTimeoutMs: 11 * 60_000,
       leaseRequestTimeoutMs: 5 * 60_000,
