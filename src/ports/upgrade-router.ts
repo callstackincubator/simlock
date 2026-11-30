@@ -207,7 +207,7 @@ function wrapSession(
   const errorListeners = new Set<(error: Error) => void>();
   let closed = false;
   keepAlive(client, clock);
-  // why: ADR 0081 §2: a session opened by an identity with an expiry (a proxy JWT) ends then, as HTTP streams do.
+  // why: ADR 0081 §2: a session opened by an identity with an expiry (a proxy JWT, or a token made with one) ends then, as HTTP streams do.
   if (expiresAt !== undefined) {
     const cancelExpiry = setTimerAt(clock, expiresAt, () => client.close(4001, "identity expired"));
     client.once("close", cancelExpiry);

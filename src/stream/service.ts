@@ -121,7 +121,7 @@ export async function handleStreamRequest(
   );
 }
 
-// why: a stream opened by an identity that expires (a sign-in proxy's) ends then, as the event streams do,
+// why: a stream opened by an identity that expires (a sign-in proxy's, or a token made with an expiry) ends then, as the event streams do,
 // so a person whose access was removed does not keep watching.
 
 function endingAt(stream: CapturedStream, clock: Clock, expiresAt: number): CapturedStream {

@@ -155,6 +155,22 @@ describe("the typed client over a farm's session path", () => {
         },
       ],
       [
+        "401 for an expired token",
+        new WebSocketRefusedError(
+          401,
+          JSON.stringify({
+            error: {
+              code: "UNAUTHENTICATED",
+              message: "Token tok_a expired at 2026-01-01T00:00:00.000Z",
+            },
+          }),
+        ),
+        {
+          code: "UNAUTHENTICATED",
+          message: "Token tok_a expired at 2026-01-01T00:00:00.000Z",
+        },
+      ],
+      [
         "403",
         new WebSocketRefusedError(
           403,

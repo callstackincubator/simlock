@@ -657,7 +657,7 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
         dispatcher.dispatch("token.create", { expiresInMs, role: "agent" }, admin),
       ).rejects.toMatchObject({
         code: "BAD_REQUEST",
-        message: expect.stringContaining(rangeMessage),
+        message: rangeMessage,
       });
     }
     await expect(
