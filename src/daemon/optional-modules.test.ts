@@ -156,6 +156,69 @@ describe("optional modules: worker tags", () => {
   });
 });
 
+describe("optional modules: virtual tags", () => {
+  it("a virtual lease whose requires names a virtual tag of its platform is granted, and one the platform's tags and the worker's do not hold, or a physical one, is CAPABILITY_MISSING naming only the missing names", async () => {
+    const cases: readonly {
+      readonly name: string;
+      readonly overrides: Record<string, unknown>;
+      readonly request: Record<string, unknown>;
+      readonly missing?: string;
+    }[] = [
+      {
+        name: "the name is in the platform's virtual tags",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "only the other platform is tagged",
+        missing: "bank-network",
+        overrides: { android: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "one name is a module that is off",
+        missing: "stream",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network", "stream"] },
+      },
+      {
+        name: "one name is a worker tag and one a virtual tag",
+        overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
+        request: { requires: ["eu-west", "bank-network"] },
+      },
+      {
+        name: "no requires",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: {},
+      },
+      {
+        name: "a physical request, the tag only in the virtual tags",
+        missing: "bank-network",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: { physical: true, requires: ["bank-network"] },
+      },
+    ];
+
+    for (const { missing, name, overrides, request } of cases) {
+      const { daemon } = await start({
+        modules: definitions(fakeModule({ name: "stream" })),
+        overrides,
+      });
+      const lease = daemon.dispatch("lease.request", { ...ios, ...request }, agent);
+
+      if (missing === undefined) {
+        const grant = (await lease) as { lease: { id: string } };
+        await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
+      } else {
+        await expect(lease, name).rejects.toMatchObject({
+          code: "CAPABILITY_MISSING",
+          message: `This worker cannot serve ${missing}`,
+        });
+      }
+    }
+  });
+});
+
 describe("optional modules: HTTP routes", () => {
   const handler = (request: Request, identity: { readonly role: string }) =>
     Promise.resolve(Response.json({ path: new URL(request.url).pathname, role: identity.role }));
