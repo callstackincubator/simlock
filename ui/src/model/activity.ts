@@ -1,5 +1,5 @@
 import { agentIdOf } from "../../../src/contract/inbox";
-import { type ConsoleEvent, workerIdOf } from "./events";
+import { type ConsoleEvent, eventWorkerId } from "./events";
 import type { Tone } from "./tones";
 import { type WorkerView, workerName } from "./workers";
 
@@ -37,7 +37,7 @@ export function eventSummary(event: ConsoleEvent, workers: readonly WorkerView[]
 // summary's parts are split after the first.
 export function summaryParts(event: ConsoleEvent, workers: readonly WorkerView[]): string[] {
   const { payload } = event;
-  const workerId = workerIdOf(event) ?? field(payload, "worker");
+  const workerId = eventWorkerId(event);
   const worker = workers.find((entry) => entry.id === workerId);
   const parts = [
     requesterIn(payload),

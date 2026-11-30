@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { errorMessage } from "./index.js";
+import { boundFailureMessage, errorMessage } from "./index.js";
 
 describe("errorMessage", () => {
   it("returns an Error's message, and the text of anything else", () => {
@@ -20,5 +20,62 @@ describe("errorMessage", () => {
       [undefined, "undefined"],
     ];
     expect(cases.map(([value]) => errorMessage(value))).toEqual(cases.map(([, text]) => text));
+  });
+});
+
+describe("boundFailureMessage", () => {
+  const manyLines = [
+    "first line",
+    ...Array.from({ length: 10 }, (_, i) => `log ${i}`),
+    "crash reason",
+  ];
+  it.each([
+    { name: "keeps a short message whole", text: "boom", max: 100, expected: "boom" },
+    {
+      name: "keeps the first line and the newest lines that fit, with … at the cut",
+      text: manyLines.join("\n"),
+      max: 40,
+      expected: "first line\n…\nlog 8\nlog 9\ncrash reason",
+    },
+    {
+      name: "bounds a single long line from its start",
+      text: "abcdefghij",
+      max: 6,
+      expected: "abcde…",
+    },
+    {
+      name: "keeps the end of a newest line too long to fit",
+      text: "head\nxxxxxxxxxxxxxxxxxxxx-reason",
+      max: 14,
+      expected: "head\n…\n-reason",
+    },
+    {
+      name: "keeps newlines and drops other control characters",
+      text: "a\r\nb\tc\u0007d\u2028e",
+      max: 100,
+      expected: "a\nbcde",
+    },
+    {
+      name: "splits no surrogate pair at a head cut",
+      text: "ab😀cd",
+      max: 4,
+      expected: "ab…",
+    },
+    {
+      name: "splits no surrogate pair at a tail cut",
+      text: "h\n😀😀😀",
+      max: 7,
+      expected: "h\n…\n😀",
+    },
+    {
+      name: "replaces the user info of a URL",
+      text: "proxy http://user:p@ss@proxy.example:8080/x and ftp://bob@host",
+      max: 200,
+      expected: "proxy http://***@proxy.example:8080/x and ftp://***@host",
+    },
+  ])("$name", ({ text, max, expected }) => {
+    const bounded = boundFailureMessage(text, max);
+    expect(bounded).toBe(expected);
+    expect(bounded.length).toBeLessThanOrEqual(max);
   });
 });

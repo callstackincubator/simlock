@@ -313,9 +313,12 @@ describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
 
     it.each([
       { message: "simulator exited again", recordedMessage: "simulator exited again" },
-      { message: `${"x".repeat(2_048)}tail`, recordedMessage: "x".repeat(2_048) },
+      {
+        message: `emulator exited\n${"m".repeat(3_000)}\nhttp://u:p@proxy:80 crash reason`,
+        recordedMessage: "emulator exited\n…\nhttp://***@proxy:80 crash reason",
+      },
     ])(
-      "declines a probe with a bounded failure message, answers PROVISION_FAILED, and emits no lease.queued ($message.length characters)",
+      "declines a probe with a bounded, redacted failure message that keeps the newest lines, answers PROVISION_FAILED, and emits no lease.queued ($message.length characters)",
       async ({ message, recordedMessage }) => {
         const harness = await createHarness({ driver: failingTwice(message) });
 

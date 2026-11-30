@@ -2,6 +2,7 @@ import { type DeviceRecord, sameSpec, stableError, toDriverDevice } from "../cor
 import { type Logger } from "../ports/index.js";
 import { NoCapacityError, ProvisionFailedError } from "./acquisition-errors.js";
 import { LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "../bus/index.js";
+import { boundFailureMessage } from "../shared/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { releaseReclaimEstimateMs } from "./acquisition-timing.js";
@@ -148,7 +149,7 @@ export class WaiterOutcomes {
           requestSpec: waiter.request,
           reason,
           ...(reason === "boot-timeout" || error instanceof ProvisionFailedError
-            ? { message: error.message.slice(0, LEASE_FAILURE_MESSAGE_MAX_LENGTH) }
+            ? { message: boundFailureMessage(error.message, LEASE_FAILURE_MESSAGE_MAX_LENGTH) }
             : {}),
           fleetRequestId: waiter.options.fleetRequestId,
         },

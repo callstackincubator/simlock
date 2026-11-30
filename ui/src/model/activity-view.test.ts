@@ -62,6 +62,26 @@ describe("the Activity view", () => {
     ]);
   });
 
+  it("files a gateway's lease.rejected under the worker its payload names, in the column and the filter", () => {
+    const rejected = {
+      event: "lease.rejected",
+      id: "evt_7",
+      payload: { reason: "worker-failed", worker: "wrk_a" },
+      seq: 7,
+      timestamp: NOW - 60_000,
+    } as ConsoleEvent;
+    const shown = activityView({
+      events: [rejected, ...EVENTS],
+      filter: { ...NO_FILTER, workers: ["wrk_a"] },
+      now: NOW,
+      range: "1h",
+      search: "",
+      workers: [],
+    });
+
+    expect(shown.rows.map((row) => row.name)).toContain("lease.rejected");
+  });
+
   it("counts a facet without its own selection, so a box says what ticking it adds", () => {
     const shown = view({ ...NO_FILTER, kinds: ["lease"] });
 

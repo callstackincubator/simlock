@@ -1,4 +1,5 @@
 import { LEASE_FAILURE_MESSAGE_MAX_LENGTH, type EventBus, type EventMap } from "../bus/index.js";
+import { boundFailureMessage } from "../shared/index.js";
 import type { FleetQueue, FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
 
@@ -75,7 +76,7 @@ export class FleetOutcomes {
           ? undefined
           : {
               ...failedOn,
-              message: error.message.slice(0, LEASE_FAILURE_MESSAGE_MAX_LENGTH),
+              message: boundFailureMessage(error.message, LEASE_FAILURE_MESSAGE_MAX_LENGTH),
             },
       );
     }
