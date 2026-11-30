@@ -388,6 +388,8 @@ function platformCards(worker: WorkerView): readonly PlatformCard[] {
 
 export interface DeviceRow {
   readonly id: string;
+  // why: the device's own state, which the daemon's refusal of Remove phone depends on; `status` is only its toned word.
+  readonly state: WorkerDevice["state"];
   // why: only a booted device has a screen to stream.
   readonly watchable: boolean;
   readonly to: string;
@@ -450,6 +452,7 @@ function deviceRow(
   const virtual = !device.physical;
   return {
     id: device.id,
+    state: device.state,
     watchable: device.state === "ready" || device.state === "leased",
     model: device.spec.model,
     physical: device.physical,

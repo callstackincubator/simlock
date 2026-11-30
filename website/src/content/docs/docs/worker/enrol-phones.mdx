@@ -236,6 +236,10 @@ Use `ios.virtualDevices` for iOS. From then on the worker never creates, boots o
 
 **Check:** `simlock catalog` says virtual devices are off for the platform.
 
+## Enrol and remove from the console
+
+On a worker's [web console](/simlock/docs/reference/console), **Enrol phone…** (on the worker's page, its Fleet row and the search) lists the phones that `simlock device attached` lists, and enrols the one you pick with `device add`. **Another id** takes a platform and an id you type, for a phone the list misses. **Remove phone** (on a phone's row, its drawer and the search) runs `device remove` after a confirm. A gateway's console offers neither.
+
 ## Remove a device
 
 ```sh

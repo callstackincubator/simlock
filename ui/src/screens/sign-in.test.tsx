@@ -16,6 +16,7 @@ function services() {
     confirm: () => Promise.resolve(),
     fetch,
     notify: () => undefined,
+    enrol: () => Promise.resolve(),
     preferences: createPreferences(() => storage),
     session,
   };
