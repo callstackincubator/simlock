@@ -199,6 +199,40 @@ describe("the worker page", () => {
     );
   });
 
+  it("a phone's row ends its Device cell with its tags in the order held, and a phone with none or an emulator shows no tags", async () => {
+    const phone = (id: string, model: string, tags?: string[]) =>
+      device({
+        id,
+        physical: true,
+        spec: { model, osVersion: "15", physical: true, platform: "android" },
+        ...(tags === undefined ? {} : { tags }),
+      });
+    ofWorkers(
+      [
+        worker({
+          devices: [
+            phone("dev_two", "Pixel 8", ["public-net", "eu-west"]),
+            phone("dev_none", "Galaxy S23"),
+            device({ id: "dev_emu", state: "ready" }),
+          ],
+          id: "wrk_host",
+        }),
+      ],
+      "/fleet/wrk_host",
+    );
+
+    const table = within(await devicesTable());
+    const rowOf = (model: string) =>
+      within(
+        table
+          .getAllByRole("row")
+          .find((row) => within(row).queryByRole("link", { name: model }) !== null)!,
+      );
+    expect(rowOf("Pixel 8").getByText("tags public-net, eu-west")).toBeVisible();
+    expect(rowOf("Galaxy S23").queryByText(/^tags /)).not.toBeInTheDocument();
+    expect(rowOf("iPhone 16").queryByText(/^tags /)).not.toBeInTheDocument();
+  });
+
   it("a Devices row opens the drawer at /fleet/<id>/<deviceId> with the device's model, runtime, state word, and holder and lease when leased; a leased device shows its UDID and an unleased simulator shows no UDID field", async () => {
     const held = lease({ deviceId: "dev_leased", id: "lse_1", requesterId: "console-e2e-3" });
     const view = ofWorkers(
