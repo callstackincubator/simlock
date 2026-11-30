@@ -42,7 +42,7 @@ operator sets them at enrolment (`simlock device add --tags`) and replaces
 them at any time (`simlock device tag`), with no restart and whether the
 device is present, free or leased. A change applies from the next grant: a
 lease already held keeps its device. A device the auto-enroller writes
-starts with no tags, and a re-enrolment keeps the tags the record had.
+starts with no tags, and a re-enrolment keeps the tags the record had unless the call names tags.
 
 ### 2. A platform's virtual devices carry the tags its config names
 
@@ -84,7 +84,7 @@ ADR 0091 §2 says for a tagged worker.
   to the wrong device, and nothing checks it.
 - Device tags are wire shapes: the device in a status answer, a
   platform's catalog entry, `device.add` and a new operation that sets a
-  device's tags. The protocol is bumped by one, `min` with `max`.
+  device's tags. The protocol is bumped twice, `min` with `max` each time: once by the task that adds the platform catalog tags, and once by the task that adds the status, `device.add` and tag-setting shapes.
 - The physical device record gains one stored column.
 - A worker from before this ADR shows no device tags, so a lease that
   requires one is never placed on it, as for worker tags.
