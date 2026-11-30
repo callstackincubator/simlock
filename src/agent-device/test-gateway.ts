@@ -760,6 +760,27 @@ export async function restarted(rig: Rig, member: Member, leases: number): Promi
   await expect.poll(async () => (await fleetLeases(rig)).length).toBe(leases);
 }
 
+// why: a worker restart keeps the leases its state holds, and agent-device forgets its own.
+export async function restartedWorker(
+  rig: Rig,
+  original: Member,
+  leaseIds: readonly string[] = [hex(1)],
+): Promise<Member> {
+  const stopped = await original.daemon;
+  await stopped.stop("test");
+  runningDaemons.splice(runningDaemons.indexOf(stopped), 1);
+  await vi.waitFor(async () =>
+    expect((await viewOf(rig, original.label))?.connection).toBe("disconnected"),
+  );
+  original.fake.restart();
+  const member = await rig.addWorker(original.spec, original);
+  await untilRead(rig, member);
+  await expect
+    .poll(async () => (await fleetLeases(rig)).map((lease) => lease.id))
+    .toEqual(leaseIds);
+  return member;
+}
+
 export function commandsReceived(member: Member): number {
   return member.fake.rpcRequests("agent_device.command").length;
 }

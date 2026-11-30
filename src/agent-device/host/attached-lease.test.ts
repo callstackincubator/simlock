@@ -192,6 +192,7 @@ describe("the attach of a handed-over lease", () => {
     expect(await notOpen(hex(5))).toBe("LEASE_NOT_FOUND");
     expect(allocates()).toBe(1);
 
+    rig.fake.restart();
     const again = await rig.attached.forward(target, reallocate(rig.fake, held, true), send);
     expect(await answered(again)).toEqual({ ok: true });
     expect(allocates()).toBe(2);

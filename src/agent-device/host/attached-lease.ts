@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 
 import type { Clock } from "../../ports/index.js";
+import { RESTORE_HEADER } from "../shared/paths.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
 import {
   alreadyOpen,
   frontReply,
   frontReplyFor,
   leaseEndedByHost,
+  leaseNotOpen,
   notAvailable,
   refusal,
 } from "../shared/replies.js";
@@ -113,15 +115,28 @@ class Attach {
     return run;
   }
 
-  async #open(request: Request, call: Call, send: Send): Promise<Response> {
+  // why: the front's re-allocate runs in the same line as the opens, so it never overlaps a settle or a release.
+  restore(request: Request, call: Call, send: Send): Promise<Response> {
+    const run = this.#queue.then(() => this.#restore(request, call, send));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #restore(request: Request, call: Call, send: Send): Promise<Response> {
     if (this.#ended) return frontReply(leaseEndedByHost(), call);
     const opened = this.#opened;
+    // why: an attach that is not open under the id the front names was lost with a restart, or never opened it, and nothing is sent for it.
     if (
-      opened !== undefined &&
-      opened.agentDeviceLeaseId === leaseIdOf(leaseCallFields(call.params).leaseId)
+      opened === undefined ||
+      opened.agentDeviceLeaseId !== leaseIdOf(leaseCallFields(call.params).leaseId)
     ) {
-      return this.#again(opened, request, call, send);
+      return frontReply(leaseNotOpen(), call);
     }
+    return this.#again(opened, request, call, send);
+  }
+
+  async #open(request: Request, call: Call, send: Send): Promise<Response> {
+    if (this.#ended) return frontReply(leaseEndedByHost(), call);
     if (!(await this.#clearEarlier())) {
       return frontReply(notAvailable(NOT_ENDED), call);
     }
@@ -305,6 +320,7 @@ export class AttachedLeases {
     if (classifyCall(call.method, call.params) !== "allocate") {
       return send(carried(request, call.text), attach.tenant);
     }
+    if (request.headers.get(RESTORE_HEADER) === "1") return attach.restore(request, call, send);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
     return attach.open(request, call, send);
   }

@@ -18,6 +18,7 @@ import {
   principals,
   secrets,
   restarted,
+  restartedWorker,
   notAvailable,
   send,
   sessionFor,
@@ -261,6 +262,28 @@ describe(
         token: secret,
       });
       expect(ownerLease.status).toBe(403);
+    });
+
+    it("B13: through a gateway, a worker that restarted behind a gateway that did not answers the heartbeat of the open LEASE_NOT_FOUND, sends no allocate for it, and the next open works", async () => {
+      const rig = await setUp();
+      const { l1, secret } = await handedOver(rig);
+      const token = { token: secret };
+      await allocate(rig, 1, {}, token);
+      const stale = openId(first(rig), 1);
+      const member = await restartedWorker(rig, first(rig), [l1]);
+      const opens = () => member.fake.rpcRequests("agent_device.lease.allocate").length;
+      const before = opens();
+
+      const beat = await envelopeOf(await heartbeat(rig, stale, {}, token));
+
+      expect(beat.error?.data).toMatchObject({
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_NOT_FOUND" },
+      });
+      expect(opens()).toBe(before);
+      const reopened = await envelopeOf(await allocate(rig, 2, {}, token));
+      expect(reopened.result).toMatchObject({ ok: true });
+      expect(opens()).toBe(before + 1);
     });
 
     it("B12: through a gateway, the owner's release ends agent-device's lease on the worker and the secret is refused after", async () => {
