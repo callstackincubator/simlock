@@ -5,6 +5,7 @@ import {
   classifyCall,
   type CallClass,
   commandLeaseId,
+  LEASE_GONE,
   leaseIdOf,
   readReply,
   readRpcBody,
@@ -32,11 +33,22 @@ export class ReleaseScopeRecord {
   readonly #releasing = new Map<string, Promise<boolean>>();
   readonly #ended = new Set<string>();
   readonly #served = new Map<string, Served>();
-  // why: a handover credential's open names agent-device's own lease id, while the scope, the served names and the lease end are all kept under the handed-over lease's id; these two maps join them.
+  // why: a handover credential's open names agent-device's own lease id, while the scope, the served names and the lease end are all kept under the handed-over lease's id; these maps join them, and an open joins its ids only once agent-device answered it.
   readonly #keyOf = new Map<string, string>();
   readonly #agentIdsOf = new Map<string, string[]>();
+  readonly #opening = new Map<string, string>();
 
-  attach(agentId: string, leaseId: string): void {
+  // why: the front tells the host which handed-over lease an open belongs to before the call reaches the proxy; a lease id the owner chose can be granted again, so an open on it also lifts the mark its earlier end left.
+  expectOpen(agentId: string, leaseId: string): void {
+    this.#ended.delete(leaseId);
+    this.#opening.set(agentId, leaseId);
+    if (this.#opening.size > MAX_ENDED_IDS) {
+      const oldest = this.#opening.keys().next().value;
+      if (oldest !== undefined) this.#opening.delete(oldest);
+    }
+  }
+
+  #attach(agentId: string, leaseId: string): void {
     this.#keyOf.set(agentId, leaseId);
     const ids = this.#agentIdsOf.get(leaseId) ?? [];
     if (!ids.includes(agentId)) ids.push(agentId);
@@ -56,7 +68,6 @@ export class ReleaseScopeRecord {
     return this.#agentIdsOf.get(leaseId)?.at(-1) ?? leaseId;
   }
 
-  // why: an open that replaces an earlier one (after a gateway restart the worker's agent-device lease may still be open) ends the earlier lease's scope, and its folders go with the lease.
   detach(leaseId: string): void {
     this.#scopes.delete(leaseId);
   }
@@ -98,7 +109,11 @@ export class ReleaseScopeRecord {
     return this.#releasing.get(leaseId);
   }
 
-  async trackAllocate(leaseId: string, reply: Promise<Response>): Promise<Response> {
+  async trackAllocate(
+    leaseId: string,
+    reply: Promise<Response>,
+    opened?: string,
+  ): Promise<Response> {
     const scope = reply.then(
       async (response) => {
         const text = await response.clone().text();
@@ -107,7 +122,10 @@ export class ReleaseScopeRecord {
           reading.kind === "success"
             ? readReleaseScope(replyData(reading.result)?.["lease"])
             : undefined;
-        if (read !== undefined && !this.#ended.has(leaseId)) this.#scopes.set(leaseId, read);
+        if (read !== undefined && !this.#ended.has(leaseId)) {
+          this.#scopes.set(leaseId, read);
+          if (opened !== undefined) this.#attach(opened, leaseId);
+        }
         return read;
       },
       () => undefined,
@@ -117,6 +135,7 @@ export class ReleaseScopeRecord {
       await scope;
     } finally {
       if (this.#allocating.get(leaseId) === scope) this.#allocating.delete(leaseId);
+      if (opened !== undefined) this.#opening.delete(opened);
     }
     return reply;
   }
@@ -158,9 +177,12 @@ export class ReleaseScopeRecord {
 
   // why: one place turns a named call into what the record keeps, under the handed-over lease's key when the agent-device lease is joined to one.
   follow(named: NamedCall, reply: Promise<Response>, signal: AbortSignal): Promise<Response> {
-    const key = this.keyOf(named.leaseId);
+    const opening = named.kind === "allocate" ? this.#opening.get(named.leaseId) : undefined;
+    const key = opening ?? this.keyOf(named.leaseId);
     if (named.tenantId !== undefined) this.serve(key, named.tenantId, named.session);
-    if (named.kind === "allocate") return this.trackAllocate(key, reply);
+    if (named.kind === "allocate") {
+      return this.trackAllocate(key, reply, opening === undefined ? undefined : named.leaseId);
+    }
     if (named.kind === "release") return this.trackRelease(key, reply, signal);
     return reply;
   }
@@ -192,7 +214,7 @@ interface NamedCall {
   readonly session: string | undefined;
 }
 
-// why: the host learns which handed-over lease an agent-device lease id belongs to from the front, before the call reaches the proxy, which forwards none of the caller's headers.
+// why: the host learns which handed-over lease an open belongs to from the front, before the call reaches the proxy, which forwards none of the caller's headers; only an open names a new agent-device lease, so no other call joins an id to a lease.
 export async function attachCall(
   upstream: AgentDeviceUpstream,
   record: ReleaseScopeRecord,
@@ -200,16 +222,16 @@ export async function attachCall(
   leaseId: string,
 ): Promise<void> {
   const named = await nameCall(request);
-  if (named === undefined) return;
+  if (named?.kind !== "allocate") return;
   const earlier = record.agentIdOf(leaseId);
   const scope = record.get(leaseId);
-  if (named.kind === "allocate" && earlier !== leaseId && earlier !== named.leaseId) {
-    if (scope !== undefined) {
-      await releaseOnDaemon(upstream, earlier, scope, request.signal).catch(() => undefined);
-    }
+  // why: an open that replaces an earlier one (after a gateway restart the worker's agent-device lease may still be open) ends the earlier lease first; when that fails the open fails, and the lease's end still finds the earlier one.
+  if (scope !== undefined && earlier !== leaseId && earlier !== named.leaseId) {
+    await releaseOnDaemon(upstream, earlier, scope, request.signal);
+    if (request.signal.aborted) return;
     record.detach(leaseId);
   }
-  record.attach(named.leaseId, leaseId);
+  record.expectOpen(named.leaseId, leaseId);
 }
 
 async function nameCall(request: Request): Promise<NamedCall | undefined> {
@@ -289,6 +311,9 @@ async function releaseOnDaemon(
   }
   const reading = readReply(text);
   if (reading.kind === "success") return;
+  // why: a lease agent-device no longer holds is as ended as one it just released.
+  if (reading.kind === "error" && reading.code !== undefined && LEASE_GONE.has(reading.code))
+    return;
   throw new Error(
     reading.kind === "error"
       ? `agent-device refused the lease release: ${reading.code ?? "no code"}`

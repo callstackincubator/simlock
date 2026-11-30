@@ -14,7 +14,7 @@ import {
   type FrontReply,
 } from "../shared/replies.js";
 import { validDeviceKey } from "../shared/release-scope.js";
-import { leaseCallFields, leaseIdOf, replyData, type RpcRead } from "../shared/rpc.js";
+import { LEASE_GONE, leaseCallFields, leaseIdOf, replyData, type RpcRead } from "../shared/rpc.js";
 import { addressField, asRecord } from "../shared/selectors.js";
 import {
   ALLOCATE_SCOPE_KEYS,
@@ -36,7 +36,6 @@ type Grant = z.infer<(typeof OPERATIONS)["lease.request"]["output"]>;
 const NO_CEILING = "agent-device reported no lease ceiling for this lease";
 const QUEUE_WAIT_MS = 330_000;
 const CANCEL_RETRY_MS = 1_000;
-const LEASE_GONE = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
 const CLASS_OF_TARGET: Record<string, "phone" | "tv" | "desktop"> = {
   desktop: "desktop",
   mobile: "phone",
@@ -456,7 +455,7 @@ function withGrantedDevice<T extends { text: string | undefined }>(
   return { ...reply, text: JSON.stringify(body) };
 }
 
-function replyFacts(result: Record<string, unknown>) {
+export function replyFacts(result: Record<string, unknown>) {
   const data = replyData(result);
   const device = asRecord(data?.["device"]);
   const deviceKey = asRecord(data?.["lease"])?.["deviceKey"];

@@ -121,6 +121,9 @@ export function leaseCallFields(params: Record<string, unknown>): LeaseCallField
   };
 }
 
+// why: the codes agent-device answers for a lease it no longer holds.
+export const LEASE_GONE = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
+
 export function commandLeaseId(params: unknown): string | undefined {
   const fields = record(params);
   const meta = record(fields?.["meta"]);

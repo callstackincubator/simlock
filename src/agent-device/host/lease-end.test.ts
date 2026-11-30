@@ -219,23 +219,55 @@ describe("the host's lease-end participant and recording wrapper", () => {
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
   });
 
-  it("B13: a second open on a handed-over lease releases agent-device's earlier lease on the host first, and the lease's end then releases nothing more when the new open was refused", async () => {
+  it("B13: a second open on a handed-over lease releases agent-device's earlier lease first, and the lease's end releases nothing more when the new open was refused; when that release fails the open fails and the end still finds the earlier lease; only an open joins an id to the lease; a lease id granted again after its end is recorded again", async () => {
+    const lease = "lse_1";
     const { fake, leaseEnd, record, through } = setUp();
+    const endLease = () => leaseEnd.leaseEnded({ ...ended(1), leaseId: lease }, signal);
+    const signal = new AbortController().signal;
     const open = async (n: number) => {
       const request = rpc(fake, "agent_device.lease.allocate", allocateParams(n));
-      await attachCall(fake, record, request.clone(), "lse_1");
+      await attachCall(fake, record, request.clone(), lease);
       await through(request);
     };
+    const released = () =>
+      fake.rpcRequests("agent_device.lease.release").map((request) => request.params?.["leaseId"]);
 
     await open(1);
     await open(2);
     fake.failNextAllocate({ code: "COMMAND_FAILED", message: "refused" });
     await open(3);
-    await leaseEnd.leaseEnded({ ...ended(1), leaseId: "lse_1" }, new AbortController().signal);
+    await endLease();
 
-    expect(
-      fake.rpcRequests("agent_device.lease.release").map((request) => request.params?.["leaseId"]),
-    ).toEqual([hex(1), hex(2)]);
+    expect(released()).toEqual([hex(1), hex(2)]);
     expect([...fake.leases.keys()]).toEqual([]);
+
+    await open(4);
+    await endLease();
+
+    expect(released()).toEqual([hex(1), hex(2), hex(4)]);
+    expect([...fake.leases.keys()]).toEqual([]);
+
+    await open(5);
+    fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
+    await expect(open(6)).rejects.toThrow("refused the lease release");
+    await endLease();
+
+    expect(released()).toEqual([hex(1), hex(2), hex(4), hex(5), hex(5)]);
+    expect([...fake.leases.keys()]).toEqual([]);
+
+    await open(7);
+    await attachCall(
+      fake,
+      record,
+      rpc(fake, "agent_device.command", { command: "snapshot", leaseId: hex(8) }),
+      lease,
+    );
+    await through(
+      rpc(fake, "agent_device.lease.allocate", { ...allocateParams(8), udid: "another-device" }),
+    );
+    await endLease();
+
+    expect(released().slice(5)).toEqual([hex(7)]);
+    expect([...fake.leases.keys()]).toEqual([hex(8)]);
   });
 });
