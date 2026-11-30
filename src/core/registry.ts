@@ -698,6 +698,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
+        tags: [],
       },
       "registry",
     );

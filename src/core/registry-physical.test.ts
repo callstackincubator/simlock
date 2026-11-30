@@ -250,6 +250,58 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
     expect(registry.snapshot.devices[0]).toMatchObject({ id: device.id, state: "deleted" });
   });
 
+  it("emits device.tags-changed after the commit and only when the list changed, on a leased phone too, and device.enrolled carries the tags", async () => {
+    const { bus, registry } = await load();
+    const seen: unknown[] = [];
+    const enrolled: unknown[] = [];
+    bus.subscribe("device.tags-changed", (envelope) => {
+      const stored = registry.snapshot.devices[0];
+      seen.push({
+        payload: envelope.payload,
+        stored: stored?.physical === true ? stored.tags : undefined,
+      });
+    });
+    bus.subscribe("device.enrolled", (envelope) => enrolled.push(envelope.payload));
+    const device = await registry.enrollPhysical({ ...input, tags: ["public-net"] });
+    await registry.createLease({
+      deviceId: device.id,
+      ownerId: "agent",
+      requesterId: "agent",
+      ttlDeadline: 61_000,
+      ttlMs: 60_000,
+    });
+
+    for (const tags of [["eu-west", "a-first"], ["eu-west", "a-first"], []]) {
+      await registry.setPhysicalTags(device.id, tags);
+    }
+
+    expect(enrolled).toEqual([expect.objectContaining({ tags: ["public-net"] })]);
+    expect(seen).toEqual([
+      {
+        payload: { deviceId: device.id, platform: "ios", tags: ["eu-west", "a-first"] },
+        stored: ["eu-west", "a-first"],
+      },
+      { payload: { deviceId: device.id, platform: "ios", tags: [] }, stored: undefined },
+    ]);
+    expect(registry.snapshot.devices[0]?.state).toBe("leased");
+  });
+
+  it("keeps a physical record's tags through a reload, and none for a record enrolled without", async () => {
+    const { enroll, registry, reload } = await seededWorld();
+    await enroll("tagged", { driverDeviceId: "A", tags: ["public-net", "eu-west"] });
+    await enroll("retagged", { driverDeviceId: "B", tags: ["x"] });
+    await enroll("plain", { driverDeviceId: "C" });
+    await registry.setPhysicalTags("dev_retagged", ["y", "z"]);
+
+    const devices = (await reload()).snapshot.devices;
+
+    expect(devices.map((device) => [device.id, device.physical && device.tags])).toEqual([
+      ["dev_tagged", ["public-net", "eu-west"]],
+      ["dev_retagged", ["y", "z"]],
+      ["dev_plain", undefined],
+    ]);
+  });
+
   it("emits device.enrolled after the commit, reenrolled false for a new record and true for a rewrite", async () => {
     const { bus, registry } = await load();
     const seen: unknown[] = [];
@@ -275,6 +327,7 @@ describe("Registry: device.deleted carries physical, and enrollment writes (ADR 
           osVersion: "18.4",
           platform: "ios",
           reenrolled: false,
+          tags: [],
         },
         stored: 1,
       },
