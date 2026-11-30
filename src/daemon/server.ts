@@ -692,6 +692,10 @@ export class DaemonServer {
         this.#requests.describeError(error),
         error instanceof DispatchError ? error.details : undefined,
       );
+      // why: a handover session whose lease ended is refused with the unknown-token words and then closed, as its credential is now unknown (ADR 0098 §3).
+      if (code === "UNAUTHENTICATED" && connection.session?.via === "handover") {
+        connection.session.close(4003, "lease ended");
+      }
     }
   }
 

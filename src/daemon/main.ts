@@ -435,7 +435,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   });
   const gatewayRequesterPrefix = `gw:${instanceId}:`;
   const leaseIndex = new FleetLeaseIndex(gatewayRequesterPrefix, logger.child("lease-index"));
-  auth.bindLiveLeases(indexLiveLeases(leaseIndex, clock, clock.now(), REBUILD_WINDOW_MS));
+  const liveLeases = indexLiveLeases(leaseIndex, clock, clock.now(), REBUILD_WINDOW_MS);
+  auth.bindLiveLeases(liveLeases);
   // why: `src/gateway` cannot see `core`'s `Config` (ADR 0005 §33), so the two lists of policy names
   // are separate declarations. This call is where they meet: a name `loadConfig` accepts that
   // the gateway's registry lacks fails `pnpm typecheck` here, not a daemon start.
@@ -582,6 +583,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       : { testDestination: (destination: string) => (alerts as Alerts).test(destination) }),
     tokens: auth.tokens,
     handovers: auth.handovers,
+    liveLeases,
     workers: gatewayService.workers,
     historyPath: join(dataDirectory, HISTORY_DB_NAME),
   });

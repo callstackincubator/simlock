@@ -36,6 +36,7 @@ import {
   type leaseProgressSchema,
 } from "../contract/index.js";
 import { errorMessage } from "../shared/index.js";
+import type { LiveLeases } from "../auth/index.js";
 import { scopeRefusal } from "./dispatch-scope.js";
 
 /**
@@ -216,6 +217,8 @@ export interface DispatchPipeline {
   /** ADR 0003 §2 step 4: every operation but `status.get` parks here before its handler runs.
    * Omitted when there is nothing to wait for. */
   readonly awaitReady?: () => Promise<void>;
+  // why: a handover identity is read against its lease's own state at every call, so a lease that ended cuts a session opened before (ADR 0098 §3).
+  readonly liveLeases?: LiveLeases;
   /** Called when a handler's result fails its contract output schema -- always a daemon-side
    * bug, so both implementations log it before the caller sees a generic `INTERNAL`. */
   readonly onOutputMismatch?: (operation: string, issues: readonly unknown[]) => void;
@@ -370,6 +373,7 @@ function checkAccess(
   session: DispatchSession,
   pipeline: DispatchPipeline,
 ): void {
+  refuseEndedScope(session, pipeline);
   const refusal =
     session.scope === undefined
       ? undefined
@@ -387,6 +391,14 @@ function checkAccess(
   if (authorize !== undefined && !authorize(input, authorizeContext(session, pipeline))) {
     throw new DispatchError("FORBIDDEN", `Not authorized for ${operation}`);
   }
+}
+
+function refuseEndedScope(session: DispatchSession, pipeline: DispatchPipeline): void {
+  const scope = session.scope;
+  if (scope === undefined || pipeline.liveLeases === undefined) return;
+  const lease = pipeline.liveLeases.liveLease(scope.leaseId);
+  if (lease.state === "live" && lease.ownerId === session.principal) return;
+  throw new DispatchError("UNAUTHENTICATED", "Unknown bearer token");
 }
 
 /** An absent lookup answers `undefined`, which every hook treats as authorized on purpose (see

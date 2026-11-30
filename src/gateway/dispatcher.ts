@@ -33,7 +33,7 @@
  * the message say why. The table is typed total over the contract minus `daemon.stop`, so a
  * newly declared operation is a compile error here until someone decides where it belongs.
  */
-import type { HandoverOperations, TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
 import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
@@ -126,6 +126,7 @@ export interface GatewayDispatcherOptions {
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
   readonly handovers?: HandoverOperations;
+  readonly liveLeases?: LiveLeases;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
   // why: ADR 0081 §2: a revoked token's open sessions close at once, as its uplinks do.
   readonly closeSessionsForToken?: (tokenId: string) => void;
@@ -333,6 +334,7 @@ export class GatewayDispatcher {
           this.options.coordinator.pendingRequestOwner(id, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      ...(this.options.liveLeases === undefined ? {} : { liveLeases: this.options.liveLeases }),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,

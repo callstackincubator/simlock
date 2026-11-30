@@ -1,3 +1,4 @@
+import { registryLiveLeases } from "./live-leases.js";
 import type { z } from "zod";
 
 import type { OPERATIONS, OperationName } from "../contract/index.js";
@@ -145,6 +146,7 @@ export class Dispatcher {
           this.options.queue.pendingRequestOwner(requesterId, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      liveLeases: registryLiveLeases(this.options.registry),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,
