@@ -20,6 +20,8 @@ The two daemons:
 
 - The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
 - A pid from an earlier run's record is signalled only after its role's whole marker matches the end of its command line (`--simlock-home`, and `--simlock-role=phones` for the phone daemon), and it is checked again before SIGKILL.
+- A daemon that survives its stop keeps its pid record for the next start to reap.
+- The supervisor never downloads agent-device.
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The phone daemon's also takes no simulator set and no driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` (`shared/daemon-environment.ts`) keeps agent-device from booting or shutting down a device.
@@ -39,6 +41,8 @@ Front:
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, never past `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
 - A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release of its own for a lease it ended.
 - A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
+- Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
+- `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
 
 A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease (403 for another). The host's attach owns agent-device's lease on it, under an id and a tenant it makes; the CLI uses the id the reply names. Until an open only `devices` and `/health` are served, the rest answers `LEASE_NOT_FOUND`. `close` ends the lease; the CLI's `release` ends only agent-device's. The front marks its re-allocate (`x-simlock-restore`).
 
@@ -56,9 +60,10 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 
 1. The agent-device CLI's `open` sends `agent_device.lease.allocate` with its own lease id to the front.
 2. The front refuses what it cannot map, then asks leasing (`lease.request`) with that id as lease id and requester id.
-3. On the grant the front forwards the allocate to agent-device with the granted device's address in place of the CLI's device selectors.
-4. agent-device refuses: the front releases the simlock lease. It accepts: the front keeps a map entry and relays the reply with the granted device added.
-5. Release: agent-device first, then `lease.release`.
+3. If the CLI hangs up while the request waits, the front cancels it.
+4. On the grant the front forwards the allocate to agent-device with the granted device's address in place of the CLI's device selectors.
+5. agent-device refuses: the front releases the simlock lease. It accepts: the front keeps a map entry and relays the reply with the granted device added.
+6. Release: agent-device first, then `lease.release`; the lease end then finds no scope.
 
 ## Flow: through a gateway
 
