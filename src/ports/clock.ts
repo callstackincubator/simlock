@@ -28,6 +28,9 @@ interface ScheduledTimer {
   readonly callback: () => void;
 }
 
+// why: Node runs a timer whose delay is over 2^31-1 ms after 1 ms; the fake does too, so a caller that forgets the cap fails here as it would live.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 export class FakeClock implements Clock {
   #now: number;
   #nextTimerId = 0;
@@ -49,7 +52,7 @@ export class FakeClock implements Clock {
     const id = this.#nextTimerId;
     this.#nextTimerId += 1;
     this.#timers.set(id, {
-      deadline: this.#now + Math.max(0, delayMs),
+      deadline: this.#now + (delayMs > MAX_TIMER_DELAY_MS ? 1 : Math.max(0, delayMs)),
       id,
       callback,
     });
