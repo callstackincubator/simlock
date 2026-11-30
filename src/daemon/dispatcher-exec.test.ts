@@ -1085,4 +1085,57 @@ describe("Dispatcher: device.attached", () => {
       unreadable: [],
     });
   });
+
+  it("lists the other platform's phones when one platform's list throws, passes its limit, or has no driver", async () => {
+    const attach = async (options: {
+      readonly ios?: ConstructorParameters<typeof FakeDriver>[0]["latencyMs"];
+      readonly failIos?: Error;
+      readonly withAndroid?: boolean;
+    }) => {
+      const clock = new FakeClock(1_000);
+      const android = new FakeDriver({
+        clock,
+        physicalDevices: [{ ids: ["R5CT-NEW"] }],
+        platform: "android",
+      });
+      const { dispatcher, driver } = await buildDispatcher({
+        clock,
+        driverOptions: {
+          physicalDevices: [{ ids: ["IOS-A"] }],
+          ...(options.ios === undefined ? {} : { latencyMs: options.ios }),
+        },
+        ...(options.withAndroid === false ? {} : { extraDrivers: [android] }),
+        includeEnrollment: true,
+      });
+      driver.setPhysicalPresence("IOS-A", true);
+      android.setPhysicalPresence("R5CT-NEW", true);
+      if (options.failIos !== undefined) driver.failOn("listAttachedPhysical", 1, options.failIos);
+      return { clock, dispatcher };
+    };
+
+    const thrown = await attach({ failIos: new Error("usbmuxd went away") });
+    await expect(thrown.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [{ id: "R5CT-NEW", platform: "android" }],
+      unreadable: [{ message: "usbmuxd went away", platform: "ios" }],
+    });
+
+    const slow = await attach({ ios: { listAttachedPhysical: 20_000 } });
+    const pending = slow.dispatcher.dispatch("device.attached", {}, admin());
+    const settled = vi.fn();
+    void pending.then(settled);
+    slow.clock.advance(7_999);
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    slow.clock.advance(1);
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "R5CT-NEW", platform: "android" }],
+      unreadable: [{ message: "did not answer within 8 seconds", platform: "ios" }],
+    });
+
+    const missing = await attach({ withAndroid: false });
+    await expect(missing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [{ id: "IOS-A", platform: "ios" }],
+      unreadable: [],
+    });
+  });
 });
