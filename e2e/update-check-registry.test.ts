@@ -1,7 +1,13 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { waitFor, withDaemon, withHttpDaemon } from "./helpers/index.js";
+import {
+  freeLoopbackPort,
+  setGatewayPort,
+  waitFor,
+  withDaemon,
+  withHttpDaemon,
+} from "./helpers/index.js";
 
 // why: a daemon's version check runs `npm view simlock@latest` at start, and the npm child inherits the daemon's environment, so `npm_config_registry` sends what it asks to this server instead of the real registry (#1885).
 async function recordingRegistry(): Promise<{ server: Server; url: string; paths: string[] }> {
@@ -35,9 +41,15 @@ describe("the e2e lane's daemons", () => {
       extraEnv,
       role: "gateway",
     }));
+    // why: a gateway started beside a worker env reads a config no seed wrote, the path the folder tests take.
+    const beside = await withDaemon({ extraEnv, mode: "auto" });
+    const set = await setGatewayPort(beside, await freeLoopbackPort());
+    expect(set.code, set.stderr).toBe(0);
+    const started = await beside.cli(["--gateway", "daemon", "start"]);
+    expect(started.code, started.stderr).toBe(0);
     const paths = registry.paths;
-    // why: the check starts with the daemon; npm boots and asks within a few seconds, so a lane daemon that asks shows two paths well inside this window.
-    await waitFor(() => paths.length >= 2, { timeout: 10_000 }).catch(() => undefined);
+    // why: the check starts with the daemon; npm boots and asks within a few seconds, so a lane daemon that asks shows a path well inside this window.
+    await waitFor(() => paths.length >= 3, { timeout: 10_000 }).catch(() => undefined);
 
     expect(paths).toEqual([]);
   });

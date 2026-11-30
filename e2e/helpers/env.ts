@@ -189,6 +189,15 @@ export interface TestEnv {
  * assert lease/device state is clean on exit; a flow that cares about that asserts
  * it itself (e.g. `waitForLeaseCount(env, 0)`).
  */
+/**
+ * why: a test that makes a gateway present writes its config with the CLI, outside `seedConfig`, so the gateway's version check is pinned off here with the port (#1885).
+ */
+export async function setGatewayPort(env: TestEnv, port: number): Promise<CliResult> {
+  const off = await env.cli(["--gateway", "config", "set", "update.check", "false"]);
+  if (off.code !== 0) return off;
+  return env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+}
+
 export async function withDaemon(options: WithDaemonOptions = {}): Promise<TestEnv> {
   const { testEnv, state } = await buildEnv(options);
   activeEnvs.add(state);
@@ -447,7 +456,7 @@ async function startStopAndRestore(
   socketPath: string,
   adbServerPort: number | undefined,
 ): Promise<void> {
-  const config = mergeDeep(STANDALONE_OFF, {
+  const config = mergeDeep(mergeDeep(NO_UPDATE_CHECK, STANDALONE_OFF), {
     drivers: { android: { adbServerPort } },
     warmPool: { enabled: false },
   });

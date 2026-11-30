@@ -1,4 +1,4 @@
-export { withDaemon, withSharedDaemon } from "./env.js";
+export { setGatewayPort, withDaemon, withSharedDaemon } from "./env.js";
 export {
   assertPinnedAgentDevice,
   cleanupAgents,
