@@ -8,6 +8,7 @@ import { REPO_ROOT } from "../helpers/repo-root.js";
 import { waitFor } from "../helpers/wait.js";
 
 export const PROXY_URL = "http://127.0.0.1:4180";
+// why: oauth2-proxy.yaml names this port as its upstream, so the lane's spec keeps it; a test of the daemons alone passes its own.
 const GATEWAY_PORT = 4700;
 export const ISSUER = "http://127.0.0.1:5556/dex";
 const CLIENT_ID = "simlock-real-proxy";
@@ -71,12 +72,12 @@ async function startDaemon(
   return { cli: (args) => cli([...gatewayFlag, ...args], env), dispose };
 }
 
-export async function startGateway(): Promise<LaneDaemon> {
+export async function startGateway(port: number = GATEWAY_PORT): Promise<LaneDaemon> {
   const gateway = await startDaemon("gateway", {
     http: {
       enabled: true,
       host: "127.0.0.1",
-      port: GATEWAY_PORT,
+      port,
       proxyAuth: {
         audience: CLIENT_ID,
         header: "x-id-token",
@@ -89,7 +90,7 @@ export async function startGateway(): Promise<LaneDaemon> {
     await waitFor(
       async () => {
         try {
-          return (await fetch(`http://127.0.0.1:${GATEWAY_PORT}/v1/healthz`)).ok;
+          return (await fetch(`http://127.0.0.1:${port}/v1/healthz`)).ok;
         } catch {
           return false;
         }

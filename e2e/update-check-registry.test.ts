@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  freeLoopbackPort,
   setGatewayPort,
+  startOnFreePort,
   waitFor,
   withDaemon,
   withHttpDaemon,
@@ -29,14 +29,21 @@ describe("the e2e lane's daemons", () => {
     }));
     // why: a gateway started beside a worker env reads a config no seed wrote, the path the folder tests take.
     const beside = await withDaemon({ extraEnv, mode: "auto" });
-    const set = await setGatewayPort(beside, await freeLoopbackPort());
-    expect(set.code, set.stderr).toBe(0);
-    const started = await beside.cli(["--gateway", "daemon", "start"]);
-    expect(started.code, started.stderr).toBe(0);
-    const paths = registry.paths;
-    // why: the check starts with the daemon; npm boots and asks within a few seconds, so a lane daemon that asks shows a path well inside this window.
-    await waitFor(() => paths.length >= 3, { timeout: 10_000 }).catch(() => undefined);
+    // why: the gateway beside a worker is no env of its own, so nothing tears it down but this test.
+    try {
+      await startOnFreePort(async (port) => {
+        const set = await setGatewayPort(beside, port);
+        expect(set.code, set.stderr).toBe(0);
+        const started = await beside.cli(["--gateway", "daemon", "start"]);
+        if (started.code !== 0) throw new Error(started.stderr);
+      });
+      const paths = registry.paths;
+      // why: the check starts with the daemon; npm boots and asks within a few seconds, so a lane daemon that asks shows a path well inside this window.
+      await waitFor(() => paths.length >= 3, { timeout: 10_000 }).catch(() => undefined);
 
-    expect(paths).toEqual([]);
+      expect(paths).toEqual([]);
+    } finally {
+      await beside.cli(["--gateway", "daemon", "stop"]);
+    }
   });
 });

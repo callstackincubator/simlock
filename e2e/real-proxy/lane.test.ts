@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { startOnFreePort } from "../helpers/port.js";
 import { recordingRegistry } from "../helpers/recording-registry.js";
 import { waitFor } from "../helpers/wait.js";
 import { startGateway, startWorker } from "./lane.js";
@@ -19,10 +20,10 @@ describe("the real-proxy lane's daemons", () => {
     registry = await recordingRegistry();
     process.env.npm_config_registry = registry.url;
     const paths = registry.paths;
-    const gateway = await startGateway();
+    const { port, started: gateway } = await startOnFreePort((free) => startGateway(free));
     let worker: Awaited<ReturnType<typeof startWorker>> | undefined;
     try {
-      worker = await startWorker({ gatewayUrl: "ws://127.0.0.1:4700", token: "unused" });
+      worker = await startWorker({ gatewayUrl: `ws://127.0.0.1:${port}`, token: "unused" });
       // why: npm boots and asks within a few seconds of the start, so a daemon that asks shows a path inside this window.
       await waitFor(() => paths.length >= 2, { timeout: 10_000 }).catch(() => undefined);
       expect(paths).toEqual([]);

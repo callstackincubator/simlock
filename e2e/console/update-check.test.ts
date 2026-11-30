@@ -19,15 +19,17 @@ describe("the console lane's daemons", () => {
     registry = await recordingRegistry();
     process.env.npm_config_registry = registry.url;
     const paths = registry.paths;
-    const worker = await startDaemon("worker");
-    const gateway = await startDaemon("gateway");
+    let worker: Awaited<ReturnType<typeof startDaemon>> | undefined;
+    let gateway: Awaited<ReturnType<typeof startDaemon>> | undefined;
     try {
+      worker = await startDaemon("worker");
+      gateway = await startDaemon("gateway");
       // why: npm boots and asks within a few seconds of the start, so a daemon that asks shows a path inside this window.
       await waitFor(() => paths.length >= 2, { timeout: 10_000 }).catch(() => undefined);
       expect(paths).toEqual([]);
     } finally {
-      await worker.dispose();
-      await gateway.dispose();
+      await worker?.dispose();
+      await gateway?.dispose();
     }
   });
 });
