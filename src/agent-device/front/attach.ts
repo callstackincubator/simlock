@@ -68,6 +68,17 @@ export function attachedEntry(facts: AdoptableLease, identity: Identity) {
   };
 }
 
+// why: a lease whose grant the front no longer holds is over, or its worker is out of reach; the entry begun for this open goes.
+async function noFacts(
+  context: FrontContext,
+  { identity, call }: AllocateArguments,
+  scope: Scope,
+): Promise<Response> {
+  context.attached.drop(scope);
+  const seen = await context.link.status(scope.leaseId, identity);
+  return frontReply(seen.state === "unreachable" ? workerUnreachable() : leaseEndedByHost(), call);
+}
+
 // why: a handover credential names its lease, so `open` leases nothing: agent-device opens its own lease, under the id the CLI made up, on the handed-over lease's device.
 export async function attach(
   context: FrontContext,
@@ -85,14 +96,7 @@ export async function attach(
     return frontReply(alreadyOpen(scope.leaseId), call);
   }
   const facts = context.link.attachedLease?.(identity);
-  if (facts === undefined) {
-    context.attached.drop(scope);
-    const seen = await context.link.status(scope.leaseId, identity);
-    return frontReply(
-      seen.state === "unreachable" ? workerUnreachable() : leaseEndedByHost(),
-      call,
-    );
-  }
+  if (facts === undefined) return noFacts(context, arguments_, scope);
   const holder = await context.link.status(scope.leaseId, identity);
   if (holder.state !== "running" || holder.leaseMaxTtlMs === undefined) {
     context.attached.drop(scope);

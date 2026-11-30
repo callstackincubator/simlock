@@ -607,7 +607,9 @@ describe("the agent-device front under a handover credential", () => {
     expect(after.status).toBe(401);
     const again = await rpc(rig, "agent_device.lease.allocate", allocateParams(1), token);
     expect(again.status).toBe(401);
+  });
 
+  it("B12: the agent-device close of an unretained lease ends the simlock lease, with the name or without it, and after a restart of agent-device or not", async () => {
     for (const [restore, naming] of [
       [false, true],
       [true, true],
@@ -634,7 +636,9 @@ describe("the agent-device front under a handover credential", () => {
       await expect.poll(async () => await leases(closing)).toEqual([]);
       expect((await runCommand(closing, "snapshot", id, {}, agent)).status).toBe(401);
     }
+  });
 
+  it("B12: the close of a lease opened with retainOnClose leaves the simlock lease and agent-device's lease, before and after a restart of agent-device", async () => {
     const retained = await setUp();
     retained.fake.findSessionsByTenant();
     const kept = await handedOver(retained);
@@ -667,7 +671,9 @@ describe("the agent-device front under a handover credential", () => {
     expect(await leases(retained)).toHaveLength(1);
     expect(retained.fake.leases.has(kept1)).toBe(true);
     await forwarded(retained, () => runCommand(retained, "snapshot", kept1, {}, holder));
+  });
 
+  it("B12: the owner's release waits for an open that is in flight, then ends the lease it made", async () => {
     const waiting = await setUp();
     waiting.fake.enforceIssuedIds();
     const pendingLease = await handedOver(waiting);
@@ -690,7 +696,9 @@ describe("the agent-device front under a handover credential", () => {
     expect((await envelopeOf(await pending.promise)).result).toBeUndefined();
     expect(waiting.fake.leases.has(openId(waiting, 1))).toBe(false);
     expect(released(waiting, 1)).toHaveLength(1);
+  });
 
+  it("B12: the owner's release ends at the step bound when agent-device never answers the settle or the release, and the credential is refused after", async () => {
     for (const stuck of ["settle", "release"] as const) {
       const hanging = await setUp();
       hanging.fake.enforceIssuedIds();
@@ -725,7 +733,9 @@ describe("the agent-device front under a handover credential", () => {
         (await rpc(hanging, "agent_device.lease.allocate", allocateParams(2), token)).status,
       ).toBe(401);
     }
+  });
 
+  it("B12: an open queued behind a hung-up open is refused when the owner releases, and no lease is left in agent-device", async () => {
     const racedRig = await setUp();
     racedRig.fake.enforceIssuedIds();
     const raced = await handedOver(racedRig);
@@ -757,7 +767,9 @@ describe("the agent-device front under a handover credential", () => {
     expect((await envelopeOf(await behind.promise)).result).toBeUndefined();
     expect(openId(racedRig, 2)).toBe("no-open");
     expect(racedRig.fake.leases.size).toBe(0);
+  });
 
+  it("B12: a lease id granted again a day after an end opens again, and the first grant's secret stays refused", async () => {
     const regranted = await setUp();
     regranted.fake.enforceIssuedIds();
     const owner = sessionFor(principals.one);
@@ -799,7 +811,9 @@ describe("the agent-device front under a handover credential", () => {
         })
       ).status,
     ).toBe(401);
+  });
 
+  it("B12: the owner's release of a phone lease releases the phone daemon's lease and none on the simulator daemon", async () => {
     const phones = await setUpWithPhone();
     const phoneOwner = sessionFor(principals.one);
     const phoneGrant = await phones.daemon.dispatch(

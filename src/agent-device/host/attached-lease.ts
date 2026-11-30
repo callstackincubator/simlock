@@ -40,6 +40,10 @@ type Call = RpcRead & { readonly kind: "request" };
 
 // why: a settle or a release waits this long for agent-device before the attach keeps what it holds for the next try.
 const STEP_MS = 10_000;
+const BODY_REFUSALS = {
+  malformed: "refused: send one JSON-RPC request",
+  "too-large": "refused: request body over 1 MiB",
+} as const;
 const NOT_ENDED = "could not end an earlier open on this lease; try again";
 
 // why: what the open sent, kept until agent-device's answer shows what it made: the same allocate sent again is answered with the lease the first one made (X31).
@@ -311,18 +315,10 @@ export class AttachedLeases {
     const attach = target.live() ? this.#attach(target) : undefined;
     // why: only an RPC body is read, and it is read once and sent on as text: a copy of a large upload's body would never be read to its end.
     if (request.method !== "POST" || !new URL(request.url).pathname.endsWith("/rpc")) {
-      if (attach !== undefined || new URL(request.url).pathname.endsWith("/health")) {
-        return send(request, attach?.tenant ?? randomHex());
-      }
-      return frontReplyFor(request, leaseEndedByHost());
+      return this.#notRpc(request, attach, send);
     }
     const call = await readRpcBody(request);
-    if (call.kind === "too-large") {
-      return frontReply(refusal("refused: request body over 1 MiB"), { id: null });
-    }
-    if (call.kind === "malformed") {
-      return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
-    }
+    if (call.kind !== "request") return frontReply(refusal(BODY_REFUSALS[call.kind]), { id: null });
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
     const kind = classifyCall(call.method, call.params);
     if (kind !== "allocate") {
@@ -332,6 +328,14 @@ export class AttachedLeases {
     if (request.headers.get(RESTORE_HEADER) === "1") return attach.restore(request, call, send);
     if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
     return attach.open(request, call, send);
+  }
+
+  // why: a call that is no RPC (health, an upload) carries no lease call: it goes on while the lease lives, a health probe always, and is answered as ended once the lease is over.
+  #notRpc(request: Request, attach: Attach | undefined, send: Send): Promise<Response> | Response {
+    if (attach !== undefined || new URL(request.url).pathname.endsWith("/health")) {
+      return send(request, attach?.tenant ?? randomHex());
+    }
+    return frontReplyFor(request, leaseEndedByHost());
   }
 
   #ownerHolds(leaseId: string): boolean {

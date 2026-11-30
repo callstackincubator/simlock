@@ -208,7 +208,7 @@ function defineSuite(target: Target): void {
   );
 
   it(
-    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends only agent-device's lease: the simlock lease stays, the same secret opens again, and releasing the simlock lease refuses the secret",
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
     { timeout: 900_000 },
     async () => {
       const { leaseId, secret } = await handOverLease(gateway, platform);
@@ -221,13 +221,6 @@ function defineSuite(target: Target): void {
       ok(await a.run(["screenshot", png]));
       expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       ok(await a.run(["close"]));
-      expect(
-        (await listLeases(gateway)).map((lease) => lease.id),
-        "close leaves the simlock lease",
-      ).toEqual([leaseId]);
-      ok(await open(a));
-      const released = await gateway.cli(["release", leaseId, "--yes"], { timeout: 60_000 });
-      expect(released.code, released.stderr).toBe(0);
       expect(await listLeases(gateway)).toEqual([]);
       const after = await a.run(["snapshot"]);
       expect(after.code, "the secret is refused once the lease ended").not.toBe(0);

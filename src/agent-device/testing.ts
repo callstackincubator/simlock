@@ -315,6 +315,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
+  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   scriptAllocates(...steps: readonly AllocateStep[]): void {
     this.#allocateScript.push(...steps);
   }
@@ -565,10 +566,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const address = addressOf(params);
     const repeated = this.#repeatedAllocate(id, leaseId, params, tenant);
     if (repeated !== undefined) return repeated;
-    const keyHeld =
-      present(params["deviceKey"]) &&
-      [...this.leases.values()].some((lease) => lease.scope.deviceKey === params["deviceKey"]);
-    if ((address !== undefined && this.#claimed(address)) || keyHeld) {
+    if (this.#busy(params, address)) {
       return errorEnvelope(id, {
         code: "DEVICE_IN_USE",
         details: { reason: "DEVICE_LEASE_BUSY" },
@@ -616,6 +614,14 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       },
       ok: true,
     });
+  }
+
+  // why: agent-device refuses a device another session holds, by its address or by the device key the call names.
+  #busy(params: Record<string, unknown>, address: string | undefined): boolean {
+    const keyHeld =
+      present(params["deviceKey"]) &&
+      [...this.leases.values()].some((lease) => lease.scope.deviceKey === params["deviceKey"]);
+    return (address !== undefined && this.#claimed(address)) || keyHeld;
   }
 
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.

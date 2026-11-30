@@ -190,6 +190,13 @@ async function stillHeld(
   }
 }
 
+function notOpen(
+  identity: HeartbeatArguments["identity"],
+  reading: Parameters<typeof leaseGoneReason>[0],
+): boolean {
+  return identity.scope !== undefined && leaseGoneReason(reading) === "LEASE_NOT_FOUND";
+}
+
 // why: agent-device keeps its leases in memory, so after its restart the front allocates the lease again, on the device simlock still holds for it, before it answers the heartbeat.
 async function restoreLease(
   context: FrontContext,
@@ -210,9 +217,7 @@ async function restoreLease(
   );
   if (allocated.reading.kind !== "success") {
     // why: the host answers LEASE_NOT_FOUND to a re-allocate it holds no open for, which a retry would never change.
-    return identity.scope !== undefined && leaseGoneReason(allocated.reading) === "LEASE_NOT_FOUND"
-      ? { kind: "not-open" }
-      : { kind: "retry" };
+    return notOpen(identity, allocated.reading) ? { kind: "not-open" } : { kind: "retry" };
   }
   context.map.markRestored(leaseId);
   const again = await exchange(
