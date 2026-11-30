@@ -432,7 +432,7 @@ describe("the session path", () => {
       code: "UNAUTHENTICATED",
       message: "Unknown bearer token",
     });
-    await vi.waitFor(() => expect(handed.closed?.code).toBe(4003));
+    await vi.waitFor(() => expect(handed.closed).toEqual({ code: 4003, reason: "lease ended" }));
     const gone = await openSession(port, await handover(second).then((secret) => secret));
     expect(gone.status).toBe(101);
     const ofSecond = gone.session as Session;
@@ -457,7 +457,7 @@ describe("the session path", () => {
       code: "UNAUTHENTICATED",
       message: "Unknown bearer token",
     });
-    await vi.waitFor(() => expect(ofFourth.closed?.code).toBe(4003));
+    await vi.waitFor(() => expect(ofFourth.closed).toEqual({ code: 4003, reason: "lease ended" }));
     expect(await openSession(port, secretOfFourth)).toMatchObject({
       code: "UNAUTHENTICATED",
       status: 401,

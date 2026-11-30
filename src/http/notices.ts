@@ -21,22 +21,35 @@ export type LeaseNotice =
  * per-lease facts (it doesn't filter by owner; a lease's SSE stream is already gated to its
  * owner at the route level), so it drops the events wholesale-, keying only by `leaseId`.
  */
+interface Stamped {
+  readonly notice: LeaseNotice;
+  readonly grantedAt: number | undefined;
+}
+
+interface Listener {
+  readonly deliver: (notice: LeaseNotice) => void;
+  readonly grantedAt: number | undefined;
+}
+
 export class LeaseNoticeBuffer {
-  readonly #buffered = new Map<string, LeaseNotice[]>();
-  readonly #listeners = new Map<string, Set<(notice: LeaseNotice) => void>>();
+  readonly #buffered = new Map<string, Stamped[]>();
+  readonly #listeners = new Map<string, Set<Listener>>();
   readonly #unsubscribe: () => void;
 
   constructor(facts: OwnerRoutedFacts) {
     this.#unsubscribe = facts.subscribe((fact) => {
       switch (fact.type) {
         case "device-unhealthy":
-          this.#push(fact.leaseId, { event: "device_unhealthy" });
+          this.#push(fact.leaseId, fact.grantedAt, { event: "device_unhealthy" });
           return;
         case "device-recovered":
-          this.#push(fact.leaseId, { attempts: fact.attempts, event: "device_recovered" });
+          this.#push(fact.leaseId, fact.grantedAt, {
+            attempts: fact.attempts,
+            event: "device_recovered",
+          });
           return;
         case "lease-lost":
-          this.#push(fact.leaseId, { event: "lease_lost", reason: fact.reason });
+          this.#push(fact.leaseId, fact.grantedAt, { event: "lease_lost", reason: fact.reason });
           this.#buffered.delete(fact.leaseId);
           return;
       }
@@ -46,16 +59,31 @@ export class LeaseNoticeBuffer {
   drain(leaseId: string): LeaseNotice[] {
     const notices = this.#buffered.get(leaseId) ?? [];
     this.#buffered.delete(leaseId);
-    return notices;
+    return notices.map((stamped) => stamped.notice);
   }
 
   /**
    * why: Live feed for a lease's SSE stream: flushes whatever is already buffered first, so a
    * client that connects after a notice fired doesn't miss it, then pushes future notices.
+   * why: a handover stream passes its credential's `grantedAt`: it gets only the notices of that
+   * grant, never those of a later lease with the same id (ADR 0098 §3), and leaves the rest buffered.
    */
   // fallow-ignore-next-line unused-class-member -- called through the app's notice port, and by its tests through a test-* harness.
-  subscribe(leaseId: string, listener: (notice: LeaseNotice) => void): () => void {
-    for (const notice of this.drain(leaseId)) listener(notice);
+  subscribe(
+    leaseId: string,
+    deliver: (notice: LeaseNotice) => void,
+    grantedAt?: number,
+  ): () => void {
+    if (grantedAt === undefined) {
+      for (const notice of this.drain(leaseId)) deliver(notice);
+    } else {
+      const buffered = this.#buffered.get(leaseId) ?? [];
+      const rest = buffered.filter((stamped) => stamped.grantedAt !== grantedAt);
+      if (rest.length === 0) this.#buffered.delete(leaseId);
+      else this.#buffered.set(leaseId, rest);
+      for (const stamped of buffered) if (stamped.grantedAt === grantedAt) deliver(stamped.notice);
+    }
+    const listener: Listener = { deliver, grantedAt };
     const listeners = this.#listeners.get(leaseId) ?? new Set();
     listeners.add(listener);
     this.#listeners.set(leaseId, listeners);
@@ -69,10 +97,14 @@ export class LeaseNoticeBuffer {
     this.#unsubscribe();
   }
 
-  #push(leaseId: string, notice: LeaseNotice): void {
+  #push(leaseId: string, grantedAt: number | undefined, notice: LeaseNotice): void {
     const buffered = this.#buffered.get(leaseId) ?? [];
-    buffered.push(notice);
+    buffered.push({ grantedAt, notice });
     this.#buffered.set(leaseId, buffered);
-    for (const listener of this.#listeners.get(leaseId) ?? []) listener(notice);
+    for (const listener of this.#listeners.get(leaseId) ?? []) {
+      if (listener.grantedAt === undefined || listener.grantedAt === grantedAt) {
+        listener.deliver(notice);
+      }
+    }
   }
 }

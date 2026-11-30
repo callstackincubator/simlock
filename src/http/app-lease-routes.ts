@@ -219,10 +219,14 @@ export function registerLeaseRoutes(
       deps.clock,
       {
         subscribe(send, end) {
-          return notices.subscribe(lease.id, (notice) => {
-            send({ data: notice, event: notice.event });
-            if (notice.event === "lease_lost") end();
-          });
+          return notices.subscribe(
+            lease.id,
+            (notice) => {
+              send({ data: notice, event: notice.event });
+              if (notice.event === "lease_lost") end();
+            },
+            identity.scope?.grantedAt,
+          );
         },
       },
       identity.expiresAt,

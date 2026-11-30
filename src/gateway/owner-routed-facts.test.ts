@@ -62,6 +62,7 @@ describe("GatewayOwnerRoutedFacts", () => {
     expect(received).toEqual([
       {
         deviceId: "dev_1",
+        grantedAt: 1,
         leaseId: "wrk_1.lse_alice",
         ownerId: "alice-principal",
         reason: "expired",
@@ -121,6 +122,7 @@ describe("GatewayOwnerRoutedFacts", () => {
     expect(received).toEqual([
       {
         deviceId: "dev_1",
+        grantedAt: 1,
         leaseId: "wrk_1.lse_alice",
         ownerId: "alice-principal",
         type: "device-unhealthy",
@@ -160,6 +162,7 @@ describe("GatewayOwnerRoutedFacts", () => {
       {
         attempts: 2,
         deviceId: "dev_1",
+        grantedAt: 1,
         leaseId: "wrk_1.lse_alice",
         ownerId: "alice-principal",
         type: "device-recovered",

@@ -287,10 +287,21 @@ export class DaemonServer {
       this.#ownerRoutedFacts.subscribe((fact) => {
         switch (fact.type) {
           case "lease-lost":
-            this.#pushes.notifyLeaseLost(fact.leaseId, fact.deviceId, fact.reason, fact.ownerId);
+            this.#pushes.notifyLeaseLost(
+              fact.leaseId,
+              fact.deviceId,
+              fact.reason,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-unhealthy":
-            this.#pushes.notifyDeviceUnhealthy(fact.leaseId, fact.deviceId, fact.ownerId);
+            this.#pushes.notifyDeviceUnhealthy(
+              fact.leaseId,
+              fact.deviceId,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-recovered":
             this.#pushes.notifyDeviceRecovered(
@@ -298,6 +309,7 @@ export class DaemonServer {
               fact.deviceId,
               fact.attempts,
               fact.ownerId,
+              fact.grantedAt,
             );
             return;
         }

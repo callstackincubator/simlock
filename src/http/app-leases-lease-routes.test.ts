@@ -457,6 +457,47 @@ describe("lease routes", () => {
     expect(frames.map((frame) => frame.event)).toEqual(["device_unhealthy", "lease_lost"]);
   });
 
+  it("streams a handover credential only the notices of its own grant, not those of a later lease with the same id", async () => {
+    const { app, eventBus, registry } = buildHarness({
+      identities: {
+        slk_handover: {
+          ...tokenIdentity("tok_agent"),
+          via: "handover",
+          scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1_000 },
+        },
+      },
+    });
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
+
+    const streamResponse = await app.request("/v1/leases/lse_1/events", {
+      headers: { authorization: "Bearer slk_handover" },
+    });
+    const framesPromise = readSseFrames(streamResponse, 1);
+    await Promise.resolve();
+    eventBus.emit(
+      "lease.released",
+      {
+        deviceId: "dev_2",
+        grantedAt: 2_000,
+        leaseId: "lse_1",
+        ownerId: "tok_agent",
+        reason: "killed",
+      },
+      "test",
+    );
+    eventBus.emit(
+      "lease.expired",
+      { deviceId: "dev_1", grantedAt: 1_000, leaseId: "lse_1", ownerId: "tok_agent" },
+      "test",
+    );
+    const frames = await framesPromise;
+
+    expect(frames).toEqual([
+      { data: { event: "lease_lost", reason: "expired" }, event: "lease_lost" },
+    ]);
+  });
+
   describe("POST /v1/leases/:id/exec", () => {
     function postExec(
       app: App,
