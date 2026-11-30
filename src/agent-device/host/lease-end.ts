@@ -309,7 +309,10 @@ async function releaseOnDaemon(
     if (signal.aborted) return;
     throw error;
   }
-  const reading = readReply(text);
+  settleRelease(readReply(text));
+}
+
+function settleRelease(reading: ReturnType<typeof readReply>): void {
   if (reading.kind === "success") return;
   // why: a lease agent-device no longer holds is as ended as one it just released.
   if (reading.kind === "error" && reading.code !== undefined && LEASE_GONE.has(reading.code))

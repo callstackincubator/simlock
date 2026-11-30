@@ -61,6 +61,14 @@ function dropInstancePins(request: Request): void {
   request.headers.delete("x-agent-device-upstream-instance");
 }
 
+// why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant, and a handover identity's calls all get the handed-over lease's, whatever lease they name. The header names the lease the host ends agent-device's by: a worker's own scoped call sets it, a relayed one carries the gateway's, and a client's copy goes.
+function tenantOf(request: Request, identity: Identity, leaseId: string | undefined): string {
+  if (identity.via === "relay") return identity.principal;
+  request.headers.delete(ATTACH_HEADER);
+  if (identity.scope !== undefined) request.headers.set(ATTACH_HEADER, identity.scope.leaseId);
+  return workerTenant(identity.principal, identity.scope?.leaseId ?? leaseId);
+}
+
 // why: a worker runs one agent-device daemon for simulators and one for phones; this link holds a host for each and remembers which daemon each lease was allocated on.
 export class RoutedHostLink implements HostLink {
   readonly readsLeaseHeader = true;
@@ -89,16 +97,7 @@ export class RoutedHostLink implements HostLink {
       }
       dropInstancePins(request);
     }
-    // why: a relayed call's principal is the gateway's tenant already, which names its lease; a worker's own call gets its lease's tenant here, and a handover identity's calls all get the handed-over lease's, whatever lease they name.
-    const tenant =
-      identity.via === "relay"
-        ? identity.principal
-        : workerTenant(identity.principal, identity.scope?.leaseId ?? leaseId);
-    // why: the header names the lease the host ends agent-device's by; a worker's own scoped call sets it, a relayed one carries the gateway's, and a client's copy goes.
-    if (identity.via !== "relay") {
-      request.headers.delete(ATTACH_HEADER);
-      if (identity.scope !== undefined) request.headers.set(ATTACH_HEADER, identity.scope.leaseId);
-    }
+    const tenant = tenantOf(request, identity, leaseId);
     return this.hosts[role].forward(request, identity, tenant);
   }
 

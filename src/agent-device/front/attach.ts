@@ -25,8 +25,10 @@ import {
   relay,
   scopeOf,
   unreachableReply,
+  type Exchange,
   type FrontContext,
 } from "./context.js";
+import type { AdoptableLease } from "./host-link.js";
 
 // why: the id an open names is agent-device's, and the map is keyed by it, so an id the owner's token or another handover holds is never this credential's to take over.
 function heldByAnother(context: FrontContext, identity: Identity, leaseId: string): boolean {
@@ -82,11 +84,33 @@ export async function attach(
   }
 }
 
+function openRequest(
+  { request, call }: AllocateArguments,
+  facts: AdoptableLease,
+  ceiling: number,
+): Request {
+  // why: the open names no platform, so the device decides it and the backend that rents it.
+  const body = forwardedBody(call, facts, facts.address, ceiling);
+  return new Request(request.url, {
+    body: JSON.stringify({
+      ...body,
+      params: {
+        ...body.params,
+        backend: BACKEND_OF_PLATFORM[facts.platform],
+        platform: facts.platform,
+      },
+    }),
+    headers: leaseCall(request, "agent_device.lease.allocate", {}, null).headers,
+    method: "POST",
+  });
+}
+
 async function open(
   context: FrontContext,
-  { request, identity, call }: AllocateArguments,
+  arguments_: AllocateArguments,
   leaseId: string,
 ): Promise<Response | undefined> {
+  const { identity, call } = arguments_;
   const facts = context.link.attachedLease?.(identity);
   if (facts === undefined) {
     // why: a gateway that has not read the lease's worker cannot tell a lease that ended from one it cannot see.
@@ -100,21 +124,22 @@ async function open(
   if (holder.state !== "running" || holder.leaseMaxTtlMs === undefined) {
     return frontReply(holderReply(holder), call);
   }
-  // why: the open names no platform, so the device decides it and the backend that rents it.
-  const body = forwardedBody(call, facts, facts.address, holder.leaseMaxTtlMs);
-  const forwarded = new Request(request.url, {
-    body: JSON.stringify({
-      ...body,
-      params: {
-        ...body.params,
-        backend: BACKEND_OF_PLATFORM[facts.platform],
-        platform: facts.platform,
-      },
-    }),
-    headers: leaseCall(request, "agent_device.lease.allocate", {}, null).headers,
-    method: "POST",
-  });
+  const forwarded = openRequest(arguments_, facts, holder.leaseMaxTtlMs);
   const reply = await exchange(context, forwarded, identity, "allocate", leaseId);
+  return answer(context, arguments_, { facts, leaseId, reply });
+}
+
+interface Opened {
+  readonly facts: AdoptableLease;
+  readonly leaseId: string;
+  readonly reply: Exchange;
+}
+
+async function answer(
+  context: FrontContext,
+  { request, identity, call }: AllocateArguments,
+  { facts, leaseId, reply }: Opened,
+): Promise<Response | undefined> {
   if (reply.reading.kind === "error") return relay(reply);
   if (reply.reading.kind !== "success") {
     await releaseAgentDevice(
