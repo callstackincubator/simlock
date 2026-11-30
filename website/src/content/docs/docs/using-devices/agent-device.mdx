@@ -30,7 +30,7 @@ agent-device close
 
 agent-device 0.21.40 moved its daemon to RPC protocol 3, and a client refuses a farm on another protocol. Update the workers and every agent's machine together. In a gateway fleet, update the gateway and every worker (Simlock and agent-device) together too: a client may read `/health` from one worker and get its lease on another.
 
-For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
+For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http). From 0.22, agent-device refuses to send a token to a plain `http://` address that is not loopback, such as `http://192.168.1.20:4701`. agent-device 0.21 releases after 0.21.44 warn instead.
 
 ## Turn it on (operator)
 
@@ -176,19 +176,22 @@ agent-device close --session s1
 
 - All local agents share the file's one token, so a call that names no lease, such as `devices` before `open`, sees every local agent's devices. Give each agent its own `--session` name.
 - The token stays the same across restarts, so a saved connection keeps working.
-- If the file changes anyway (you changed `http.port`, or revoked the token), agent-device refuses the saved connection with `Active remote connection config changed`. Run the `connect` line again with `--force`.
+- If the file changes anyway (you changed `http.port` or `http.host`, or revoked the token), agent-device refuses the saved connection with `Active remote connection config changed`. Run the `connect` line again with `--force`.
 - The worker removes the file, and revokes its token, when you turn HTTP or agent-device off.
 - A worker that has joined a gateway does not write the file.
 - The file's token is labelled `agent-device on this Mac`. Do not give your own tokens that label: the worker revokes them at its next start.
 
 ### If the worker listens on one network address
 
-The file reaches the worker on this Mac's loopback when `http.host` is `127.0.0.1` (the default), `localhost`, `::1`, `0.0.0.0` or `::`. With one network address, such as `192.168.1.20`, the worker listens only there, so the file names that address over plain `http://`. agent-device is tightening this: later 0.21 releases will warn about sending the token there, and 0.22 will refuse to send it.
+The file reaches the worker on this Mac's loopback when `http.host` is `127.0.0.1` (the default), `localhost`, `::1`, `0.0.0.0` or `::`. With one network address, such as `192.168.1.20`, the worker listens only there, so the file names that address over plain `http://`. From 0.22, agent-device refuses to send the token there. agent-device 0.21 releases after 0.21.44 warn instead.
 
-Do one of these:
+Do one of these, in this order:
 
-- Set `http.host` back to `127.0.0.1` and restart the daemon ([Change the address or port](/simlock/docs/worker/console-and-http#change-the-address-or-port)). Agents on other machines then connect through your HTTPS proxy on this Mac.
-- Keep the address. If agent-device warns or refuses, set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the environment where the local agent runs `agent-device`. This allows plain `http://` to any host from those commands, not only to this Mac.
+1. Set `http.host` back to `127.0.0.1` and restart the daemon ([Change the address or port](/simlock/docs/worker/console-and-http#change-the-address-or-port)). Agents on other machines then connect through an HTTPS proxy on this Mac, `ssh -L`, or Tailscale Serve. All of them work with `http.host` on `127.0.0.1`.
+2. If agents on your network must reach the worker directly, set `http.host` to `0.0.0.0` and restart the daemon. The file then names loopback, so no override is needed. The worker then listens on every interface, so use this only on a trusted network, not on a Mac you bound to one address to keep other networks out.
+3. As a last choice, keep the address and set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` before the single command, for example `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 agent-device open --platform ios --session s1`. Do not set it in a shell profile or CI-wide environment. It allows plain `http://` to any host from that command, and anyone on the network path can read the token. Traffic from this Mac to its own address stays on the Mac, so the risk is any other `http://` URL the command uses. Use it only with an address reserved for this Mac: on a DHCP network another machine can get the address later and receive the token.
+
+After options 1 or 2, the file's URL changes, so run the `connect` line again with `--force`.
 
 ## Use a real phone
 
