@@ -922,4 +922,98 @@ describe("createProvider acquire runs setup once per device", () => {
     await pending;
     expect(slow.of("heartbeat")).toHaveLength(2);
   });
+
+  it("gives back a device whose setup threw and leases one other, once, and fails the acquire when the second setup fails too", async () => {
+    const SECOND = "6B1E0000-AAAA-BBBB-CCCC-000000000002";
+    const failures: [string, () => unknown, string][] = [
+      [
+        "throws an Error",
+        () => {
+          throw new Error("no");
+        },
+        "no",
+      ],
+      ["rejects", () => Promise.reject(new Error("no")), "no"],
+      [
+        "throws a string",
+        () => {
+          throw "no";
+        },
+        "no",
+      ],
+    ];
+    for (const [title, fail, message] of failures) {
+      const swap = farm({
+        allocate: (options, nth) =>
+          grant(options, nth === 0 ? {} : { deviceKey: `ios:mobile:${SECOND}` }),
+      });
+      let calls = 0;
+      const swapped = request({ appPath: "/p/Example.app" });
+      const lease = await provider(swap.load, {
+        setup: (context: { deviceId: string }) => {
+          calls += 1;
+          return context.deviceId === UDID ? fail() : undefined;
+        },
+      }).acquire(swapped.request);
+      const [one, two] = swap.of("allocate");
+      expect(lease.id, title).toBe(two?.options["leaseId"]);
+      expect(calls, title).toBe(2);
+      expect(
+        swap.of("release").map((call) => call.options["leaseId"]),
+        title,
+      ).toEqual([one?.options["leaseId"]]);
+      expect(
+        swap.of("install").map((call) => call.options["udid"]),
+        title,
+      ).toEqual([UDID, SECOND]);
+      expect(swapped.lines, title).toContain(
+        `simlock: setup on ${UDID} failed (${message}); leasing another device`,
+      );
+    }
+
+    const both = farm();
+    const failed = request({ appPath: "/p/Example.app" });
+    expect(
+      await outcome(
+        provider(both.load, {
+          setup: () => {
+            throw new Error("no");
+          },
+        }).acquire(failed.request),
+      ),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        message: "simlock: could not set up a device after 2 tries: no",
+      }),
+    });
+    expect(both.of("release").map((call) => call.options["leaseId"])).toEqual(
+      both.of("allocate").map((call) => call.options["leaseId"]),
+    );
+
+    const mixed = farm({
+      install: (_options, nth) => {
+        if (nth === 0) throw failing({ reason: "SIMLOCK_FAILED" });
+        return {};
+      },
+    });
+    const mixedRun = request({ appPath: "/p/Example.app" });
+    expect(
+      await outcome(
+        provider(mixed.load, {
+          setup: () => {
+            throw new Error("later");
+          },
+        }).acquire(mixedRun.request),
+      ),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        message: "simlock: could not set up a device after 2 tries: later",
+      }),
+    });
+    expect(mixedRun.lines).toContain(
+      `simlock: install on ${UDID} failed (the farm said no); leasing another device`,
+    );
+  });
 });
