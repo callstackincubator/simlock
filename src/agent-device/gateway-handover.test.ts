@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   allocate,
   allocatesReceived,
   command,
+  advance,
   dropUplink,
+  slowCatalogMs,
+  viewOf,
   envelopeOf,
   first,
   fleetLeases,
@@ -18,6 +21,7 @@ import {
   setUp,
   track,
   untilConnected,
+  untilRead,
   type Rig,
 } from "./test-gateway.js";
 
@@ -79,6 +83,47 @@ describe(
           .filter((request) => request.params?.["leaseId"] === hex(1)),
       ).toHaveLength(1);
       expect(worker.fake.leases.has(hex(1))).toBe(false);
+    });
+
+    it("B10: through a gateway, an open on a lease whose worker is connected but not yet read answers try again, and a second open while the first waits is refused", async () => {
+      const rig = await setUp();
+      const member = first(rig);
+      const { secret } = await handedOver(rig);
+      await dropUplink(rig, member);
+      member.latency["listCatalog"] = slowCatalogMs;
+      await advance(rig, 2_000, 500);
+      await vi.waitFor(
+        async () => {
+          const view = await viewOf(rig, member.label);
+          expect(view?.connection).toBe("connected");
+          expect(view?.catalogReadAt).toBeUndefined();
+        },
+        { timeout: 10_000 },
+      );
+
+      const unread = await envelopeOf(await allocate(rig, 1, {}, { token: secret }));
+
+      expect(unread.error?.data?.details).toMatchObject({ reason: "WORKER_UNREACHABLE" });
+      expect(allocatesReceived(member)).toHaveLength(0);
+      await advance(rig, 9_000, 1_000);
+      await untilRead(rig, member);
+
+      const waiting = await setUp();
+      const worker = first(waiting);
+      const held = await handedOver(waiting);
+      worker.fake.holdAllocate();
+      const opening = track(allocate(waiting, 1, {}, { token: held.secret }));
+      await expect.poll(() => allocatesReceived(worker, 1).length).toBe(1);
+
+      const second = await envelopeOf(await allocate(waiting, 2, {}, { token: held.secret }));
+
+      expect(second.error?.message).toBe(
+        `refused: lease ${held.l1} is already open in agent-device; close it first`,
+      );
+      expect(allocatesReceived(worker, 2)).toHaveLength(0);
+      worker.fake.letAllocateGo();
+      expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
+      expect(allocatesReceived(worker)).toHaveLength(1);
     });
 
     it("B11: through a gateway, every call on a handed-over phone lease, naming it or none, goes to the worker's phone daemon", async () => {
