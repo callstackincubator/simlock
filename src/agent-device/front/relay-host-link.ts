@@ -2,7 +2,7 @@ import type { Identity } from "../../auth/index.js";
 import type { Clock, TimerHandle } from "../../ports/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
-import { FRONT_PREFIX } from "../shared/paths.js";
+import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
 import { relayTenant } from "../shared/tenant.js";
 import {
   frontReplyFor,
@@ -22,6 +22,8 @@ export interface FleetWorker {
 export interface PlacedLease {
   readonly workerId: string;
   readonly ownerId: string;
+  // why: the id the worker knows the lease by, which a handed-over lease's worker needs to end agent-device's lease; a gateway-made id differs from it.
+  readonly workerLeaseId?: string;
 }
 
 // why: a lease the index holds for a principal, with what the view of its worker says.
@@ -80,6 +82,10 @@ const FORBIDDEN = 403;
 
 const UNREACHABLE: LinkStatus = { state: "unreachable" };
 
+function isHealth(request: Request): boolean {
+  return request.method === "GET" && new URL(request.url).pathname === `${FRONT_PREFIX}/health`;
+}
+
 function isRpcCall(request: Request): boolean {
   return request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
 }
@@ -113,7 +119,7 @@ export class RelayHostLink implements HostLink {
 
   status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
     if (leaseId === undefined || identity === undefined) return Promise.resolve(this.#anyStatus());
-    const placed = this.#place(leaseId);
+    const placed = this.#place(identity.scope?.leaseId ?? leaseId);
     if (placed === undefined && this.#inStartWindow()) return Promise.resolve(UNREACHABLE);
     if (placed?.ownerId !== identity.principal) return Promise.resolve(this.#anyStatus());
     return Promise.resolve(this.#holderStatus(placed));
@@ -123,15 +129,19 @@ export class RelayHostLink implements HostLink {
     // why: a client pins the daemon it read `/health` from, which with several workers is often not the lease's worker's daemon, and that daemon refuses every pinned call as an instance mismatch (409).
     request.headers.delete("x-agent-device-instance");
     request.headers.delete("x-agent-device-upstream-instance");
+    request.headers.delete(ATTACH_HEADER);
     const { instanceId } = this.options.fleet;
-    if (leaseId === undefined) {
+    const scoped = identity.scope?.leaseId;
+    if (leaseId === undefined && (scoped === undefined || isHealth(request))) {
       return this.#forwardBare(request, relayTenant(instanceId, identity.principal, undefined));
     }
-    const placed = this.#place(leaseId);
+    // why: a handover identity's calls all belong to its one lease, the ones naming none included, so they go to that lease's worker with that lease's tenant.
+    const placed = this.#place(scoped ?? (leaseId as string));
     if (placed === undefined || placed.ownerId !== identity.principal) {
-      return refuseRequest(request, notYours(leaseId), FORBIDDEN);
+      return refuseRequest(request, notYours(scoped ?? (leaseId as string)), FORBIDDEN);
     }
-    const tenant = relayTenant(instanceId, identity.principal, leaseId);
+    if (scoped !== undefined) request.headers.set(ATTACH_HEADER, placed.workerLeaseId ?? scoped);
+    const tenant = relayTenant(instanceId, identity.principal, scoped ?? leaseId);
     return this.#relay(placed.workerId, request, tenant, leaseId);
   }
 
@@ -164,6 +174,27 @@ export class RelayHostLink implements HostLink {
         },
       ];
     });
+  }
+
+  attachedLease(identity: Identity): AdoptableLease | undefined {
+    const scoped = identity.scope?.leaseId;
+    const facts = this.options.fleet
+      .leasesOf(identity.principal)
+      .find((candidate) => candidate.leaseId === scoped);
+    const listed = facts?.listed;
+    if (facts === undefined || listed === undefined || !facts.connected || !facts.refreshed) {
+      return undefined;
+    }
+    return {
+      address: listed.address,
+      leaseId: facts.leaseId,
+      model: listed.model,
+      platform: listed.platform,
+      ...(listed.physical === undefined ? {} : { physical: listed.physical }),
+      target: TARGET_OF_CLASS[listed.deviceClass ?? ""] ?? "mobile",
+      ttlDeadline: listed.ttlDeadline,
+      ttlMs: listed.ttlMs,
+    };
   }
 
   dispose(): void {

@@ -45,7 +45,13 @@ function fleetPort(ctx: Context): FleetPort {
         .map((entry) => leaseFacts(ctx, entry)),
     leaseOf: (leaseId) => {
       const entry = ctx.leases.resolve(leaseId);
-      return entry === undefined ? undefined : { ownerId: entry.ownerId, workerId: entry.workerId };
+      return entry === undefined
+        ? undefined
+        : {
+            ownerId: entry.ownerId,
+            workerId: entry.workerId,
+            workerLeaseId: entry.workerLeaseId,
+          };
     },
     onLeaseRemoved: (listener) => {
       ctx.leases.onRemoved((entry) =>

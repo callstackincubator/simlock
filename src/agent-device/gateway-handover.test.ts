@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { relayTenant } from "./shared/tenant.js";
 import {
   allocate,
   allocatesReceived,
@@ -16,10 +17,6 @@ import {
   workerLeases,
   type Rig,
 } from "./test-gateway.js";
-
-// why: the tenant spells each part with `_<hex>_` for a character agent-device refuses, and joins the parts with dots.
-const part = (value: string): string =>
-  value.replace(/[^A-Za-z0-9-]/gu, (char) => `_${char.codePointAt(0)?.toString(16)}_`);
 
 async function handedOver(rig: Rig) {
   const owner = sessionFor(principals.one);
@@ -46,7 +43,7 @@ describe(
       const { l1, owner, secret } = await handedOver(rig);
       const agent = { token: secret };
       const instance = (await workerLeases(member))[0]?.requesterId.split(":")[1] ?? "";
-      const tenant = ["gw", instance, principals.one, l1].map(part).join(".");
+      const tenant = relayTenant(instance, principals.one, l1);
 
       const opened = await envelopeOf(await allocate(rig, 1, {}, agent));
       await command(rig, "snapshot", 1, agent);
