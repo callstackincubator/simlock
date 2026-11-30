@@ -16,6 +16,7 @@ import {
   leaseExecRoute,
   leaseGetRoute,
   leaseListRoute,
+  leaseHandoverRoute,
   leaseRenewRoute,
   leaseReleaseRoute,
   leaseRotateRoute,
@@ -78,6 +79,15 @@ export function registerLeaseRoutes(
       },
       200,
     );
+  });
+
+  app.openapi({ ...leaseHandoverRoute, middleware: [agentAuth] }, async (c) => {
+    const made = await deps.dispatch(
+      "lease.handover",
+      { leaseId: c.req.valid("param").id },
+      buildHttpSession(c.get("identity")),
+    );
+    return c.json(made, 201);
   });
 
   app.openapi({ ...leaseExecRoute, middleware: [agentAuth] }, async (c) => {
