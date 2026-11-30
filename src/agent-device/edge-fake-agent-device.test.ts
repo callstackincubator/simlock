@@ -76,7 +76,11 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     ).toBeUndefined();
     expect(
       await codeOf(
-        await call(fake, "agent_device.lease.allocate", allocation(2, { udid: "other-device" })),
+        await call(
+          fake,
+          "agent_device.lease.allocate",
+          allocation(2, { deviceKey: "key-2", udid: "other-device" }),
+        ),
       ),
     ).toBeUndefined();
 

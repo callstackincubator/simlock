@@ -109,6 +109,19 @@ function untilAborted(signal: AbortSignal): Promise<void> {
   });
 }
 
+function sameScope(
+  lease: FakeAgentDeviceLease,
+  params: Record<string, unknown>,
+  tenant: string | undefined,
+): boolean {
+  return (
+    lease.tenant === tenant &&
+    lease.scope.runId === params["runId"] &&
+    lease.scope.clientId === params["clientId"] &&
+    lease.scope.deviceKey === params["deviceKey"]
+  );
+}
+
 function scopeRequired(id: unknown): Response {
   return errorEnvelope(id, {
     code: "UNAUTHORIZED",
@@ -549,9 +562,13 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const address = addressOf(params);
     const repeated = this.#repeatedAllocate(id, leaseId, params, tenant);
     if (repeated !== undefined) return repeated;
-    if (address !== undefined && this.#claimed(address)) {
+    const keyHeld =
+      present(params["deviceKey"]) &&
+      [...this.leases.values()].some((lease) => lease.scope.deviceKey === params["deviceKey"]);
+    if ((address !== undefined && this.#claimed(address)) || keyHeld) {
       return errorEnvelope(id, {
         code: "DEVICE_IN_USE",
+        details: { reason: "DEVICE_LEASE_BUSY" },
         message: "device is in use by another session",
       });
     }
@@ -630,24 +647,35 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (!this.#issuedIdsEnforced) return undefined;
     const held = this.leases.get(leaseId);
     if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
-      return envelope(id, {
-        data: {
-          lease: {
-            ...held.scope,
-            leaseId,
-            tenantId: tenant,
-            ttlMs: held.ttlMs,
-            ...(held.retainOnClose ? { retainOnClose: true } : {}),
-          },
-        },
-        ok: true,
-      });
+      return this.#answerWith(id, held, true);
     }
+    // why: an allocate with a new id and the scope of a live lease is answered with that lease under its own id (`refreshExistingRunBinding`, X31).
+    const same =
+      held === undefined && !this.#issued.has(leaseId)
+        ? [...this.leases.values()].find((lease) => sameScope(lease, params, tenant))
+        : undefined;
+    if (same !== undefined) return this.#answerWith(id, same, false);
     if (!this.#issued.has(leaseId)) return undefined;
     return errorEnvelope(id, {
       code: "INVALID_ARGS",
       details: { reason: "LEASE_ID_IN_USE" },
       message: "lease id already issued",
+    });
+  }
+
+  #answerWith(id: unknown, held: FakeAgentDeviceLease, reused: boolean): Response {
+    return envelope(id, {
+      data: {
+        lease: {
+          ...held.scope,
+          leaseId: held.leaseId,
+          tenantId: held.tenant,
+          ttlMs: held.ttlMs,
+          ...(held.retainOnClose ? { retainOnClose: true } : {}),
+        },
+        ...(reused ? { reused: true } : {}),
+      },
+      ok: true,
     });
   }
 
