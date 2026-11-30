@@ -39,6 +39,8 @@ export interface HostLink {
   forward(request: Request, identity: Identity, leaseId?: string): Promise<Response>;
   // why: a link adopts leases made before the front's map was empty: the gateway's from its index, a worker's from its registry snapshot.
   adoptable?(identity: Identity): readonly AdoptableLease[];
+  // why: the lease a handover identity is held to, with what the front needs to open agent-device on its device; undefined when this link no longer holds it.
+  attachedLease?(identity: Identity): AdoptableLease | undefined;
   // why: a lease the front asked for in this process is its allocate's to keep or release, never to adopt.
   asked?(leaseId: string): void;
   // why: only a link that serves many hosts can tell a lease its list left out for a moment from one the host ended; a worker's list is the source, so a lease missing there is final.
@@ -119,10 +121,33 @@ export class RoutedHostLink implements HostLink {
     device: ModuleRegistryView["snapshot"]["devices"][number] | undefined,
   ): AdoptableLease | undefined {
     if (device === undefined) return undefined;
+    const adopted = this.#facts(lease, device);
+    if (adopted !== undefined && device.spec.physical) this.#roles.set(lease.id, "phones");
+    return adopted;
+  }
+
+  attachedLease(identity: Identity): AdoptableLease | undefined {
+    const { devices, leases } = this.registry.snapshot;
+    const lease = leases.find(
+      (candidate) =>
+        candidate.id === identity.scope?.leaseId && candidate.ownerId === identity.principal,
+    );
+    return lease === undefined
+      ? undefined
+      : this.#facts(
+          lease,
+          devices.find((candidate) => candidate.id === lease.deviceId),
+        );
+  }
+
+  #facts(
+    lease: ModuleRegistryView["snapshot"]["leases"][number],
+    device: ModuleRegistryView["snapshot"]["devices"][number] | undefined,
+  ): AdoptableLease | undefined {
+    if (device === undefined) return undefined;
     const { spec } = device;
     const address = spec.physical ? device.driverDeviceId : device.address;
     if (address === undefined || address === "") return undefined;
-    if (spec.physical) this.#roles.set(lease.id, "phones");
     return {
       address,
       leaseId: lease.id,

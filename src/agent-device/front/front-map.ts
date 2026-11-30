@@ -13,6 +13,8 @@ interface DeviceFacts {
   // why: a re-allocate after agent-device restarts must keep the lease open after the runner's `close`, as the first allocate asked.
   readonly retainOnClose?: boolean;
   readonly deviceKey?: string;
+  // why: set for a lease a handover credential opened agent-device on: the key is agent-device's lease id, and this is the simlock lease every call toward simlock names.
+  readonly simlockLeaseId?: string;
   // why: an adopted entry was rebuilt after a gateway restart and has no device key until a call names one.
   readonly adopted?: boolean;
   // why: agent-device's device list was read for this lease's name, so a device it did not name is not asked about again.

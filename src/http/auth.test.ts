@@ -141,6 +141,8 @@ describe("requireAuth's scope gate", () => {
       ["POST", "/v1/leases/L1/files/a.txt"],
       ["GET", "/v1/identity"],
       ["GET", "/v1/session"],
+      ["POST", "/v1/agent-device/rpc"],
+      ["GET", "/v1/agent-device/health"],
     ] as const;
     const refused = [
       ["GET", "/v1/leases/L2"],
@@ -150,7 +152,8 @@ describe("requireAuth's scope gate", () => {
       ["GET", "/v1/leases/L1/./x"],
       ["GET", "/v1/leases/L1/%252e/x"],
       ["GET", "/v1/leases/%4C2"],
-      ["GET", "/v1/agent-device/rpc"],
+      ["GET", "/v1/agent-device/../leases/L2"],
+      ["GET", "/v1/agent-device-x/rpc"],
       ["POST", "/v1/lease-requests"],
       ["GET", "/v1/tokens"],
       ["GET", "/v1/devices"],

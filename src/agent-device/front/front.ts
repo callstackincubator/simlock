@@ -22,6 +22,7 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
+import { attach } from "./attach.js";
 import { relay, type FrontContext } from "./context.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
@@ -138,7 +139,8 @@ async function routeCall(
   { identity, kind, leaseMaxTtlMs, read, request }: Routed,
 ): Promise<Response> {
   if (kind === "allocate") {
-    const work = allocate(context, { call: read, identity, request }).catch((error: unknown) => {
+    const open = identity.scope === undefined ? allocate : attach;
+    const work = open(context, { call: read, identity, request }).catch((error: unknown) => {
       context.logger.error("agent-device allocate failed", {
         message: errorMessage(error),
       });

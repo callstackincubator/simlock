@@ -57,7 +57,7 @@ function reasonOf(details: unknown): { reason?: string } {
   return typeof reason === "string" ? { reason } : {};
 }
 
-// why: a handover identity reaches its lease's own paths and the shared ones; a route nobody listed stays refused, so a new route cannot reach the owner's other leases (ADR 0098 §2). `/v1/agent-device/*` opens with #1906's front checks.
+// why: a handover identity reaches its lease's own paths and the shared ones; a route nobody listed stays refused, so a new route cannot reach the owner's other leases (ADR 0098 §2). `/v1/agent-device/*` passes, since the front holds every call to the lease itself.
 const SHARED_PATHS = new Set(["/v1/leases", "/v1/identity", "/v1/healthz", "/v1/session"]);
 
 function refuseOutsideScope(c: Context<AuthEnv>): void {
@@ -70,10 +70,11 @@ function refuseOutsideScope(c: Context<AuthEnv>): void {
     segments[1] === "v1" &&
     segments[2] === "leases" &&
     segments[3] === scope.leaseId;
+  const agentDevice = segments[1] === "v1" && segments[2] === "agent-device";
   const plain = segments.every(
     (segment) => segment !== "." && segment !== ".." && !segment.includes("%"),
   );
-  if (plain && (SHARED_PATHS.has(path) || ownLease)) return;
+  if (plain && (SHARED_PATHS.has(path) || ownLease || agentDevice)) return;
   throw new HttpApiError(
     403,
     "FORBIDDEN",

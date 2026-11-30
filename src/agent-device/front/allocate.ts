@@ -97,7 +97,11 @@ function unsupportedSelector(fields: ReturnType<typeof leaseCallFields>): FrontR
   return undefined;
 }
 
-function refusalFor(params: Record<string, unknown>): FrontReply | undefined {
+// why: a handover identity's open names no platform: the handed-over lease's device decides it.
+export function refusalFor(
+  params: Record<string, unknown>,
+  platformNamed = true,
+): FrontReply | undefined {
   const fields = leaseCallFields(params);
   const ttl = fields.ttlMs;
   if (leaseIdOf(fields.leaseId) === undefined) {
@@ -106,7 +110,7 @@ function refusalFor(params: Record<string, unknown>): FrontReply | undefined {
   if (notPlain(params)) return refusal("refused: simlock leases only plain devices");
   const unsupported = unsupportedSelector(fields);
   if (unsupported !== undefined) return unsupported;
-  const device = deviceRefusal(fields);
+  const device = platformNamed ? deviceRefusal(fields) : undefined;
   if (device !== undefined) return device;
   if (present(ttl) && !(typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0)) {
     return refusal("refused: ttlMs must be a positive number of milliseconds");
@@ -114,7 +118,9 @@ function refusalFor(params: Record<string, unknown>): FrontReply | undefined {
   return undefined;
 }
 
-function holderReply(holder: Awaited<ReturnType<FrontContext["link"]["status"]>>): FrontReply {
+export function holderReply(
+  holder: Awaited<ReturnType<FrontContext["link"]["status"]>>,
+): FrontReply {
   if (holder.state === "unreachable") return workerUnreachable();
   return notAvailable(
     holder.state === "unavailable" ? holder.reason : NO_CEILING,
@@ -288,9 +294,9 @@ async function requestLease(
   }
 }
 
-function forwardedBody(
+export function forwardedBody(
   call: RpcRead & { kind: "request" },
-  plan: Plan,
+  plan: Pick<Plan, "platform">,
   address: string,
   ceiling: number,
 ) {
