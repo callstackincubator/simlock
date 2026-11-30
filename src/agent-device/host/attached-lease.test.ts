@@ -1,14 +1,29 @@
 import { describe, expect, it } from "vitest";
 
+import type { Identity } from "../../auth/index.js";
 import { FakeClock } from "../../ports/index.js";
 import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
 import { FakeAgentDevice } from "../testing.js";
 import { AttachedLeases } from "./attached-lease.js";
+import { AgentDeviceHost } from "./host.js";
+import { ReleaseScopeRecord } from "./lease-end.js";
 
 const hex = (n: number): string => n.toString(16).padStart(32, "0");
 const tenant = "tok_one.lse_1";
 const granted = { grantedAt: 1_000, leaseId: "lse_1" };
 const NOT_ENDED = "could not end an earlier open on this lease; try again";
+
+function allocateOf(n: number): Record<string, unknown> {
+  return {
+    clientId: "client-1",
+    leaseId: hex(n),
+    leaseProvider: "proxy",
+    platform: "ios",
+    runId: "run-1",
+    ttlMs: 60_000,
+    udid: "00000000-0000-0000-0000-000000000001",
+  };
+}
 
 function allocate(fake: FakeAgentDevice, n: number): Request {
   return new Request(`${fake.baseUrl}/rpc`, {
@@ -129,5 +144,75 @@ describe("the attach of a handed-over lease", () => {
 
     expect(answer.message).toContain(NOT_ENDED);
     expect(refused.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+  });
+
+  it("writes nothing to the owner's release-scope record of an id a handed-over lease's open, command and release name, while the owner's own calls are recorded", async () => {
+    const fake = new FakeAgentDevice();
+    fake.enforceIssuedIds();
+    fake.letAnyTenantRelease();
+    const record = new ReleaseScopeRecord();
+    const host = new AgentDeviceHost(
+      fake,
+      ["ios"],
+      record,
+      new AttachedLeases(fake, new FakeClock(0)),
+    );
+    const identity: Identity = {
+      ambient: false,
+      name: "agent",
+      principal: "tok_one",
+      role: "agent",
+      via: "token",
+    };
+    const call = (method: string, params: Record<string, unknown>): Request =>
+      new Request("http://worker.test/v1/agent-device/rpc", {
+        body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      });
+    const owners = "tok_one.lse_owner";
+    const lease = { clientId: "client-1", leaseProvider: "proxy", runId: "run-1" };
+    const held = { ...granted, live: () => true };
+
+    await host.forward(call("agent_device.lease.allocate", allocateOf(1)), identity, owners);
+    await host.forward(
+      call("agent_device.command", {
+        command: "snapshot",
+        meta: { leaseId: hex(1) },
+        session: "s0",
+      }),
+      identity,
+      owners,
+    );
+    const recorded = { folders: record.folderNames(hex(1)), scope: record.get(hex(1)) };
+    expect(recorded.scope).toMatchObject({ runId: "run-1", tenantId: owners });
+    expect(recorded.folders.some((name) => name.endsWith("_s0"))).toBe(true);
+
+    const opened = await host.forward(
+      call("agent_device.lease.allocate", allocateOf(1)),
+      identity,
+      tenant,
+      held,
+    );
+    await host.forward(
+      call("agent_device.command", {
+        command: "snapshot",
+        meta: { leaseId: hex(1) },
+        session: "s1",
+      }),
+      identity,
+      tenant,
+      held,
+    );
+    await host.forward(
+      call("agent_device.lease.release", { ...lease, leaseId: hex(1) }),
+      identity,
+      tenant,
+      held,
+    );
+
+    expect(await answered(opened)).toMatchObject({ ok: false });
+    expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+    expect({ folders: record.folderNames(hex(1)), scope: record.get(hex(1)) }).toEqual(recorded);
   });
 });
