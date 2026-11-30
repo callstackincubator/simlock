@@ -558,7 +558,10 @@ describe("startDaemon stop with a creation inside the driver", () => {
       .poll(() => driver.calls.filter((call) => call.operation === "provision").length)
       .toBe(1);
 
-    await daemon.stop("test-stop-creation");
+    // why: a stop that waits for the creation never ends, so the wait is raced to fail on this assertion instead of the test's timeout.
+    const stopped = daemon.stop("test-stop-creation").then(() => "stopped");
+    const hung = new Promise((resolve) => setTimeout(() => resolve("hung"), 3_000));
+    expect(await Promise.race([stopped, hung])).toBe("stopped");
 
     expect(sink.records).toContainEqual(
       expect.objectContaining({

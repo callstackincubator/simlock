@@ -60,6 +60,18 @@ describe("createLeasing warm targets", () => {
       limits: evictionLimits,
       stays: ["ready"],
     }),
+    stoppedCase({
+      name: "a deletion of an idle device at the device limit",
+      granted: false,
+      idle: { ...request, model: "iPhone SE" },
+      limits: {
+        android: evictionLimits.android,
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 1,
+      },
+      shutDown: true,
+      stays: ["shutdown"],
+    }),
   ];
 
   async function seedStoppedCase(
@@ -187,6 +199,7 @@ describe("createLeasing warm targets", () => {
         name,
       ).toBe(stopped.creations);
       expectStays(harness, stopped);
+      expect(harness.engine.runningCapacity.global.reserved, name).toBe(0);
     }
   });
 
