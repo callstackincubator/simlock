@@ -91,6 +91,21 @@ describe("has-capabilities", () => {
     ).toMatchObject({ workerId: "wrk_b" });
     expect(policy.select({ ...physical, requires: ["agent-device"] }, [lacking])).toBeUndefined();
   });
+
+  it("a physical request whose names the worker serves itself passes the capability stage even when no enrolled phone fits it", () => {
+    const serving = view("wrk_a", [{ name: "agent-device", state: "available" }], {
+      devices: [physicalDeviceFixture("dev_p", "ready", { model: "iPad Pro 13-inch" })],
+    });
+
+    expect(
+      hasCapabilities.check(serving, {
+        model: "iPhone 17",
+        physical: true,
+        platform: "ios",
+        requires: ["agent-device"],
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("has-capabilities' reason", () => {
