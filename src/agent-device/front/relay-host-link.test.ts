@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tokenIdentity } from "../../auth/testing.js";
 import type { Identity } from "../../auth/index.js";
 import { FakeClock } from "../../ports/index.js";
+import { ATTACH_HEADER } from "../shared/paths.js";
 import {
   RelayHostLink,
   type FleetLeaseFacts,
@@ -124,6 +125,31 @@ describe("RelayHostLink", () => {
       expect(relayed?.headers.has("x-agent-device-upstream-instance")).toBe(false);
     },
   );
+
+  it("names the worker's own lease id in the attach header for a handover identity, and carries no copy a client sent on any other call", async () => {
+    const { index, link, relay } = setUp();
+    index.set("L1", { ownerId: "tok_a", workerId: "w1" });
+    const forged = () =>
+      new Request("http://gateway.test/v1/agent-device/rpc", {
+        body: JSON.stringify({ id: 7, jsonrpc: "2.0", method: "agent_device.command", params: {} }),
+        headers: { [ATTACH_HEADER]: "forged" },
+        method: "POST",
+      });
+    const relayedHeader = () => {
+      const calls = relay.mock.calls;
+      return calls[calls.length - 1]?.[1].headers.get(ATTACH_HEADER);
+    };
+
+    await link.forward(forged(), {
+      ...agent,
+      scope: { grantedAt: 1, handoverId: "hov", leaseId: "L1" },
+    });
+    expect(relayedHeader()).toBe("L1-on-worker");
+
+    await link.forward(forged(), agent, "L1");
+
+    expect(relayedHeader()).toBeNull();
+  });
 
   it("answers the flat refusal shape for a request that is not an rpc call", async () => {
     const { link } = setUp();

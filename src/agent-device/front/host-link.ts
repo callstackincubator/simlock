@@ -64,7 +64,6 @@ function dropInstancePins(request: Request): void {
 // why: the header names the handed-over lease: a handover identity's own call carries it from the front's link, a relayed call from the gateway's, and a client's copy never counts.
 function attachedLeaseOf(request: Request, identity: Identity): string | undefined {
   const header = request.headers.get(ATTACH_HEADER);
-  request.headers.delete(ATTACH_HEADER);
   if (identity.scope !== undefined) return identity.scope.leaseId;
   return identity.via === "relay" && header !== null ? header : undefined;
 }

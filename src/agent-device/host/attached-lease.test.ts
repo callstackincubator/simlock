@@ -31,15 +31,7 @@ function allocate(fake: FakeAgentDevice, n: number): Request {
       id: n,
       jsonrpc: "2.0",
       method: "agent_device.lease.allocate",
-      params: {
-        clientId: "client-1",
-        leaseId: hex(n),
-        leaseProvider: "proxy",
-        platform: "ios",
-        runId: "run-1",
-        ttlMs: 60_000,
-        udid: "00000000-0000-0000-0000-000000000001",
-      },
+      params: { ...allocateOf(n), udid: `00000000-0000-0000-0000-00000000000${String(n)}` },
     }),
     headers: {
       authorization: `Bearer ${fake.token}`,
@@ -214,5 +206,25 @@ describe("the attach of a handed-over lease", () => {
     expect(await answered(opened)).toMatchObject({ ok: false });
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
     expect({ folders: record.folderNames(hex(1)), scope: record.get(hex(1)) }).toEqual(recorded);
+  });
+
+  it("keeps two grants of one lease id apart: the second grant's open releases nothing of the first, and the first grant's end releases only its own agent-device lease", async () => {
+    const fake = new FakeAgentDevice();
+    const attached = new AttachedLeases(fake, new FakeClock(0));
+    const send = (request: Request) => fake.fetch(request);
+    const grants = [
+      { ...granted, live: () => true },
+      { ...granted, grantedAt: 2_000, live: () => true },
+    ] as const;
+
+    await attached.forward(grants[0], allocate(fake, 1), tenant, send);
+    await attached.forward(grants[1], allocate(fake, 2), tenant, send);
+
+    expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
+    await attached.end(granted, new AbortController().signal);
+    expect(
+      fake.rpcRequests("agent_device.lease.release").map((request) => request.params?.["leaseId"]),
+    ).toEqual([hex(1)]);
+    expect([...fake.leases.keys()]).toEqual([hex(2)]);
   });
 });

@@ -4,6 +4,7 @@ import type { Identity } from "../../auth/index.js";
 import type { ModuleRegistryView } from "../../modules/index.js";
 import { AgentDeviceHost } from "../host/host.js";
 import { ATTACH_HEADER } from "../shared/paths.js";
+import { workerTenant } from "../shared/tenant.js";
 import { FakeAgentDevice } from "../testing.js";
 import { RoutedHostLink } from "./host-link.js";
 
@@ -93,5 +94,17 @@ describe("the routed link's call on a handed-over lease", () => {
     );
     expect(down.phones.rpcRequests("agent_device.command")).toHaveLength(0);
     expect(down.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+  });
+
+  it("holds a call to the handed-over lease its header names only for a handover identity: the same call from an ordinary token is sent under that token's own tenant", async () => {
+    const scoped = link(false);
+    await scoped.link.forward(snapshot(), handover);
+    expect(scoped.simulators.requests.at(-1)?.tenant).toBe(workerTenant("tok_one", "lse_1"));
+
+    const ordinary = link(false);
+    const { scope: _scope, ...token } = handover;
+    await ordinary.link.forward(snapshot(), token);
+
+    expect(ordinary.simulators.requests.at(-1)?.tenant).toBe(workerTenant("tok_one", undefined));
   });
 });
