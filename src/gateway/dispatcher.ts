@@ -434,7 +434,11 @@ export class GatewayDispatcher {
   };
 
   #tokenCreate: Handler<"token.create"> = async (input) => {
-    const { record, secret } = await this.#requireTokens().create(input.role, input.label);
+    const { record, secret } = await this.#requireTokens().create(
+      input.role,
+      input.label,
+      input.expiresInMs,
+    );
     return { secret, token: record };
   };
 

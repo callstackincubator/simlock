@@ -121,7 +121,7 @@ export function createAuthFrom(
       return pinned ? { outcome: "accept", tokenId: record.id } : "worker-mismatch";
     },
     tokens: {
-      create: (role, label) => store.create(role, label),
+      create: (role, label, expiresInMs) => store.create(role, label, expiresInMs),
       list: () => store.list(),
       revoke: (id) => store.revoke(id),
       verify: (secret) => store.verify(secret),
