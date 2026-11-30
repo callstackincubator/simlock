@@ -81,6 +81,10 @@ closed list: `gateway.admission.command`,
 so a parent key, or a removal, is refused alike. An operator token is power over
 devices and the daemon, not a way to run any program as its user.
 
+Two more keys named a program, `drivers.ios.screenCaptureCommand` and
+`drivers.ios.deviceCaptureCommand`. They are removed: the packaged programs
+are the default and nothing sets either.
+
 ### 6. A restart goes through the updater
 
 `daemon.restart` (`POST /v1/restart`, `simlock daemon restart`) launches
@@ -113,7 +117,8 @@ sequenceDiagram
 
 Edit opens a dialog. A key that can cut the console off (`http.*`) asks
 first. A setting that waits brings a Restart daemon button. A key of §5 has
-no Edit.
+no Edit, nor has a worker's key that joins it to a fleet: those are refused
+one without another, and a joined worker has no console.
 
 ### 8. A gateway edits its own settings only
 
@@ -131,6 +136,8 @@ value. A file the CLI writes with no daemon running emits nothing.
   fails it, rather than writing behind the daemon.
 - A CLI and a daemon of different protocol versions cannot change a
   setting together; the CLI says so, and the file is unchanged.
+- A file that still sets a removed capture key loads, and the key does
+  nothing.
 - A hand edit between a change's read and its write is lost.
 - Warm targets saved here wait for a restart. A runtime edit (#1137) can
   narrow this later.
