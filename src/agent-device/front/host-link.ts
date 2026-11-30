@@ -68,6 +68,15 @@ function attachedLeaseOf(request: Request, identity: Identity): string | undefin
   return identity.via === "relay" && header !== null ? header : undefined;
 }
 
+// why: a lease id can be granted again, so a call authenticated under the earlier grant never reaches the new one; and auth binds a handover credential to its lease, so the owner check only keeps the link from serving a lease its principal does not own should that binding ever be wrong.
+function isServedTo(
+  lease: { readonly grantedAt: number; readonly ownerId: string },
+  identity: Identity,
+): boolean {
+  if (identity.scope !== undefined && identity.scope.grantedAt !== lease.grantedAt) return false;
+  return identity.via === "relay" || lease.ownerId === identity.principal;
+}
+
 // why: a worker runs one agent-device daemon for simulators and one for phones; this link holds a host for each and remembers which daemon each lease was allocated on.
 export class RoutedHostLink implements HostLink {
   readonly readsLeaseHeader = true;
@@ -113,14 +122,7 @@ export class RoutedHostLink implements HostLink {
   // why: a handed-over lease's daemon is read from its device in the registry each time, so nothing is remembered and nothing is left to forget.
   async #forwardAttached(request: Request, identity: Identity, leaseId: string): Promise<Response> {
     const lease = this.registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
-    // why: auth binds a handover credential to its lease, and this check keeps the link from serving a lease its principal does not own should that binding ever be wrong.
-    // why: a lease id can be granted again, so a call authenticated under the earlier grant never reaches the new one.
-    const regranted = identity.scope !== undefined && identity.scope.grantedAt !== lease?.grantedAt;
-    if (
-      lease === undefined ||
-      regranted ||
-      (identity.via !== "relay" && lease.ownerId !== identity.principal)
-    ) {
+    if (lease === undefined || !isServedTo(lease, identity)) {
       return frontReplyFor(request, leaseEndedByHost());
     }
     const role: Role = this.#holdsPhone(leaseId) ? "phones" : "simulators";

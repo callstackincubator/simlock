@@ -62,6 +62,41 @@ async function handedOverLease(rig: Rig, leaseId: string): Promise<string> {
   return secret;
 }
 
+const released = (rig: Rig, n: number) =>
+  rig.fake
+    .rpcRequests("agent_device.lease.release")
+    .filter((r) => r.params?.["leaseId"] === hex(n));
+const opens = (rig: Rig, secret: string, n: number) =>
+  rpc(rig, "agent_device.lease.allocate", allocateParams(n), { token: secret });
+const nextOpenWorks = async (rig: Rig, secret: string) => {
+  expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
+};
+
+// why: the agent hangs up on an open that agent-device then makes a lease for, and on one it then refuses.
+async function hangUpOnOpen(refusing: boolean): Promise<void> {
+  const hungUp = await setUp();
+  hungUp.fake.enforceIssuedIds();
+  const dropped = await handedOver(hungUp);
+  hungUp.fake.holdAllocate();
+  if (refusing) hungUp.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
+  const hangUp = new AbortController();
+  const waiting = track(
+    rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
+      signal: hangUp.signal,
+      token: dropped.secret,
+    }),
+  );
+  await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
+  hangUp.abort();
+  await waiting.promise.catch(() => undefined);
+  await sleep(50);
+  hungUp.fake.letAllocateGo();
+  await expect.poll(() => released(hungUp, 1).length).toBe(1);
+  expect(released(hungUp, 1)[0]?.params).toMatchObject({ runId: scope.runId });
+  expect(hungUp.fake.leases.has(hex(1))).toBe(false);
+  await nextOpenWorks(hungUp, dropped.secret);
+}
+
 describe("the agent-device front under a handover credential", () => {
   it("B10: open attaches agent-device on the handed-over lease's device, leases nothing and keeps the platform, backend and retainOnClose", async () => {
     const rig = await setUp();
@@ -143,40 +178,8 @@ describe("the agent-device front under a handover credential", () => {
     expect(unavailable.error?.message).toBe(`${notAvailable}agent-device is off`);
     expect(allocatesReceived(off)).toHaveLength(0);
 
-    const released = (rig: Rig, n: number) =>
-      rig.fake
-        .rpcRequests("agent_device.lease.release")
-        .filter((r) => r.params?.["leaseId"] === hex(n));
-    const opens = (rig: Rig, secret: string, n: number) =>
-      rpc(rig, "agent_device.lease.allocate", allocateParams(n), { token: secret });
-    const nextOpenWorks = async (rig: Rig, secret: string) => {
-      expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
-    };
-
-    // why: the agent hangs up on an open that agent-device then makes a lease for, and on one it then refuses.
-    for (const refusing of [false, true]) {
-      const hungUp = await setUp();
-      hungUp.fake.enforceIssuedIds();
-      const dropped = await handedOver(hungUp);
-      hungUp.fake.holdAllocate();
-      if (refusing) hungUp.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
-      const hangUp = new AbortController();
-      const waiting = track(
-        rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
-          signal: hangUp.signal,
-          token: dropped.secret,
-        }),
-      );
-      await expect.poll(() => allocatesReceived(hungUp, 1).length).toBe(1);
-      hangUp.abort();
-      await waiting.promise.catch(() => undefined);
-      await sleep(50);
-      hungUp.fake.letAllocateGo();
-      await expect.poll(() => released(hungUp, 1).length).toBe(1);
-      expect(released(hungUp, 1)[0]?.params).toMatchObject({ runId: scope.runId });
-      expect(hungUp.fake.leases.has(hex(1))).toBe(false);
-      await nextOpenWorks(hungUp, dropped.secret);
-    }
+    const hangUps = [false, true];
+    for (const refusing of hangUps) await hangUpOnOpen(refusing);
 
     const badGateway = "<html>bad gateway</html>";
     const lostReplies = [

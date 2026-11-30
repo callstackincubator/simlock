@@ -419,6 +419,10 @@ function namesLease(context: FrontContext, request: Request, probe: boolean): bo
   );
 }
 
+function beforeOpen(context: FrontContext): boolean {
+  return context.scoped !== undefined && context.scoped.agentDeviceLeaseId === undefined;
+}
+
 async function handlePlain(
   context: FrontContext,
   request: Request,
@@ -436,9 +440,7 @@ async function handlePlain(
     return frontReply(refusal(`refused: unknown route ${request.method} ${path}`, 404), undefined);
   }
   // why: until an open there is nothing for an upload or an artifact to belong to, as for an RPC call (X34).
-  if (!probe && context.scoped !== undefined && context.scoped.agentDeviceLeaseId === undefined) {
-    return frontReply(leaseNotOpen(), undefined);
-  }
+  if (!probe && beforeOpen(context)) return frontReply(leaseNotOpen(), undefined);
   if (probe || !context.link.readsLeaseHeader) {
     return passThrough(context, request, identity, undefined, undefined, probe);
   }
