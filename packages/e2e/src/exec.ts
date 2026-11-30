@@ -1,5 +1,3 @@
-import { messageOf } from "./errors.js";
-
 export interface ExecOptions {
   readonly stdin?: string | undefined;
 }
@@ -139,13 +137,30 @@ async function readOutput(body: ReadableStream<Uint8Array>, command: string): Pr
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
 }
 
-// why: fetch refuses a url with credentials and quotes the whole url in its message, which the runner prints with the cause.
-function withoutPassword(text: string, url: string): string {
-  const { password, username } = new URL(url);
-  return [password, username].reduce(
-    (shown, secret) => (secret === "" ? shown : shown.replaceAll(secret, "***")),
-    text,
+// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the password is hidden in the raw, decoded and encoded forms.
+function secretsIn(url: string): string[] {
+  const userinfo = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i.exec(url)?.[1] ?? "";
+  const colon = userinfo.indexOf(":");
+  const raw = colon === -1 ? [userinfo] : [userinfo.slice(0, colon), userinfo.slice(colon + 1)];
+  const decoded = raw.map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  return [...new Set([...raw, ...decoded, ...raw.map(encodeURIComponent)])].filter(
+    (secret) => secret !== "",
   );
+}
+
+// why: the fetch error stays the cause with its nested ECONNREFUSED, DNS or TLS error; only the text that quotes the url loses its credentials.
+function hideCredentials(error: unknown, url: string): unknown {
+  const secrets = secretsIn(url);
+  for (let link = error; link instanceof Error; link = link.cause) {
+    link.message = secrets.reduce((shown, secret) => shown.replaceAll(secret, "***"), link.message);
+  }
+  return error;
 }
 
 async function send(
@@ -169,7 +184,7 @@ async function send(
     throw new DeviceCommandError(
       `${command} failed: could not reach the farm`,
       {},
-      new Error(withoutPassword(messageOf(error), on.url)),
+      hideCredentials(error, on.url),
     );
   }
 }

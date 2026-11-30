@@ -1078,22 +1078,31 @@ describe("createProvider acquire runs setup", () => {
     expect((unreachable as Error).message).toBe("simctl spawn failed: could not reach the farm");
     expect(((unreachable as Error).cause as Error).message).toBe("fetch failed");
 
-    let withCredentials: unknown;
-    await provider(farm().load, {
-      url: "http://user:hunter2@127.0.0.1:1",
-      setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
-        try {
-          await device.exec(["spawn", "x"]);
-        } catch (error) {
-          withCredentials = error;
-        }
-      },
-    }).acquire(request().request);
-    expect(withCredentials).toBeInstanceOf(DeviceCommandError);
+    expect(
+      (((unreachable as Error).cause as Error).cause as NodeJS.ErrnoException | undefined)?.code,
+    ).toBe("ECONNREFUSED");
+
     const credentialChain = (error: unknown): string[] =>
       error instanceof Error ? [error.message, ...credentialChain(error.cause)] : [];
-    expect(credentialChain(withCredentials).length).toBeGreaterThan(0);
-    expect(credentialChain(withCredentials).join("\n")).not.toContain("hunter2");
+    for (const password of ["hunter2", "c2VjcmV0=", "p^w|rd;x", "a%2Fb", "p@ss:w"]) {
+      let withCredentials: unknown;
+      await provider(farm().load, {
+        url: `http://user:${password}@127.0.0.1:1`,
+        setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
+          try {
+            await device.exec(["spawn", "x"]);
+          } catch (error) {
+            withCredentials = error;
+          }
+        },
+      }).acquire(request().request);
+      expect(withCredentials).toBeInstanceOf(DeviceCommandError);
+      const chain = credentialChain(withCredentials).join("\n");
+      expect(chain).toContain("includes credentials: http://***:***@127.0.0.1:1");
+      for (const secret of [password, decodeURIComponent(password), encodeURIComponent(password)]) {
+        expect(chain).not.toContain(secret);
+      }
+    }
   });
 
   it("keeps a later argument out of the error's message and causes and out of the log when the farm's text quotes every argument", async () => {
