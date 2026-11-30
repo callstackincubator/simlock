@@ -70,7 +70,6 @@ export class ReleaseScopeRecord {
     return this.#scopes.get(leaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   allocating(leaseId: string): Promise<ReleaseScope | undefined> | undefined {
     return this.#allocating.get(leaseId);
   }

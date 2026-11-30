@@ -319,13 +319,12 @@ export class AttachedLeases {
       return send(carried(request, call.text));
     }
     if (attach === undefined) return frontReply(leaseEndedByHost(), call);
-    if (
-      this.owner.get(target.leaseId) !== undefined ||
-      this.owner.allocating(target.leaseId) !== undefined
-    ) {
-      return frontReply(alreadyOpen(target.leaseId), call);
-    }
+    if (this.#ownerHolds(target.leaseId)) return frontReply(alreadyOpen(target.leaseId), call);
     return attach.open(request, call, tenant, send);
+  }
+
+  #ownerHolds(leaseId: string): boolean {
+    return this.owner.get(leaseId) !== undefined || this.owner.allocating(leaseId) !== undefined;
   }
 
   // why: the end of a lease returns the folders its attach made, once its lease is released.
