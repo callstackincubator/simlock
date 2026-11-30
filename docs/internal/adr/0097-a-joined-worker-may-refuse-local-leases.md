@@ -4,9 +4,12 @@
 - **Date:** 2026-11-30
 - **Issue:** [#1966](https://github.com/callstackincubator/simlock/issues/1966) (request [#1247](https://github.com/callstackincubator/simlock/issues/1247)). The key, the error and its message are in the feature's design tables.
 - **Narrows:** [ADR 0005](0005-gateway-and-worker-modes.md) requirement 12
-  ("Local agents on the worker machine keep using the worker's own queue")
-  and decision 9 ("A joined worker keeps serving its local clients"), on a
-  worker whose operator turns it on.
+  ("Local agents on the worker machine keep using the worker's own queue"),
+  decision 9 ("A joined worker keeps serving its local clients"),
+  requirement 31 (an incompatible worker "keeps serving its own local
+  clients") and the Users line "Keeps using their local simlock exactly as
+  today", on a worker whose operator turns it on. Such a worker refuses
+  local leases while incompatible too (decision 2).
 - **Depends on:** [ADR 0081](0081-a-remote-caller-speaks-the-daemon-protocol-over-one-websocket-path-with-its-tokens-identity.md).
 
 ## Context
@@ -69,7 +72,9 @@ sequenceDiagram
 
 ## Consequences
 
-- Each agent on a worker machine needs a gateway token.
+- Each agent on a worker machine needs a gateway token, unless the gateway
+  runs on that machine: `--gateway` reaches it over its socket with no
+  token.
 - Its lease may land on another worker, and its paths are that worker's.
 - A contract change: a config key and an error code.
 
