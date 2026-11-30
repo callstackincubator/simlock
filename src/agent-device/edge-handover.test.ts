@@ -1,6 +1,8 @@
 import { dirname, join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { AttachedMap } from "./front/attached-map.js";
 
 import { addressField } from "./shared/selectors.js";
 import {
@@ -435,6 +437,7 @@ describe("the agent-device front under a handover credential", () => {
     }
 
     const retained = await setUp();
+    retained.fake.findSessionsByTenant();
     const kept = await handedOver(retained);
     const holder = { token: kept.secret };
     await rpc(
@@ -446,6 +449,19 @@ describe("the agent-device front under a handover credential", () => {
     await runCommand(retained, "open", 1, {}, holder);
 
     await runCommand(retained, "close", 1, {}, holder);
+    await sleep(50);
+
+    expect(await leases(retained)).toHaveLength(1);
+    expect(retained.fake.leases.has(hex(1))).toBe(true);
+    await forwarded(retained, () => runCommand(retained, "snapshot", 1, {}, holder));
+
+    retained.fake.restart();
+    expect((await envelopeOf(await heartbeat(retained, 1, {}, holder))).result).toMatchObject({
+      ok: true,
+    });
+    expect(retained.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
+    await runCommand(retained, "open", 1, {}, holder);
+    await runCommand(retained, "close", undefined, {}, holder);
     await sleep(50);
 
     expect(await leases(retained)).toHaveLength(1);
@@ -605,6 +621,25 @@ describe("the agent-device front under a handover credential", () => {
     await expect.poll(() => phones.phone.leases.has(hex(1))).toBe(false);
     expect(phones.fake.rpcRequests("agent_device.lease.release")).toHaveLength(0);
     expect((await runCommand(phones, "snapshot", 1, {}, { token: phoneSecret })).status).toBe(401);
+  });
+
+  it("B12: the worker forgets a handed-over lease's attached entry, by lease id and grant, when the lease ends, with no open after it", async () => {
+    const forget = vi.spyOn(AttachedMap.prototype, "forget");
+    try {
+      const rig = await setUp();
+      const { grant } = await handedOver(rig);
+      expect(forget).not.toHaveBeenCalled();
+
+      await rig.daemon.dispatch(
+        "lease.release",
+        { leaseId: grant.lease.id },
+        sessionFor(principals.one),
+      );
+
+      expect(forget).toHaveBeenCalledWith(grant.lease.id, grant.lease.grantedAt);
+    } finally {
+      forget.mockRestore();
+    }
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
