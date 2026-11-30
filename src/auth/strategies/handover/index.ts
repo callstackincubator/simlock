@@ -1,8 +1,10 @@
+import { isExpired } from "../../tokens.js";
 import type { AuthStrategyDefinition } from "../../strategy.js";
 
 const BEARER_PREFIX = "Bearer ";
 const TOKEN_PREFIX = "slk_";
 const UNKNOWN_TOKEN = "Unknown bearer token";
+const OWNER_TOKEN_PREFIX = "tok_";
 
 export const handoverStrategy: AuthStrategyDefinition = {
   name: "handover",
@@ -28,6 +30,16 @@ export const handoverStrategy: AuthStrategyDefinition = {
         return { kind: "rejected", message: UNKNOWN_TOKEN };
       }
 
+      // why: a token owner's id starts `tok_`; any other owner (a local socket caller, a proxy person) has no token to check.
+      let expiresAt: number | undefined;
+      if (record.ownerId.startsWith(OWNER_TOKEN_PREFIX)) {
+        const owner = await deps.tokens.byId(record.ownerId);
+        if (owner === undefined || isExpired(owner, deps.clock.now())) {
+          return { kind: "rejected", message: UNKNOWN_TOKEN };
+        }
+        expiresAt = owner.expiresAt;
+      }
+
       return {
         kind: "identified",
         identity: {
@@ -36,6 +48,7 @@ export const handoverStrategy: AuthStrategyDefinition = {
           role: "agent",
           via: "handover",
           ambient: false,
+          ...(expiresAt === undefined ? {} : { expiresAt }),
           scope: { leaseId: record.leaseId, handoverId: record.id },
         },
       };

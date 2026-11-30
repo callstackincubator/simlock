@@ -140,13 +140,19 @@ export function createAuthFrom(
     tokens: {
       create: (role, label, expiresInMs) => store.create(role, label, expiresInMs),
       list: () => store.list(),
-      revoke: (id) => store.revoke(id),
+      // why: a handover dies with its owner's token, so its rows go with the revoke on both roles.
+      revoke: async (id) => {
+        const revoked = await store.revoke(id);
+        await handovers.removeForOwner(id);
+        return revoked;
+      },
       verify: (secret) => store.verify(secret),
     },
     handovers: {
       create: (lease) => handovers.create(lease),
       verify: (secret) => handovers.verify(secret),
       remove: (id) => handovers.remove(id),
+      removeForOwner: (ownerId) => handovers.removeForOwner(ownerId),
     },
     bindLiveLeases: (bound) => {
       liveLeases = bound;

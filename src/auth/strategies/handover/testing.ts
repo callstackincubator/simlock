@@ -16,14 +16,14 @@ export const handoverFixture = {
                 hash: "unused",
                 leaseId: "L1",
                 leaseGrantedAt: 5,
-                ownerId: "tok_owner",
+                ownerId: "agent-1",
                 createdAt: 1,
               }
             : undefined,
         remove: async () => undefined,
       },
       liveLeases: {
-        liveLease: () => ({ state: "live", ownerId: "tok_owner", grantedAt: 5 }),
+        liveLease: () => ({ state: "live", ownerId: "agent-1", grantedAt: 5 }),
       },
       clock: new FakeClock(1_000),
       logger: new NoopLogger(),
