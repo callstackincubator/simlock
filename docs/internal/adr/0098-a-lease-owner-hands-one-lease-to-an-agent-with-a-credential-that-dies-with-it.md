@@ -157,10 +157,10 @@ a handed-over lease as ADR 0070 §2 treats one the front made: it ends the simlo
 `open` passed `retainOnClose`, and then close keeps both leases until a
 release or the TTL. Either side may end a handed-over lease: the owner with
 `simlock release` and the agent with `simlock release` or, without
-`retainOnClose`, `close`. A release the agent-device CLI sends by itself (it
-rejects the device it got, `disconnect`, `connect --force`) ends only
-agent-device's lease: a wrong flag must not cost the coordinator its
-device. The device is already chosen, so an `open` that asks for one is
+`retainOnClose`, `close` or `disconnect`, which sends the same close when a
+session is open. A release the agent-device CLI sends by itself (it
+rejects the device it got, `connect --force`) ends only agent-device's
+lease: a wrong flag must not cost the coordinator its device. The device is already chosen, so an `open` that asks for one is
 refused before anything opens.
 
 ### 5. A gateway makes and checks its own
