@@ -2,10 +2,33 @@ import { z } from "zod";
 
 export const deviceModeSchema = z.enum(["slim", "full"]);
 
-export const capabilityNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+const CAPABILITY_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** why: ADR 0092: the tags of an enrolled phone are names of the same kind as a worker's. */
-export const deviceTagsSchema = z.array(capabilityNameSchema).max(8);
+export const capabilityNameSchema = z.string().regex(CAPABILITY_NAME_PATTERN);
+
+const DEVICE_TAGS_MAX = 8;
+
+/**
+ * why: ADR 0092 §3: the tags of an enrolled phone follow the rules of a worker's tags, with the
+ * messages of the config validator, so one word reads the same in config and on `device tag`. The
+ * module-name rule needs the worker's modules, so the daemon checks it.
+ */
+export const deviceTagsSchema = z
+  .array(
+    z
+      .string()
+      .regex(
+        CAPABILITY_NAME_PATTERN,
+        "a name of 1 to 32 lowercase letters, digits and hyphens that starts with a letter",
+      ),
+  )
+  .max(DEVICE_TAGS_MAX, `at most ${String(DEVICE_TAGS_MAX)} names`)
+  .superRefine((names, context) => {
+    const twice = names.find((name, index) => names.indexOf(name) !== index);
+    if (twice !== undefined) {
+      context.addIssue({ code: "custom", message: `each name once, "${twice}" is listed twice` });
+    }
+  });
 
 export const leaseIdentitySchema = z.enum(["reusable", "fresh"]);
 

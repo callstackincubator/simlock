@@ -244,6 +244,7 @@ export {
   PhysicalEnrollment,
   PhysicalInspectionError,
   UnknownEnrolledDeviceError,
+  VirtualDeviceTagsError,
 } from "./physical-enrollment.js";
 export { PhysicalAutoEnrollment } from "./physical-auto-enrollment.js";
 export { DeviceProvisioner } from "./device-provisioner.js";

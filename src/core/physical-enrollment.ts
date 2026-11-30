@@ -46,6 +46,16 @@ export class UnknownEnrolledDeviceError extends Error {
   }
 }
 
+export class VirtualDeviceTagsError extends Error {
+  constructor(
+    readonly id: string,
+    readonly platform: Platform,
+  ) {
+    super(`${id} is a virtual device; its tags come from ${platform}.virtualTags`);
+    this.name = "VirtualDeviceTagsError";
+  }
+}
+
 export class PhysicalInspectionError extends Error {
   constructor(message: string) {
     super(message);
@@ -173,7 +183,14 @@ export class PhysicalEnrollment {
           device.state !== "deleted" &&
           (device.id === id || device.driverDeviceId === id),
       );
-      if (existing === undefined) throw new UnknownEnrolledDeviceError(id);
+      if (existing === undefined) {
+        const virtual = this.options.registry.snapshot.virtualDevices.find(
+          (device) =>
+            device.state !== "deleted" && (device.id === id || device.driverDeviceId === id),
+        );
+        if (virtual !== undefined) throw new VirtualDeviceTagsError(id, virtual.spec.platform);
+        throw new UnknownEnrolledDeviceError(id);
+      }
       return this.options.registry.setPhysicalTags(existing.id, tags);
     });
   }
