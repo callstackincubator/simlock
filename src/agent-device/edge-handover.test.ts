@@ -451,6 +451,41 @@ describe("the agent-device front under a handover credential", () => {
         .rpcRequests("agent_device.lease.release")
         .filter((request) => request.params?.["leaseId"] === hex(1)),
     ).toHaveLength(1);
+
+    for (const stuck of ["settle", "release"] as const) {
+      const hanging = await setUp();
+      hanging.fake.enforceIssuedIds();
+      const hung = await handedOver(hanging);
+      const token = { token: hung.secret };
+      let opening: ReturnType<typeof track<Response>> | undefined;
+      if (stuck === "settle") {
+        hanging.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
+        opening = track(rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token));
+        await expect.poll(() => allocatesReceived(hanging, 1).length).toBe(2);
+      } else {
+        await rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token);
+        hanging.fake.hangNextRelease();
+      }
+
+      const ending = track(
+        hanging.daemon.dispatch(
+          "lease.release",
+          { leaseId: hung.grant.lease.id },
+          sessionFor(principals.one),
+        ),
+      );
+      await expect.poll(() => allocatesReceived(hanging, 1).length).toBeGreaterThanOrEqual(1);
+      await advance(hanging, 10_000);
+
+      await expect.poll(() => ending.done(), { timeout: 2_000 }).toBe(true);
+      expect(await leases(hanging)).toEqual([]);
+      if (opening !== undefined) {
+        expect((await envelopeOf(await opening.promise)).result).toBeUndefined();
+      }
+      expect(
+        (await rpc(hanging, "agent_device.lease.allocate", allocateParams(2), token)).status,
+      ).toBe(401);
+    }
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {
