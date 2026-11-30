@@ -513,6 +513,45 @@ describe("Seeds", () => {
       }
     });
 
+    it("rejects with the signal's reason, logs the warning and keeps the making row when the folder of an aborted make cannot be removed", async () => {
+      const stage = seedStages();
+      const warnings: string[] = [];
+      const logger: Logger = new (class extends NoopLogger {
+        override warn(message: string): void {
+          warnings.push(message);
+        }
+      })();
+      const harness = await seedHarness(
+        [
+          stage.version,
+          stage.create,
+          stage.devices,
+          ...stage.firstBoot,
+          stage.sync,
+          stage.powerOff,
+          ...stage.secondBoot,
+          { ...stage.save, hangs: true },
+        ],
+        { filesystem: new BusySeedFilesystem(), logger },
+      );
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const outcome = harness.seeds
+        .provision(harness.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await vi.waitFor(() =>
+        expect(harness.runner.calls.some((call) => call.args.includes("save"))).toBe(true),
+      );
+
+      controller.abort(reason);
+
+      expect(await outcome).toBe(reason);
+      expect(warnings).toEqual(["android folder was not removed after a failed operation"]);
+      expect(harness.database.prepare("SELECT state FROM android_source_data").all()).toEqual([
+        { state: "making" },
+      ]);
+    });
+
     it("waits for the seed's emulator to exit after killing it before removing the folder of a failed make (#1765)", async () => {
       const stage = seedStages();
       const filesystem = new RecordingRemovalFilesystem();
