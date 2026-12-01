@@ -1015,6 +1015,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     argv: string[],
     daemon: "running" | "absent",
     rows: ReturnType<typeof row>[] = [],
+    answer: { readonly removed?: string[]; readonly error?: SimlockError } = {},
   ) => {
     const output = outputCapture();
     const asked: unknown[] = [];
@@ -1032,7 +1033,8 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
           return fakeClient({
             setSettings: async (input) => {
               asked.push(input);
-              return { consoleUrl: null, removed: [], rows };
+              if (answer.error !== undefined) throw answer.error;
+              return { consoleUrl: null, removed: answer.removed ?? [], rows };
             },
           });
         },
@@ -1070,5 +1072,45 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
       written: [{ log: { level: "debug" } }],
     });
+
+    for (const daemon of ["running", "absent"] as const) {
+      const refused = await run(["log.level", "null"], daemon);
+      expect(refused).toMatchObject({ asked: [], exitCode: 2, written: [] });
+      expect(JSON.parse(refused.stderr).error.code).toBe("USAGE");
+    }
+    for (const key of ["__proto__.x", "constructor.x", "idle..shutdownAfterMs"]) {
+      const refused = await run([key, "1"], "absent");
+      expect(refused).toMatchObject({ exitCode: 2, written: [] });
+      expect(JSON.parse(refused.stderr).error).toEqual({
+        code: "USAGE",
+        message: `Invalid config key: ${key}`,
+      });
+    }
+
+    const badRequest = await run(["log.level", "loud"], "running", [], {
+      error: new SimlockError(
+        "BAD_REQUEST",
+        "protocol",
+        "Invalid config after setting log.level: no",
+        {},
+      ),
+    });
+    expect(badRequest).toMatchObject({ exitCode: 2, written: [] });
+    expect(JSON.parse(badRequest.stderr).error).toEqual({
+      code: "USAGE",
+      message: "Invalid config after setting log.level: no",
+    });
+    const forbidden = await run(["log.level", "debug"], "running", [], {
+      error: new SimlockError("FORBIDDEN", "protocol", "needs admin", {}),
+    });
+    expect(forbidden).toMatchObject({ exitCode: 1, written: [] });
+    expect(JSON.parse(forbidden.stderr).error.code).toBe("FORBIDDEN");
+
+    const removed = await run(["log.level", "debug"], "running", [row("log.level", "restart")], {
+      removed: ["eventLog.rotateBytes"],
+    });
+    expect(removed.stderr).toBe(
+      "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.\n",
+    );
   });
 });
