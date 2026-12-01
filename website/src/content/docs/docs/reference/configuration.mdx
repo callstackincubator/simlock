@@ -30,6 +30,8 @@ simlock config set lease.maxTtlMs 7200000
 Updated lease.maxTtlMs in /Users/alex/.simlock/config.json; takes effect on daemon restart.
 ```
 
+`GET /v1/settings` reads every key below with its running, saved and default value; see [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http).
+
 How to change a setting, with examples: [Change a setting](/simlock/docs/worker/change-a-setting). Add `--gateway` to work on the gateway's file: `simlock --gateway config set gateway.routing warm-then-free`.
 
 - **Changes take effect on the next daemon restart.** Run `simlock daemon stop`, then
