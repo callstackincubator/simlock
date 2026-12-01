@@ -1014,7 +1014,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
   const lastLine = (stderr: string) => JSON.parse(stderr.trim().split("\n").at(-1) ?? "");
   const run = async (
     argv: string[],
-    daemon: "running" | "absent",
+    daemon: "running" | "absent" | "stale-socket",
     rows: ReturnType<typeof row>[] = [],
     answer: { readonly removed?: string[]; readonly error?: SimlockError } = {},
   ) => {
@@ -1031,6 +1031,9 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
         },
         connectExistingAdmin: async () => {
           if (daemon === "absent") throw new IpcError("endpoint-not-found", "no daemon", undefined);
+          if (daemon === "stale-socket") {
+            throw new IpcError("connection-refused", "a crashed daemon's socket", undefined);
+          }
           return fakeClient({
             setSettings: async (input) => {
               asked.push(input);
@@ -1073,6 +1076,35 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
       written: [{ log: { level: "debug" } }],
     });
+
+    const stale = await run(["log.level", "debug"], "stale-socket");
+    expect(stale).toMatchObject({
+      asked: [],
+      exitCode: 0,
+      launched: false,
+      written: [{ log: { level: "debug" } }],
+    });
+
+    // why: `config` is one of the commands that runs with no gateway on the machine, so the file is written by the CLI and no daemon is asked.
+    const noGateway = outputCapture({
+      ...realCliEnvironmentPorts(),
+      daemonHome: { role: "gateway", dataDirectory: "/simlock/gateway", gatewayPresent: false },
+    });
+    const gatewayWrites: unknown[] = [];
+    const gatewayExit = await runCli(
+      ["--gateway", "config", "set", "log.level", "debug"],
+      noGateway.environmentWith({
+        connectExistingAdmin: async () => {
+          throw new IpcError("endpoint-not-found", "no gateway", undefined);
+        },
+        readConfigFile: async () => ({}),
+        writeConfigFile: async (contents) => {
+          gatewayWrites.push(contents);
+        },
+      }),
+    );
+    expect(gatewayExit).toBe(0);
+    expect(gatewayWrites).toEqual([{ log: { level: "debug" } }]);
 
     for (const daemon of ["running", "absent"] as const) {
       const refused = await run(["log.level", "null"], daemon);
@@ -1118,7 +1150,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
   it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {
     const message =
       "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
-    const stalled = async (stall: "connecting" | "calling" | "stopping") => {
+    const stalled = async (stall: "connecting" | "calling" | "stopping" | "foreign-protocol") => {
       const output = outputCapture();
       const clock = new FakeClock(0);
       let signal: AbortSignal | undefined;
@@ -1131,6 +1163,15 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
           connectExistingAdmin: async (_credential, options) => {
             signal = options?.signal;
             if (stall === "connecting") return new Promise(() => {});
+            // why: a peer that is no daemon of this protocol drops the connection at `hello`, which the client reports as a lost connection before it hands back a client.
+            if (stall === "foreign-protocol") {
+              throw new SimlockError(
+                "DAEMON_CONNECTION_LOST",
+                "transport",
+                "Daemon connection closed",
+                {},
+              );
+            }
             return fakeClient({
               close: async () => {
                 closed = true;
@@ -1158,7 +1199,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       return { closed, exitCode, signal, stderr: output.stderr, written };
     };
 
-    for (const stall of ["connecting", "calling", "stopping"] as const) {
+    for (const stall of ["connecting", "calling", "stopping", "foreign-protocol"] as const) {
       const result = await stalled(stall);
       expect(result.exitCode, stall).toBe(1);
       expect(result.written, stall).toEqual([]);
@@ -1167,7 +1208,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
         message,
       });
       if (stall === "connecting") expect(result.signal?.aborted).toBe(true);
-      else expect(result.closed, stall).toBe(true);
+      else if (stall !== "foreign-protocol") expect(result.closed, stall).toBe(true);
     }
   });
 });
