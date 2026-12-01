@@ -101,14 +101,17 @@ export class RoutedHostLink implements HostLink {
   ) {}
 
   async status(leaseId?: string, identity?: Identity, handedOver = false): Promise<LinkStatus> {
-    // why: a relayed handed-over call names the lease only in the gateway's header, so its daemon is read from the registry as `forward` reads it; an ordinary relayed call reads `#roles` alone, as `forward` does.
-    const phone =
-      identity?.scope === undefined
-        ? leaseId !== undefined &&
-          (this.#roles.get(leaseId)?.role === "phones" ||
-            (handedOver && identity?.via === "relay" && this.#holdsPhone(leaseId)))
-        : this.#holdsPhone(identity.scope.leaseId);
-    return phone ? this.#phoneStatus() : this.hosts.simulators.status();
+    return this.#onPhone(leaseId, identity, handedOver)
+      ? this.#phoneStatus()
+      : this.hosts.simulators.status();
+  }
+
+  // why: a relayed handed-over call names the lease only in the gateway's header, so its daemon is read from the registry as `forward` reads it; an ordinary relayed call reads `#roles` alone, as `forward` does.
+  #onPhone(leaseId: string | undefined, identity: Identity | undefined, handedOver: boolean) {
+    if (identity?.scope !== undefined) return this.#holdsPhone(identity.scope.leaseId);
+    if (leaseId === undefined) return false;
+    if (this.#roles.get(leaseId)?.role === "phones") return true;
+    return handedOver && identity?.via === "relay" && this.#holdsPhone(leaseId);
   }
 
   #holdsPhone(leaseId: string): boolean {
