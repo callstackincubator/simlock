@@ -838,7 +838,12 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     }
     const status = this.#failCommandStatus;
     this.#failCommandStatus = undefined;
-    if (status !== undefined) return new Response(status.body, { status: status.status });
+    if (status !== undefined) {
+      return new Response(status.body, {
+        headers: { "content-type": "application/json" },
+        status: status.status,
+      });
+    }
     const inventory = this.#devicesAnswer;
     if (command === "devices" && inventory !== undefined) {
       if ("body" in inventory) return new Response(inventory.body, { status: 200 });

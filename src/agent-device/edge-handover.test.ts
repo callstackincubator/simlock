@@ -687,6 +687,29 @@ describe("the agent-device front under a handover credential", () => {
     }
   });
 
+  it("B12: a reply naming another lease in endedLeases leaves the handed-over lease, and one naming the attached agent-device lease ends it", async () => {
+    const rig = await setUp();
+    const { secret } = await handedOver(rig);
+    const agent = { token: secret };
+    await rpc(rig, "agent_device.lease.allocate", allocateParams(1), agent);
+    const id = openId(rig, 1);
+    const naming = (leaseId: string) =>
+      JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        result: { data: { endedLeases: [{ leaseId, outcome: "released" }] }, ok: true },
+      });
+
+    rig.fake.failNextCommandWithStatus(200, naming(hex(7)));
+    await runCommand(rig, "snapshot", id, {}, agent);
+    await sleep(50);
+
+    expect(await leases(rig)).toHaveLength(1);
+    rig.fake.failNextCommandWithStatus(200, naming(id));
+    await runCommand(rig, "snapshot", id, {}, agent);
+    await expect.poll(async () => await leases(rig)).toEqual([]);
+  });
+
   it("B12: the close of a lease opened with retainOnClose leaves the simlock lease and agent-device's lease, before and after a restart of agent-device", async () => {
     const retained = await setUp();
     retained.fake.findSessionsByTenant();
