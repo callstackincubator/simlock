@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CryptoTokenSecrets,
@@ -27,7 +27,7 @@ async function setup() {
   });
   const leases = new Map<string, LiveLease>();
   auth.bindLiveLeases({ liveLease: (id) => leases.get(id) ?? { state: "unknown" } });
-  return { auth, clock, leases };
+  return { auth, clock, database, leases };
 }
 
 const bearer = (secret: string) => new Headers({ authorization: `Bearer ${secret}` });
@@ -109,6 +109,30 @@ describe("the handover strategy", () => {
     });
     await expect(auth.handovers.verify(ofLasting.secret)).resolves.toBeUndefined();
     await expect(auth.handovers.verify(ofLocal.secret)).resolves.toBeDefined();
+  });
+
+  it("keeps the token when the removal of its handover rows fails, so a retry completes the revoke", async () => {
+    const { auth, database, leases } = await setup();
+    const owner = await auth.tokens.create("agent", "owner");
+    leases.set("L1", { state: "live", ownerId: owner.record.id, grantedAt: 500 });
+    const handover = await auth.handovers.create({
+      leaseId: "L1",
+      grantedAt: 500,
+      ownerId: owner.record.id,
+    });
+    const prepare = database.prepare.bind(database);
+    const failing = vi.spyOn(database, "prepare").mockImplementation((sql: string) => {
+      if (!sql.includes("DELETE FROM lease_handovers")) return prepare(sql);
+      throw new Error("disk full");
+    });
+
+    await expect(auth.tokens.revoke(owner.record.id)).rejects.toThrow("disk full");
+    failing.mockRestore();
+    await expect(auth.tokens.verify(owner.secret)).resolves.toBeDefined();
+
+    await expect(auth.tokens.revoke(owner.record.id)).resolves.toBe(true);
+    await expect(auth.tokens.verify(owner.secret)).resolves.toBeUndefined();
+    await expect(auth.handovers.verify(handover.secret)).resolves.toBeUndefined();
   });
 
   it("sweeps at bind the rows whose lease is known ended, and keeps the rows of a live or a not yet known lease", async () => {
