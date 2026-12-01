@@ -37,7 +37,8 @@ export interface HostLink {
   readonly agentDeviceOutlivesFront?: boolean;
   // why: capabilities a lease request must require so it lands on a host that can serve agent-device; none means any worker.
   readonly leaseRequires?: readonly string[];
-  status(leaseId?: string, identity?: Identity): Promise<LinkStatus>;
+  // why: `handedOver` says `leaseId` came from the gateway's lease header, so a link that serves many hosts reads that lease's daemon from its registry.
+  status(leaseId?: string, identity?: Identity, handedOver?: boolean): Promise<LinkStatus>;
   forward(request: Request, identity: Identity, leaseId?: string): Promise<Response>;
   // why: a link adopts leases made before the front's map was empty: the gateway's from its index, a worker's from its registry snapshot.
   adoptable?(identity: Identity): readonly AdoptableLease[];
@@ -99,13 +100,13 @@ export class RoutedHostLink implements HostLink {
     private readonly registry: ModuleRegistryView,
   ) {}
 
-  async status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
-    // why: a relayed handed-over call names the lease only in the gateway's header, so its daemon is read from the registry as `forward` reads it.
+  async status(leaseId?: string, identity?: Identity, handedOver = false): Promise<LinkStatus> {
+    // why: a relayed handed-over call names the lease only in the gateway's header, so its daemon is read from the registry as `forward` reads it; an ordinary relayed call reads `#roles` alone, as `forward` does.
     const phone =
       identity?.scope === undefined
         ? leaseId !== undefined &&
           (this.#roles.get(leaseId)?.role === "phones" ||
-            (identity?.via === "relay" && this.#holdsPhone(leaseId)))
+            (handedOver && identity?.via === "relay" && this.#holdsPhone(leaseId)))
         : this.#holdsPhone(identity.scope.leaseId);
     return phone ? this.#phoneStatus() : this.hosts.simulators.status();
   }

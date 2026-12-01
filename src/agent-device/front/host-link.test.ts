@@ -209,4 +209,25 @@ describe("the routed link's memory of which daemon a lease uses", () => {
     phone.link.forget("lse_1", 1_000);
     expect((await phone.link.status("lse_1", owner)).state).toBe("running");
   });
+
+  it("reads a relayed call's daemon from the registry only when the gateway's lease header names the lease: after a worker restart an owner's relayed phone-lease command is read as `forward` routes it, to the simulator daemon, though the phone daemon is down", async () => {
+    const relayed: Identity = {
+      ambient: false,
+      name: "gw:inst:agent",
+      principal: "gw:inst:agent",
+      role: "agent",
+      via: "relay",
+    };
+    const restarted = link(true);
+    restarted.phones.setUnavailable("phone daemon stopped");
+
+    const ordinary = await restarted.link.status("lse_1", relayed);
+    const handedOver = await restarted.link.status("lse_1", relayed, true);
+
+    expect(ordinary.state).toBe("running");
+    expect(handedOver).toMatchObject({
+      reason: "phone daemon: phone daemon stopped",
+      state: "unavailable",
+    });
+  });
 });

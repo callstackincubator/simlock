@@ -87,7 +87,8 @@ function agentDeviceRelayTarget(
       via: "relay",
       ambient: false,
     };
-    const status = await parts.link.status(request.headers.get(ATTACH_HEADER) ?? leaseId, relayed);
+    const attached = request.headers.get(ATTACH_HEADER);
+    const status = await parts.link.status(attached ?? leaseId, relayed, attached !== null);
     if (status.state === "unavailable") {
       return frontReplyFor(request, notAvailable(status.reason, status.retriable));
     }
