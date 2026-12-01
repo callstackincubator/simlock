@@ -143,6 +143,11 @@ describe("settings.get on a worker", () => {
     for (const [key, expected] of Object.entries(rows)) {
       expect(byKey.get(key), key).toMatchObject(expected as object);
     }
+    expect(body.rows.filter((row) => row.apply === "live").map((row) => row.key)).toEqual([
+      "idle.shutdownAfterMs",
+      "idle.deleteAfterMs",
+      "diskPressure.freeBytesThreshold",
+    ]);
     expect(byKey.get("gateway.label")).not.toHaveProperty("running");
     expect(byKey.get("gateway.label")).not.toHaveProperty("default");
     expect(byKey.get("lease.defaultTtlMs")).toMatchObject({ pending: false });
@@ -184,11 +189,17 @@ describe("settings.get secrets", () => {
     const unset = await worker({}, { withHttp: false });
     const changed = await worker({ gateway: { url, token: "SECRET-0" } }, { withHttp: false });
     await changed.write({ gateway: { url, token: "SECRET-1" } });
+    const removed = await worker(
+      { gateway: { url, token: "SECRET-5", headers: { "x-api-key": "SECRET-6" } } },
+      { withHttp: false },
+    );
+    await removed.write({ gateway: { url, token: "SECRET-5" } });
 
     const answers = {
       set: await set.read(),
       unset: await unset.read(),
       changed: await changed.read(),
+      removed: await removed.read(),
     };
 
     const rowOf = (answer: { rows: Row[] }, key: string) =>
@@ -209,6 +220,7 @@ describe("settings.get secrets", () => {
     }
     expect(rowOf(answers.changed, "gateway.token")).toMatchObject({ set: true, pending: true });
     expect(rowOf(answers.changed, "gateway.headers")).toMatchObject({ set: false });
+    expect(rowOf(answers.removed, "gateway.headers")).toMatchObject({ set: false, pending: true });
     expect(JSON.stringify(answers)).not.toContain("SECRET");
   });
 });
@@ -254,7 +266,8 @@ describe("settings.get pending", () => {
 
     const long = await worker({}, { directory: `/${"a".repeat(2100)}` });
     await long.write("{not json");
-    const { fileProblem } = await long.read();
+    const { fileProblem, rows } = await long.read();
+    expect(rows.find((row) => row.key === "lease.defaultTtlMs")).toHaveProperty("default");
     expect(fileProblem).toHaveLength(2000);
     expect(fileProblem?.endsWith("…")).toBe(true);
   });
