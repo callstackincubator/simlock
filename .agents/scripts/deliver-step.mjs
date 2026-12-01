@@ -126,6 +126,8 @@ const IMPLEMENTER_KEYS = [
   "assumptions",
   "open",
 ];
+// why: in a list a line that starts with "none" is an empty list; in a sentence it is a word.
+const PROSE = new Set(["Assessment"]);
 const HARDWARE_KEYS = ["Ran", "Lines", "Evidence"];
 // why: some reviewers list under Fix a finding they then call fixed and verified.
 const FIXED = /\bfixed in [0-9a-f]{7,40}\b/i;
@@ -167,19 +169,19 @@ function sections(text, keys, from, indentedOnly) {
     const key = keyOf(line);
     if (key !== undefined) {
       current = key;
-      pushItem(out[key], line.slice(key.length + 1));
+      pushItem(out[key], line.slice(key.length + 1), PROSE.has(key));
     } else if (indentedOnly && !/^\s{2,}\S/.test(line)) {
       current = null;
     } else if (current !== null) {
-      pushItem(out[current], line);
+      pushItem(out[current], line, PROSE.has(current));
     }
   }
   return out;
 }
 
-function pushItem(list, raw) {
+function pushItem(list, raw, prose) {
   const item = raw.trim().replace(/^- /, "");
-  if (item !== "" && !/^none\b/i.test(item)) list.push(item);
+  if (item !== "" && (prose || !/^none\b/i.test(item))) list.push(item);
 }
 
 const headerAt = (text, shape) => text.split("\n").findIndex((l) => shape.test(l));
@@ -410,7 +412,7 @@ const BY_MODE = {
     const progress = r.built === null || r.built > state.built;
     return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
   },
-  refactor: (state, r) => ({ ...BY_MODE.build(state, r), audited: true }),
+  refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
   audit: (state, r) => ({
     audited: true,
     hardware: state.hardware === "" ? r.hardware : state.hardware,
@@ -428,8 +430,8 @@ function leftBy(state, r, lenses) {
     incomplete: { ...state.incomplete, [r.round]: (state.incomplete[r.round] ?? 0) + 1 },
     ...(saw && {
       partial: { commit: r.commit, missing: r.assessment },
-      fixes: r.fixes,
-      ledger: r.ledger.length > 0 ? r.ledger : state.ledger,
+      fixes: keptLines(r.fixes, state.fixes),
+      ledger: keptLines(r.ledger, state.ledger),
       findings: r.findings ?? state.findings,
     }),
   };
@@ -439,6 +441,7 @@ function leftBy(state, r, lenses) {
 // id a line only mentions is not one it opens.
 const FINDING = /(?:^|[.;]\s+)\(?(R\d+)(?::?\s+\(?(spec|code|claims)\b|:)/g;
 const found = (line) => [...line.matchAll(FINDING)].map(([, id, role]) => ({ id, role }));
+const keptLines = (lines, before) => (lines.length > 0 ? lines : before);
 const isClaims = (line) => found(line).length > 0 && found(line).every((f) => f.role === "claims");
 // why: a claims finding open again never parks, so only the others are compared.
 const idsOf = (lines) => [
@@ -464,6 +467,7 @@ const ABSORB = {
             .map((l) => l.slice(0, 160))
             .slice(0, 5),
       remaining: r.remaining,
+      stuck: 0,
       ...BY_MODE[r.mode]?.(state, r),
     };
   },

@@ -671,11 +671,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("gives the second run every line of what the first says it left out", () => {
     const report = short("1").replace(
       "left src/a.ts unread",
-      "left unread:\n- src/a.ts\n- src/b.ts",
+      "left unread:\n- src/a.ts\nnone of docs/",
     );
 
     expect(before("1").answer({ report, lenses: 2, head: sha(2) })).toContain(
-      "missing: incomplete — the claims lens left unread: src/a.ts src/b.ts\n",
+      "missing: incomplete — the claims lens left unread: src/a.ts none of docs/\n",
     );
   });
 
@@ -688,6 +688,33 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "resolution-ledger:\n  R1 code, probe fails, open",
     );
   });
+
+  it.each(["audit", "fix", "refactor"])(
+    "asks about a spec need of a %s report that follows two builds with no cycle",
+    (mode) => {
+      const d = delivery();
+      const left = "remaining:\n  B2: a second lease is refused\n";
+      d.answer({ report: implementer("build", left) });
+      d.answer({ report: implementer("build", left) });
+      d.answer({ report: `${implementer("build", left)}again`, decisions: ["the harness"] });
+      const report = implementer(mode, `${left}open:\n  spec needs: which seam proves B2\n`);
+
+      expect(d.next({ report })).toBe("decide: spec needs: which seam proves B2");
+    },
+  );
+
+  it.each(["2", "fix-check"])(
+    "keeps the Fix lines an incomplete round %s had when its second run lists none and no ledger",
+    (round) => {
+      const d = before(round);
+      const first = short(round).replace("Fix: none", `Fix: ${finding("R5")}`);
+      const second = short(round).replace("Ledger: R1 code, probe fails, open", "Ledger: none");
+      d.answer({ report: first, lenses: 2, head: sha(2) });
+      d.answer({ report: second, lenses: 2, head: sha(2) });
+
+      expect(d.status()).toContain(`Fix:\n- ${finding("R5")}\nLedger:\n- R1 code, probe fails`);
+    },
+  );
 
   it("owes round 1 after a --fix run that came before it", () => {
     const d = before("1");
