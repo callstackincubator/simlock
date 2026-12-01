@@ -18,7 +18,7 @@
 //     ancestor of the head (a warning when this clone lacks a SHA), a fix-check's line ending
 //     with its trigger or nothing; at most one comment is headed `## Review notes` (REVIEW.md,
 //     the cap). More than three Round lines is a warning that counts them by round and
-//     trigger, and so is an `extension:` line over 1;
+//     trigger, and so is an `extension:` line over `AUTOMATIC_EXTENSIONS`;
 //   - `## Assumptions` holds lines other than `none` or `- Assumption: <q> — <choice>` (coding
 //     rule 2);
 //   - the prose runs over 200 words: everything outside code blocks, checklist lines and the
@@ -59,6 +59,7 @@ import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
 
 const BUDGET = 200;
+const AUTOMATIC_EXTENSIONS = 4;
 const HERE = dirname(fileURLToPath(import.meta.url));
 // why: the check catches a line the PR never walked, not paraphrase; half the words is enough.
 const MATCH = 0.5;
@@ -234,9 +235,9 @@ function checkLedger(text) {
     warnings.push(`the ledger has ${rounds.length} checks: ${counted.join(", ")}`);
   }
   const extension = Number(/^extension: (\d+)\s*$/m.exec(text)?.[1] ?? 0);
-  if (extension > 1) {
+  if (extension > AUTOMATIC_EXTENSIONS) {
     warnings.push(
-      `the ledger has ${extension} review fix-checks past the cap; one is automatic, a maintainer allows the rest (REVIEW.md, the cap)`,
+      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic, a maintainer or claims-only findings allow the rest (REVIEW.md, the cap)`,
     );
   }
 }

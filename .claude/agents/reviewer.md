@@ -20,6 +20,13 @@ SHA after round 1, prior resolution ledger, and optional `pilot: sonnet`.
 An `also:` line names more bugs bundled into the PR (coding rule 3): the
 spec lens checks their bodies too. `pr-body-check.mjs` checks Done when for
 the branch's issue only, so check theirs by hand.
+A `missing:` line is what the first run of this check left out, at this
+same commit: step 2 starts only the lenses that scope needs, each told that
+scope alone. The ledger and findings you are given stand, unverified again;
+the report is the whole check's, those findings and the new ones together.
+A `missing:` scope that needs something this machine lacks is reported
+incomplete at once, naming it. A round 1 with a ledger but no `missing:`
+line also verifies each disposition in it.
 
 1. **Inputs.** Run `.agents/scripts/review-inputs.sh <PR> [<previous SHA>
    [<previous base>]]` and record its base, merge-base and commit; a
@@ -68,7 +75,7 @@ PR: #M  Round: <1|2|fix-check>  Kind: <kind>  Commit: <full sha>
 Assessment: complete | incomplete — <missing coverage>
 Risk: <routine|high|uncertain> — <reason, selected models/lenses, any lens that did not run or that you ran yourself>
 Spec review: 0 findings (0 blocking)  Code review: 2 findings (1 blocking)  Claims review: skipped
-Fix: <ID role: path:line defect [class] impacts, or none>
+Fix: <ID role: path:line defect [class] impacts, sibling of R<n> when it is one; or none>
 Ledger: <ID, origins, evidence, impacts, outcome, reason, fix/verification SHAs>
 Out of scope: <proven pre-existing unrelated defects, or none>
 Notes: <role: path:line claim, or none>

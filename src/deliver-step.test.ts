@@ -28,6 +28,7 @@ interface Given {
   readonly source?: string;
   readonly decisions?: readonly string[];
   readonly fixes?: readonly string[];
+  readonly restart?: boolean;
   readonly flags?: Readonly<Record<string, unknown>>;
 }
 
@@ -255,16 +256,30 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  it("builds again while a report lists remaining lines and built a cycle, and parks a run that built none", () => {
+  it("builds again while a report lists remaining lines and built a cycle, asks for a decision on a run that built none, and parks a second such run in a row", () => {
     const d = delivery();
     const short = implementer("build", "remaining:\n  B2: a second lease is refused\n");
 
     expect(d.answer({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toContain(
       "mode: build\nremaining:\n  B2: a second lease is refused",
     );
-    expect(d.next({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toBe(
+    const stuck = short.replace("cycles: 2/2", "cycles: 1/2");
+    expect(d.answer({ report: stuck, source: "/out/stuck.output" })).toBe(
+      "decide: the build built no cycle since its last run: complete. Its remaining lines: " +
+        "B2: a second lease is refused. Choose how each is proven with --decision, or park",
+    );
+    expect(
+      d.answer({
+        report: stuck,
+        source: "/out/stuck.output",
+        decisions: ["B2 is proven through the harness"],
+      }),
+    ).toContain("mode: build\ndecision: B2 is proven through the harness\nremaining:\n  B2");
+    expect(d.next({ report: stuck })).toBe(
       "park: the build built no cycle since its last run: complete",
     );
+    expect(d.next({ restart: true })).toBe("spawn: implementer build -");
+    expect(d.next({ report: stuck })).toMatch(/^decide: the build built no cycle/);
     expect(delivery().next({ report: BUILD })).toBe("spawn: implementer audit -");
   });
 
@@ -408,7 +423,79 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  it("follows review findings with a fix run and the check its Rerun line names, then parks past one extension", () => {
+  const finding = (id: string, role = "code") => R1_FIX.replace("R1 code", `${id} ${role}`);
+  // why: a delivery whose round 1 and round 2 each found something, and then one fix-check per list
+  // of finding lines; the answers to the fix-checks.
+  function fixChecks(...checks: readonly (readonly string[])[]) {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({ report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2" }) });
+    d.answer({ report: FIX });
+    d.answer({ report: review("2", sha(1), { fix: finding("R2"), rerun: "fix-check" }) });
+    const answers = checks.map((lines) => {
+      d.answer({ report: FIX });
+      const fix = lines.length === 0 ? "none" : `\n- ${lines.join("\n- ")}`;
+      return d.next({ report: review("fix-check", sha(1), { fix }) });
+    });
+    return { ...d, answers };
+  }
+  const GOES_ON = "spawn: implementer fix fix-check";
+
+  it("goes on past the cap for three more fix-checks while every finding is a new one, and parks at the next", () => {
+    const { answers } = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+
+    expect(answers).toEqual([
+      GOES_ON,
+      GOES_ON,
+      GOES_ON,
+      GOES_ON,
+      "park: 1 blocking findings open after the last check",
+    ]);
+  });
+
+  it.each([
+    ["one line each", [finding("R5"), finding("R4")]],
+    ["several on one line", [`${finding("R5")}. ${finding("R4")}`]],
+    ["its role in parentheses", [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")]],
+    ["its role after a colon", [finding("R5"), finding("R4").replace("R4 code:", "R4: code")]],
+  ])(
+    "parks past the cap on a finding two checks in a row found open, its lines written as %s",
+    (_name, again) => {
+      expect(fixChecks([finding("R3")], [finding("R4")], again).answers).toEqual([
+        GOES_ON,
+        GOES_ON,
+        "park: R4 still open after its fix, past the cap",
+      ]);
+    },
+  );
+
+  it("fixes a finding two checks in a row found open within the cap", () => {
+    expect(fixChecks([finding("R2")]).answers).toEqual([GOES_ON]);
+  });
+
+  it("gives findings that are all claims two more fix-checks than any other, even one found open twice", () => {
+    const claims = [finding("R9", "claims")];
+    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+
+    expect(fixChecks(...code, claims, claims, claims).answers).toEqual([
+      ...Array.from({ length: 6 }, () => GOES_ON),
+      "park: 1 blocking findings open after the last check",
+    ]);
+    expect(fixChecks(...code, [finding("R8"), ...claims]).answers.at(-1)).toBe(
+      "park: 2 blocking findings open after the last check",
+    );
+  });
+
+  it("counts the cap from the restart that lifted its park", () => {
+    const d = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+    d.answer({ restart: true, fixes: [finding("R7")] });
+    d.answer({ report: FIX });
+
+    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) })).toBe(GOES_ON);
+  });
+
+  it("follows review findings with a fix run and the check its Rerun line names", () => {
     const d = delivery();
     const found = (round: string, n: number, rerun: string) =>
       d.next({ report: review(round, sha(n), { fix: R1_FIX, rerun }), head: sha(n) });
@@ -431,7 +518,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "spawn: reviewer review fix-check",
       "spawn: implementer fix fix-check",
       "spawn: reviewer review fix-check",
-      "park: 1 blocking findings open after the last check",
+      "park: R1 still open after its fix, past the cap",
     ]);
   });
 
@@ -451,40 +538,129 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     ).toBe("park: 2 blocking findings open after the last check");
   });
 
-  it.each([
-    ["round 1", "1"],
-    ["round 2", "2"],
-  ])(
-    "runs a %s that reported incomplete with no lens started once more, and parks when that is incomplete too",
-    (_name, round) => {
-      const d = delivery();
-      const incomplete = review(round, sha(1), { assessment: "incomplete — I ran no lenses" });
-      d.answer({ report: BUILD });
-      d.answer({ report: AUDIT });
-      if (round === "2") {
-        d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
-        d.answer({ report: FIX });
-      }
+  // why: a delivery whose next report is that round's, and the report lines every check before it
+  // left: the last complete check's commit, findings file and ledger.
+  function before(round: string) {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    if (round === "1") return { ...d, past: [] };
+    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: OWED[round] ?? "none" }) });
+    d.answer({ report: FIX, head: sha(2) });
+    return { ...d, past: [`previous: ${sha(1)}`] };
+  }
+  const OWED: Record<string, string> = { "2": "round 2", "fix-check": "fix-check" };
+  const short = (round: string) =>
+    review(round, sha(2), { assessment: "incomplete — the claims lens left src/a.ts unread" });
+  const PARKED =
+    /^park: review .* is incomplete: incomplete — the claims lens left src\/a.ts unread$/;
 
-      expect(d.next({ report: incomplete, lenses: 0 })).toBe(`spawn: reviewer review ${round}`);
-      expect(d.next({ report: `${incomplete}\nagain`, lenses: 0 })).toBe(
-        `park: review round ${round} is incomplete: incomplete — I ran no lenses`,
+  it.each([
+    ["1", 3],
+    ["2", 3],
+    ["fix-check", 3],
+    ["1", 0],
+    ["2", 0],
+    ["fix-check", 0],
+    ["1", undefined],
+  ])(
+    "runs an incomplete round %s with %s lens runs once more for what it left out, and parks when that is incomplete too",
+    (round, lenses) => {
+      const d = before(round);
+      const given = { head: sha(2), ...(lenses === undefined ? {} : { lenses }) };
+      const again = d.answer({ report: short(round), ...given });
+
+      expect(again).toContain(`round: ${round}\nbase-sha: ${BASE}`);
+      for (const line of d.past) expect(again).toContain(line);
+      expect(again).not.toContain(`previous: ${sha(2)}`);
+      expect(d.next({ report: `${short(round)}\nagain`, ...given })).toMatch(PARKED);
+    },
+  );
+
+  it.each(["1", "2", "fix-check"])(
+    "gives an incomplete round %s's second run what is missing, its findings and its ledger, and nothing missing when no lens ran or the head moved",
+    (round) => {
+      const carried = [
+        `missing: incomplete — the claims lens left src/a.ts unread`,
+        "findings: /tmp/review-9/findings.json",
+        "resolution-ledger:",
+        "  R1 code, probe fails, open",
+      ];
+      const d = before(round);
+
+      expect(d.answer({ report: short(round), lenses: 2, head: sha(2) })).toContain(
+        carried.join("\n"),
+      );
+      expect(before(round).answer({ report: short(round), lenses: 0, head: sha(2) })).not.toContain(
+        "missing:",
+      );
+      expect(before(round).answer({ report: short(round), lenses: 2, head: sha(3) })).not.toContain(
+        "missing:",
       );
     },
   );
 
   it.each([
-    ["started a lens", { lenses: 2 }, "1"],
-    ["came as text, its lens runs unknown", {}, "1"],
-    ["is a fix-check", { lenses: 0 }, "fix-check"],
-  ])("parks an incomplete review that %s", (_name, given, round) => {
-    const d = delivery();
-    d.answer({ report: BUILD });
-    d.answer({ report: AUDIT });
-    const report = review(round, sha(1), { assessment: "incomplete — the build failed" });
+    ["1", 2],
+    ["1", 0],
+    ["2", 2],
+    ["fix-check", 2],
+  ])(
+    "owes round %s again after a fix report nobody asked for, when it was incomplete with %s lens runs",
+    (round, lenses) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses, head: sha(2) });
 
-    expect(d.next({ report, ...given })).toMatch(/^park: review .* is incomplete/);
+      expect(d.answer({ report: FIX, head: sha(3) })).toContain(`\nround: ${round}\n`);
+    },
+  );
+
+  it("owes round 1 after a --fix run that came before it", () => {
+    const d = before("1");
+    d.answer({ fixes: ["donewhen: the website build was never run"] });
+
+    expect(d.next({ report: FIX })).toBe("spawn: reviewer review 1");
   });
+
+  it("owes round 1 after a --fix run when round 1 was incomplete twice with no lens run", () => {
+    const d = before("1");
+    d.answer({ report: short("1"), lenses: 0 });
+    d.answer({ report: `${short("1")}\nagain`, lenses: 0 });
+    d.answer({ restart: true, fixes: [R1_FIX] });
+
+    expect(d.next({ report: FIX })).toBe("spawn: reviewer review 1");
+  });
+
+  it.each(["1", "2", "fix-check"])(
+    "once the second run of a round %s is complete, its fix run starts from that run's commit",
+    (round) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses: 2, head: sha(2) });
+      const done = review(round, sha(4), { fix: finding("R5"), rerun: "fix-check" });
+
+      expect(d.answer({ report: done, head: sha(4) })).toContain(`previous: ${sha(4)}`);
+    },
+  );
+
+  it.each(["1", "2", "fix-check"])(
+    "after an incomplete round %s parked, a --fix run carries its findings and is checked by that round, from the last complete check",
+    (round) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses: 2, head: sha(2) });
+      d.answer({ report: `${short(round)}\nagain`, lenses: 2, head: sha(2) });
+      const fix = d.answer({ restart: true, fixes: [R1_FIX], head: sha(2) });
+
+      expect(fix).toContain(`previous: ${sha(2)}`);
+      expect(fix).toContain("findings: /tmp/review-9/findings.json");
+      expect(fix).toContain("resolution-ledger:\n  R1 code, probe fails, open");
+      const check = d.answer({ report: FIX, head: sha(3) });
+      expect(check).toContain(`\nround: ${round}\n`);
+      for (const line of d.past) expect(check).toContain(line);
+      expect(check).not.toContain(`previous: ${sha(2)}`);
+      expect(d.answer({ report: `${FIX}again`, head: sha(2) })).not.toContain("missing:");
+      expect(check).toContain("resolution-ledger:\n  R1 code, probe fails, open");
+    },
+  );
 
   it("asks for a decision on a spec need, and has the choice built before the next check", () => {
     const d = delivery();
@@ -786,6 +962,20 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review fix-check");
   });
 
+  it.each([
+    ["a line of its own", "ci: src/a.test.ts > frees"],
+    ["a stack merge", "stack: merge origin/main"],
+  ])("keeps the round 2 that is owed when a --fix run is %s", (_name, line) => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
+    d.answer({ report: FIX, head: sha(2) });
+    d.answer({ fixes: [line], head: sha(2) });
+
+    expect(d.next({ report: FIX, head: sha(3) })).toBe("spawn: reviewer review 2");
+  });
+
   it("gives the same answer and counts nothing twice when the same report file is given again", () => {
     const d = delivery();
     d.answer({ report: BUILD });
@@ -977,6 +1167,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       {
         decisions: [],
         fixRuns: 0,
+        incomplete: {},
         "last is the seeded one": false,
         rounds: [`1:${sha(1)}`, `fix-check:review:${sha(2)}`],
       },
@@ -1127,6 +1318,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
     const incomplete = review("fix-check", sha(1), { assessment: "incomplete — the build failed" });
     c.run("7", "--report", c.file("fix3.txt", FIX));
+    c.run("7", "--report", c.file("inc1.txt", incomplete));
     expect(c.run("7", "--report", c.file("inc.txt", incomplete)).stdout).toMatch(
       /^park: review fix-check is incomplete/,
     );
