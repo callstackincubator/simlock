@@ -445,6 +445,25 @@ describe("report-guard.mjs", () => {
     expect(fixCheck(body, { "src/z.ts": body["src/a.ts"] }, { removed: "src/a.ts" })([])).toBe("");
   });
 
+  it("reads an inputs directory written with backslashes, as Windows writes it", () => {
+    const { dir, base, previous, head } = fixBranch(CODE, { "docs/a.md": "b\n" }, {});
+    const inputs = join(dir, "review-65.win000");
+    mkdirSync(inputs);
+    for (const [name, text] of Object.entries({ base, previous, commit: head })) {
+      writeFileSync(join(inputs, name), text);
+    }
+    const report = `PR: #65  Round: fix-check  Kind: full  Commit: ${head}\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
+    const backslashed = `\ninputs: ${inputs.replaceAll("/", "\\")}`;
+    writeFileSync(join(dir, "findings.json"), "{}");
+
+    expect(
+      stop("reviewer", report, {
+        ...reviewerRun("fix-check", [], [], backslashed),
+        cwd: dir,
+      }),
+    ).toBe("");
+  });
+
   it("judges a check at an unmoved head by its own range, not by an earlier check's that ended there", () => {
     expect(fixCheck(CODE, CHANGED, { unmoved: true })([])).toBe("");
   });
@@ -461,12 +480,17 @@ describe("report-guard.mjs", () => {
     expect(JSON.parse(rerun([])).decision).toBe("block");
   });
 
-  it("lets a fix-check stop when git cannot read its range, or nothing names one", () => {
+  it("sends back a lens-less fix-check whose range git cannot read, or nothing names", () => {
     const report = `PR: #65  Round: fix-check  Kind: full  Commit: 79cb205\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
-    expect(stop("reviewer", report, reviewerRun("fix-check", [], [], "\nprevious: 1234567"))).toBe(
-      "",
-    );
-    expect(stop("reviewer", report, reviewerRun("fix-check", []))).toBe("");
+
+    for (const prompt of ["\nprevious: 1234567", ""]) {
+      const { reason } = JSON.parse(
+        stop("reviewer", report, reviewerRun("fix-check", [], [], prompt)),
+      );
+      expect(reason).toContain("nothing shows the fix it checked is mechanical");
+      const lens = [{ type: "code-reviewer", role: "code" }];
+      expect(stop("reviewer", report, reviewerRun("fix-check", lens, [], prompt))).toBe("");
+    }
   });
 
   it("sends a no-lens round back once when it says incomplete, and every time it says complete", () => {

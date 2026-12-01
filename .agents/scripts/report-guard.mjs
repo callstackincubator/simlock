@@ -20,11 +20,11 @@
 //
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
-// calls it made. A fix-check is sent back the same way when the fix changed a code or test line
-// (semantic-lines.mjs) and its run started no code lens, a rerun for a `missing:` scope too, as the
-// line is free text nothing can read a lens from. Sent back once already, a report that still says
-// incomplete may stop, so a run that cannot start a lens ends; a prompt that prohibits sub-agents
-// gets a report labelled self-check (reviewer.md).
+// calls it made. A fix-check is sent back the same way when its run started no code lens and the
+// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed; a rerun
+// for a `missing:` scope too, as the line is free text nothing can read a lens from. Sent back
+// once already, a report that still says incomplete may stop, so a run that cannot start a lens
+// ends; a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
 import fs from "node:fs";
 import os from "node:os";
@@ -168,15 +168,19 @@ function owedBy(run) {
   }
   if (run.lenses.includes("code")) return null;
   const range = fixRange(run);
-  const changed = Object.entries((range && semanticLines(range)) ?? {});
+  const lines = range === null ? null : semanticLines(range);
+  if (lines === null) {
+    return "This fix-check ran no code lens, and nothing shows the fix it checked is mechanical (no readable inputs directory or `previous:` commit)";
+  }
+  const changed = Object.entries(lines);
   if (changed.length === 0) return null;
   const files = changed.map(([file, n]) => `${file} (${n} lines)`).join(", ");
   return `The fix changed code or test lines in ${files}, and this fix-check ran no code lens`;
 }
 
 // why: the inputs directory of the reported commit pins the range, mapped across a rebase; a
-// prompt also names an earlier check's, which comes first. A run that built none is judged by what its prompt and
-// its report name.
+// prompt also names an earlier check's, which comes first. A run that built none is judged by
+// what its prompt and its report name.
 function fixRange({ dirs, prompt }) {
   const reported = /^PR: #\d+.*\bCommit:\s*`?([0-9a-f]{7,40})/m.exec(message)?.[1];
   if (reported === undefined) return null;
@@ -263,7 +267,9 @@ function lensOf(call) {
   return /\brole=(spec|code|claims)\b/.exec(first)?.[1] ?? null;
 }
 
-function inputsDirs(records) {
+// why: in JSON a Windows path's separators are doubled backslashes.
+function inputsDirs(json) {
+  const records = json.replaceAll("\\\\", "/");
   const pr = /^PR: #(\d+)/m.exec(message)?.[1];
   const dir = new RegExp(`(?:[A-Za-z]:)?/[^\\s"'\\\\\`]*review-${pr}\\.\\w{6}`, "g");
   return [...new Set(records.match(dir) ?? [])];
