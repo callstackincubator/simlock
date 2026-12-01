@@ -62,7 +62,7 @@ export function valueAt(source: unknown, path: readonly string[]): unknown {
   return current;
 }
 
-// why: a record (gateway.headers) and a key the schema passes through keep the order the file wrote, so the compare ignores object key order.
+// why: a record (gateway.headers) keeps the order the file wrote, so the compare ignores object key order.
 function canonical(value: unknown): string {
   if (value === undefined) return "undefined";
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;

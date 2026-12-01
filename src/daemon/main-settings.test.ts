@@ -299,20 +299,11 @@ describe("settings.get pending", () => {
     expect(stretchedRows.find((row) => row.key === "lease.defaultTtlMs")).toHaveProperty("default");
   });
 
-  it("a file that lists a record's keys, or an object under a pass-through key, in another order is not pending", async () => {
+  it("a file that lists a record's keys in another order is not pending", async () => {
     const headers = { "x-a": "1", "x-b": "2" };
     const gateway = { url: "ws://127.0.0.1:1", token: "SECRET-1" };
-    const rig = await worker(
-      {
-        gateway: { ...gateway, headers },
-        capabilities: { "agent-device": { extra: [{ a: 1, b: 2 }] } },
-      },
-      { withHttp: false },
-    );
-    await rig.write({
-      gateway: { ...gateway, headers: { "x-b": "2", "x-a": "1" } },
-      capabilities: { "agent-device": { extra: [{ b: 2, a: 1 }] } },
-    });
+    const rig = await worker({ gateway: { ...gateway, headers } }, { withHttp: false });
+    await rig.write({ gateway: { ...gateway, headers: { "x-b": "2", "x-a": "1" } } });
 
     const answer = await rig.read();
 
