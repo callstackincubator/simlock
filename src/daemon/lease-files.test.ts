@@ -230,7 +230,7 @@ function leaseFilesOver(filesystem: GatedFilesystem) {
   return createLeaseFiles({
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
-    diskPressureThreshold: 0,
+    diskPressureThreshold: () => 0,
     filesystem,
     findGrant: (id) => ({ grantedAt: 1, id, platform: "ios" }),
     idGenerator: new CryptoIdGenerator(),

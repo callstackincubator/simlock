@@ -357,7 +357,7 @@ export async function composeWorker(
   const leaseFiles = createLeaseFiles({
     clock,
     dataDirectory,
-    diskPressureThreshold: config.diskPressure.freeBytesThreshold,
+    diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
     filesystem,
     findGrant: (leaseId) => {
       const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
