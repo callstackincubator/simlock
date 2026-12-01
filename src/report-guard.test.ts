@@ -70,6 +70,47 @@ function reviewerRun(
   return { agent_id: "a1", agent_transcript_path: file };
 }
 
+interface Fix {
+  readonly merged?: Record<string, string>;
+  readonly resolved?: Record<string, string>;
+  readonly removed?: string;
+}
+
+// why: one fix commit on a branch off main. `merged` is what main gained and the branch merged
+// since the previous check, `resolved` how it resolved the conflict, `removed` a file the fix deletes.
+function fixBranch(before: Record<string, string>, after: Record<string, string>, given: Fix) {
+  const dir = mkdtempSync(join(tmpdir(), "report-guard-fix-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+  const commit = (files: Record<string, string>) => {
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    }
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "c");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const root = commit({ "README.md": "# Base\n" });
+  git("switch", "-q", "-c", "task");
+  const previous = commit(before);
+  git("switch", "-q", "main");
+  const base = commit(given.merged ?? {});
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("switch", "-q", "task");
+  if (given.resolved === undefined) git("merge", "-q", "--no-edit", "main");
+  else {
+    expect(() => git("merge", "-q", "main")).toThrow();
+    commit(given.resolved);
+  }
+  if (given.removed !== undefined) rmSync(join(dir, given.removed));
+  return { dir, root, base, previous, head: commit(after) };
+}
+
 const SKIPPED = "Spec review: skipped  Code review: skipped  Claims review: skipped";
 // why: the reports of three replayed deliveries (2026-11-28), cut to the lines the guard reads:
 // before-2 #77 and after-1 #103 said incomplete and parked; before-1's PR #1862 said complete.
@@ -249,77 +290,36 @@ describe("report-guard.mjs", () => {
     ).toContain("ran no lens");
   });
 
-  // why: one fix commit on a branch, and the fix-check's report and run over it. `merged` is what
-  // main gained and the branch merged since the previous check, `resolved` how it resolved the
-  // conflict; `inputs: false` is a run that never built the inputs directory, so only its prompt
-  // and report name the range; `unmoved` a check with nothing new since an earlier check's head.
+  // why: the fix-check's report and run over `fixBranch`. `inputs: false` is a run that never built
+  // the inputs directory, so only its prompt and report name the range; `unmoved` a check with
+  // nothing new since an earlier check's head. Two other checks' directories are named as well.
   function fixCheck(
     before: Record<string, string>,
     after: Record<string, string>,
-    given: {
-      merged?: Record<string, string>;
-      resolved?: Record<string, string>;
-      removed?: string;
-      inputs?: boolean;
-      unmoved?: boolean;
-      prompt?: string;
-    } = {},
+    given: Fix & { inputs?: boolean; unmoved?: boolean; prompt?: string } = {},
   ) {
-    const dir = mkdtempSync(join(tmpdir(), "report-guard-fix-"));
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-        cwd: dir,
-        encoding: "utf8",
-      }).trim();
-    const commit = (files: Record<string, string>) => {
-      for (const [path, body] of Object.entries(files)) {
-        mkdirSync(dirname(join(dir, path)), { recursive: true });
-        writeFileSync(join(dir, path), body);
-      }
-      git("add", "-A");
-      git("commit", "-q", "--allow-empty", "-m", "c");
-      return git("rev-parse", "HEAD");
-    };
-    git("init", "-q", "-b", "main");
-    commit({ "README.md": "# Base\n" });
-    git("switch", "-q", "-c", "task");
-    const previous = commit(before);
-    git("switch", "-q", "main");
-    const base = commit(given.merged ?? {});
-    git("update-ref", "refs/remotes/origin/main", base);
-    git("switch", "-q", "task");
-    if (given.resolved === undefined) git("merge", "-q", "--no-edit", "main");
-    else {
-      expect(() => git("merge", "-q", "main")).toThrow();
-      commit(given.resolved);
-    }
-    if (given.removed !== undefined) rmSync(join(dir, given.removed));
-    const head = commit(after);
-    const inputs = join(dir, "review-65.abc123");
-    // why: an earlier check's directory is named too, and pins a range the fix is not in.
-    const earlier = join(dir, "review-65.old000");
-    const other = join(dir, "review-65.other0");
-    const root = git("rev-list", "--max-parents=0", "HEAD");
-    for (const [at, pins] of [
-      [earlier, given.unmoved === true ? [root, head] : [base, previous]],
-      [other, [root, base]],
-      [inputs, [given.unmoved === true ? head : previous, head]],
-    ] as const) {
-      if (given.inputs === false) continue;
+    const { dir, root, base, previous, head } = fixBranch(before, after, given);
+    const pinned = (name: string, from: string, to: string) => {
+      const at = join(dir, name);
       mkdirSync(at);
       writeFileSync(join(at, "base"), `${base}\n`);
-      writeFileSync(join(at, "previous"), `${pins[0]}\n`);
-      writeFileSync(join(at, "commit"), `${pins[1]}\n`);
-    }
+      writeFileSync(join(at, "previous"), `${from}\n`);
+      writeFileSync(join(at, "commit"), `${to}\n`);
+      return at;
+    };
+    const built = () =>
+      given.unmoved === true
+        ? [pinned("review-65.old000", root, head), pinned("review-65.abc123", head, head)]
+        : [pinned("review-65.old000", base, previous), pinned("review-65.abc123", previous, head)];
     const prompt =
       given.inputs === false
-        ? `\nprevious: ${previous}`
-        : `\nfindings: ${earlier}/findings.json\ninputs: ${inputs}\nseen: ${other}${given.prompt ?? ""}`;
+        ? `previous: ${previous}`
+        : [...built(), pinned("review-65.other0", root, base)].join("\ninputs: ");
     const report = (assessment: string) =>
       `PR: #65  Round: fix-check  Kind: full  Commit: ${head}\nAssessment: ${assessment}\nRisk: routine. No lens ran; verified by: coordinator.\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: ${join(CWD, "findings.json")}`;
     return (spawns: readonly Spawn[], assessment = "complete", sentBack: string[] = []) =>
       stop("reviewer", report(assessment), {
-        ...reviewerRun("fix-check", spawns, sentBack, prompt),
+        ...reviewerRun("fix-check", spawns, sentBack, `\n${prompt}${given.prompt ?? ""}`),
         cwd: dir,
       });
   }
