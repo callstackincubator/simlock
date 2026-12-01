@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
-import { MemoryFilesystem, resolveDaemonSocketPath } from "../ports/index.js";
+import { FakeDriver } from "../core/testing.js";
+import { FakeClock, MemoryFilesystem, resolveDaemonSocketPath } from "../ports/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
 
@@ -25,6 +26,8 @@ async function worker(
     readonly withHttp?: boolean;
     readonly directory?: string;
     readonly freeDiskBytes?: number;
+    readonly clock?: FakeClock;
+    readonly driver?: FakeDriver;
   } = {},
 ) {
   const filesystem = new MemoryFilesystem(options.freeDiskBytes);
@@ -41,6 +44,8 @@ async function worker(
     configPath,
     filesystem,
     withHttp: options.withHttp ?? true,
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
+    ...(options.driver === undefined ? {} : { drivers: [options.driver] }),
   });
   const { secret } = await started.daemon.dispatch(
     "token.create",
@@ -719,5 +724,35 @@ describe("settings.set on a worker", () => {
     await patch({ "log.level": "debug" });
     await cleanup();
     expect(await pressure()).toHaveLength(1);
+
+    // why: a driver with the seed verbs, so `seed.make` reaches the settler through the real daemon.
+    class SeedDriver extends FakeDriver {
+      readonly made: string[] = [];
+      async ensureSeed() {
+        this.made.push("made");
+        return { leases: 0, settled: true, sourceId: "seed-1" };
+      }
+      async settleSeed(sourceId: string) {
+        return { reason: "idle" as const, settledAfterMs: 1, sourceId };
+      }
+    }
+    const clock = new FakeClock(1_000);
+    const driver = new SeedDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    const seeding = await worker({}, { clock, driver, freeDiskBytes: 20 * GIB });
+    await seeding.patch({ "diskPressure.freeBytesThreshold": 30 * GIB });
+    const heard: unknown[] = [];
+    const made = seeding.daemon.dispatch(
+      "seed.make",
+      { model: "iPhone 16", platform: "ios" },
+      { ...operator, onSeedProgress: (_kind: unknown, progress: unknown) => heard.push(progress) },
+    );
+    for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(heard).toEqual([{ reason: "disk-pressure", stage: "waiting" }]);
+    expect(driver.made).toEqual([]);
+
+    await seeding.patch({ "diskPressure.freeBytesThreshold": null });
+    clock.advance(5 * 60_000);
+    await made;
+    expect(driver.made).toEqual(["made"]);
   });
 });
