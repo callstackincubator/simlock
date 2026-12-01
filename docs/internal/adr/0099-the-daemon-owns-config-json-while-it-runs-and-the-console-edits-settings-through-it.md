@@ -8,6 +8,9 @@
   (the updater process), ADR 0044 (events mark the console's reads stale),
   ADR 0065 (a driver owns its config keys). Extends ADR 0037 §3's action
   lists with saving a setting and restarting the daemon.
+- **Narrows:** [ADR 0003](0003-one-typed-daemon-contract-behind-every-frontend.md)
+  §11's "`config set` stays a file write": while a daemon runs, `config set`
+  goes through it (§1); with none running it stays a file write.
 
 ## Context
 
@@ -69,8 +72,10 @@ other key waits for a restart. Adding a key is a code change with a test.
 ### 4. Secrets are write-only
 
 `gateway.token`, `gateway.headers` and `gateway.alerts.destinations`, the
-keys `redactConfig` masks, are read as set or not set. No answer, event,
-log line or error carries a value.
+keys `redactConfig` masks, are read as set or not set. No settings answer,
+event, log line or error carries a value. The one exception is unchanged:
+`config.get` with `showSecrets: true` still returns them to any
+`admin` caller, on the local socket or a remote admin session.
 
 ### 5. A key that names a program is changed on the machine only
 
@@ -115,8 +120,10 @@ sequenceDiagram
 
 ### 7. The console edits in the Settings page's Daemon card
 
-Edit opens a dialog. A key that can cut the console off (`http.*`) asks
-first. A setting that waits brings a Restart daemon button. A key of §5 has
+Edit opens a dialog. A key that can cut the console off asks first:
+`http.host`, `http.port`, `http.proxyAuth`, and `http.enabled` only when
+the change ends false (a Save, or Use default when its default is false).
+Setting `http.enabled` true asks nothing. A setting that waits brings a Restart daemon button. A key of §5 has
 no Edit, nor has a worker's key that joins it to a fleet: those are refused
 one without another, and a joined worker has no console.
 
