@@ -536,4 +536,56 @@ describe("settings.set on a worker", () => {
     expect(failed.body.error?.code).toBe("INTERNAL");
     expect((await read()).rows.find((row) => row.key === "log.level")?.running).toBe("warn");
   });
+
+  it("a program key changes only over the local socket", async () => {
+    const { configPath, daemon, filesystem, patch } = await worker({
+      capabilities: { "agent-device": { command: "/opt/ad" } },
+      gateway: { admission: { command: ["/opt/admit"] } },
+    });
+    const untouched = await filesystem.readFile(configPath);
+    const keys = [
+      {
+        key: "capabilities.agent-device.command",
+        parent: "capabilities.agent-device",
+        file: "/opt/ad",
+        other: "/opt/other",
+      },
+      {
+        key: "gateway.admission.command",
+        parent: "gateway.admission",
+        file: ["/opt/admit"],
+        other: ["/opt/other"],
+      },
+    ];
+
+    for (const { file, key, other, parent } of keys) {
+      const message = `${key} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`;
+      const bodies = [
+        { [key]: 5 },
+        { [key]: other },
+        { [parent]: { command: other } },
+        { [key]: null },
+      ];
+      for (const body of bodies) {
+        const answer = await patch(body);
+        expect(answer.status, JSON.stringify(body)).toBe(403);
+        expect(answer.body.error).toEqual({ code: "FORBIDDEN", message });
+        expect(await filesystem.readFile(configPath)).toBe(untouched);
+      }
+      expect((await patch({ [parent]: { command: file } })).status).toBe(200);
+
+      for (const via of ["token", "proxy", "uplink"] as const) {
+        await expect(
+          daemon.dispatch(
+            "settings.set",
+            { set: { [key]: other }, unset: [] },
+            { ...operator, via },
+          ),
+        ).rejects.toMatchObject({ code: "FORBIDDEN", message });
+      }
+      await daemon.dispatch("settings.set", { set: { [key]: other }, unset: [] }, operator);
+      expect(await filesystem.readFile(configPath)).toContain("/opt/other");
+      await filesystem.writeFileAtomic(configPath, untouched);
+    }
+  });
 });
