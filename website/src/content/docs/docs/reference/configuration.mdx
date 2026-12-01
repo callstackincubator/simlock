@@ -30,11 +30,11 @@ simlock config set lease.maxTtlMs 7200000
 Updated lease.maxTtlMs in /Users/alex/.simlock/config.json; takes effect on daemon restart.
 ```
 
-`GET /v1/settings` reads every key below with its running, saved and default value; see [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http).
+`GET /v1/settings` reads every key below with its running, saved and default value, and `PATCH /v1/settings` changes one or more; see [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http) and [Change settings over HTTP](/simlock/docs/worker/change-a-setting#change-settings-over-http).
 
 How to change a setting, with examples: [Change a setting](/simlock/docs/worker/change-a-setting). Add `--gateway` to work on the gateway's file: `simlock --gateway config set gateway.routing warm-then-free`.
 
-- **Changes take effect on the next daemon restart.** Run `simlock daemon stop`, then
+- **Changes take effect on the next daemon restart,** except `idle.shutdownAfterMs`, `idle.deleteAfterMs` and `diskPressure.freeBytesThreshold`, which apply as they are saved (`applied now.`). Run `simlock daemon stop`, then
   `simlock daemon start` (or `simlock --gateway daemon stop` and `simlock --gateway daemon start`).
 - `config set` parses the value as JSON when it can (`true`, `4`, `["iPhone 16"]`, an object) and
   stores it as a string otherwise.
