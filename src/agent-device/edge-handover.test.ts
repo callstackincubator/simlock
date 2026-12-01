@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AttachedMap } from "./front/attached-map.js";
 
+import { RESTORE_HEADER } from "./shared/paths.js";
 import { addressField } from "./shared/selectors.js";
 import {
   advance,
@@ -349,6 +350,21 @@ describe("the agent-device front under a handover credential", () => {
     expect(unavailable.error?.data?.code).toBe("COMMAND_FAILED");
     expect(allocatesReceived(off)).toHaveLength(0);
     expect(await leases(off)).toHaveLength(1);
+  });
+
+  it("B10: an open that carries the front's own re-allocate mark is still an open, the mark being the front's alone", async () => {
+    const marked = await setUp();
+    const agent = await handedOver(marked);
+
+    const opened = await envelopeOf(
+      await rpc(marked, "agent_device.lease.allocate", allocateParams(1), {
+        headers: { [RESTORE_HEADER]: "1" },
+        token: agent.secret,
+      }),
+    );
+
+    expect(opened.result).toMatchObject({ ok: true });
+    expect(opensOf(marked, 1)).toHaveLength(1);
   });
 
   it.each([
@@ -828,7 +844,7 @@ describe("the agent-device front under a handover credential", () => {
     }
   });
 
-  it("B12: an open queued behind a hung-up open is refused when the owner releases, and no lease is left in agent-device", async () => {
+  it("B12: an open behind a hung-up open is refused as already open, and the owner's release leaves no lease in agent-device", async () => {
     const racedRig = await setUp();
     const raced = await handedOver(racedRig);
     const queued = { token: raced.secret };
@@ -856,7 +872,9 @@ describe("the agent-device front under a handover credential", () => {
     racedRig.fake.letAllocateGo();
     await endingRaced;
 
-    expect((await envelopeOf(await behind.promise)).result).toBeUndefined();
+    const refusedOpen = await envelopeOf(await behind.promise);
+    expect(refusedOpen.result).toBeUndefined();
+    expect(refusedOpen.error?.data?.message).toContain("is already open in agent-device");
     expect(openId(racedRig, 2)).toBe("no-open");
     expect(racedRig.fake.leases.size).toBe(0);
   });
@@ -972,6 +990,10 @@ describe("the agent-device front under a handover credential", () => {
 
       await rpc(rig, "agent_device.lease.release", lease, token);
 
+      // why: the CLI's release names the session behind the lease's tenant, as the open and the heartbeat do (X38).
+      const sent = rig.fake.rpcRequests("agent_device.lease.release").at(-1);
+      expect(sent?.tenant, name).toMatch(/^[0-9a-f]{32}$/);
+      expect(sent?.params?.["session"], name).toBe(`${String(sent?.tenant)}:lease`);
       expect(await leases(rig), name).toHaveLength(1);
       const beating = await envelopeOf(await heartbeat(rig, lease.leaseId, {}, token));
       if (dropped) {
