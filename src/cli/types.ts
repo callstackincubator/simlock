@@ -98,6 +98,8 @@ export interface CliEnvironment {
   ) => Promise<SimlockAdminClient>;
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,
+    // why: ADR 0099 I16: aborting closes a connection that never finished its hello, so the process can end.
+    options?: { readonly signal?: AbortSignal },
   ) => Promise<SimlockAdminClient>;
   /** why: only a refused or missing endpoint proves no daemon is there; `config set` then writes the file itself (ADR 0099 §1). */
   readonly isDaemonAbsent: (error: unknown) => Promise<boolean>;
