@@ -289,6 +289,42 @@ describe("the attach of a handed-over lease", () => {
     expect(fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
   });
 
+  it("uses and releases the lease an open is answered with when agent-device had made it earlier, and not the id the open sent", async () => {
+    const rig = setUp();
+    const earlier = hex(99);
+    // why: agent-device answers an allocate with a new id and the scope of a live lease with that lease (X31); the earlier lease is made in the attach's own tenant, which only the send callback sees.
+    const answer = await rig.attached.forward(
+      { ...granted, live: () => true },
+      allocate(rig.fake, 1),
+      async (request, own) => {
+        const seed = allocate(rig.fake, 2);
+        const body = (await seed.json()) as { params: Record<string, unknown> };
+        await stamped(
+          rig.fake,
+          new Request(seed.url, {
+            body: JSON.stringify({ ...body, params: { ...body.params, leaseId: earlier } }),
+            headers: seed.headers,
+            method: "POST",
+          }),
+          own,
+        );
+        return stamped(rig.fake, request, own);
+      },
+    );
+
+    const sent = rig.fake.rpcRequests("agent_device.lease.allocate")[1]?.params?.["leaseId"];
+    expect(sent).not.toBe(earlier);
+    const reply = (await answer.json()) as { result: { data: { lease: { leaseId: string } } } };
+    expect(reply.result.data.lease.leaseId).toBe(earlier);
+    await rig.attached.end(granted, new AbortController().signal);
+    expect(
+      rig.fake
+        .rpcRequests("agent_device.lease.release")
+        .map((request) => request.params?.["leaseId"]),
+    ).toEqual([earlier]);
+    expect(rig.fake.leases.size).toBe(0);
+  });
+
   it("keeps two grants of one lease id apart: the second grant's open releases nothing of the first, and the first grant's end releases only its own agent-device lease", async () => {
     const fake = new FakeAgentDevice();
     const attached = new AttachedLeases(fake, new FakeClock(0), new ReleaseScopeRecord());
