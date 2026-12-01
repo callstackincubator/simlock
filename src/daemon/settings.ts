@@ -122,64 +122,72 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     };
   };
 
-  return {
-    get,
-    async set(input, caller) {
-      const keys = [...Object.keys(input.set), ...input.unset];
-      const refuse = (error: unknown): never => {
-        if (!(error instanceof ConfigError)) throw error;
-        throw new DispatchError("BAD_REQUEST", error.message);
-      };
+  const settle = async (input: ConfigChange, caller: DispatchSession) => {
+    const keys = [...Object.keys(input.set), ...input.unset];
+    const refuse = (error: unknown): never => {
+      if (!(error instanceof ConfigError)) throw error;
+      throw new DispatchError("BAD_REQUEST", error.message);
+    };
+    try {
+      checkChangeKeys(keys);
+    } catch (error: unknown) {
+      refuse(error);
+    }
+    const { changed, checked, removed } = await (async () => {
       try {
-        checkChangeKeys(keys);
-      } catch (error: unknown) {
-        refuse(error);
-      }
-      const { changed, checked } = await (async () => {
-        try {
-          const before = await readConfigFile(options.filesystem, options.configPath);
-          const changed = applyConfigChange(before, input);
-          // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
-          const program =
-            caller.via === "socket"
-              ? undefined
-              : PROGRAM_SETTING_KEYS.find(
-                  (key) =>
-                    JSON.stringify(valueAt(before, key.split("."))) !==
-                    JSON.stringify(valueAt(changed, key.split("."))),
-                );
-          if (program !== undefined) {
-            throw new DispatchError(
-              "FORBIDDEN",
-              `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
-            );
-          }
-          return { changed, checked: checkConfigFile(changed, options.layerOptions) };
-        } catch (error: unknown) {
-          if (!(error instanceof ConfigError)) throw error;
-          return refuse(
-            new ConfigError(`Invalid config after setting ${keys.join(", ")}: ${messageOf(error)}`),
+        const before = await readConfigFile(options.filesystem, options.configPath);
+        const { file: changed, removed } = applyConfigChange(before, input);
+        // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
+        const program =
+          caller.via === "socket"
+            ? undefined
+            : PROGRAM_SETTING_KEYS.find(
+                (key) =>
+                  JSON.stringify(valueAt(before, key.split("."))) !==
+                  JSON.stringify(valueAt(changed, key.split("."))),
+              );
+        if (program !== undefined) {
+          throw new DispatchError(
+            "FORBIDDEN",
+            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
           );
         }
-      })();
-      // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
-      await options.filesystem.writeFileAtomic(
-        options.configPath,
-        `${JSON.stringify(changed, null, 2)}\n`,
-        { mode: 0o600 },
-      );
-      options.live.swap(checked, keys);
-      const answer = await get();
-      options.eventBus.emit(
-        "config.changed",
-        {
-          keys,
-          applied: isLiveChange(keys, answer.rows) ? "live" : "restart",
-          requesterId: caller.principal,
-        },
-        "daemon",
-      );
-      return { ...answer, removed: [] };
+        return { changed, removed, checked: checkConfigFile(changed, options.layerOptions) };
+      } catch (error: unknown) {
+        if (!(error instanceof ConfigError)) throw error;
+        return refuse(
+          new ConfigError(`Invalid config after setting ${keys.join(", ")}: ${messageOf(error)}`),
+        );
+      }
+    })();
+    // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
+    await options.filesystem.writeFileAtomic(
+      options.configPath,
+      `${JSON.stringify(changed, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+    options.live.swap(checked, keys);
+    const answer = await get();
+    options.eventBus.emit(
+      "config.changed",
+      {
+        keys,
+        applied: isLiveChange(keys, answer.rows) ? "live" : "restart",
+        requesterId: caller.principal,
+      },
+      "daemon",
+    );
+    return { ...answer, removed };
+  };
+
+  // why: ADR 0099 §1: one change at a time, so two calls at once each read the file the other wrote.
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    get,
+    set(input, caller) {
+      const run = queue.then(() => settle(input, caller));
+      queue = run.catch(() => undefined);
+      return run;
     },
   };
 }

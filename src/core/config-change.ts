@@ -20,6 +20,9 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
+// why: a key the loader still reads but nothing uses; a change drops it from the file and says so (ADR 0099 I9's `removed`).
+const RETIRED_SETTING_KEYS = ["eventLog.rotateBytes"];
+
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
 /** why: ADR 0099 I12's first group: a key that cannot name a setting, or two keys one of which holds the other, is refused before the file is read. */
@@ -54,9 +57,20 @@ export function checkConfigFile(file: unknown, options: ConfigLayerOptions): Con
 }
 
 /** why: ADR 0099 §1: a change is made on a copy of the parsed file; a missing parent is made for a set and left alone for an unset, and only own properties are read, so `__proto__` inherits nothing. */
-export function applyConfigChange(file: unknown, change: ConfigChange): Record<string, unknown> {
+export function applyConfigChange(
+  file: unknown,
+  change: ConfigChange,
+): { readonly file: Record<string, unknown>; readonly removed: string[] } {
   if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
   const copy = structuredClone(file);
+  const removed = RETIRED_SETTING_KEYS.filter((key) => {
+    const segments = key.split(".");
+    const parent = parentOf(copy, segments, false);
+    const field = segments.at(-1) as string;
+    return (
+      parent !== undefined && Object.hasOwn(parent, field) && Reflect.deleteProperty(parent, field)
+    );
+  });
   for (const [key, value] of Object.entries(change.set)) {
     const segments = key.split(".");
     const parent = parentOf(copy, segments, true);
@@ -67,7 +81,7 @@ export function applyConfigChange(file: unknown, change: ConfigChange): Record<s
     const parent = parentOf(copy, segments, false);
     if (parent !== undefined) delete parent[segments.at(-1) as string];
   }
-  return copy;
+  return { file: copy, removed };
 }
 
 /** why: ADR 0099 I23: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */

@@ -65,30 +65,23 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     const answer = await setThroughDaemon(context, key, value);
     if (answer !== undefined) {
-      for (const removed of answer.removed) {
-        environment.stderr.write(
-          `Removed ${removed} from ${environment.configPath}: it is no longer used.\n`,
-        );
-      }
+      reportRemoved(environment, answer.removed);
       environment.stdout.write(
         `Updated ${key} in ${environment.configPath}; ${answer.live ? "applied now" : "takes effect on daemon restart"}.\n`,
       );
       return 0;
     }
-    const read = await environment.readConfigFile();
-    const removedRetiredKey = dropRetiredEventLogKey(read);
-    const config = applyConfigChange(read, { set: { [key]: value }, unset: [] });
+    const { file: config, removed } = applyConfigChange(await environment.readConfigFile(), {
+      set: { [key]: value },
+      unset: [],
+    });
     try {
       await environment.validateConfig(config);
     } catch (error: unknown) {
       throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
     }
     await environment.writeConfigFile(config);
-    if (removedRetiredKey) {
-      environment.stderr.write(
-        `Removed eventLog.rotateBytes from ${environment.configPath}: it is no longer used.\n`,
-      );
-    }
+    reportRemoved(environment, removed);
     environment.stdout.write(
       `Updated ${key} in ${environment.configPath}; takes effect on daemon restart.\n`,
     );
@@ -128,13 +121,11 @@ async function setThroughDaemon(
   }
 }
 
-function dropRetiredEventLogKey(config: Record<string, unknown>): boolean {
-  const eventLog = config.eventLog;
-  if (typeof eventLog !== "object" || eventLog === null || !("rotateBytes" in eventLog)) {
-    return false;
+function reportRemoved(environment: CommandContext["environment"], removed: readonly string[]) {
+  for (const key of removed) {
+    environment.stderr.write(`Removed ${key} from ${environment.configPath}: it is no longer used.
+`);
   }
-  delete (eventLog as Record<string, unknown>).rotateBytes;
-  return true;
 }
 
 function readConfigValue(value: Record<string, unknown>, key: string): unknown {

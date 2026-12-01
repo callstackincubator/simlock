@@ -444,7 +444,11 @@ describe("settings.get consoleUrl", () => {
 
 describe("settings.set on a worker", () => {
   it("an admin changes settings with PATCH /v1/settings and the daemon writes the file once and answers the rows", async () => {
-    const { fileNow, patch } = await worker({ log: { level: "warn" } });
+    const { configPath, daemon, fileNow, filesystem, patch, write } = await worker({
+      log: { level: "warn" },
+    });
+    const rowOf = (answer: { body: { rows: Row[] } }, key: string) =>
+      answer.body.rows.find((candidate) => candidate.key === key);
 
     const restartKey = await patch({ "lease.maxTtlMs": 7_200_000 });
 
@@ -453,6 +457,57 @@ describe("settings.set on a worker", () => {
     const row = restartKey.body.rows.find((candidate) => candidate.key === "lease.maxTtlMs");
     expect(row).toMatchObject({ apply: "restart", inFile: true, pending: true, saved: 7_200_000 });
     expect(row?.running).not.toBe(7_200_000);
+
+    const liveKey = await patch({ "idle.shutdownAfterMs": 120_000 });
+    expect(rowOf(liveKey, "idle.shutdownAfterMs")).toMatchObject({
+      apply: "live",
+      pending: false,
+      running: 120_000,
+      saved: 120_000,
+    });
+    const running = (await daemon.dispatch("config.get", {}, operator)) as {
+      idle: { shutdownAfterMs: number };
+    };
+    expect(running.idle.shutdownAfterMs).toBe(120_000);
+
+    await patch({ idle: { deleteAfterMs: 500_000 } });
+    expect((await fileNow()).idle).toEqual({ deleteAfterMs: 500_000 });
+
+    await patch({ "http.proxyAuth": PROXY_AUTH });
+    await patch({ "http.proxyAuth.header": "x-user" });
+    expect((await fileNow()).http).toEqual({ proxyAuth: { ...PROXY_AUTH, header: "x-user" } });
+
+    await patch({ "log.level": "debug", "lease.defaultTtlMs": 900_000 });
+    expect(await fileNow()).toMatchObject({
+      log: { level: "debug" },
+      lease: { defaultTtlMs: 900_000 },
+    });
+
+    await patch({ "log.level": null });
+    expect((await fileNow()).log).toEqual({});
+    const before = await filesystem.readFile(configPath);
+    expect((await patch({ "warmPool.targets": null })).status).toBe(200);
+    expect(JSON.parse(await filesystem.readFile(configPath))).toEqual(JSON.parse(before));
+
+    await write({ log: { level: "warn" }, eventLog: { rotateBytes: 5 } });
+    const retired = await patch({ "lease.maxTtlMs": 7_200_000 });
+    expect(retired.body.removed).toEqual(["eventLog.rotateBytes"]);
+    expect(await fileNow()).toEqual({
+      eventLog: {},
+      lease: { maxTtlMs: 7_200_000 },
+      log: { level: "warn" },
+    });
+    expect(((await filesystem.stat(configPath)).mode ?? 0) & 0o777).toBe(0o600);
+
+    const both = await Promise.all([
+      patch({ "lease.defaultTtlMs": 600_000 }),
+      patch({ "log.level": "error" }),
+    ]);
+    expect(both.map((answer) => answer.status)).toEqual([200, 200]);
+    expect(await fileNow()).toMatchObject({
+      lease: { defaultTtlMs: 600_000, maxTtlMs: 7_200_000 },
+      log: { level: "error" },
+    });
   });
 
   it("a bad change is refused and the file is unchanged", async () => {
