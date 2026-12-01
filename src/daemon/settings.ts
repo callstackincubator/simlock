@@ -11,6 +11,7 @@ import {
   type DaemonMode,
   configFromLayers,
   isLiveChange,
+  type LiveSettings,
   isPlain,
   PROGRAM_SETTING_KEYS,
   readConfigFile,
@@ -42,6 +43,7 @@ export interface ConfigSettingsOptions {
   readonly configPath: string;
   readonly dataDirectory: string;
   readonly eventBus: Pick<EventBus, "emit">;
+  readonly live: LiveSettings;
   readonly filesystem: Filesystem;
   /** why: the options the config was loaded with at start, so a later read of the file means what a start would. */
   readonly layerOptions: ConfigLayerOptions;
@@ -133,38 +135,40 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       } catch (error: unknown) {
         refuse(error);
       }
-      let changed: Record<string, unknown> = {};
-      try {
-        const before = await readConfigFile(options.filesystem, options.configPath);
-        changed = applyConfigChange(before, input);
-        // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
-        const program =
-          caller.via === "socket"
-            ? undefined
-            : PROGRAM_SETTING_KEYS.find(
-                (key) =>
-                  JSON.stringify(valueAt(before, key.split("."))) !==
-                  JSON.stringify(valueAt(changed, key.split("."))),
-              );
-        if (program !== undefined) {
-          throw new DispatchError(
-            "FORBIDDEN",
-            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
+      const { changed, checked } = await (async () => {
+        try {
+          const before = await readConfigFile(options.filesystem, options.configPath);
+          const changed = applyConfigChange(before, input);
+          // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
+          const program =
+            caller.via === "socket"
+              ? undefined
+              : PROGRAM_SETTING_KEYS.find(
+                  (key) =>
+                    JSON.stringify(valueAt(before, key.split("."))) !==
+                    JSON.stringify(valueAt(changed, key.split("."))),
+                );
+          if (program !== undefined) {
+            throw new DispatchError(
+              "FORBIDDEN",
+              `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
+            );
+          }
+          return { changed, checked: checkConfigFile(changed, options.layerOptions) };
+        } catch (error: unknown) {
+          if (!(error instanceof ConfigError)) throw error;
+          return refuse(
+            new ConfigError(`Invalid config after setting ${keys.join(", ")}: ${messageOf(error)}`),
           );
         }
-        checkConfigFile(changed, options.layerOptions);
-      } catch (error: unknown) {
-        if (!(error instanceof ConfigError)) throw error;
-        refuse(
-          new ConfigError(`Invalid config after setting ${keys.join(", ")}: ${messageOf(error)}`),
-        );
-      }
+      })();
       // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
       await options.filesystem.writeFileAtomic(
         options.configPath,
         `${JSON.stringify(changed, null, 2)}\n`,
         { mode: 0o600 },
       );
+      options.live.swap(checked, keys);
       const answer = await get();
       options.eventBus.emit(
         "config.changed",

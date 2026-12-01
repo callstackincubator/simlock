@@ -5,7 +5,7 @@ import { GATEWAY_CONFIG_KEYS, WORKER_ONLY_GATEWAY_KEYS } from "./config-role-che
 import type { DaemonMode, ModuleConfigEntry } from "./config-types.js";
 
 /** why: the keys ADR 0099 §3 marks `live`, so a row says `apply: "live"`; `createCore` takes each from the config once, at composition, so today a restart still applies them. */
-const LIVE_SETTING_KEYS: readonly string[] = [
+export const LIVE_SETTING_KEYS: readonly string[] = [
   "idle.shutdownAfterMs",
   "idle.deleteAfterMs",
   "diskPressure.freeBytesThreshold",

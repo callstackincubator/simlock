@@ -1,5 +1,5 @@
 import { type Config, type ConfigLayerOptions, configFromLayers } from "./config.js";
-import { isPlain } from "./settings-rows.js";
+import { isPlain, LIVE_SETTING_KEYS, valueAt } from "./settings-rows.js";
 import { ConfigError } from "./validation.js";
 
 export interface ConfigChange {
@@ -79,4 +79,36 @@ export function isLiveChange(
     const covered = rows.filter((row) => row.key === key || row.key.startsWith(`${key}.`));
     return covered.length > 0 && covered.every((row) => row.apply === "live");
   });
+}
+
+type LiveFields = Pick<Config, "idle" | "diskPressure">;
+
+// why: a reader that holds this object reads the field on every use, so a saved value reaches it with no copy of a number to go stale.
+function liveView<Section extends object>(source: Section): Section {
+  const view = {} as Section;
+  for (const field of Object.keys(source) as (keyof Section & string)[]) {
+    Object.defineProperty(view, field, { enumerable: true, get: () => source[field] });
+  }
+  return view;
+}
+
+export interface LiveSettings extends LiveFields {
+  /** why: ADR 0099 I14: swaps the live values a call touched (it names the key or a parent) to the checked config's. */
+  swap(checked: Config, keys: readonly string[]): void;
+}
+
+/** why: ADR 0099 §3: the running config's `idle` and `diskPressure` are these objects, so the three live keys apply as they are saved. */
+export function createLiveSettings(config: LiveFields): LiveSettings {
+  const state = { idle: { ...config.idle }, diskPressure: { ...config.diskPressure } };
+  return {
+    idle: liveView(state.idle),
+    diskPressure: liveView(state.diskPressure),
+    swap(checked, keys) {
+      for (const key of LIVE_SETTING_KEYS) {
+        if (!keys.some((named) => key === named || key.startsWith(`${named}.`))) continue;
+        const [section, field] = key.split(".") as ["idle" | "diskPressure", string];
+        (state[section] as Record<string, unknown>)[field] = valueAt(checked, [section, field]);
+      }
+    },
+  };
 }

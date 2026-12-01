@@ -649,6 +649,15 @@ describe("settings.set on a worker", () => {
     await cleanup();
     expect(await pressure()).toEqual([{ freeBytes: 20 * GIB, threshold: 30 * GIB }]);
 
+    const started = (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+      event: string;
+      payload: { configSnapshot: { diskPressure: unknown } };
+    }[];
+    expect(
+      started.find((entry) => entry.event === "daemon.started")?.payload.configSnapshot
+        .diskPressure,
+    ).toEqual({ freeBytesThreshold: 10 * GIB });
+
     await patch({ "diskPressure.freeBytesThreshold": null });
     await cleanup();
     await write({ diskPressure: { freeBytesThreshold: 40 * GIB } });

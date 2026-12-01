@@ -25,6 +25,8 @@ export {
   checkChangeKeys,
   checkConfigFile,
   type ConfigChange,
+  createLiveSettings,
+  type LiveSettings,
   isLiveChange,
 } from "./config-change.js";
 export {
