@@ -17,14 +17,22 @@ interface Row {
 }
 
 // why: a real worker over a memory file system holding `config.json`, with HTTP on, read through the route an operator's token calls.
-async function worker(file: unknown, options: { readonly withHttp?: boolean } = {}) {
+async function worker(
+  file: unknown,
+  options: { readonly withHttp?: boolean; readonly directory?: string } = {},
+) {
   const filesystem = new MemoryFilesystem();
-  await filesystem.mkdirp("/cfg");
+  const directory = options.directory ?? "/cfg";
+  const configPath = `${directory}/config.json`;
+  await filesystem.mkdirp(directory);
   const write = (contents: unknown) =>
-    filesystem.writeFileAtomic("/cfg/config.json", JSON.stringify(contents));
-  await write(file);
+    filesystem.writeFileAtomic(
+      configPath,
+      typeof contents === "string" ? contents : JSON.stringify(contents),
+    );
+  if (file !== undefined) await write(file);
   const started = await start({
-    configPath: "/cfg/config.json",
+    configPath,
     filesystem,
     withHttp: options.withHttp ?? true,
   });
@@ -43,8 +51,11 @@ async function worker(file: unknown, options: { readonly withHttp?: boolean } = 
     };
   };
   const read = async () =>
-    (await started.daemon.dispatch("settings.get", {}, operator)) as { rows: Row[] };
-  return { ...started, get, read, write };
+    (await started.daemon.dispatch("settings.get", {}, operator)) as {
+      rows: Row[];
+      fileProblem?: string;
+    };
+  return { ...started, configPath, filesystem, get, read, write };
 }
 
 const PROXY_AUTH = {
@@ -197,5 +208,52 @@ describe("settings.get secrets", () => {
     expect(rowOf(answers.changed, "gateway.token")).toMatchObject({ set: true, pending: true });
     expect(rowOf(answers.changed, "gateway.headers")).toMatchObject({ set: false });
     expect(JSON.stringify(answers)).not.toContain("SECRET");
+  });
+});
+
+describe("settings.get pending", () => {
+  it("a row says pending when the file differs from what runs", async () => {
+    const rig = await worker({});
+    const row = (answer: { rows: Row[] }, key: string) => answer.rows.find((r) => r.key === key);
+    const pendingKeys = (answer: { rows: Row[] }) =>
+      answer.rows.filter((r) => r.pending === true).map((r) => r.key);
+
+    expect(pendingKeys(await rig.read())).toEqual([]);
+
+    await rig.write({ lease: { defaultTtlMs: 600_000 }, idle: { shutdownAfterMs: 1_000 } });
+    const changed = await rig.read();
+    expect(pendingKeys(changed)).toEqual(["idle.shutdownAfterMs", "lease.defaultTtlMs"]);
+    expect(row(changed, "lease.defaultTtlMs")).toMatchObject({ saved: 600_000, apply: "restart" });
+    expect(row(changed, "idle.shutdownAfterMs")).toMatchObject({ saved: 1_000, apply: "live" });
+    expect(changed.fileProblem).toBeUndefined();
+
+    await rig.write({ foo: { bar: 1 } });
+    const unknown = await rig.read();
+    expect(unknown.fileProblem).toBeUndefined();
+    expect(pendingKeys(unknown)).toEqual([]);
+
+    await rig.write({ lease: { defaultTtlMs: "soon" } });
+    const broken = await rig.read();
+    expect(broken.fileProblem).toContain("lease.defaultTtlMs");
+    expect(broken.rows.filter((r) => "saved" in r || r.pending === true)).toEqual([]);
+    expect(broken.rows.length).toBe(changed.rows.length);
+
+    await rig.filesystem.defineFailure(rig.configPath, "EACCES");
+    expect((await rig.read()).fileProblem).toContain("EACCES");
+  });
+
+  it("with no file, saved is each default, and a fileProblem over 2000 characters is cut with an ellipsis", async () => {
+    const none = await worker(undefined);
+    const answer = await none.read();
+    expect(answer.fileProblem).toBeUndefined();
+    const saved = answer.rows.filter((r) => "saved" in r);
+    expect(saved.length).toBeGreaterThan(50);
+    expect(saved.filter((r) => JSON.stringify(r.saved) !== JSON.stringify(r.default))).toEqual([]);
+
+    const long = await worker({}, { directory: `/${"a".repeat(2100)}` });
+    await long.write("{not json");
+    const { fileProblem } = await long.read();
+    expect(fileProblem).toHaveLength(2000);
+    expect(fileProblem?.endsWith("…")).toBe(true);
   });
 });
