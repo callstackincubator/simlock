@@ -42,9 +42,18 @@ describe("redactConfig", () => {
 
   it("masks exactly the keys the settings secret list holds", async () => {
     const config = await load({
+      http: {
+        proxyAuth: {
+          header: "x-auth",
+          jwksUrl: "https://id.example/jwks",
+          issuer: "https://id.example",
+          audience: "simlock",
+        },
+      },
       gateway: {
         url: "wss://gw.example:4700",
         token: "t",
+        admission: { command: ["/bin/admit", "--strict"] },
         headers: { "x-key": "v" },
         alerts: {
           destinations: [

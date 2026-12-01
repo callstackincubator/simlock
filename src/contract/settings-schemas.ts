@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CONSOLE_URL_MAX_LENGTH } from "./console-url.js";
 
 export const SETTINGS_ROWS_MAX = 1000;
-const SETTINGS_FILE_PROBLEM_MAX = 2000;
+export const SETTINGS_FILE_PROBLEM_MAX = 2000;
 
 const settingKindSchema = z.enum(["boolean", "number", "string", "enum", "json"]);
 

@@ -4,7 +4,7 @@ import { configSchema, SETTINGS_ROWS_MAX, type SettingsRow } from "../contract/i
 import { GATEWAY_CONFIG_KEYS, WORKER_ONLY_GATEWAY_KEYS } from "./config-role-checks.js";
 import type { DaemonMode, ModuleConfigEntry } from "./config-types.js";
 
-/** why: the keys a change applies to at once (ADR 0099 §3): their readers ask on every use. */
+/** why: the keys ADR 0099 §3 marks `live`, so a row says `apply: "live"`; `createCore` takes each from the config once, at composition, so today a restart still applies them. */
 const LIVE_SETTING_KEYS: readonly string[] = [
   "idle.shutdownAfterMs",
   "idle.deleteAfterMs",
@@ -49,11 +49,11 @@ const SECTIONS_FROM_VALUES = ["drivers", "capabilities"];
 const SCHEMA_SKIPPED = ["mode", ...SECTIONS_FROM_VALUES];
 const ONE_ROW_OBJECTS = ["http.proxyAuth"];
 
-function isPlain(value: unknown): value is Plain {
+export function isPlain(value: unknown): value is Plain {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function valueAt(source: unknown, path: readonly string[]): unknown {
+export function valueAt(source: unknown, path: readonly string[]): unknown {
   let current = source;
   for (const part of path) {
     if (!isPlain(current)) return undefined;

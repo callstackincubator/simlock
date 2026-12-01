@@ -109,7 +109,7 @@ The answer is `{ rows, fileProblem?, consoleUrl }`. Each row has:
 - `key`, and `kind`: `boolean`, `number`, `string`, `enum` (with its `values`) or `json`.
 - `running`, `saved` and `default`: the value in use, the value the file gives at the next start, and the value with the key removed from the file. A key with no value has none of them.
 - `inFile`: `config.json` sets the key itself.
-- `apply`: `live` for a change that applies as it is saved (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`), `restart` for every other key.
+- `apply`: `live` for the three keys meant to apply without a restart (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`), `restart` for every other key. The daemon reads `config.json` only when it starts, so every change still waits for a restart.
 - `pending`: the saved value differs from the running one, so a restart changes something.
 - `machineOnly`: the key names a program (`gateway.admission.command`, `capabilities.agent-device.command`).
 

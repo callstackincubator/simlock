@@ -1,16 +1,17 @@
-import { consoleUrlField, type SettingsRow } from "../contract/index.js";
+import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
   type Config,
   type ConfigLayerOptions,
   type DaemonMode,
   configFromLayers,
+  isPlain,
   readConfigFile,
+  SECRET_SETTING_KEYS,
   settingsRows,
+  valueAt,
 } from "../core/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/index.js";
-
-const FILE_PROBLEM_MAX = 2000;
 
 export interface SettingsAnswer {
   readonly rows: SettingsRow[];
@@ -36,19 +37,6 @@ export interface ConfigSettingsOptions {
 
 type Plain = Record<string, unknown>;
 
-function isPlain(value: unknown): value is Plain {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function valueAt(source: unknown, path: readonly string[]): unknown {
-  let current = source;
-  for (const part of path) {
-    if (!isPlain(current)) return undefined;
-    current = current[part];
-  }
-  return current;
-}
-
 function withoutKey(source: unknown, path: readonly string[]): unknown {
   const [head, ...rest] = path;
   if (!isPlain(source) || head === undefined) return source;
@@ -58,9 +46,21 @@ function withoutKey(source: unknown, path: readonly string[]): unknown {
     : { ...others, [head]: withoutKey(child, rest) };
 }
 
+// why: the loader's text names the offending header or value, and what an operator pasted under a secret key may be the credential itself; the answer keeps the key and drops the rest.
 function messageOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return message.length > FILE_PROBLEM_MAX ? `${message.slice(0, FILE_PROBLEM_MAX - 1)}…` : message;
+  const path = /^Invalid config value for "([^"]+)"/.exec(message)?.[1];
+  if (
+    path !== undefined &&
+    SECRET_SETTING_KEYS.some(
+      (key) => path === key || (/^[.[]/.test(path.slice(key.length)) && path.startsWith(key)),
+    )
+  ) {
+    return `Invalid config value for "${path}": the key holds a secret, so the reason is not shown; check it in config.json`;
+  }
+  return message.length > SETTINGS_FILE_PROBLEM_MAX
+    ? `${message.slice(0, SETTINGS_FILE_PROBLEM_MAX - 1)}…`
+    : message;
 }
 
 export function createConfigSettings(options: ConfigSettingsOptions): Settings {

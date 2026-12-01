@@ -43,9 +43,9 @@ async function worker(
     { label: "operator", role: "operator" },
     operator,
   );
-  const get = async () => {
+  const get = async (credential = secret) => {
     const response = await fetch(`http://127.0.0.1:${String(started.port)}/v1/settings`, {
-      headers: { authorization: `Bearer ${secret}` },
+      headers: { authorization: `Bearer ${credential}` },
     });
     return {
       status: response.status,
@@ -57,7 +57,10 @@ async function worker(
       rows: Row[];
       fileProblem?: string;
     };
-  return { ...started, configPath, filesystem, get, read, write };
+  const agentCredential = async () =>
+    (await started.daemon.dispatch("token.create", { label: "agent", role: "agent" }, operator))
+      .secret;
+  return { ...started, agentCredential, configPath, filesystem, get, read, write };
 }
 
 const PROXY_AUTH = {
@@ -69,7 +72,7 @@ const PROXY_AUTH = {
 
 describe("settings.get on a worker", () => {
   it("an admin reads GET /v1/settings on a worker and gets one row per setting with its kind, running, saved and default values and how it applies", async () => {
-    const { get } = await worker({
+    const { get, agentCredential } = await worker({
       idle: { shutdownAfterMs: 300_000 },
       log: { level: "debug" },
       warmPool: { targets: [{ platform: "ios", model: "iPhone 16", count: 1 }] },
@@ -80,6 +83,7 @@ describe("settings.get on a worker", () => {
 
     const { status, body } = await get();
 
+    expect((await get(await agentCredential())).status).toBe(403);
     expect(status).toBe(200);
     const keys = body.rows.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -194,8 +198,17 @@ describe("settings.get secrets", () => {
       { withHttp: false },
     );
     await removed.write({ gateway: { url, token: "SECRET-5" } });
+    // why: a credential pasted where a header name belongs is what the loader's message would quote back.
+    const badHeader = await worker(
+      { gateway: { url, token: "SECRET-7", headers: { "x-api-key": "SECRET-8" } } },
+      { withHttp: false },
+    );
+    await badHeader.write({
+      gateway: { url, token: "SECRET-7", headers: { "CF-Access-Client-Secret: SECRET-9": "" } },
+    });
 
     const answers = {
+      badHeader: await badHeader.read(),
       set: await set.read(),
       unset: await unset.read(),
       changed: await changed.read(),
@@ -221,6 +234,11 @@ describe("settings.get secrets", () => {
     expect(rowOf(answers.changed, "gateway.token")).toMatchObject({ set: true, pending: true });
     expect(rowOf(answers.changed, "gateway.headers")).toMatchObject({ set: false });
     expect(rowOf(answers.removed, "gateway.headers")).toMatchObject({ set: false, pending: true });
+    expect(answers.badHeader.fileProblem).toContain("gateway.headers");
+    expect(answers.badHeader.rows.filter((row) => row.pending === true)).toEqual([]);
+    // why: with the file broken a secret row's `set` follows what runs.
+    expect(rowOf(answers.badHeader, "gateway.token")).toMatchObject({ set: true });
+    expect(rowOf(answers.badHeader, "gateway.headers")).toMatchObject({ set: true });
     expect(JSON.stringify(answers)).not.toContain("SECRET");
   });
 });
@@ -254,6 +272,31 @@ describe("settings.get pending", () => {
 
     await rig.filesystem.defineFailure(rig.configPath, "EACCES");
     expect((await rig.read()).fileProblem).toContain("EACCES");
+  });
+
+  it("pending ignores the order of an object's keys, and a key whose removal breaks the file has no default", async () => {
+    const reordered = await worker({ http: { proxyAuth: PROXY_AUTH } });
+    await reordered.write({
+      http: {
+        proxyAuth: {
+          audience: PROXY_AUTH.audience,
+          issuer: PROXY_AUTH.issuer,
+          jwksUrl: PROXY_AUTH.jwksUrl,
+          header: PROXY_AUTH.header,
+        },
+      },
+    });
+    // why: only the file's own default TTL, raised past the stock maximum with a maximum beside it, loads.
+    const stretched = await worker({ lease: { defaultTtlMs: 90_000_000, maxTtlMs: 100_000_000 } });
+
+    const answer = await reordered.read();
+    const stretchedRows = (await stretched.read()).rows;
+
+    expect(answer.rows.find((row) => row.key === "http.proxyAuth")).toMatchObject({
+      pending: false,
+    });
+    expect(stretchedRows.find((row) => row.key === "lease.maxTtlMs")).not.toHaveProperty("default");
+    expect(stretchedRows.find((row) => row.key === "lease.defaultTtlMs")).toHaveProperty("default");
   });
 
   it("with no file, saved is each default, and a fileProblem over 2000 characters is cut with an ellipsis", async () => {

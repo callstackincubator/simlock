@@ -143,7 +143,7 @@ export interface GatewayDispatcherOptions {
   readonly version: string;
   readonly latestVersion: () => string | null;
   readonly update: GatewayUpdate;
-  // why: ADR 0099 §2; `src/daemon` supplies it, since this module may not import the config.
+  // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
   readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
   readonly load?: () => AggregateStatusOptions["load"];
