@@ -20,7 +20,7 @@ export {
   REDACTED_VALUE,
   redactConfig,
 } from "./config.js";
-export { settingsRows } from "./settings-rows.js";
+export { SECRET_SETTING_KEYS, settingsRows } from "./settings-rows.js";
 export {
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet
   type DownloadPolicy,
