@@ -52,6 +52,19 @@ async function worker(
       body: (await response.json().catch(() => ({ rows: [] }))) as { rows: Row[] },
     };
   };
+  const patch = async (body: unknown, credential = secret) => {
+    const response = await fetch(`http://127.0.0.1:${String(started.port)}/v1/settings`, {
+      body: JSON.stringify(body),
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      method: "PATCH",
+    });
+    return {
+      status: response.status,
+      body: (await response.json().catch(() => ({}))) as { rows: Row[]; removed?: string[] },
+    };
+  };
+  const fileNow = async () =>
+    JSON.parse(await filesystem.readFile(configPath)) as Record<string, unknown>;
   const read = async () =>
     (await started.daemon.dispatch("settings.get", {}, operator)) as {
       rows: Row[];
@@ -60,7 +73,7 @@ async function worker(
   const agentCredential = async () =>
     (await started.daemon.dispatch("token.create", { label: "agent", role: "agent" }, operator))
       .secret;
-  return { ...started, agentCredential, configPath, filesystem, get, read, write };
+  return { ...started, agentCredential, configPath, fileNow, filesystem, get, patch, read, write };
 }
 
 const PROXY_AUTH = {
@@ -418,5 +431,19 @@ describe("settings.get consoleUrl", () => {
 
     await write({ http: { port: "soon" } });
     expect(await consoleUrl()).toBe(`http://127.0.0.1:${String(port)}/`);
+  });
+});
+
+describe("settings.set on a worker", () => {
+  it("an admin changes settings with PATCH /v1/settings and the daemon writes the file once and answers the rows", async () => {
+    const { fileNow, patch } = await worker({ log: { level: "warn" } });
+
+    const restartKey = await patch({ "lease.maxTtlMs": 7_200_000 });
+
+    expect(restartKey.status).toBe(200);
+    expect(await fileNow()).toEqual({ log: { level: "warn" }, lease: { maxTtlMs: 7_200_000 } });
+    const row = restartKey.body.rows.find((candidate) => candidate.key === "lease.maxTtlMs");
+    expect(row).toMatchObject({ apply: "restart", inFile: true, pending: true, saved: 7_200_000 });
+    expect(row?.running).not.toBe(7_200_000);
   });
 });
