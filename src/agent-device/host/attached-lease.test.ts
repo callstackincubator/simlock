@@ -95,9 +95,17 @@ async function answered(response: Response): Promise<{ ok: boolean; message?: st
     : { message: body.error.message, ok: false };
 }
 
+function track<T>(promise: Promise<T>): {
+  readonly promise: Promise<T>;
+} {
+  const tracked = promise.finally(() => undefined);
+  tracked.catch(() => undefined);
+  return { promise: tracked };
+}
+
 // why: a lease that ended between the link's check and an open's turn, and a release answered as already gone, show on no call through the front: the front's own checks answer first, so these cases drive the attach.
 describe("the attach of a handed-over lease", () => {
-  it("refuses an open on a lease the registry no longer holds and sends agent-device no allocate for it", async () => {
+  it("refuses an open on a lease the registry no longer holds and one queued behind another when its lease ends, and sends agent-device no allocate for either", async () => {
     const accepted = setUp();
     expect(await answered(await accepted.open(1))).toEqual({ ok: true });
     expect(accepted.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
@@ -106,6 +114,54 @@ describe("the attach of a handed-over lease", () => {
     gone.registry.live = false;
     expect(await answered(await gone.open(1))).toEqual({ message: LEASE_ENDED_MESSAGE, ok: false });
     expect(gone.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(0);
+
+    const queued = setUp();
+    queued.fake.holdAllocate();
+    const first = track(queued.open(1));
+    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
+    const behind = track(queued.open(2));
+    // why: the second open reaches the attach's queue a few microtasks after its call.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    queued.registry.live = false;
+    const ending = queued.attached.end(granted, new AbortController().signal);
+    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(2);
+    queued.fake.letAllocateGo();
+    await ending;
+    await first.promise.catch(() => undefined);
+
+    expect(await answered(await behind.promise)).toEqual({
+      message: LEASE_ENDED_MESSAGE,
+      ok: false,
+    });
+    expect(
+      queued.fake
+        .rpcRequests("agent_device.lease.allocate")
+        .filter((request) => String(request.params?.["udid"]).endsWith("2")),
+    ).toHaveLength(0);
+  });
+
+  it("sends a call that is no RPC on while the lease lives, a health probe also once it is over, and answers any other as ended after", async () => {
+    const rig = setUp();
+    const plain = (path: string, method = "GET"): Request =>
+      new Request(`${rig.fake.baseUrl}${path}`, {
+        headers: { authorization: `Bearer ${rig.fake.token}` },
+        method,
+      });
+    const upload = (): Request => plain("/upload/preflight", "POST");
+    const send = (request: Request) => rig.fake.fetch(request);
+    const target = { ...granted, live: () => rig.registry.live };
+    const paths = () => rig.fake.requests.map((request) => request.path);
+
+    expect((await rig.attached.forward(target, plain("/health"), send)).status).toBe(200);
+    expect((await rig.attached.forward(target, upload(), send)).status).toBe(200);
+    expect(paths()).toEqual(["/health", "/upload/preflight"]);
+
+    rig.registry.live = false;
+    expect((await rig.attached.forward(target, plain("/health"), send)).status).toBe(200);
+    expect(paths()).toEqual(["/health", "/upload/preflight", "/health"]);
+    const ended = await rig.attached.forward(target, upload(), send);
+    expect(JSON.stringify(await ended.json())).toContain(LEASE_ENDED_MESSAGE);
+    expect(paths()).toEqual(["/health", "/upload/preflight", "/health"]);
   });
 
   it("opens under an id and a tenant of its own, 32 random hex characters each, and answers an end with the tenant its folders start with, one for each grant of a lease", async () => {
