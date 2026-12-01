@@ -21,9 +21,13 @@ interface Row {
 // why: a real worker over a memory file system holding `config.json`, with HTTP on, read through the route an operator's token calls.
 async function worker(
   file: unknown,
-  options: { readonly withHttp?: boolean; readonly directory?: string } = {},
+  options: {
+    readonly withHttp?: boolean;
+    readonly directory?: string;
+    readonly freeDiskBytes?: number;
+  } = {},
 ) {
-  const filesystem = new MemoryFilesystem();
+  const filesystem = new MemoryFilesystem(options.freeDiskBytes);
   const directory = options.directory ?? "/cfg";
   const configPath = `${directory}/config.json`;
   await filesystem.mkdirp(directory);
@@ -622,5 +626,34 @@ describe("settings.set on a worker", () => {
       { ...live, keys: ["idle.deleteAfterMs"] },
     ]);
     expect(JSON.stringify(await changes())).not.toMatch(/7200000|240000|120000/);
+  });
+
+  it("a saved live key is used on the next run of everything that reads it", async () => {
+    const GIB = 1024 ** 3;
+    const { daemon, patch, write } = await worker({}, { freeDiskBytes: 20 * GIB });
+    const pressure = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+          event: string;
+          payload: unknown;
+        }[]
+      )
+        .filter((entry) => entry.event === "disk.pressure-detected")
+        .map((entry) => entry.payload);
+    const cleanup = () => daemon.dispatch("cleanup.run", {}, operator);
+
+    await cleanup();
+    expect(await pressure()).toEqual([]);
+
+    await patch({ "diskPressure.freeBytesThreshold": 30 * GIB });
+    await cleanup();
+    expect(await pressure()).toEqual([{ freeBytes: 20 * GIB, threshold: 30 * GIB }]);
+
+    await patch({ "diskPressure.freeBytesThreshold": null });
+    await cleanup();
+    await write({ diskPressure: { freeBytesThreshold: 40 * GIB } });
+    await patch({ "log.level": "debug" });
+    await cleanup();
+    expect(await pressure()).toHaveLength(1);
   });
 });
