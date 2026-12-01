@@ -62,9 +62,17 @@ export function valueAt(source: unknown, path: readonly string[]): unknown {
   return current;
 }
 
-// why: both sides come out of the config schema, which writes an object's keys in its own order, so a plain compare is enough.
+// why: a record (gateway.headers) and a key the schema passes through keep the order the file wrote, so the compare ignores object key order.
 function canonical(value: unknown): string {
-  return JSON.stringify(value) ?? "undefined";
+  if (value === undefined) return "undefined";
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isPlain(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 function isSet(value: unknown): boolean {

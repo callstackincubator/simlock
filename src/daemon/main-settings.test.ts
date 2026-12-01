@@ -299,6 +299,31 @@ describe("settings.get pending", () => {
     expect(stretchedRows.find((row) => row.key === "lease.defaultTtlMs")).toHaveProperty("default");
   });
 
+  it("a file that lists a record's keys, or an object under a pass-through key, in another order is not pending", async () => {
+    const headers = { "x-a": "1", "x-b": "2" };
+    const gateway = { url: "ws://127.0.0.1:1", token: "SECRET-1" };
+    const rig = await worker(
+      {
+        gateway: { ...gateway, headers },
+        capabilities: { "agent-device": { extra: [{ a: 1, b: 2 }] } },
+      },
+      { withHttp: false },
+    );
+    await rig.write({
+      gateway: { ...gateway, headers: { "x-b": "2", "x-a": "1" } },
+      capabilities: { "agent-device": { extra: [{ b: 2, a: 1 }] } },
+    });
+
+    const answer = await rig.read();
+
+    expect(answer.fileProblem).toBeUndefined();
+    expect(answer.rows.filter((row) => row.pending === true)).toEqual([]);
+    expect(answer.rows.find((row) => row.key === "gateway.headers")).toMatchObject({
+      set: true,
+      pending: false,
+    });
+  });
+
   it("with no file, saved is each default, and a fileProblem over 2000 characters is cut with an ellipsis", async () => {
     const none = await worker(undefined);
     const answer = await none.read();
