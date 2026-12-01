@@ -258,6 +258,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     removeBaseline: () => Promise.reject(new Error("removeBaseline was not expected")),
     getConfig: () => Promise.resolve({} as SimlockConfig),
     getSettings: () => Promise.resolve({ rows: [], consoleUrl: null }),
+    setSettings: () => Promise.resolve({ rows: [], consoleUrl: null, removed: [] }),
     stopDaemon: () => Promise.resolve({ stopping: true }),
     updateDaemon: () =>
       Promise.resolve({

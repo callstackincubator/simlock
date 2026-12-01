@@ -96,6 +96,8 @@ export type {
   RequestLeaseOptions,
   SimlockConfig,
   SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,

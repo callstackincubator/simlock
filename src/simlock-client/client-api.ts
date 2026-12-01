@@ -72,6 +72,8 @@ import type {
   RotateOutput,
   SimlockConfig,
   SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -161,6 +163,8 @@ export interface SimlockAdminClient extends SimlockClient {
   getConfig(input?: ConfigGetInput): Promise<SimlockConfig>;
   /** why: ADR 0099 §2: every setting of the daemon, its secrets only as set or not. */
   getSettings(): Promise<SimlockSettings>;
+  /** why: ADR 0099 §2: one write of one or more dotted keys; `unset` removes a key, so its default holds again. */
+  setSettings(input: SettingsSetInput): Promise<SettingsSetOutput>;
   /** why: ADR §6's frozen exception: accepted by the daemon at any protocol version it has ever
    * spoken, even before `hello`/role resolve. Exposed here rather than on the base client
    * purely as an API-surface choice matching the ADR's operation matrix (the daemon itself

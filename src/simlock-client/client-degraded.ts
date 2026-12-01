@@ -56,6 +56,7 @@ export function buildDegradedClient(
     forgetWarmKind: () => rejected(),
     getConfig: () => rejected(),
     getSettings: () => rejected(),
+    setSettings: () => rejected(),
     stopDaemon: () => frozenCall(wire, "daemon.stop", {}),
     updateDaemon: (input = {}) => frozenCall(wire, "daemon.update", input),
     replayEvents: () => rejected(),

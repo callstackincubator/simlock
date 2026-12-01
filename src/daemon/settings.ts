@@ -1,6 +1,9 @@
+import type { DispatchSession } from "./dispatch.js";
 import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
+  applyConfigChange,
   type Config,
+  type ConfigChange,
   type ConfigLayerOptions,
   type DaemonMode,
   configFromLayers,
@@ -23,6 +26,10 @@ export interface SettingsAnswer {
 /** why: ADR 0099 §2: the one handle both dispatchers read settings through. */
 export interface Settings {
   get(): Promise<SettingsAnswer>;
+  set(
+    input: ConfigChange,
+    caller: DispatchSession,
+  ): Promise<SettingsAnswer & { removed: string[] }>;
 }
 
 export interface ConfigSettingsOptions {
@@ -70,41 +77,56 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     return { ...config, drivers: driversWithDefaults(config.drivers, options.dataDirectory) };
   };
 
-  return {
-    async get() {
-      let file: unknown = {};
-      let saved: Config | undefined;
-      let fileProblem: string | undefined;
+  const get = async (): Promise<SettingsAnswer> => {
+    let file: unknown = {};
+    let saved: Config | undefined;
+    let fileProblem: string | undefined;
+    try {
+      file = await readConfigFile(options.filesystem, options.configPath);
+      saved = load(file);
+    } catch (error: unknown) {
+      fileProblem = messageOf(error);
+    }
+    const defaults = (key: string): unknown => {
+      const path = key.split(".");
       try {
-        file = await readConfigFile(options.filesystem, options.configPath);
-        saved = load(file);
-      } catch (error: unknown) {
-        fileProblem = messageOf(error);
+        if (saved === undefined) return valueAt(load({}), path);
+        if (valueAt(file, path) === undefined) return valueAt(saved, path);
+        return valueAt(load(withoutKey(file, path)), path);
+      } catch {
+        return undefined;
       }
-      const defaults = (key: string): unknown => {
-        const path = key.split(".");
-        try {
-          if (saved === undefined) return valueAt(load({}), path);
-          if (valueAt(file, path) === undefined) return valueAt(saved, path);
-          return valueAt(load(withoutKey(file, path)), path);
-        } catch {
-          return undefined;
-        }
-      };
-      const running = options.running as unknown as Plain;
-      const http = (saved ?? options.running).http;
-      return {
-        rows: settingsRows({
-          running,
-          saved: saved as unknown as Plain | undefined,
-          defaults,
-          file,
-          role: options.role,
-          modules: options.layerOptions.modules ?? [],
-        }),
-        ...(fileProblem === undefined ? {} : { fileProblem }),
-        consoleUrl: consoleUrlField(http).consoleUrl ?? null,
-      };
+    };
+    const running = options.running as unknown as Plain;
+    const http = (saved ?? options.running).http;
+    return {
+      rows: settingsRows({
+        running,
+        saved: saved as unknown as Plain | undefined,
+        defaults,
+        file,
+        role: options.role,
+        modules: options.layerOptions.modules ?? [],
+      }),
+      ...(fileProblem === undefined ? {} : { fileProblem }),
+      consoleUrl: consoleUrlField(http).consoleUrl ?? null,
+    };
+  };
+
+  return {
+    get,
+    async set(input) {
+      const changed = applyConfigChange(
+        await readConfigFile(options.filesystem, options.configPath),
+        input,
+      );
+      // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
+      await options.filesystem.writeFileAtomic(
+        options.configPath,
+        `${JSON.stringify(changed, null, 2)}\n`,
+        { mode: 0o600 },
+      );
+      return { ...(await get()), removed: [] };
     },
   };
 }
