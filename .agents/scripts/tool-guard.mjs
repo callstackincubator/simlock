@@ -726,24 +726,26 @@ function checkoutRules(commands) {
   for (const cmd of commands) {
     const { words, dynamic } = pastKeywords(cmd);
     const name = path.basename(words[0] ?? "");
-    if (name === "pushd") state.known = false;
-    if (name === "cd") {
-      state.known = !dynamic[1] && (state.known || isAbsolute(words[1] ?? "~"));
-      changesDirectory(state, words, dynamic);
-    }
-    // why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
-    const named = cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w));
-    const move = named ? undefined : movedBy(name, words, dynamic, state);
-    if (move !== undefined && move.known && isSessionCheckout(move.dir)) {
-      refuse(
-        `Refused: \`${move.what}\` here changes the checkout your session and its hooks run ` +
-          "from. Read a file at a commit with `git show <commit>:<path>`; to run or probe code, " +
-          "make a worktree of your own with `.agents/scripts/worktree.sh --detach <commit> " +
-          "--prepare` and work there.",
-      );
-    }
+    followFolder(state, name, words, dynamic);
+    const move = namesRepo(cmd) ? undefined : MOVERS[name]?.(words, dynamic, state);
+    if (move?.known && isSessionCheckout(move.dir)) refuse(checkoutReason(move.what));
   }
 }
+
+function followFolder(state, name, words, dynamic) {
+  if (name === "pushd") state.known = false;
+  if (name !== "cd") return;
+  state.known = !dynamic[1] && (state.known || isAbsolute(words[1] ?? "~"));
+  changesDirectory(state, words, dynamic);
+}
+
+// why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
+const namesRepo = (cmd) => cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w));
+
+const checkoutReason = (what) =>
+  `Refused: \`${what}\` here changes the checkout your session and its hooks run from. Read a ` +
+  "file at a commit with `git show <commit>:<path>`; to run or probe code, make a worktree of " +
+  "your own with `.agents/scripts/worktree.sh --detach <commit> --prepare` and work there.";
 
 // why: a keyword, a wrapper or an assignment may come before the command, in any order
 // (`then X=1 time git pull`).
@@ -756,21 +758,32 @@ function pastKeywords(cmd) {
 
 const isAbsolute = (dir) => /^[~/]|^[A-Za-z]:/.test(dir);
 
-function movedBy(name, words, dynamic, state) {
-  if (name === "gh" && words[1] === "pr" && words[2] === "checkout")
-    return { ...state, what: "gh pr checkout" };
-  if (name !== "git") return undefined;
-  let at = 1;
-  let { dir, known } = state;
-  while (at < words.length && words[at].startsWith("-")) {
-    if (words[at] === "-C" && words[at + 1] !== undefined) {
-      dir = path.resolve(dir, words[at + 1].replace(/^~(?=\/|$)/, os.homedir()));
-      known = !dynamic[at + 1] && (known || isAbsolute(words[at + 1]));
-    }
-    if (/^--(?:git-dir|work-tree)\b/.test(words[at])) known = false;
-    at += GIT_VALUE_FLAGS.has(words[at]) ? 2 : 1;
-  }
-  return MOVES.has(words[at]) ? { dir, known, what: `git ${words[at]}` } : undefined;
+// why: what a command that moves a checkout is, and the folder it does it in.
+const MOVERS = {
+  gh: (words, _, state) =>
+    words.slice(1, 3).join(" ") === "pr checkout"
+      ? { ...state, what: "gh pr checkout" }
+      : undefined,
+  git(words, dynamic, state) {
+    const end = words.findIndex((w, i) => i > 0 && !w.startsWith("-") && !takesValue(words[i - 1]));
+    const what = words[end];
+    if (!MOVES.has(what)) return undefined;
+    const flags = words.slice(1, end);
+    if (flags.some((w) => /^--(?:git-dir|work-tree)\b/.test(w))) return undefined;
+    return { ...folderOf(flags, dynamic.slice(1, end), state), what: `git ${what}` };
+  },
+};
+
+const takesValue = (word) => GIT_VALUE_FLAGS.has(word);
+
+function folderOf(flags, dynamic, state) {
+  const at = flags.lastIndexOf("-C");
+  if (at === -1) return state;
+  const named = flags[at + 1];
+  return {
+    dir: path.resolve(state.dir, named.replace(/^~(?=\/|$)/, os.homedir())),
+    known: !dynamic[at + 1] && (state.known || isAbsolute(named)),
+  };
 }
 
 function isSessionCheckout(dir) {
