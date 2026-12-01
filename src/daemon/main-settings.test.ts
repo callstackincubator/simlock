@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock, MemoryFilesystem, resolveDaemonSocketPath } from "../ports/index.js";
+import {
+  createConnectionPair,
+  FakeClock,
+  MemoryFilesystem,
+  resolveDaemonSocketPath,
+} from "../ports/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
+import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { linkPair } from "../link/testing.js";
+import { driveConnection } from "./test-server.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
 
 afterEach(stopDaemons);
@@ -674,15 +682,29 @@ describe("settings.set on a worker", () => {
       }
       expect((await patch({ [parent]: { command: file } })).status).toBe(200);
 
-      for (const via of ["token", "proxy", "uplink"] as const) {
-        await expect(
-          daemon.dispatch(
-            "settings.set",
-            { set: { [key]: other }, unset: [] },
-            { ...operator, via },
-          ),
-        ).rejects.toMatchObject({ code: "FORBIDDEN", message });
+      // why: the refusal reads where a call came in from, so each is a real connection: a worker's uplink, and a remote session of a token and of a proxy sign-in.
+      const uplink = linkPair();
+      daemon.acceptUplink(uplink.worker);
+      const sessions = [{ via: "token" as const }, { via: "proxy" as const }].map(({ via }) => {
+        const [serverEnd, callerEnd] = createConnectionPair();
+        daemon.acceptSession(Object.assign(serverEnd, { closeWith: () => undefined }), {
+          ...operator,
+          principal: `session-${via}`,
+          via,
+        });
+        return driveConnection(callerEnd);
+      });
+      for (const caller of [driveConnection(uplink.gateway), ...sessions]) {
+        await caller.request("hello", {
+          clientVersion: "test",
+          protocolVersion: DAEMON_PROTOCOL_VERSION,
+          principal: "caller",
+        });
+        expect(
+          await caller.request("settings.set", { set: { [key]: other }, unset: [] }),
+        ).toMatchObject({ ok: false, error: { code: "FORBIDDEN", message } });
       }
+      expect(await filesystem.readFile(configPath)).not.toContain("/opt/other");
       await daemon.dispatch("settings.set", { set: { [key]: other }, unset: [] }, operator);
       expect(await filesystem.readFile(configPath)).toContain("/opt/other");
       await filesystem.writeFileAtomic(configPath, untouched);
