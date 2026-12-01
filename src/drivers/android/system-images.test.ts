@@ -492,6 +492,75 @@ describe("SystemImages", () => {
     });
   });
 
+  // why: an interrupted `sdkmanager --install` leaves only `.installer/.installData`. A package that
+  // also holds `package.xml` or `source.properties` is one `sdkmanager --list_installed` lists, with
+  // or without `.installer`, so `.installer` alone is no evidence of an incomplete image.
+  describe("a folder that holds only sdkmanager's .installer (#2010)", () => {
+    const leftover = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
+    const otherLeftover = `${sdk}/system-images/android-34/default/arm64-v8a`;
+    const complete = `${sdk}/system-images/android-34/google_apis/arm64-v8a`;
+    const updating = `${sdk}/system-images/android-36/google_apis/arm64-v8a`;
+
+    async function interrupted(filesystem: MemoryFilesystem, path: string): Promise<void> {
+      await filesystem.mkdirp(`${path}/.installer`);
+      await filesystem.writeFileAtomic(`${path}/.installer/.installData`, "path=x\n");
+    }
+
+    async function downloaded(filesystem: MemoryFilesystem, path: string): Promise<void> {
+      await filesystem.mkdirp(path);
+      await filesystem.writeFileAtomic(`${path}/package.xml`, "<repository/>");
+      await filesystem.writeFileAtomic(`${path}/source.properties`, "Pkg.Revision=7\n");
+      await filesystem.writeFileAtomic(`${path}/system.img`, "abc");
+    }
+
+    it("is not an installed image, a listed component or a found API level, and complete images beside it are", async () => {
+      const filesystem = await androidFilesystem({ images: [] });
+      await interrupted(filesystem, leftover);
+      await interrupted(filesystem, otherLeftover);
+      await downloaded(filesystem, complete);
+      await downloaded(filesystem, updating);
+      await interrupted(filesystem, updating);
+      const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+      const images = (await part.installedImages()).map(({ path }) => path).sort();
+      const listed = (await part.listComponents())
+        .map(({ variant, version }) => `${version} ${variant ?? ""}`)
+        .sort();
+      const found = await Promise.all(
+        ["34", "35", "36"].map(
+          async (level) => (await part.findComponent(level))?.receipt["package"],
+        ),
+      );
+
+      expect({ found, images, listed }).toEqual({
+        found: [
+          "system-images;android-34;google_apis;arm64-v8a",
+          undefined,
+          "system-images;android-36;google_apis;arm64-v8a",
+        ],
+        images: [complete, updating],
+        listed: ["34 google_apis/arm64-v8a", "36 google_apis/arm64-v8a"],
+      });
+    });
+
+    it("fails an install after which sdkmanager exits 0 and the folder still holds nothing else", async () => {
+      const package35 = "system-images;android-35;google_apis;arm64-v8a";
+      const filesystem = await androidFilesystem({ images: [] });
+      await interrupted(filesystem, leftover);
+      const part = createPart(
+        filesystem,
+        new ScriptedProcessRunner([processResult(sdkmanager, ["--install", package35])]),
+      );
+
+      const outcome = await installFor(part, "35").catch((caught: unknown) => caught);
+
+      expect(outcome).toMatchObject({
+        message: `sdkmanager reported success but ${package35} is still not installed`,
+        name: "DriverCrashError",
+      });
+    });
+  });
+
   describe("toolVersions()", () => {
     it("reports emulator, platform-tools, and command-line tools revisions from each package's source.properties", async () => {
       const filesystem = await androidFilesystem();
