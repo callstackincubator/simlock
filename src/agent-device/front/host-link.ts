@@ -147,9 +147,8 @@ export class RoutedHostLink implements HostLink {
       }
       dropInstancePins(request);
     }
-    const tenant =
-      identity.via === "relay" ? identity.principal : workerTenant(identity.principal, leaseId);
-    return this.hosts[role].forward(request, identity, tenant, {
+    // why: no tenant goes with the call: the lease's attach makes its own and replaces any other (I9).
+    return this.hosts[role].forward(request, identity, undefined, {
       grantedAt: lease.grantedAt,
       leaseId,
       live: () =>

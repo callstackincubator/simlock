@@ -112,9 +112,10 @@ describe("the routed link's call on a handed-over lease", () => {
   });
 
   it("holds a call to the handed-over lease its header names only for a handover identity: the same call from an ordinary token is sent under that token's own tenant", async () => {
-    const scoped = link(false);
+    const scoped = link(false, undefined, true);
     await scoped.link.forward(snapshot(), handover);
-    expect(scoped.simulators.requests.at(-1)?.tenant).toBe(workerTenant("tok_one", "lse_1"));
+    // why: the attach's own tenant, 32 random hex characters, and never the worker's tenant for the lease.
+    expect(scoped.simulators.requests.at(-1)?.tenant).toMatch(/^[0-9a-f]{32}$/);
 
     const ordinary = link(false);
     const { scope: _scope, ...token } = handover;
