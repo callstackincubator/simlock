@@ -464,7 +464,7 @@ function strictAreaCheck(prompt) {
 
 // why: an `inputs:` directory the guard cannot read leaves the call alone.
 function inputsPatch(prompt) {
-  return inputsFile(prompt, "diff.patch") ?? "";
+  return inputsFile(prompt, "fix.patch") ?? inputsFile(prompt, "diff.patch") ?? "";
 }
 
 function commandRules(raw) {
