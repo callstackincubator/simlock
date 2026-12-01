@@ -152,8 +152,10 @@ export function harness(
     /** why: What a target resolves to; by default the request's own model and OS (26.0 when none). */
     resolve?: (request: DeviceRequest) => TargetResolution | Promise<TargetResolution>;
     /** why: Holds a creation until the test lets it go; the creation fails when this rejects. */
-    provision?: (spec: VirtualSpec, attempt: number) => Promise<void>;
+    provision?: (spec: VirtualSpec, attempt: number, signal?: AbortSignal) => Promise<void>;
     refuseProvision?: boolean;
+    /** why: runs inside the budget's reservation call, so a test can begin a drain while a creation takes its reservation. */
+    onReserveProvisioning?: () => void;
     /** why: The budget allows a creation when asked, then refuses the reservation: a lost race. */
     refuseReservation?: boolean;
     /** why: The budget's reservation call throws, which no refusal does. */
@@ -267,6 +269,7 @@ export function harness(
         options.refuseProvision === true ? { ok: false, reason: "device-limit" } : { ok: true },
       tryReserveProvisioning: () => {
         reserveAttempts.count += 1;
+        options.onReserveProvisioning?.();
         if (options.reserveThrows === true) throw new Error("the budget is unreadable");
         if (options.refuseProvision === true || options.refuseReservation === true)
           return { ok: false, reason: "device-limit" };
@@ -351,7 +354,7 @@ export function harness(
         };
         provisionCalls.push(record);
         try {
-          await options.provision?.(spec, provisionCalls.length);
+          await options.provision?.(spec, provisionCalls.length, provisionOptions.signal);
         } catch (error: unknown) {
           provisionOptions.reservation.release();
           throw error instanceof Error ? error : new BootTimeoutError("new");

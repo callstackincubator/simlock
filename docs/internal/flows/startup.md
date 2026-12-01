@@ -130,10 +130,10 @@ platform runs the deferred reclaim (step 21.2).
 4. Unsubscribe pushes; dispose host load, dispatcher, reaper, health monitor, then wait for every
    cleanup run in flight (scheduled, dry-run or rule-scoped) and every health tick or
    recovery reboot in flight to end; dispose physical watcher.
-5. Settle — later converge steps are skipped; leasing drains the physical
-   watcher and background reclaims; core drains the warm pool.
-   Then core shuts down every ready device with no lease (`core.shutdownIdle`, initiator
-   `daemon-stop`; leased devices keep running), before any driver is disposed.
+5. Settle — later converge steps are skipped; leasing drains the physical watcher and
+   background reclaims, then `stopCreations()` ends new creations and evictions; core drains the
+   warm pool, cancelling a creation inside a driver, then shuts down every ready device with no
+   lease (`core.shutdownIdle`, initiator `daemon-stop`) before any driver is disposed.
 6. Dispose — core and leasing timers, `ComponentInstaller.close`, then leasing stops planning
    and waits for every lease request already provisioning or booting (a failed boot destroys its
    device; a queued request starts nothing and ends with the daemon), then the modules' stop

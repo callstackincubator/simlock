@@ -597,6 +597,7 @@ class LeaseWorld {
     engine.core.closeWarmPool();
     const stopped = (async () => {
       await engine.leasing.settle();
+      engine.leasing.stopCreations();
       await engine.core.drain();
       await engine.core.shutdownIdle();
       engine.core.dispose();

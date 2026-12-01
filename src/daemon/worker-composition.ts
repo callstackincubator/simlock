@@ -614,6 +614,8 @@ export async function composeWorker(
       stopping = true;
       await leasing.settle();
       await core.autoEnrollment.settle();
+      // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
+      leasing.stopCreations();
       await core.drain();
       // why: after the reclaims settled, so a device that just came back ready is shut down too; before `dispose`, which stops adb.
       await core.shutdownIdle();
