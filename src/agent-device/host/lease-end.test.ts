@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem } from "../../ports/index.js";
+import { FakeClock, MemoryFilesystem } from "../../ports/index.js";
 import type { EndedLease } from "../../leasing/index.js";
 import { FakeAgentDevice } from "../testing.js";
+import { AttachedLeases } from "./attached-lease.js";
 import { AgentDeviceLeaseEnd, recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
 
 const hex = (n: number): string => n.toString(16).padStart(32, "0");
@@ -222,5 +223,40 @@ describe("the host's lease-end participant and recording wrapper", () => {
 
     expect(sending.done()).toBe(false);
     expect(fake.rpcRequests("agent_device.lease.release")).toHaveLength(1);
+  });
+
+  it("fails the end of a handed-over lease when the sessions folder cannot be read for a reason other than being missing, and still drops the record's entry", async () => {
+    const fake = new FakeAgentDevice();
+    const record = new ReleaseScopeRecord();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/sessions");
+    filesystem.defineFailure("/sessions", "EACCES");
+    const attached = new AttachedLeases(fake, new FakeClock(0), record);
+    const grant = { grantedAt: 1_000, leaseId: hex(1) };
+    await attached.forward(
+      { ...grant, live: () => true },
+      new Request(`${fake.baseUrl}/rpc`, {
+        body: JSON.stringify({
+          id: 1,
+          jsonrpc: "2.0",
+          method: "agent_device.lease.allocate",
+          params: allocateParams(2),
+        }),
+        headers: { authorization: `Bearer ${fake.token}`, "content-type": "application/json" },
+        method: "POST",
+      }),
+      (request) => fake.fetch(request),
+    );
+    const leaseEnd = new AgentDeviceLeaseEnd(
+      fake,
+      record,
+      { directory: "/sessions", filesystem },
+      attached,
+    );
+
+    await expect(leaseEnd.leaseEnded(ended(1), new AbortController().signal)).rejects.toMatchObject(
+      { code: "EACCES" },
+    );
+    expect(record.get(hex(1))).toBeUndefined();
   });
 });
