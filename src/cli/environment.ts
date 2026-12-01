@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { ConfigOverrides, DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
 import type {
   Clock,
   DaemonExit,
@@ -512,23 +512,12 @@ export function buildCliEnvironment(
       });
     },
     validateConfig: async (merged) => {
-      const [{ loadConfig }, { MemoryFilesystem }] = await Promise.all([
-        import("../core/index.js"),
-        import("../ports/index.js"),
-      ]);
-      const unknownKeyWarnings: string[] = [];
-      await loadConfig({
-        configPath: "/config-set-validation.json",
-        filesystem: new MemoryFilesystem(),
+      const { checkConfigFile } = await import("../core/index.js");
+      checkConfigFile(merged, {
         ...(await configSections()),
-        overrides: merged as ConfigOverrides,
         role: daemonHome.role,
         systemStats,
-        warn: (message) => {
-          if (message.startsWith("Unknown config key:")) unknownKeyWarnings.push(message);
-        },
       });
-      if (unknownKeyWarnings.length > 0) throw new Error(unknownKeyWarnings.join("; "));
     },
     readLogFile: async () => readLogFile(filesystem, logPath),
     followLogFile: async () => {

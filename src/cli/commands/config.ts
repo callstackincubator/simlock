@@ -8,6 +8,7 @@ import {
   writeResult,
 } from "../args.js";
 import type { CommandContext } from "../tree.js";
+import { isSimlockError } from "../../contract/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 const SECRET_FLAG = { "show-secrets": { type: "boolean" } } as const;
@@ -52,16 +53,31 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (key === undefined || rawValue === undefined || extra.length > 0)
       throw new UsageError("Usage: simlock config set <key> <value>");
     const value = parseConfigValue(rawValue);
+    if (value === null) {
+      throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
+    }
+    const { applyConfigChange, checkChangeKeys, ConfigError } = await import("../../core/index.js");
+    try {
+      checkChangeKeys([key]);
+    } catch (error: unknown) {
+      if (error instanceof ConfigError) throw new UsageError(error.message);
+      throw error;
+    }
     const answer = await setThroughDaemon(context, key, value);
     if (answer !== undefined) {
+      for (const removed of answer.removed) {
+        environment.stderr.write(
+          `Removed ${removed} from ${environment.configPath}: it is no longer used.\n`,
+        );
+      }
       environment.stdout.write(
         `Updated ${key} in ${environment.configPath}; ${answer.live ? "applied now" : "takes effect on daemon restart"}.\n`,
       );
       return 0;
     }
-    const config = await environment.readConfigFile();
-    const removedRetiredKey = dropRetiredEventLogKey(config);
-    writeConfigValue(config, key, value);
+    const read = await environment.readConfigFile();
+    const removedRetiredKey = dropRetiredEventLogKey(read);
+    const config = applyConfigChange(read, { set: { [key]: value }, unset: [] });
     try {
       await environment.validateConfig(config);
     } catch (error: unknown) {
@@ -92,7 +108,7 @@ async function setThroughDaemon(
   { environment, token }: CommandContext,
   key: string,
   value: unknown,
-): Promise<{ readonly live: boolean } | undefined> {
+): Promise<{ readonly live: boolean; readonly removed: readonly string[] } | undefined> {
   let client;
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
@@ -101,9 +117,12 @@ async function setThroughDaemon(
     throw error;
   }
   try {
-    const { rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
+    const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
     const { isLiveChange } = await import("../../core/index.js");
-    return { live: isLiveChange([key], rows) };
+    return { live: isLiveChange([key], rows), removed };
+  } catch (error: unknown) {
+    if (isSimlockError(error) && error.code === "BAD_REQUEST") throw new UsageError(error.message);
+    throw error;
   } finally {
     await client.close();
   }
@@ -125,19 +144,6 @@ function readConfigValue(value: Record<string, unknown>, key: string): unknown {
     current = (current as Record<string, unknown>)[segment];
   }
   return current;
-}
-
-function writeConfigValue(config: Record<string, unknown>, key: string, value: unknown): void {
-  const segments = key.split(".");
-  if (segments.some((segment) => segment === ""))
-    throw new UsageError(`Invalid config key: ${key}`);
-  let target = config;
-  for (const segment of segments.slice(0, -1)) {
-    const next = target[segment];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) target[segment] = {};
-    target = target[segment] as Record<string, unknown>;
-  }
-  target[segments.at(-1) as string] = value;
 }
 
 function parseConfigValue(value: string): unknown {

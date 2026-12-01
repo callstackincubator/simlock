@@ -1011,6 +1011,8 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     pending: apply === "restart",
     secret: false,
   });
+  // why: a command with no admin token also prints the agent-session notice on stderr before the error line.
+  const lastLine = (stderr: string) => JSON.parse(stderr.trim().split("\n").at(-1) ?? "");
   const run = async (
     argv: string[],
     daemon: "running" | "absent",
@@ -1096,7 +1098,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       ),
     });
     expect(badRequest).toMatchObject({ exitCode: 2, written: [] });
-    expect(JSON.parse(badRequest.stderr).error).toEqual({
+    expect(lastLine(badRequest.stderr).error).toEqual({
       code: "USAGE",
       message: "Invalid config after setting log.level: no",
     });
@@ -1104,12 +1106,12 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       error: new SimlockError("FORBIDDEN", "protocol", "needs admin", {}),
     });
     expect(forbidden).toMatchObject({ exitCode: 1, written: [] });
-    expect(JSON.parse(forbidden.stderr).error.code).toBe("FORBIDDEN");
+    expect(lastLine(forbidden.stderr).error.code).toBe("FORBIDDEN");
 
     const removed = await run(["log.level", "debug"], "running", [row("log.level", "restart")], {
       removed: ["eventLog.rotateBytes"],
     });
-    expect(removed.stderr).toBe(
+    expect(removed.stderr).toContain(
       "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.\n",
     );
   });
