@@ -41,6 +41,16 @@ function imageDirectory(packageName: string | undefined): string | undefined {
 }
 
 /**
+ * why: A system image as an install leaves it: its folder with a `source.properties`, which is
+ * what makes a folder an installed image rather than an interrupted download. Empty, so the image
+ * reads as revision `unknown` with its folder's tag until a test writes its own.
+ */
+export async function installedImage(filesystem: MemoryFilesystem, path: string): Promise<void> {
+  await filesystem.mkdirp(path);
+  await filesystem.writeFileAtomic(`${path}/source.properties`, "");
+}
+
+/**
  * why: An AVD in the user's own AVD home, as `avdmanager` writes it: a pointer file beside a folder
  * whose `config.ini` names the system image (`image.sysdir.1`).
  */
