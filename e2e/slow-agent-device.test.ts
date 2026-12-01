@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -295,8 +295,16 @@ function defineSuite(target: Target): void {
     async () => {
       const { leaseId, secret } = await handOverLease(env, platform);
       const a = await makeAgent(env, "handed", { token: { id: "handover", secret } });
-      ok(await open(a));
+      // why: the lease's device is chosen already, so the open names no platform.
+      ok(await a.run(["open"], { timeout: 330_000 }));
       expect((await listLeases(env)).map((lease) => lease.id)).toEqual([leaseId]);
+      ok(await a.run(["install", "Appduct", target.app]));
+      const sessions = join(env.home, "agent-device", "sessions");
+      const folders = async () => await readdir(sessions).catch(() => [] as string[]);
+      expect(
+        (await folders()).length,
+        "the open and the install made session folders",
+      ).toBeGreaterThan(0);
       const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
       onTestFinished(() => rm(dir, { force: true, recursive: true }));
       const png = join(dir, "shot.png");
@@ -306,6 +314,11 @@ function defineSuite(target: Target): void {
       expect(await listLeases(env)).toEqual([]);
       const after = await a.run(["snapshot"]);
       expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
+      // why: the lease's end removes every folder behind its tenant, and this daemon served no other lease.
+      await waitFor(async () => (await folders()).length === 0, {
+        label: "the lease's session folders are removed",
+        timeout: 30_000,
+      });
     },
   );
 
