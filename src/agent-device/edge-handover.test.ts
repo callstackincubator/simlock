@@ -546,7 +546,7 @@ describe("the agent-device front under a handover credential", () => {
     expect((await upload.promise).status).toBe(200);
     expect(lastTenant()).toBe(tenant);
     // why: the proxy confines diagnostics to sessions under the caller's tenant, which is the attach's.
-    const diagnostics = `/sessions/${String(tenant)}:s1/requests/r1/diagnostics`;
+    const diagnostics = `/sessions/${String(tenant)}%3As1/requests/r1/diagnostics`;
     await send(rig, diagnostics, token);
     expect(rig.fake.requests.at(-1)).toMatchObject({ path: diagnostics, tenant });
     await forwarded(rig, () => runCommand(rig, "session_list", undefined, {}, token));

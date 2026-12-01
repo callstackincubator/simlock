@@ -132,7 +132,7 @@ describe("requireAuth's scope gate", () => {
     );
   };
 
-  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path, a dot segment and an escaped percent included", async () => {
+  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path, a dot segment, an escaped dot, slash or percent and a malformed escape included", async () => {
     const app = appFor(scoped);
     const passed = [
       ["GET", "/v1/leases"],
@@ -143,6 +143,7 @@ describe("requireAuth's scope gate", () => {
       ["GET", "/v1/session"],
       ["POST", "/v1/agent-device/rpc"],
       ["GET", "/v1/agent-device/health"],
+      ["GET", "/v1/agent-device/sessions/t%3As1/requests/r1/diagnostics"],
     ] as const;
     const refused = [
       ["GET", "/v1/leases/L2"],
@@ -152,6 +153,10 @@ describe("requireAuth's scope gate", () => {
       ["GET", "/v1/leases/L1/./x"],
       ["GET", "/v1/leases/L1/%252e/x"],
       ["GET", "/v1/leases/%4C2"],
+      ["GET", "/v1/leases/L1/%2e%2e/L2"],
+      ["GET", "/v1/leases/L1%2FL2"],
+      ["GET", "/v1/agent-device/sessions/a%5Cb"],
+      ["GET", "/v1/agent-device/sessions/%E0%A4%A"],
       ["GET", "/v1/agent-device/../leases/L2"],
       ["GET", "/v1/agent-device-x/rpc"],
       ["GET", "/v2/agent-device/rpc"],
