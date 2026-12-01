@@ -112,7 +112,10 @@ describe(
         await expect.poll(() => opensOf(worker, 1).length).toBe(1);
         await dropUplink(cut, worker);
         worker.fake.letAllocateGo();
-        await opening.promise.catch(() => undefined);
+        const cutOff = await opening.promise.then(envelopeOf, () => undefined);
+        // why: the agent is told to try again and gets no lease from an open the uplink cut.
+        expect(cutOff?.result).toBeUndefined();
+        expect(cutOff?.error?.data).toMatchObject({ retriable: true });
         await untilConnected(cut, worker);
         const again = await envelopeOf(await allocate(cut, 2, {}, { token: dropped.secret }));
         expect(again.result).toMatchObject({ ok: true });
@@ -140,6 +143,7 @@ describe(
       const unread = await envelopeOf(await allocate(rig, 1, {}, { token: secret }));
 
       expect(unread.error?.data?.details).toMatchObject({ reason: "WORKER_UNREACHABLE" });
+      expect(unread.error?.data).toMatchObject({ retriable: true });
       expect(allocatesReceived(member)).toHaveLength(0);
       await advance(rig, 9_000, 1_000);
       await untilRead(rig, member);

@@ -340,7 +340,9 @@ describe("the agent-device front under a handover credential", () => {
       await rpc(off, "agent_device.lease.allocate", allocateParams(1), { token: away.secret }),
     );
     expect(unavailable.error?.message).toBe(`${notAvailable}agent-device is off`);
+    expect(unavailable.error?.data?.code).toBe("COMMAND_FAILED");
     expect(allocatesReceived(off)).toHaveLength(0);
+    expect(await leases(off)).toHaveLength(1);
   });
 
   it.each([
