@@ -515,6 +515,42 @@ describe("settings.set on a worker", () => {
     });
   });
 
+  it("a joined worker's gateway.url, gateway.token and http.enabled are saved in one write, and a key a gateway ignores is saved", async () => {
+    // why: a joined worker needs its HTTP listener off and a token with its URL, so no one of the three is valid alone; the harness pins `http.enabled` on for the HTTP route, so this worker is called over the socket.
+    const joined = await worker({ http: { enabled: false } }, { withHttp: false });
+    const set = (values: Record<string, unknown>) =>
+      joined.daemon.dispatch("settings.set", { set: values, unset: [] }, operator);
+    const before = await joined.filesystem.readFile(joined.configPath);
+
+    await expect(set({ "gateway.url": "ws://fleet.example" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await joined.filesystem.readFile(joined.configPath)).toBe(before);
+
+    await set({
+      "gateway.url": "ws://fleet.example",
+      "gateway.token": "join-secret",
+      "http.enabled": false,
+    });
+    expect(await joined.fileNow()).toEqual({
+      gateway: { token: "join-secret", url: "ws://fleet.example" },
+      http: { enabled: false },
+    });
+
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/cfg");
+    await filesystem.writeFileAtomic("/cfg/config.json", "{}");
+    const { daemon } = await startGateway({ configPath: "/cfg/config.json", filesystem });
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "idle.shutdownAfterMs": 5 }, unset: [] },
+      operator,
+    );
+    expect(JSON.parse(await filesystem.readFile("/cfg/config.json"))).toEqual({
+      idle: { shutdownAfterMs: 5 },
+    });
+  });
+
   it("a bad change is refused and the file is unchanged", async () => {
     const { configPath, daemon, filesystem, patch, read, write } = await worker({
       log: { level: "warn" },
