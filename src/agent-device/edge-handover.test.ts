@@ -92,7 +92,13 @@ async function hangUpOnOpen(refusing: boolean): Promise<void> {
   const hungUp = await setUp();
   const dropped = await handedOver(hungUp);
   hungUp.fake.holdAllocate();
-  if (refusing) hungUp.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
+  if (refusing) {
+    hungUp.fake.failNextAllocate({
+      code: "DEVICE_IN_USE",
+      details: { reason: "DEVICE_LEASE_BUSY" },
+      message: "device is in use by another session",
+    });
+  }
   const hangUp = new AbortController();
   const waiting = track(
     rpc(hungUp, "agent_device.lease.allocate", allocateParams(1), {
@@ -915,9 +921,17 @@ describe("the agent-device front under a handover credential", () => {
         dropped: true,
       },
       {
-        name: "agent-device refuses",
+        name: "agent-device answers something that is not a reply",
+        before: (rig: Rig) => rig.fake.answerNextReleaseWith(badGateway),
+        dropped: false,
+      },
+      {
+        // why: only `released` true or false says what became of the lease (S4); a success that names neither leaves it.
+        name: "a success that says nothing of the lease",
         before: (rig: Rig) =>
-          rig.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" }),
+          rig.fake.answerNextReleaseWith(
+            JSON.stringify({ id: 1, jsonrpc: "2.0", result: { ok: true } }),
+          ),
         dropped: false,
       },
     ] as const;

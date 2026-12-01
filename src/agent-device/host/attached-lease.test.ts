@@ -219,7 +219,7 @@ describe("the attach of a handed-over lease", () => {
 
     const refused = setUp();
     await refused.open(1);
-    refused.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
+    refused.fake.answerNextReleaseWith("<html>bad gateway</html>");
 
     const answer = await answered(await refused.open(2));
 

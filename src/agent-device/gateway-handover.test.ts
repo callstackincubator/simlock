@@ -103,7 +103,11 @@ describe(
         const dropped = await handedOver(cut);
         worker.fake.holdAllocate();
         if (refusing)
-          worker.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
+          worker.fake.failNextAllocate({
+            code: "DEVICE_IN_USE",
+            details: { reason: "DEVICE_LEASE_BUSY" },
+            message: "device is in use by another session",
+          });
         const opening = track(allocate(cut, 1, {}, { token: dropped.secret }));
         await expect.poll(() => opensOf(worker, 1).length).toBe(1);
         await dropUplink(cut, worker);
@@ -239,7 +243,7 @@ describe(
         code: "UNAUTHORIZED",
         details: { reason: "LEASE_NOT_FOUND" },
       });
-      member.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
+      member.fake.answerNextReleaseWith("<html>bad gateway</html>");
       const refused = await envelopeOf(await allocate(rig, 2, {}, token));
       expect(refused.error?.message).toBe(
         `${notAvailable}could not end an earlier open on this lease; try again`,
