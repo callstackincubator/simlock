@@ -38,7 +38,9 @@ function setUp() {
         ? undefined
         : { grantedAt: 1, ...lease, workerLeaseId: `${leaseId}-on-worker` };
     },
-    leasesOf: () => facts,
+    // why: the gateway lists only the principal's own leases; a lease the test has not placed is listed for anyone.
+    leasesOf: (ownerId) =>
+      facts.filter((fact) => [undefined, ownerId].includes(index.get(fact.leaseId)?.ownerId)),
     reach: () => reach,
     startedAt: -1_000_000,
     onLeaseRemoved: (listener) => {
@@ -156,7 +158,7 @@ describe("RelayHostLink", () => {
     expect(relayedHeader()).toBeNull();
   });
 
-  it("relays nothing of a lease granted again to a call authenticated under the earlier grant, and offers it no device", async () => {
+  it("relays nothing of a lease granted again to a call authenticated under the earlier grant or of one another principal owns, and offers either no device", async () => {
     const { facts, index, link, relay } = setUp();
     index.set("L1", { grantedAt: 2, ownerId: "tok_a", workerId: "w1" });
     facts.push({
@@ -187,6 +189,13 @@ describe("RelayHostLink", () => {
     expect(relay).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(await stale.json())).toContain("lease ended by simlock");
     expect(link.attachedLease(under(1))).toBeUndefined();
+
+    const other: Identity = { ...under(2), principal: "tok_b" };
+    const foreign = await link.forward(request(), other);
+
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await foreign.json())).toContain("lease ended by simlock");
+    expect(link.attachedLease(other)).toBeUndefined();
   });
 
   it("answers the flat refusal shape for a request that is not an rpc call", async () => {

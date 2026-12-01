@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Identity } from "../../auth/index.js";
 import type { ModuleRegistryView } from "../../modules/index.js";
+import { AttachedLeases } from "../host/attached-lease.js";
 import { AgentDeviceHost } from "../host/host.js";
+import { ReleaseScopeRecord } from "../host/lease-end.js";
+import { FakeClock } from "../../ports/index.js";
 import { ATTACH_HEADER } from "../shared/paths.js";
 import { workerTenant } from "../shared/tenant.js";
 import { FakeAgentDevice } from "../testing.js";
@@ -43,18 +46,30 @@ function registryOf(physical: boolean, requesterId = "coordinator"): ModuleRegis
   } as unknown as ModuleRegistryView;
 }
 
-function link(physical: boolean, requesterId?: string) {
+// why: `attached` gives each host the handed-over lease's own attach, as the worker's wiring does, which only the calls it carries need.
+function link(physical: boolean, requesterId?: string, attached = false) {
   const simulators = new FakeAgentDevice();
   const phones = new FakeAgentDevice();
+  const registry = registryOf(physical, requesterId);
+  const host = (fake: FakeAgentDevice) => {
+    const record = new ReleaseScopeRecord();
+    return new AgentDeviceHost(
+      fake,
+      ["android"],
+      record,
+      attached ? new AttachedLeases(fake, new FakeClock(0), record) : undefined,
+    );
+  };
+  const hosts = { phones: host(phones), simulators: host(simulators) };
   return {
-    link: new RoutedHostLink(
-      {
-        phones: new AgentDeviceHost(phones, ["android"]),
-        simulators: new AgentDeviceHost(simulators, ["android"]),
-      },
-      registryOf(physical, requesterId),
-    ),
+    hosts,
+    link: new RoutedHostLink(hosts, registry),
     phones,
+    // why: the lease is granted again with the same id, as after a release and a new request.
+    regrant: () => {
+      const leases = registry.snapshot.leases as unknown[];
+      leases[0] = { ...(leases[0] as object), grantedAt: 2_000 };
+    },
     simulators,
   };
 }
@@ -132,6 +147,40 @@ describe("the routed link's call on a handed-over lease", () => {
 
     expect(message).toBe("lease ended by simlock; run disconnect, then open");
     expect(owned.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+    expect(owned.link.attachedLease(other)).toBeUndefined();
+    expect(owned.link.attachedLease(handover)).toMatchObject({ leaseId: "lse_1" });
+  });
+
+  it("answers a call as ended when its lease was granted again after the link's check, and sends it when it was not", async () => {
+    const kept = link(false, undefined, true);
+    expect(await replied(await kept.link.forward(snapshot(), handover))).toBeUndefined();
+    expect(kept.simulators.rpcRequests("agent_device.command")).toHaveLength(1);
+
+    const regranted = link(false, undefined, true);
+    const forward = regranted.hosts.simulators.forward.bind(regranted.hosts.simulators);
+    // why: the lease changes hands after the link read the registry and before the host's turn.
+    vi.spyOn(regranted.hosts.simulators, "forward").mockImplementation((...sent) => {
+      regranted.regrant();
+      return forward(...sent);
+    });
+
+    const message = await replied(await regranted.link.forward(snapshot(), handover));
+
+    expect(message).toBe("lease ended by simlock; run disconnect, then open");
+    expect(regranted.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+  });
+
+  it("sends a call on a phone lease to the phone daemon without the instance pins a client read from the simulator daemon's health", async () => {
+    const phone = link(true, undefined, true);
+    const pinned = snapshot();
+    pinned.headers.set("x-agent-device-instance", "simulator-daemon");
+    pinned.headers.set("x-agent-device-upstream-instance", "simulator-upstream");
+
+    const message = await replied(await phone.link.forward(pinned, handover));
+
+    expect(message).toBeUndefined();
+    expect(phone.phones.rpcRequests("agent_device.command")).toHaveLength(1);
+    expect(phone.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
   });
 });
 
