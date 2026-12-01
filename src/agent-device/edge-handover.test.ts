@@ -226,6 +226,59 @@ describe("the agent-device front under a handover credential", () => {
     expect(allocatesReceived(rig)).toHaveLength(1);
   });
 
+  it.each([
+    ["--device", { device: "iPhone 15" }],
+    ["--os", { osVersion: "18.0" }],
+    ["--image-tag", { imageTag: "tag" }],
+    ["--device-mode", { deviceMode: "slim" }],
+    ["--device-baseline", { deviceBaseline: "base" }],
+    ["--physical", { physical: true }],
+    ["--platform", { platform: "android" }],
+    ["--platform", { backend: "android-instance" }],
+    ["--udid", { udid: "not-the-address" }],
+    ["--serial", { serial: "not-the-address" }],
+  ])(
+    "B10: an open that names %s other than the handed-over lease's device is refused before anything is sent, and the next open works",
+    async (flag, extra) => {
+      const rig = await setUp();
+      const { secret } = await handedOver(rig);
+      await refused(
+        rig,
+        () => rpc(rig, "agent_device.lease.allocate", allocateParams(1, extra), { token: secret }),
+        `refused: the handed-over lease's device is already chosen; drop ${flag}`,
+      );
+      expect(allocatesReceived(rig)).toHaveLength(0);
+      await nextOpenWorks(rig, secret);
+    },
+  );
+
+  it.each([
+    ["its own platform", { platform: "ios" }],
+    ["its own backend and no platform", { backend: "ios-instance", platform: undefined }],
+    ["no platform", { platform: undefined }],
+    ["an unknown --target, which is not read", { target: "no-such-target" }],
+    ["its own address as udid", { udid: "ADDRESS" }],
+  ])(
+    "B10: an open that names %s attaches agent-device on the lease's device",
+    async (_name, extra) => {
+      const rig = await setUp();
+      const { grant, secret } = await handedOver(rig);
+      const params = { ...extra } as Record<string, unknown>;
+      if (params["udid"] === "ADDRESS") params["udid"] = grant.device.address;
+      const answer = await envelopeOf(
+        await rpc(rig, "agent_device.lease.allocate", allocateParams(1, params), { token: secret }),
+      );
+      expect(answer.result).toMatchObject({ ok: true });
+      const [opened] = allocatesReceived(rig);
+      expect(opened?.params).toMatchObject({
+        [addressField("ios")]: grant.device.address,
+        backend: "ios-instance",
+        platform: "ios",
+      });
+      expect(opened?.params).not.toHaveProperty("target");
+    },
+  );
+
   it("B10: while the first open waits, a second open is refused and a devices call shows only the handed-over lease's device", async () => {
     const racing = await setUp();
     const raced = await handedOver(racing);

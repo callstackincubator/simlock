@@ -146,6 +146,8 @@ function ruleLeaseKeys(check: Check, unit: Unit): void {
 }
 
 function rulePlatform(check: Check, unit: Unit): void {
+  // why: a handover identity's open is held to its lease's device by `attach`, which refuses another platform as I8's "device already chosen".
+  if (unit.kind === "allocate" && check.identity.scope !== undefined) return;
   for (const place of places(unit, true)) {
     const platform = place["platform"];
     if (!present(platform)) continue;
