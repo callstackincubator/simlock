@@ -495,6 +495,61 @@ describe("tool-guard.mjs", () => {
     expect(bash(command, "a1", "implementer")).toEqual(OK);
   });
 
+  describe("a reviewer's or a lens's git in the checkout its session works in", () => {
+    const shared = checkout("docs/x");
+    const own = checkout("docs/y");
+
+    it.each([
+      "git checkout -q --detach 6648896b8",
+      "git checkout -q -- src/core/device-root.ts",
+      "git switch -q main",
+      "git restore src/a.ts",
+      "git reset -q --hard origin/main",
+      "git clean -fd",
+      "git merge origin/main",
+      "git pull",
+      "gh pr checkout 1988",
+      `git -C ${shared} checkout -q main`,
+      `cd ${own} && cd ${shared} && git checkout .`,
+      `cd "$W" && cd ${shared} && git checkout .`,
+      "cd src; git checkout .",
+    ])("is refused: %s", (command) => {
+      mkdirSync(join(shared, "src"), { recursive: true });
+      for (const type of ["reviewer", "code-reviewer"]) {
+        const result = bash(command, "a1", type, { cwd: shared });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("the checkout your session and its hooks run from");
+      }
+    });
+
+    it.each([
+      "git show 6648896b8:src/a.ts",
+      "git diff main",
+      "git fetch -q origin",
+      `cd ${own} && git checkout .`,
+      `git -C ${own} checkout -q --detach HEAD`,
+      'cd "$W" && git checkout .',
+      'cd "$W" && cd src && git checkout .',
+      'git -C "$W" checkout .',
+      'cd "$W" && git -C src checkout .',
+      'grep -rn "git checkout" docs',
+    ])("is let through: %s", (command) => {
+      expect(bash(command, "a1", "reviewer", { cwd: shared })).toEqual(OK);
+    });
+
+    it("is let through where no checkout is", () => {
+      const cwd = slashed(mkdtempSync(join(tmpdir(), "tool-guard-plain-")));
+
+      expect(bash("git checkout -q main", "a1", "reviewer", { cwd })).toEqual(OK);
+    });
+
+    it("is another agent's to run: an implementer, a triager and the main session", () => {
+      expect(bash("git checkout -q main", "a1", "implementer", { cwd: shared })).toEqual(OK);
+      expect(bash("git switch -c bug/1-repro", "a1", "bug-triager", { cwd: shared })).toEqual(OK);
+      expect(bash("git checkout -q main", null, "", { cwd: shared })).toEqual(OK);
+    });
+  });
+
   it("lets the main session stash and rebase", () => {
     expect(bash("git stash push -u -m tag && git rebase origin/main", null)).toEqual(OK);
   });
