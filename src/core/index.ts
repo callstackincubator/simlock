@@ -25,6 +25,7 @@ export {
   checkChangeKeys,
   checkConfigFile,
   type ConfigChange,
+  isLiveChange,
 } from "./config-change.js";
 export {
   isPlain,

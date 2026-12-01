@@ -69,3 +69,14 @@ export function applyConfigChange(file: unknown, change: ConfigChange): Record<s
   }
   return copy;
 }
+
+/** why: ADR 0099 I23: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */
+export function isLiveChange(
+  keys: readonly string[],
+  rows: readonly { readonly key: string; readonly apply: "live" | "restart" }[],
+): boolean {
+  return keys.every((key) => {
+    const covered = rows.filter((row) => row.key === key || row.key.startsWith(`${key}.`));
+    return covered.length > 0 && covered.every((row) => row.apply === "live");
+  });
+}

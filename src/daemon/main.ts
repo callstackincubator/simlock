@@ -257,14 +257,6 @@ async function composeDaemon(
     filesystem,
     warn: (message) => configWarnings.push(message),
   });
-  const settings = createConfigSettings({
-    configPath,
-    dataDirectory,
-    filesystem,
-    layerOptions,
-    role,
-    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
-  });
   const logger =
     options.logger ??
     new JsonLinesLogger({
@@ -293,6 +285,15 @@ async function composeDaemon(
     eventBusLogger(logger),
     idGenerator,
   );
+  const settings = createConfigSettings({
+    configPath,
+    dataDirectory,
+    eventBus,
+    filesystem,
+    layerOptions,
+    role,
+    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
+  });
   const eventHistory = openEventHistory({
     clock,
     config,

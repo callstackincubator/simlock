@@ -608,7 +608,6 @@ describe("settings.set on a worker", () => {
     await change({
       "idle.deleteAfterMs": 240_000,
       "lease.maxTtlMs": 7_200_000,
-      "gateway.token": "tok-secret-93f1",
     });
     await change({ "lease.maxTtlMs": "soon" });
     await change({}, ["idle.deleteAfterMs"]);
@@ -619,9 +618,9 @@ describe("settings.set on a worker", () => {
     expect(await changes()).toEqual([
       { ...live, keys: ["idle.shutdownAfterMs"] },
       { ...restart, keys: ["log.level"] },
-      { ...restart, keys: ["idle.deleteAfterMs", "lease.maxTtlMs", "gateway.token"] },
+      { ...restart, keys: ["idle.deleteAfterMs", "lease.maxTtlMs"] },
       { ...live, keys: ["idle.deleteAfterMs"] },
     ]);
-    expect(JSON.stringify(await changes())).not.toContain("tok-secret-93f1");
+    expect(JSON.stringify(await changes())).not.toMatch(/7200000|240000|120000/);
   });
 });

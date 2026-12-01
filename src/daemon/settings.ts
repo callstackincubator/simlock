@@ -10,6 +10,7 @@ import {
   type ConfigLayerOptions,
   type DaemonMode,
   configFromLayers,
+  isLiveChange,
   isPlain,
   PROGRAM_SETTING_KEYS,
   readConfigFile,
@@ -17,6 +18,7 @@ import {
   settingsRows,
   valueAt,
 } from "../core/index.js";
+import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/index.js";
 import { errorMessage } from "../shared/index.js";
@@ -39,6 +41,7 @@ export interface Settings {
 export interface ConfigSettingsOptions {
   readonly configPath: string;
   readonly dataDirectory: string;
+  readonly eventBus: Pick<EventBus, "emit">;
   readonly filesystem: Filesystem;
   /** why: the options the config was loaded with at start, so a later read of the file means what a start would. */
   readonly layerOptions: ConfigLayerOptions;
@@ -162,7 +165,17 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
         `${JSON.stringify(changed, null, 2)}\n`,
         { mode: 0o600 },
       );
-      return { ...(await get()), removed: [] };
+      const answer = await get();
+      options.eventBus.emit(
+        "config.changed",
+        {
+          keys,
+          applied: isLiveChange(keys, answer.rows) ? "live" : "restart",
+          requesterId: caller.principal,
+        },
+        "daemon",
+      );
+      return { ...answer, removed: [] };
     },
   };
 }
