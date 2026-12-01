@@ -12,6 +12,7 @@ import {
 } from "../core/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/index.js";
+import { errorMessage } from "../shared/index.js";
 
 export interface SettingsAnswer {
   readonly rows: SettingsRow[];
@@ -48,7 +49,7 @@ function withoutKey(source: unknown, path: readonly string[]): unknown {
 
 // why: the loader's text names the offending header or value, and what an operator pasted under a secret key may be the credential itself; the answer keeps the key and drops the rest.
 function messageOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   const path = /^Invalid config value for "([^"]+)"/.exec(message)?.[1];
   if (
     path !== undefined &&
