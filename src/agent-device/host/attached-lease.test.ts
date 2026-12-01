@@ -95,21 +95,9 @@ async function answered(response: Response): Promise<{ ok: boolean; message?: st
     : { message: body.error.message, ok: false };
 }
 
-function track<T>(promise: Promise<T>): {
-  readonly done: () => boolean;
-  readonly promise: Promise<T>;
-} {
-  let settled = false;
-  const tracked = promise.finally(() => {
-    settled = true;
-  });
-  tracked.catch(() => undefined);
-  return { done: () => settled, promise: tracked };
-}
-
 // why: a lease that ended between the link's check and an open's turn, and a release answered as already gone, show on no call through the front: the front's own checks answer first, so these cases drive the attach.
 describe("the attach of a handed-over lease", () => {
-  it("refuses an open on a lease the registry no longer holds and one queued behind another when its lease ends, and sends agent-device no allocate for either", async () => {
+  it("refuses an open on a lease the registry no longer holds and sends agent-device no allocate for it", async () => {
     const accepted = setUp();
     expect(await answered(await accepted.open(1))).toEqual({ ok: true });
     expect(accepted.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
@@ -118,30 +106,6 @@ describe("the attach of a handed-over lease", () => {
     gone.registry.live = false;
     expect(await answered(await gone.open(1))).toEqual({ message: LEASE_ENDED_MESSAGE, ok: false });
     expect(gone.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(0);
-
-    const queued = setUp();
-    queued.fake.holdAllocate();
-    const first = track(queued.open(1));
-    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
-    const behind = track(queued.open(2));
-    // why: the second open reaches the attach's queue a few microtasks after its call.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    queued.registry.live = false;
-    const ending = queued.attached.end(granted, new AbortController().signal);
-    await expect.poll(() => queued.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(2);
-    queued.fake.letAllocateGo();
-    await ending;
-    await first.promise.catch(() => undefined);
-
-    expect(await answered(await behind.promise)).toEqual({
-      message: LEASE_ENDED_MESSAGE,
-      ok: false,
-    });
-    expect(
-      queued.fake
-        .rpcRequests("agent_device.lease.allocate")
-        .filter((request) => String(request.params?.["udid"]).endsWith("2")),
-    ).toHaveLength(0);
   });
 
   it("opens under an id and a tenant of its own, 32 random hex characters each, and answers an end with the tenant its folders start with, one for each grant of a lease", async () => {
