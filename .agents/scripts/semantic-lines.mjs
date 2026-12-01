@@ -6,12 +6,12 @@
 // another number, and the protocol range (protocol-bump-check.mjs checks that one).
 //
 // It reads lines, not syntax, so what it cannot tell apart it counts: a comment in a file that is
-// neither a script, shell nor YAML, and one whose lines start with no mark. The one miss is a
-// ` * ` line inside a template string.
+// neither a script, shell nor YAML, and one whose lines start with no mark. It misses code whose
+// line starts with a comment's mark: text in a template string or a heredoc, a `* b` continuation.
 import { execFileSync } from "node:child_process";
 
 const NUMBER_SET =
-  /^\s*(?:export )?(?:const )?["']?\w*(?:timeout|retr(?:y|ies)|[a-z]Ms\b|_MS\b)\w*["']?\s*[:=]\s*[\d_]+[,;]?$/i;
+  /^\s*(?:export )?(?:const )?["']?\w*(?:[Tt]imeout|TIMEOUT|[Rr]etr(?:y|ies)|RETR(?:Y|IES)|_MS\b)\w*["']?\s*[:=]\s*[\d_]+[,;]?$/;
 const PROTOCOL_SET = /^export const PROTOCOL_VERSION_RANGE\b.*\{ min: \d+, max: \d+ \};$/;
 const COMMENT = [
   [
@@ -31,7 +31,11 @@ export function semanticLines({ cwd, previous, head, base }) {
     const prefixes = ["--src-prefix=a/", "--dst-prefix=b/"];
     const range = [head, `^${previous}`, `^${base}`];
     const options = { cwd, encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" };
-    log = execFileSync("git", ["log", ...how, ...prefixes, ...range], options);
+    log = execFileSync(
+      "git",
+      ["-c", "merge.conflictStyle=merge", "log", ...how, ...prefixes, ...range],
+      options,
+    );
   } catch {
     return null;
   }
@@ -74,7 +78,12 @@ function codeLines(path, removed, added) {
   return lines.filter((l) => !comment.test(l));
 }
 
-const opened = (lines) => lines.join("\n").split("/*").length - lines.join("\n").split("*/").length;
+// why: only a line that starts with a mark opens or ends a block; `src/*.ts` in a comment does not.
+const opened = (lines) => {
+  const marks = lines.map((l) => l.trim());
+  const opens = marks.filter((l) => /^\{?\/\*/.test(l) && !l.includes("*/"));
+  return opens.length - marks.filter((l) => l.startsWith("*") && l.includes("*/")).length;
+};
 
 const onlyNumbers = (removed, added) =>
   removed.length === added.length &&

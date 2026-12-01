@@ -71,12 +71,13 @@ function reviewerRun(
 }
 
 interface Fix {
+  readonly original?: Record<string, string>;
   readonly merged?: Record<string, string>;
   readonly resolved?: Record<string, string>;
   readonly removed?: string;
 }
 
-// why: one fix commit on a branch off main. `merged` is what main gained and the branch merged
+// why: one fix commit on a branch off main, which starts from `original`. `merged` is what main gained and the branch merged
 // since the previous check, `resolved` how it resolved the conflict, `removed` a file the fix deletes.
 function fixBranch(before: Record<string, string>, after: Record<string, string>, given: Fix) {
   const dir = mkdtempSync(join(tmpdir(), "report-guard-fix-"));
@@ -95,7 +96,8 @@ function fixBranch(before: Record<string, string>, after: Record<string, string>
     return git("rev-parse", "HEAD");
   };
   git("init", "-q", "-b", "main");
-  const root = commit({ "README.md": "# Base\n" });
+  git("config", "merge.conflictStyle", "zdiff3");
+  const root = commit({ "README.md": "# Base\n", ...given.original });
   git("switch", "-q", "-c", "task");
   const previous = commit(before);
   git("switch", "-q", "main");
@@ -348,8 +350,14 @@ describe("report-guard.mjs", () => {
     ["a comment", { "src/a.ts": "// b\nexport const a = 1;\n" }],
     ["a comment block", { "src/a.ts": "/**\n * b\n */\nexport const a = 1;\n" }],
     ["a Markdown file", { "docs/a.md": "const a = 2;\n" }],
+    ["a comment that names a glob", { "src/a.ts": "// src/*.ts\nexport const a = 1;\n" }],
+    ["a comment that names a folder glob", { "src/a.ts": "// src/*/a\nexport const a = 1;\n" }],
+    ["a one-line block comment", { "src/a.ts": "/* b */\nexport const a = 1;\n" }],
+    ["a timeout option's number", { "src/o.ts": "  timeoutMs: 20,\n" }],
+    ["a shell comment that names a glob", { "a.sh": "# reads src/*.ts\nrun 1\n" }],
     ["a comment in a shell script", { "a.sh": "# two\nrun 1\n" }],
     ["the lockfile", { "pnpm-lock.yaml": "lockfileVersion: 10\n" }],
+    ["a delay's number", { "src/d.ts": "  WAIT_MS: 20,\n" }],
     ["a timeout's number", { "src/t.ts": "const WAIT_TIMEOUT = 2_000;\n" }],
     [
       "the protocol's number",
@@ -363,6 +371,8 @@ describe("report-guard.mjs", () => {
       ...CODE,
       "a.sh": "# one\nrun 1\n",
       "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
+      "src/d.ts": "  WAIT_MS: 10,\n",
+      "src/o.ts": "  timeoutMs: 10,\n",
       "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 7, max: 7 };\n",
       "ci.yml": "a:\n  retries: 2\n",
     };
@@ -378,6 +388,9 @@ describe("report-guard.mjs", () => {
     ["a generator method", { "src/g.ts": "*next() {}\n" }],
     ["a number beside a timeout's", { "src/u.ts": "const TIMEOUT = 1, n = 3;\nb(1).retry = 2;\n" }],
     ["a number before a retry's", { "src/u.ts": "const TIMEOUT = 1, n = 2;\nb(2).retry = 2;\n" }],
+    ["a number whose name ends in ms", { "src/i.ts": "maxItems: 20,\n" }],
+    ["a limit that is no timeout", { "src/c.ts": "const CAP_CLAIMS = 5;\n" }],
+    ["a time in an expected value", { "src/m.ts": "startMs: 2,\n" }],
     ["an assertion on a timeout's number", { "src/t.ts": "expect(timeoutMs).toBe(1);\n" }],
     ["code after a comment", { "src/a.ts": "/* c */ f();\nexport const a = 1;\n" }],
     ["code after a comment's end", { "src/a.ts": "/*\n */ f();\nexport const a = 1;\n" }],
@@ -391,6 +404,9 @@ describe("report-guard.mjs", () => {
     const before = {
       ...CODE,
       "a.sh": "#!/bin/sh\nrun 1\n",
+      "src/i.ts": "maxItems: 10,\n",
+      "src/c.ts": "const CAP_CLAIMS = 2;\n",
+      "src/m.ts": "startMs: 1,\n",
       "src/u.ts": "const TIMEOUT = 1, n = 2;\nb(1).retry = 2;\n",
       "ci.yml": "a:\n  timeout-minutes: 5\n",
       "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
@@ -411,10 +427,11 @@ describe("report-guard.mjs", () => {
   });
 
   it("asks for a lens over a conflict the merge resolved by hand, and for none when it kept both sides", () => {
+    const original = { "src/a.ts": "export const z = 1;\n" };
     const ours = { "src/a.ts": "export const a = 1;\n" };
     const merged = { "src/a.ts": "export const b = 1;\n" };
     const merge = (text: string) =>
-      fixCheck(ours, {}, { merged, resolved: { "src/a.ts": text } })([]);
+      fixCheck(ours, {}, { original, merged, resolved: { "src/a.ts": text } })([]);
 
     expect(merge("export const a = 1;\nexport const b = 1;\n")).toBe("");
     expect(JSON.parse(merge("export const a = 1;\nexport const b = 2;\n")).reason).toContain(
@@ -442,7 +459,10 @@ describe("report-guard.mjs", () => {
     const missing = (what: string) =>
       fixCheck(CODE, CHANGED, { prompt: `\nmissing: incomplete — ${what} did not run` })([]);
     expect(missing("the claims lens")).toBe("");
-    expect(JSON.parse(missing("the code lens")).decision).toBe("block");
+    expect(missing("the claims lens on the code's comments and test titles")).toBe("");
+    for (const lens of ["the code lens", "the code and claims lenses", "the code review"]) {
+      expect(JSON.parse(missing(lens)).decision).toBe("block");
+    }
     const report = `PR: #65  Round: fix-check  Kind: full  Commit: 79cb205\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
     expect(stop("reviewer", report, reviewerRun("fix-check", [], [], "\nprevious: 1234567"))).toBe(
       "",

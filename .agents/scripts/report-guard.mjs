@@ -166,8 +166,11 @@ function owedBy(run) {
   if (["1", "2"].includes(run.round)) {
     return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
   }
-  // why: such a rerun starts only the lenses its line names.
-  if (/^missing:(?!.*\b(?:code|tests?|behaviou?r)\b)/im.test(run.prompt)) return null;
+  // why: such a rerun starts only the lenses its line names, "the code and claims lenses".
+  if (
+    /^missing:(?!.*\b(?:code|tests?|behaviou?r)\b(?:.{0,20}\blens|[ -]review))/im.test(run.prompt)
+  )
+    return null;
   if (run.lenses.includes("code")) return null;
   const range = fixRange(run);
   const changed = Object.entries((range && semanticLines(range)) ?? {});
