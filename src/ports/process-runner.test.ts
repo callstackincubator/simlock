@@ -821,9 +821,15 @@ describe("NodeProcessRunner", () => {
   // why: the exit grace is a timer in the runner, so these two tests run it on a fake clock:
   // a real one would also count the time a loaded host takes to start the child or the
   // grandchild. Only `setTimeout`, `clearTimeout` and `Date` are faked; the children are real.
-  // The grandchildren exit on their own after 30 s, so a failed test leaves nothing running.
+  // Each grandchild exits on its own after 30 s, so a failed test leaves nothing running.
   async function untilGraceIsArmed(): Promise<void> {
-    while (vi.getTimerCount() === 0) await new Promise((resolve) => setImmediate(resolve));
+    // why: the wait is on the real clock (`performance` is not faked) so that a grace which is
+    // never armed fails with this message instead of vitest's bare timeout.
+    const giveUpAt = performance.now() + 3_000;
+    while (vi.getTimerCount() === 0) {
+      if (performance.now() > giveUpAt) throw new Error("the exit grace was never armed");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
   }
 
   async function settledAfter(handle: { wait(): Promise<unknown> }, ms: number): Promise<boolean> {
@@ -847,7 +853,12 @@ describe("NodeProcessRunner", () => {
 
   it("settles wait() when a detached grandchild keeps the stdio pipe open after the process exits", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const dir = mkdtempSync(join(tmpdir(), "simlock-runner-"));
     const runner = new NodeProcessRunner({ exitGraceMs: 100 });
+    // why: The child waits for the test's `go` file before it exits, so the runner has already
+    // captured the pid line when `exit` arrives. Under load `exit` can otherwise come first,
+    // and the late chunk restarts the grace window -- correct behaviour, but it moves the
+    // moment this test asserts on.
     // why: The child forks its own detached grandchild that inherits our pipe's write
     // end, prints the grandchild's pid, then exits immediately -- reproducing the
     // real defect, where a surviving grandchild silences `close` even though the
@@ -862,7 +873,9 @@ describe("NodeProcessRunner", () => {
           });
           grandchild.unref();
           require("node:fs").writeSync(1, String(grandchild.pid) + "\\n");
-          process.exit(3);
+          setInterval(() => {
+            if (require("node:fs").existsSync(${JSON.stringify(join(dir, "go"))})) process.exit(3);
+          }, 5);
         `,
     ]);
 
@@ -870,6 +883,7 @@ describe("NodeProcessRunner", () => {
     try {
       const lines = handle.stdout[Symbol.asyncIterator]();
       grandchildPid = Number((await lines.next()).value);
+      writeFileSync(join(dir, "go"), "");
       await untilGraceIsArmed();
 
       expect(await settledAfter(handle, 99), "settled before the 100 ms exit grace ended").toBe(
@@ -882,6 +896,7 @@ describe("NodeProcessRunner", () => {
     } finally {
       vi.useRealTimers();
       killQuietly(grandchildPid);
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -898,10 +913,11 @@ describe("NodeProcessRunner", () => {
       const { existsSync } = require("node:fs");
       const dir = process.argv[1];
       let n = 0;
+      setTimeout(() => process.exit(0), 30_000);
       const t = setInterval(() => {
         if (!existsSync(dir + "/" + n)) return;
         console.log("chunk-" + n);
-        if (++n === 6) { clearInterval(t); setTimeout(() => {}, 30_000); }
+        if (++n === 6) clearInterval(t);
       }, 5);
     `;
     const handle = runner.spawn(process.execPath, [
