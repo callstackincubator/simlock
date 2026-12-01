@@ -11,6 +11,7 @@ import {
   type DaemonMode,
   configFromLayers,
   isPlain,
+  PROGRAM_SETTING_KEYS,
   readConfigFile,
   SECRET_SETTING_KEYS,
   settingsRows,
@@ -118,7 +119,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
 
   return {
     get,
-    async set(input) {
+    async set(input, caller) {
       const keys = [...Object.keys(input.set), ...input.unset];
       const refuse = (error: unknown): never => {
         if (!(error instanceof ConfigError)) throw error;
@@ -131,10 +132,23 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       }
       let changed: Record<string, unknown> = {};
       try {
-        changed = applyConfigChange(
-          await readConfigFile(options.filesystem, options.configPath),
-          input,
-        );
+        const before = await readConfigFile(options.filesystem, options.configPath);
+        changed = applyConfigChange(before, input);
+        // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
+        const program =
+          caller.via === "socket"
+            ? undefined
+            : PROGRAM_SETTING_KEYS.find(
+                (key) =>
+                  JSON.stringify(valueAt(before, key.split("."))) !==
+                  JSON.stringify(valueAt(changed, key.split("."))),
+              );
+        if (program !== undefined) {
+          throw new DispatchError(
+            "FORBIDDEN",
+            `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
+          );
+        }
         checkConfigFile(changed, options.layerOptions);
       } catch (error: unknown) {
         if (!(error instanceof ConfigError)) throw error;

@@ -19,7 +19,7 @@ export const SECRET_SETTING_KEYS: readonly string[] = [
 ];
 
 /** why: the keys that name a program the daemon runs; changed on the machine only (ADR 0099 §5). */
-const PROGRAM_SETTING_KEYS: readonly string[] = [
+export const PROGRAM_SETTING_KEYS: readonly string[] = [
   "gateway.admission.command",
   "capabilities.agent-device.command",
 ];
