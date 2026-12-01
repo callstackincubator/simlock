@@ -74,7 +74,8 @@ other key waits for a restart. Adding a key is a code change with a test.
 `gateway.token`, `gateway.headers` and `gateway.alerts.destinations`, the
 keys `redactConfig` masks, are read as set or not set. No settings answer,
 event, log line or error carries a value. The one exception is unchanged:
-`config.get` with `showSecrets: true` still returns them over the socket.
+`config.get` with `showSecrets: true` still returns them to any
+`admin` caller, on the local socket or a remote admin session.
 
 ### 5. A key that names a program is changed on the machine only
 
