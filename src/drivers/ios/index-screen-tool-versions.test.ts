@@ -38,44 +38,61 @@ describe("IosSimctlDriver screen capture commands", () => {
     enrolledApps: [],
     physical: true,
   } as const;
+  const simulatorDevice = {
+    ...physicalDevice,
+    address: "UDID-S",
+    deviceId: "UDID-S",
+    physical: false,
+  } as const;
   const settings = { bitrateKbps: 1_500, fps: 30, maxDimension: 720 };
 
-  // why: the daemon hands the driver its packaged programs; `drivers.ios.deviceCaptureCommand`
-  // replaces only the physical iPhone's program, and an empty string counts as unset exactly as
-  // `screenCaptureCommand` does, so one mistaken `""` does not turn iPhone streams off.
+  // why: the daemon hands the driver its packaged programs, and a config file that still sets one of the two retired keys loads but changes nothing (ADR 0099 §5).
   it.each([
-    ["the configured program", "/worker/custom-device-capture", "/worker/custom-device-capture"],
-    ["the daemon's program when unset", undefined, "/dist/bin/simlock-device-capture"],
-    ["the daemon's program when set empty", "", "/dist/bin/simlock-device-capture"],
-  ] as const)("a physical iPhone's stream starts %s", async (_claim, configured, expected) => {
-    const filesystem = new MemoryFilesystem();
-    await filesystem.mkdirp("/worker");
-    await filesystem.mkdirp("/dist/bin");
-    await filesystem.writeFileAtomic("/worker/custom-device-capture", "");
-    await filesystem.writeFileAtomic("/dist/bin/simlock-device-capture", "");
-    const launcher = new FakeBytePipeLauncher();
-    const driver = await IosSimctlDriver.create({
-      database: await memorySourceDatabase(),
-      clock: new FakeClock(),
-      driverConfig: configured === undefined ? {} : { deviceCaptureCommand: configured },
-      filesystem,
-      idGenerator: { generate: () => "device-1" },
-      instanceId,
-      processRunner: new ScriptedProcessRunner([]),
-      screenCapture: {
-        baseEnvironment: { PATH: "/usr/bin" },
-        command: "/dist/bin/simlock-screen-capture",
-        deviceCommand: "/dist/bin/simlock-device-capture",
-        launcher,
-      },
-      simlockHome: "/home/.simlock",
-    });
+    [
+      "a physical iPhone's stream",
+      "deviceCaptureCommand",
+      physicalDevice,
+      "/dist/bin/simlock-device-capture",
+    ],
+    [
+      "a simulator's stream",
+      "screenCaptureCommand",
+      simulatorDevice,
+      "/dist/bin/simlock-screen-capture",
+    ],
+  ] as const)(
+    "%s starts the packaged program, whatever drivers.ios.%s says",
+    async (_claim, key, device, expected) => {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp("/worker");
+      await filesystem.mkdirp("/dist/bin");
+      await filesystem.writeFileAtomic("/worker/custom-capture", "");
+      await filesystem.writeFileAtomic("/dist/bin/simlock-screen-capture", "");
+      await filesystem.writeFileAtomic("/dist/bin/simlock-device-capture", "");
+      const launcher = new FakeBytePipeLauncher();
+      const driver = await IosSimctlDriver.create({
+        database: await memorySourceDatabase(),
+        clock: new FakeClock(),
+        driverConfig: { [key]: "/worker/custom-capture" },
+        filesystem,
+        idGenerator: { generate: () => "device-1" },
+        instanceId,
+        processRunner: new ScriptedProcessRunner([]),
+        screenCapture: {
+          baseEnvironment: { PATH: "/usr/bin" },
+          command: "/dist/bin/simlock-screen-capture",
+          deviceCommand: "/dist/bin/simlock-device-capture",
+          launcher,
+        },
+        simlockHome: "/home/.simlock",
+      });
 
-    const capture = driver.screenCapture;
-    if (capture === undefined) throw new Error("the driver offers no screen capture");
-    await capture.open(physicalDevice, settings, new AbortController().signal);
-    expect(launcher.starts.map((start) => start.command)).toEqual([expected]);
-  });
+      const capture = driver.screenCapture;
+      if (capture === undefined) throw new Error("the driver offers no screen capture");
+      await capture.open(device, settings, new AbortController().signal);
+      expect(launcher.starts.map((start) => start.command)).toEqual([expected]);
+    },
+  );
 });
 
 describe("IosSimctlDriver defaultModels", () => {
