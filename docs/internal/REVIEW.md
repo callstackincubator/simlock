@@ -68,7 +68,11 @@ separate worktrees for probes; do not share findings until synthesis.
 ## Synthesis and convergence
 
 Assign stable PR-local IDs (R1, R2, ...) by defect class, affected contract
-and failure mechanism, not line number. Deduplicate across lenses before
+and failure mechanism, not line number. A site its fix missed keeps the
+finding's ID; a site of the same mechanism no check named before gets a new
+ID, and its Fix line ends `sibling of R<n>`: the fix run then makes the
+mechanism hold in one place instead of patching that site
+(`implement-fix.md`). Deduplicate across lenses before
 verification. Verify each distinct defect once with source evidence or a
 focused reproducer. A candidate in a safety class (data a user owns
 deleted or overwritten, files Simlock did not write touched, a credential
@@ -104,12 +108,15 @@ records `verified by: coordinator` with the hunks in the ledger, and
 reports. One semantic hunk among them sends only the lens that hunk
 reaches.
 
-There is one full round, one targeted round 2, and one final targeted
-fix-check. Count every invocation, including that fix-check. After the cap,
-any unresolved blocking finding or unchecked semantic fix parks the PR in
+There is one full round, one targeted round 2, and a targeted fix-check
+while one is owed. Count every invocation. The cap is two fix-checks on
+review findings, the second only with no Spec needs open. Past it, three
+more run while no finding but a claims one was also open at the check
+before, and two more again while every open finding is a claims one. `deliver-step.mjs`
+counts them; a restart after a park starts the count again. After that, any
+unresolved blocking finding or unchecked semantic fix parks the PR in
 draft with the ledger; a maintainer decides the next action. Pure mechanical
 edits may be verified by the coordinator without another lens invocation.
-One extension, once per PR: at the cap, when every open finding has a Fix line and no Spec needs is open, one more fix run and fix-check come before the park.
 No note starts a round unless evidence establishes a blocking defect. Notes go out once, after the last check.
 
 Every reviewer reports `Assessment: complete` or `Assessment: incomplete`
@@ -117,7 +124,9 @@ with the missing scope/reason. Budget exhaustion is incomplete coverage,
 not a defect and not F0/pass. Stop, preserve findings and escalate the
 missing assessment. The coordinator and PR body also carry Assessment;
 no incomplete assessment may be marked ready or merged.
-A round 1 or 2 incomplete with no lens started runs once more (`deliver-step.mjs`).
+An incomplete check runs once more: only the missing scope when a lens ran
+and the head has not moved, else whole (`deliver-step.mjs`). The second
+incomplete one parks.
 
 ## Measurement
 

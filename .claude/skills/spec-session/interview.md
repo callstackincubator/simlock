@@ -52,8 +52,8 @@ brings a claim about what code, another tool, the OS or a browser does
 today, start a `spec-explorer` on it with `run_in_background: true` and
 ask the next round without waiting; batch claims about one area. Another
 tool is read in its source at the version `toolchain.md` names, never its
-docs or memory. A claim only a run can settle (a simulator, a CLI) is run,
-by you or a helper, before the design rests on it. A `brief` asks no
+docs or memory, and run, by you or a helper, before the design rests on
+what it does. A `brief` asks no
 claim: it settles each one before it posts.
 
 ## ADRs
