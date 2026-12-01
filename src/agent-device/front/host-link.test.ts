@@ -17,7 +17,7 @@ const handover: Identity = {
   via: "token",
 };
 
-function registryOf(physical: boolean): ModuleRegistryView {
+function registryOf(physical: boolean, requesterId = "coordinator"): ModuleRegistryView {
   return {
     snapshot: {
       devices: [
@@ -34,7 +34,7 @@ function registryOf(physical: boolean): ModuleRegistryView {
           grantedAt: 1_000,
           id: "lse_1",
           ownerId: "tok_one",
-          requesterId: "coordinator",
+          requesterId,
           ttlDeadline: 10_000,
           ttlMs: 9_000,
         },
@@ -43,7 +43,7 @@ function registryOf(physical: boolean): ModuleRegistryView {
   } as unknown as ModuleRegistryView;
 }
 
-function link(physical: boolean) {
+function link(physical: boolean, requesterId?: string) {
   const simulators = new FakeAgentDevice();
   const phones = new FakeAgentDevice();
   return {
@@ -52,7 +52,7 @@ function link(physical: boolean) {
         phones: new AgentDeviceHost(phones, ["android"]),
         simulators: new AgentDeviceHost(simulators, ["android"]),
       },
-      registryOf(physical),
+      registryOf(physical, requesterId),
     ),
     phones,
     simulators,
@@ -132,5 +132,31 @@ describe("the routed link's call on a handed-over lease", () => {
 
     expect(message).toBe("lease ended by simlock; run disconnect, then open");
     expect(owned.simulators.rpcRequests("agent_device.command")).toHaveLength(0);
+  });
+});
+
+const owner: Identity = {
+  ambient: false,
+  name: "owner",
+  principal: "tok_one",
+  role: "agent",
+  via: "token",
+};
+
+describe("the routed link's memory of which daemon a lease uses", () => {
+  it("forgets a phone lease only when the grant that ended is the one it remembered, so a late end of an earlier grant leaves a regranted lease's phone role", async () => {
+    const phone = link(true, "lse_1");
+    phone.phones.setUnavailable("phone daemon stopped");
+    phone.link.adoptable(owner);
+
+    phone.link.forget("lse_1", 999);
+    const kept = await phone.link.status("lse_1", owner);
+
+    expect(kept).toMatchObject({
+      reason: "phone daemon: phone daemon stopped",
+      state: "unavailable",
+    });
+    phone.link.forget("lse_1", 1_000);
+    expect((await phone.link.status("lse_1", owner)).state).toBe("running");
   });
 });

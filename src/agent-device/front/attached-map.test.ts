@@ -30,4 +30,17 @@ describe("the attached map", () => {
     expect(map.get(again)).toBe(second);
     expect(map.begin(base, grant)).toBeDefined();
   });
+
+  it("drops an entry only for the open that made it: a late reply of an earlier open leaves the newer open's entry", () => {
+    const map = new AttachedMap();
+    const earlier = map.begin(base, grant);
+    map.drop(grant, earlier?.scoped as never);
+    const newer = map.begin(base, grant);
+
+    map.drop(grant, earlier?.scoped as never);
+
+    expect(map.get(grant)).toBe(newer);
+    map.drop(grant, newer?.scoped as never);
+    expect(map.get(grant)).toBeUndefined();
+  });
 });
