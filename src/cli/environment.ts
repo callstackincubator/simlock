@@ -390,10 +390,7 @@ export function buildCliEnvironment(
     connector: IpcConnector,
     resolveCredential: () => Promise<string | undefined>,
   ): Promise<SimlockAdminClient> => {
-    const [{ connectSimlockAdmin }, { resolveDaemonSocketPath }] = await Promise.all([
-      import("../admin/index.js"),
-      import("../ports/index.js"),
-    ]);
+    const { resolveDaemonSocketPath } = await import("../ports/index.js");
     // why: Resolved here rather than once during construction, because it can throw: a
     // `SIMLOCK_HOME` whose socket path exceeds the platform limit is a `SocketPathTooLongError`.
     // Every consumer of this path is behind a command already inside `runCli`'s own try, where
@@ -402,6 +399,8 @@ export function buildCliEnvironment(
     const connection = await connector.connect(
       resolveDaemonSocketPath(dataDirectory, ports.hostPlatform),
     );
+    // why: loaded once a daemon answered, so `config set` with no daemon running (an absent endpoint) loads no client.
+    const { connectSimlockAdmin } = await import("../admin/index.js");
     const credential = await resolveCredential();
     return connectSimlockAdmin({
       connection,
@@ -455,6 +454,7 @@ export function buildCliEnvironment(
     filesystem,
     connectAdmin: (resolveCredential, options) => autoLaunch.connect(resolveCredential, options),
     connectExistingAdmin: (resolveCredential) => connect(ipc, resolveCredential),
+    isDaemonAbsent: isUnavailable,
     daemonEndpointPresent: async () => {
       const { isEndpointAbsent, isPipeEndpoint, resolveDaemonSocketPath } =
         await import("../ports/index.js");

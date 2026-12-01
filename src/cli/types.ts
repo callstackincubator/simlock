@@ -99,6 +99,8 @@ export interface CliEnvironment {
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,
   ) => Promise<SimlockAdminClient>;
+  /** why: only a refused or missing endpoint proves no daemon is there; `config set` then writes the file itself (ADR 0099 §1). */
+  readonly isDaemonAbsent: (error: unknown) => Promise<boolean>;
   /** why: a daemon stopping refuses connections while it still holds its socket; the endpoint going away is the proof it is gone. */
   readonly daemonEndpointPresent: () => Promise<boolean>;
   readonly adminTokenFromEnv?: string;

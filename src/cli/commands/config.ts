@@ -51,9 +51,17 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const [key, rawValue, ...extra] = values.positionals;
     if (key === undefined || rawValue === undefined || extra.length > 0)
       throw new UsageError("Usage: simlock config set <key> <value>");
+    const value = parseConfigValue(rawValue);
+    const answer = await setThroughDaemon(context, key, value);
+    if (answer !== undefined) {
+      environment.stdout.write(
+        `Updated ${key} in ${environment.configPath}; ${answer.live ? "applied now" : "takes effect on daemon restart"}.\n`,
+      );
+      return 0;
+    }
     const config = await environment.readConfigFile();
     const removedRetiredKey = dropRetiredEventLogKey(config);
-    writeConfigValue(config, key, parseConfigValue(rawValue));
+    writeConfigValue(config, key, value);
     try {
       await environment.validateConfig(config);
     } catch (error: unknown) {
@@ -77,6 +85,28 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   throw new UsageError(`Unknown config command: ${String(command)}`);
+}
+
+/** why: ADR 0099 §1: with a daemon running only it writes the file; none running (no endpoint) leaves the write to the CLI, and any other failure is the command's. */
+async function setThroughDaemon(
+  { environment, token }: CommandContext,
+  key: string,
+  value: unknown,
+): Promise<{ readonly live: boolean } | undefined> {
+  let client;
+  try {
+    client = await connectDaemonClient(environment, token, { launch: false });
+  } catch (error: unknown) {
+    if (await environment.isDaemonAbsent(error)) return undefined;
+    throw error;
+  }
+  try {
+    const { rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
+    const { isLiveChange } = await import("../../core/index.js");
+    return { live: isLiveChange([key], rows) };
+  } finally {
+    await client.close();
+  }
 }
 
 function dropRetiredEventLogKey(config: Record<string, unknown>): boolean {
