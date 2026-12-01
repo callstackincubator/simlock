@@ -144,7 +144,10 @@ const lostReplies = [
   },
 ];
 
-async function lostReplyOpen(lose: (fake: Rig["fake"]) => void): Promise<void> {
+async function lostReplyOpen(
+  lose: (fake: Rig["fake"]) => void,
+  next: Record<string, unknown> = {},
+): Promise<void> {
   const lost = await setUp();
   const mute = await handedOver(lost);
   lose(lost.fake);
@@ -153,7 +156,10 @@ async function lostReplyOpen(lose: (fake: Rig["fake"]) => void): Promise<void> {
   expect(lost.fake.leases.has(openId(lost, 1))).toBe(false);
   expect(opensOf(lost, 1)).toHaveLength(2);
   expect(released(lost, 1)).toHaveLength(1);
-  await nextOpenWorks(lost, mute.secret);
+  const retried = await rpc(lost, "agent_device.lease.allocate", allocateParams(9, next), {
+    token: mute.secret,
+  });
+  expect((await envelopeOf(retried)).result).toMatchObject({ ok: true });
 }
 
 const restoring = `${notAvailable}the lease is being restored after an agent-device restart; try again`;
@@ -356,9 +362,10 @@ describe("the agent-device front under a handover credential", () => {
   );
 
   it.each(lostReplies)(
-    "B10: an open whose reply is lost ($name) is released once and the next open works",
+    "B10: an open whose reply is lost ($name) is released once and the next open works, from the same client id or another",
     async ({ lose }) => {
       await lostReplyOpen(lose);
+      await lostReplyOpen(lose, { clientId: "client-2" });
     },
   );
 
@@ -522,6 +529,12 @@ describe("the agent-device front under a handover credential", () => {
     await expect.poll(() => upload.done(), { timeout: 5_000 }).toBe(true);
     expect((await upload.promise).status).toBe(200);
     expect(lastTenant()).toBe(tenant);
+    // why: the proxy confines diagnostics to sessions under the caller's tenant, which is the attach's.
+    await send(rig, `/sessions/${String(tenant)}:s1/requests/r1/diagnostics`, token);
+    expect(rig.fake.requests.at(-1)?.path).toBe(
+      `/sessions/${String(tenant)}:s1/requests/r1/diagnostics`,
+    );
+    expect(lastTenant()).toBe(tenant);
     await forwarded(rig, () => runCommand(rig, "session_list", undefined, {}, token));
     expect(lastTenant()).toBe(tenant);
     await forwarded(rig, () =>
@@ -651,6 +664,10 @@ describe("the agent-device front under a handover credential", () => {
     await expect
       .poll(() => rig.fake.rpcRequests("agent_device.lease.release").length, { timeout: 5_000 })
       .toBe(before + 1);
+    // why: the end's own release names the attach's tenant and its lease session, as the open and the heartbeat do (X38).
+    const sent = rig.fake.rpcRequests("agent_device.lease.release").at(-1);
+    expect(sent?.tenant).toBe(tenant);
+    expect(sent?.params).toMatchObject({ session: `${tenant}:lease`, tenantId: tenant });
     await expect
       .poll(async () => await Promise.all(made.map((path) => rig.filesystem.exists(path))), {
         timeout: 5_000,
@@ -923,6 +940,16 @@ describe("the agent-device front under a handover credential", () => {
         dropped: true,
       },
       {
+        name: "agent-device answers LEASE_NOT_FOUND",
+        before: (rig: Rig) =>
+          rig.fake.failNextRelease({
+            code: "UNAUTHORIZED",
+            details: { reason: "LEASE_NOT_FOUND" },
+            message: "lease not found",
+          }),
+        dropped: true,
+      },
+      {
         name: "agent-device answers something that is not a reply",
         before: (rig: Rig) => rig.fake.answerNextReleaseWith(badGateway),
         dropped: false,
@@ -1007,6 +1034,81 @@ describe("the agent-device front under a handover credential", () => {
     expect(rig.fake.leases.has(attachedId)).toBe(true);
     expect(released(rig, 1)).toHaveLength(0);
     expect(await rig.filesystem.exists(kept)).toBe(true);
+  });
+
+  it("B12: the owner's release while a command runs waits for agent-device's release past 10 s, then removes the folders behind the tenant", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    await opens(rig, secret, 1);
+    const attachedId = openId(rig, 1);
+    const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
+    const folder = join(sessions, `${opensOf(rig, 1)[0]?.tenant}_lease`);
+    await rig.filesystem.mkdirp(folder);
+    rig.fake.holdCommand();
+    const running = track(runCommand(rig, "snapshot", attachedId, {}, { token: secret }));
+    await expect.poll(() => rig.fake.rpcRequests("agent_device.command").length).toBe(1);
+
+    await rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: grant.lease.id },
+      sessionFor(principals.one),
+    );
+    await expect.poll(() => released(rig, 1).length).toBe(1);
+    await advance(rig, 15_000);
+
+    // why: nothing but leasing's own signal cuts the wait, so agent-device's release is still waiting past 10 s and the folders are still there.
+    expect(rig.fake.abortedReleases).toEqual([]);
+    expect(await rig.filesystem.exists(folder)).toBe(true);
+    rig.fake.releaseCommand();
+    await running.promise.catch(() => undefined);
+    await expect.poll(() => rig.filesystem.exists(folder), { timeout: 5_000 }).toBe(false);
+    expect(rig.fake.leases.has(attachedId)).toBe(false);
+  });
+
+  it("B12: the end of a handed-over lease removes the folders behind its tenant after agent-device restarted, and another lease's folders stay, as do the folders of a session named like one", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    await opens(rig, secret, 1);
+    const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
+    const tenant = opensOf(rig, 1)[0]?.tenant;
+    // why: a session the CLI names as another lease's folder is still `<tenant>_<name>`, so it is this lease's to remove, and the other lease's folder is not.
+    const made = [join(sessions, `${tenant}_lease`), join(sessions, `${tenant}_${hex(7)}_lease`)];
+    const others = [join(sessions, `${hex(7)}_lease`)];
+    for (const path of [...made, ...others]) await rig.filesystem.mkdirp(path);
+    rig.fake.restart();
+
+    await rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: grant.lease.id },
+      sessionFor(principals.one),
+    );
+
+    await expect
+      .poll(async () => await Promise.all(made.map((path) => rig.filesystem.exists(path))), {
+        timeout: 5_000,
+      })
+      .toEqual([false, false]);
+    expect(await rig.filesystem.exists(others[0] as string)).toBe(true);
+  });
+
+  it("B12: the end of a handed-over lease succeeds when the daemon's sessions folder is missing", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    await opens(rig, secret, 1);
+    const sessions = join(dirname(rig.stateDbPath), "agent-device", "sessions");
+    expect(await rig.filesystem.exists(sessions)).toBe(false);
+
+    await rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: grant.lease.id },
+      sessionFor(principals.one),
+    );
+
+    await expect.poll(() => released(rig, 1).length).toBe(1);
+    expect(await leases(rig)).toEqual([]);
+    expect((await runCommand(rig, "snapshot", openId(rig, 1), {}, { token: secret })).status).toBe(
+      401,
+    );
   });
 
   it("B12: the worker forgets a handed-over lease's attached entry, by lease id and grant, when the lease ends, with no open after it", async () => {
