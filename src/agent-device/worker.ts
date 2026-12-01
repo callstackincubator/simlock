@@ -24,6 +24,7 @@ import {
   disposeAgentDeviceEdge,
   type AgentDeviceFrontParts,
 } from "./front/edge-parts.js";
+import { ATTACH_HEADER } from "./shared/paths.js";
 import { frontReplyFor, notAvailable } from "./shared/replies.js";
 
 interface AgentDeviceEdgeParts extends AgentDeviceFrontParts {
@@ -78,21 +79,19 @@ function agentDeviceRelayTarget(
   parts: AgentDeviceEdgeParts,
 ): (request: Request, tenant: string, leaseId: string | undefined) => Promise<Response> {
   return async (request, tenant, leaseId) => {
-    const status = await parts.link.status(leaseId);
+    // why: a handed-over lease's call names the worker's lease in this header, and the daemon it runs on is the one that lease's device needs, not always the simulator daemon.
+    const relayed: Identity = {
+      principal: tenant,
+      name: tenant,
+      role: "agent",
+      via: "relay",
+      ambient: false,
+    };
+    const status = await parts.link.status(request.headers.get(ATTACH_HEADER) ?? leaseId, relayed);
     if (status.state === "unavailable") {
       return frontReplyFor(request, notAvailable(status.reason, status.retriable));
     }
-    return parts.link.forward(
-      request,
-      {
-        principal: tenant,
-        name: tenant,
-        role: "agent",
-        via: "relay",
-        ambient: false,
-      },
-      leaseId,
-    );
+    return parts.link.forward(request, relayed, leaseId);
   };
 }
 

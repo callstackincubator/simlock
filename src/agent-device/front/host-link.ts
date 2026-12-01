@@ -100,9 +100,12 @@ export class RoutedHostLink implements HostLink {
   ) {}
 
   async status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
+    // why: a relayed handed-over call names the lease only in the gateway's header, so its daemon is read from the registry as `forward` reads it.
     const phone =
       identity?.scope === undefined
-        ? leaseId !== undefined && this.#roles.get(leaseId)?.role === "phones"
+        ? leaseId !== undefined &&
+          (this.#roles.get(leaseId)?.role === "phones" ||
+            (identity?.via === "relay" && this.#holdsPhone(leaseId)))
         : this.#holdsPhone(identity.scope.leaseId);
     return phone ? this.#phoneStatus() : this.hosts.simulators.status();
   }

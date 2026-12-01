@@ -203,8 +203,13 @@ describe(
       await command(rig, "snapshot", openId(member, 1, true), token);
       await command(rig, "snapshot", undefined, token);
 
+      // why: the simulator daemon being down must not refuse a call on a phone lease; the worker reads the phone daemon's status.
+      member.fake.setUnavailable("down");
+      const unnamed = await command(rig, "snapshot", undefined, token);
+      expect(unnamed.status).toBe(200);
+
       expect(member.phone.rpcRequests("agent_device.lease.allocate")).toHaveLength(1);
-      expect(member.phone.rpcRequests("agent_device.command")).toHaveLength(2);
+      expect(member.phone.rpcRequests("agent_device.command")).toHaveLength(3);
       expect(member.fake.requests.filter((request) => request.path.endsWith("/rpc"))).toEqual([]);
     });
 
