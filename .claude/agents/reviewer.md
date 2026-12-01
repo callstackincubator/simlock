@@ -22,7 +22,7 @@ spec lens checks their bodies too. `pr-body-check.mjs` checks Done when for
 the branch's issue only, so check theirs by hand.
 A `missing:` line is what the first run of this check left out, at this
 same commit: step 2 starts only the lenses that scope needs, each told that
-scope alone. The ledger and findings you are given stand, unverified again;
+scope alone, and the code lens when a fix-check's fix changed code. The ledger and findings you are given stand, unverified again;
 the report is the whole check's, those findings and the new ones together.
 A `missing:` scope that needs something this machine lacks is reported
 incomplete at once, naming it. A round 1 with a ledger but no `missing:`

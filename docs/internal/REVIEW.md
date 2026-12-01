@@ -102,11 +102,12 @@ hunks, not the intended fix label, to choose follow-up. A lens whose input
 `fix.patch` does not touch does not run: claims needs a changed doc,
 comment, test title or printed string; code a changed code or test line.
 A fix-check whose every hunk is mechanical (a merge that keeps both sides
-unchanged, a timeout or retry constant, a doc line, a renamed symbol with
-no call changed) spawns no lens: the coordinator reads the exact diff,
-records `verified by: coordinator` with the hunks in the ledger, and
-reports. One semantic hunk among them sends only the lens that hunk
-reaches.
+unchanged, the number in a timeout, retry or protocol value, a comment or
+doc line) spawns no lens: the coordinator reads the exact diff, records
+`verified by: coordinator` with the hunks in the ledger, and reports. One
+semantic hunk among them sends only the lens that hunk reaches. Any other
+code or test line gets the code lens, however small, a rename and a test
+helper too; `report-guard.mjs` sends back a fix-check that ran none.
 
 There is one full round, one targeted round 2, and a targeted fix-check
 while one is owed. Count every invocation. The cap is two fix-checks on
