@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -493,6 +493,115 @@ describe("tool-guard.mjs", () => {
     'git commit -m "test: never git stash or git rebase (#1)"',
   ])("lets a sub-agent run %s", (command) => {
     expect(bash(command, "a1", "implementer")).toEqual(OK);
+  });
+
+  describe("a reviewer's or a lens's git in the checkout its session works in", () => {
+    const shared = checkout("docs/x");
+    const own = checkout("docs/y");
+
+    it.each([
+      "git checkout -q --detach 6648896b8",
+      "git checkout -q -- src/core/device-root.ts",
+      "git switch -q main",
+      "git restore src/a.ts",
+      "git reset -q --hard origin/main",
+      "git clean -fd",
+      "git merge origin/main",
+      "git pull",
+      "gh pr checkout 1988",
+      `git -C ${shared} checkout -q main`,
+      `cd ${own} && cd ${shared} && git checkout .`,
+      `cd "$W" && cd ${shared} && git checkout .`,
+      "cd src; git checkout .",
+      "cd -P src; git checkout .",
+      "cd -- src; git checkout .",
+      `cd -; cd ${shared}; git checkout .`,
+      "if true; then git checkout .; fi",
+      "while git pull; do break; done",
+      "until git merge x; do :; done",
+      "if a; then b; elif git switch main; then c; fi",
+      "if a; then b; else timeout 9 git checkout .; fi",
+      "if true; then X=1 time git pull; fi",
+      "{ ! git checkout .; }",
+      `cd "$W"; builtin cd ${shared}; git checkout .`,
+      "git clean -fd -- -n",
+      `for f in a; do cd ${shared}; git checkout .; done`,
+      `cd "$W" && git -C ${shared} checkout .`,
+      `cd "$W"; git -C ${shared} -C src checkout .`,
+      `git --work-tree=${own} checkout -q main`,
+      `GIT_DIR=${own}/.git git reset -q --hard main`,
+      `pushd "$W"; cd ${shared}; git checkout .`,
+    ])("is refused: %s", (command) => {
+      mkdirSync(join(shared, "src"), { recursive: true });
+      for (const type of ["reviewer", "code-reviewer", "spec-reviewer", "claims-reviewer"]) {
+        const result = bash(command, "a1", type, { cwd: shared });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("the checkout your session and its hooks run from");
+      }
+    });
+
+    mkdirSync(join(own, "src"));
+    it.each([
+      "git show 6648896b8:src/a.ts",
+      "git diff main",
+      "git fetch -q origin",
+      `cd ${own} && git checkout .`,
+      `git -C ${own} checkout -q --detach HEAD`,
+      'cd "$W" && git checkout .',
+      'cd "$W" && cd src && git checkout .',
+      'git -C "$W" checkout .',
+      'cd "$W" && git -C src checkout .',
+      'grep -rn "git checkout" docs',
+      `for f in a; do cd ${own}; git checkout .; done`,
+      `cd ${own} && cd - && git checkout .`,
+      `cd -P ${own}; git checkout .`,
+      `cd -L -- ${own}; git checkout .`,
+      "cd -; git checkout .",
+      "cd -; cd ..; git checkout .",
+      "cd --; git checkout .",
+      'cd -P "$W"; git checkout .',
+      `pushd ${own} && git checkout .`,
+      'if cd "$W"; then git checkout .; fi',
+      'while command cd "$W"; do git checkout .; done',
+      `git -C ${own} -C src checkout .`,
+      `git -C "$W" -C ${own} checkout .`,
+      'git -C "$W" -C src checkout .',
+      'cd "$W"; cd; git checkout .',
+      'cd "$W" && cd ~ && git checkout .',
+    ])("is let through: %s", (command) => {
+      expect(bash(command, "a1", "reviewer", { cwd: shared })).toEqual(OK);
+    });
+
+    it("is refused where the folder is written from the home folder", () => {
+      const home = mkdtempSync(join(tmpdir(), "tool-guard-home-"));
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      execFileSync("git", ["init", "-q", join(home, "x")]);
+      const cwd = slashed(join(home, "x"));
+      for (const command of ['cd "$W"; cd ~/x; git checkout .', "git -C ~/x checkout ."]) {
+        expect(bash(command, "a1", "reviewer", { cwd }).status).toBe(2);
+      }
+      vi.stubEnv("HOME", cwd);
+      vi.stubEnv("USERPROFILE", cwd);
+      expect(bash('cd "$W"; cd; git checkout .', "a1", "reviewer", { cwd }).status).toBe(2);
+      vi.unstubAllEnvs();
+    });
+
+    it("is let through where no checkout is", () => {
+      const cwd = slashed(mkdtempSync(join(tmpdir(), "tool-guard-plain-")));
+
+      expect(bash("git checkout -q main", "a1", "reviewer", { cwd })).toEqual(OK);
+    });
+
+    it("changes no other rule: a keyword-led command of another agent is read as before", () => {
+      expect(bash("if true; then git stash; fi", "a1", "implementer")).toEqual(OK);
+    });
+
+    it("is another agent's to run: an implementer, a triager and the main session", () => {
+      expect(bash("git checkout -q main", "a1", "implementer", { cwd: shared })).toEqual(OK);
+      expect(bash("git switch -c bug/1-repro", "a1", "bug-triager", { cwd: shared })).toEqual(OK);
+      expect(bash("git checkout -q main", null, "", { cwd: shared })).toEqual(OK);
+    });
   });
 
   it("lets the main session stash and rebase", () => {
