@@ -17,11 +17,17 @@ interface Row {
 }
 
 // why: a real worker over a memory file system holding `config.json`, with HTTP on, read through the route an operator's token calls.
-async function worker(file: unknown) {
+async function worker(file: unknown, options: { readonly withHttp?: boolean } = {}) {
   const filesystem = new MemoryFilesystem();
   await filesystem.mkdirp("/cfg");
-  await filesystem.writeFileAtomic("/cfg/config.json", JSON.stringify(file));
-  const started = await start({ configPath: "/cfg/config.json", filesystem, withHttp: true });
+  const write = (contents: unknown) =>
+    filesystem.writeFileAtomic("/cfg/config.json", JSON.stringify(contents));
+  await write(file);
+  const started = await start({
+    configPath: "/cfg/config.json",
+    filesystem,
+    withHttp: options.withHttp ?? true,
+  });
   const { secret } = await started.daemon.dispatch(
     "token.create",
     { label: "operator", role: "operator" },
@@ -36,7 +42,9 @@ async function worker(file: unknown) {
       body: (await response.json().catch(() => ({ rows: [] }))) as { rows: Row[] },
     };
   };
-  return { ...started, get };
+  const read = async () =>
+    (await started.daemon.dispatch("settings.get", {}, operator)) as { rows: Row[] };
+  return { ...started, get, read, write };
 }
 
 const PROXY_AUTH = {
@@ -134,5 +142,60 @@ describe("settings.get on a worker", () => {
       running: 2,
       inFile: true,
     });
+  });
+});
+
+describe("settings.get secrets", () => {
+  const url = "ws://127.0.0.1:1";
+  const destination = {
+    name: "ops",
+    format: "generic",
+    url: "https://hooks.example/SECRET-3",
+    events: ["worker.disconnected"],
+    secret: "SECRET-4",
+  };
+  const secretKeys = ["gateway.token", "gateway.headers", "gateway.alerts.destinations"];
+
+  it("a secret row says only whether it is set", async () => {
+    const set = await worker(
+      {
+        gateway: {
+          url,
+          token: "SECRET-1",
+          headers: { "x-api-key": "SECRET-2" },
+          alerts: { destinations: [destination] },
+        },
+      },
+      { withHttp: false },
+    );
+    const unset = await worker({}, { withHttp: false });
+    const changed = await worker({ gateway: { url, token: "SECRET-0" } }, { withHttp: false });
+    await changed.write({ gateway: { url, token: "SECRET-1" } });
+
+    const answers = {
+      set: await set.read(),
+      unset: await unset.read(),
+      changed: await changed.read(),
+    };
+
+    const rowOf = (answer: { rows: Row[] }, key: string) =>
+      answer.rows.find((row) => row.key === key);
+    for (const key of secretKeys) {
+      expect(rowOf(answers.set, key), key).toEqual({
+        key,
+        kind: expect.any(String),
+        inFile: true,
+        apply: "restart",
+        secret: true,
+        set: true,
+        machineOnly: false,
+        pending: false,
+      });
+      expect(rowOf(answers.unset, key), key).toMatchObject({ secret: true, set: false });
+      expect(rowOf(answers.unset, key)).not.toHaveProperty("running");
+    }
+    expect(rowOf(answers.changed, "gateway.token")).toMatchObject({ set: true, pending: true });
+    expect(rowOf(answers.changed, "gateway.headers")).toMatchObject({ set: false });
+    expect(JSON.stringify(answers)).not.toContain("SECRET");
   });
 });
