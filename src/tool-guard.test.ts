@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -513,9 +513,13 @@ describe("tool-guard.mjs", () => {
       `cd ${own} && cd ${shared} && git checkout .`,
       `cd "$W" && cd ${shared} && git checkout .`,
       "cd src; git checkout .",
+      "if true; then git checkout .; fi",
+      `for f in a; do cd ${shared}; git checkout .; done`,
+      `cd "$W" && git -C ${shared} checkout .`,
+      `pushd "$W"; cd ${shared}; git checkout .`,
     ])("is refused: %s", (command) => {
       mkdirSync(join(shared, "src"), { recursive: true });
-      for (const type of ["reviewer", "code-reviewer"]) {
+      for (const type of ["reviewer", "code-reviewer", "spec-reviewer", "claims-reviewer"]) {
         const result = bash(command, "a1", type, { cwd: shared });
         expect(result.status).toBe(2);
         expect(result.stderr).toContain("the checkout your session and its hooks run from");
@@ -533,8 +537,28 @@ describe("tool-guard.mjs", () => {
       'git -C "$W" checkout .',
       'cd "$W" && git -C src checkout .',
       'grep -rn "git checkout" docs',
+      "git clean -nd",
+      "git clean -d --dry-run",
+      `for f in a; do cd ${own}; git checkout .; done`,
+      `cd ${own} && cd - && git checkout .`,
+      `pushd ${own} && git checkout .`,
+      `GIT_DIR=${own}/.git git reset -q`,
+      `git --git-dir=${own}/.git --work-tree ${own} checkout .`,
+      'cd "$W" && cd ~ && git checkout .',
     ])("is let through: %s", (command) => {
       expect(bash(command, "a1", "reviewer", { cwd: shared })).toEqual(OK);
+    });
+
+    it("is refused where the folder is written from the home folder", () => {
+      const home = mkdtempSync(join(tmpdir(), "tool-guard-home-"));
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      execFileSync("git", ["init", "-q", join(home, "x")]);
+      const cwd = slashed(join(home, "x"));
+      for (const command of ['cd "$W"; cd ~/x; git checkout .', "git -C ~/x checkout ."]) {
+        expect(bash(command, "a1", "reviewer", { cwd }).status).toBe(2);
+      }
+      vi.unstubAllEnvs();
     });
 
     it("is let through where no checkout is", () => {

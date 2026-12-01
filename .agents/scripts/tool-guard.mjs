@@ -472,11 +472,37 @@ function commandRules(raw) {
   shimRules(raw, commands);
   const state = { dir: cwd, known: true };
   for (const cmd of commands) {
-    const { words, dynamic } = commandWords(cmd);
-    if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(state, words, dynamic);
+    const { words, dynamic } = pastKeywords(commandWords(cmd));
+    if (words.length === 0) continue;
+    followFolder(state, words, dynamic);
+    if (!changesDirectory(state, words, dynamic))
+      commandStep(namesRepo(cmd, state), words, dynamic);
   }
 }
+
+// why: `do`, `then` and the like come before the command they run.
+const KEYWORDS = new Set(["do", "then", "else", "{", "!", "builtin"]);
+function pastKeywords({ words, dynamic }) {
+  const at = words.findIndex((w) => !KEYWORDS.has(w));
+  return at === -1
+    ? { words: [], dynamic: [] }
+    : { words: words.slice(at), dynamic: dynamic.slice(at) };
+}
+
+// why: `known` says the guard knows the folder a command runs in. A folder it cannot read (`cd
+// "$W"`, `pushd`) ends that until a `cd` names an absolute one. A subshell is not followed.
+function followFolder(state, words, dynamic) {
+  const name = path.basename(words[0]);
+  if (name === "pushd") state.known = false;
+  if (name !== "cd" || words[1] === undefined) return;
+  state.known = !dynamic[1] && (state.known || isAbsolute(words[1]));
+}
+
+const isAbsolute = (dir) => /^[~/]|^[A-Za-z]:/.test(dir);
+
+// why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
+const namesRepo = (cmd, state) =>
+  cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w)) ? { ...state, known: false } : state;
 
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
 // could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
@@ -634,10 +660,7 @@ function apiSends(gh) {
 }
 
 function changesDirectory(state, words, dynamic) {
-  if (path.basename(words[0]) !== "cd" || words[1] === undefined) return false;
-  // why: after `cd "$W"` the guard knows where a command runs only once a call names the folder.
-  state.known = !dynamic[1] && (state.known || /^[~/]|^[A-Za-z]:/.test(words[1]));
-  if (dynamic[1]) return false;
+  if (path.basename(words[0]) !== "cd" || words[1] === undefined || dynamic[1]) return false;
   state.dir = path.resolve(state.dir, words[1].replace(/^~(?=\/|$)/, os.homedir()));
   return true;
 }
@@ -698,15 +721,19 @@ const GIT_RULES = [
       "branch in and push again.",
   },
   {
-    when: (g) => MOVES.has(g.sub) && inSharedCheckout(g),
+    when: (g) => MOVES.has(g.sub) && !onlyLists(g) && inSharedCheckout(g),
     reason: (g) => sharedCheckout(`git ${g.sub}`),
   },
 ];
 
-// why: 47 reviewer runs (transcripts 2026-11-01 to 12-01) moved the checkout the orchestrator and
-// the hooks run from, and half left it there; an earlier commit there brings back earlier hooks.
+// why: reviewers moved the checkout the orchestrator and the hooks run from (PR #2021 has the
+// count), and an earlier commit there brings back earlier hooks. This stops the habit, not every
+// way to do it: what the guard cannot follow (`bash -c`, an alias) passes.
 const REVIEWERS = new Set(["reviewer", ...LENSES]);
 const MOVES = new Set(["checkout", "switch", "restore", "reset", "clean", "merge", "pull"]);
+
+const onlyLists = (g) =>
+  g.sub === "clean" && g.rest.some((w) => w === "--dry-run" || /^-\w*n/.test(w));
 
 function inSharedCheckout({ dir, known }) {
   if (!known || !REVIEWERS.has(input.agent_type ?? "")) return false;
@@ -724,9 +751,10 @@ function gitRules(words, dynamic, state) {
   let { dir: inDir, known } = state;
   while (at < words.length && words[at].startsWith("-")) {
     if (words[at] === "-C" && words[at + 1] !== undefined) {
-      inDir = path.resolve(inDir, words[at + 1]);
-      known = !dynamic[at + 1] && (known || path.isAbsolute(words[at + 1]));
+      inDir = path.resolve(inDir, words[at + 1].replace(/^~(?=\/|$)/, os.homedir()));
+      known = !dynamic[at + 1] && (known || isAbsolute(words[at + 1]));
     }
+    if (/^--(?:git-dir|work-tree)\b/.test(words[at])) known = false;
     at += GIT_VALUE_FLAGS.has(words[at]) ? 2 : 1;
   }
   refuseFirst(GIT_RULES, {
