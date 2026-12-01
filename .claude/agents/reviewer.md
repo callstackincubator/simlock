@@ -49,8 +49,9 @@ line also verifies each disposition in it.
    gets its own new worktree at `commit`, from
    `.agents/scripts/worktree.sh --detach <commit>` (add `--prepare` for a
    code lens); it prints the path. Never reuse a folder from an earlier
-   round, and never move your own folder's checkout or change files in it (a hook
-   refuses `git checkout` and its like there): your session works there. Spec and claims treat theirs as read-only. Spawn the selected `spec-reviewer`,
+   round. Your own folder is the session's checkout: never move it or change
+   files in it (a hook refuses `git checkout` and its like there). Spec and
+   claims treat theirs as read-only. Spawn the selected `spec-reviewer`,
    `code-reviewer` and `claims-reviewer` together in the foreground
    (`run_in_background: false`), each
    prompt the ledger tag line (your own prompt's first line, with `role=`

@@ -30,10 +30,10 @@
 //              (git then sends `git push`, and `git push origin <branch>`, to `main`). A
 //              sub-agent runs `git stash` (but `list` or `show`), `git rebase` (or `pull
 //              --rebase`), or a push that rewrites or deletes a remote branch (`+<ref>`,
-//              `:<ref>`, `--force`, `--delete`). A `reviewer` or a lens moves the checkout its
-//              session works in, or changes files there, with git (`checkout`, `switch`,
-//              `restore`, `reset`, `clean`, `merge`, `pull`, `gh pr checkout`); in a worktree
-//              of its own it may.
+//              `:<ref>`, `--force`, `--delete`).
+//   checkout   a `reviewer` or a lens moves the checkout its session works in, or changes files
+//              there, with git (`checkout`, `switch`, `restore`, `reset`, `clean`, `merge`,
+//              `pull`) or `gh pr checkout`; in a worktree of its own it may.
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
 //              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`; a
@@ -470,39 +470,14 @@ function inputsPatch(prompt) {
 function commandRules(raw) {
   const commands = parseShell(raw);
   shimRules(raw, commands);
-  const state = { dir: cwd, known: true };
+  if (REVIEWERS.has(input.agent_type ?? "")) checkoutRules(commands);
+  const state = { dir: cwd };
   for (const cmd of commands) {
-    const { words, dynamic } = pastKeywords(commandWords(cmd));
-    if (words.length === 0) continue;
-    followFolder(state, words, dynamic);
-    if (!changesDirectory(state, words, dynamic))
-      commandStep(namesRepo(cmd, state), words, dynamic);
+    const { words, dynamic } = commandWords(cmd);
+    if (words.length > 0 && !changesDirectory(state, words, dynamic))
+      commandStep(state, words, dynamic);
   }
 }
-
-// why: `do`, `then` and the like come before the command they run.
-const KEYWORDS = new Set(["do", "then", "else", "{", "!", "builtin"]);
-function pastKeywords({ words, dynamic }) {
-  const at = words.findIndex((w) => !KEYWORDS.has(w));
-  return at === -1
-    ? { words: [], dynamic: [] }
-    : { words: words.slice(at), dynamic: dynamic.slice(at) };
-}
-
-// why: `known` says the guard knows the folder a command runs in. A folder it cannot read (`cd
-// "$W"`, `pushd`) ends that until a `cd` names an absolute one. A subshell is not followed.
-function followFolder(state, words, dynamic) {
-  const name = path.basename(words[0]);
-  if (name === "pushd") state.known = false;
-  if (name !== "cd" || words[1] === undefined) return;
-  state.known = !dynamic[1] && (state.known || isAbsolute(words[1]));
-}
-
-const isAbsolute = (dir) => /^[~/]|^[A-Za-z]:/.test(dir);
-
-// why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
-const namesRepo = (cmd, state) =>
-  cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w)) ? { ...state, known: false } : state;
 
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
 // could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
@@ -667,7 +642,7 @@ function changesDirectory(state, words, dynamic) {
 
 function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
-  if (name === "git") gitRules(words, dynamic, state);
+  if (name === "git") gitRules(words, dynamic, state.dir);
   if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
@@ -720,41 +695,14 @@ const GIT_RULES = [
       "`--delete`). Push fast-forwards only; when the push is rejected, merge the remote " +
       "branch in and push again.",
   },
-  {
-    when: (g) => MOVES.has(g.sub) && !onlyLists(g) && inSharedCheckout(g),
-    reason: (g) => sharedCheckout(`git ${g.sub}`),
-  },
 ];
 
-// why: reviewers moved the checkout the orchestrator and the hooks run from (PR #2021 has the
-// count), and an earlier commit there brings back earlier hooks. This stops the habit, not every
-// way to do it: what the guard cannot follow (`bash -c`, an alias) passes.
-const REVIEWERS = new Set(["reviewer", ...LENSES]);
-const MOVES = new Set(["checkout", "switch", "restore", "reset", "clean", "merge", "pull"]);
-
-const onlyLists = (g) =>
-  g.sub === "clean" && g.rest.some((w) => w === "--dry-run" || /^-\w*n/.test(w));
-
-function inSharedCheckout({ dir, known }) {
-  if (!known || !REVIEWERS.has(input.agent_type ?? "")) return false;
-  const top = gitOutput(dir, ["rev-parse", "--show-toplevel"]);
-  return top !== "" && top === gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
-}
-
-const sharedCheckout = (command) =>
-  `Refused: \`${command}\` here changes the checkout your session and its hooks run from. Read a ` +
-  "file at a commit with `git show <commit>:<path>`; to run or probe code, make a worktree of " +
-  "your own with `.agents/scripts/worktree.sh --detach <commit> --prepare` and work there.";
-
-function gitRules(words, dynamic, state) {
+function gitRules(words, dynamic, dir) {
   let at = 1;
-  let { dir: inDir, known } = state;
+  let inDir = dir;
   while (at < words.length && words[at].startsWith("-")) {
-    if (words[at] === "-C" && words[at + 1] !== undefined) {
-      inDir = path.resolve(inDir, words[at + 1].replace(/^~(?=\/|$)/, os.homedir()));
-      known = !dynamic[at + 1] && (known || isAbsolute(words[at + 1]));
-    }
-    if (/^--(?:git-dir|work-tree)\b/.test(words[at])) known = false;
+    if (words[at] === "-C" && words[at + 1] !== undefined)
+      inDir = path.resolve(inDir, words[at + 1]);
     at += GIT_VALUE_FLAGS.has(words[at]) ? 2 : 1;
   }
   refuseFirst(GIT_RULES, {
@@ -762,8 +710,72 @@ function gitRules(words, dynamic, state) {
     rest: words.slice(at + 1),
     dynamic: dynamic.slice(at + 1),
     dir: inDir,
-    known,
   });
+}
+
+// why: reviewers moved the checkout the orchestrator and the hooks run from (PR #2021 has the
+// count), and an earlier commit there brings back earlier hooks. This stops the habit, not every
+// way to do it: what it cannot follow (`bash -c`, an alias, a subshell, a failed `cd`) it reads
+// as if it were not there. `known` says it knows the folder a command runs in: one it cannot read
+// (`cd "$W"`, `pushd`) ends that until a `cd` names an absolute one.
+const REVIEWERS = new Set(["reviewer", ...LENSES]);
+const MOVES = new Set(["checkout", "switch", "restore", "reset", "clean", "merge", "pull"]);
+
+function checkoutRules(commands) {
+  const state = { dir: cwd, known: true };
+  for (const cmd of commands) {
+    const { words, dynamic } = pastKeywords(cmd);
+    const name = path.basename(words[0] ?? "");
+    if (name === "pushd") state.known = false;
+    if (name === "cd") {
+      state.known = !dynamic[1] && (state.known || isAbsolute(words[1] ?? "~"));
+      changesDirectory(state, words, dynamic);
+    }
+    // why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
+    const named = cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w));
+    const move = named ? undefined : movedBy(name, words, dynamic, state);
+    if (move !== undefined && move.known && isSessionCheckout(move.dir)) {
+      refuse(
+        `Refused: \`${move.what}\` here changes the checkout your session and its hooks run ` +
+          "from. Read a file at a commit with `git show <commit>:<path>`; to run or probe code, " +
+          "make a worktree of your own with `.agents/scripts/worktree.sh --detach <commit> " +
+          "--prepare` and work there.",
+      );
+    }
+  }
+}
+
+// why: a keyword, a wrapper or an assignment may come before the command, in any order
+// (`then X=1 time git pull`).
+const KEYWORDS = new Set("if elif while until do then else { ! builtin".split(" "));
+function pastKeywords(cmd) {
+  const at = commandWords(cmd);
+  if (!KEYWORDS.has(at.words[0])) return at;
+  return pastKeywords({ words: at.words.slice(1), dynamic: at.dynamic.slice(1) });
+}
+
+const isAbsolute = (dir) => /^[~/]|^[A-Za-z]:/.test(dir);
+
+function movedBy(name, words, dynamic, state) {
+  if (name === "gh" && words[1] === "pr" && words[2] === "checkout")
+    return { ...state, what: "gh pr checkout" };
+  if (name !== "git") return undefined;
+  let at = 1;
+  let { dir, known } = state;
+  while (at < words.length && words[at].startsWith("-")) {
+    if (words[at] === "-C" && words[at + 1] !== undefined) {
+      dir = path.resolve(dir, words[at + 1].replace(/^~(?=\/|$)/, os.homedir()));
+      known = !dynamic[at + 1] && (known || isAbsolute(words[at + 1]));
+    }
+    if (/^--(?:git-dir|work-tree)\b/.test(words[at])) known = false;
+    at += GIT_VALUE_FLAGS.has(words[at]) ? 2 : 1;
+  }
+  return MOVES.has(words[at]) ? { dir, known, what: `git ${words[at]}` } : undefined;
+}
+
+function isSessionCheckout(dir) {
+  const top = gitOutput(dir, ["rev-parse", "--show-toplevel"]);
+  return top !== "" && top === gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
 }
 
 function landsOnMain(g) {
@@ -825,10 +837,6 @@ function rewritesRemote(word) {
 }
 
 const GH_RULES = [
-  {
-    when: (c) => c.group === "pr" && c.verb === "checkout" && inSharedCheckout(c),
-    reason: () => sharedCheckout("gh pr checkout"),
-  },
   {
     when: (c) => c.words[0] !== "gh",
     reason: (c) =>

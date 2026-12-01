@@ -514,6 +514,14 @@ describe("tool-guard.mjs", () => {
       `cd "$W" && cd ${shared} && git checkout .`,
       "cd src; git checkout .",
       "if true; then git checkout .; fi",
+      "while git pull; do break; done",
+      "until git merge x; do :; done",
+      "if a; then b; elif git switch main; then c; fi",
+      "if a; then b; else timeout 9 git checkout .; fi",
+      "if true; then X=1 time git pull; fi",
+      "{ ! git checkout .; }",
+      `cd "$W"; builtin cd ${shared}; git checkout .`,
+      "git clean -fd -- -n",
       `for f in a; do cd ${shared}; git checkout .; done`,
       `cd "$W" && git -C ${shared} checkout .`,
       `pushd "$W"; cd ${shared}; git checkout .`,
@@ -537,11 +545,11 @@ describe("tool-guard.mjs", () => {
       'git -C "$W" checkout .',
       'cd "$W" && git -C src checkout .',
       'grep -rn "git checkout" docs',
-      "git clean -nd",
-      "git clean -d --dry-run",
       `for f in a; do cd ${own}; git checkout .; done`,
       `cd ${own} && cd - && git checkout .`,
       `pushd ${own} && git checkout .`,
+      'if cd "$W"; then git checkout .; fi',
+      'while command cd "$W"; do git checkout .; done',
       `GIT_DIR=${own}/.git git reset -q`,
       `git --git-dir=${own}/.git --work-tree ${own} checkout .`,
       'cd "$W" && cd ~ && git checkout .',
@@ -565,6 +573,10 @@ describe("tool-guard.mjs", () => {
       const cwd = slashed(mkdtempSync(join(tmpdir(), "tool-guard-plain-")));
 
       expect(bash("git checkout -q main", "a1", "reviewer", { cwd })).toEqual(OK);
+    });
+
+    it("changes no other rule: a keyword-led command of another agent is read as before", () => {
+      expect(bash("if true; then git stash; fi", "a1", "implementer")).toEqual(OK);
     });
 
     it("is another agent's to run: an implementer, a triager and the main session", () => {
