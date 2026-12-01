@@ -250,15 +250,18 @@ describe("report-guard.mjs", () => {
   });
 
   // why: one fix commit on a branch, and the fix-check's report and run over it. `merged` is what
-  // main gained and the branch merged since the previous check; `inputs: false` is a run that
-  // never built the inputs directory, so only its prompt and report name the range.
+  // main gained and the branch merged since the previous check, `resolved` how it resolved the
+  // conflict; `inputs: false` is a run that never built the inputs directory, so only its prompt
+  // and report name the range; `unmoved` a check with nothing new since an earlier check's head.
   function fixCheck(
     before: Record<string, string>,
     after: Record<string, string>,
     given: {
       merged?: Record<string, string>;
+      resolved?: Record<string, string>;
       removed?: string;
       inputs?: boolean;
+      unmoved?: boolean;
       prompt?: string;
     } = {},
   ) {
@@ -285,15 +288,22 @@ describe("report-guard.mjs", () => {
     const base = commit(given.merged ?? {});
     git("update-ref", "refs/remotes/origin/main", base);
     git("switch", "-q", "task");
-    git("merge", "-q", "--no-edit", "main");
+    if (given.resolved === undefined) git("merge", "-q", "--no-edit", "main");
+    else {
+      expect(() => git("merge", "-q", "main")).toThrow();
+      commit(given.resolved);
+    }
     if (given.removed !== undefined) rmSync(join(dir, given.removed));
     const head = commit(after);
     const inputs = join(dir, "review-65.abc123");
     // why: an earlier check's directory is named too, and pins a range the fix is not in.
     const earlier = join(dir, "review-65.old000");
+    const other = join(dir, "review-65.other0");
+    const root = git("rev-list", "--max-parents=0", "HEAD");
     for (const [at, pins] of [
-      [earlier, [base, previous]],
-      [inputs, [previous, head]],
+      [earlier, given.unmoved === true ? [root, head] : [base, previous]],
+      [other, [root, base]],
+      [inputs, [given.unmoved === true ? head : previous, head]],
     ] as const) {
       if (given.inputs === false) continue;
       mkdirSync(at);
@@ -304,7 +314,7 @@ describe("report-guard.mjs", () => {
     const prompt =
       given.inputs === false
         ? `\nprevious: ${previous}`
-        : `\nfindings: ${earlier}/findings.json\ninputs: ${inputs}${given.prompt ?? ""}`;
+        : `\nfindings: ${earlier}/findings.json\ninputs: ${inputs}\nseen: ${other}${given.prompt ?? ""}`;
     const report = (assessment: string) =>
       `PR: #65  Round: fix-check  Kind: full  Commit: ${head}\nAssessment: ${assessment}\nRisk: routine. No lens ran; verified by: coordinator.\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: ${join(CWD, "findings.json")}`;
     return (spawns: readonly Spawn[], assessment = "complete", sentBack: string[] = []) =>
@@ -346,6 +356,7 @@ describe("report-guard.mjs", () => {
       { "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 8, max: 8 };\n" },
     ],
     ["a blank line", { "src/a.ts": "\nexport const a = 1;\n" }],
+    ["a retry count in YAML", { "ci.yml": "a:\n  retries: 3\n" }],
     ["nothing", {}],
   ])("lets a fix-check whose fix changed only %s stop with no lens", (_, after) => {
     const before = {
@@ -353,6 +364,7 @@ describe("report-guard.mjs", () => {
       "a.sh": "# one\nrun 1\n",
       "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
       "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 7, max: 7 };\n",
+      "ci.yml": "a:\n  retries: 2\n",
     };
 
     expect(fixCheck(before, after as Record<string, string>)([])).toBe("");
@@ -364,6 +376,14 @@ describe("report-guard.mjs", () => {
     ["a timeout's number and the line under it", { "src/t.ts": "const TIMEOUT = 2;\nb();\n" }],
     ["a removed line that starts with --", { "src/s.ts": "let n = 2;\n" }],
     ["a generator method", { "src/g.ts": "*next() {}\n" }],
+    ["a number beside a timeout's", { "src/u.ts": "const TIMEOUT = 1, n = 3;\nb(1).retry = 2;\n" }],
+    ["a number before a retry's", { "src/u.ts": "const TIMEOUT = 1, n = 2;\nb(2).retry = 2;\n" }],
+    ["an assertion on a timeout's number", { "src/t.ts": "expect(timeoutMs).toBe(1);\n" }],
+    ["code after a comment", { "src/a.ts": "/* c */ f();\nexport const a = 1;\n" }],
+    ["code after a comment's end", { "src/a.ts": "/*\n */ f();\nexport const a = 1;\n" }],
+    ["code into a comment", { "src/a.ts": "/*\nexport const a = 1;\n*/\n" }],
+    ["a style", { "src/a.css": "* { margin: 0 }\n" }],
+    ["a timeout's place in YAML", { "ci.yml": "a:\n    timeout-minutes: 5\n" }],
     ["a command in a shell script", { "a.sh": "#!/bin/sh\nrun 2\n" }],
     ["a shebang", { "a.sh": "#!/bin/bash\nrun 1\n" }],
     ["a private field", { "src/f.ts": "#count = 2;\n" }],
@@ -371,6 +391,8 @@ describe("report-guard.mjs", () => {
     const before = {
       ...CODE,
       "a.sh": "#!/bin/sh\nrun 1\n",
+      "src/u.ts": "const TIMEOUT = 1, n = 2;\nb(1).retry = 2;\n",
+      "ci.yml": "a:\n  timeout-minutes: 5\n",
       "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
       "src/s.ts": "let n = 2;\n-- n;\n",
     };
@@ -388,10 +410,26 @@ describe("report-guard.mjs", () => {
     expect(reason).toContain("in src/a.ts (2 lines), and");
   });
 
+  it("asks for a lens over a conflict the merge resolved by hand, and for none when it kept both sides", () => {
+    const ours = { "src/a.ts": "export const a = 1;\n" };
+    const merged = { "src/a.ts": "export const b = 1;\n" };
+    const merge = (text: string) =>
+      fixCheck(ours, {}, { merged, resolved: { "src/a.ts": text } })([]);
+
+    expect(merge("export const a = 1;\nexport const b = 1;\n")).toBe("");
+    expect(JSON.parse(merge("export const a = 1;\nexport const b = 2;\n")).reason).toContain(
+      "ran no code lens",
+    );
+  });
+
   it("asks for no lens over a file the fix only moved", () => {
     const body = { "src/a.ts": "export const a = 1;\nexport const b = 2;\n" };
 
     expect(fixCheck(body, { "src/z.ts": body["src/a.ts"] }, { removed: "src/a.ts" })([])).toBe("");
+  });
+
+  it("judges a check at an unmoved head by its own range, not by an earlier check's that ended there", () => {
+    expect(fixCheck(CODE, CHANGED, { unmoved: true })([])).toBe("");
   });
 
   it("judges a fix-check that built no inputs by the commits its prompt and report name", () => {
@@ -401,7 +439,10 @@ describe("report-guard.mjs", () => {
   });
 
   it("lets a fix-check stop with no code lens when it reruns only what the first run left out, or when git cannot read its range", () => {
-    expect(fixCheck(CODE, CHANGED, { prompt: "\nmissing: the claims lens" })([])).toBe("");
+    const missing = (what: string) =>
+      fixCheck(CODE, CHANGED, { prompt: `\nmissing: incomplete — ${what} did not run` })([]);
+    expect(missing("the claims lens")).toBe("");
+    expect(JSON.parse(missing("the code lens")).decision).toBe("block");
     const report = `PR: #65  Round: fix-check  Kind: full  Commit: 79cb205\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
     expect(stop("reviewer", report, reviewerRun("fix-check", [], [], "\nprevious: 1234567"))).toBe(
       "",

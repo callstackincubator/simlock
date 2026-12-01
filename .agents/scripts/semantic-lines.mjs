@@ -1,41 +1,45 @@
 // The code and test lines a PR's own commits changed between two of its commits, for
 // report-guard.mjs: `semanticLines({ cwd, previous, head, base })` is their number by path, or
 // null when git cannot tell. Left out, as a reviewer reads those alone (REVIEW.md "Synthesis and
-// convergence"): what a merge or `base` brought in, Markdown, blank and comment lines, the
-// lockfile, a moved file, and a line whose only change is the number in a timeout, retry or
-// protocol value (protocol-bump-check.mjs checks the last).
+// convergence"): what `base` brought in, a merge that keeps both sides, Markdown, blank and
+// comment lines, the lockfile, a moved file, a line that only sets a timeout or a retry count to
+// another number, and the protocol range (protocol-bump-check.mjs checks that one).
+//
+// It reads lines, not syntax, so what it cannot tell apart it counts: a comment in a file that is
+// neither a script, shell nor YAML, and one whose lines start with no mark. The one miss is a
+// ` * ` line inside a template string.
 import { execFileSync } from "node:child_process";
 
-const NUMBER_ONLY = /timeout|retr(?:y|ies)|_MS\b|\bPROTOCOL_VERSION_RANGE\b/i;
-const CODE_COMMENT = /^(?:\/\/|\/\*|\*(?:\s|\/|$)|\{\/\*)/;
-const HASH_COMMENT = /^#(?!!)/;
-const HASH_FILE = /\.(?:sh|bash|ya?ml)$/;
+const NUMBER_SET =
+  /^\s*(?:export )?(?:const )?["']?\w*(?:timeout|retr(?:y|ies)|[a-z]Ms\b|_MS\b)\w*["']?\s*[:=]\s*[\d_]+[,;]?$/i;
+const PROTOCOL_SET = /^export const PROTOCOL_VERSION_RANGE\b.*\{ min: \d+, max: \d+ \};$/;
+const COMMENT = [
+  [
+    /\.(?:[cm]?[jt]sx?|swift|kt|java)$/,
+    /^(?:\/\/|\{?\/\*(?:(?!\*\/).)*(?:\*\/\}?)?$|\*(?:\s|$)|\*\/$)/,
+  ],
+  [/\.(?:sh|bash|ya?ml)$/, /^#(?!!)/],
+];
 const UNREAD = /\.mdx?$|(?:^|\/)pnpm-lock\.yaml$/;
+const CONFLICT = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 
 export function semanticLines({ cwd, previous, head, base }) {
   let log;
   try {
+    // why: a merge's remerge-diff is what its author changed beside what git merged.
+    const how = ["--remerge-diff", "--format=", "-p", "-U0", "-M", "--no-color", "--no-ext-diff"];
+    const prefixes = ["--src-prefix=a/", "--dst-prefix=b/"];
     const range = [head, `^${previous}`, `^${base}`];
-    const args = ["log", "--no-merges", "--format=", "-p", "-U0", "-M", "--no-color"];
-    const options = {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: 1 << 28,
-      stdio: ["ignore", "pipe", "ignore"],
-    };
-    log = execFileSync(
-      "git",
-      [...args, "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", ...range],
-      options,
-    );
+    const options = { cwd, encoding: "utf8", maxBuffer: 1 << 28, stdio: "pipe" };
+    log = execFileSync("git", ["log", ...how, ...prefixes, ...range], options);
   } catch {
     return null;
   }
   const found = {};
   for (const { path, removed, added } of hunks(log)) {
-    const lines = [read(path, removed), read(path, added)];
-    if (UNREAD.test(path) || onlyNumbers(...lines)) continue;
-    found[path] = (found[path] ?? 0) + lines.flat().length;
+    if (UNREAD.test(path) || onlyNumbers(removed, added)) continue;
+    const lines = codeLines(path, removed, added);
+    if (lines.length > 0) found[path] = (found[path] ?? 0) + lines.length;
   }
   return found;
 }
@@ -53,17 +57,27 @@ function hunks(log) {
     } else if (line.startsWith("@@ ")) {
       hunk = { path, removed: [], added: [] };
       all.push(hunk);
-    } else if (hunk !== null && line.startsWith("-")) hunk.removed.push(line.slice(1).trim());
-    else if (hunk !== null && line.startsWith("+")) hunk.added.push(line.slice(1).trim());
+    } else if (hunk !== null && line.startsWith("-")) {
+      if (!CONFLICT.test(line.slice(1))) hunk.removed.push(line.slice(1));
+    } else if (hunk !== null && line.startsWith("+")) hunk.added.push(line.slice(1));
   }
   return all;
 }
 
-const read = (path, lines) =>
-  lines.filter((l) => l !== "" && !(HASH_FILE.test(path) ? HASH_COMMENT : CODE_COMMENT).test(l));
+// why: a side that opens a block comment the other does not turns the code after it on or off.
+function codeLines(path, removed, added) {
+  const comment = COMMENT.find(([file]) => file.test(path))?.[1];
+  const lines = [...removed, ...added]
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !PROTOCOL_SET.test(l));
+  if (comment === undefined || opened(removed) !== opened(added)) return lines;
+  return lines.filter((l) => !comment.test(l));
+}
+
+const opened = (lines) => lines.join("\n").split("/*").length - lines.join("\n").split("*/").length;
 
 const onlyNumbers = (removed, added) =>
   removed.length === added.length &&
-  removed.every((l, i) => NUMBER_ONLY.test(l) && withoutNumbers(l) === withoutNumbers(added[i]));
+  removed.every((l, i) => NUMBER_SET.test(l) && withoutNumbers(l) === withoutNumbers(added[i]));
 
 const withoutNumbers = (line) => line.replace(/\b\d[\d_]*\b/g, "0");

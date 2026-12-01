@@ -21,8 +21,8 @@
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
 // calls it made. A fix-check is sent back the same way when the fix changed a code or test line
-// (semantic-lines.mjs) and its run started no code lens; one with a `missing:` line is not, as it
-// starts only what the first run left out. Sent back once already, a report that still says
+// (semantic-lines.mjs) and its run started no code lens; one whose `missing:` line
+// names no code lens is not, as it starts only what the first run left out. Sent back once already, a report that still says
 // incomplete may stop, so a run that cannot start a lens ends; a prompt that prohibits sub-agents
 // gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
@@ -166,7 +166,8 @@ function owedBy(run) {
   if (["1", "2"].includes(run.round)) {
     return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
   }
-  if (/^missing:/m.test(run.prompt)) return null;
+  // why: such a rerun starts only the lenses its line names.
+  if (/^missing:(?!.*\b(?:code|tests?|behaviou?r)\b)/im.test(run.prompt)) return null;
   if (run.lenses.includes("code")) return null;
   const range = fixRange(run);
   const changed = Object.entries((range && semanticLines(range)) ?? {});
@@ -176,12 +177,12 @@ function owedBy(run) {
 }
 
 // why: the inputs directory of the reported commit pins the range, mapped across a rebase; a
-// prompt also names an earlier check's. A run that built none is judged by what its prompt and
+// prompt also names an earlier check's, which comes first. A run that built none is judged by what its prompt and
 // its report name.
 function fixRange({ dirs, prompt }) {
   const reported = /^PR: #\d+.*\bCommit:\s*`?([0-9a-f]{7,40})/m.exec(message)?.[1];
   if (reported === undefined) return null;
-  const pinned = dirs.map(pinnedRange).find((range) => range?.head.startsWith(reported));
+  const pinned = dirs.map(pinnedRange).findLast((range) => range?.head.startsWith(reported));
   if (pinned !== undefined) return { cwd: input.cwd, ...pinned };
   const previous = /\bprevious(?: commit)?:\s*`?([0-9a-f]{7,40})/i.exec(prompt)?.[1];
   if (previous === undefined) return null;
