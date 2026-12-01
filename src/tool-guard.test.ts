@@ -513,6 +513,9 @@ describe("tool-guard.mjs", () => {
       `cd ${own} && cd ${shared} && git checkout .`,
       `cd "$W" && cd ${shared} && git checkout .`,
       "cd src; git checkout .",
+      "cd -P src; git checkout .",
+      "cd -- src; git checkout .",
+      `cd -; cd ${shared}; git checkout .`,
       "if true; then git checkout .; fi",
       "while git pull; do break; done",
       "until git merge x; do :; done",
@@ -551,6 +554,12 @@ describe("tool-guard.mjs", () => {
       'grep -rn "git checkout" docs',
       `for f in a; do cd ${own}; git checkout .; done`,
       `cd ${own} && cd - && git checkout .`,
+      `cd -P ${own}; git checkout .`,
+      `cd -L -- ${own}; git checkout .`,
+      "cd -; git checkout .",
+      "cd -; cd ..; git checkout .",
+      "cd --; git checkout .",
+      'cd -P "$W"; git checkout .',
       `pushd ${own} && git checkout .`,
       'if cd "$W"; then git checkout .; fi',
       'while command cd "$W"; do git checkout .; done',
@@ -572,6 +581,9 @@ describe("tool-guard.mjs", () => {
       for (const command of ['cd "$W"; cd ~/x; git checkout .', "git -C ~/x checkout ."]) {
         expect(bash(command, "a1", "reviewer", { cwd }).status).toBe(2);
       }
+      vi.stubEnv("HOME", cwd);
+      vi.stubEnv("USERPROFILE", cwd);
+      expect(bash('cd "$W"; cd; git checkout .', "a1", "reviewer", { cwd }).status).toBe(2);
       vi.unstubAllEnvs();
     });
 

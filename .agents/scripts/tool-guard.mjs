@@ -735,7 +735,9 @@ function checkoutRules(commands) {
 function followFolder(state, name, words, dynamic) {
   if (name === "pushd") state.known = false;
   if (name !== "cd") return;
-  Object.assign(state, stepInto(state, words[1] ?? "~", dynamic[1]));
+  const at = words.findIndex((w, i) => i > 0 && !/^-(?:[LPe@]+|-)$/.test(w));
+  const named = at === -1 ? "~" : words[at];
+  Object.assign(state, stepInto(state, named, named === "-" || dynamic[at]));
 }
 
 const checkoutReason = (what) =>
