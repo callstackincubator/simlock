@@ -588,4 +588,40 @@ describe("settings.set on a worker", () => {
       await filesystem.writeFileAtomic(configPath, untouched);
     }
   });
+
+  it("a change emits config.changed with the keys, how they applied and the caller, and a refusal emits none", async () => {
+    const { daemon } = await worker({});
+    const change = (set: Record<string, unknown>, unset: string[] = []) =>
+      daemon.dispatch("settings.set", { set, unset }, operator).catch(() => undefined);
+    const changes = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+          event: string;
+          payload: unknown;
+        }[]
+      )
+        .filter((entry) => entry.event === "config.changed")
+        .map((entry) => entry.payload);
+
+    await change({ "idle.shutdownAfterMs": 120_000 });
+    await change({ "log.level": "debug" });
+    await change({
+      "idle.deleteAfterMs": 240_000,
+      "lease.maxTtlMs": 7_200_000,
+      "gateway.token": "tok-secret-93f1",
+    });
+    await change({ "lease.maxTtlMs": "soon" });
+    await change({}, ["idle.deleteAfterMs"]);
+
+    const requesterId = "test-operator";
+    const live = { applied: "live", requesterId };
+    const restart = { applied: "restart", requesterId };
+    expect(await changes()).toEqual([
+      { ...live, keys: ["idle.shutdownAfterMs"] },
+      { ...restart, keys: ["log.level"] },
+      { ...restart, keys: ["idle.deleteAfterMs", "lease.maxTtlMs", "gateway.token"] },
+      { ...live, keys: ["idle.deleteAfterMs"] },
+    ]);
+    expect(JSON.stringify(await changes())).not.toContain("tok-secret-93f1");
+  });
 });
