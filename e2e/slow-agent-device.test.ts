@@ -242,6 +242,7 @@ function defineSuite(target: Target): void {
     },
   );
 
+  // why: the table runs on agent-device's own daemon with no device, which is the only place its real lease answers show; no simulator or phone is read.
   it(
     "every case of the shared lease-call table gets from agent-device's own daemon the facts the fake answers (I10)",
     { timeout: 120_000 },
@@ -295,14 +296,17 @@ function defineSuite(target: Target): void {
     async () => {
       const { leaseId, secret } = await handOverLease(env, platform);
       const a = await makeAgent(env, "handed", { token: { id: "handover", secret } });
+      const sessions = join(env.home, "agent-device", "sessions");
+      const folders = async () => await readdir(sessions).catch(() => [] as string[]);
+      // why: the daemon is shared with the other tests of this suite, so what the lease made is what is not there before its open.
+      const earlier = new Set(await folders());
+      const madeSince = async () => (await folders()).filter((name) => !earlier.has(name));
       // why: the lease's device is chosen already, so the open names no platform.
       ok(await a.run(["open"], { timeout: 330_000 }));
       expect((await listLeases(env)).map((lease) => lease.id)).toEqual([leaseId]);
       ok(await a.run(["install", "Appduct", target.app]));
-      const sessions = join(env.home, "agent-device", "sessions");
-      const folders = async () => await readdir(sessions).catch(() => [] as string[]);
       expect(
-        (await folders()).length,
+        (await madeSince()).length,
         "the open and the install made session folders",
       ).toBeGreaterThan(0);
       const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
@@ -314,8 +318,8 @@ function defineSuite(target: Target): void {
       expect(await listLeases(env)).toEqual([]);
       const after = await a.run(["snapshot"]);
       expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
-      // why: the lease's end removes every folder behind its tenant, and this daemon served no other lease.
-      await waitFor(async () => (await folders()).length === 0, {
+      // why: the lease's end removes every folder behind its tenant.
+      await waitFor(async () => (await madeSince()).length === 0, {
         label: "the lease's session folders are removed",
         timeout: 30_000,
       });
