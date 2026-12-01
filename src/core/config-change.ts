@@ -1,4 +1,6 @@
+import { type Config, type ConfigLayerOptions, configFromLayers } from "./config.js";
 import { isPlain } from "./settings-rows.js";
+import { ConfigError } from "./validation.js";
 
 export interface ConfigChange {
   readonly set: Readonly<Record<string, unknown>>;
@@ -18,9 +20,43 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
+const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
+
+/** why: ADR 0099 I12's first group: a key that cannot name a setting, or two keys one of which holds the other, is refused before the file is read. */
+export function checkChangeKeys(keys: readonly string[]): void {
+  for (const key of keys) {
+    const segments = key.split(".");
+    if (segments.some((segment) => segment === "" || FORBIDDEN_SEGMENTS.includes(segment))) {
+      throw new ConfigError(`Invalid config key: ${key}`);
+    }
+  }
+  keys.forEach((first, index) => {
+    for (const second of keys.slice(index + 1)) {
+      if (first === second || second.startsWith(`${first}.`) || first.startsWith(`${second}.`)) {
+        throw new ConfigError(`Keys overlap: ${first} and ${second}`);
+      }
+    }
+  });
+}
+
+/** why: ADR 0099 I11: the whole file is checked as a start would load it, and a key the loader only warns about is refused too, as `config set` always refused it. */
+export function checkConfigFile(file: unknown, options: ConfigLayerOptions): Config {
+  if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
+  const unknownKeys: string[] = [];
+  const { config } = configFromLayers(file, {
+    ...options,
+    warn: (message) => {
+      if (message.startsWith("Unknown config key:")) unknownKeys.push(message);
+    },
+  });
+  if (unknownKeys.length > 0) throw new ConfigError(unknownKeys.join("; "));
+  return config;
+}
+
 /** why: ADR 0099 §1: a change is made on a copy of the parsed file; a missing parent is made for a set and left alone for an unset, and only own properties are read, so `__proto__` inherits nothing. */
 export function applyConfigChange(file: unknown, change: ConfigChange): Record<string, unknown> {
-  const copy = structuredClone(isPlain(file) ? file : {});
+  if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
+  const copy = structuredClone(file);
   for (const [key, value] of Object.entries(change.set)) {
     const segments = key.split(".");
     const parent = parentOf(copy, segments, true);

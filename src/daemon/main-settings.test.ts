@@ -516,7 +516,7 @@ describe("settings.set on a worker", () => {
 
     const inherited = await patch('{"idle":{"__proto__":{"shutdownAfterMs":1}}}');
     expect({}).not.toHaveProperty("shutdownAfterMs");
-    expect([400, 200]).toContain(inherited.status);
+    expect([400, 200], JSON.stringify(inherited.body)).toContain(inherited.status);
     expect((await read()).rows.find((row) => row.key === "idle.shutdownAfterMs")?.running).toBe(
       600_000,
     );

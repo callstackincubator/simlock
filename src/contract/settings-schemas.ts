@@ -51,6 +51,16 @@ export const settingsSetInputSchema = z
     { message: `A change names 1 to ${String(SETTINGS_KEYS_MAX)} keys` },
   );
 
+// why: a record has no `.max()` on its size, so the refinement holds the body to 1 to `SETTINGS_KEYS_MAX` keys; each key is bounded by `settingKeySchema`.
+export const settingsPatchBodySchema = z
+  .record(settingKeySchema, z.unknown())
+  .refine(
+    (body) => Object.keys(body).length >= 1 && Object.keys(body).length <= SETTINGS_KEYS_MAX,
+    {
+      message: `The body names 1 to ${String(SETTINGS_KEYS_MAX)} keys`,
+    },
+  );
+
 export const settingsSetOutputSchema = settingsAnswerSchema.extend({
   removed: z.array(settingKeySchema).max(SETTINGS_REMOVED_MAX),
 });

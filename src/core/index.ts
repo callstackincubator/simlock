@@ -20,7 +20,12 @@ export {
   REDACTED_VALUE,
   redactConfig,
 } from "./config.js";
-export { applyConfigChange, type ConfigChange } from "./config-change.js";
+export {
+  applyConfigChange,
+  checkChangeKeys,
+  checkConfigFile,
+  type ConfigChange,
+} from "./config-change.js";
 export { isPlain, SECRET_SETTING_KEYS, settingsRows, valueAt } from "./settings-rows.js";
 export {
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet

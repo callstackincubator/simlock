@@ -3,6 +3,7 @@ import { z } from "@hono/zod-openapi";
 import {
   eventEnvelopeSchema,
   OPERATIONS,
+  settingsPatchBodySchema,
   updateRequestedVersionSchema,
   WORKER_ID_MAX,
 } from "../contract/index.js";
@@ -62,7 +63,7 @@ export const settingsPatchRoute = declareRoute({
   role: "admin",
   notes:
     "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
-  request: { json: z.record(z.string().min(1).max(200), z.unknown()) },
+  request: { json: settingsPatchBodySchema },
   reply: OPERATIONS["settings.set"].output,
 });
 

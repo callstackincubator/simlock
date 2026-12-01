@@ -1,7 +1,10 @@
-import type { DispatchSession } from "./dispatch.js";
+import { DispatchError, type DispatchSession } from "./dispatch.js";
 import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
   applyConfigChange,
+  checkChangeKeys,
+  checkConfigFile,
+  ConfigError,
   type Config,
   type ConfigChange,
   type ConfigLayerOptions,
@@ -116,10 +119,29 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
   return {
     get,
     async set(input) {
-      const changed = applyConfigChange(
-        await readConfigFile(options.filesystem, options.configPath),
-        input,
-      );
+      const keys = [...Object.keys(input.set), ...input.unset];
+      const refuse = (error: unknown): never => {
+        if (!(error instanceof ConfigError)) throw error;
+        throw new DispatchError("BAD_REQUEST", error.message);
+      };
+      try {
+        checkChangeKeys(keys);
+      } catch (error: unknown) {
+        refuse(error);
+      }
+      let changed: Record<string, unknown> = {};
+      try {
+        changed = applyConfigChange(
+          await readConfigFile(options.filesystem, options.configPath),
+          input,
+        );
+        checkConfigFile(changed, options.layerOptions);
+      } catch (error: unknown) {
+        if (!(error instanceof ConfigError)) throw error;
+        refuse(
+          new ConfigError(`Invalid config after setting ${keys.join(", ")}: ${messageOf(error)}`),
+        );
+      }
       // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
       await options.filesystem.writeFileAtomic(
         options.configPath,
