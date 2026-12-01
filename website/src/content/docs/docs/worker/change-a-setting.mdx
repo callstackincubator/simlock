@@ -109,11 +109,11 @@ The answer is `{ rows, fileProblem?, consoleUrl }`. Each row has:
 - `key`, and `kind`: `boolean`, `number`, `string`, `enum` (with its `values`) or `json`.
 - `running`, `saved` and `default`: the value in use, the value the file gives at the next start, and the value with the key removed from the file. A key with no value has none of them.
 - `inFile`: `config.json` sets the key itself.
-- `apply`: `live` for the three keys meant to apply without a restart (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`), `restart` for every other key. The daemon reads `config.json` only when it starts, so every change still waits for a restart.
+- `apply`: `live` for the three keys meant to apply without a restart (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`), `restart` for every other key. The daemon applies `config.json` only when it starts, so every change still waits for a restart; this call reads the file again each time, to show what a restart would do.
 - `pending`: the saved value differs from the running one, so a restart changes something.
 - `machineOnly`: the key names a program (`gateway.admission.command`, `capabilities.agent-device.command`).
 
-A secret (`gateway.token`, `gateway.headers`, `gateway.alerts.destinations`) has `secret: true` and `set`, and never a value. `fileProblem` says why `config.json` does not load; no row has a `saved` value then. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off in the file. The same call is `getSettings()` in the [Node client](/simlock/docs/reference/node-client). It only reads: nothing here changes a setting.
+A secret (`gateway.token`, `gateway.headers`, `gateway.alerts.destinations`) has `secret: true` and `set`, and never a value. `fileProblem` says why `config.json` does not load, except when the fault is under a secret key: it names the key and not the reason. No row has a `saved` value then. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off in the file. The same call is `getSettings()` in the [Node client](/simlock/docs/reference/node-client). It only reads: nothing here changes a setting.
 
 ## Go back to a default
 

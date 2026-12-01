@@ -49,7 +49,7 @@ export const settingsRoute = declareRoute({
     "Every setting of the daemon: running, saved and default value, and how a change applies",
   role: "admin",
   notes:
-    "A worker lists all its settings, a gateway its own. A secret row says only whether it is set. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off. `fileProblem` says why config.json does not load, and then no row has a saved value.",
+    "A worker lists all its settings, a gateway its own. A secret row says only whether it is set. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off. `fileProblem` says why config.json does not load (only the key, under a secret key), and then no row has a saved value.",
   reply: OPERATIONS["settings.get"].output,
 });
 

@@ -62,16 +62,9 @@ export function valueAt(source: unknown, path: readonly string[]): unknown {
   return current;
 }
 
+// why: both sides come out of the config schema, which writes an object's keys in its own order, so a plain compare is enough.
 function canonical(value: unknown): string {
-  if (value === undefined) return "undefined";
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (isPlain(value)) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
+  return JSON.stringify(value) ?? "undefined";
 }
 
 function isSet(value: unknown): boolean {

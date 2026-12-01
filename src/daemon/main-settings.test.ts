@@ -274,7 +274,7 @@ describe("settings.get pending", () => {
     expect((await rig.read()).fileProblem).toContain("EACCES");
   });
 
-  it("pending ignores the order of an object's keys, and a key whose removal breaks the file has no default", async () => {
+  it("a file that spells http.proxyAuth in another key order is not pending, and a key whose removal breaks the file has no default", async () => {
     const reordered = await worker({ http: { proxyAuth: PROXY_AUTH } });
     await reordered.write({
       http: {
