@@ -524,6 +524,9 @@ describe("tool-guard.mjs", () => {
       "git clean -fd -- -n",
       `for f in a; do cd ${shared}; git checkout .; done`,
       `cd "$W" && git -C ${shared} checkout .`,
+      `cd "$W"; git -C ${shared} -C src checkout .`,
+      `git --work-tree=${own} checkout -q main`,
+      `GIT_DIR=${own}/.git git reset -q --hard main`,
       `pushd "$W"; cd ${shared}; git checkout .`,
     ])("is refused: %s", (command) => {
       mkdirSync(join(shared, "src"), { recursive: true });
@@ -534,6 +537,7 @@ describe("tool-guard.mjs", () => {
       }
     });
 
+    mkdirSync(join(own, "src"));
     it.each([
       "git show 6648896b8:src/a.ts",
       "git diff main",
@@ -550,8 +554,10 @@ describe("tool-guard.mjs", () => {
       `pushd ${own} && git checkout .`,
       'if cd "$W"; then git checkout .; fi',
       'while command cd "$W"; do git checkout .; done',
-      `GIT_DIR=${own}/.git git reset -q`,
-      `git --git-dir=${own}/.git --work-tree ${own} checkout .`,
+      `git -C ${own} -C src checkout .`,
+      `git -C "$W" -C ${own} checkout .`,
+      'git -C "$W" -C src checkout .',
+      'cd "$W"; cd; git checkout .',
       'cd "$W" && cd ~ && git checkout .',
     ])("is let through: %s", (command) => {
       expect(bash(command, "a1", "reviewer", { cwd: shared })).toEqual(OK);

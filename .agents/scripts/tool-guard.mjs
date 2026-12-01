@@ -715,8 +715,8 @@ function gitRules(words, dynamic, dir) {
 
 // why: reviewers moved the checkout the orchestrator and the hooks run from (PR #2021 has the
 // count), and an earlier commit there brings back earlier hooks. This stops the habit, not every
-// way to do it: what it cannot follow (`bash -c`, an alias, a subshell, a failed `cd`) it reads
-// as if it were not there. `known` says it knows the folder a command runs in: one it cannot read
+// way to do it: what it cannot follow (`bash -c`, an alias, a subshell, a failed `cd`, GIT_DIR
+// and its like) it reads as if it were not there. `known` says it knows the folder a command runs in: one it cannot read
 // (`cd "$W"`, `pushd`) ends that until a `cd` names an absolute one.
 const REVIEWERS = new Set(["reviewer", ...LENSES]);
 const MOVES = new Set(["checkout", "switch", "restore", "reset", "clean", "merge", "pull"]);
@@ -727,7 +727,7 @@ function checkoutRules(commands) {
     const { words, dynamic } = pastKeywords(cmd);
     const name = path.basename(words[0] ?? "");
     followFolder(state, name, words, dynamic);
-    const move = namesRepo(cmd) ? undefined : MOVERS[name]?.(words, dynamic, state);
+    const move = MOVERS[name]?.(words, dynamic, state);
     if (move?.known && isSessionCheckout(move.dir)) refuse(checkoutReason(move.what));
   }
 }
@@ -735,12 +735,8 @@ function checkoutRules(commands) {
 function followFolder(state, name, words, dynamic) {
   if (name === "pushd") state.known = false;
   if (name !== "cd") return;
-  state.known = !dynamic[1] && (state.known || isAbsolute(words[1] ?? "~"));
-  changesDirectory(state, words, dynamic);
+  Object.assign(state, stepInto(state, words[1] ?? "~", dynamic[1]));
 }
-
-// why: GIT_DIR and GIT_WORK_TREE name the repository instead of the folder.
-const namesRepo = (cmd) => cmd.words.some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w));
 
 const checkoutReason = (what) =>
   `Refused: \`${what}\` here changes the checkout your session and its hooks run from. Read a ` +
@@ -769,20 +765,26 @@ const MOVERS = {
     const what = words[end];
     if (!MOVES.has(what)) return undefined;
     const flags = words.slice(1, end);
-    if (flags.some((w) => /^--(?:git-dir|work-tree)\b/.test(w))) return undefined;
     return { ...folderOf(flags, dynamic.slice(1, end), state), what: `git ${what}` };
   },
 };
 
 const takesValue = (word) => GIT_VALUE_FLAGS.has(word);
 
+// why: git steps into each `-C` in turn.
 function folderOf(flags, dynamic, state) {
-  const at = flags.lastIndexOf("-C");
-  if (at === -1) return state;
-  const named = flags[at + 1];
+  let folder = state;
+  flags.forEach((flag, at) => {
+    if (flag === "-C") folder = stepInto(folder, flags[at + 1], dynamic[at + 1]);
+  });
+  return folder;
+}
+
+function stepInto({ dir, known }, named, unread) {
+  if (unread) return { dir, known: false };
   return {
-    dir: path.resolve(state.dir, named.replace(/^~(?=\/|$)/, os.homedir())),
-    known: !dynamic[at + 1] && (state.known || isAbsolute(named)),
+    dir: path.resolve(dir, named.replace(/^~(?=\/|$)/, os.homedir())),
+    known: known || isAbsolute(named),
   };
 }
 
