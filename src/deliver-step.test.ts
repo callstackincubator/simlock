@@ -289,6 +289,22 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(delivery().next({ report: BUILD })).toBe("spawn: implementer audit -");
   });
 
+  it("takes a build that counts no cycles as one that built none, unless it lists fewer remaining lines than its last run", () => {
+    const d = delivery();
+    const uncounted = (...lines: string[]) =>
+      implementer("build", `remaining:\n${lines.map((l) => `  ${l}\n`).join("")}`).replace(
+        "cycles: 2/2",
+        "cycles: all built",
+      );
+
+    expect(d.next({ report: uncounted("B2: a", "B3: b") })).toBe("spawn: implementer build -");
+    expect(d.next({ report: uncounted("B3: b") })).toBe("spawn: implementer build -");
+    expect(d.next({ report: uncounted("B3: the rest of b") })).toMatch(
+      /^decide: the build built no cycle/,
+    );
+    expect(d.next({ report: uncounted("B3: b") })).toMatch(/^park: the build built no cycle/);
+  });
+
   it("asks about a spec need of a second build with no cycle that has no Tests line left", () => {
     const d = delivery();
     d.answer({ report: implementer("build", "remaining:\n  B2: a second lease is refused\n") });

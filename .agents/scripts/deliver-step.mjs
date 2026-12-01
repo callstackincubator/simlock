@@ -56,7 +56,7 @@
 // the next fix run, or get one of their own. A check that reports `Assessment: incomplete` runs
 // once more: for what it left out (`missing:`) when a lens ran and the head has not moved, else
 // whole. An implementer report that says it is incomplete, a spec need, or a build that built no
-// cycle since its last run is a `decide:`. It parks on the second such build in a row, a check
+// cycle since its last run is a `decide:`; one that counts none built one when it lists fewer lines. It parks on the second such build in a row, a check
 // incomplete twice, findings open past the cap, a lane that cannot run or gave up, and at
 // the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
 // gate run), a conflict after its one fix run, and anything else the gate refuses. A stacked PR
@@ -406,10 +406,15 @@ function gateWord(s, answer) {
 
 const roundName = (r) => (r === "fix-check" ? "fix-check" : `round ${r}`);
 
+// why: a build that counts no cycles moved on when it lists fewer lines than its last run did, so
+// such runs end.
+const fewerRemaining = (state, r) =>
+  state.remaining.length === 0 || r.remaining.length < state.remaining.length;
+
 // why: what each mode's report adds to the state beside the fields every report sets.
 const BY_MODE = {
   build: (state, r) => {
-    const progress = r.built === null || r.built > state.built;
+    const progress = r.built === null ? fewerRemaining(state, r) : r.built > state.built;
     return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
   },
   refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),

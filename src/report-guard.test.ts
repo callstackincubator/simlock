@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -174,6 +174,18 @@ describe("report-guard.mjs", () => {
     ).toBe("");
   });
 
+  it("blocks a build that lists remaining lines and counts no cycles, and only then", () => {
+    const head = (mode: string) =>
+      `issue: 966  branch: task/966  pr: 975  mode: ${mode}  head: 9d78eb95\ntests: 4/9\n`;
+    const remaining = "cycles: 4 so far\nremaining:\n  a\n";
+
+    expect(JSON.parse(stop("implementer", head("build") + remaining)).reason).toContain(
+      "no `cycles: <built>/<Tests lines>`",
+    );
+    expect(stop("implementer", `${head("build")}cycles: n/a\nremaining:\n  none\n`)).toBe("");
+    expect(stop("implementer", head("refactor") + remaining)).toBe("");
+  });
+
   it("blocks an audit whose donewhen or covered count falls short without an open line each", () => {
     const head = "issue: 966  branch: task/966  pr: 975  mode: audit  head: 9d78eb95\ntests: 9/9\n";
     const audit = (counts: string) => `${head}audit: stale 0  replaced 0  ${counts}  probed 2/2\n`;
@@ -237,9 +249,163 @@ describe("report-guard.mjs", () => {
     ).toContain("ran no lens");
   });
 
-  it("lets a fix-check that started no lens stop, as REVIEW.md lets a mechanical one", () => {
-    const report = `PR: #65  Round: fix-check  Kind: fix-check  Commit: 79cb205\nAssessment: complete\nRisk: routine. The fix touches only a doc comment, so no lens ran; verified by: coordinator.\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
+  // why: one fix commit on a branch, and the fix-check's report and run over it. `merged` is what
+  // main gained and the branch merged since the previous check; `inputs: false` is a run that
+  // never built the inputs directory, so only its prompt and report name the range.
+  function fixCheck(
+    before: Record<string, string>,
+    after: Record<string, string>,
+    given: {
+      merged?: Record<string, string>;
+      removed?: string;
+      inputs?: boolean;
+      prompt?: string;
+    } = {},
+  ) {
+    const dir = mkdtempSync(join(tmpdir(), "report-guard-fix-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      }).trim();
+    const commit = (files: Record<string, string>) => {
+      for (const [path, body] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), body);
+      }
+      git("add", "-A");
+      git("commit", "-q", "--allow-empty", "-m", "c");
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q", "-b", "main");
+    commit({ "README.md": "# Base\n" });
+    git("switch", "-q", "-c", "task");
+    const previous = commit(before);
+    git("switch", "-q", "main");
+    const base = commit(given.merged ?? {});
+    git("update-ref", "refs/remotes/origin/main", base);
+    git("switch", "-q", "task");
+    git("merge", "-q", "--no-edit", "main");
+    if (given.removed !== undefined) rmSync(join(dir, given.removed));
+    const head = commit(after);
+    const inputs = join(dir, "review-65.abc123");
+    // why: an earlier check's directory is named too, and pins a range the fix is not in.
+    const earlier = join(dir, "review-65.old000");
+    for (const [at, pins] of [
+      [earlier, [base, previous]],
+      [inputs, [previous, head]],
+    ] as const) {
+      if (given.inputs === false) continue;
+      mkdirSync(at);
+      writeFileSync(join(at, "base"), `${base}\n`);
+      writeFileSync(join(at, "previous"), `${pins[0]}\n`);
+      writeFileSync(join(at, "commit"), `${pins[1]}\n`);
+    }
+    const prompt =
+      given.inputs === false
+        ? `\nprevious: ${previous}`
+        : `\nfindings: ${earlier}/findings.json\ninputs: ${inputs}${given.prompt ?? ""}`;
+    const report = (assessment: string) =>
+      `PR: #65  Round: fix-check  Kind: full  Commit: ${head}\nAssessment: ${assessment}\nRisk: routine. No lens ran; verified by: coordinator.\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: ${join(CWD, "findings.json")}`;
+    return (spawns: readonly Spawn[], assessment = "complete", sentBack: string[] = []) =>
+      stop("reviewer", report(assessment), {
+        ...reviewerRun("fix-check", spawns, sentBack, prompt),
+        cwd: dir,
+      });
+  }
+  const CODE = { "src/a.ts": "export const a = 1;\n" };
+  const CHANGED = { "src/a.ts": "export const a = 2;\n" };
 
+  it("sends back a fix-check whose fix changed a code or test line and whose run started no code lens, once when it says incomplete", () => {
+    const check = fixCheck(
+      { ...CODE, "src/a.test.ts": "expect(a).toBe(1);\n" },
+      { ...CHANGED, "src/a.test.ts": "expect(a).toBe(2);\n" },
+    );
+
+    const { decision, reason } = JSON.parse(check([]));
+    expect(decision).toBe("block");
+    expect(reason).toContain(
+      "src/a.test.ts (2 lines), src/a.ts (2 lines), and this fix-check ran no code lens: spawn the lenses this round owes",
+    );
+    expect(JSON.parse(check([{ type: "claims-reviewer", role: "claims" }])).decision).toBe("block");
+    expect(check([{ type: "code-reviewer", role: "-" }])).toBe("");
+    expect(check([{ role: "code" }])).toBe("");
+    expect(check([], "incomplete — no lens could start", [reason])).toBe("");
+    expect(JSON.parse(check([], "complete", [reason])).decision).toBe("block");
+  });
+
+  it.each([
+    ["a comment", { "src/a.ts": "// b\nexport const a = 1;\n" }],
+    ["a comment block", { "src/a.ts": "/**\n * b\n */\nexport const a = 1;\n" }],
+    ["a Markdown file", { "docs/a.md": "const a = 2;\n" }],
+    ["a comment in a shell script", { "a.sh": "# two\nrun 1\n" }],
+    ["the lockfile", { "pnpm-lock.yaml": "lockfileVersion: 10\n" }],
+    ["a timeout's number", { "src/t.ts": "const WAIT_TIMEOUT = 2_000;\n" }],
+    [
+      "the protocol's number",
+      { "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 8, max: 8 };\n" },
+    ],
+    ["a blank line", { "src/a.ts": "\nexport const a = 1;\n" }],
+    ["nothing", {}],
+  ])("lets a fix-check whose fix changed only %s stop with no lens", (_, after) => {
+    const before = {
+      ...CODE,
+      "a.sh": "# one\nrun 1\n",
+      "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
+      "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 7, max: 7 };\n",
+    };
+
+    expect(fixCheck(before, after as Record<string, string>)([])).toBe("");
+  });
+
+  it.each([
+    ["a number elsewhere", CHANGED],
+    ["more than a timeout's number", { "src/t.ts": "const WAIT_TIMEOUT = 2_000 * n;\n" }],
+    ["a timeout's number and the line under it", { "src/t.ts": "const TIMEOUT = 2;\nb();\n" }],
+    ["a removed line that starts with --", { "src/s.ts": "let n = 2;\n" }],
+    ["a generator method", { "src/g.ts": "*next() {}\n" }],
+    ["a command in a shell script", { "a.sh": "#!/bin/sh\nrun 2\n" }],
+    ["a shebang", { "a.sh": "#!/bin/bash\nrun 1\n" }],
+    ["a private field", { "src/f.ts": "#count = 2;\n" }],
+  ])("sends back a lens-less fix-check whose fix changed %s", (_, after) => {
+    const before = {
+      ...CODE,
+      "a.sh": "#!/bin/sh\nrun 1\n",
+      "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
+      "src/s.ts": "let n = 2;\n-- n;\n",
+    };
+
+    expect(JSON.parse(fixCheck(before, after as Record<string, string>)([])).reason).toContain(
+      "ran no code lens",
+    );
+  });
+
+  it("asks for no lens over what a merge brought in, and still for one over the fix beside it", () => {
+    const merged = { "src/main.ts": "export const m = 1;\n" };
+
+    expect(fixCheck(CODE, { "docs/a.md": "b\n" }, { merged })([])).toBe("");
+    const { reason } = JSON.parse(fixCheck(CODE, CHANGED, { merged })([]));
+    expect(reason).toContain("in src/a.ts (2 lines), and");
+  });
+
+  it("asks for no lens over a file the fix only moved", () => {
+    const body = { "src/a.ts": "export const a = 1;\nexport const b = 2;\n" };
+
+    expect(fixCheck(body, { "src/z.ts": body["src/a.ts"] }, { removed: "src/a.ts" })([])).toBe("");
+  });
+
+  it("judges a fix-check that built no inputs by the commits its prompt and report name", () => {
+    expect(JSON.parse(fixCheck(CODE, CHANGED, { inputs: false })([])).decision).toBe("block");
+    const merged = { "src/main.ts": "export const m = 1;\n" };
+    expect(fixCheck(CODE, { "docs/a.md": "b\n" }, { inputs: false, merged })([])).toBe("");
+  });
+
+  it("lets a fix-check stop with no code lens when it reruns only what the first run left out, or when git cannot read its range", () => {
+    expect(fixCheck(CODE, CHANGED, { prompt: "\nmissing: the claims lens" })([])).toBe("");
+    const report = `PR: #65  Round: fix-check  Kind: full  Commit: 79cb205\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
+    expect(stop("reviewer", report, reviewerRun("fix-check", [], [], "\nprevious: 1234567"))).toBe(
+      "",
+    );
     expect(stop("reviewer", report, reviewerRun("fix-check", []))).toBe("");
   });
 
