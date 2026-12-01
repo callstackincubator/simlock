@@ -15,7 +15,7 @@ import {
 import {
   classifyCall,
   leaseCallFields,
-  leaseGoneReason,
+  releaseSettled,
   leaseIdOf,
   readReply,
   readRpcBody,
@@ -270,7 +270,7 @@ class Attach {
     );
     if (text === undefined) return false;
     const reading = readReply(text);
-    if (reading.kind !== "success" && leaseGoneReason(reading) === undefined) return false;
+    if (!releaseSettled(reading)) return false;
     if (this.#opened === lease) this.#opened = undefined;
     return true;
   }

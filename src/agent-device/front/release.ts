@@ -1,5 +1,6 @@
 import type { Identity } from "../../auth/index.js";
-import { leaseCallFields, leaseGoneReason, leaseIdOf, type RpcRead } from "../shared/rpc.js";
+import { leaseCallFields, leaseIdOf, releaseSettled, type RpcRead } from "../shared/rpc.js";
+import type { ScopedView } from "./attached-map.js";
 import { exchange, relay, releaseSimlock, unreachableReply, type FrontContext } from "./context.js";
 
 export async function release(
@@ -15,8 +16,8 @@ export async function release(
   }
   if (identity.scope !== undefined) {
     // why: the CLI releases its lease by itself (`connect --force`, an open it rolls back), which ends agent-device's lease and no more: the handed-over lease and its credential stay, so the next open attaches again.
-    if (reply.reading.kind === "success" || leaseGoneReason(reply.reading) !== undefined) {
-      context.attached.drop(identity.scope);
+    if (releaseSettled(reply.reading)) {
+      context.attached.drop(identity.scope, context.scoped as ScopedView);
     }
     return relay(reply);
   }

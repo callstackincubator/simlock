@@ -82,9 +82,13 @@ describe("the host's lease-end participant and recording wrapper", () => {
     expect(record.get(hex(1))).toEqual({ ...scope, tenantId: tenant });
 
     fake.editNextAllocateReply({ runId: "r".repeat(129) });
-    await through(rpc(fake, "agent_device.lease.allocate", allocateParams(2)));
+    await through(
+      rpc(fake, "agent_device.lease.allocate", { ...allocateParams(2), runId: "run-2" }),
+    );
     fake.editNextAllocateReply({ clientId: "client/1" });
-    await through(rpc(fake, "agent_device.lease.allocate", allocateParams(3)));
+    await through(
+      rpc(fake, "agent_device.lease.allocate", { ...allocateParams(3), runId: "run-3" }),
+    );
 
     expect(record.get(hex(2))).toBeUndefined();
     expect(record.get(hex(3))).toBeUndefined();

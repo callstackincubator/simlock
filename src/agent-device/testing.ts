@@ -221,7 +221,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #allocateGate: Gate | undefined;
   readonly #allocateScript: AllocateStep[] = [];
   readonly #issued = new Set<string>();
-  #issuedIdsEnforced = false;
   #sessionsByTenant = false;
   #commandGate: Gate | undefined;
   #streamChunks: readonly string[] | undefined;
@@ -324,10 +323,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   findSessionsByTenant(): void {
     this.#sessionsByTenant = true;
-  }
-
-  enforceIssuedIds(): void {
-    this.#issuedIdsEnforced = true;
   }
 
   holdAllocate(): void {
@@ -451,6 +446,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     this.#sessionLeases.clear();
     this.#openSessions.clear();
     this.leases.clear();
+    // why: agent-device keeps the ids it issued in memory, so a restarted daemon forgets them.
+    this.#issued.clear();
   }
 
   rpcRequests(rpcMethod: string): readonly FakeAgentDeviceRequest[] {
@@ -653,7 +650,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Response | undefined {
-    if (!this.#issuedIdsEnforced) return undefined;
     const held = this.leases.get(leaseId);
     if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
       return this.#answerWith(id, held, true);

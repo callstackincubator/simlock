@@ -90,7 +90,6 @@ const alreadyOpen = (id: string) =>
 // why: the agent hangs up on an open that agent-device then makes a lease for, and on one it then refuses.
 async function hangUpOnOpen(refusing: boolean): Promise<void> {
   const hungUp = await setUp();
-  hungUp.fake.enforceIssuedIds();
   const dropped = await handedOver(hungUp);
   hungUp.fake.holdAllocate();
   if (refusing) hungUp.fake.failNextAllocate({ code: "COMMAND_FAILED", message: "no device" });
@@ -141,7 +140,6 @@ const lostReplies = [
 
 async function lostReplyOpen(lose: (fake: Rig["fake"]) => void): Promise<void> {
   const lost = await setUp();
-  lost.fake.enforceIssuedIds();
   const mute = await handedOver(lost);
   lose(lost.fake);
   const noReply = await envelopeOf(await opens(lost, mute.secret, 1));
@@ -252,7 +250,7 @@ describe("the agent-device front under a handover credential", () => {
     expect(allocatesReceived(racing)).toHaveLength(1);
   });
 
-  it("B10: an open on a handed-over lease the owner already opened is refused, also after a worker restart", async () => {
+  it("B10: an open on a handed-over lease the owner already opened is refused while it is still open, and works after a worker restart that ended agent-device's lease", async () => {
     const owned = await setUp();
     const own = await envelopeOf(
       await rpc(owned, "agent_device.lease.allocate", allocateParams(1), { token: secrets.one }),
@@ -264,15 +262,15 @@ describe("the agent-device front under a handover credential", () => {
     );
     expect(attached.error).toMatchObject(alreadyOpen(hex(1)));
     expect(allocatesReceived(owned)).toHaveLength(1);
-    // why: a restart empties the front's map, and the owner's lease is found again only from the worker's registry.
-    const afterRestart = await owned.restart();
-    const stillOpen = await envelopeOf(
+    // why: a worker restart restarts its agent-device, which then holds no lease of the owner's, so nothing is left to refuse.
+    const afterRestart = await owned.restart(() => owned.fake.restart());
+    const opened = await envelopeOf(
       await rpc(afterRestart, "agent_device.lease.allocate", allocateParams(2), {
         token: ownSecret,
       }),
     );
-    expect(stillOpen.error).toMatchObject(alreadyOpen(hex(1)));
-    expect(allocatesReceived(afterRestart)).toHaveLength(1);
+    expect(opened.result).toMatchObject({ ok: true });
+    expect(allocatesReceived(afterRestart)).toHaveLength(2);
   });
 
   it("B10: an open while agent-device is off answers not available and sends no allocate", async () => {
@@ -331,7 +329,6 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B10: an open naming the id of another lease works as any other, agent-device never sees that id from it, and the owner's end leaves the owner's folder", async () => {
     const issued = await setUp();
-    issued.fake.enforceIssuedIds();
     const taken = await handedOver(issued);
     await granted(issued, 1);
     const clash = await envelopeOf(await opens(issued, taken.secret, 1));
@@ -358,7 +355,6 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B10: an open whose earlier open cannot be ended answers try again, and the next open works", async () => {
     const silent = await setUp();
-    silent.fake.enforceIssuedIds();
     const quiet = await handedOver(silent);
     silent.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
     const first = track(opens(silent, quiet.secret, 1));
@@ -675,7 +671,6 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B12: the owner's release waits for an open that is in flight, then ends the lease it made", async () => {
     const waiting = await setUp();
-    waiting.fake.enforceIssuedIds();
     const pendingLease = await handedOver(waiting);
     waiting.fake.holdAllocate();
     const pending = track(
@@ -701,7 +696,6 @@ describe("the agent-device front under a handover credential", () => {
   it("B12: the owner's release ends at the step bound when agent-device never answers the settle or the release, and the credential is refused after", async () => {
     for (const stuck of ["settle", "release"] as const) {
       const hanging = await setUp();
-      hanging.fake.enforceIssuedIds();
       const hung = await handedOver(hanging);
       const token = { token: hung.secret };
       let opening: ReturnType<typeof track<Response>> | undefined;
@@ -737,7 +731,6 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B12: an open queued behind a hung-up open is refused when the owner releases, and no lease is left in agent-device", async () => {
     const racedRig = await setUp();
-    racedRig.fake.enforceIssuedIds();
     const raced = await handedOver(racedRig);
     const queued = { token: raced.secret };
     racedRig.fake.holdAllocate();
@@ -771,7 +764,6 @@ describe("the agent-device front under a handover credential", () => {
 
   it("B12: a lease id granted again a day after an end opens again, and the first grant's secret stays refused", async () => {
     const regranted = await setUp();
-    regranted.fake.enforceIssuedIds();
     const owner = sessionFor(principals.one);
     const request = {
       leaseId: "lse_again",
@@ -895,7 +887,6 @@ describe("the agent-device front under a handover credential", () => {
     await expect.poll(() => stopped.filesystem.exists(folder), { timeout: 5_000 }).toBe(false);
 
     const rig = await setUp();
-    rig.fake.enforceIssuedIds();
     const owned = await handedOver(rig);
     await opens(rig, owned.secret, 1);
     const attachedId = openId(rig, 1);

@@ -42,7 +42,7 @@ const CLASS_OF_TARGET: Record<string, "phone" | "tv" | "desktop"> = {
   tv: "tv",
 };
 
-const present = (value: unknown): boolean => value !== undefined && value !== null;
+export const present = (value: unknown): boolean => value !== undefined && value !== null;
 
 interface Plan {
   readonly leaseId: string;
@@ -73,10 +73,10 @@ function foreignBackend(params: Record<string, unknown>): boolean {
   return typeof platform !== "string" || BACKEND_OF_PLATFORM[platform] !== backend;
 }
 
-function notPlain(params: Record<string, unknown>): boolean {
+function notPlain(params: Record<string, unknown>, owner: boolean): boolean {
   const provider = params["leaseProvider"];
   return (
-    foreignBackend(params) ||
+    (owner && foreignBackend(params)) ||
     (present(provider) && provider !== "proxy") ||
     Object.entries(params).some(
       ([key, value]) => present(value) && (key.startsWith("provider") || key.startsWith("aws")),
@@ -96,20 +96,17 @@ function unsupportedSelector(fields: ReturnType<typeof leaseCallFields>): FrontR
   return undefined;
 }
 
-// why: a handover identity's open names no platform: the handed-over lease's device decides it.
-export function refusalFor(
-  params: Record<string, unknown>,
-  platformNamed = true,
-): FrontReply | undefined {
+// why: an owner's allocate names the device it wants; a handover identity's open is held to its lease's device instead, so it names no platform, the backend is checked against that device, and `--target` is not read (B10).
+export function refusalFor(params: Record<string, unknown>, owner = true): FrontReply | undefined {
   const fields = leaseCallFields(params);
   const ttl = fields.ttlMs;
   if (leaseIdOf(fields.leaseId) === undefined) {
     return refusal("refused: this agent-device is too old for simlock; upgrade it");
   }
-  if (notPlain(params)) return refusal("refused: simlock leases only plain devices");
-  const unsupported = unsupportedSelector(fields);
+  if (notPlain(params, owner)) return refusal("refused: simlock leases only plain devices");
+  const unsupported = owner ? unsupportedSelector(fields) : undefined;
   if (unsupported !== undefined) return unsupported;
-  const device = platformNamed ? deviceRefusal(fields) : undefined;
+  const device = owner ? deviceRefusal(fields) : undefined;
   if (device !== undefined) return device;
   if (present(ttl) && !(typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0)) {
     return refusal("refused: ttlMs must be a positive number of milliseconds");

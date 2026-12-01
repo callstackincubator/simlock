@@ -32,6 +32,7 @@ import {
   type FrontContext,
 } from "./context.js";
 import { BACKEND_OF_PLATFORM } from "./allocate.js";
+import type { ScopedView } from "./attached-map.js";
 import type { HeldView } from "./front-map.js";
 import { renewLease } from "./renewals.js";
 import { chosenTtl } from "./ttl.js";
@@ -269,7 +270,9 @@ async function restored(
   }
   if (outcome.kind === "relay") return relay(outcome.reply);
   if (outcome.kind === "not-open") {
-    if (identity.scope !== undefined) context.attached.drop(identity.scope);
+    if (identity.scope !== undefined) {
+      context.attached.drop(identity.scope, context.scoped as ScopedView);
+    }
     return frontReply(leaseNotOpen(), call);
   }
   if (outcome.kind === "retry") return frontReply(notAvailable(RESTORING), call);

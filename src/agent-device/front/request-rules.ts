@@ -243,8 +243,12 @@ function wrongDeviceKey(check: Check, source: Fields): boolean {
 function ruleAddresses(check: Check, unit: Unit): void {
   const leased = check.leased;
   for (const place of places(unit)) {
+    // why: a handover identity's open names the handed-over lease's own address after `devices` (X34), which `attach` compares with the link's, so another address is I8's refusal there, not "simlock picks".
+    const attaching = unit.kind === "allocate" && check.identity.scope !== undefined;
     for (const field of ["udid", "serial"]) {
-      if (present(place[field]) && place[field] !== leased?.address) throw refuse(SIMLOCK_PICKS);
+      if (!attaching && present(place[field]) && place[field] !== leased?.address) {
+        throw refuse(SIMLOCK_PICKS);
+      }
     }
     if (wrongDeviceKey(check, place)) throw refuse(SIMLOCK_PICKS);
   }

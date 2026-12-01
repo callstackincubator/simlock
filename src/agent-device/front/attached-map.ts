@@ -12,7 +12,7 @@ export interface ScopedView {
 }
 
 // why: S3, one entry per attached lease: its state, and a map of its own so the owner's entries are never read or marked ended by a scoped call.
-class Attachment {
+export class Attachment {
   state: "opening" | "open" = "opening";
   agentDeviceLeaseId: string | undefined;
   readonly map: FrontMap;
@@ -52,8 +52,10 @@ export class AttachedMap {
     return attachment;
   }
 
-  drop(scope: Scope): void {
-    this.#attachments.delete(keyOf(scope.leaseId, scope.grantedAt));
+  // why: a late reply for an earlier open must not delete the entry a newer open made for the same grant, so only the attachment whose view the caller holds goes.
+  drop(scope: Scope, scoped: ScopedView): void {
+    const key = keyOf(scope.leaseId, scope.grantedAt);
+    if (this.#attachments.get(key)?.scoped === scoped) this.#attachments.delete(key);
   }
 
   // why: the link says a lease ended, and a lease id can be granted again, so only the grant that ended goes.

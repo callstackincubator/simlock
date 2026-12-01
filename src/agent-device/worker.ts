@@ -182,7 +182,7 @@ export function createWorkerWith(
           try {
             await Promise.all(parts.leaseEnds.map((end) => end.leaseEnded(ended, signal)));
           } finally {
-            parts.link.forget(ended.leaseId);
+            parts.link.forget(ended.leaseId, ended.grantedAt);
             parts.attached.forget(ended.leaseId, ended.grantedAt);
           }
         },

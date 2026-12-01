@@ -33,6 +33,8 @@ export interface AdoptableLease {
 export interface HostLink {
   // why: only a link that serves many hosts routes non-RPC requests by the lease header and fans out `devices`; the gateway's link and a worker's routed link do.
   readonly readsLeaseHeader: boolean;
+  // why: after a gateway restart agent-device still holds the owner's leases its worker kept; a worker's own restart restarts its agent-device, which then holds none.
+  readonly agentDeviceOutlivesFront?: boolean;
   // why: capabilities a lease request must require so it lands on a host that can serve agent-device; none means any worker.
   readonly leaseRequires?: readonly string[];
   status(leaseId?: string, identity?: Identity): Promise<LinkStatus>;
@@ -77,11 +79,20 @@ function isServedTo(
   return identity.via === "relay" || lease.ownerId === identity.principal;
 }
 
+// why: a memory made before the registry knew the grant has no grant to compare, so any end clears it.
+function isGrant(remembered: number | undefined, ended: number): boolean {
+  return remembered === undefined || remembered === ended;
+}
+
 // why: a worker runs one agent-device daemon for simulators and one for phones; this link holds a host for each and remembers which daemon each lease was allocated on.
 export class RoutedHostLink implements HostLink {
   readonly readsLeaseHeader = true;
-  readonly #roles = new Map<string, Role>();
-  readonly #asked = new Set<string>();
+  // why: a lease id can be granted again, so each memory names the grant it was made for and `forget` clears only that grant's.
+  readonly #roles = new Map<
+    string,
+    { readonly grantedAt: number | undefined; readonly role: Role }
+  >();
+  readonly #asked = new Map<string, number | undefined>();
 
   constructor(
     private readonly hosts: RoutedHosts,
@@ -91,7 +102,7 @@ export class RoutedHostLink implements HostLink {
   async status(leaseId?: string, identity?: Identity): Promise<LinkStatus> {
     const phone =
       identity?.scope === undefined
-        ? leaseId !== undefined && this.#roles.get(leaseId) === "phones"
+        ? leaseId !== undefined && this.#roles.get(leaseId)?.role === "phones"
         : this.#holdsPhone(identity.scope.leaseId);
     return phone ? this.#phoneStatus() : this.hosts.simulators.status();
   }
@@ -162,7 +173,7 @@ export class RoutedHostLink implements HostLink {
   }
 
   asked(leaseId: string): void {
-    this.#asked.add(leaseId);
+    this.#asked.set(leaseId, this.#grantOf(leaseId));
   }
 
   // why: after a worker restart the front map is empty, but the registry still holds the caller's leases, so each one the front made (requester id is its lease id) is rebuilt as an entry.
@@ -189,7 +200,9 @@ export class RoutedHostLink implements HostLink {
     device: ModuleRegistryView["snapshot"]["devices"][number] | undefined,
   ): AdoptableLease | undefined {
     const adopted = this.#facts(lease, device);
-    if (adopted?.physical === true) this.#roles.set(lease.id, "phones");
+    if (adopted?.physical === true) {
+      this.#roles.set(lease.id, { grantedAt: lease.grantedAt, role: "phones" });
+    }
     return adopted;
   }
 
@@ -214,9 +227,13 @@ export class RoutedHostLink implements HostLink {
   }
 
   // why: a lease that ended no longer needs its daemon remembered, and the map holds only live phone leases.
-  forget(leaseId: string): void {
-    this.#roles.delete(leaseId);
-    this.#asked.delete(leaseId);
+  forget(leaseId: string, grantedAt: number): void {
+    if (isGrant(this.#roles.get(leaseId)?.grantedAt, grantedAt)) this.#roles.delete(leaseId);
+    if (isGrant(this.#asked.get(leaseId), grantedAt)) this.#asked.delete(leaseId);
+  }
+
+  #grantOf(leaseId: string): number | undefined {
+    return this.registry.snapshot.leases.find((candidate) => candidate.id === leaseId)?.grantedAt;
   }
 
   // why: the phone daemon's reason is named with its role, so an agent can tell it from the simulator daemon's.
@@ -233,9 +250,11 @@ export class RoutedHostLink implements HostLink {
 
   async #roleOf(request: Request, leaseId: string | undefined): Promise<Role> {
     const known = leaseId === undefined ? undefined : this.#roles.get(leaseId);
-    if (known !== undefined) return known;
+    if (known !== undefined) return known.role;
     if (!(await this.#allocatesPhone(request))) return "simulators";
-    if (leaseId !== undefined) this.#roles.set(leaseId, "phones");
+    if (leaseId !== undefined) {
+      this.#roles.set(leaseId, { grantedAt: this.#grantOf(leaseId), role: "phones" });
+    }
     return "phones";
   }
 

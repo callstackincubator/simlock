@@ -229,7 +229,6 @@ describe("the attach of a handed-over lease", () => {
 
   it("writes nothing to the owner's release-scope record of an id a handed-over lease's open, command and release name, while the owner's own calls are recorded", async () => {
     const fake = new FakeAgentDevice();
-    fake.enforceIssuedIds();
     fake.letAnyTenantRelease();
     const record = new ReleaseScopeRecord();
     const host = new AgentDeviceHost(

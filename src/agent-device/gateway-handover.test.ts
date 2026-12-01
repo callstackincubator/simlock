@@ -100,7 +100,6 @@ describe(
       for (const refusing of [false, true]) {
         const cut = await setUp();
         const worker = first(cut);
-        worker.fake.enforceIssuedIds();
         const dropped = await handedOver(cut);
         worker.fake.holdAllocate();
         if (refusing)
@@ -323,7 +322,6 @@ describe(
     it("B12: through a gateway, the owner's release while an open waits ends the lease and leaves no agent-device lease", async () => {
       const waiting = await setUp();
       const worker = first(waiting);
-      worker.fake.enforceIssuedIds();
       const pending = await handedOver(waiting);
       worker.fake.holdAllocate();
       const opening = track(allocate(waiting, 1, {}, { token: pending.secret }));
@@ -362,7 +360,6 @@ describe(
     it("B12: through a gateway, a lease id the owner asks for again after a day opens, and the first secret stays refused", async () => {
       const regranted = await setUp();
       const again = first(regranted);
-      again.fake.enforceIssuedIds();
       const request = { leaseId: "lse_again", platform: "ios" };
       const firstGrant = await handedOver(regranted, request);
       await allocate(regranted, 1, {}, { token: firstGrant.secret });

@@ -47,7 +47,9 @@ describe("FakeAgentDevice as agent-device behaves", () => {
       await call(fake, "agent_device.lease.release", full)
     ).json()) as Envelope;
     expect(accepted.result).toMatchObject({ data: { released: true } });
-    await call(fake, "agent_device.lease.allocate", allocation(1));
+    // why: agent-device never issues an id twice, so the lease the refusals run on has a new one.
+    await call(fake, "agent_device.lease.allocate", allocation(2));
+    full.leaseId = hex(2);
 
     const reasonOf = async (params: Record<string, unknown>, tenant: string | null = "tok_a") => {
       const answer = (await (
@@ -71,6 +73,8 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     const fake = new FakeAgentDevice();
     const codeOf = async (response: Response) =>
       ((await response.json()) as Envelope).error?.data?.code;
+    // why: a retry of the same scope by the same client is answered with its lease; only another client meets DEVICE_IN_USE.
+    const other = allocation(3, { clientId: "client-2" });
     expect(
       await codeOf(await call(fake, "agent_device.lease.allocate", allocation(1))),
     ).toBeUndefined();
@@ -84,7 +88,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
       ),
     ).toBeUndefined();
 
-    expect(await codeOf(await call(fake, "agent_device.lease.allocate", allocation(3)))).toBe(
+    expect(await codeOf(await call(fake, "agent_device.lease.allocate", other))).toBe(
       "DEVICE_IN_USE",
     );
 
@@ -98,7 +102,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     await sleep(50);
 
     expect(releasing.done()).toBe(false);
-    expect(await codeOf(await call(fake, "agent_device.lease.allocate", allocation(3)))).toBe(
+    expect(await codeOf(await call(fake, "agent_device.lease.allocate", other))).toBe(
       "DEVICE_IN_USE",
     );
     fake.releaseCommand();

@@ -26,7 +26,6 @@ function send(fake: FakeAgentDevice, call: LeaseCaseCall): Promise<Response> {
 describe("the fake agent-device answers the lease calls as the agent-device daemon does", () => {
   it.each(leaseCases)("$name", async ({ steps }) => {
     const fake = new FakeAgentDevice();
-    fake.enforceIssuedIds();
     for (const { call, expect: expected } of steps) {
       const answer = await send(fake, call);
       expect(leaseReplyFacts(await answer.text())).toEqual(expected);

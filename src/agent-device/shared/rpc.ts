@@ -176,6 +176,14 @@ export function readReply(text: string, call?: CallClass): ReplyReading {
   return { kind: "unusable" };
 }
 
+// why: a release is over for the front when agent-device answers `released` true or false (restarted, or let its lease lapse) or says the lease is gone; any other reply says nothing of the lease, so it stays (S4, B12).
+export function releaseSettled(reading: ReplyReading): boolean {
+  if (reading.kind === "success") {
+    return typeof replyData(reading.result)?.["released"] === "boolean";
+  }
+  return leaseGoneReason(reading) !== undefined;
+}
+
 export function leaseGoneReason(reading: ReplyReading): string | undefined {
   return reading.kind === "error" &&
     reading.code === "UNAUTHORIZED" &&

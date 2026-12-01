@@ -198,7 +198,7 @@ export function dropAttachedWhenRefused(
   if (identity.scope === undefined || (code !== "UNAUTHENTICATED" && code !== "UNKNOWN_LEASE")) {
     return false;
   }
-  context.attached.drop(identity.scope);
+  context.attached.drop(identity.scope, context.scoped as ScopedView);
   return true;
 }
 
