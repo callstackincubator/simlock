@@ -1062,12 +1062,14 @@ describe("tool-guard.mjs", () => {
     const inputs = mkdtempSync(join(tmpdir(), "tool-guard-inputs-"));
     const plain = join(inputs, "plain");
     const strict = join(inputs, "strict");
-    for (const [dir, path] of [
-      [plain, "src/cli/main.ts"],
-      [strict, "src/leasing/wait-queue.ts"],
+    const later = join(inputs, "later");
+    for (const [dir, path, patch] of [
+      [plain, "src/cli/main.ts", "diff.patch"],
+      [strict, "src/leasing/wait-queue.ts", "diff.patch"],
+      [later, "src/leasing/wait-queue.ts", "fix.patch"],
     ] as const) {
       mkdirSync(dir);
-      writeFileSync(join(dir, "diff.patch"), `diff --git a/${path} b/${path}\n+x\n`);
+      writeFileSync(join(dir, patch), `diff --git a/${path} b/${path}\n+x\n`);
     }
     const lens = (dir: string, model?: string, stage = "review") =>
       agent(
@@ -1081,6 +1083,7 @@ describe("tool-guard.mjs", () => {
       );
 
     expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
+    expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(strict, "opus")).toEqual(OK);
     expect(lens(strict)).toEqual(OK);
     expect(lens(strict, "sonnet", "replay")).toEqual(OK);

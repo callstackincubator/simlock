@@ -33,9 +33,13 @@ claims the PR makes false, including affected untouched documentation. Read
 manuals and flows for context, not as a request to repair unrelated debt.
 Unchanged lines can contain PR regressions; demonstrate the causal link.
 
-After fixes, inspect `previous..head`, verify prior resolutions and search
-for remaining instances of the confirmed defect classes. Expand only along
-affected contracts/dependencies. Existing unrelated defects are separate
+Every later check gets only the code changed since `previous`: its inputs
+hold `fix.patch` and no `diff.patch`, and neither the coordinator nor a lens
+builds the PR's whole diff, pastes it into a prompt or asks for it. Inspect
+those changes, verify prior resolutions, and explore only the neighbourhood
+the changes reach: surrounding code, callers, shared state, and other sites
+of a confirmed defect class there. The search of the whole diff for a class
+is round 1's and the fix run's. Existing unrelated defects are separate
 follow-up work. A newly discovered PR regression still blocks, including at
 the round cap; it cannot be dismissed merely for being late.
 
