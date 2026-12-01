@@ -84,16 +84,12 @@ function chosenRefusal(
 // why: after a gateway restart the owner's map is empty until its next call, agent-device still holds the lease and the link still lists it; after a worker restart agent-device holds nothing, so only a link whose agent-device outlives the front counts a listed lease, or an entry rebuilt from one, as held.
 function ownerHolds(context: FrontContext, identity: Identity, leaseId: string): boolean {
   const owner = (context.scoped as ScopedView).ownerMap;
+  if (owner.waitingIds().includes(leaseId)) return true;
+  const outlives = context.link.agentDeviceOutlivesFront === true;
   const held = owner.get(leaseId);
-  return (
-    (held !== undefined &&
-      held.endedAt === undefined &&
-      (held.adopted !== true || context.link.agentDeviceOutlivesFront === true)) ||
-    owner.waitingIds().includes(leaseId) ||
-    (held === undefined &&
-      context.link.agentDeviceOutlivesFront === true &&
-      (context.link.adoptable?.(identity) ?? []).some((lease) => lease.leaseId === leaseId))
-  );
+  if (held !== undefined) return held.endedAt === undefined && (held.adopted !== true || outlives);
+  const listed = context.link.adoptable?.(identity) ?? [];
+  return outlives && listed.some((lease) => lease.leaseId === leaseId);
 }
 
 // why: the map entry of the handed-over lease, from what the link knows of its device.
