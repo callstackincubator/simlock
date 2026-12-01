@@ -5,7 +5,7 @@ import { GATEWAY_CONFIG_KEYS, WORKER_ONLY_GATEWAY_KEYS } from "./config-role-che
 import type { DaemonMode, ModuleConfigEntry } from "./config-types.js";
 
 /** why: the keys a change applies to at once (ADR 0099 §3): their readers ask on every use. */
-export const LIVE_SETTING_KEYS: readonly string[] = [
+const LIVE_SETTING_KEYS: readonly string[] = [
   "idle.shutdownAfterMs",
   "idle.deleteAfterMs",
   "diskPressure.freeBytesThreshold",
@@ -19,7 +19,7 @@ export const SECRET_SETTING_KEYS: readonly string[] = [
 ];
 
 /** why: the keys that name a program the daemon runs; changed on the machine only (ADR 0099 §5). */
-export const PROGRAM_SETTING_KEYS: readonly string[] = [
+const PROGRAM_SETTING_KEYS: readonly string[] = [
   "gateway.admission.command",
   "capabilities.agent-device.command",
 ];
@@ -88,6 +88,19 @@ function unwrap(schema: z.ZodType): z.ZodType {
   return current;
 }
 
+function leafCandidate(key: string, inner: z.ZodType): Candidate {
+  switch (inner.def.type) {
+    case "enum":
+      return { key, kind: "enum", values: (inner as z.ZodEnum).options as string[] };
+    case "boolean":
+    case "number":
+    case "string":
+      return { key, kind: inner.def.type };
+    default:
+      return { key, kind: "json" };
+  }
+}
+
 function schemaCandidates(
   schema: z.ZodType,
   path: readonly string[],
@@ -96,27 +109,13 @@ function schemaCandidates(
 ): void {
   const key = path.join(".");
   const inner = unwrap(schema);
-  switch (inner.def.type) {
-    case "object":
-      if (!ONE_ROW_OBJECTS.includes(key)) {
-        for (const [name, field] of Object.entries((inner as z.ZodObject).shape)) {
-          if (path.length === 0 && skipped.includes(name)) continue;
-          schemaCandidates(field as z.ZodType, [...path, name], into, skipped);
-        }
-        return;
-      }
-      into.push({ key, kind: "json" });
-      return;
-    case "enum":
-      into.push({ key, kind: "enum", values: (inner as z.ZodEnum).options as string[] });
-      return;
-    case "boolean":
-    case "number":
-    case "string":
-      into.push({ key, kind: inner.def.type });
-      return;
-    default:
-      into.push({ key, kind: "json" });
+  if (inner.def.type !== "object" || ONE_ROW_OBJECTS.includes(key)) {
+    into.push(leafCandidate(key, inner));
+    return;
+  }
+  for (const [name, field] of Object.entries((inner as z.ZodObject).shape)) {
+    if (path.length === 0 && skipped.includes(name)) continue;
+    schemaCandidates(field as z.ZodType, [...path, name], into, skipped);
   }
 }
 
@@ -180,8 +179,16 @@ function gatewayReads(key: string, modules: SettingsRowsInput["modules"]): boole
   return entry !== undefined && (field === "enabled" || entry.gatewayKeys.includes(field ?? ""));
 }
 
-function rowOf(candidate: Candidate, input: SettingsRowsInput): SettingsRow {
-  const { key, kind, values } = candidate;
+function flagsOf(key: string, running: unknown, saved: unknown, input: SettingsRowsInput) {
+  return {
+    inFile: valueAt(input.file, key.split(".")) !== undefined,
+    apply: LIVE_SETTING_KEYS.includes(key) ? ("live" as const) : ("restart" as const),
+    machineOnly: PROGRAM_SETTING_KEYS.includes(key),
+    pending: input.saved !== undefined && canonical(running) !== canonical(saved),
+  };
+}
+
+function rowOf({ key, kind, values }: Candidate, input: SettingsRowsInput): SettingsRow {
   const path = key.split(".");
   const running = valueAt(input.running, path);
   const saved = input.saved === undefined ? undefined : valueAt(input.saved, path);
@@ -189,10 +196,7 @@ function rowOf(candidate: Candidate, input: SettingsRowsInput): SettingsRow {
     key,
     kind,
     ...(values === undefined ? {} : { values: [...values] }),
-    inFile: valueAt(input.file, path) !== undefined,
-    apply: LIVE_SETTING_KEYS.includes(key) ? ("live" as const) : ("restart" as const),
-    machineOnly: PROGRAM_SETTING_KEYS.includes(key),
-    pending: input.saved !== undefined && canonical(running) !== canonical(saved),
+    ...flagsOf(key, running, saved, input),
   };
   if (SECRET_SETTING_KEYS.includes(key)) {
     return { ...common, secret: true, set: isSet(input.saved === undefined ? running : saved) };
@@ -201,8 +205,8 @@ function rowOf(candidate: Candidate, input: SettingsRowsInput): SettingsRow {
   return {
     ...common,
     secret: false,
-    ...(running === undefined ? {} : { running: running }),
-    ...(saved === undefined ? {} : { saved: saved }),
+    ...(running === undefined ? {} : { running }),
+    ...(saved === undefined ? {} : { saved }),
     ...(fallback === undefined ? {} : { default: fallback }),
   };
 }
