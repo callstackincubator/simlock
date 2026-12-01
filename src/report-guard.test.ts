@@ -396,7 +396,7 @@ describe("report-guard.mjs", () => {
     ["code after a comment's end", { "src/a.ts": "/*\n */ f();\nexport const a = 1;\n" }],
     ["code into a comment", { "src/a.ts": "/*\nexport const a = 1;\n*/\n" }],
     ["a style", { "src/a.css": "* { margin: 0 }\n" }],
-    ["a timeout's place in YAML", { "ci.yml": "a:\n    timeout-minutes: 5\n" }],
+    ["a retry count's place in YAML", { "ci.yml": "a:\n    retries: 5\n" }],
     ["a command in a shell script", { "a.sh": "#!/bin/sh\nrun 2\n" }],
     ["a shebang", { "a.sh": "#!/bin/bash\nrun 1\n" }],
     ["a private field", { "src/f.ts": "#count = 2;\n" }],
@@ -408,7 +408,7 @@ describe("report-guard.mjs", () => {
       "src/c.ts": "const CAP_CLAIMS = 2;\n",
       "src/m.ts": "startMs: 1,\n",
       "src/u.ts": "const TIMEOUT = 1, n = 2;\nb(1).retry = 2;\n",
-      "ci.yml": "a:\n  timeout-minutes: 5\n",
+      "ci.yml": "a:\n  retries: 5\n",
       "src/t.ts": "const WAIT_TIMEOUT = 1_000;\n",
       "src/s.ts": "let n = 2;\n-- n;\n",
     };
@@ -455,14 +455,13 @@ describe("report-guard.mjs", () => {
     expect(fixCheck(CODE, { "docs/a.md": "b\n" }, { inputs: false, merged })([])).toBe("");
   });
 
-  it("lets a fix-check stop with no code lens when it reruns only what the first run left out, or when git cannot read its range", () => {
-    const missing = (what: string) =>
-      fixCheck(CODE, CHANGED, { prompt: `\nmissing: incomplete — ${what} did not run` })([]);
-    expect(missing("the claims lens")).toBe("");
-    expect(missing("the claims lens on the code's comments and test titles")).toBe("");
-    for (const lens of ["the code lens", "the code and claims lenses", "the code review"]) {
-      expect(JSON.parse(missing(lens)).decision).toBe("block");
-    }
+  it("asks for the code lens on a rerun for a missing scope too", () => {
+    const rerun = fixCheck(CODE, CHANGED, { prompt: "\nmissing: incomplete — no claims lens" });
+
+    expect(JSON.parse(rerun([])).decision).toBe("block");
+  });
+
+  it("lets a fix-check stop when git cannot read its range, or nothing names one", () => {
     const report = `PR: #65  Round: fix-check  Kind: full  Commit: 79cb205\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
     expect(stop("reviewer", report, reviewerRun("fix-check", [], [], "\nprevious: 1234567"))).toBe(
       "",

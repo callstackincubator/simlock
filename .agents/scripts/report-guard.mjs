@@ -21,8 +21,8 @@
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
 // calls it made. A fix-check is sent back the same way when the fix changed a code or test line
-// (semantic-lines.mjs) and its run started no code lens; one whose `missing:` line
-// names no code lens is not, as it starts only what the first run left out. Sent back once already, a report that still says
+// (semantic-lines.mjs) and its run started no code lens, a rerun for a `missing:` scope too, as the
+// line is free text nothing can read a lens from. Sent back once already, a report that still says
 // incomplete may stop, so a run that cannot start a lens ends; a prompt that prohibits sub-agents
 // gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
@@ -166,11 +166,6 @@ function owedBy(run) {
   if (["1", "2"].includes(run.round)) {
     return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
   }
-  // why: such a rerun starts only the lenses its line names, "the code and claims lenses".
-  if (
-    /^missing:(?!.*\b(?:code|tests?|behaviou?r)\b(?:.{0,20}\blens|[ -]review))/im.test(run.prompt)
-  )
-    return null;
   if (run.lenses.includes("code")) return null;
   const range = fixRange(run);
   const changed = Object.entries((range && semanticLines(range)) ?? {});

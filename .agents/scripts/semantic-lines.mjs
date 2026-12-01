@@ -2,8 +2,8 @@
 // report-guard.mjs: `semanticLines({ cwd, previous, head, base })` is their number by path, or
 // null when git cannot tell. Left out, as a reviewer reads those alone (REVIEW.md "Synthesis and
 // convergence"): what `base` brought in, a merge that keeps both sides, Markdown, blank and
-// comment lines, the lockfile, a moved file, a line that only sets a timeout or a retry count to
-// another number, and the protocol range (protocol-bump-check.mjs checks that one).
+// comment lines, the lockfile, a moved file, a line that only sets a timeout, a retry or an `_MS`
+// value to another number, and the protocol range (protocol-bump-check.mjs checks that one).
 //
 // It reads lines, not syntax, so what it cannot tell apart it counts: a comment in a file that is
 // neither a script, shell nor YAML, and one whose lines start with no mark. It misses code whose
