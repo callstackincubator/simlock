@@ -26,6 +26,7 @@ import {
   track,
   untilConnected,
   untilRead,
+  untilRedialed,
   type Member,
   type Rig,
 } from "./test-gateway.js";
@@ -83,6 +84,28 @@ describe(
       expect((await grantedDevice(member)).address).toBe(
         member.fake.leases.get(openId(member, 1))?.address,
       );
+
+      // why: a flag naming another device is refused at the gateway's front as I8 says, before anything reaches the worker, and the next open works.
+      const flagged = await setUp();
+      const flaggedWorker = first(flagged);
+      const chosen = await handedOver(flagged);
+      for (const [flag, extra] of [
+        ["--device", { device: "iPhone 15" }],
+        ["--physical", { physical: true }],
+        ["--platform", { platform: "android" }],
+        ["--udid", { udid: "not-the-address" }],
+      ] as const) {
+        const refusedOpen = await envelopeOf(
+          await allocate(flagged, 1, extra, { token: chosen.secret }),
+        );
+        expect(refusedOpen.error?.message).toBe(
+          `refused: the handed-over lease's device is already chosen; drop ${flag}`,
+        );
+        expect(allocatesReceived(flaggedWorker)).toHaveLength(0);
+      }
+      const afterFlags = await envelopeOf(await allocate(flagged, 1, {}, { token: chosen.secret }));
+      expect(afterFlags.result).toMatchObject({ ok: true });
+      expect(opensOf(flaggedWorker, 1)).toHaveLength(1);
 
       const away = await setUp();
       const gone = first(away);
@@ -379,7 +402,7 @@ describe(
       await expect.poll(() => firstEnd.done(), { timeout: 5_000 }).toBe(true);
       // why: a lease id is held for a day after its end, so the owner can ask for it again only after that.
       await advance(regranted, 25 * 60 * 60_000, 60 * 60_000);
-      await untilRead(regranted, again);
+      await untilRedialed(regranted, again);
 
       const secondGrant = await handedOver(regranted, request);
       const reopened = await envelopeOf(

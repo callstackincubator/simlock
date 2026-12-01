@@ -745,9 +745,8 @@ export async function untilConnected(rig: Rig, member: Member): Promise<void> {
   await untilRead(rig, member);
 }
 
-export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
-  await rig.restart();
-  // why: the worker's redial delay doubles with each restart in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth restart can outrun.
+// why: the worker's redial delay doubles with each drop in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth drop can outrun; a long clock jump drops the uplink as a missed ping does.
+export async function untilRedialed(rig: Rig, member: Member): Promise<void> {
   await vi.waitFor(
     async () => {
       const view = await viewOf(rig, member.label);
@@ -757,6 +756,11 @@ export async function restarted(rig: Rig, member: Member, leases: number): Promi
     { interval: 20, timeout: 30_000 },
   );
   await untilRead(rig, member);
+}
+
+export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
+  await rig.restart();
+  await untilRedialed(rig, member);
   await expect.poll(async () => (await fleetLeases(rig)).length).toBe(leases);
 }
 
