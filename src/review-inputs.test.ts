@@ -256,6 +256,10 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     write("src/shared.ts", "start\n");
     write("src/old.ts", "const oldThing = 1;\n");
     write("docs/old.md", "Calls oldThing.\n");
+    write("src/fixed.ts", "const fixedThing = 1;\n");
+    write("docs/fixed.md", "Calls fixedThing.\n");
+    write("src/base.ts", "const baseThing = 1;\n");
+    write("docs/base.md", "Calls baseThing.\n");
     commit("chore: shared");
     git(work, "checkout", "-q", "-b", "later");
     write("src/old.ts", "gone\n");
@@ -268,6 +272,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const previous = commit("feat: reviewed");
     git(work, "checkout", "-q", "moving");
     write("src/from-base.ts", "base code\n");
+    write("src/base.ts", "gone\n");
     write("src/shared.ts", "from the base\n");
     commit("feat: base moves");
     git(work, "checkout", "-q", "later");
@@ -275,6 +280,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     write("src/shared.ts", "resolved by hand\n");
     commit("chore: merge");
     write("src/fix.ts", "the fix\n");
+    write("src/fixed.ts", "gone\n");
     write("src/early.test.ts", "assert after review\n");
     const head = commit("fix: R1");
     git(work, "push", "-q", "-f", "origin", "moving", `${head}:refs/pull/7/head`);
@@ -299,6 +305,26 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(whole.read("stale-refs.txt")).toContain("docs/old.md");
     expect(result.read("stale-refs.txt")).not.toContain("src/reviewed.ts");
     expect(result.read("stale-refs.txt")).not.toContain("docs/old.md");
+    expect(result.read("stale-refs.txt")).toContain("docs/fixed.md");
+    expect(result.read("stale-refs.txt")).not.toContain("docs/base.md");
+  });
+
+  it("refuses a previous commit that shares no history with the base, so it cannot be merged with it", () => {
+    git(work, "checkout", "-q", "--orphan", "rootless", "bug/12");
+    git(work, "commit", "-q", "-m", "chore: no parent");
+    const previous = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: work,
+      encoding: "utf8",
+    }).trim();
+    git(work, "checkout", "-q", "-b", "joined", "bug/12");
+    git(work, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "rootless");
+    git(work, "push", "-q", "-f", "origin", "joined:refs/pull/7/head");
+    git(work, "checkout", "-q", "bug/12");
+    try {
+      expect(() => inputs(BUG, [], previous)).toThrow(/cannot be merged with the base/);
+    } finally {
+      git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
+    }
   });
 
   it("copies the findings file the check of the previous commit left in its inputs, and no other", () => {
