@@ -31,9 +31,9 @@ export const settingsAnswerSchema = z.object({
   consoleUrl: z.string().max(CONSOLE_URL_MAX_LENGTH).nullable(),
 });
 
-export const SETTINGS_KEYS_MAX = 50;
-export const SETTINGS_KEY_MAX = 200;
-export const SETTINGS_REMOVED_MAX = 10;
+const SETTINGS_KEYS_MAX = 50;
+const SETTINGS_KEY_MAX = 200;
+const SETTINGS_REMOVED_MAX = 10;
 
 const settingKeySchema = z.string().min(1).max(SETTINGS_KEY_MAX);
 
