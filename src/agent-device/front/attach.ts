@@ -8,17 +8,16 @@ import {
   type FrontReply,
 } from "../shared/replies.js";
 import { leaseCallFields, leaseIdOf, replyData } from "../shared/rpc.js";
-import { asRecord } from "../shared/selectors.js";
+import { asRecord, present } from "../shared/selectors.js";
 import {
   BACKEND_OF_PLATFORM,
   forwardedBody,
   holderReply,
-  present,
   refusalFor,
   replyFacts,
   type AllocateArguments,
 } from "./allocate.js";
-import type { Attachment, ScopedView } from "./attached-map.js";
+import type { ScopedView } from "./attached-map.js";
 import { exchange, relay, unreachableReply, type FrontContext } from "./context.js";
 import type { AdoptableLease } from "./host-link.js";
 
@@ -56,25 +55,29 @@ const CHOSEN_FLAGS = [
   ["deviceBaseline", "--device-baseline"],
 ] as const;
 
+const foreign = (value: unknown, own: unknown): boolean => present(value) && value !== own;
+
 // why: the handed-over lease's device is chosen already, so an open that names another one is refused before anything is sent; its own platform, backend or address (what the CLI sends after it listed `devices`, X34) is what the open does anyway.
 function chosenRefusal(
   params: Record<string, unknown>,
   facts: AdoptableLease,
 ): FrontReply | undefined {
   const fields = leaseCallFields(params);
-  const flag = (name: string) =>
-    refusal(`refused: the handed-over lease's device is already chosen; drop ${name}`);
-  for (const [key, name] of CHOSEN_FLAGS) {
-    if (present(params[key])) return flag(name);
-  }
-  if (params["physical"] === true) return flag("--physical");
-  const backend = params["backend"];
-  const wrongPlatform = present(fields.platform) && fields.platform !== facts.platform;
-  const wrongBackend = present(backend) && backend !== BACKEND_OF_PLATFORM[facts.platform];
-  if (wrongPlatform || wrongBackend) return flag("--platform");
-  if (present(fields.udid) && fields.udid !== facts.address) return flag("--udid");
-  if (present(fields.serial) && fields.serial !== facts.address) return flag("--serial");
-  return undefined;
+  const named: readonly (readonly [boolean, string])[] = [
+    ...CHOSEN_FLAGS.map(([key, flag]) => [present(params[key]), flag] as const),
+    [params["physical"] === true, "--physical"],
+    [
+      foreign(fields.platform, facts.platform) ||
+        foreign(params["backend"], BACKEND_OF_PLATFORM[facts.platform]),
+      "--platform",
+    ],
+    [foreign(fields.udid, facts.address), "--udid"],
+    [foreign(fields.serial, facts.address), "--serial"],
+  ];
+  const flag = named.find(([given]) => given)?.[1];
+  return flag === undefined
+    ? undefined
+    : refusal(`refused: the handed-over lease's device is already chosen; drop ${flag}`);
 }
 
 // why: an open of the owner's own agent-device call, still open or waiting under the lease's id, holds agent-device's one place on it.
@@ -110,10 +113,10 @@ export function attachedEntry(facts: AdoptableLease, identity: Identity) {
 async function noFacts(
   context: FrontContext,
   { identity, call }: AllocateArguments,
-  attachment: Attachment,
+  scoped: ScopedView,
 ): Promise<Response> {
   const scope = identity.scope as Scope;
-  context.attached.drop(scope, attachment.scoped);
+  context.attached.drop(scope, scoped);
   const seen = await context.link.status(scope.leaseId, identity);
   return frontReply(seen.state === "unreachable" ? workerUnreachable() : leaseEndedByHost(), call);
 }
@@ -135,7 +138,7 @@ export async function attach(
     return frontReply(alreadyOpen(scope.leaseId), call);
   }
   const facts = context.link.attachedLease?.(identity);
-  if (facts === undefined) return noFacts(context, arguments_, attachment);
+  if (facts === undefined) return noFacts(context, arguments_, attachment.scoped);
   const chosen = chosenRefusal(call.params, facts);
   if (chosen !== undefined) {
     context.attached.drop(scope, attachment.scoped);

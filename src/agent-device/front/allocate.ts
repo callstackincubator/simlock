@@ -42,7 +42,7 @@ const CLASS_OF_TARGET: Record<string, "phone" | "tv" | "desktop"> = {
   tv: "tv",
 };
 
-export const present = (value: unknown): boolean => value !== undefined && value !== null;
+const present = (value: unknown): boolean => value !== undefined && value !== null;
 
 interface Plan {
   readonly leaseId: string;

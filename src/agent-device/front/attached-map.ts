@@ -12,7 +12,7 @@ export interface ScopedView {
 }
 
 // why: S3, one entry per attached lease: its state, and a map of its own so the owner's entries are never read or marked ended by a scoped call.
-export class Attachment {
+class Attachment {
   state: "opening" | "open" = "opening";
   agentDeviceLeaseId: string | undefined;
   readonly map: FrontMap;
