@@ -111,8 +111,8 @@ reaches.
 There is one full round, one targeted round 2, and a targeted fix-check
 while one is owed. Count every invocation. The cap is two fix-checks on
 review findings, the second only with no Spec needs open. Past it, three
-more run while no open finding was open at the check before, and two more
-again while every open finding is a claims one. `deliver-step.mjs`
+more run while no finding but a claims one was also open at the check
+before, and two more again while every open finding is a claims one. `deliver-step.mjs`
 counts them; a restart after a park starts the count again. After that, any
 unresolved blocking finding or unchecked semantic fix parks the PR in
 draft with the ledger; a maintainer decides the next action. Pure mechanical

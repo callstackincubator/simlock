@@ -45,8 +45,8 @@
 // again while its report lists `remaining` and built a cycle since the last; audit; review round
 // 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
 // 2, one fix-check and, when no `Spec needs` is open, one more. Past that cap it goes on for three
-// more fix-checks while no finding stays open from one check to the next, and for two more again
-// while every open finding is a claims one; the slow lane when the
+// more fix-checks while no finding but a claims one stays open from one check to the next, and for
+// two more again while every open finding is a claims one; the slow lane when the
 // audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
 // `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
 // the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
@@ -223,7 +223,7 @@ const REPORTS = [
         round: /\bRound:\s*(?:round\s*)?(1|2|fix-check)/.exec(head)?.[1] ?? null,
         commit: /\bCommit:\s*([0-9a-f]{7,40})/.exec(head)?.[1] ?? null,
         complete: complete(s.Assessment),
-        assessment: s.Assessment[0] ?? "",
+        assessment: s.Assessment.join(" "),
         fixes: s.Fix.map((l) => l.replace(/^Fix:\s*/, "")).filter((l) => !FIXED.test(l)),
         ledger: s.Ledger,
         specNeeds: s["Spec needs"],
@@ -423,13 +423,13 @@ const BY_MODE = {
 // starts from it. `commit` stays the last complete check's: the next check still covers the delta
 // from there.
 function leftBy(state, r, lenses) {
-  const saw = lenses !== 0 && (r.ledger.length > 0 || r.fixes.length > 0);
+  const saw = lenses === null ? r.ledger.length > 0 || r.fixes.length > 0 : lenses > 0;
   return {
     incomplete: { ...state.incomplete, [r.round]: (state.incomplete[r.round] ?? 0) + 1 },
     ...(saw && {
       partial: { commit: r.commit, missing: r.assessment },
       fixes: r.fixes,
-      ledger: r.ledger,
+      ledger: r.ledger.length > 0 ? r.ledger : state.ledger,
       findings: r.findings ?? state.findings,
     }),
   };
@@ -437,11 +437,13 @@ function leftBy(state, r, lenses) {
 
 // why: a Fix line starts with its finding's id, and some reviewers write several on one line. An
 // id a line only mentions is not one it opens.
-const FINDING = /(?:^|[.;]\s+)\(?(R\d+)\b(?=:| \(?(?:spec|code|claims)\b)/g;
+const FINDING = /(?:^|[.;]\s+)\(?(R\d+)(?::?\s+\(?(spec|code|claims)\b|:)/g;
+const found = (line) => [...line.matchAll(FINDING)].map(([, id, role]) => ({ id, role }));
+const isClaims = (line) => found(line).length > 0 && found(line).every((f) => f.role === "claims");
+// why: a claims finding open again never parks, so only the others are compared.
 const idsOf = (lines) => [
-  ...new Set(lines.flatMap((l) => [...l.matchAll(FINDING)].map((m) => m[1]))),
+  ...new Set(lines.flatMap((l) => found(l).flatMap((f) => (f.role === "claims" ? [] : [f.id])))),
 ];
-const isClaims = (line) => /^R\d+(?::? \(?claims\b)/.test(line);
 
 const ABSORB = {
   implementer(state, r) {
@@ -722,7 +724,7 @@ function pastCap(state) {
   if (owed <= CAP) return null;
   const claims = state.fixes.every(isClaims);
   if (owed > CAP + PAST_CAP + (claims ? PAST_CAP_CLAIMS : 0)) return open;
-  if (claims || state.again.length === 0) return null;
+  if (state.again.length === 0) return null;
   return `${state.again.join(", ")} still open after its fix, past the cap`;
 }
 
@@ -733,10 +735,10 @@ function checkAfterFixes(state) {
 }
 
 // why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
-function checkOwed(state) {
+function checkOwed(state, trigger = "review") {
   if (state.next !== null) return state.next;
-  if (state.commit === null) return { round: "1", trigger: "review" };
-  return { round: checkAfterFixes(state) ?? "fix-check", trigger: "review" };
+  if (state.commit === null) return { round: "1", trigger };
+  return { round: checkAfterFixes(state) ?? "fix-check", trigger };
 }
 
 function afterIncompleteReview(state, env) {
@@ -749,6 +751,7 @@ function afterIncompleteReview(state, env) {
 
 // why: a spec need stops the path until the orchestrator decides; its choice is then built.
 function undecided(state) {
+  if (stuckTwice(state)) return null;
   const needs = specNeeds(state.open);
   return needs.length > 0 && state.decisions.length === 0 ? decide(needs.join("; ")) : null;
 }
@@ -768,11 +771,13 @@ function unfinished(state) {
 const decided = (state, needs = state.open) =>
   state.decisions.length === 0 ? [] : needs.map((n) => n.replace(/^spec needs:\s*/i, "spec: "));
 
+const stuckTwice = (state) => state.stuck > 1 && state.remaining.length > 0;
+
 // why: a Tests line nothing can build is a spec gap, and the orchestrator closes those; a build
 // that stands still with the choice taken is not one it can close.
 function noCycle(state, remaining) {
   const what = `the build built no cycle since its last run: ${state.assessment}`;
-  if (state.stuck > 1) return park(what);
+  if (stuckTwice(state)) return park(what);
   return decide(
     `${what}. Its remaining lines: ${remaining.join(" | ")}. Choose how each is proven with --decision, or park`,
   );
@@ -933,8 +938,7 @@ const noPath = (state) => park(`no path from a \`mode: ${state.done}\` report`);
 // already owed, and by round 1 while no commit has been reviewed whole.
 function askedFixRun(state, env, fixes) {
   const trigger = fixes.every((f) => f.startsWith("stack:")) ? "merge" : "review";
-  const owed = state.commit === null ? "1" : "fix-check";
-  return fixRun(state, env, fixes, state.next ?? { round: owed, trigger });
+  return fixRun(state, env, fixes, checkOwed(state, trigger));
 }
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
