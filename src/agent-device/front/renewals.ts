@@ -44,7 +44,7 @@ export async function renewLease(
   }
 }
 
-// why: renewals run per simlock lease; agent-device lease ids are per daemon, so two daemons' leases of one id are renewed apart, and a handed-over lease is renewed under its own simlock id.
+// why: renewals run per simlock lease, so a handed-over lease's commands share the key of the owner's own commands on it (`simlockIdOf`), and one timer renews it for both.
 function runningKey(context: FrontContext, leaseId: string): string {
   return simlockIdOf(context, leaseId);
 }
