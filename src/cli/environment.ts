@@ -389,6 +389,7 @@ export function buildCliEnvironment(
   const connect = async (
     connector: IpcConnector,
     resolveCredential: () => Promise<string | undefined>,
+    signal?: AbortSignal,
   ): Promise<SimlockAdminClient> => {
     const { resolveDaemonSocketPath } = await import("../ports/index.js");
     // why: Resolved here rather than once during construction, because it can throw: a
@@ -399,6 +400,10 @@ export function buildCliEnvironment(
     const connection = await connector.connect(
       resolveDaemonSocketPath(dataDirectory, ports.hostPlatform),
     );
+    // why: ADR 0099 I16: at the caller's limit the close starts without being awaited, so a daemon that took the connection and never said hello does not keep the process.
+    signal?.addEventListener("abort", () => void connection.close().catch(() => undefined), {
+      once: true,
+    });
     // why: loaded once a daemon answered, so `config set` with no daemon running (an absent endpoint) loads no client.
     const { connectSimlockAdmin } = await import("../admin/index.js");
     const credential = await resolveCredential();
@@ -453,7 +458,8 @@ export function buildCliEnvironment(
     runTool: ports.runTool,
     filesystem,
     connectAdmin: (resolveCredential, options) => autoLaunch.connect(resolveCredential, options),
-    connectExistingAdmin: (resolveCredential) => connect(ipc, resolveCredential),
+    connectExistingAdmin: (resolveCredential, options) =>
+      connect(ipc, resolveCredential, options?.signal),
     isDaemonAbsent: isUnavailable,
     daemonEndpointPresent: async () => {
       const { isEndpointAbsent, isPipeEndpoint, resolveDaemonSocketPath } =
