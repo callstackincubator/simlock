@@ -124,12 +124,20 @@ describe("the handed-over lease's open", () => {
     waiting.owner.startWaiting("lse_1");
     expect((await waiting.open()).message).toBe(refused);
 
+    const rebuilt = link(true, [device]);
+    rebuilt.owner.add("lse_1", { ...ownerEntry, adopted: true });
+    expect((await rebuilt.open()).message).toBe(refused);
+
     const ended = link(true, [device]);
     ended.owner.add("lse_1", ownerEntry);
     ended.owner.markEnded("lse_1");
 
+    // why: after a worker restart the owner's next call rebuilds its entry from the registry, though agent-device restarted and holds nothing.
+    const adoptedOnWorker = link(false, [device]);
+    adoptedOnWorker.owner.add("lse_1", { ...ownerEntry, adopted: true });
     for (const rig of [
       ended,
+      adoptedOnWorker,
       link(false, [device]),
       link(undefined, [device]),
       link(true, []),

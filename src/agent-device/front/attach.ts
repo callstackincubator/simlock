@@ -81,12 +81,14 @@ function chosenRefusal(
 }
 
 // why: an open of the owner's own agent-device call, still open or waiting under the lease's id, holds agent-device's one place on it.
-// why: after a gateway restart the owner's map is empty until its next call, agent-device still holds the lease and the link still lists it; after a worker restart agent-device holds nothing, so only a link whose agent-device outlives the front counts a listed lease as held.
+// why: after a gateway restart the owner's map is empty until its next call, agent-device still holds the lease and the link still lists it; after a worker restart agent-device holds nothing, so only a link whose agent-device outlives the front counts a listed lease, or an entry rebuilt from one, as held.
 function ownerHolds(context: FrontContext, identity: Identity, leaseId: string): boolean {
   const owner = (context.scoped as ScopedView).ownerMap;
   const held = owner.get(leaseId);
   return (
-    (held !== undefined && held.endedAt === undefined) ||
+    (held !== undefined &&
+      held.endedAt === undefined &&
+      (held.adopted !== true || context.link.agentDeviceOutlivesFront === true)) ||
     owner.waitingIds().includes(leaseId) ||
     (held === undefined &&
       context.link.agentDeviceOutlivesFront === true &&
