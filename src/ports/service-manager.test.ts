@@ -226,6 +226,62 @@ describe("LaunchdServiceManager (#830)", () => {
     }
   });
 
+  // why: launchd is not on Windows, and these files are read back by `/` path.
+  it.skipIf(process.platform === "win32")(
+    "install again after a Node upgrade keeps the plist's program path, and that program runs the new Node and main.js (#2008)",
+    async () => {
+      const versioned = (version: string) => {
+        const prefix = `${home}/.local/share/mise/installs/node/${version}`;
+        return {
+          nodePath: `${prefix}/bin/node`,
+          mainPath: `${prefix}/lib/node_modules/simlock/dist/daemon/main.js`,
+        };
+      };
+      const cases = [
+        {
+          role: "worker" as const,
+          dataDirectory: root,
+          program: [`${root}/bin/simlock-worker`],
+        },
+        {
+          role: "gateway" as const,
+          dataDirectory: `${root}/gateway`,
+          program: [`${root}/bin/simlock-gateway`, "--gateway"],
+        },
+      ];
+      const seen: unknown[] = [];
+      const expected: unknown[] = [];
+      for (const { role, dataDirectory, program } of cases) {
+        const filesystem = new MemoryFilesystem();
+        for (const version of ["24.22.3", "24.23.0"]) {
+          const paths = versioned(version);
+          const { plist } = await installed(
+            serviceDefinition({ role, root, dataDirectory, home, env: {}, ...paths }),
+            filesystem,
+          );
+          const launched = plist.ProgramArguments as string[];
+          const launcher = launched[0] ?? "";
+          const written = await filesystem.exists(launcher);
+          seen.push({
+            role,
+            version,
+            program: launched,
+            script: written ? await filesystem.readFile(launcher) : "no file",
+            mode: written ? (await filesystem.stat(launcher)).mode : 0,
+          });
+          expected.push({
+            role,
+            version,
+            program,
+            script: `#!/bin/sh\nexec '${paths.nodePath}' '${paths.mainPath}' "$@"\n`,
+            mode: 0o700,
+          });
+        }
+      }
+      expect(seen).toEqual(expected);
+    },
+  );
+
   it("uninstall unloads the service and deletes its plist, and a service that was not loaded is no error", async () => {
     for (const bootoutCode of [0, 113]) {
       const filesystem = new MemoryFilesystem();
