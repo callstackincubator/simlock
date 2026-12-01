@@ -54,13 +54,17 @@ async function worker(
   };
   const patch = async (body: unknown, credential = secret) => {
     const response = await fetch(`http://127.0.0.1:${String(started.port)}/v1/settings`, {
-      body: JSON.stringify(body),
+      body: typeof body === "string" ? body : JSON.stringify(body),
       headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
       method: "PATCH",
     });
     return {
       status: response.status,
-      body: (await response.json().catch(() => ({}))) as { rows: Row[]; removed?: string[] },
+      body: (await response.json().catch(() => ({}))) as {
+        rows: Row[];
+        removed?: string[];
+        error?: { code: string; message: string };
+      },
     };
   };
   const fileNow = async () =>
@@ -445,5 +449,91 @@ describe("settings.set on a worker", () => {
     const row = restartKey.body.rows.find((candidate) => candidate.key === "lease.maxTtlMs");
     expect(row).toMatchObject({ apply: "restart", inFile: true, pending: true, saved: 7_200_000 });
     expect(row?.running).not.toBe(7_200_000);
+  });
+
+  it("a bad change is refused and the file is unchanged", async () => {
+    const { configPath, daemon, filesystem, patch, read, write } = await worker({
+      log: { level: "warn" },
+    });
+    const untouched = await filesystem.readFile(configPath);
+    const secretValue = "do-not-echo-me-1f3a";
+    const tooMany = Object.fromEntries(
+      Array.from({ length: 51 }, (_, index) => [`log.extra${String(index)}`, 1]),
+    );
+    const refused: ReadonlyArray<{ readonly body: unknown; readonly message: RegExp }> = [
+      {
+        body: { "lease.maxTtlMs": "soon" },
+        message: /^Invalid config after setting lease\.maxTtlMs: /,
+      },
+      {
+        body: { "nope.key": 1 },
+        message: /^Invalid config after setting nope\.key: .*Unknown config key/,
+      },
+      {
+        body: { "lease.defaultTtlMs": 7_200_000, "lease.maxTtlMs": 3_600_000 },
+        message: /^Invalid config after setting lease\.defaultTtlMs, lease\.maxTtlMs: /,
+      },
+      { body: { mode: "gateway" }, message: /^Invalid config after setting mode: / },
+      {
+        body: { "log.level": "debug", "lease.maxTtlMs": "soon" },
+        message: /^Invalid config after setting log\.level, lease\.maxTtlMs: /,
+      },
+      {
+        body: { idle: {}, "idle.shutdownAfterMs": 1 },
+        message: /^Keys overlap: idle and idle\.shutdownAfterMs$/,
+      },
+      {
+        body: { "gateway.token": { [secretValue]: 1 } },
+        message: /^Invalid config after setting gateway\.token: /,
+      },
+      {
+        body: { "idle..shutdownAfterMs": 1 },
+        message: /^Invalid config key: idle\.\.shutdownAfterMs$/,
+      },
+      { body: { "__proto__.x": 1 }, message: /^Invalid config key: __proto__\.x$/ },
+      { body: { "constructor.x": 1 }, message: /^Invalid config key: constructor\.x$/ },
+      { body: {}, message: /./ },
+      { body: tooMany, message: /./ },
+      { body: { [`a${"b".repeat(200)}`]: 1 }, message: /./ },
+    ];
+
+    for (const { body, message } of refused) {
+      const answer = await patch(body);
+      expect(answer.status, JSON.stringify(body).slice(0, 80)).toBe(400);
+      expect(answer.body.error?.code).toBe("BAD_REQUEST");
+      expect(answer.body.error?.message).toMatch(message);
+      expect(answer.body.error?.message).not.toContain(secretValue);
+      expect(await filesystem.readFile(configPath)).toBe(untouched);
+    }
+
+    const both = await daemon
+      .dispatch("settings.set", { set: { "log.level": "info" }, unset: ["log.level"] }, operator)
+      .catch((error: unknown) => error);
+    expect(both).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Keys overlap: log.level and log.level",
+    });
+
+    const inherited = await patch('{"idle":{"__proto__":{"shutdownAfterMs":1}}}');
+    expect({}).not.toHaveProperty("shutdownAfterMs");
+    expect([400, 200]).toContain(inherited.status);
+    expect((await read()).rows.find((row) => row.key === "idle.shutdownAfterMs")?.running).toBe(
+      600_000,
+    );
+    await write(untouched);
+
+    for (const broken of ["{nope", "[]"]) {
+      await write(broken);
+      const answer = await patch({ "log.level": "debug" });
+      expect(answer.status, broken).toBe(400);
+      expect(await filesystem.readFile(configPath)).toBe(broken);
+    }
+
+    await write(untouched);
+    filesystem.defineFailure(configPath, "EIO");
+    const failed = await patch({ "log.level": "debug" });
+    expect(failed.status).toBe(500);
+    expect(failed.body.error?.code).toBe("INTERNAL");
+    expect((await read()).rows.find((row) => row.key === "log.level")?.running).toBe("warn");
   });
 });
