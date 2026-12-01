@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
-import { start, stopDaemons } from "./test-main.js";
+import { connectSimlockAdmin } from "../admin/index.js";
+import { MemoryFilesystem, resolveDaemonSocketPath } from "../ports/index.js";
+import { startOnFreePort } from "../test-support/loopback-port.js";
+import { start, startGateway, stopDaemons } from "./test-main.js";
 
 afterEach(stopDaemons);
 
@@ -255,5 +257,94 @@ describe("settings.get pending", () => {
     const { fileProblem } = await long.read();
     expect(fileProblem).toHaveLength(2000);
     expect(fileProblem?.endsWith("…")).toBe(true);
+  });
+});
+
+describe("settings.get on a gateway", () => {
+  it("a gateway lists only its own settings, and an agent is refused", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/cfg");
+    await filesystem.writeFileAtomic(
+      "/cfg/config.json",
+      JSON.stringify({
+        gateway: { disconnectedRetentionMs: 120_000 },
+        capabilities: { "agent-device": { enabled: false, leaseTtlCapMs: 10_000 } },
+      }),
+    );
+    const { daemon, directory } = await startGateway({
+      configPath: "/cfg/config.json",
+      filesystem,
+    });
+
+    const keys = (
+      (await daemon.dispatch("settings.get", {}, operator)) as { rows: Row[] }
+    ).rows.map((row) => row.key);
+
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        "http.port",
+        "gateway.disconnectedRetentionMs",
+        "capabilities.agent-device.enabled",
+        "capabilities.agent-device.leaseTtlCapMs",
+      ]),
+    );
+    for (const absent of [
+      "idle.shutdownAfterMs",
+      "gateway.token",
+      "gateway.headers",
+      "gateway.localLeases",
+      "capabilities.agent-device.command",
+    ]) {
+      expect(keys).not.toContain(absent);
+    }
+    await expect(
+      daemon.dispatch("settings.get", {}, { ...operator, role: "agent" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const { secret } = await daemon.dispatch(
+      "token.create",
+      { label: "operator", role: "operator" },
+      operator,
+    );
+    const client = await connectSimlockAdmin({
+      credential: secret,
+      endpoint: resolveDaemonSocketPath(directory),
+    });
+    expect((await client.getSettings()).rows.map((row) => row.key)).toEqual(keys);
+    await client.close();
+  });
+});
+
+describe("settings.get consoleUrl", () => {
+  it("says where the console will be after a restart", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/cfg");
+    const write = (contents: unknown) =>
+      filesystem.writeFileAtomic("/cfg/config.json", JSON.stringify(contents));
+    const { port, started } = await startOnFreePort(async (free) => {
+      await write({ http: { host: "127.0.0.1", port: free } });
+      // why: an empty `http` override leaves the whole block to the file, which a test's default override would pin.
+      return start({
+        configOverrides: { http: {} },
+        configPath: "/cfg/config.json",
+        filesystem,
+      });
+    });
+    const consoleUrl = async () =>
+      (
+        (await started.daemon.dispatch("settings.get", {}, operator)) as {
+          consoleUrl: string | null;
+        }
+      ).consoleUrl;
+
+    expect(await consoleUrl()).toBe(`http://127.0.0.1:${String(port)}/`);
+
+    await write({ http: { host: "127.0.0.1", port: port + 1 } });
+    expect(await consoleUrl()).toBe(`http://127.0.0.1:${String(port + 1)}/`);
+
+    await write({ http: { enabled: false } });
+    expect(await consoleUrl()).toBeNull();
+
+    await write({ http: { port: "soon" } });
+    expect(await consoleUrl()).toBe(`http://127.0.0.1:${String(port)}/`);
   });
 });
