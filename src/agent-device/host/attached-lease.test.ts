@@ -138,6 +138,28 @@ describe("the attach of a handed-over lease", () => {
         .rpcRequests("agent_device.lease.allocate")
         .filter((request) => String(request.params?.["udid"]).endsWith("2")),
     ).toHaveLength(0);
+
+    // why: the registry drops a lease before its `end` runs, so an open waiting its turn reads the registry again.
+    const dropped = setUp();
+    dropped.fake.holdAllocate();
+    const lead = track(dropped.open(1));
+    await expect
+      .poll(() => dropped.fake.rpcRequests("agent_device.lease.allocate"))
+      .toHaveLength(1);
+    const waiting = track(dropped.open(2));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    dropped.registry.live = false;
+    dropped.fake.letAllocateGo();
+    await lead.promise.catch(() => undefined);
+    expect(await answered(await waiting.promise)).toEqual({
+      message: LEASE_ENDED_MESSAGE,
+      ok: false,
+    });
+    expect(
+      dropped.fake
+        .rpcRequests("agent_device.lease.allocate")
+        .filter((request) => String(request.params?.["udid"]).endsWith("2")),
+    ).toHaveLength(0);
   });
 
   it("sends a call that is no RPC on while the lease lives, a health probe also once it is over, and answers any other as ended after", async () => {

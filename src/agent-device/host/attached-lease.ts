@@ -113,6 +113,8 @@ class Attach {
   constructor(
     private readonly upstream: AgentDeviceUpstream,
     private readonly clock: Clock,
+    // why: a queued open runs after the call that queued it was checked, so it reads the registry again at its turn.
+    private readonly live: () => boolean,
   ) {}
 
   open(request: Request, call: Call, send: Send): Promise<Response> {
@@ -129,7 +131,7 @@ class Attach {
   }
 
   async #restore(request: Request, call: Call, send: Send): Promise<Response> {
-    if (this.#ended) return frontReply(leaseEndedByHost(), call);
+    if (this.#ended || !this.live()) return frontReply(leaseEndedByHost(), call);
     const opened = this.#opened;
     // why: an attach that is not open under the id the front names was lost with a restart, or never opened it, and nothing is sent for it.
     if (
@@ -142,7 +144,7 @@ class Attach {
   }
 
   async #open(request: Request, call: Call, send: Send): Promise<Response> {
-    if (this.#ended) return frontReply(leaseEndedByHost(), call);
+    if (this.#ended || !this.live()) return frontReply(leaseEndedByHost(), call);
     if (!(await this.#clearEarlier())) {
       return frontReply(notAvailable(NOT_ENDED), call);
     }
@@ -367,7 +369,7 @@ export class AttachedLeases {
     const key = keyOf(target);
     let attach = this.#attaches.get(key);
     if (attach === undefined) {
-      attach = new Attach(this.upstream, this.clock);
+      attach = new Attach(this.upstream, this.clock, () => target.live());
       this.#attaches.set(key, attach);
     }
     return attach;
