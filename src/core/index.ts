@@ -5,6 +5,7 @@ export {
   type AlertEventName,
   type AlertFormatName,
   type Config,
+  type ConfigLayerOptions,
   type ConfigOverrides,
   type DaemonMode,
   driverConfig,
@@ -14,9 +15,12 @@ export {
   loadConfigWithDefaults,
   type MaxPerRequester,
   type ModuleConfigEntry,
+  configFromLayers,
+  readConfigFile,
   REDACTED_VALUE,
   redactConfig,
 } from "./config.js";
+export { settingsRows } from "./settings-rows.js";
 export {
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet
   type DownloadPolicy,

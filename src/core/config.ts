@@ -42,6 +42,7 @@ export { configValidators } from "./config-validators.js";
 export { effectiveAllowDownload } from "./config-role-checks.js";
 export type {
   Config,
+  ConfigLayerOptions,
   ConfigOverrides,
   DaemonMode,
   DriverConfigEntry,
@@ -225,7 +226,7 @@ export function configFromLayers(
   return { config: deepFreeze(loaded), defaulted };
 }
 
-async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
+export async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
   if (!(await filesystem.exists(configPath))) {
     return {};
   }

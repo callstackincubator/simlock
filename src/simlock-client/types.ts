@@ -52,6 +52,7 @@ export type ConfigGetInput = OpInput<"config.get">;
 export type WarmForgetInput = OpInput<"warm.forget">;
 export type WarmForgetOutput = OpOutput<"warm.forget">;
 export type SimlockConfig = OpOutput<"config.get">;
+export type SimlockSettings = OpOutput<"settings.get">;
 export type DaemonStopOutput = OpOutput<"daemon.stop">;
 export type DaemonUpdateInput = OpInput<"daemon.update">;
 export type DaemonUpdateOutput = OpOutput<"daemon.update">;

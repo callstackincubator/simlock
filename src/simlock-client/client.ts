@@ -95,6 +95,7 @@ export type {
   WarmForgetOutput,
   RequestLeaseOptions,
   SimlockConfig,
+  SimlockSettings,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
