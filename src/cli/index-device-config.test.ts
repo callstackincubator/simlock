@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FakeDaemonLauncher, MemoryFilesystem } from "../ports/index.js";
 import { SimlockError } from "../contract/index.js";
+import { IpcError } from "../ports/index.js";
 import type { LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
 import { fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
@@ -997,5 +998,77 @@ describe("CLI: --yes / confirm guards (safety rule 5)", () => {
       ),
     ).resolves.toBe(2);
     expect(connected).toBe(false);
+  });
+});
+
+describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
+  const row = (key: string, apply: "live" | "restart") => ({
+    apply,
+    inFile: true,
+    key,
+    kind: "number" as const,
+    machineOnly: false,
+    pending: apply === "restart",
+    secret: false,
+  });
+  const run = async (
+    argv: string[],
+    daemon: "running" | "absent",
+    rows: ReturnType<typeof row>[] = [],
+  ) => {
+    const output = outputCapture();
+    const asked: unknown[] = [];
+    const written: unknown[] = [];
+    let launched = false;
+    const exitCode = await runCli(
+      ["config", "set", ...argv],
+      output.environmentWith({
+        connectAdmin: async () => {
+          launched = true;
+          return fakeClient();
+        },
+        connectExistingAdmin: async () => {
+          if (daemon === "absent") throw new IpcError("endpoint-not-found", "no daemon", undefined);
+          return fakeClient({
+            setSettings: async (input) => {
+              asked.push(input);
+              return { consoleUrl: null, removed: [], rows };
+            },
+          });
+        },
+        writeConfigFile: async (contents) => {
+          written.push(contents);
+        },
+      }),
+    );
+    return { asked, exitCode, launched, stderr: output.stderr, stdout: output.stdout, written };
+  };
+
+  it("goes through a running daemon and writes the file itself when none runs", async () => {
+    const live = await run(["idle.shutdownAfterMs", "60000"], "running", [
+      row("idle.shutdownAfterMs", "live"),
+    ]);
+    expect(live).toMatchObject({
+      asked: [{ set: { "idle.shutdownAfterMs": 60_000 }, unset: [] }],
+      exitCode: 0,
+      stdout: "Updated idle.shutdownAfterMs in /simlock/config.json; applied now.\n",
+      written: [],
+    });
+
+    const restart = await run(["log.level", "debug"], "running", [row("log.level", "restart")]);
+    expect(restart).toMatchObject({
+      asked: [{ set: { "log.level": "debug" }, unset: [] }],
+      stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
+      written: [],
+    });
+
+    const none = await run(["log.level", "debug"], "absent");
+    expect(none).toMatchObject({
+      asked: [],
+      exitCode: 0,
+      launched: false,
+      stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
+      written: [{ log: { level: "debug" } }],
+    });
   });
 });
