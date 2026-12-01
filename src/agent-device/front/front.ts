@@ -420,7 +420,8 @@ async function routeByHeader(
   const response = await passThrough(context, request, identity, undefined, leaseId);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const preflight = request.method === "POST" && path === "/upload/preflight";
-  return preflight && response.ok ? withCallerCredentials(request, response) : response;
+  const named = leaseId !== undefined || identity.scope !== undefined;
+  return preflight && named && response.ok ? withCallerCredentials(request, response) : response;
 }
 
 // why: a request naming a lease is judged by that lease's worker, which may be the one that is gone.
