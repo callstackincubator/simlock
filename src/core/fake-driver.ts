@@ -116,6 +116,7 @@ export interface FakeDriverOptions {
   readonly modelDetails?: DriverCatalogEntry["modelDetails"];
   readonly latencyMs?: Partial<Record<FakeDriverOperation, number>>;
   readonly leaseEnvironment?: Readonly<Record<string, string>>;
+  readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** why: absent by default, so two fakes in one catalog do not both answer to the same tool. */
   readonly passthroughTools?: readonly string[];
   readonly screenCapture?: ScreenCapture;
@@ -190,6 +191,7 @@ export class FakeDriver implements Driver {
   readonly #modelDetails: FakeDriverOptions["modelDetails"];
   readonly #latencyMs: FakeDriverOptions["latencyMs"];
   readonly #leaseEnvironment: Readonly<Record<string, string>>;
+  readonly #agentDeviceEnvironment: Readonly<Record<string, string>>;
   readonly passthroughTools: readonly string[] | undefined;
   readonly screenCapture: ScreenCapture | undefined;
   readonly input: DeviceInputFactory | undefined;
@@ -234,6 +236,7 @@ export class FakeDriver implements Driver {
     this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
     this.#leaseEnvironment = options.leaseEnvironment ?? {};
+    this.#agentDeviceEnvironment = options.agentDeviceEnvironment ?? {};
     this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
     this.passthroughTools = options.passthroughTools;
     this.screenCapture = options.screenCapture;
@@ -741,6 +744,10 @@ export class FakeDriver implements Driver {
   }
 
   // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.
+  agentDeviceEnvironment(): Readonly<Record<string, string>> {
+    return this.#agentDeviceEnvironment;
+  }
+
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {
     if (!isPhysicalDriverDevice(device)) return this.#leaseEnvironment;
     return this.platform === "ios"
