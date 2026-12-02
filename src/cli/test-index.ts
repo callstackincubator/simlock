@@ -261,6 +261,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     getSettings: () => Promise.resolve({ rows: [], consoleUrl: null }),
     setSettings: () => Promise.resolve({ rows: [], consoleUrl: null, removed: [] }),
     stopDaemon: () => Promise.resolve({ stopping: true }),
+    restartDaemon: () => Promise.resolve({ restarting: true }),
     updateDaemon: () =>
       Promise.resolve({
         started: false,

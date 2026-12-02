@@ -38,6 +38,7 @@ export type {
   ComponentInstallInput,
   ComponentInstallOutput,
   ComponentInstallProgress,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,

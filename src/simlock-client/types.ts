@@ -55,6 +55,7 @@ export type SimlockConfig = OpOutput<"config.get">;
 export type SimlockSettings = OpOutput<"settings.get">;
 export type SettingsSetInput = OpInput<"settings.set">;
 export type SettingsSetOutput = OpOutput<"settings.set">;
+export type DaemonRestartOutput = OpOutput<"daemon.restart">;
 export type DaemonStopOutput = OpOutput<"daemon.stop">;
 export type DaemonUpdateInput = OpInput<"daemon.update">;
 export type DaemonUpdateOutput = OpOutput<"daemon.update">;

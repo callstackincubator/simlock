@@ -37,6 +37,7 @@ export type {
   ComponentListOutput,
   ComponentRemoveInput,
   ComponentRemoveOutput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,

@@ -1386,3 +1386,36 @@ describe("CLI: daemon service on Windows (#1698)", () => {
     });
   });
 });
+
+describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
+  const run = async (
+    argv: readonly string[],
+    restartDaemon?: () => Promise<{ restarting: true }>,
+  ) => {
+    const output = outputCapture();
+    let asked = 0;
+    const exitCode = await runCli(
+      ["daemon", "restart", ...argv],
+      output.environmentWith({
+        connectExistingAdmin: async () =>
+          fakeClient({
+            restartDaemon: async () => {
+              asked += 1;
+              return restartDaemon === undefined ? { restarting: true } : restartDaemon();
+            },
+          }),
+      }),
+    );
+    return { asked, exitCode, stderr: output.stderr, stdout: output.stdout };
+  };
+
+  it("asks the running daemon to restart and prints Daemon restarting, or {status: restarting} with --json", async () => {
+    const text = await run([]);
+    const json = await run(["--json"]);
+
+    expect({ text, json }).toEqual({
+      text: { asked: 1, exitCode: 0, stderr: "", stdout: "Daemon restarting\n" },
+      json: { asked: 1, exitCode: 0, stderr: "", stdout: '{"status":"restarting"}\n' },
+    });
+  });
+});

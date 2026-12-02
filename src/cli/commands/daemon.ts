@@ -210,6 +210,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     else environment.stdout.write(stopped ? "Daemon stopping\n" : "Daemon not running\n");
     return 0;
   }
+  if (command === "restart") return 1;
   if (command === "status") return daemonStatus(context, values.json === true);
   if (command === "logs" && values.follow) {
     if (values.json) throw new UsageError("--follow cannot be combined with --json");
