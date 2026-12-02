@@ -52,7 +52,9 @@ the extension calls.
    copies are not: no client code runs in them, and their clones boot under
    their own profile.
 3. **Fail closed.** After each such boot the driver checks that the root
-   `launchd_sim` (the one whose parent is not a `launchd_sim`) and every live
+   `launchd_sim` (the process whose program is the runtime's own
+   `launchd_sim` file, which no tenant may run; never picked by name or
+   parent, both of which a tenant can fake) and every live
    process under it are sandboxed. A simulator whose profile did not compile or
    whose check fails is shut down and is a failed boot: never leased, destroyed
    after a lease boot, retried and then lost after a recovery boot. With the
@@ -68,8 +70,9 @@ the extension calls.
    profile rule stops, so the sandbox does not depend on who boots: the
    library finds its profile by the simulator's UDID in the worker's jail
    folder, and agent-device's simulator daemon runs a Simlock `xcrun` that
-   turns its `bootstatus -b` (which drops the boot environment) into a
-   `simctl boot` with the jail's keys. A boot Simlock did not make is noticed
+   adds the jail's keys to every `simctl` call (so its plain `simctl boot` is
+   sandboxed) and turns its `bootstatus -b` (which drops the boot
+   environment) into a `simctl boot` with the keys. A boot Simlock did not make is noticed
    at the next health check: its grants are issued again, and one found
    without the sandbox loses its lease.
 4. **Only checked platforms.** A Simlock release lists the macOS and Xcode
@@ -80,7 +83,9 @@ the extension calls.
    the reason. A new major is added by a release after the check
    `toolchain.md` describes.
 5. **`simctl` passthrough is an allow-list** on such a worker, as `devicectl`
-   is: only reviewed verbs pass, never `boot`, `shutdown` or `bootstatus -b`
+   is: only reviewed verbs and, per verb, reviewed options pass (a cluster
+   of short flags is read letter by letter), never `boot`, `shutdown` or
+   `bootstatus -b`
    (each would bring the simulator back unsandboxed), never `spawn -s` (it runs
    a program outside the simulator), and never an option that names a path on
    the worker. `install` and `addmedia` stay: the prototype found their source
