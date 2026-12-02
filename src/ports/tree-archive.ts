@@ -1,4 +1,4 @@
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { Readable } from "node:stream";
 
 import type { Filesystem } from "./filesystem.js";
@@ -61,7 +61,7 @@ export class TreeFormatError extends Error {
 
 const MAX_NAME_BYTES = 255;
 const MAX_PATH_BYTES = 1024;
-const KINDS = new Set(["file", "directory"]);
+const KINDS = new Set(["file", "directory", "symlink"]);
 
 function checkEntry(name: string, type: string | null | undefined): void {
   const segments = name.split("/");
@@ -77,6 +77,14 @@ function checkEntry(name: string, type: string | null | undefined): void {
   }
   if (type !== undefined && type !== null && !KINDS.has(type)) {
     throw new TreeEntryError(name, "is not a file, folder or link");
+  }
+}
+
+// why: a link is kept only when its target, read from the folder the link is in, stays inside the unpacked folder.
+function checkLink(name: string, folder: string, linkname: string): void {
+  const target = posix.normalize(posix.join(folder, linkname));
+  if (linkname.startsWith("/") || target === ".." || target.startsWith("../")) {
+    throw new TreeEntryError(name, "is a link that leads outside the folder");
   }
 }
 
@@ -119,6 +127,8 @@ export class NodeTreeArchive implements TreeArchive {
     parsing: Set<unknown>,
   ): Promise<UnpackResult> {
     let size = 0;
+    // why: links are made after every file, so a link never redirects a file that comes later in the tar.
+    const links: { readonly name: string; readonly path: string; readonly target: string }[] = [];
     for await (const entry of extractor) {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
@@ -129,6 +139,14 @@ export class NodeTreeArchive implements TreeArchive {
         continue;
       }
       const path = join(root, relative);
+      if (entry.header.type === "symlink") {
+        const target = entry.header.linkname ?? "";
+        checkLink(entry.header.name, dirname(relative), target);
+        await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+        links.push({ name: entry.header.name, path, target });
+        entry.resume();
+        continue;
+      }
       if (entry.header.type === "directory") {
         await this.#filesystem.mkdirp(path, { mode: 0o755 });
         entry.resume();
@@ -140,6 +158,17 @@ export class NodeTreeArchive implements TreeArchive {
         mode: executable ? 0o755 : 0o644,
       });
     }
+    for (const link of links) await this.#link(link);
     return { size };
+  }
+
+  async #link(link: { readonly name: string; readonly path: string; readonly target: string }) {
+    try {
+      await this.#filesystem.rm(link.path);
+      await this.#filesystem.symlink(link.target, link.path);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      throw new TreeEntryError(link.name, "is a link, which this machine cannot store");
+    }
   }
 }

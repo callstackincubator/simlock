@@ -876,7 +876,7 @@ export class MemoryFilesystem implements Filesystem {
       this.#newEntry({
         given: target,
         kind: "symlink",
-        target: resolveTarget(parentPath(at), target),
+        target: memoryPath(target),
       }),
     );
   }
@@ -1002,7 +1002,13 @@ export class MemoryFilesystem implements Filesystem {
     const resolved = joinMemoryPath(parent, path.slice(path.lastIndexOf("/") + 1));
     const entry = this.#entries.get(resolved);
 
-    return entry?.kind === "symlink" ? this.#resolveLinks(entry.target, hops + 1) : resolved;
+    // why: a relative target reads against the folder the link is in now, so a folder renamed with its links inside keeps them working.
+    return entry?.kind === "symlink"
+      ? this.#resolveLinks(
+          entry.given === undefined ? entry.target : resolveTarget(parent, entry.given),
+          hops + 1,
+        )
+      : resolved;
   }
 
   #underResolvedParent(path: string): string {
