@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 
 import type { DeviceReleaseContext, DeviceRequest } from "@e2e-dev/mobile";
 import type { createAgentDeviceClient } from "agent-device";
@@ -1486,6 +1487,75 @@ describe("createProvider acquire runs setup once per device", () => {
     });
     expect(mixedRun.lines).toContain(
       `simlock: install on ${UDID} failed (the farm said no); leasing another device`,
+    );
+  });
+});
+
+// why: agent-device puts the address it was given on its errors, so a fake client never shows this; the real one asks a closed port and needs no farm and no daemon.
+describe("createProvider with a url that carries a username or a password", () => {
+  const realClient = async () => (await import("agent-device")).createAgentDeviceClient;
+  const rejection = (pending: Promise<unknown>): Promise<unknown> =>
+    pending.then(
+      () => "no error",
+      (error: unknown) => error,
+    );
+
+  it("keeps both out of the error acquire throws for an unreachable farm, and out of the lease's daemon address and the error of a client opened on it", async () => {
+    const { url } = await execFarm((_call, response) => void response.end());
+    await Promise.all(
+      servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))),
+    );
+    const host = url.slice("http://".length);
+    const cases: [url: string, secrets: string[]][] = [
+      [`http://robot:hunter2@${host}/farm`, ["robot", "hunter2"]],
+      [`http://tok-4f9c1d@${host}/farm/`, ["tok-4f9c1d"]],
+      [`http://:hunter2@${host}/farm`, ["hunter2"]],
+      [`http://robot:hun%2Fter2@${host}/farm`, ["robot", "hun%2Fter2", "hun/ter2"]],
+      [`http://robot:hunt@er2@${host}/farm`, ["robot", "hunt@er2", "hunt%40er2", "er2@"]],
+      [` http:/robot:hunter2@${host}/farm`, ["robot", "hunter2"]],
+      [`ht\ttp:\\\\robot:hun\tter2@${host}/farm`, ["robot", "hun\tter2", "hunter2"]],
+    ];
+    const seen = [];
+    for (const [given, secrets] of cases) {
+      const printed = (value: unknown): string[] => {
+        const text = inspect(value, { depth: Infinity, showHidden: true });
+        return secrets.filter((secret) => text.includes(secret));
+      };
+      const acquireError = await rejection(
+        provider(realClient, { url: given }).acquire(request().request),
+      );
+      const lease = await provider(farm().load, { url: given }).acquire(request().request);
+      const { baseUrl = "", authToken = "" } = lease.daemon ?? {};
+      const create = await realClient();
+      const onLease = create({ daemonBaseUrl: baseUrl, daemonAuthToken: authToken, session: "s" });
+      const leaseError = await rejection(
+        onLease.leases.heartbeat({
+          tenant: "t",
+          runId: "r",
+          leaseId: lease.id,
+          leaseBackend: "ios-instance",
+          leaseProvider: "proxy",
+          clientId: "c",
+        }),
+      );
+      seen.push({
+        given,
+        acquire: (acquireError as { details?: { reason?: unknown } }).details?.reason,
+        acquirePrints: printed(acquireError),
+        baseUrl,
+        onLease: (leaseError as { details?: { reason?: unknown } }).details?.reason,
+        onLeasePrints: printed(leaseError),
+      });
+    }
+    expect(seen).toEqual(
+      cases.map(([given]) => ({
+        given,
+        acquire: "remote_daemon_unavailable",
+        acquirePrints: [],
+        baseUrl: `${url}/farm/v1/agent-device`,
+        onLease: "remote_daemon_unavailable",
+        onLeasePrints: [],
+      })),
     );
   });
 });
