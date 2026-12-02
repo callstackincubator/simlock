@@ -759,6 +759,108 @@ describe("runUpdater", () => {
   });
 });
 
+describe("runUpdater in restart mode", () => {
+  const restart = async (spec: {
+    readonly role: DaemonRole;
+    readonly oldDaemonStaysUp?: boolean;
+    readonly running?: { health: string; version: string };
+  }) => {
+    const clock = new FakeClock(EPOCH);
+    const filesystem = new MemoryFilesystem();
+    const dataDirectory = spec.role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
+    await filesystem.mkdirp(dataDirectory);
+    await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
+    const npm = new StopRecordingNpm();
+    const probe = new FakeProbe(spec.oldDaemonStaysUp);
+    const supervisor = new FakeProcessSupervisor([PID]);
+    probe.drain = () => {
+      probe.oldDaemonListening = false;
+      supervisor.markDead(PID);
+    };
+    const processes = new ScriptedProcessRunner([
+      {
+        match: {
+          command: process.execPath,
+          args: started(...(spec.role === "gateway" ? ["--gateway"] : [])),
+        },
+        result: { code: 0, stdout: "", stderr: "" },
+        onSpawn: () => {
+          probe.newDaemon = spec.running ?? { health: "running", version: "0.9.9" };
+        },
+      },
+    ]);
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const exit = await settle(
+      runUpdater({
+        restart: true,
+        role: spec.role,
+        pid: PID,
+        npm,
+        probe,
+        processes,
+        supervisor,
+        filesystem,
+        clock,
+        packageRoot: PACKAGE_ROOT,
+        dataDirectory,
+        stdout: { write: (chunk) => lines.push(chunk) },
+        stderr: { write: (chunk) => errors.push(chunk) },
+      }),
+      clock,
+    );
+    return {
+      exit,
+      stdout: lines,
+      stderr: errors,
+      installs: npm.calls.filter((call) => call.method === "install").length,
+      stops: probe.stops,
+      starts: processes.calls.map((call) => call.args),
+      signals: supervisor.signals.map((sent) => `${sent.pid}:${sent.signal}`),
+      waitedMs: clock.now() - EPOCH,
+      backup: await filesystem.exists(`${dataDirectory}/update-backup`),
+      resultFile: await filesystem.exists(`${dataDirectory}/update-result.json`),
+    };
+  };
+
+  it("stops the daemon and starts it again at any version with no install, backup or result file, and kills the old pid still alive after 10 minutes", async () => {
+    const worker = await restart({ role: "worker" });
+    const gateway = await restart({ role: "gateway" });
+    const stuck = await restart({ role: "worker", oldDaemonStaysUp: true });
+
+    const unchanged = {
+      exit: 0,
+      stdout: [],
+      stderr: [],
+      installs: 0,
+      stops: 1,
+      backup: false,
+      resultFile: false,
+    };
+    expect([worker, gateway, stuck]).toEqual([
+      {
+        ...unchanged,
+        starts: [started()],
+        signals: [],
+        waitedMs: expect.any(Number),
+      },
+      {
+        ...unchanged,
+        starts: [started("--gateway")],
+        signals: [],
+        waitedMs: expect.any(Number),
+      },
+      {
+        ...unchanged,
+        starts: [started()],
+        signals: [`${PID}:SIGKILL`],
+        waitedMs: expect.any(Number),
+      },
+    ]);
+    expect(stuck.waitedMs).toBeGreaterThanOrEqual(600_000);
+  });
+});
+
 describe("createDaemonProbe", () => {
   const dataDirectory = "/home/.simlock";
   const endpoint = resolveDaemonSocketPath(dataDirectory);

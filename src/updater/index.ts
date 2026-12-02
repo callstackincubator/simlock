@@ -18,9 +18,7 @@ export interface DaemonProbe {
   state(): Promise<{ readonly health: string; readonly version: string } | undefined>;
 }
 
-export interface RunUpdaterOptions {
-  readonly from: string;
-  readonly to: string;
+interface RunCommon {
   readonly role: DaemonRole;
   readonly pid: number;
   readonly npm: NpmCli;
@@ -34,6 +32,19 @@ export interface RunUpdaterOptions {
   readonly stdout: { write(chunk: string): void };
   readonly stderr: { write(chunk: string): void };
 }
+
+interface UpdateRun extends RunCommon {
+  readonly restart?: undefined;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** why: ADR 0099 §6: stop, wait and start again, with no install, no database copy and no rollback. */
+interface RestartRun extends RunCommon {
+  readonly restart: true;
+}
+
+export type RunUpdaterOptions = UpdateRun | RestartRun;
 
 const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
@@ -55,7 +66,7 @@ function sleep(clock: Clock, milliseconds: number): Promise<void> {
 
 // why: a daemon that accepted daemon.stop still holds the socket and databases while it settles, so "stopped" is a refused connection (and, for the old daemon, an exited pid), never a failed handshake.
 async function waitUntilStopped(
-  { clock, probe, supervisor }: RunUpdaterOptions,
+  { clock, probe, supervisor }: RunCommon,
   pid?: number,
 ): Promise<boolean> {
   const deadline = clock.now() + STOP_LIMIT_MS;
@@ -93,7 +104,12 @@ function writeLine(options: RunUpdaterOptions, line: unknown): void {
   options.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
+async function runRestart(_options: RestartRun): Promise<number> {
+  return 1;
+}
+
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
+  if (given.restart === true) return runRestart(given);
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
   const { clock, npm, probe, to } = options;
   writeLine(options, { stage: "installing" });
@@ -108,7 +124,7 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     options.supervisor.signal(options.pid, "SIGKILL");
   }
   await backupDatabases(options);
-  const reason = await startDaemon(options);
+  const reason = await startDaemon(options, to);
   if (reason === undefined) {
     await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
     return 0;
@@ -134,7 +150,7 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (reinstalled.ok) {
     if (await stopAnsweringDaemon(options)) {
       await restoreDatabases(options);
-      rollbackFailure = await startDaemon({ ...options, to: options.from });
+      rollbackFailure = await startDaemon(options, options.from);
     } else {
       rollbackFailure = "a daemon still holds the socket, so the database copy was not restored";
     }
@@ -183,7 +199,10 @@ async function restoreDatabases(options: RunUpdaterOptions): Promise<void> {
   }
 }
 
-async function startDaemon(options: RunUpdaterOptions): Promise<string | undefined> {
+async function startDaemon(
+  options: RunCommon,
+  version: string | undefined,
+): Promise<string | undefined> {
   const started = await within(
     options.clock,
     START_LIMIT_MS,
@@ -201,14 +220,19 @@ async function startDaemon(options: RunUpdaterOptions): Promise<string | undefin
   );
   if (started === undefined) return "daemon start: did not exit within 2 minutes";
   if (started.code !== 0) return `daemon start: ${started.stderr.trim()}`;
-  return awaitRunning(options);
+  return awaitRunning(options, version);
 }
 
-async function awaitRunning({ clock, probe, to }: RunUpdaterOptions): Promise<string | undefined> {
+async function awaitRunning(
+  { clock, probe }: RunCommon,
+  version: string | undefined,
+): Promise<string | undefined> {
   const deadline = clock.now() + START_LIMIT_MS;
   for (;;) {
     const state = await probe.state();
-    if (state?.health === "running" && state.version === to) return undefined;
+    if (state?.health === "running" && (version === undefined || state.version === version)) {
+      return undefined;
+    }
     if (state?.health === "failed") return "health failed";
     if (clock.now() >= deadline) return "did not answer within 2 minutes";
     await sleep(clock, POLL_MS);
