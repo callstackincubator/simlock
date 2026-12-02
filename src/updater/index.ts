@@ -282,7 +282,11 @@ export type UpdaterArguments =
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 
-export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
+function readFlags(argv: readonly string[]): {
+  readonly values: Map<string, string>;
+  readonly role: DaemonRole;
+  readonly restart: boolean;
+} {
   const values = new Map<string, string>();
   let role: DaemonRole = "worker";
   let restart = false;
@@ -299,6 +303,11 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
       throw new Error(`bad updater arguments: ${flag}`);
     }
   }
+  return { values, role, restart };
+}
+
+export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
+  const { values, role, restart } = readFlags(argv);
   const pid = Number(values.get("--pid"));
   if (!Number.isInteger(pid) || pid < 1) {
     throw new Error("bad updater arguments: --pid is required");
