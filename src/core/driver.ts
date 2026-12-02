@@ -463,7 +463,10 @@ export class PassthroughRefusedError extends Error {
   }
 }
 
-type DriverRejectionEvent = "driver.root-rejected" | "driver.adb-server-rejected";
+type DriverRejectionEvent =
+  | "driver.root-rejected"
+  | "driver.adb-server-rejected"
+  | "driver.sandbox-rejected";
 
 export type SandboxRejectionReason =
   | "not-apple-silicon"
@@ -491,7 +494,10 @@ export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-po
  * documented vocabulary contains cannot reach `doctor` output or the bus: the whole value
  * of publishing these words is that a user who reads one can look it up.
  */
-export type DriverRejectionReason = RootRejectionReason | AdbServerRejectionReason;
+export type DriverRejectionReason =
+  | RootRejectionReason
+  | AdbServerRejectionReason
+  | SandboxRejectionReason;
 
 /**
  * why: The pairing is the point. The core forwards `payload` to the bus without reading it, so
@@ -527,7 +533,8 @@ interface DriverRefusal<Event extends DriverRejectionEvent> {
  */
 export type DriverRejection =
   | DriverRefusal<"driver.root-rejected">
-  | DriverRefusal<"driver.adb-server-rejected">;
+  | DriverRefusal<"driver.adb-server-rejected">
+  | DriverRefusal<"driver.sandbox-rejected">;
 
 export type ComponentReceipt = Readonly<Record<string, string>>;
 
