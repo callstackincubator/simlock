@@ -3,6 +3,7 @@ import { z } from "@hono/zod-openapi";
 import {
   eventEnvelopeSchema,
   OPERATIONS,
+  settingsPatchBodySchema,
   updateRequestedVersionSchema,
   WORKER_ID_MAX,
 } from "../contract/index.js";
@@ -51,6 +52,19 @@ export const settingsRoute = declareRoute({
   notes:
     "A worker lists all its settings, a gateway its own. A secret row says only whether it is set. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off. `fileProblem` says why config.json does not load (only the key, under a secret key), and then no row has a saved value.",
   reply: OPERATIONS["settings.get"].output,
+});
+
+// why: ADR 0099 §2: the body is the dotted keys `config set` takes, one or more in one write, and `null` removes a key so its default holds again.
+export const settingsPatchRoute = declareRoute({
+  method: "patch",
+  path: "/v1/settings",
+  tag: "Workers",
+  summary: "Change one or more settings in config.json, written at once or not at all",
+  role: "admin",
+  notes:
+    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
+  request: { json: settingsPatchBodySchema },
+  reply: OPERATIONS["settings.set"].output,
 });
 
 export const workerDrainRoute = declareRoute({
@@ -308,6 +322,7 @@ export const ADMIN_ROUTES = [
   inboxRoute,
   configRoute,
   settingsRoute,
+  settingsPatchRoute,
   workerDrainRoute,
   workerUndrainRoute,
   workerUpdateRoute,

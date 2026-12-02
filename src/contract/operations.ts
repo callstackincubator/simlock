@@ -11,6 +11,7 @@ import {
   daemonUpdate,
   doctorRun,
   settingsGet,
+  settingsSet,
   eventsReplay,
   eventsSubscribe,
   eventsUnsubscribe,
@@ -132,6 +133,8 @@ export {
   configGet,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   settingsGet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  settingsSet,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   daemonStop,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
@@ -255,6 +258,7 @@ export const OPERATIONS = {
   "baseline.remove": baselineRemove,
   "config.get": configGet,
   "settings.get": settingsGet,
+  "settings.set": settingsSet,
   "daemon.stop": daemonStop,
   "daemon.update": daemonUpdate,
   "events.replay": eventsReplay,

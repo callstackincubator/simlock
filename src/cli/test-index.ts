@@ -16,6 +16,7 @@ import {
   FakeClock,
   FakeDaemonLauncher,
   FakeParentWatch,
+  isEndpointAbsent,
   MemoryFilesystem,
   MemoryIpcTransport,
   FakeKeySetFetcher,
@@ -258,6 +259,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     removeBaseline: () => Promise.reject(new Error("removeBaseline was not expected")),
     getConfig: () => Promise.resolve({} as SimlockConfig),
     getSettings: () => Promise.resolve({ rows: [], consoleUrl: null }),
+    setSettings: () => Promise.resolve({ rows: [], consoleUrl: null, removed: [] }),
     stopDaemon: () => Promise.resolve({ stopping: true }),
     updateDaemon: () =>
       Promise.resolve({
@@ -378,6 +380,7 @@ export function outputCapture(
           connectAdmin: async () => fakeClient(),
           connectExistingAdmin: async () => fakeClient(),
           daemonEndpointPresent: async () => false,
+          isDaemonAbsent: async (error) => isEndpointAbsent(error),
           readAdminTokenFile: async () => undefined,
           sleep: async () => {},
           readConfigFile: async () => ({}),

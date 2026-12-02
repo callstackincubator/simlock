@@ -19,7 +19,8 @@ import {
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
-import { pollUntil, runningDaemons, stopDaemons, temporaryDirectories } from "./test-main.js";
+import { pollUntil, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);

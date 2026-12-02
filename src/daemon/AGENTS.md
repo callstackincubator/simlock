@@ -37,6 +37,11 @@ Connections:
 - A closed connection only silences its pushes; the request, the lease and a running command go on.
 - `lease-lost` skips the connection that asked for that release.
 
+Settings (ADR 0099):
+
+- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time. It refuses a program key from every session whose `via` is not `socket`.
+- The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
+
 Update:
 
 - A gateway's update holds no leases, so it never waits.

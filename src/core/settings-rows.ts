@@ -4,8 +4,8 @@ import { configSchema, SETTINGS_ROWS_MAX, type SettingsRow } from "../contract/i
 import { GATEWAY_CONFIG_KEYS, WORKER_ONLY_GATEWAY_KEYS } from "./config-role-checks.js";
 import type { DaemonMode, ModuleConfigEntry } from "./config-types.js";
 
-/** why: the keys ADR 0099 §3 marks `live`, so a row says `apply: "live"`; `createCore` takes each from the config once, at composition, so today a restart still applies them. */
-const LIVE_SETTING_KEYS: readonly string[] = [
+/** why: the keys ADR 0099 §3 marks `live`, so a row says `apply: "live"`; a saved value reaches the readers through `createLiveSettings` with no restart. */
+export const LIVE_SETTING_KEYS: readonly string[] = [
   "idle.shutdownAfterMs",
   "idle.deleteAfterMs",
   "diskPressure.freeBytesThreshold",
@@ -19,7 +19,7 @@ export const SECRET_SETTING_KEYS: readonly string[] = [
 ];
 
 /** why: the keys that name a program the daemon runs; changed on the machine only (ADR 0099 §5). */
-const PROGRAM_SETTING_KEYS: readonly string[] = [
+export const PROGRAM_SETTING_KEYS: readonly string[] = [
   "gateway.admission.command",
   "capabilities.agent-device.command",
 ];

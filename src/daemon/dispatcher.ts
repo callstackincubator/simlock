@@ -91,6 +91,7 @@ export class Dispatcher {
       "baseline.remove": this.#components.baselineRemove,
       "config.get": this.#status.configGet,
       "settings.get": this.#admin.settingsGet,
+      "settings.set": this.#admin.settingsSet,
       "events.replay": this.#events.eventsReplay,
       "usage.get": this.#events.usageGet,
       "events.subscribe": this.#events.eventsSubscribe,

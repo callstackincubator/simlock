@@ -26,13 +26,8 @@ import {
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import {
-  STANDALONE_OFF,
-  runningDaemons,
-  start,
-  stopDaemons,
-  temporaryDirectories,
-} from "./test-main.js";
+import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);

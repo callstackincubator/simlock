@@ -253,7 +253,7 @@ function validateConfigLayer(
 
   for (const [key, child] of Object.entries(object)) {
     const childPath = path === "" ? key : `${path}.${key}`;
-    const validator = validators[key];
+    const validator = Object.hasOwn(validators, key) ? validators[key] : undefined;
 
     if (validator === undefined) {
       warn(`Unknown config key: "${childPath}"`);

@@ -1,10 +1,20 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
-import { MemoryFilesystem, resolveDaemonSocketPath } from "../ports/index.js";
+import { FakeDriver } from "../core/testing.js";
+import {
+  createConnectionPair,
+  FakeClock,
+  MemoryFilesystem,
+  resolveDaemonSocketPath,
+} from "../ports/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
+import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { linkPair } from "../link/testing.js";
+import { createHarness, driveConnection, stopTestDaemons } from "./test-server.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
 
 afterEach(stopDaemons);
+afterEach(stopTestDaemons);
 
 const operator = {
   manageEventSubscription: () => undefined,
@@ -21,9 +31,15 @@ interface Row {
 // why: a real worker over a memory file system holding `config.json`, with HTTP on, read through the route an operator's token calls.
 async function worker(
   file: unknown,
-  options: { readonly withHttp?: boolean; readonly directory?: string } = {},
+  options: {
+    readonly withHttp?: boolean;
+    readonly directory?: string;
+    readonly freeDiskBytes?: number;
+    readonly clock?: FakeClock;
+    readonly driver?: FakeDriver;
+  } = {},
 ) {
-  const filesystem = new MemoryFilesystem();
+  const filesystem = new MemoryFilesystem(options.freeDiskBytes);
   const directory = options.directory ?? "/cfg";
   const configPath = `${directory}/config.json`;
   await filesystem.mkdirp(directory);
@@ -37,6 +53,8 @@ async function worker(
     configPath,
     filesystem,
     withHttp: options.withHttp ?? true,
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
+    ...(options.driver === undefined ? {} : { drivers: [options.driver] }),
   });
   const { secret } = await started.daemon.dispatch(
     "token.create",
@@ -52,6 +70,23 @@ async function worker(
       body: (await response.json().catch(() => ({ rows: [] }))) as { rows: Row[] },
     };
   };
+  const patch = async (body: unknown, credential = secret) => {
+    const response = await fetch(`http://127.0.0.1:${String(started.port)}/v1/settings`, {
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      method: "PATCH",
+    });
+    return {
+      status: response.status,
+      body: (await response.json().catch(() => ({}))) as {
+        rows: Row[];
+        removed?: string[];
+        error?: { code: string; message: string };
+      },
+    };
+  };
+  const fileNow = async () =>
+    JSON.parse(await filesystem.readFile(configPath)) as Record<string, unknown>;
   const read = async () =>
     (await started.daemon.dispatch("settings.get", {}, operator)) as {
       rows: Row[];
@@ -60,7 +95,7 @@ async function worker(
   const agentCredential = async () =>
     (await started.daemon.dispatch("token.create", { label: "agent", role: "agent" }, operator))
       .secret;
-  return { ...started, agentCredential, configPath, filesystem, get, read, write };
+  return { ...started, agentCredential, configPath, fileNow, filesystem, get, patch, read, write };
 }
 
 const PROXY_AUTH = {
@@ -418,5 +453,472 @@ describe("settings.get consoleUrl", () => {
 
     await write({ http: { port: "soon" } });
     expect(await consoleUrl()).toBe(`http://127.0.0.1:${String(port)}/`);
+  });
+});
+
+describe("settings.set on a worker", () => {
+  it("an admin changes settings with PATCH /v1/settings and the daemon writes the file once and answers the rows", async () => {
+    const { configPath, daemon, fileNow, filesystem, patch, write } = await worker({
+      log: { level: "warn" },
+    });
+    const rowOf = (answer: { body: { rows: Row[] } }, key: string) =>
+      answer.body.rows.find((candidate) => candidate.key === key);
+
+    const restartKey = await patch({ "lease.maxTtlMs": 7_200_000 });
+
+    expect(restartKey.status).toBe(200);
+    expect(await fileNow()).toEqual({ log: { level: "warn" }, lease: { maxTtlMs: 7_200_000 } });
+    const row = restartKey.body.rows.find((candidate) => candidate.key === "lease.maxTtlMs");
+    expect(row).toMatchObject({ apply: "restart", inFile: true, pending: true, saved: 7_200_000 });
+    expect(row?.running).not.toBe(7_200_000);
+
+    const liveKey = await patch({ "idle.shutdownAfterMs": 120_000 });
+    expect(rowOf(liveKey, "idle.shutdownAfterMs")).toMatchObject({
+      apply: "live",
+      pending: false,
+      running: 120_000,
+      saved: 120_000,
+    });
+    const running = (await daemon.dispatch("config.get", {}, operator)) as {
+      idle: { shutdownAfterMs: number };
+    };
+    expect(running.idle.shutdownAfterMs).toBe(120_000);
+
+    await patch({ idle: { deleteAfterMs: 500_000 } });
+    expect((await fileNow()).idle).toEqual({ deleteAfterMs: 500_000 });
+
+    await patch({ "http.proxyAuth": PROXY_AUTH });
+    await patch({ "http.proxyAuth.header": "x-user" });
+    expect((await fileNow()).http).toEqual({ proxyAuth: { ...PROXY_AUTH, header: "x-user" } });
+
+    await patch({ "log.level": "debug", "lease.defaultTtlMs": 900_000 });
+    expect(await fileNow()).toMatchObject({
+      log: { level: "debug" },
+      lease: { defaultTtlMs: 900_000 },
+    });
+
+    await patch({ "log.level": null });
+    expect((await fileNow()).log).toEqual({});
+    const before = await filesystem.readFile(configPath);
+    expect((await patch({ "warmPool.targets": null })).status).toBe(200);
+    expect(JSON.parse(await filesystem.readFile(configPath))).toEqual(JSON.parse(before));
+
+    await write({ log: { level: "warn" }, eventLog: { rotateBytes: 5 } });
+    const retired = await patch({ "lease.maxTtlMs": 7_200_000 });
+    expect(retired.body.removed).toEqual(["eventLog.rotateBytes"]);
+    expect(await fileNow()).toEqual({
+      eventLog: {},
+      lease: { maxTtlMs: 7_200_000 },
+      log: { level: "warn" },
+    });
+    expect(((await filesystem.stat(configPath)).mode ?? 0) & 0o777).toBe(0o600);
+
+    const call = (set: Record<string, unknown>) =>
+      daemon.dispatch("settings.set", { set, unset: [] }, operator);
+    await Promise.all([call({ "lease.defaultTtlMs": 600_000 }), call({ "log.level": "error" })]);
+    expect(await fileNow()).toMatchObject({
+      lease: { defaultTtlMs: 600_000, maxTtlMs: 7_200_000 },
+      log: { level: "error" },
+    });
+  });
+
+  it("a joined worker's gateway.url, gateway.token and http.enabled are saved in one write, and a key a gateway ignores is saved", async () => {
+    // why: a joined worker needs its HTTP listener off and a token with its URL, so no one of the three is valid alone; the harness pins `http.enabled` on for the HTTP route, so this worker is called over the socket.
+    const joined = await worker({ http: { enabled: false } }, { withHttp: false });
+    const set = (values: Record<string, unknown>) =>
+      joined.daemon.dispatch("settings.set", { set: values, unset: [] }, operator);
+    const before = await joined.filesystem.readFile(joined.configPath);
+
+    await expect(set({ "gateway.url": "ws://fleet.example" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await joined.filesystem.readFile(joined.configPath)).toBe(before);
+
+    await set({
+      "gateway.url": "ws://fleet.example",
+      "gateway.token": "join-secret",
+      "http.enabled": false,
+    });
+    expect(await joined.fileNow()).toEqual({
+      gateway: { token: "join-secret", url: "ws://fleet.example" },
+      http: { enabled: false },
+    });
+
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/cfg");
+    await filesystem.writeFileAtomic("/cfg/config.json", "{}");
+    const { daemon } = await startGateway({ configPath: "/cfg/config.json", filesystem });
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "idle.shutdownAfterMs": 5 }, unset: [] },
+      operator,
+    );
+    expect(JSON.parse(await filesystem.readFile("/cfg/config.json"))).toEqual({
+      idle: { shutdownAfterMs: 5 },
+    });
+  });
+
+  it("a bad change is refused and the file is unchanged", async () => {
+    const { configPath, daemon, filesystem, patch, read, write } = await worker({
+      log: { level: "warn" },
+    });
+    const untouched = await filesystem.readFile(configPath);
+    const secretValue = "do-not-echo-me-1f3a";
+    const tooMany = Object.fromEntries(
+      Array.from({ length: 51 }, (_, index) => [`log.extra${String(index)}`, 1]),
+    );
+    const refused: ReadonlyArray<{ readonly body: unknown; readonly message: RegExp }> = [
+      {
+        body: { "lease.maxTtlMs": "soon" },
+        message: /^Invalid config after setting lease\.maxTtlMs: /,
+      },
+      {
+        body: { "nope.key": 1 },
+        message: /^Invalid config after setting nope\.key: .*Unknown config key/,
+      },
+      {
+        body: { "lease.defaultTtlMs": 7_200_000, "lease.maxTtlMs": 3_600_000 },
+        message: /^Invalid config after setting lease\.defaultTtlMs, lease\.maxTtlMs: /,
+      },
+      { body: { mode: "gateway" }, message: /^Invalid config after setting mode: / },
+      {
+        body: { "log.level": "debug", "lease.maxTtlMs": "soon" },
+        message: /^Invalid config after setting log\.level, lease\.maxTtlMs: /,
+      },
+      {
+        body: { idle: {}, "idle.shutdownAfterMs": 1 },
+        message: /^Keys overlap: idle and idle\.shutdownAfterMs$/,
+      },
+      {
+        body: { "gateway.token": { [secretValue]: 1 } },
+        message: /^Invalid config after setting gateway\.token: /,
+      },
+      {
+        body: { "idle..shutdownAfterMs": 1 },
+        message: /^Invalid config key: idle\.\.shutdownAfterMs$/,
+      },
+      { body: { "__proto__.x": 1 }, message: /^Invalid config key: __proto__\.x$/ },
+      { body: { "constructor.x": 1 }, message: /^Invalid config key: constructor\.x$/ },
+      { body: { "prototype.x": 1 }, message: /^Invalid config key: prototype\.x$/ },
+      { body: {}, message: /^The body names 1 to 50 keys$/ },
+      { body: tooMany, message: /^The body names 1 to 50 keys$/ },
+      {
+        body: { [`a${"b".repeat(200)}`]: 1 },
+        message: /^ab{200}: Invalid key in record$/,
+      },
+      { body: { [`a${"b".repeat(199)}`]: 1 }, message: /^Invalid config after setting ab{199}: / },
+    ];
+
+    for (const { body, message } of refused) {
+      const answer = await patch(body);
+      expect(answer.status, JSON.stringify(body).slice(0, 80)).toBe(400);
+      expect(answer.body.error?.code).toBe("BAD_REQUEST");
+      expect(answer.body.error?.message).toMatch(message);
+      expect(answer.body.error?.message).not.toContain(secretValue);
+      expect(await filesystem.readFile(configPath)).toBe(untouched);
+    }
+
+    const both = await daemon
+      .dispatch("settings.set", { set: { "log.level": "info" }, unset: ["log.level"] }, operator)
+      .catch((error: unknown) => error);
+    expect(both).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Keys overlap: log.level and log.level",
+    });
+
+    // why: over the socket the same bounds hold for `set` and `unset` together; 50 keys is the most.
+    const unsetKeys = (count: number) => Array.from({ length: count }, (_, i) => `a.k${String(i)}`);
+    for (const input of [
+      { set: {}, unset: [] },
+      { set: { "log.level": "info" }, unset: unsetKeys(50) },
+    ]) {
+      await expect(daemon.dispatch("settings.set", input, operator)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "A change names 1 to 50 keys",
+      });
+    }
+    expect(await filesystem.readFile(configPath)).toBe(untouched);
+
+    const inherited = await patch('{"idle":{"__proto__":{"shutdownAfterMs":1}}}');
+    expect({}).not.toHaveProperty("shutdownAfterMs");
+    expect([400, 200], JSON.stringify(inherited.body)).toContain(inherited.status);
+    expect((await read()).rows.find((row) => row.key === "idle.shutdownAfterMs")?.running).toBe(
+      600_000,
+    );
+    await write(untouched);
+
+    // why: a hand edit naming `toString` is an unknown key, not the inherited function the loader would call.
+    for (const broken of ["{nope", "[]", '{"toString":1}']) {
+      await write(broken);
+      const answer = await patch({ "log.level": "debug" });
+      expect(answer.status, broken).toBe(400);
+      expect(await filesystem.readFile(configPath)).toBe(broken);
+    }
+
+    await write(untouched);
+    const changes = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly { event: string }[]
+      ).filter((entry) => entry.event === "config.changed");
+    // why: the write alone fails, so a live value swapped before the write, or an event emitted before it, shows.
+    vi.spyOn(filesystem, "writeFileAtomic").mockRejectedValueOnce(new Error("EIO: write failed"));
+    const failed = await patch({ "idle.shutdownAfterMs": 1_000 });
+    expect(failed.status).toBe(500);
+    expect(failed.body.error?.code).toBe("INTERNAL");
+    expect(await changes()).toEqual([]);
+    expect((await read()).rows.find((row) => row.key === "idle.shutdownAfterMs")).toMatchObject({
+      running: 600_000,
+      pending: false,
+    });
+    expect(await filesystem.readFile(configPath)).toBe(untouched);
+
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "log.level": "warn" }, unset: unsetKeys(49) },
+      operator,
+    );
+
+    filesystem.defineFailure(configPath, "EIO");
+    expect((await patch({ "log.level": "debug" })).status).toBe(500);
+  });
+
+  it("a program key changes only over the local socket", async () => {
+    const { configPath, daemon, filesystem, patch } = await worker({
+      capabilities: { "agent-device": { command: "/opt/ad" } },
+      gateway: { admission: { command: ["/opt/admit"] } },
+    });
+    const untouched = await filesystem.readFile(configPath);
+    const keys = [
+      {
+        key: "capabilities.agent-device.command",
+        parent: "capabilities.agent-device",
+        file: "/opt/ad",
+        other: "/opt/other",
+      },
+      {
+        key: "gateway.admission.command",
+        parent: "gateway.admission",
+        file: ["/opt/admit"],
+        other: ["/opt/other"],
+      },
+    ];
+
+    for (const { file, key, other, parent } of keys) {
+      const message = `${key} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`;
+      const bodies = [
+        { [key]: 5 },
+        { [key]: other },
+        { [parent]: { command: other } },
+        { [key]: null },
+      ];
+      for (const body of bodies) {
+        const answer = await patch(body);
+        expect(answer.status, JSON.stringify(body)).toBe(403);
+        expect(answer.body.error).toEqual({ code: "FORBIDDEN", message });
+        expect(await filesystem.readFile(configPath)).toBe(untouched);
+      }
+      expect((await patch({ [parent]: { command: file } })).status).toBe(200);
+
+      // why: the refusal reads where a call came in from, so each is a real connection: a worker's uplink, and a remote session of a token and of a proxy sign-in.
+      const uplink = linkPair();
+      daemon.acceptUplink(uplink.worker);
+      const sessions = [{ via: "token" as const }, { via: "proxy" as const }].map(({ via }) => {
+        const [serverEnd, callerEnd] = createConnectionPair();
+        daemon.acceptSession(Object.assign(serverEnd, { closeWith: () => undefined }), {
+          ...operator,
+          principal: `session-${via}`,
+          via,
+        });
+        return driveConnection(callerEnd);
+      });
+      for (const caller of [driveConnection(uplink.gateway), ...sessions]) {
+        await caller.request("hello", {
+          clientVersion: "test",
+          protocolVersion: DAEMON_PROTOCOL_VERSION,
+          principal: "caller",
+        });
+        expect(
+          await caller.request("settings.set", { set: { [key]: other }, unset: [] }),
+        ).toMatchObject({ ok: false, error: { code: "FORBIDDEN", message } });
+      }
+      expect(await filesystem.readFile(configPath)).not.toContain("/opt/other");
+      await daemon.dispatch("settings.set", { set: { [key]: other }, unset: [] }, operator);
+      expect(await filesystem.readFile(configPath)).toContain("/opt/other");
+      await filesystem.writeFileAtomic(configPath, untouched);
+    }
+  });
+
+  it("a change emits config.changed with the keys, how they applied and the caller, and a refusal emits none", async () => {
+    const { daemon } = await worker({});
+    const change = (set: Record<string, unknown>, unset: string[] = []) =>
+      daemon.dispatch("settings.set", { set, unset }, operator).catch(() => undefined);
+    const changes = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+          event: string;
+          payload: unknown;
+        }[]
+      )
+        .filter((entry) => entry.event === "config.changed")
+        .map((entry) => entry.payload);
+
+    await change({ "idle.shutdownAfterMs": 120_000 });
+    await change({ "log.level": "debug" });
+    await change({
+      "idle.deleteAfterMs": 240_000,
+      "lease.maxTtlMs": 7_200_000,
+    });
+    await change({ "lease.maxTtlMs": "soon" });
+    await change({}, ["idle.deleteAfterMs"]);
+
+    const requesterId = "test-operator";
+    const live = { applied: "live", requesterId };
+    const restart = { applied: "restart", requesterId };
+    expect(await changes()).toEqual([
+      { ...live, keys: ["idle.shutdownAfterMs"] },
+      { ...restart, keys: ["log.level"] },
+      { ...restart, keys: ["idle.deleteAfterMs", "lease.maxTtlMs"] },
+      { ...live, keys: ["idle.deleteAfterMs"] },
+    ]);
+    expect(JSON.stringify(await changes())).not.toMatch(/7200000|240000|120000/);
+  });
+
+  it("a saved live key is used on the next run of everything that reads it", async () => {
+    const GIB = 1024 ** 3;
+    const { daemon, patch, write } = await worker({}, { freeDiskBytes: 20 * GIB });
+    const pressure = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+          event: string;
+          payload: unknown;
+        }[]
+      )
+        .filter((entry) => entry.event === "disk.pressure-detected")
+        .map((entry) => entry.payload);
+    const cleanup = () => daemon.dispatch("cleanup.run", {}, operator);
+
+    await cleanup();
+    expect(await pressure()).toEqual([]);
+
+    await patch({ "diskPressure.freeBytesThreshold": 30 * GIB });
+    await cleanup();
+    expect(await pressure()).toEqual([{ freeBytes: 20 * GIB, threshold: 30 * GIB }]);
+
+    const started = (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+      event: string;
+      payload: { configSnapshot: { diskPressure: unknown } };
+    }[];
+    expect(
+      started.find((entry) => entry.event === "daemon.started")?.payload.configSnapshot
+        .diskPressure,
+    ).toEqual({ freeBytesThreshold: 10 * GIB });
+
+    await patch({ "diskPressure.freeBytesThreshold": null });
+    await cleanup();
+    await write({ diskPressure: { freeBytesThreshold: 40 * GIB } });
+    await patch({ "log.level": "debug" });
+    await cleanup();
+    expect(await pressure()).toHaveLength(1);
+
+    // why: a driver with the seed verbs, so `seed.make` reaches the settler through the real daemon.
+    class SeedDriver extends FakeDriver {
+      readonly made: string[] = [];
+      async ensureSeed() {
+        this.made.push("made");
+        return { leases: 0, settled: true, sourceId: "seed-1" };
+      }
+      async settleSeed(sourceId: string) {
+        return { reason: "idle" as const, settledAfterMs: 1, sourceId };
+      }
+    }
+    const clock = new FakeClock(1_000);
+    const driver = new SeedDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    const seeding = await worker({}, { clock, driver, freeDiskBytes: 20 * GIB });
+    await seeding.patch({ "diskPressure.freeBytesThreshold": 30 * GIB });
+    const heard: unknown[] = [];
+    const made = seeding.daemon.dispatch(
+      "seed.make",
+      { model: "iPhone 16", platform: "ios" },
+      { ...operator, onSeedProgress: (_kind: unknown, progress: unknown) => heard.push(progress) },
+    );
+    for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(heard).toEqual([{ reason: "disk-pressure", stage: "waiting" }]);
+    expect(driver.made).toEqual([]);
+
+    await seeding.patch({ "diskPressure.freeBytesThreshold": null });
+    clock.advance(5 * 60_000);
+    await made;
+    expect(driver.made).toEqual(["made"]);
+
+    // why: a daemon through `startDaemon` deletes a virtual device at release and its warm pool keeps none, so a device the idle rules judge is seeded in a harness whose `settings.set` is wired over live holders.
+    const idleSpec = {
+      physical: false,
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+    } as const;
+    const seedReady = async (harness: Awaited<ReturnType<typeof createHarness>>) => {
+      const made = await harness.driver.provision(idleSpec);
+      const device = await harness.registry.registerDevice({
+        driverData: made.driverData,
+        driverDeviceId: made.deviceId,
+        provisionDuration: 0,
+        spec: idleSpec,
+      });
+      await harness.registry.transitionDevice(device.id, "ready", {
+        event: "device.ready",
+        payload: { bootDuration: 0, deviceId: device.id },
+      });
+      return device;
+    };
+    const stateOf = (harness: Awaited<ReturnType<typeof createHarness>>, id: string) =>
+      harness.registry.snapshot.devices.find((device) => device.id === id)?.state;
+    const save = (harness: Awaited<ReturnType<typeof createHarness>>, key: string, value: number) =>
+      harness.daemon.dispatch("settings.set", { set: { [key]: value }, unset: [] }, operator);
+
+    const released = await createHarness({ liveSettings: true });
+    const leasedThenReleased = await seedReady(released);
+    await released.registry.createLease({
+      deviceId: leasedThenReleased.id,
+      requesterId: "agent-1",
+      ownerId: "agent-1",
+      ttlMs: 60_000,
+      ttlDeadline: 2_000,
+    });
+    const lease = released.registry.snapshot.leases.find(
+      (entry) => entry.deviceId === leasedThenReleased.id,
+    );
+    await released.registry.beginRelease(lease?.id ?? "");
+    await released.registry.transitionDevice(leasedThenReleased.id, "ready", {
+      event: "device.reclaimed",
+      payload: { deviceId: leasedThenReleased.id, duration: 0, strategy: "erase" },
+    });
+    released.clock.advance(5_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("ready");
+    await save(released, "idle.shutdownAfterMs", 1_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("shutdown");
+
+    released.clock.advance(20_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("shutdown");
+    await save(released, "idle.deleteAfterMs", 10_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("deleted");
+
+    const pooled = await createHarness({ liveSettings: true });
+    const neverLeased = await seedReady(pooled);
+    await pooled.engine.convergeRunningCapacity();
+    const trigger = async () => {
+      pooled.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+      await pooled.engine.settle();
+    };
+    pooled.clock.advance(5_000);
+    await trigger();
+    expect(stateOf(pooled, neverLeased.id)).toBe("ready");
+    await save(pooled, "idle.shutdownAfterMs", 1_000);
+    await trigger();
+    expect(stateOf(pooled, neverLeased.id)).toBe("shutdown");
   });
 });

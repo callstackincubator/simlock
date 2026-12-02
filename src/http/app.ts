@@ -31,6 +31,7 @@ import {
   componentListRoute,
   componentRemoveRoute,
   configRoute,
+  settingsPatchRoute,
   settingsRoute,
   eventsRoute,
   eventsStreamRoute,
@@ -284,6 +285,19 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   app.openapi({ ...settingsRoute, middleware: [agentAuth] }, async (c) =>
     c.json(await deps.dispatch("settings.get", {}, buildHttpSession(c.get("identity"))), 200),
   );
+
+  app.openapi({ ...settingsPatchRoute, middleware: [agentAuth] }, async (c) => {
+    const set: Record<string, unknown> = {};
+    const unset: string[] = [];
+    for (const [key, value] of Object.entries(c.req.valid("json"))) {
+      if (value === null) unset.push(key);
+      else set[key] = value;
+    }
+    return c.json(
+      await deps.dispatch("settings.set", { set, unset }, buildHttpSession(c.get("identity"))),
+      200,
+    );
+  });
 
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(

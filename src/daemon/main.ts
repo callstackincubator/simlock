@@ -14,6 +14,7 @@ import {
 import {
   type Config,
   type ConfigLayerOptions,
+  createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
   type DeviceDataTable,
@@ -251,20 +252,15 @@ async function composeDaemon(
     role,
     systemStats,
   };
-  const { config, defaulted } = await loadConfigWithDefaults({
+  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
     ...layerOptions,
     configPath,
     filesystem,
     warn: (message) => configWarnings.push(message),
   });
-  const settings = createConfigSettings({
-    configPath,
-    dataDirectory,
-    filesystem,
-    layerOptions,
-    role,
-    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
-  });
+  // why: ADR 0099 §3: everything below reads `idle` and `diskPressure` through these objects, so a saved live key reaches it with no restart.
+  const live = createLiveSettings(loadedConfig);
+  const config: Config = { ...loadedConfig, idle: live.idle, diskPressure: live.diskPressure };
   const logger =
     options.logger ??
     new JsonLinesLogger({
@@ -293,6 +289,16 @@ async function composeDaemon(
     eventBusLogger(logger),
     idGenerator,
   );
+  const settings = createConfigSettings({
+    configPath,
+    dataDirectory,
+    eventBus,
+    filesystem,
+    layerOptions,
+    live,
+    role,
+    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
+  });
   const eventHistory = openEventHistory({
     clock,
     config,

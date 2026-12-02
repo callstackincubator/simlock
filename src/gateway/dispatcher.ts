@@ -108,6 +108,10 @@ type DaemonUpdateOutput = z.infer<(typeof OPERATIONS)["daemon.update"]["output"]
 /** why: the settings of this gateway's own config, read from its file (ADR 0099 §8). */
 export interface GatewaySettings {
   get(): Promise<z.infer<(typeof OPERATIONS)["settings.get"]["output"]>>;
+  set(
+    input: z.infer<(typeof OPERATIONS)["settings.set"]["input"]>,
+    session: DispatchSession,
+  ): Promise<z.infer<(typeof OPERATIONS)["settings.set"]["output"]>>;
 }
 
 // why: ADR 0042 §6: the gateway's own update has no lease wait and goes straight to installing; `src/daemon` supplies it.
@@ -247,6 +251,7 @@ export class GatewayDispatcher {
       "status.get": this.#statusGet,
       "config.get": this.#configGet,
       "settings.get": this.#settingsGet,
+      "settings.set": this.#settingsSet,
       "events.replay": this.#eventsReplay,
       "usage.get": this.#usageGet,
       "events.subscribe": this.#eventsSubscribe,
@@ -421,6 +426,13 @@ export class GatewayDispatcher {
       throw new DispatchError("INTERNAL", "Settings are unavailable");
     }
     return this.options.settings.get();
+  };
+
+  #settingsSet: Handler<"settings.set"> = async (input, session) => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.set(input, session);
   };
 
   #usageGet: Handler<"usage.get"> = (input) => usageAnswer(this.#usage.get(input));

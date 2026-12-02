@@ -46,6 +46,7 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "relay.cancel",
   "config.get",
   "settings.get",
+  "settings.set",
   "identity.get",
   "token.create",
   "token.list",
