@@ -564,6 +564,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ipc: options.ipc,
       npm: options.npm,
       role: "gateway",
+      settings: options.settings,
       version: options.version,
       versionCheck: options.versionCheck,
     }),

@@ -613,6 +613,7 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),

@@ -12,6 +12,7 @@ import {
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "./dispatch.js";
+import type { Settings } from "./settings.js";
 import {
   isMissingPathError,
   type Clock,
@@ -53,6 +54,7 @@ export interface UpdateCoordinatorOptions {
   readonly npm: NpmCli;
   readonly latestVersion: () => string | null;
   readonly launcher: UpdaterLauncher;
+  readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
   readonly registry: { readonly snapshot: { readonly leases: readonly unknown[] } };
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
@@ -152,6 +154,13 @@ class Coordinator implements UpdateCoordinator {
       throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
     }
     if (this.#restarting) return;
+    const fileProblem = await this.options.settings.fileProblem();
+    if (fileProblem !== undefined) {
+      throw new DispatchError(
+        "BAD_REQUEST",
+        `config.json does not load: ${fileProblem}. The daemon was not restarted.`,
+      );
+    }
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
     let updater: LaunchedUpdater;
     try {
