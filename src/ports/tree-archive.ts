@@ -94,21 +94,67 @@ function checkEntry(name: string, type: string | null | undefined): void {
   }
 }
 
-// why: a link is kept only when its target, read from the folder the link is in, stays inside the unpacked folder.
-function linkStaysInside(folder: string, linkname: string): boolean {
-  const target = posix.normalize(posix.join(folder, linkname));
-  return !(linkname.startsWith("/") || target === ".." || target.startsWith("../"));
+const MAX_LINK_HOPS = 40;
+
+// why: a link target is read as the machine unpacking it reads it, one segment at a time, so a segment that is another link of the folder is followed to where it points; `\` and a drive letter lead out on Windows.
+function linkStaysInside(
+  links: ReadonlyMap<string, string>,
+  folder: string,
+  linkname: string,
+): boolean {
+  const leadsOut = (target: string) =>
+    target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
+  if (leadsOut(linkname)) return false;
+  const stack = folder === "." || folder === "" ? [] : folder.split("/");
+  const pending = linkname.split("/");
+  let hops = 0;
+  for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (stack.pop() === undefined) return false;
+      continue;
+    }
+    stack.push(segment);
+    const through = links.get(stack.join("/"));
+    if (through === undefined) continue;
+    hops += 1;
+    if (hops > MAX_LINK_HOPS || leadsOut(through)) return false;
+    stack.pop();
+    pending.unshift(...through.split("/"));
+  }
+  return true;
 }
 
-function checkLink(name: string, folder: string, linkname: string): void {
-  if (!linkStaysInside(folder, linkname)) {
-    throw new TreeEntryError(name, "is a link that leads outside the folder");
+// why: a link made below another link is written through it, so such a link leaves the folder as the first one does.
+function hasLinkAbove(links: ReadonlyMap<string, string>, name: string): boolean {
+  const segments = name.split("/");
+  for (let length = 1; length < segments.length; length += 1) {
+    if (links.has(segments.slice(0, length).join("/"))) return true;
+  }
+  return false;
+}
+
+/** why: the names of the links, by their path in the folder, that lead out of it once every link is followed; dropping one can change where another leads, so it runs until none is left. */
+function escapingLinks(links: ReadonlyMap<string, string>): string[] {
+  const live = new Map(links);
+  const escaping: string[] = [];
+  for (;;) {
+    const bad = [...live].filter(
+      ([name, target]) =>
+        hasLinkAbove(live, name) || !linkStaysInside(live, posix.dirname(name), target),
+    );
+    if (bad.length === 0) return escaping;
+    for (const [name] of bad) {
+      live.delete(name);
+      escaping.push(name);
+    }
   }
 }
 
 interface PendingLink {
   readonly name: string;
   readonly path: string;
+  readonly relative: string;
   readonly target: string;
 }
 
@@ -221,7 +267,22 @@ export class NodeTreeArchive implements TreeArchive {
       yield { executable: ((details.mode ?? 0) & EXECUTABLE) !== 0, kind: "file", name, path };
       return;
     }
-    yield* this.#folder(path, options.top ? basename(path) : "", options, counted);
+    const entries: PackedEntry[] = [];
+    const prefix = options.top ? basename(path) : "";
+    for await (const entry of this.#folder(path, prefix, options, counted)) entries.push(entry);
+    // why: whether a link leads out depends on the other links, so it is decided once the whole folder is listed, before a byte is sent.
+    const links = new Map<string, string>();
+    for (const entry of entries) if (entry.kind === "symlink") links.set(entry.name, entry.target);
+    const escaping = new Set(escapingLinks(links));
+    if (escaping.size > 0 && options.links === "refuse") {
+      throw new TreeEntryError(
+        [...escaping][0] as string,
+        "is a link that leads outside the folder",
+      );
+    }
+    for (const entry of entries) {
+      if (entry.kind !== "symlink" || !escaping.has(entry.name)) yield entry;
+    }
   }
 
   async *#folder(
@@ -247,7 +308,7 @@ export class NodeTreeArchive implements TreeArchive {
     }
   }
 
-  // why: a file, or a link that stays inside, is kept; a link that leads out and what is no file is refused, or left out when the caller asked for `skip`.
+  // why: a file or a link is kept here, and what is no file is refused, or left out when the caller asked for `skip`; whether a link leads out is decided with the other links.
   async #leaf(
     path: string,
     name: string,
@@ -258,12 +319,7 @@ export class NodeTreeArchive implements TreeArchive {
       return { executable: (details.mode & EXECUTABLE) !== 0, kind: "file", name, path };
     }
     if (details.kind === "symlink") {
-      const target = await this.#filesystem.readlink(path);
-      if (linkStaysInside(dirname(name), target)) return { kind: "symlink", name, target };
-      if (options.links === "refuse") {
-        throw new TreeEntryError(name, "is a link that leads outside the folder");
-      }
-      return undefined;
+      return { kind: "symlink", name, target: await this.#filesystem.readlink(path) };
     }
     if (options.links === "refuse") throw new TreeEntryError(name, "is not a file, folder or link");
     return undefined;
@@ -309,6 +365,14 @@ export class NodeTreeArchive implements TreeArchive {
       countEntry(counted, entry.header.name);
       size += await this.#place(root, entry, links);
     }
+    const escaping = new Set(
+      escapingLinks(new Map(links.map((link) => [link.relative, link.target]))),
+    );
+    for (const link of links) {
+      if (escaping.has(link.relative)) {
+        throw new TreeEntryError(link.name, "is a link that leads outside the folder");
+      }
+    }
     for (const link of links) await this.#link(link);
     return { size };
   }
@@ -324,9 +388,8 @@ export class NodeTreeArchive implements TreeArchive {
     const path = join(root, relative);
     if (entry.header.type === "symlink") {
       const target = entry.header.linkname ?? "";
-      checkLink(entry.header.name, dirname(relative), target);
       await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-      links.push({ name: entry.header.name, path, target });
+      links.push({ name: entry.header.name, path, relative: posix.normalize(relative), target });
       entry.resume();
       return 0;
     }

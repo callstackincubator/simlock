@@ -432,6 +432,18 @@ describe("CLI: simlock files put <folder>", () => {
         "bad: l is a link that leads outside the folder",
       ],
       [
+        "a link that leads out through another link",
+        ["put", "bad"],
+        {
+          prepare: async (fs) => {
+            await fs.mkdirp("/work/project/bad/x");
+            await fs.symlink("..", "/work/project/bad/x/b");
+            await fs.symlink("b/..", "/work/project/bad/x/c");
+          },
+        },
+        "bad: x/c is a link that leads outside the folder",
+      ],
+      [
         "a \\ in a name",
         ["put", "bad"],
         {

@@ -176,6 +176,22 @@ describe("a folder put to a lease's files", () => {
       unsafe({ linkname: "../x", name: "up", type: "symlink" }, linkOut),
       unsafe({ linkname: "/etc/passwd", name: "abs", type: "symlink" }, linkOut),
       unsafe({ linkname: "d/../../x", name: "sneaky", type: "symlink" }, linkOut),
+      unsafe({ linkname: "..\\x", name: "back", type: "symlink" }, linkOut),
+      unsafe({ linkname: "C:/x", name: "drive", type: "symlink" }, linkOut),
+      {
+        body: tarOf([
+          { linkname: "..", name: "x/b", type: "symlink" },
+          { linkname: "b/..", name: "x/c", type: "symlink" },
+        ]),
+        message: `x/c ${linkOut}`,
+      },
+      {
+        body: tarOf([
+          { linkname: "sub", name: "a", type: "symlink" },
+          { linkname: ".", name: "a/victim", type: "symlink" },
+        ]),
+        message: `a/victim ${linkOut}`,
+      },
       unsafe(
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",
