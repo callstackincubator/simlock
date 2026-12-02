@@ -510,6 +510,7 @@ describe("startDaemon stop with a warm target", () => {
             capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
             http: { enabled: true, host: "127.0.0.1", port },
             warmPool: {
+              enabled: true,
               maxConcurrentBoots: 1,
               targets: [{ count: 2, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
             },
@@ -549,6 +550,7 @@ describe("startDaemon stop with a creation inside the driver", () => {
       configOverrides: {
         capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
         warmPool: {
+          enabled: true,
           targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
         },
       },
@@ -636,6 +638,7 @@ describe("startDaemon stop with a request queued behind a warm target's creation
             strategy: "fixed",
           },
           warmPool: {
+            enabled: true,
             // why: the default is a quarter of the host's CPUs, 1 on a CI runner, and the held android creation would then keep the iOS creation from starting.
             maxConcurrentBoots: 2,
             targets: [

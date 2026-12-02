@@ -96,7 +96,9 @@ function withWarmTargets(
   config: Config,
   targets: Config["warmPool"]["targets"] | undefined,
 ): Config {
-  return targets === undefined ? config : { ...config, warmPool: { ...config.warmPool, targets } };
+  return targets === undefined
+    ? config
+    : { ...config, warmPool: { ...config.warmPool, enabled: true, targets } };
 }
 
 /** A lease the registry has just begun releasing: the device is `reclaiming`, the reclaim not yet run. */
