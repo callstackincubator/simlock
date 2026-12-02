@@ -14,6 +14,8 @@ export interface SettingInput {
 export interface SettingEdit {
   readonly title: string;
   readonly applies: string;
+  readonly kind: "boolean" | "number" | "string" | "enum" | "json";
+  readonly values: readonly string[];
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
@@ -73,6 +75,70 @@ export function createSettler(): Settler {
   };
 }
 
+function SettingField(props: {
+  readonly edit: SettingEdit;
+  readonly id: string;
+  readonly typed: string;
+  readonly busy: boolean;
+  readonly onType: (typed: string) => void;
+}) {
+  const { busy, edit, id, onType, typed } = props;
+  switch (edit.kind) {
+    case "boolean":
+      return (
+        <input
+          id={id}
+          type="checkbox"
+          role="switch"
+          checked={typed === "true"}
+          disabled={busy}
+          onChange={(event) => onType(String(event.target.checked))}
+        />
+      );
+    case "enum":
+      return (
+        <select
+          id={id}
+          className="confirm-input"
+          value={typed}
+          disabled={busy}
+          onChange={(event) => onType(event.target.value)}
+        >
+          {edit.values.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      );
+    case "json":
+      return (
+        <textarea
+          id={id}
+          className="confirm-input setting-json"
+          value={typed}
+          rows={6}
+          spellCheck={false}
+          disabled={busy}
+          onChange={(event) => onType(event.target.value)}
+        />
+      );
+    case "number":
+    case "string":
+      return (
+        <input
+          id={id}
+          className="confirm-input"
+          type={edit.kind === "number" ? "number" : "text"}
+          value={typed}
+          autoComplete="off"
+          disabled={busy}
+          onChange={(event) => onType(event.target.value)}
+        />
+      );
+  }
+}
+
 export function SettingDialog({ settling }: { readonly settling: Settling }) {
   const { edit } = settling;
   const field = useId();
@@ -93,14 +159,12 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
           <label htmlFor={field} className="visually-hidden">
             {edit.title}
           </label>
-          <input
+          <SettingField
+            edit={edit}
             id={field}
-            className="confirm-input"
-            type="number"
-            value={typed}
-            autoComplete="off"
-            disabled={settling.busy}
-            onChange={(event) => setTyped(event.target.value)}
+            typed={typed}
+            onType={setTyped}
+            busy={settling.busy}
           />
           <div className="confirm-actions">
             <Button variant="secondary" disabled={settling.busy} onClick={settling.cancel}>

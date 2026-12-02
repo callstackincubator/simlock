@@ -22,18 +22,55 @@ function show(value: unknown): string {
   return typeof value === "string" ? value : (JSON.stringify(value) ?? "Not set");
 }
 
-function checkNumber(typed: string): { readonly value: unknown } | { readonly error: string } {
+type Checked = { readonly value: unknown } | { readonly error: string };
+
+function checkNumber(typed: string): Checked {
   const value = Number(typed);
   return typed.trim() === "" || !Number.isFinite(value) ? { error: "Not a number." } : { value };
+}
+
+function checkJson(typed: string): Checked {
+  try {
+    return { value: JSON.parse(typed) as unknown };
+  } catch {
+    return { error: "Not valid JSON." };
+  }
+}
+
+function checkOf(kind: SettingsRow["kind"]): (typed: string) => Checked {
+  switch (kind) {
+    case "boolean":
+      return (typed) => ({ value: typed === "true" });
+    case "number":
+      return checkNumber;
+    case "json":
+      return checkJson;
+    case "string":
+    case "enum":
+      return (typed) => ({ value: typed });
+  }
+}
+
+// why: the field starts with the value as the operator would type it: a string as it is, anything
+// else as JSON, a switch as `true` or `false`.
+function initialOf(row: SettingsRow): string {
+  const value = row.saved ?? row.running;
+  if (row.kind === "boolean") return String(value === true);
+  if (row.kind === "enum") return typeof value === "string" ? value : (row.values?.[0] ?? "");
+  if (value === undefined) return "";
+  if (typeof value === "string") return value;
+  return row.kind === "json" ? JSON.stringify(value, null, 2) : String(value);
 }
 
 function editAction(row: SettingsRow): ItemAction {
   const edit: SettingEditSpec = {
     applies: row.apply === "live" ? "Applies now." : "Applies when the daemon restarts.",
-    check: checkNumber,
+    check: checkOf(row.kind),
+    initial: initialOf(row),
     key: row.key,
-    initial: show(row.saved ?? row.running),
+    kind: row.kind,
     title: row.key,
+    values: row.values ?? [],
   };
   return {
     danger: false,

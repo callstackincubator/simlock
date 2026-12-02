@@ -67,6 +67,8 @@ export interface SettingEditSpec {
   readonly key: string;
   readonly title: string;
   readonly applies: string;
+  readonly kind: "boolean" | "number" | "string" | "enum" | "json";
+  readonly values: readonly string[];
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
