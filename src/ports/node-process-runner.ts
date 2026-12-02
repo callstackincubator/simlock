@@ -1,7 +1,9 @@
 import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import type { Socket } from "node:net";
 import type { Writable } from "node:stream";
 
+import { sharedHeadlessStdin, type StdinPairSource, type StdinPipePair } from "./headless-stdin.js";
 import { LineBuffer, captureLines } from "./process-line-buffer.js";
 import {
   isRunning,
@@ -59,8 +61,11 @@ export class NodeProcessRunner implements ProcessRunner {
   readonly sigkillGraceMs: number;
   readonly exitDeferralCapMs: number;
   readonly exitGraceMs: number;
+  readonly #headlessStdin: StdinPairSource | undefined;
 
   constructor(options: NodeProcessRunnerOptions = {}) {
+    this.#headlessStdin =
+      options.headlessStdin ?? (process.platform === "win32" ? sharedHeadlessStdin() : undefined);
     this.sigkillGraceMs = options.sigkillGraceMs ?? SIGTERM_TO_SIGKILL_GRACE_MS;
     this.exitDeferralCapMs = options.exitDeferralCapMs ?? EXIT_TO_CLOSE_MAX_DEFERRAL_MS;
     this.exitGraceMs = options.exitGraceMs ?? EXIT_TO_CLOSE_GRACE_MS;
@@ -107,23 +112,34 @@ export class NodeProcessRunner implements ProcessRunner {
     return this.#launch(command, args, options);
   }
 
+  #stdinPairFor(options: ProcessRunOptions, launch: ChildLaunch): StdinPipePair | undefined {
+    if (typeof options.stdio !== "object" || process.platform !== "win32") return undefined;
+    return underConhost(options, launch) ? this.#headlessStdin?.pair() : undefined;
+  }
+
   #launch(command: string, args: readonly string[], options: ProcessRunOptions): NodeProcessHandle {
     const launch = launchOf(command, args, options);
+    // why: asked before the log file opens, so a pair that cannot be had leaks no descriptor.
+    const stdinPair = this.#stdinPairFor(options, launch);
     const logFd =
       typeof options.stdio === "object" ? openSync(options.stdio.file, "a", 0o600) : undefined;
-    const child = spawnChildProcess(launch.command, launch.args, {
-      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-      ...(options.env === undefined ? {} : { env: options.env }),
-      // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
-      detached: process.platform !== "win32" || options.outlivesCaller === true,
-      stdio: childStdio(options.stdio, logFd),
-      // why: the daemon has no console, so on Windows a console program it starts (adb, the
-      // emulator, node) would otherwise get a new, visible one.
-      windowsHide: true,
-      windowsVerbatimArguments: launch.windowsVerbatimArguments,
-    });
-    // why: the child holds its own copy of the descriptor; keeping ours would leak one per start.
-    if (logFd !== undefined) closeSync(logFd);
+    let child: ChildProcess;
+    try {
+      child = spawnChildProcess(launch.command, launch.args, {
+        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        ...(options.env === undefined ? {} : { env: options.env }),
+        // why: on Windows only a detached child leaves Node's kill-on-exit job (see `outlivesCaller`).
+        detached: process.platform !== "win32" || options.outlivesCaller === true,
+        stdio: childStdio(options.stdio, logFd, stdinPair),
+        // why: the daemon has no console, so on Windows a console program it starts (adb, the
+        // emulator, node) would otherwise get a new, visible one.
+        windowsHide: true,
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      });
+    } finally {
+      // why: the child holds its own copy of the descriptor; keeping ours would leak one per start.
+      if (logFd !== undefined) closeSync(logFd);
+    }
 
     if (child.pid === undefined) {
       // why: The spawn failed, and Node will say why by emitting `error` on the next tick. An
@@ -588,11 +604,27 @@ function launchOf(
   return options.outlivesCaller === true ? headlessLaunch(launch) : launch;
 }
 
+/**
+ * why: only a child run under `conhost.exe --headless` needs the pair; a batch file's `cmd.exe`
+ * wrapper is not one (`headlessLaunch`).
+ */
+function underConhost(options: ProcessRunOptions, launch: ChildLaunch): boolean {
+  return options.outlivesCaller === true && !launch.windowsVerbatimArguments;
+}
+
 function childStdio(
   stdio: ProcessRunOptions["stdio"],
   logFd: number | undefined,
-): "pipe" | "ignore" | ["ignore", number, number] {
-  if (logFd !== undefined) return ["ignore", logFd, logFd];
+  pair: StdinPipePair | undefined,
+): "pipe" | "ignore" | ["ignore", number, number] | [number, number, number, Socket] {
+  // why: `conhost.exe --headless` exits at once when its stdin is the NUL device `"ignore"`
+  // gives (#1920), so it gets the connected pair of `HeadlessStdin`: stdin is one end and conhost
+  // inherits the other as a fourth handle, which ties its stdin to its own life.
+  if (logFd !== undefined) {
+    return pair === undefined
+      ? ["ignore", logFd, logFd]
+      : [pair.stdin, logFd, logFd, pair.writeEnd];
+  }
   return stdio === undefined || typeof stdio === "object" ? "pipe" : stdio;
 }
 

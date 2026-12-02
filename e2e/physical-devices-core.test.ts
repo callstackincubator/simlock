@@ -453,12 +453,17 @@ describe("the core knows physical devices", () => {
   });
 
   it("a physical lease whose deadline passes while the daemon runs ends with lease.expired; its record is reclaimed back to ready with lastLeaseEndedAt set and device.reclaimed strategy uninstall", async () => {
-    const env = await startWith([LEASED], { leases: [HELD_LEASE(3_000)] });
-    const startedAt = Date.now();
+    // why: the deadline starts far out and the ttl is short, so a renew once the daemon is up starts the 3 seconds from the clock, not from the seeding a slow start outlasts.
+    const env = await startWith([LEASED], {
+      leases: [{ ...HELD_LEASE(600_000), ttlMs: 3_000 }],
+    });
     expect(
       (await env.cli(["list", "--leases"])).json,
       "the lease is still held when the daemon is up",
     ).toHaveLength(1);
+    const renewed = await env.cli(["lease", "renew", "lse_pheld"]);
+    expect(renewed.code, renewed.stderr).toBe(0);
+    const startedAt = Date.now();
 
     await waitFor(async () => (await named(env, "lease.expired")).length > 0, {
       label: "the lease expires",
