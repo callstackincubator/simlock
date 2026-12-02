@@ -283,6 +283,20 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     );
   });
 
+  it("creates a link whose target reads back as given, and refuses a path that is taken with EEXIST", async () => {
+    const filesystem = create();
+    const dir = temporaryDirectory;
+    await filesystem.mkdirp(`${dir}/sub`);
+    await filesystem.writeFileAtomic(`${dir}/file`, "bytes");
+
+    await filesystem.symlink("sub/target", `${dir}/link`);
+
+    expect(await filesystem.readlink(`${dir}/link`)).toBe("sub/target");
+    expect((await filesystem.lstat(`${dir}/link`)).kind).toBe("symlink");
+    await expect(filesystem.symlink("x", `${dir}/link`)).rejects.toMatchObject({ code: "EEXIST" });
+    await expect(filesystem.symlink("x", `${dir}/file`)).rejects.toMatchObject({ code: "EEXIST" });
+  });
+
   it("reads where a link points, repoints it, and writes bytes into a file at an offset without truncating it or touching its modification time, and refuses to read a file as a link or write into a file that is not there", async () => {
     const filesystem = create();
     const dir = temporaryDirectory;

@@ -137,6 +137,8 @@ export interface Filesystem {
   directorySize(path: string): Promise<number>;
   /** why: what a symbolic link points at, without following it. */
   readlink(path: string): Promise<string>;
+  /** why: a link at `path` whose target is kept as given, relative or not; fails `EEXIST` when something is there. */
+  symlink(target: string, path: string): Promise<void>;
   /** why: the link at `path` points at `target` from one step to the next, with no moment when it is missing. */
   replaceSymlink(path: string, target: string): Promise<void>;
   /** why: `bytes` written into an existing file at `offset`, with no truncation, keeping its mode and modification time. */
@@ -439,6 +441,8 @@ export class NodeFilesystem implements Filesystem {
   async readlink(path: string): Promise<string> {
     return readlink(path);
   }
+
+  async symlink(_target: string, _path: string): Promise<void> {}
 
   async replaceSymlink(path: string, target: string): Promise<void> {
     const staged = `${path}.simlock-swap-${String(process.pid)}`;
@@ -858,6 +862,8 @@ export class MemoryFilesystem implements Filesystem {
     if (entry.kind !== "symlink") throw errnoError("EINVAL", `Not a symbolic link: ${path}`);
     return entry.target;
   }
+
+  async symlink(_target: string, _path: string): Promise<void> {}
 
   async replaceSymlink(path: string, given: string): Promise<void> {
     path = this.#failIfDefined(path);
