@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { SettingsRow } from "../../../../src/contract/index";
 import { renderConsole, resizeWindow } from "../../test/console";
 import { event, lease, NOW, settingsAnswer, settingsRow } from "../../test/fixtures";
 
@@ -174,34 +175,95 @@ describe("the Daemon card", () => {
   );
 });
 
+type User = ReturnType<typeof renderConsole>["user"];
+
+async function paste(user: User, field: HTMLElement, text: string) {
+  await user.clear(field);
+  await user.click(field);
+  await user.paste(text);
+}
+
+interface Case {
+  readonly change: (dialog: HTMLElement, user: User) => Promise<void>;
+  readonly now: Partial<SettingsRow> & { readonly key: string; readonly saved: unknown };
+  readonly sent: unknown;
+}
+
+const CASES: readonly Case[] = [
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      paste(user, within(dialog).getByRole("spinbutton"), "300000"),
+    now: { key: "idle.shutdownAfterMs", kind: "number", saved: 1_800_000 },
+    sent: 300_000,
+  },
+  {
+    change: (dialog: HTMLElement, user: User) => user.click(within(dialog).getByRole("switch")),
+    now: { apply: "restart", key: "metrics.enabled", kind: "boolean", saved: true },
+    sent: false,
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      paste(user, within(dialog).getByRole("textbox"), "mac-2"),
+    now: { apply: "restart", key: "gateway.label", kind: "string", saved: "mac-1" },
+    sent: "mac-2",
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      user.selectOptions(within(dialog).getByRole("combobox"), "debug"),
+    now: {
+      apply: "restart",
+      key: "log.level",
+      kind: "enum",
+      saved: "info",
+      values: ["debug", "info", "warn"],
+    },
+    sent: "debug",
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      paste(user, within(dialog).getByRole("textbox"), '["0.2.0"]'),
+    now: { apply: "restart", key: "update.skipVersions", kind: "json", saved: ["0.1.0"] },
+    sent: ["0.2.0"],
+  },
+];
+
 describe("editing a Daemon setting", () => {
-  it("an operator edits a row in a dialog and saves it", async () => {
-    const row = settingsRow();
-    const saved = settingsRow({ running: 300_000, saved: 300_000 });
-    const { calls, user } = renderConsole({
-      path: "/settings",
-      routes: {
-        "/v1/settings": { body: settingsAnswer([row]) },
-        "PATCH /v1/settings": { body: { ...settingsAnswer([saved]), removed: [] } },
-      },
-    });
+  it.each(CASES)(
+    "an operator edits a row in a dialog and saves it: $now.kind",
+    async ({ change, now, sent }) => {
+      const row = settingsRow({ ...now, default: now.saved, running: now.saved });
+      const saved = settingsRow({ ...row, running: sent, saved: sent });
+      const { calls, user } = renderConsole({
+        path: "/settings",
+        routes: {
+          "/v1/settings": { body: settingsAnswer([row]) },
+          "PATCH /v1/settings": { body: { ...settingsAnswer([saved]), removed: [] } },
+        },
+      });
 
-    await user.click(await screen.findByRole("button", { name: "Edit idle.shutdownAfterMs" }));
-    const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
-    expect(dialog).toHaveTextContent("Applies now.");
-    const field = within(dialog).getByRole("spinbutton");
-    await user.clear(field);
-    await user.type(field, "300000");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await user.click(await screen.findByRole("button", { name: `Edit ${now.key}` }));
+      const dialog = await screen.findByRole("dialog", { name: now.key });
+      expect(dialog).toHaveTextContent(
+        row.apply === "live" ? "Applies now." : "Applies when the daemon restarts.",
+      );
+      await change(dialog, user);
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "idle.shutdownAfterMs" })).toBeNull(),
-    );
-    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
-      { "idle.shutdownAfterMs": 300_000 },
-    ]);
-    expect(await screen.findByText("Saved idle.shutdownAfterMs")).toBeVisible();
-    expect(screen.getByText("Applied now.")).toBeVisible();
-    expect(within(await screen.findByRole("table")).getByText("300000")).toBeVisible();
-  });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: now.key })).toBeNull());
+      expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
+        { [now.key]: sent },
+      ]);
+      expect(await screen.findByText(`Saved ${now.key}`)).toBeVisible();
+      expect(
+        screen.getByText(
+          row.apply === "live" ? "Applied now." : "Applies when the daemon restarts.",
+        ),
+      ).toBeVisible();
+      expect(
+        within(await screen.findByRole("table")).getByText(
+          typeof sent === "string" ? sent : JSON.stringify(sent),
+        ),
+      ).toBeVisible();
+    },
+  );
 });
