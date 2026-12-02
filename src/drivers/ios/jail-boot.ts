@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { DriverCrashError } from "../../core/index.js";
 import type {
@@ -6,6 +6,7 @@ import type {
   Filesystem,
   IdGenerator,
   ProcessRunner,
+  ProcessSupervisor,
   ProcessTable,
 } from "../../ports/index.js";
 import { runCommand } from "./command-run.js";
@@ -28,6 +29,7 @@ interface JailBootOptions {
   readonly idGenerator: IdGenerator;
   readonly jail: Jail;
   readonly processRunner: ProcessRunner;
+  readonly processSupervisor: ProcessSupervisor | undefined;
   readonly processTable: ProcessTable | undefined;
   readonly reversePorts: readonly number[];
   readonly simctl: Simctl;
@@ -193,17 +195,42 @@ export class JailBoot {
     return outcome.result.code === 1 ? false : undefined;
   }
 
-  async #root(candidates: readonly number[], program: string): Promise<number | undefined> {
-    if (candidates.length === 0) return undefined;
+  /**
+   * why: ADR 0103 §2: a copy of `launchd_sim` run from a simulator's folder keeps Apple's signature and cannot be killed from inside, and the delete takes the file away, so the processes whose program lies there are listed before it.
+   */
+  async programsInFolder(udid: string): Promise<readonly number[]> {
+    const folder = join(this.#options.deviceRoot, udid);
+    const entries = (await this.#options.processTable?.list()) ?? [];
+    const candidates = entries
+      .filter((entry) => entry.command.includes(folder))
+      .map((entry) => entry.pid);
+    if (candidates.length === 0) return [];
+    const programs = await this.#programs(candidates);
+    return candidates.filter((pid) => programs.get(pid)?.startsWith(`${folder}${sep}`) === true);
+  }
+
+  /** why: the part of the listing that outlived the delete is ended; a pid that already exited gets no signal. */
+  killRunning(pids: readonly number[]): void {
+    const supervisor = this.#options.processSupervisor;
+    for (const pid of pids) {
+      if (supervisor?.isAlive(pid) === true) supervisor.signal(pid, "SIGKILL");
+    }
+  }
+
+  async #programs(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {
     const outcome = await runCommand(
       this.#options.processRunner,
       this.#options.clock,
       "lsof",
-      ["-a", "-d", "txt", "-Fpn", "-p", candidates.join(",")],
+      ["-a", "-d", "txt", "-Fpn", "-p", pids.join(",")],
       JAIL_COMMAND_TIMEOUT_MS,
     );
-    if (outcome.kind !== "finished") return undefined;
-    const programs = programsOf(outcome.result.stdout);
+    return outcome.kind === "finished" ? programsOf(outcome.result.stdout) : new Map();
+  }
+
+  async #root(candidates: readonly number[], program: string): Promise<number | undefined> {
+    if (candidates.length === 0) return undefined;
+    const programs = await this.#programs(candidates);
     return candidates.find((pid) => programs.get(pid) === program);
   }
 }

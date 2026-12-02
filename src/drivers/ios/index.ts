@@ -266,6 +266,7 @@ export class IosSimctlDriver implements Driver {
       idGenerator: options.idGenerator,
       jail: options.jail,
       processRunner: options.processRunner,
+      processSupervisor: options.processSupervisor,
       processTable: options.processTable,
       reversePorts: sandbox.reversePorts,
       simctl: this.#simctl,
@@ -498,8 +499,10 @@ export class IosSimctlDriver implements Driver {
 
   async destroy(device: DriverDevice): Promise<void> {
     const data = iosDriverData(device);
+    const strays = await this.#jailBoot?.programsInFolder(data.udid);
     await this.#simctl.bestEffortShutdown(data.udid);
     await this.#simctl.run(["delete", data.udid], COMMAND_TIMEOUT_MS);
+    if (strays !== undefined) this.#jailBoot?.killRunning(strays);
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
