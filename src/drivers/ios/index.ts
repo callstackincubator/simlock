@@ -57,6 +57,7 @@ import {
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
+import { JailBoot } from "./jail-boot.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
@@ -137,6 +138,7 @@ export class IosSimctlDriver implements Driver {
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
+  readonly #jailBoot: JailBoot | undefined;
 
   private constructor(
     options: IosSimctlDriverOptions,
@@ -197,6 +199,7 @@ export class IosSimctlDriver implements Driver {
     this.#rootOptions = rootOptions;
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
+    this.#jailBoot = this.#jailBootFor(options, deviceRoot);
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
     this.#catalog = new SimulatorCatalog({
@@ -251,6 +254,23 @@ export class IosSimctlDriver implements Driver {
     if (processTable === undefined) return;
     this.settleSeed = (sourceId, settleOptions) =>
       this.#seeds.settleSeed(processTable, sourceId, settleOptions);
+  }
+
+  #jailBootFor(options: IosSimctlDriverOptions, deviceRoot: string): JailBoot | undefined {
+    const sandbox = options.config?.sandbox;
+    if (sandbox?.enabled !== true || options.jail === undefined) return undefined;
+    return new JailBoot({
+      clock: options.clock,
+      deviceRoot,
+      filesystem: options.filesystem,
+      idGenerator: options.idGenerator,
+      jail: options.jail,
+      processRunner: options.processRunner,
+      processTable: options.processTable,
+      reversePorts: sandbox.reversePorts,
+      simctl: this.#simctl,
+      simlockHome: options.simlockHome,
+    });
   }
 
   #afterBootFor(options: IosSimctlDriverOptions): AfterBoot {
@@ -411,13 +431,16 @@ export class IosSimctlDriver implements Driver {
         ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except)
         : undefined;
 
+    const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     await this.#boot.bootAndWait(
       data.udid,
       device.deviceId,
       bootstatusTimeoutMs,
       undefined,
       options.purpose === "prepare",
+      jailed?.environment,
     );
+    if (jailed !== undefined) await this.#jailBoot?.verify(data.udid, jailed);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
   }

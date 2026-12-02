@@ -24,6 +24,8 @@ export interface Runtime {
   readonly version: string;
   readonly build?: string;
   readonly isAvailable: boolean;
+  /** why: the runtime's own root folder, which a sandboxed simulator may read and run its `launchd_sim` from. */
+  readonly runtimeRoot?: string;
   readonly supportedDeviceTypeIds: ReadonlySet<string>;
 }
 
@@ -126,6 +128,7 @@ function parseRuntime(value: unknown): readonly Runtime[] {
       identifier: value.identifier,
       isAvailable: value.isAvailable,
       name: value.name,
+      ...(typeof value.runtimeRoot === "string" ? { runtimeRoot: value.runtimeRoot } : {}),
       supportedDeviceTypeIds: parseSupportedDeviceTypeIds(value.supportedDeviceTypes),
       version: value.version,
     },

@@ -116,7 +116,7 @@ export async function plantBootFiles(filesystem: MemoryFilesystem): Promise<void
 
 export function catalogListed() {
   const stdout = JSON.stringify({
-    devicetypes: [],
+    devicetypes: [{ identifier: driverData.deviceTypeId, name: "iPhone 16" }],
     runtimes: [
       {
         identifier: driverData.runtimeId,
