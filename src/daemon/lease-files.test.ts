@@ -87,7 +87,7 @@ describe("the lease-files rig", () => {
     const answer = await r.put(id, "fixture.bin", "bytes");
 
     expect(answer.status).toBe(201);
-    expect(await answer.json()).toEqual({ name: "fixture.bin", size: 5 });
+    expect(await answer.json()).toEqual({ kind: "file", name: "fixture.bin", size: 5 });
   });
 });
 

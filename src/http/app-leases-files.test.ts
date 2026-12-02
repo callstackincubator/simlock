@@ -174,7 +174,7 @@ describe("a lease's files on a worker", () => {
     for (const [name, bytes] of cases) {
       const response = await put(name, bytes);
       expect(response.status).toBe(201);
-      expect(await response.json()).toEqual({ name, size: bytes.length });
+      expect(await response.json()).toEqual({ kind: "file", name, size: bytes.length });
       const download = await get(name);
       expect(download.status).toBe(200);
       expect(sha256(new Uint8Array(await download.arrayBuffer()))).toBe(sha256(bytes));
@@ -437,13 +437,17 @@ describe("a lease's files on a worker", () => {
     await writeFile(join(leaseFolder, "sub", "inner.txt"), "x");
     await writeFile(join(leaseFolder, "my file.png"), "x");
     expect(await files()).toEqual([
-      { name: "a.txt", size: 1 },
-      { name: "b.txt", size: 2 },
+      { kind: "file", name: "a.txt", size: 1 },
+      { kind: "file", name: "b.txt", size: 2 },
+      { kind: "folder", name: "sub", size: 1 },
     ]);
 
     const removed = await remove("a.txt");
     expect(removed.status).toBe(204);
-    expect(await files()).toEqual([{ name: "b.txt", size: 2 }]);
+    expect(await files()).toEqual([
+      { kind: "file", name: "b.txt", size: 2 },
+      { kind: "folder", name: "sub", size: 1 },
+    ]);
 
     const unknown = await remove("a.txt");
     expect(unknown.status).toBe(404);
@@ -587,7 +591,9 @@ describe("a lease's files on a worker", () => {
         );
       }
     }
-    expect(await (await list()).json()).toEqual({ files: [{ name: "mine.bin", size: 4 }] });
+    expect(await (await list()).json()).toEqual({
+      files: [{ kind: "file", name: "mine.bin", size: 4 }],
+    });
     expect(new TextDecoder().decode(await (await get("mine.bin")).arrayBuffer())).toBe("mine");
 
     const statuses: number[] = [];

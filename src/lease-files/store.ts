@@ -4,7 +4,7 @@ import { LeaseFilesError } from "./errors.js";
 import { guardedBody } from "./guarded-body.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
-import type { LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
 import { TreeEntryError, TreeFormatError } from "../ports/index.js";
 import { errorMessage } from "../shared/index.js";
 
@@ -161,19 +161,24 @@ export class LeaseFolders {
     return { name: stored, ...file };
   }
 
-  async list(
-    grant: LeaseFilesGrant,
-  ): Promise<readonly { readonly name: string; readonly size: number }[]> {
+  async list(grant: LeaseFilesGrant): Promise<readonly LeaseFileEntry[]> {
     const folder = this.#pathOf(grant);
-    const files = [];
-    for (const name of await this.#names(grant)) {
-      files.push({ name, size: await this.#sizeOf(join(folder, name)) });
+    const files: LeaseFileEntry[] = [];
+    for (const name of await this.#names(grant, true)) {
+      const path = join(folder, name);
+      const isFolder =
+        (await this.#deps.filesystem.lstat(path).catch(() => undefined))?.kind === "directory";
+      files.push(
+        isFolder
+          ? { kind: "folder", name, size: await this.#folderBytes(path, undefined) }
+          : { kind: "file", name, size: await this.#sizeOf(path) },
+      );
     }
     return files;
   }
 
   async remove(grant: LeaseFilesGrant, name: string): Promise<void> {
-    const spellings = sameName(await this.#names(grant), name);
+    const spellings = sameName(await this.#names(grant, true), name);
     if (spellings.length === 0) throw unknownFile(name);
     for (const spelling of spellings) {
       await this.#deps.filesystem.rm(join(this.#pathOf(grant), spelling));
@@ -204,10 +209,11 @@ export class LeaseFolders {
     name: string,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
-  ): Promise<{ readonly name: string; readonly size: number }> {
-    return this.#write(grant, name, "file", body, contentLength, (path, guarded) =>
+  ): Promise<LeaseFileEntry> {
+    const stored = await this.#write(grant, name, "file", body, contentLength, (path, guarded) =>
       this.#deps.filesystem.writeFileStream(path, guarded, { mode: 0o600 }),
     );
+    return { ...stored, kind: "file" };
   }
 
   async putFolder(
@@ -215,7 +221,7 @@ export class LeaseFolders {
     name: string,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
-  ): Promise<{ readonly name: string; readonly size: number; readonly kind: "folder" }> {
+  ): Promise<LeaseFileEntry> {
     const stored = await this.#write(
       grant,
       name,

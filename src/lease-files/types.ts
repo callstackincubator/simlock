@@ -38,6 +38,13 @@ export interface LeaseFilesDeps {
   readonly limits?: LeaseFilesLimits;
 }
 
+/** why: what a put answers and a list holds: a folder's size is the sum of its files'. */
+export interface LeaseFileEntry {
+  readonly name: string;
+  readonly size: number;
+  readonly kind: "file" | "folder";
+}
+
 export interface LeaseFileView {
   readonly name: string;
   readonly size: number;

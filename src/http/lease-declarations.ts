@@ -399,7 +399,11 @@ export const leaseReleaseRoute = declareRoute({
 
 const leaseFileParamsSchema = z.object({ id: z.string(), name: z.string() });
 
-const leaseFileSchema = z.object({ name: z.string(), size: z.number().int() });
+const leaseFileSchema = z.object({
+  name: z.string(),
+  size: z.number().int(),
+  kind: z.enum(["file", "folder"]),
+});
 
 export const leaseFilePutRoute = declareRoute({
   method: "put",
@@ -431,7 +435,7 @@ export const leaseFolderPutRoute = declareRoute({
   notes:
     "The body is a tar of what is in the folder, with no top folder; it is unpacked as it arrives and appears under the name only when every entry was accepted.",
   request: { params: leaseFileParamsSchema, octetBody: true },
-  reply: leaseFileSchema.extend({ kind: z.literal("folder") }),
+  reply: leaseFileSchema,
   status: 201,
   errors: {
     404: ["UNKNOWN_LEASE"],
