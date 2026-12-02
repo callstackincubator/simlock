@@ -214,10 +214,15 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "restart") {
-    await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) => client.restartDaemon());
-    if (values.json) {
-      writeResult((value) => environment.stdout.write(value), { status: "restarting" });
-    } else environment.stdout.write("Daemon restarting\n");
+    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) =>
+      client.restartDaemon(),
+    );
+    const status = answer === undefined ? "not-running" : "restarting";
+    if (values.json) writeResult((value) => environment.stdout.write(value), { status });
+    else
+      environment.stdout.write(
+        answer === undefined ? "Daemon not running\n" : "Daemon restarting\n",
+      );
     return 0;
   }
   if (command === "status") return daemonStatus(context, values.json === true);
