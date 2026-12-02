@@ -11,10 +11,21 @@ import { useApi, useConfirm, useEnrol, useNotify, useSetting } from "./services"
 // an item's actions (its row, its drawer, the Inbox) sees the same flag and disables the same entries.
 const inFlight = new Set<string>();
 const listeners = new Set<() => void>();
-// why: the item keys whose Enrol dialog is open, so a Retry toast left from an earlier refusal of
-// that item sends nothing over its open dialog, whose own Enrol would then find the item's flag held
-// and send nothing; another item's Retry is not held.
-const enrolOpen = new Map<string, number>();
+// why: the item keys whose form dialog (Enrol, or a setting's Edit) is open, so a Retry toast left
+// from an earlier refusal of that item sends nothing over its open dialog, whose own submit would
+// then find the item's flag held and send nothing; another item's Retry is not held.
+const formOpen = new Map<string, number>();
+
+async function whileOpen(itemKey: string, open: () => Promise<void>): Promise<void> {
+  formOpen.set(itemKey, (formOpen.get(itemKey) ?? 0) + 1);
+  try {
+    await open();
+  } finally {
+    const left = (formOpen.get(itemKey) ?? 1) - 1;
+    if (left === 0) formOpen.delete(itemKey);
+    else formOpen.set(itemKey, left);
+  }
+}
 
 function setInFlight(key: string, on: boolean): void {
   if (on) inFlight.add(key);
@@ -103,7 +114,7 @@ export function useActions(): Actions {
               action: {
                 label: "Retry",
                 onClick: () => {
-                  if (!enrolOpen.has(action.itemKey)) void perform();
+                  if (!formOpen.has(action.itemKey)) void perform();
                 },
               },
               // why: anything but the daemon's own refusal is a write that got no answer (a dropped
@@ -123,18 +134,15 @@ export function useActions(): Actions {
       if (opened.form === undefined) await send(opened);
       else if (opened.form === "setting" && opened.edit !== undefined) {
         const { edit } = opened;
-        await setting(edit, (input) => send(settingWrite(opened, edit, input)));
+        await whileOpen(opened.itemKey, () =>
+          setting(edit, (input) => send(settingWrite(opened, edit, input))),
+        );
       } else {
-        enrolOpen.set(opened.itemKey, (enrolOpen.get(opened.itemKey) ?? 0) + 1);
-        try {
-          await enrol(opened, async (input) => {
+        await whileOpen(opened.itemKey, () =>
+          enrol(opened, async (input) => {
             await send(enrolWrite(opened, input));
-          });
-        } finally {
-          const left = (enrolOpen.get(opened.itemKey) ?? 1) - 1;
-          if (left === 0) enrolOpen.delete(opened.itemKey);
-          else enrolOpen.set(opened.itemKey, left);
-        }
+          }),
+        );
       }
     },
     [api, confirm, enrol, notify, setting, showRoute],

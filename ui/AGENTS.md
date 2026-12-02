@@ -39,6 +39,7 @@ Actions and search:
 - An action is described once per kind of item in `src/model/actions.ts` (ADR 0037 §3). A screen never builds one.
 - `useActions().run` (`src/state/actions.ts`) is the one runner: it confirms, writes and notifies, and keeps an in-flight flag per item key, shared by the row, the drawer, the Inbox and the search, so a second click sends nothing.
 - The Enrol dialog's host sits inside `LiveProvider`, because it reads the phone list.
+- A setting's Edit is an action whose form is the setting dialog (`src/app/setting-host.tsx`): the dialog closes only when the write was made, so a refusal keeps what was typed, and a confirm for a lock-out key opens over it. An action's `shows` puts its answer in the cache of that route, so the Daemon card shows the saved rows at once.
 - A write goes through the same path as a read, but a network error or a timeout on a write throws without asking whether the session ended.
 - The search keeps each read as it stood the first time it settled, so a group fills in once and then never changes while the dialog is open.
 - The palette keeps its highlight by result id. Base UI's Autocomplete keeps an index it resets when the items change, so the listbox is written in `src/ds/`; do not swap it back.
