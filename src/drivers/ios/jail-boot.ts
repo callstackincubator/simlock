@@ -13,6 +13,8 @@ import type { IosSimctlDriverOptions } from "./driver-options.js";
 import { descendantsOf, programsOf, rootCandidates } from "./jail-root.js";
 import { profileText } from "./jail-profile.js";
 import type { Simctl } from "./simctl.js";
+import type { SimctlCatalog } from "./simctl-parse.js";
+import type { ProcessOutcome } from "./boot-courtesies.js";
 
 const JAIL_COMMAND_TIMEOUT_MS = 10_000;
 const TOKEN_LENGTH = 6;
@@ -132,26 +134,63 @@ export class JailBoot {
 
   /** why: ADR 0103 §2: a simulator is granted only after `simlock-jail check` says its root `launchd_sim` and every process under it run sandboxed. */
   async verify(udid: string, boot: JailedBoot): Promise<void> {
-    const entries = (await this.#options.processTable?.list()) ?? [];
-    const candidates = rootCandidates(entries, join(this.#options.deviceRoot, udid));
-    const root = await this.#root(candidates, boot.program);
-    if (root === undefined) {
+    const outcome = await this.#check(udid, boot.program);
+    if (outcome === undefined) {
       throw new DriverCrashError(`the sandbox did not take on ${udid}: no launchd_sim found`);
     }
-    const pids = [root, ...descendantsOf(entries, root)];
-    const outcome = await runCommand(
-      this.#options.processRunner,
-      this.#options.clock,
-      join(this.#options.jail.directory, "simlock-jail"),
-      ["check", ...pids.map(String)],
-      JAIL_COMMAND_TIMEOUT_MS,
-    );
     if (outcome.kind === "finished" && outcome.result.code === 0) return;
     const detail =
       outcome.kind === "finished"
         ? firstLine(outcome.result.stderr)
         : "simlock-jail did not answer in 10 s";
     throw new DriverCrashError(`the sandbox did not take on ${udid}: ${detail}`);
+  }
+
+  /** why: runs `simlock-jail check` on the simulator's root `launchd_sim` and every process under it; `undefined` when no process is proven its root. */
+  async #check(udid: string, program: string): Promise<ProcessOutcome | undefined> {
+    const entries = (await this.#options.processTable?.list()) ?? [];
+    const candidates = rootCandidates(entries, join(this.#options.deviceRoot, udid));
+    const root = await this.#root(candidates, program);
+    if (root === undefined) return undefined;
+    const pids = [root, ...descendantsOf(entries, root)];
+    return await runCommand(
+      this.#options.processRunner,
+      this.#options.clock,
+      join(this.#options.jail.directory, "simlock-jail"),
+      ["check", ...pids.map(String)],
+      JAIL_COMMAND_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * why: ADR 0103 §3: what `listManaged` knows of each running simulator: `true` when its check passes, `false`
+   * when it says the simulator is not sandboxed, and no entry when the check could not say (no evidence).
+   */
+  async inspect(
+    running: readonly { readonly udid: string; readonly runtimeId: string }[],
+  ): Promise<ReadonlyMap<string, boolean>> {
+    const verdicts = new Map<string, boolean>();
+    if (running.length === 0) return verdicts;
+    const catalog = await this.#options.simctl.loadCatalog();
+    for (const { runtimeId, udid } of running) {
+      const verdict = await this.#verdict(udid, catalog, runtimeId).catch(() => undefined);
+      if (verdict !== undefined) verdicts.set(udid, verdict);
+    }
+    return verdicts;
+  }
+
+  async #verdict(
+    udid: string,
+    catalog: SimctlCatalog,
+    runtimeId: string,
+  ): Promise<boolean | undefined> {
+    const root = catalog.runtimes.find((runtime) => runtime.identifier === runtimeId)?.runtimeRoot;
+    if (root === undefined) return undefined;
+    const program = await this.#options.filesystem.realpath(join(root, "sbin", "launchd_sim"));
+    const outcome = await this.#check(udid, program);
+    if (outcome?.kind !== "finished") return undefined;
+    if (outcome.result.code === 0) return true;
+    return outcome.result.code === 1 ? false : undefined;
   }
 
   async #root(candidates: readonly number[], program: string): Promise<number | undefined> {

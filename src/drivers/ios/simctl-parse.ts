@@ -38,6 +38,8 @@ interface ParsedManagedDevice {
   readonly dataPath?: string;
   readonly name: string;
   readonly runState: ObservedRunState;
+  /** why: the runtime's identifier, the key of the listing's group, which a sandboxed worker finds the simulator's `launchd_sim` program by. */
+  readonly runtimeId: string;
   readonly udid: string;
 }
 
@@ -45,12 +47,14 @@ export function parseManagedDevices(value: unknown): ParsedManagedDevice[] {
   if (!isRecord(value) || !isRecord(value.devices)) {
     throw new DriverCrashError("Invalid simctl device list JSON");
   }
-  return Object.values(value.devices).flatMap((runtimeDevices) =>
-    Array.isArray(runtimeDevices) ? runtimeDevices.flatMap(parseManagedDevice) : [],
+  return Object.entries(value.devices).flatMap(([runtimeId, runtimeDevices]) =>
+    Array.isArray(runtimeDevices)
+      ? runtimeDevices.flatMap((entry) => parseManagedDevice(entry, runtimeId))
+      : [],
   );
 }
 
-function parseManagedDevice(value: unknown): readonly ParsedManagedDevice[] {
+function parseManagedDevice(value: unknown, runtimeId: string): readonly ParsedManagedDevice[] {
   if (!isRecord(value) || typeof value.name !== "string" || typeof value.udid !== "string") {
     return [];
   }
@@ -59,6 +63,7 @@ function parseManagedDevice(value: unknown): readonly ParsedManagedDevice[] {
     {
       name: value.name,
       runState: simctlRunState(value.state),
+      runtimeId,
       udid: value.udid,
       ...(typeof value.dataPath === "string" ? { dataPath: value.dataPath } : {}),
     },
