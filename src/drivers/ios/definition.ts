@@ -32,6 +32,12 @@ export interface IosDriverConfig {
     /** why: `false` shows each simulator Simlock boots in DeviceHub or Simulator.app; it needs `drivers.ios.deviceSet: default`. */
     readonly headless: boolean;
   };
+  readonly sandbox: {
+    /** why: ADR 0103 §1: a worker sandboxes every simulator it leases only when its operator turns this on. */
+    readonly enabled: boolean;
+    /** why: the loopback ports a sandboxed simulator may reach once a lease's `reverse` opens one (ADR 0103 §3). */
+    readonly reversePorts: readonly number[];
+  };
 }
 
 export function defaultIosDeviceRoot(simlockHome: string): string {
@@ -49,6 +55,7 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
     slim: { bootTimeoutMs: 600_000 },
     full: { bootTimeoutMs: 300_000 },
     simulator: { audio: true, createTimeoutMs: 30_000, headless: true },
+    sandbox: { enabled: false, reversePorts: [] },
   },
   // why: ADR 0083 §1: the two lists are checked on the merged config, because the file and the overrides are validated one layer at a time.
   check: (section: IosDriverConfig) => {
