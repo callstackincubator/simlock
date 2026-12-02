@@ -130,4 +130,4 @@ the status is stale.
 | [0095](0095-the-console-offers-phone-actions-on-a-worker-and-a-worker-lists-the-phones-it-could-enrol.md) | The console offers phone actions on a worker, and a worker lists the phones it could enrol | Accepted; extends 0037 §3 and narrows it for the Inbox, and narrows 0073 §5 |
 | [0096](0096-the-windows-unit-tests-run-in-three-shards-and-only-when-a-change-can-differ-on-windows.md) | The Windows unit tests run in three shards, and on a pull request only when its change can give another result on Windows | Accepted; narrows 0087 §1 |
 | [0097](0097-a-joined-worker-may-refuse-local-leases.md) | A joined worker may refuse local leases | Accepted; narrows 0005 requirement 12 and decision 9 |
-| [0101](0101-a-worker-may-sandbox-each-ios-simulator-it-leases.md) | A worker may sandbox each iOS simulator it leases | Proposed; narrows 0001 "Not a security boundary" and 0048 for a sandboxed worker |
+| [0101](0101-a-worker-may-sandbox-each-ios-simulator-it-leases.md) | A worker may sandbox each iOS simulator it leases | Accepted — not yet implemented; narrows 0001 "Not a security boundary" and 0048 for a sandboxed worker |

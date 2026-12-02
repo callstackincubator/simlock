@@ -1,6 +1,6 @@
 # 0101. A worker may sandbox each iOS simulator it leases
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-02
 - **Issue:** [#1648](https://github.com/callstackincubator/simlock/issues/1648). The keys, the event, the error, the messages and the profile's parameters are in the feature's design tables.
 - **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) "Not a security
@@ -72,13 +72,14 @@ the extension calls.
    folder, and agent-device's simulator daemon runs a Simlock `xcrun` that
    adds the jail's keys to every `simctl` call (so its plain `simctl boot` is
    sandboxed) and turns its `bootstatus -b` (which drops the boot
-   environment) into a `simctl boot` with the keys. A boot Simlock did not make is noticed
+   environment) into a `simctl boot` with the keys; a Simlock `xcodebuild` beside it boots a shut-down test destination with the keys before agent-device's XCTest runner starts. A boot Simlock did not make is noticed
    at the next health check: its grants are issued again, and one found
    without the sandbox loses its lease.
 4. **Only checked platforms.** A Simlock release lists the macOS and Xcode
    majors the sandbox was checked on, on Apple silicon. On any other, and when
-   the jail's files were not built or `ios.simulator.headless` is `false`
-   (DeviceHub or Simulator.app could boot a simulator without the sandbox),
+   the jail's files were not built or `drivers.ios.deviceSet` is `default`
+   (DeviceHub or Simulator.app, which agent-device opens after each boot, see
+   Xcode's set and could boot a simulator without the sandbox),
    the iOS driver does not start, with an event and a doctor finding naming
    the reason. A new major is added by a release after the check
    `toolchain.md` describes.
@@ -93,7 +94,7 @@ the extension calls.
    it again.
 6. **Loopback ports by grant.** The profile names a bounded list of ports a
    lease may `reverse` (a default list of common dev-server ports, which the
-   operator may replace, at most 200), each denied unless the simulator holds
+   operator may replace, at most 100), each denied unless the simulator holds
    that port's grant. A `reverse` on a listed port issues the grant when it
    opens and releases it when it closes; any other port is refused. The worker
    issues tokens with the `simlock-jail` program (the daemon cannot call the
@@ -123,7 +124,8 @@ the extension calls.
    169.254.169.254 included; an Android guest reaches listeners inside a
    simulator through the worker's loopback; Android's `adb`
    passthrough still reaches the worker's files; an agent-device install from
-   an upload is not supported. The docs call it weaker than a VM, and make no
+   an upload and a client's own XCTest bundle are not supported (agent-device's
+   XCTest runner is). The docs call it weaker than a VM, and make no
    claim about the shared services before a probe has tested them.
 
 ```mermaid
