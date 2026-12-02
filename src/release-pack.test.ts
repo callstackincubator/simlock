@@ -9,6 +9,11 @@ import { BASH, fakeCommandEnv, writeFakeCommand } from "./test-support/fake-comm
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 const VERSION = "0.0.0-pack";
+const JAIL_FILES: Record<string, number> = {
+  "libsimlock-jail.dylib": 0o755,
+  "simlock-jail": 0o755,
+  "profile.sb": 0o644,
+};
 let root: string | undefined;
 
 afterEach(() => {
@@ -16,9 +21,11 @@ afterEach(() => {
   root = undefined;
 });
 
-function packStepScript(): string {
+function stepScript(name: string): string {
   const release = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
-  const step = /\n {6}- name: Pack\n[\s\S]*?(?=\n {6}- |\n\n)/.exec(release)?.[0] ?? "";
+  const step =
+    new RegExp(`\\n {6}- name: ${name}\\n[\\s\\S]*?(?=\\n {6}- |\\n\\n)`, "u").exec(release)?.[0] ??
+    "";
   const body = /\n {8}run: \|\n((?: {10}.*\n?|\n)*)/.exec(step)?.[1] ?? "";
   return body.replace(/^ {10}/gm, "");
 }
@@ -41,28 +48,32 @@ function listing(tarball: string): string {
 // on what the release's own Pack step produces from a built tree with the modes the build sets
 // (scripts/build-capture.mjs chmods each capture program 0755).
 describe("the Release workflow's Pack step (.github/workflows/release.yml)", () => {
-  function pack(): string {
+  function project(without?: string): string {
+    if (root !== undefined) rmSync(root, { force: true, recursive: true });
     root = mkdtempSync(join(tmpdir(), "simlock-pack-"));
-    const project = join(root, "project");
+    const dir = join(root, "project");
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as Record<
       string,
       unknown
     >;
     const { bin, devEngines, files } = manifest;
     write(
-      join(project, "package.json"),
+      join(dir, "package.json"),
       JSON.stringify({ bin, devEngines, files, name: "simlock", version: VERSION }, null, 2),
       0o644,
     );
-    write(join(project, "dist/cli/main.js"), "#!/usr/bin/env node\n", 0o755);
-    write(join(project, "dist/bin/simlock-screen-capture"), "binary\n", 0o755);
-    write(join(project, "dist/bin/simlock-device-capture"), "binary\n", 0o755);
-    write(join(project, "dist/vendor/scrcpy/NOTICE.md"), "notice\n", 0o644);
+    write(join(dir, "dist/cli/main.js"), "#!/usr/bin/env node\n", 0o755);
+    write(join(dir, "dist/bin/simlock-screen-capture"), "binary\n", 0o755);
+    write(join(dir, "dist/bin/simlock-device-capture"), "binary\n", 0o755);
+    write(join(dir, "dist/vendor/scrcpy/NOTICE.md"), "notice\n", 0o644);
+    for (const [name, mode] of Object.entries(JAIL_FILES)) {
+      if (name !== without) write(join(dir, "dist/jail", name), "jail\n", mode);
+    }
     const provider = JSON.parse(
       readFileSync(join(REPO_ROOT, "packages/e2e/package.json"), "utf8"),
     ) as Record<string, unknown>;
     write(
-      join(project, "packages/e2e/package.json"),
+      join(dir, "packages/e2e/package.json"),
       JSON.stringify(
         { files: provider["files"], name: "@simlock/e2e", type: "module", version: VERSION },
         null,
@@ -70,37 +81,63 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
       ),
       0o644,
     );
-    write(join(project, "packages/e2e/README.md"), "readme\n", 0o644);
-    write(join(project, "packages/e2e/dist/index.js"), "export {};\n", 0o644);
-    write(join(project, "packages/e2e/dist/index.d.ts"), "export {};\n", 0o644);
-    write(join(project, "packages/e2e/dist/index.test.js"), "export {};\n", 0o644);
-    write(join(project, "packages/e2e/dist/index.test.d.ts"), "export {};\n", 0o644);
-    write(join(project, "packages/e2e/dist/config.sample.js"), "export {};\n", 0o644);
+    write(join(dir, "packages/e2e/README.md"), "readme\n", 0o644);
+    write(join(dir, "packages/e2e/dist/index.js"), "export {};\n", 0o644);
+    write(join(dir, "packages/e2e/dist/index.d.ts"), "export {};\n", 0o644);
+    write(join(dir, "packages/e2e/dist/index.test.js"), "export {};\n", 0o644);
+    write(join(dir, "packages/e2e/dist/index.test.d.ts"), "export {};\n", 0o644);
+    write(join(dir, "packages/e2e/dist/config.sample.js"), "export {};\n", 0o644);
 
+    return dir;
+  }
+
+  function runStep(script: string, dir: string) {
     // why: Git Bash ships sha256sum but not the shasum the Pack step calls.
-    const shims = join(root, "shims");
-    mkdirSync(shims);
+    const shims = join(dirname(dir), "shims");
+    mkdirSync(shims, { recursive: true });
     if (process.platform === "win32") {
       writeFakeCommand(shims, "shasum", '#!/bin/sh\nshift 2\nexec sha256sum --text "$@"\n');
     }
-    const result = spawnSync(
-      BASH,
-      ["--noprofile", "--norc", "-eo", "pipefail", "-c", packStepScript()],
-      {
-        cwd: project,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          ...(process.platform === "win32" ? fakeCommandEnv(shims) : {}),
-          RUNNER_TEMP: root,
-          VERSION,
-        },
+    return spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        ...(process.platform === "win32" ? fakeCommandEnv(shims) : {}),
+        RUNNER_TEMP: dirname(dir),
+        VERSION,
       },
-    );
+    });
+  }
+
+  function pack(): string {
+    const result = runStep(stepScript("Pack"), project());
     expect(result.stderr).not.toContain("::error::");
     expect(result.status, result.stderr).toBe(0);
-    return join(root, "package");
+    return join(root ?? "", "package");
   }
+
+  it("fails the release when dist/jail lacks one of its three files, and when the tarball does", () => {
+    const check = stepScript("The simulator jail built");
+    const files = Object.keys(JAIL_FILES);
+    const outcomes = [undefined, ...files].map((without) => {
+      const dir = project(without);
+      const checked = runStep(check, dir);
+      const packed = runStep(stepScript("Pack"), dir);
+      return {
+        without,
+        checked: checked.status === 0 ? "pass" : checked.stderr + checked.stdout,
+        packed: packed.status === 0 ? "pass" : packed.stderr + packed.stdout,
+      };
+    });
+    expect(outcomes[0]).toEqual({ without: undefined, checked: "pass", packed: "pass" });
+    for (const outcome of outcomes.slice(1)) {
+      expect(outcome.checked).toContain(`::error::dist/jail/${outcome.without} is missing`);
+      expect(outcome.packed).toContain(
+        `::error::package/dist/jail/${outcome.without} is not in the tarball`,
+      );
+    }
+  });
 
   // why: NTFS has no executable bit, so a Windows host cannot make the tarball's modes; the
   // Release workflow packs on a macOS runner.
