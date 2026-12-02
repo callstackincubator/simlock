@@ -4,6 +4,7 @@ export {
   memoryAndroidSourceDatabase,
   processResult,
   userAvd,
+  installedImage,
   InstallReflectingProcessRunner,
   pixelDevices,
   twoPixelDevices,
