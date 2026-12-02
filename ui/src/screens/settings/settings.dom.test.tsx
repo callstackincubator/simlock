@@ -593,3 +593,161 @@ describe("the Daemon card of a worker joined to a fleet", () => {
     expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull();
   });
 });
+
+const MOVES = "After the restart, the console moves to the new address.";
+const STOPS =
+  "After the restart, this console stops. Turn it back on with simlock config set http.enabled true.";
+const SIGN_IN =
+  "After the restart, the console asks for the new sign-in. A wrong value locks every person out.";
+
+interface LockOut {
+  readonly name: string;
+  readonly now: Partial<SettingsRow> & { readonly key: string };
+  readonly act: (dialog: HTMLElement, user: User) => Promise<void>;
+  readonly asks?: { readonly title: string; readonly body: string };
+  readonly sent: unknown;
+  readonly viaDefault?: true;
+}
+
+const useDefault = (dialog: HTMLElement, user: User) =>
+  user.click(within(dialog).getByRole("button", { name: "Use default" }));
+
+const LOCK_OUTS: readonly LockOut[] = [
+  {
+    act: (dialog, user) => paste(user, within(dialog).getByRole("spinbutton"), "9000"),
+    asks: { body: MOVES, title: "Change http.port?" },
+    name: "http.port",
+    now: { key: "http.port", kind: "number", running: 8080, saved: 8080 },
+    sent: 9000,
+  },
+  {
+    act: (dialog, user) => paste(user, within(dialog).getByRole("textbox"), "0.0.0.0"),
+    asks: { body: MOVES, title: "Change http.host?" },
+    name: "http.host",
+    now: { key: "http.host", kind: "string", running: "127.0.0.1", saved: "127.0.0.1" },
+    sent: "0.0.0.0",
+  },
+  {
+    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
+    asks: { body: STOPS, title: "Turn HTTP off?" },
+    name: "http.enabled false",
+    now: { key: "http.enabled", kind: "boolean", running: true, saved: true },
+    sent: false,
+  },
+  {
+    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
+    name: "http.enabled true",
+    now: { key: "http.enabled", kind: "boolean", running: false, saved: false },
+    sent: true,
+  },
+  {
+    act: (dialog, user) => paste(user, within(dialog).getByRole("textbox"), '{"user":"a"}'),
+    asks: { body: SIGN_IN, title: "Change sign-in?" },
+    name: "http.proxyAuth",
+    now: { key: "http.proxyAuth", kind: "json", running: {}, saved: {} },
+    sent: { user: "a" },
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: MOVES, title: "Change http.host?" },
+    name: "Use default on http.host",
+    now: {
+      default: "127.0.0.1",
+      inFile: true,
+      key: "http.host",
+      kind: "string",
+      running: "0.0.0.0",
+      saved: "0.0.0.0",
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: MOVES, title: "Change http.port?" },
+    name: "Use default on http.port",
+    now: {
+      default: 8080,
+      inFile: true,
+      key: "http.port",
+      kind: "number",
+      running: 9000,
+      saved: 9000,
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: SIGN_IN, title: "Change sign-in?" },
+    name: "Use default on http.proxyAuth",
+    now: {
+      default: {},
+      inFile: true,
+      key: "http.proxyAuth",
+      kind: "json",
+      running: { user: "a" },
+      saved: { user: "a" },
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: STOPS, title: "Turn HTTP off?" },
+    name: "Use default on http.enabled whose default is false",
+    now: {
+      default: false,
+      inFile: true,
+      key: "http.enabled",
+      kind: "boolean",
+      running: true,
+      saved: true,
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    name: "Use default on http.enabled whose default is true",
+    now: {
+      default: true,
+      inFile: true,
+      key: "http.enabled",
+      kind: "boolean",
+      running: false,
+      saved: false,
+    },
+    sent: null,
+  },
+];
+
+describe("a Daemon setting that can cut the console off", () => {
+  it.each(LOCK_OUTS)("asks first and only then saves: $name", async (lock) => {
+    const { act, asks, now, sent, viaDefault } = lock;
+    const row = settingsRow({ apply: "restart", ...now });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([row]) },
+        "PATCH /v1/settings": { body: { ...settingsAnswer([row]), removed: [] } },
+      },
+    });
+    const patches = () => calls.filter((call) => call.method === "PATCH").map((call) => call.body);
+
+    await user.click(await screen.findByRole("button", { name: `Edit ${now.key}` }));
+    const dialog = await screen.findByRole("dialog", { name: now.key });
+    await act(dialog, user);
+    if (viaDefault !== true) await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    if (asks === undefined) {
+      await waitFor(() => expect(patches()).toEqual([{ [now.key]: sent }]));
+      return;
+    }
+    const confirm = await screen.findByRole("alertdialog", { name: asks.title });
+    expect(confirm).toHaveTextContent(asks.body);
+    expect(patches()).toEqual([]);
+    await user.click(within(confirm).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toEqual([{ [now.key]: sent }]));
+  });
+});
