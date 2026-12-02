@@ -70,7 +70,7 @@ export const leaseCases: readonly LeaseCase[] = [
     name: "a new id with the same scope",
     steps: [
       { call: allocate(A), expect: { lease: A } },
-      { call: allocate(B), expect: { lease: A } },
+      { call: allocate(B), expect: { lease: A, reused: true } },
     ],
   },
   {

@@ -654,12 +654,12 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
       return this.#answerWith(id, held, true);
     }
-    // why: an allocate with a new id and the scope of a live lease is answered with that lease under its own id (`refreshExistingRunBinding`, X31).
+    // why: an allocate with a new id and the scope of a live lease is answered with that lease under its own id, `reused: true` (`allocateOrRenewLease` marks every lease that was already active, v0.21.41 `handlers/lease.ts`).
     const same =
       held === undefined && !this.#issued.has(leaseId)
         ? [...this.leases.values()].find((lease) => sameScope(lease, params, tenant))
         : undefined;
-    if (same !== undefined) return this.#answerWith(id, same, false);
+    if (same !== undefined) return this.#answerWith(id, same, true);
     if (!this.#issued.has(leaseId)) return undefined;
     return errorEnvelope(id, {
       code: "INVALID_ARGS",
