@@ -14,7 +14,7 @@ import {
   type TcpProbe,
 } from "../../ports/index.js";
 import { AndroidDriver } from "./index.js";
-import { binaries, memoryAndroidSourceDatabase } from "./testing.js";
+import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 const sdk = "/android-sdk";
 const home = "/home/simlock";
@@ -101,7 +101,7 @@ class Machine {
       await filesystem.mkdirp(binary.slice(0, binary.lastIndexOf("/")));
       await filesystem.writeFileAtomic(binary, "binary");
     }
-    await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
+    await installedImage(filesystem, `${sdk}/system-images/android-34/google_apis/arm64-v8a`);
     for (const instance of instances) {
       const root = deviceRootOf(instance);
       await filesystem.mkdirp(root);
