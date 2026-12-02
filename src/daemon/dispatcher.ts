@@ -90,6 +90,7 @@ export class Dispatcher {
       "baseline.list": this.#components.baselineList,
       "baseline.remove": this.#components.baselineRemove,
       "config.get": this.#status.configGet,
+      "settings.get": this.#admin.settingsGet,
       "events.replay": this.#events.eventsReplay,
       "usage.get": this.#events.usageGet,
       "events.subscribe": this.#events.eventsSubscribe,

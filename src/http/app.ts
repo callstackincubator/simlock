@@ -31,6 +31,7 @@ import {
   componentListRoute,
   componentRemoveRoute,
   configRoute,
+  settingsRoute,
   eventsRoute,
   eventsStreamRoute,
   inboxRoute,
@@ -278,6 +279,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
 
   app.openapi({ ...configRoute, middleware: [agentAuth] }, async (c) =>
     c.json(await deps.dispatch("config.get", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
+  app.openapi({ ...settingsRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("settings.get", {}, buildHttpSession(c.get("identity"))), 200),
   );
 
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {

@@ -86,6 +86,7 @@ import type {
   RotateInput,
   RotateOutput,
   SimlockConfig,
+  SimlockSettings,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -295,6 +296,10 @@ class SimlockClientImpl {
 
   getConfig(input: ConfigGetInput = {}): Promise<SimlockConfig> {
     return this.#call("config.get", input);
+  }
+
+  getSettings(): Promise<SimlockSettings> {
+    return this.#call("settings.get", {});
   }
 
   stopDaemon(): Promise<DaemonStopOutput> {

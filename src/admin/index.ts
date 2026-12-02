@@ -92,6 +92,7 @@ export type {
   RequestLeaseOptions,
   SimlockAdminClient,
   SimlockConfig,
+  SimlockSettings,
   SimlockErrorCode,
   StatusGetOutput,
   TokenCreateInput,

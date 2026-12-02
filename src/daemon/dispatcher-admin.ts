@@ -31,6 +31,13 @@ export class AdminHandlers {
     };
   };
 
+  readonly settingsGet: Handler<"settings.get"> = async () => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.get();
+  };
+
   readonly doctorRun: Handler<"doctor.run"> = async (input) => {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:

@@ -127,6 +127,7 @@ On `simlock/admin` only, with an admin session.
 | `runNuke({ deleteDevices?, platform? })` | `simlock nuke` | The nuke report. |
 | `forgetWarmKind({ platform, model, osVersion?, mode?, imageTag? })` | `simlock warm forget` | `{ forgotten: [{ platform, model, osVersion, mode, imageTag?, baseline? }] }`. A gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`. |
 | `getConfig({ showSecrets? })` | `simlock config` | The effective configuration. |
+| `getSettings()` | `GET /v1/settings` | `{ rows, fileProblem?, consoleUrl }`: one row per setting with its running, saved and default value and whether a change applies live or on restart. A secret row says only whether it is set. See [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http). |
 | `stopDaemon()` | `simlock daemon stop` | `{ stopping: true }`. Works across protocol versions. |
 | `updateDaemon({ version?, force?, query? })` | `simlock update` | See [Update the daemon](#update-the-daemon). |
 | `replayEvents({ sinceTs?, beforeId?, limit?, workerId? })` | `simlock events --since` | An array of events. `limit` is 1 to 500; `beforeId` and `limit` don't go with `sinceTs`. |

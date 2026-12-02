@@ -8,6 +8,7 @@ import {
 import { defineOperation, type Effect } from "./operation-definition.js";
 import { refuseBadOsVersion } from "./operations-lease-request.js";
 import { type Role } from "./roles.js";
+import { settingsAnswerSchema } from "./settings-schemas.js";
 import {
   baselineEntrySchema,
   baselineNameSchema,
@@ -172,6 +173,14 @@ export const configGet = defineOperation({
   effect: "read",
   input: z.object({ showSecrets: z.boolean().optional() }),
   output: configSchema,
+});
+
+export const settingsGet = defineOperation({
+  name: "settings.get",
+  role: "admin",
+  effect: "read",
+  input: z.object({}),
+  output: settingsAnswerSchema,
 });
 
 export const daemonStop = defineOperation({
