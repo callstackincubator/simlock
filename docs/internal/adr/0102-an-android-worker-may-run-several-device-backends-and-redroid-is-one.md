@@ -1,6 +1,6 @@
 # 0102. An Android worker may run several device backends, and Redroid is one
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-02
 - **Feature:** [#2041](https://github.com/callstackincubator/simlock/issues/2041) (no request). The config shapes, messages, labels, ports and stored columns are in the feature's design tables.
 - **Narrows:** [ADR 0084](0084-a-worker-may-serve-a-platforms-enrolled-phones-only.md) §1
