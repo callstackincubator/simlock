@@ -119,6 +119,8 @@ class ScriptedUpdate {
   state() {
     return this.progress;
   }
+
+  async restart() {}
 }
 
 export function harness(

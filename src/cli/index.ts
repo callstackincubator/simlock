@@ -264,6 +264,7 @@ const GATEWAY_EXEMPT_PATHS: readonly (readonly string[])[] = [
 const REMOTE_REFUSED_PATHS: readonly (readonly string[])[] = [
   ["daemon", "start"],
   ["daemon", "stop"],
+  ["daemon", "restart"],
   ["daemon", "status"],
   ["daemon", "logs"],
   ["daemon", "install"],

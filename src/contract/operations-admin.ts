@@ -9,6 +9,11 @@ import { defineOperation, type Effect } from "./operation-definition.js";
 import { refuseBadOsVersion } from "./operations-lease-request.js";
 import { type Role } from "./roles.js";
 import {
+  settingsAnswerSchema,
+  settingsSetInputSchema,
+  settingsSetOutputSchema,
+} from "./settings-schemas.js";
+import {
   baselineEntrySchema,
   baselineNameSchema,
   baselineNoteSchema,
@@ -174,12 +179,36 @@ export const configGet = defineOperation({
   output: configSchema,
 });
 
+export const settingsGet = defineOperation({
+  name: "settings.get",
+  role: "admin",
+  effect: "read",
+  input: z.object({}),
+  output: settingsAnswerSchema,
+});
+
+export const settingsSet = defineOperation({
+  name: "settings.set",
+  role: "admin",
+  effect: "write",
+  input: settingsSetInputSchema,
+  output: settingsSetOutputSchema,
+});
+
 export const daemonStop = defineOperation({
   name: "daemon.stop",
   role: "admin",
   effect: "write",
   input: z.object({}),
   output: z.object({ stopping: z.literal(true) }),
+});
+
+export const daemonRestart = defineOperation({
+  name: "daemon.restart",
+  role: "admin",
+  effect: "write",
+  input: z.object({}),
+  output: z.object({ restarting: z.literal(true) }),
 });
 
 // why: `DaemonServer` dispatches it on a connection whose protocol range does not overlap (like `daemon.stop`), so its input and answer never change shape.

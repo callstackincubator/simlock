@@ -48,8 +48,7 @@ import {
 import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
 
 // why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
-// so a checkout that built finds them without configuration; `drivers.ios.screenCaptureCommand`
-// names another iOS simulator program and `drivers.ios.deviceCaptureCommand` another physical iPhone one.
+// so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
 );
