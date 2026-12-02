@@ -1,7 +1,7 @@
 import type { Identity } from "../auth/index.js";
 import type { Platform } from "../contract/index.js";
 import type { LeaseEndParticipant } from "../leasing/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock, Filesystem, IdGenerator, Logger, TreeArchive } from "../ports/index.js";
 
 /** why: the live grant a lease folder belongs to; `grantedAt` keeps two grants of one lease id apart. */
 export interface LeaseFilesGrant {
@@ -26,6 +26,7 @@ export interface LeaseFilesLimits {
 
 export interface LeaseFilesDeps {
   readonly filesystem: Filesystem;
+  readonly archive: TreeArchive;
   readonly dataDirectory: string;
   // why: a function, so a threshold saved while the daemon runs (ADR 0099 §3) is the one the next upload meets.
   readonly diskPressureThreshold: () => number;
@@ -44,12 +45,16 @@ export interface LeaseFileView {
   close(): Promise<void>;
 }
 
+/** why: what a request does with the name: the file it names, or the folder of that name as a tar stream. */
+export type LeaseFilesAction = "file" | "folder";
+
 export interface LeaseFiles {
   handle(
     request: Request,
     identity: Identity,
     lease: LeaseFilesLease,
     name: string | undefined,
+    action?: LeaseFilesAction,
   ): Promise<Response>;
   /** why: the worker end of a gateway's relayed file request; the path names the worker's own lease id. */
   relayTarget(request: Request): Promise<Response>;

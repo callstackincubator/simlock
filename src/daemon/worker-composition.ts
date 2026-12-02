@@ -64,6 +64,7 @@ import {
   NodeWorkerLock,
   type WorkerLockHandle,
   NodeProcessTable,
+  NodeTreeArchive,
 } from "../ports/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
@@ -362,6 +363,7 @@ export async function composeWorker(
     role: "worker",
   });
   const leaseFiles = createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
     clock,
     dataDirectory,
     diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,

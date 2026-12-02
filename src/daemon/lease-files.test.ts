@@ -10,6 +10,7 @@ import {
   FakeClock,
   MemoryFilesystem,
   NodeFilesystem,
+  NodeTreeArchive,
   NoopLogger,
 } from "../ports/index.js";
 import { start } from "./test-main.js";
@@ -229,6 +230,7 @@ class GatedFilesystem extends MemoryFilesystem {
 
 function leaseFilesOver(filesystem: GatedFilesystem) {
   return createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
     diskPressureThreshold: () => 0,

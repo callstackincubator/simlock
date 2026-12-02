@@ -193,6 +193,32 @@ export class LeaseFolders {
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
   ): Promise<{ readonly name: string; readonly size: number }> {
+    return this.#write(grant, name, body, contentLength, (path, guarded) =>
+      this.#deps.filesystem.writeFileStream(path, guarded, { mode: 0o600 }),
+    );
+  }
+
+  async putFolder(
+    grant: LeaseFilesGrant,
+    name: string,
+    body: ReadableStream<Uint8Array>,
+    contentLength: number | undefined,
+  ): Promise<{ readonly name: string; readonly size: number; readonly kind: "folder" }> {
+    const stored = await this.#write(grant, name, body, contentLength, async (path, guarded) => {
+      await this.#deps.filesystem.mkdir(path, { mode: 0o700 });
+      return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 })).size;
+    });
+    return { ...stored, kind: "folder" };
+  }
+
+  // why: a file and a folder share the name's writer slot, the disk and size checks and the running-upload count; only what writes the temporary entry differs.
+  async #write(
+    grant: LeaseFilesGrant,
+    name: string,
+    body: ReadableStream<Uint8Array>,
+    contentLength: number | undefined,
+    writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
+  ): Promise<{ readonly name: string; readonly size: number }> {
     if (contentLength !== undefined && contentLength > this.#limits.fileBytes) {
       throw tooLarge(name);
     }
@@ -206,7 +232,7 @@ export class LeaseFolders {
     state.writers.add(slot);
     try {
       return await this.#track(state, grant, () =>
-        this.#receive(grant, name, state, body, contentLength),
+        this.#receive(grant, name, state, body, contentLength, writeInto),
       );
     } finally {
       state.writers.delete(slot);
@@ -219,6 +245,7 @@ export class LeaseFolders {
     state: GrantState,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
+    writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     const { filesystem } = this.#deps;
     const diskPressureThreshold = this.#deps.diskPressureThreshold();
@@ -244,7 +271,7 @@ export class LeaseFolders {
     state.uploads.add(upload);
     const temporary = join(folder, `.upload-${this.#deps.idGenerator.generate()}`);
     try {
-      const size = await filesystem.writeFileStream(
+      const size = await writeInto(
         temporary,
         guardedBody(body, {
           clock: this.#deps.clock,
@@ -265,7 +292,6 @@ export class LeaseFolders {
           signal: upload.abort.signal,
           silenceMs: this.#limits.silenceMs,
         }),
-        { mode: 0o600 },
       );
       for (const other of sameName(await this.#names(grant), name)) {
         if (other !== name) await filesystem.rm(join(folder, other));

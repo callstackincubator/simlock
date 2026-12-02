@@ -26,7 +26,7 @@ const UPLOAD_SILENCE_MS = 330_000;
 /** why: a gateway holds no file; it relays each file request to the worker that holds the lease, through the worker's `files` target (ADR 0067 §2). */
 export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): HttpLeaseFiles {
   return {
-    handle: async (request, identity: Identity, lease, name) => {
+    handle: async (request, identity: Identity, lease, name, action = "file") => {
       const declared = request.headers.get("content-length");
       if (name !== undefined && declared !== null && Number(declared) > MAX_FILE_BYTES) {
         throw tooLarge(name);
@@ -34,7 +34,7 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
       const relayed = await options.relay(lease.workerId ?? "", {
         leaseId: workerLeaseId,
-        request: workerRequest(request, workerLeaseId, name),
+        request: workerRequest(request, workerLeaseId, name, action),
         target: "files",
         tenant: `${options.requesterPrefix}${identity.principal}`,
         ...(request.method === "PUT" && name !== undefined
@@ -53,9 +53,14 @@ function tooLarge(name: string): DispatchError {
   });
 }
 
-function workerRequest(request: Request, workerLeaseId: string, name: string | undefined): Request {
+function workerRequest(
+  request: Request,
+  workerLeaseId: string,
+  name: string | undefined,
+  action: "file" | "folder",
+): Request {
   const path = `/files/leases/${encodeURIComponent(workerLeaseId)}${
-    name === undefined ? "" : `/${encodeURIComponent(name)}`
+    name === undefined ? "" : `/${encodeURIComponent(name)}${action === "folder" ? "/folder" : ""}`
   }`;
   return new Request(`http://simlock-worker${path}`, {
     headers: request.headers,

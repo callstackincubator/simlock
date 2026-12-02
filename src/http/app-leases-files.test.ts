@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
-import { NodeFilesystem } from "../ports/index.js";
+import { NodeFilesystem, NodeTreeArchive } from "../ports/index.js";
 import { agentAuth, buildHarness, operatorAuth, otherAgentAuth } from "./test-app.js";
 import { makeLease, sequenceIdGenerator } from "./test-fakes.js";
 
@@ -24,13 +24,15 @@ async function filesRig(
 ) {
   const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-lease-files-"));
   filesRoots.push(dataDirectory);
+  const filesystem = options.filesystem ?? new NodeFilesystem();
   const rig = buildHarness({
     leaseFiles: ({ clock, logger }) =>
       createLeaseFiles({
+        archive: new NodeTreeArchive(filesystem),
         clock,
         dataDirectory,
         diskPressureThreshold: () => options.diskPressureThreshold ?? 0,
-        filesystem: options.filesystem ?? new NodeFilesystem(),
+        filesystem,
         findGrant: (leaseId) =>
           leaseId === "lse_1" ? { grantedAt: 1_000, id: leaseId, platform: "ios" } : undefined,
         idGenerator: sequenceIdGenerator("up"),

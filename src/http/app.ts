@@ -52,6 +52,7 @@ import {
   leaseFileGetRoute,
   leaseFileListRoute,
   leaseFilePutRoute,
+  leaseFolderPutRoute,
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
@@ -427,7 +428,12 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   });
 
   // why: the lease is resolved with `lease.get` (owner or operator) before the files handler runs, so it never checks an owner.
-  const serveLeaseFiles = async (c: Context<Env>, id: string, name: string | undefined) => {
+  const serveLeaseFiles = async (
+    c: Context<Env>,
+    id: string,
+    name: string | undefined,
+    action: "file" | "folder" = "file",
+  ) => {
     const identity = c.get("identity");
     const lease = await findOwnedLease(deps, buildHttpSession(identity), id);
     return deps.leaseFiles.handle(
@@ -440,8 +446,13 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
         ...(lease.workerLeaseId === undefined ? {} : { workerLeaseId: lease.workerLeaseId }),
       },
       name,
+      action,
     );
   };
+  app.openapi({ ...leaseFolderPutRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
+  });
   for (const route of [leaseFilePutRoute, leaseFileGetRoute, leaseFileDeleteRoute]) {
     app.openapi({ ...route, middleware: [agentAuth] }, (c) => {
       const { id, name } = c.req.valid("param");
