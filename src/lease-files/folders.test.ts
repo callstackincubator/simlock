@@ -46,9 +46,18 @@ function rig(limits?: LeaseFilesLimits, counting = false) {
       name,
       action,
     );
+  const call = (method: "GET" | "DELETE", name?: string) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files${name === undefined ? "" : `/${name}`}`, {
+        method,
+      }),
+      identity,
+      { deviceId: "dev-1", id: "ci" },
+      name,
+    );
   const putTar = (name: string, entries: readonly TarFixtureEntry[]) => put(name, tarOf(entries));
   const at = async (path = "") => `${await files.folderOf(grant)}/${path}`.replace(/\/$/, "");
-  return { at, files, filesystem, put, putTar };
+  return { at, call, files, filesystem, put, putTar };
 }
 
 describe("a folder put to a lease's files", () => {
@@ -216,5 +225,37 @@ describe("a folder put to a lease's files", () => {
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ error: { code: "FILE_BUSY", name: "BUSY" } });
     expect((await filesystem.readdir(await at())).sort()).toEqual(["held"]);
+  });
+
+  it("is listed with its kind and its files' sizes beside the files, and is deleted by any spelling of its name", async () => {
+    const { at, call, filesystem, put, putTar } = rig();
+    await put("plain.bin", "12345", "file");
+    await putTar("App.app", [
+      { content: "abc", name: "a" },
+      { name: "d", type: "directory" },
+      { content: "de", name: "d/b" },
+    ]);
+    await filesystem.mkdirp(await at("built"));
+    await filesystem.writeFileAtomic(await at("built/out.txt"), "wxyz");
+    await filesystem.mkdirp(await at("my folder"));
+    await filesystem.symlink("plain.bin", await at("alias"));
+
+    const listed = await (await call("GET")).json();
+    const deleted = await call("DELETE", "APP.APP");
+    const deletedFile = await call("DELETE", "plain.bin");
+    const missing = await call("DELETE", "App.app");
+
+    expect(listed).toEqual({
+      files: [
+        { kind: "folder", name: "App.app", size: 5 },
+        { kind: "folder", name: "built", size: 4 },
+        { kind: "file", name: "plain.bin", size: 5 },
+      ],
+    });
+    expect(deleted.status).toBe(204);
+    expect(deletedFile.status).toBe(204);
+    expect(await filesystem.readdir(await at())).toEqual(["alias", "built", "my folder"]);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "UNKNOWN_FILE" } });
   });
 });
