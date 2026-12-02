@@ -442,7 +442,9 @@ export class NodeFilesystem implements Filesystem {
     return readlink(path);
   }
 
-  async symlink(_target: string, _path: string): Promise<void> {}
+  async symlink(target: string, path: string): Promise<void> {
+    await symlink(target, path);
+  }
 
   async replaceSymlink(path: string, target: string): Promise<void> {
     const staged = `${path}.simlock-swap-${String(process.pid)}`;
@@ -487,7 +489,7 @@ interface MemoryAttributes {
 type MemoryEntryKind =
   | { readonly kind: "file"; contents: string; bytes?: Uint8Array; encoding?: "utf8" | "utf16le" }
   | { readonly kind: "directory" }
-  | { readonly kind: "symlink"; readonly target: string };
+  | { readonly kind: "symlink"; readonly target: string; readonly given?: string };
 
 type MemoryEntry = MemoryAttributes & MemoryEntryKind;
 
@@ -860,10 +862,19 @@ export class MemoryFilesystem implements Filesystem {
     path = this.#failIfDefined(path);
     const entry = this.#rawEntryAt(this.#underResolvedParent(path));
     if (entry.kind !== "symlink") throw errnoError("EINVAL", `Not a symbolic link: ${path}`);
-    return entry.target;
+    return entry.given ?? entry.target;
   }
 
-  async symlink(_target: string, _path: string): Promise<void> {}
+  async symlink(target: string, given: string): Promise<void> {
+    const path = this.#failIfDefined(given);
+    const at = this.#underResolvedParent(path);
+    this.#requireDirectory(parentPath(at));
+    if (this.#entries.has(at)) throw errnoError("EEXIST", `File already exists: ${path}`);
+    this.#entries.set(
+      at,
+      this.#newEntry({ given: target, kind: "symlink", target: memoryPath(target) }),
+    );
+  }
 
   async replaceSymlink(path: string, given: string): Promise<void> {
     path = this.#failIfDefined(path);
