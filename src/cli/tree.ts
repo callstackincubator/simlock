@@ -84,6 +84,7 @@ export const COMMANDS: readonly CommandNode[] = [
     children: [
       { name: "start", load: daemonModule },
       { name: "stop", load: daemonModule },
+      { name: "restart", load: daemonModule },
       { name: "status", load: daemonModule },
       { name: "logs", load: daemonModule },
       { name: "install", load: daemonModule },

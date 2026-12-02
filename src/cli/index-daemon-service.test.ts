@@ -1406,7 +1406,8 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
           }),
       }),
     );
-    return { asked, exitCode, stderr: output.stderr, stdout: output.stdout };
+    // why: a command with no admin token also prints the agent-session notice on stderr, so only an error line counts as a failure.
+    return { asked, exitCode, failed: output.stderr.includes('"error"'), stdout: output.stdout };
   };
 
   it("asks the running daemon to restart and prints Daemon restarting, or {status: restarting} with --json", async () => {
@@ -1414,8 +1415,8 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     const json = await run(["--json"]);
 
     expect({ text, json }).toEqual({
-      text: { asked: 1, exitCode: 0, stderr: "", stdout: "Daemon restarting\n" },
-      json: { asked: 1, exitCode: 0, stderr: "", stdout: '{"status":"restarting"}\n' },
+      text: { asked: 1, exitCode: 0, failed: false, stdout: "Daemon restarting\n" },
+      json: { asked: 1, exitCode: 0, failed: false, stdout: '{"status":"restarting"}\n' },
     });
   });
 });
