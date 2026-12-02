@@ -191,6 +191,7 @@ async function startDaemon(options: RunUpdaterOptions): Promise<string | undefin
       process.execPath,
       [
         join(options.packageRoot, "dist", "cli", "main.js"),
+        ...(options.role === "gateway" ? [] : ["--local"]),
         "daemon",
         "start",
         ...(options.role === "gateway" ? ["--gateway"] : []),
