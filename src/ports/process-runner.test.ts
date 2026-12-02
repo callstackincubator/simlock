@@ -43,8 +43,12 @@ function readLog(path: string): string {
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
-// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
-const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
+// why: a loaded host starts a child later than any fixed wait; this child does nothing for `ms`.
+const startsLateBy = (ms: number): string =>
+  `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${String(ms)});`;
+const startsLate = startsLateBy(600);
+// why: the wait for a child to start must outlast its delay on any host, so it is not the bound under test.
+const childStartDeadlineMs = 30_000;
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -251,7 +255,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("").length).toBe(64 * 16 * 1024);
   });
 
-  it("rejects inputFailed with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
+  it("rejects inputFailed on a child that starts late with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
     const runner = new NodeProcessRunner();
     const oneMiB = 1024 * 1024;
     const failingAfter = (bytes: number): ReadableStream<Uint8Array> => {
@@ -269,14 +273,20 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     };
     const drainingChild = [
       "-e",
-      "process.stdin.on('data', () => {}); setInterval(() => {}, 1_000)",
+      startsLateBy(1_200) +
+        "process.stdin.on('data', () => {}); process.stdout.write('ready'); setInterval(() => {}, 1_000)",
     ];
 
     for (const bytes of [oneMiB, 0]) {
+      let childReady = false;
       const handle = runner.spawnStreaming(process.execPath, drainingChild, {
         inputStream: failingAfter(bytes),
-        onChunk: () => {},
+        onChunk: () => {
+          childReady = true;
+        },
       });
+      // why: the 1 s bound below is for the failure to surface, not for the child to start.
+      await waitUntil(() => childReady, childStartDeadlineMs);
       const outcome = await Promise.race([
         handle.inputFailed?.catch((error: unknown) => error),
         new Promise((resolve) => setTimeout(() => resolve("no failure"), 1_000)),
@@ -310,7 +320,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(failed).toBe(false);
     expect(chunks).toBeGreaterThan(0);
-  });
+  }, 70_000);
 
   it("does not settle wait() on a child that starts late while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
     // why: The defect this guards: a paused readable never emits `close`, so the exit-to-close
@@ -369,7 +379,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("")).toBe("before-exit-Abefore-exit-B");
   }, 10_000);
 
-  it("rejects wait() instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
+  it("rejects wait() on a child that starts late instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
     // why: The deferral this handle allows for an outstanding delivery is not unbounded -- but
     // reaching that bound with a delivery still stuck must not look like a clean exit. A
     // caller that got `{ exitCode: 0 }` here would have no way to know the command's output
@@ -378,11 +388,14 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     const runner = new NodeProcessRunner({ exitDeferralCapMs: 100 });
     const seen: string[] = [];
 
+    // why: the clock starts at the first chunk, so the child's start is not part of the bound.
+    let startedAt = 0;
     const handle = runner.spawnStreaming(
       process.execPath,
-      ["-e", "process.stdout.write('stuck'); process.exit(0);"],
+      ["-e", startsLateBy(2_600) + "process.stdout.write('stuck'); process.exit(0);"],
       {
         onChunk: (_stream, chunk) => {
+          startedAt = Date.now();
           seen.push(chunk);
           return new Promise<void>(() => {
             // why: Never resolves: models a consumer (an SSE write, a socket write) whose
@@ -392,7 +405,6 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
-    const startedAt = Date.now();
     const error = await handle.wait().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ExecOutputDeliveryStalledError);
     expect((error as Error).message).toContain("still unresolved 100ms later");
@@ -424,13 +436,17 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
   });
 
-  it("settles wait() on the pipe's close, without waiting out the exit grace window", async () => {
+  it("settles wait() on the close of a late starting child's pipe, without waiting out the exit grace window", async () => {
     // why: a grace far longer than the bound below: only `close` can settle in time.
     const runner = new NodeProcessRunner({ exitGraceMs: 30_000 });
 
-    const handle = runner.spawnStreaming(process.execPath, ["-e", "process.exitCode = 4"], {
-      onChunk: () => {},
-    });
+    const handle = runner.spawnStreaming(
+      process.execPath,
+      ["-e", startsLateBy(3_200) + "process.exitCode = 4"],
+      { onChunk: () => {} },
+    );
+    // why: the 3 s bound below is for `close` to settle wait(), not for the child to start.
+    await waitUntil(() => !isAlive(handle.pid), childStartDeadlineMs);
     const outcome = await Promise.race([
       handle.wait(),
       new Promise<"not settled within 3 s">((resolve) => {
@@ -439,7 +455,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
 
     expect(outcome).toEqual({ code: 4, signal: null });
-  }, 6_000);
+  }, 40_000);
 
   it("does not crash the process when onChunk throws synchronously -- treated as a failed delivery instead", async () => {
     // why: nothing stops a transport's `onChunk` from throwing synchronously, and inside a `data`
@@ -1042,13 +1058,19 @@ describe("NodeProcessRunner: line ends", () => {
     },
   );
 
-  it("yields a \\r-ended line while the process is still running", async () => {
+  it("yields a \\r-ended line of a process that starts late while it is still running", async () => {
     const handle = new NodeProcessRunner().spawn(
       process.execPath,
-      ["-e", "process.stdout.write('10%\\r'); setTimeout(() => undefined, 30000)"],
+      [
+        "-e",
+        startsLateBy(2_200) +
+          "process.stdout.write('10%\\r'); process.stderr.write('started\\n'); setTimeout(() => undefined, 30000)",
+      ],
       { lineEnd: "carriage-return-too" },
     );
     const iterator = handle.stdout[Symbol.asyncIterator]();
+    // why: the 2 s bound below is for the line to arrive, not for the child to start.
+    await handle.stderr[Symbol.asyncIterator]().next();
     let timer: NodeJS.Timeout | undefined;
     const noLineYet = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve("no line within 2 s"), 2_000);
