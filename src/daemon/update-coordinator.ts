@@ -114,6 +114,7 @@ class Coordinator implements UpdateCoordinator {
   #lastFailure: UpdateFailure | null = null;
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
+  #restarting = false;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     const leaseEnded = (): void => {
@@ -147,6 +148,7 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #restart(): Promise<void> {
+    if (this.#restarting) return;
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
     await launcher.launch({
       entry: join(packageRoot, "dist", "updater", "main.js"),
@@ -156,6 +158,7 @@ class Coordinator implements UpdateCoordinator {
       simlockHome,
       logPath,
     });
+    this.#restarting = true;
   }
 
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
