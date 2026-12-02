@@ -176,4 +176,38 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       expect(argv.some((args) => args.join(" ") === shutdown.join(" "))).toBe(shutDown);
     },
   );
+
+  it("without ios.sandbox.enabled, a prepare boot and listManaged run only today's simctl calls, with no jail key, no compile and no check", async () => {
+    const filesystem = new MemoryFilesystem();
+    await plantBootFiles(filesystem);
+    const table = new FakeProcessTable();
+    plantProcesses(table);
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      { match: simctl("boot", udid) },
+      { match: simctl("bootstatus", udid, "-b") },
+      { match: simctl("listapps", udid) },
+      {
+        match: simctl("list", "-j", "devices"),
+        result: done(
+          JSON.stringify({
+            devices: { [driverData.runtimeId]: [{ name: "one", state: "Booted", udid }] },
+          }),
+        ),
+      },
+    ]);
+    const driver = await startSandboxed(
+      runner,
+      { config: { sandbox: { enabled: false, reversePorts: [8081] } }, processTable: table },
+      filesystem,
+    );
+
+    await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    const reality = await driver.listManaged();
+
+    expect(runner.calls.map((call) => call.command)).toEqual(Array(5).fill("xcrun"));
+    expect(runner.calls.map((call) => call.options.env)).toEqual(Array(5).fill(undefined));
+    expect(reality.devices.map((device) => device.sandboxed)).toEqual([undefined]);
+    expect(await filesystem.exists(jailFolder)).toBe(false);
+  });
 });
