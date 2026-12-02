@@ -566,4 +566,57 @@ describe("startDaemon restart", () => {
       },
     ]);
   });
+
+  it("a restart whose updater exits before the stop, or whose launch throws, leaves the daemon able to restart again, with no update failure and no update field", async () => {
+    class ThrowingOnceLauncher extends FakeUpdaterLauncher {
+      override async launch(
+        ...arguments_: Parameters<FakeUpdaterLauncher["launch"]>
+      ): ReturnType<FakeUpdaterLauncher["launch"]> {
+        if (this.launches.length === 0) {
+          this.launches.push(arguments_[0]);
+          throw new Error("spawn EAGAIN");
+        }
+        return super.launch(...arguments_);
+      }
+    }
+    const outcomes = [];
+    for (const [name, launcher] of [
+      ["the updater exits 1", new FakeUpdaterLauncher({ exit: 1 })],
+      ["the launch throws", new ThrowingOnceLauncher()],
+    ] as const) {
+      const daemon = await startRestartable("worker", launcher);
+
+      const first = await daemon.dispatch("daemon.restart", {}, operator).then(
+        (answer) => answer,
+        (error: unknown) => (error as { code: string }).code,
+      );
+      await expect.poll(() => launcher.launches.length).toBeGreaterThan(0);
+      await daemon.dispatch("daemon.restart", {}, operator);
+      const status = (await daemon.dispatch("status.get", {}, operator)) as {
+        daemon: Record<string, unknown>;
+      };
+      const events = (await daemon.dispatch("events.replay", {}, operator)) as readonly {
+        event: string;
+      }[];
+
+      outcomes.push({
+        name,
+        first,
+        launches: launcher.launches.length,
+        update: status.daemon.update,
+        failures: events.filter((event) => event.event === "daemon.update-failed").length,
+      });
+    }
+
+    expect(outcomes).toEqual([
+      {
+        name: "the updater exits 1",
+        first: { restarting: true },
+        launches: 2,
+        update: null,
+        failures: 0,
+      },
+      { name: "the launch throws", first: "INTERNAL", launches: 2, update: null, failures: 0 },
+    ]);
+  });
 });
