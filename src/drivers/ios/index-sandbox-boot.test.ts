@@ -95,6 +95,39 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
     expect(env("bootstatus")).toBeUndefined();
   });
 
+  it.each([
+    ["recover", { mode: "full", purpose: "recover" }, [8081, 3000], false],
+    ["prepare with no reversePorts", prepareFull, [], true],
+  ] as const)(
+    "%s: the boot carries the jail's two keys, and the profile has one port pair per listed port",
+    async (_case, options, reversePorts, renames) => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      const runner = new ScriptedProcessRunner(bootScript({ renames }));
+      const driver = await startSandboxed(
+        runner,
+        { config: { sandbox: { enabled: true, reversePorts } }, processTable: table },
+        filesystem,
+      );
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, options);
+
+      const profile = await filesystem.readFile(`${jailFolder}/profile.sb`);
+      expect(profile.split("\n").filter((line) => line.includes("localhost:"))).toHaveLength(
+        reversePorts.length * 2,
+      );
+      const boot = runner.calls.find((call) => call.args.includes("boot"));
+      expect(boot?.options.env).toEqual({
+        ...jail.baseEnvironment,
+        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: `${jailDirectory}/libsimlock-jail.dylib`,
+        SIMCTL_CHILD_SIMLOCK_JAIL_DIR: `${simlockHome}/jail`,
+      });
+      expect(runner.calls.some((call) => call.args.includes("rename"))).toBe(renames);
+    },
+  );
+
   const notSandboxed = "the sandbox did not take on";
   const shutdown = simctl("shutdown", udid).args;
 

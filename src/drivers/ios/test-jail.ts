@@ -170,14 +170,15 @@ export function checkCall(code = 0, stderr = "", ...pids: readonly number[]) {
 export function bootScript(
   stages: {
     readonly compile?: ProcessResult;
+    readonly renames?: boolean;
     readonly lsof?: ProcessResult | "none";
     readonly check?: { readonly code?: number; readonly stderr?: string; readonly hangs?: true };
   } = {},
 ) {
-  const { compile = done(), lsof, check = {} } = stages;
+  const { compile = done(), lsof, check = {}, renames = true } = stages;
   const calls: ScriptedProcessExpectation[] = [
     ...platformCalls(),
-    { match: simctl("rename", udid, driverData.name) },
+    ...(renames ? [{ match: simctl("rename", udid, driverData.name) }] : []),
     catalogListed(),
     {
       match: { command: "xcode-select", args: ["-p"] },
