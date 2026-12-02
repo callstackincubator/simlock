@@ -12,7 +12,8 @@ import {
   NodeFilesystem,
   NoopLogger,
 } from "../ports/index.js";
-import { start, runningDaemons } from "./test-main.js";
+import { start } from "./test-main.js";
+import { runningDaemons } from "./test-server.js";
 
 afterEach(async () => {
   await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test").catch(() => {})));

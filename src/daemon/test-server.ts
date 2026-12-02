@@ -17,6 +17,7 @@ import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
 import {
   CleanupReaper,
+  createLiveSettings,
   type Config,
   type DriverRejection,
   type PassthroughCommand,
@@ -43,6 +44,7 @@ import {
   resolveDaemonSocketPath,
 } from "../ports/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
@@ -192,6 +194,8 @@ export async function createHarness(
     readonly resolveRole?: SessionRoleResolver;
     readonly downloads?: Partial<Config["downloads"]>;
     readonly processRunner?: ProcessRunner;
+    // why: the running config's `idle` and `diskPressure` are live holders and `settings.set` is wired over a memory file, as a worker's start does (ADR 0099 §3), so a test saves a live key and sees the engine and the reaper use it.
+    readonly liveSettings?: boolean;
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
@@ -236,7 +240,14 @@ export async function createHarness(
         ? {}
         : { slimmableOsVersions: options.slimmableOsVersions }),
     });
-  const config = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const baseConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const live = options.liveSettings === true ? createLiveSettings(baseConfig) : undefined;
+  const settingsFilesystem = new MemoryFilesystem();
+  if (live !== undefined) await settingsFilesystem.mkdirp("/cfg");
+  const config: Config =
+    live === undefined
+      ? baseConfig
+      : { ...baseConfig, idle: live.idle, diskPressure: live.diskPressure };
   const unreadable =
     options.update?.resultFile instanceof Error ? options.update.resultFile : undefined;
   const resultFileGate = options.update?.resultFileGate;
@@ -299,6 +310,23 @@ export async function createHarness(
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
       settler: engine.core.seedSettler,
     },
+    ...(live === undefined
+      ? {}
+      : {
+          settings: createConfigSettings({
+            configPath: "/cfg/config.json",
+            dataDirectory: "/data",
+            eventBus,
+            filesystem: settingsFilesystem,
+            layerOptions: {
+              role: "worker",
+              systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+            },
+            live,
+            role: "worker",
+            running: config,
+          }),
+        }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
     instanceId: "instance-test",
     clock,

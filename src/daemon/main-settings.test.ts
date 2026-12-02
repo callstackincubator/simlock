@@ -10,10 +10,11 @@ import {
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { linkPair } from "../link/testing.js";
-import { driveConnection } from "./test-server.js";
+import { createHarness, driveConnection, stopTestDaemons } from "./test-server.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
 
 afterEach(stopDaemons);
+afterEach(stopTestDaemons);
 
 const operator = {
   manageEventSubscription: () => undefined,
@@ -812,5 +813,76 @@ describe("settings.set on a worker", () => {
     clock.advance(5 * 60_000);
     await made;
     expect(driver.made).toEqual(["made"]);
+
+    // why: a daemon through `startDaemon` deletes a virtual device at release and its warm pool keeps none, so a device the idle rules judge is seeded in a harness whose `settings.set` is wired over live holders.
+    const idleSpec = {
+      physical: false,
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+    } as const;
+    const seedReady = async (harness: Awaited<ReturnType<typeof createHarness>>) => {
+      const made = await harness.driver.provision(idleSpec);
+      const device = await harness.registry.registerDevice({
+        driverData: made.driverData,
+        driverDeviceId: made.deviceId,
+        provisionDuration: 0,
+        spec: idleSpec,
+      });
+      await harness.registry.transitionDevice(device.id, "ready", {
+        event: "device.ready",
+        payload: { bootDuration: 0, deviceId: device.id },
+      });
+      return device;
+    };
+    const stateOf = (harness: Awaited<ReturnType<typeof createHarness>>, id: string) =>
+      harness.registry.snapshot.devices.find((device) => device.id === id)?.state;
+    const save = (harness: Awaited<ReturnType<typeof createHarness>>, key: string, value: number) =>
+      harness.daemon.dispatch("settings.set", { set: { [key]: value }, unset: [] }, operator);
+
+    const released = await createHarness({ liveSettings: true });
+    const leasedThenReleased = await seedReady(released);
+    await released.registry.createLease({
+      deviceId: leasedThenReleased.id,
+      requesterId: "agent-1",
+      ownerId: "agent-1",
+      ttlMs: 60_000,
+      ttlDeadline: 2_000,
+    });
+    const lease = released.registry.snapshot.leases.find(
+      (entry) => entry.deviceId === leasedThenReleased.id,
+    );
+    await released.registry.beginRelease(lease?.id ?? "");
+    await released.registry.transitionDevice(leasedThenReleased.id, "ready", {
+      event: "device.reclaimed",
+      payload: { deviceId: leasedThenReleased.id, duration: 0, strategy: "erase" },
+    });
+    released.clock.advance(5_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("ready");
+    await save(released, "idle.shutdownAfterMs", 1_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("shutdown");
+
+    released.clock.advance(20_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("shutdown");
+    await save(released, "idle.deleteAfterMs", 10_000);
+    await released.daemon.dispatch("cleanup.run", {}, operator);
+    expect(stateOf(released, leasedThenReleased.id)).toBe("deleted");
+
+    const pooled = await createHarness({ liveSettings: true });
+    const neverLeased = await seedReady(pooled);
+    await pooled.engine.convergeRunningCapacity();
+    const trigger = async () => {
+      pooled.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+      await pooled.engine.settle();
+    };
+    pooled.clock.advance(5_000);
+    await trigger();
+    expect(stateOf(pooled, neverLeased.id)).toBe("ready");
+    await save(pooled, "idle.shutdownAfterMs", 1_000);
+    await trigger();
+    expect(stateOf(pooled, neverLeased.id)).toBe("shutdown");
   });
 });
