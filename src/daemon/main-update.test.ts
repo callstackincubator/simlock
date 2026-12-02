@@ -531,12 +531,17 @@ describe("startDaemon restart", () => {
     role: "admin",
   } as const;
 
-  async function startRestartable(role: "worker" | "gateway", launcher: FakeUpdaterLauncher) {
-    const filesystem = new MemoryFilesystem();
+  async function startRestartable(
+    role: "worker" | "gateway",
+    launcher: FakeUpdaterLauncher,
+    filesystem = new MemoryFilesystem(),
+    dataDirectory?: string,
+  ) {
     await filesystem.mkdirp("/opt/simlock");
     const { daemon } = await start({
       role,
       filesystem,
+      ...(dataDirectory === undefined ? {} : { dataDirectory }),
       npm: new FakeNpmCli({
         globalRoot: [{ ok: true, output: "/opt" }],
         view: [{ ok: true, output: "2.0.0" }],
@@ -672,5 +677,36 @@ describe("startDaemon restart", () => {
       query: { started: false, update: null },
       restartAsAgent: "FORBIDDEN",
     });
+  });
+
+  it("a restart is refused, with nothing launched, while config.json does not load", async () => {
+    const outcomes = [];
+    for (const role of ["worker", "gateway"] as const) {
+      const launcher = new FakeUpdaterLauncher();
+      const filesystem = new MemoryFilesystem();
+      const directory = await mkdtemp(join(tmpdir(), "simlock-main-restart-config-"));
+      temporaryDirectories.push(directory);
+      const daemon = await startRestartable(role, launcher, filesystem, directory);
+      await filesystem.writeFileAtomic(join(directory, "config.json"), "{ not json");
+
+      const refused = await daemon.dispatch("daemon.restart", {}, operator).then(
+        () => undefined,
+        (error: unknown) => error as { code: string; message: string },
+      );
+
+      outcomes.push({
+        role,
+        code: refused?.code,
+        message: refused?.message,
+        launches: launcher.launches.length,
+      });
+    }
+    const refusal = expect.stringMatching(
+      /^config\.json does not load: .+\. The daemon was not restarted\.$/s,
+    );
+    expect(outcomes).toEqual([
+      { role: "worker", code: "BAD_REQUEST", message: refusal, launches: 0 },
+      { role: "gateway", code: "BAD_REQUEST", message: refusal, launches: 0 },
+    ]);
   });
 });
