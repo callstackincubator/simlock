@@ -463,6 +463,25 @@ export class PassthroughRefusedError extends Error {
 
 type DriverRejectionEvent = "driver.root-rejected" | "driver.adb-server-rejected";
 
+export type SandboxRejectionReason =
+  | "not-apple-silicon"
+  | "unchecked-macos"
+  | "unchecked-xcode"
+  | "missing-files"
+  | "device-set";
+
+/** why: ADR 0103 §4: a sandboxed worker whose Mac, Xcode, build or device set the sandbox was not checked on serves no iOS, and says why; Android starts. */
+export class SandboxRejectedError extends Error {
+  constructor(
+    readonly reason: SandboxRejectionReason,
+    summary: string,
+    readonly platform: Platform = "ios",
+  ) {
+    super(summary);
+    this.name = "SandboxRejectedError";
+  }
+}
+
 export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-port";
 
 /**

@@ -163,7 +163,12 @@ export {
   ScreenUnavailableError,
 } from "./screen.js";
 // fallow-ignore-next-line unused-type -- wire-visible rejection vocabulary for Simlock's own adb server.
-export type { AdbServerRejectionReason, DriverRejectionReason } from "./driver.js";
+export type {
+  AdbServerRejectionReason,
+  DriverRejectionReason,
+  SandboxRejectionReason,
+} from "./driver.js";
+export { SandboxRejectedError } from "./driver.js";
 export {
   Doctor,
   isStalledTransition,
