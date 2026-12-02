@@ -30,3 +30,8 @@
 
 @media (max-width: 480px) {
 }
+
+.settings-sub {
+  display: block;
+  font-size: var(--text-sm);
+}

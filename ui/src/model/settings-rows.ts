@@ -14,8 +14,13 @@ export interface SettingRowView {
   readonly section: string;
   readonly key: string;
   readonly value: string;
-  readonly when: "Live" | "On restart";
+  // why: the line under the key and the line under the value, worded as the page shows them.
+  readonly default?: string;
+  readonly saved?: string;
+  readonly when: "Live" | "On restart" | "Restart pending";
   readonly edit?: ItemAction;
+  // why: a program key is set on the daemon's machine, so it is copied as a command instead.
+  readonly copyValue?: string;
 }
 
 function show(value: unknown): string {
@@ -92,13 +97,37 @@ function editAction(row: SettingsRow): ItemAction {
   };
 }
 
+// why: ADR 0099 §7 and I24: the fleet keys are refused one without another, and a joined worker has
+// no console, so a worker's page offers no Edit for them; a gateway has no such rows.
+const FLEET_KEYS: readonly string[] = [
+  "gateway.url",
+  "gateway.token",
+  "gateway.headers",
+  "gateway.localLeases",
+];
+
+function valueOf(row: SettingsRow): string {
+  if (row.secret) return row.set === true ? "Set" : "Not set";
+  return show(row.running);
+}
+
+function whenOf(row: SettingsRow): SettingRowView["when"] {
+  if (row.pending) return "Restart pending";
+  return row.apply === "live" ? "Live" : "On restart";
+}
+
 export function settingRows(rows: readonly SettingsRow[]): readonly SettingRowView[] {
   return rows.map((row) => ({
-    edit: editAction(row),
+    ...(row.machineOnly && row.running !== undefined
+      ? { copyValue: show(row.saved ?? row.running) }
+      : {}),
+    ...(row.machineOnly || FLEET_KEYS.includes(row.key) ? {} : { edit: editAction(row) }),
+    ...(row.secret ? {} : { default: `default ${show(row.default)}` }),
     id: row.key,
     key: row.key,
+    ...(row.pending && !row.secret ? { saved: `Saved: ${show(row.saved)}` } : {}),
     section: row.key.split(".")[0] ?? row.key,
-    value: show(row.running),
-    when: row.apply === "live" ? "Live" : "On restart",
+    value: valueOf(row),
+    when: whenOf(row),
   }));
 }

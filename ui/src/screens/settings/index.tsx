@@ -2,7 +2,7 @@ import "./settings.css";
 
 import type { ReactNode } from "react";
 
-import { Button, ChoiceChips, type Column, DataTable, Loaded, Page, Panel } from "../../ds";
+import { Button, ChoiceChips, type Column, DataTable, Loaded, Page, Panel, Pill } from "../../ds";
 import { useActions } from "../../state/actions";
 import {
   type DaemonSettings,
@@ -49,7 +49,7 @@ export function SettingsBody(props: {
     <Page title="Settings">
       <div className="settings-stack">
         <ConsoleCard settings={props.console} />
-        <DaemonCard daemon={props.daemon} edit={props.edit} />
+        <DaemonCard daemon={props.daemon} edit={props.edit} copy={props.copy} />
       </div>
     </Page>
   );
@@ -117,8 +117,9 @@ function ConsoleCard({ settings }: { readonly settings: ConsoleSettings }) {
 function DaemonCard(props: {
   readonly daemon: DaemonSettings;
   readonly edit: (row: SettingRowView) => void;
+  readonly copy: (key: string, value: string) => void;
 }) {
-  const { daemon, edit } = props;
+  const { copy, daemon, edit } = props;
   return (
     <Panel title="Daemon">
       <p className="muted settings-note">
@@ -129,7 +130,9 @@ function DaemonCard(props: {
       ) : daemon.kind === "older" ? (
         <p className="muted">This daemon is too old to report its settings.</p>
       ) : (
-        <Loaded view={daemon.view}>{(rows) => <SettingsTable rows={rows} edit={edit} />}</Loaded>
+        <Loaded view={daemon.view}>
+          {(rows) => <SettingsTable rows={rows} edit={edit} copy={copy} />}
+        </Loaded>
       )}
     </Panel>
   );
@@ -138,32 +141,70 @@ function DaemonCard(props: {
 function SettingsTable(props: {
   readonly rows: readonly SettingRowView[];
   readonly edit: (row: SettingRowView) => void;
+  readonly copy: (key: string, value: string) => void;
 }) {
-  const { edit, rows } = props;
+  const { copy, edit, rows } = props;
   const columns: readonly Column<SettingRowView>[] = [
     {
       header: "Key",
       mono: true,
-      cell: (row) => <span title={row.key}>{row.key}</span>,
+      cell: (row) => (
+        <>
+          <span title={row.key}>{row.key}</span>
+          {row.default === undefined ? null : (
+            <span className="muted settings-sub">{row.default}</span>
+          )}
+        </>
+      ),
     },
     {
       header: "Value",
       mono: true,
       width: "30%",
       drop: 2,
-      cell: (row) => <span title={row.value}>{row.value}</span>,
+      cell: (row) => (
+        <>
+          <span title={row.value}>{row.value}</span>
+          {row.saved === undefined ? null : <span className="muted settings-sub">{row.saved}</span>}
+        </>
+      ),
     },
-    { header: "When", width: "110px", drop: 1, cell: (row) => row.when },
+    {
+      header: "When",
+      width: "140px",
+      drop: 1,
+      cell: (row) => (
+        <Pill
+          tone={row.when === "Restart pending" ? "warn" : "idle"}
+          plain={row.when !== "Restart pending"}
+        >
+          {row.when}
+        </Pill>
+      ),
+    },
     {
       header: "Edit",
       hideHeader: true,
       width: "88px",
-      cell: (row) =>
-        row.edit === undefined ? null : (
-          <Button small variant="quiet" aria-label={`Edit ${row.key}`} onClick={() => edit(row)}>
-            Edit
-          </Button>
-        ),
+      cell: (row) => (
+        <>
+          {row.copyValue === undefined ? null : (
+            <Button
+              small
+              variant="quiet"
+              aria-label={`Copy the command to set ${row.key}`}
+              onClick={() => copy(row.key, row.copyValue ?? "")}
+            >
+              Copy
+            </Button>
+          )}
+          {row.edit === undefined ? null : (
+            <Button small variant="quiet" aria-label={`Edit ${row.key}`} onClick={() => edit(row)}>
+              Edit
+            </Button>
+          )}
+        </>
+      ),
     },
   ];
   return (
