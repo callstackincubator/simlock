@@ -1,7 +1,7 @@
 // why: tests build the tars a caller sends without the package the port loads, so a test of the port's reading does not use the port's own writer.
 export interface TarFixtureEntry {
   readonly name: string;
-  readonly type?: "file" | "directory" | "symlink";
+  readonly type?: "file" | "directory" | "symlink" | "hardlink" | "fifo" | "device";
   readonly content?: string;
   readonly mode?: number;
   readonly linkname?: string;
@@ -41,15 +41,45 @@ function header(
   return block;
 }
 
-/** why: a ustar archive of the entries, names up to 100 bytes, which is all the tests' rows need. */
+const TYPEFLAG = {
+  device: "3",
+  directory: "5",
+  fifo: "6",
+  file: "0",
+  hardlink: "1",
+  symlink: "2",
+} as const;
+
+function paxHeader(path: string): Buffer[] {
+  const record = (() => {
+    const text = ` path=${path}\n`;
+    let length = Buffer.byteLength(text) + 1;
+    while (String(length).length + Buffer.byteLength(text) !== length) {
+      length = String(length).length + Buffer.byteLength(text);
+    }
+    return Buffer.from(`${String(length)}${text}`);
+  })();
+  return [
+    header("PaxHeader", "x", record.length, 0o644, ""),
+    record,
+    Buffer.alloc((BLOCK - (record.length % BLOCK)) % BLOCK),
+  ];
+}
+
+/** why: a ustar archive of the entries, longer names as pax records. */
 export function tarOf(entries: readonly TarFixtureEntry[]): Uint8Array<ArrayBuffer> {
   const parts: Buffer[] = [];
   for (const entry of entries) {
     const type = entry.type ?? "file";
     const body = Buffer.from(type === "file" ? (entry.content ?? "") : "", "utf8");
-    const typeflag = type === "file" ? "0" : type === "directory" ? "5" : "2";
+    const typeflag = TYPEFLAG[type];
     const mode = entry.mode ?? (type === "file" ? 0o644 : 0o755);
-    parts.push(header(entry.name, typeflag, body.length, mode, entry.linkname ?? ""));
+    // why: a name over 100 bytes goes in a pax `path` record, as macOS's `tar` writes it.
+    const long = Buffer.byteLength(entry.name) > 100;
+    if (long) parts.push(...paxHeader(entry.name));
+    parts.push(
+      header(long ? "long-name" : entry.name, typeflag, body.length, mode, entry.linkname ?? ""),
+    );
     if (body.length > 0) {
       parts.push(body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK));
     }

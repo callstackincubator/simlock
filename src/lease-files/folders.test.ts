@@ -102,4 +102,50 @@ describe("a folder put to a lease's files", () => {
     expect(folderOverFile.status).toBe(201);
     expect(await filesystem.readFile(await at("again"))).toBe("now a file");
   });
+
+  it("is refused with the entry and the reason when a tar holds one the lease's folder cannot take, or is no tar, and the target and the folder are as before", async () => {
+    const { at, filesystem, put, putTar } = rig();
+    const unsafe = (entry: TarFixtureEntry, reason: string, shown = entry.name) =>
+      ({
+        body: tarOf([{ content: "ok", name: "fine" }, entry]),
+        message: `${shown} ${reason}`,
+      }) as const;
+    const outside = "leads outside the folder";
+    const notStorable = "is not a file, folder or link";
+    const tooLong = "has a name that is too long";
+    const longName = "n".repeat(256);
+    const longPath = Array.from({ length: 6 }, () => "p".repeat(200)).join("/");
+    const cutTar = tarOf([{ content: "c".repeat(1000), name: "big" }]).subarray(0, 700);
+    const rows = [
+      unsafe({ content: "x", name: "../x" }, outside),
+      unsafe({ content: "x", name: "/x" }, outside),
+      unsafe({ content: "x", name: "a/../b" }, outside),
+      unsafe({ content: "x", name: "a\\b" }, "has a \\ in its name"),
+      unsafe({ content: "x", name: longName }, tooLong),
+      unsafe({ content: "x", name: longPath }, tooLong),
+      unsafe({ linkname: "fine", name: "h", type: "hardlink" }, notStorable),
+      unsafe({ name: "f", type: "fifo" }, notStorable),
+      unsafe({ name: "d", type: "device" }, notStorable),
+      { body: new TextEncoder().encode("x".repeat(600)), message: "The body is not a tar archive" },
+      { body: cutTar, message: "The body is not a tar archive" },
+    ];
+    await putTar("keep", [{ content: "before", name: "old.txt" }]);
+
+    const answers = [];
+    for (const row of rows) {
+      const answer = await put("keep", row.body);
+      answers.push({ body: await answer.json(), status: answer.status });
+    }
+
+    expect(answers.map((answer) => answer.status)).toEqual(rows.map(() => 400));
+    expect(
+      answers.map((answer) => (answer.body as { error: { message: string } }).error.message),
+    ).toEqual(
+      rows.map((row) =>
+        row.message.startsWith("The body") ? row.message : `Folder keep: ${row.message}`,
+      ),
+    );
+    expect(await filesystem.readdir(await at())).toEqual(["keep"]);
+    expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
+  });
 });
