@@ -146,6 +146,8 @@ function ruleLeaseKeys(check: Check, unit: Unit): void {
 }
 
 function rulePlatform(check: Check, unit: Unit): void {
+  // why: a handover identity's open is held to its lease's device by `attach`, which refuses another platform as I8's "device already chosen".
+  if (isAttaching(check, unit)) return;
   for (const place of places(unit, true)) {
     const platform = place["platform"];
     if (!present(platform)) continue;
@@ -240,11 +242,20 @@ function wrongDeviceKey(check: Check, source: Fields): boolean {
   return check.leased?.deviceKey === undefined || source["deviceKey"] !== check.leased.deviceKey;
 }
 
+// why: a handover identity's open names the handed-over lease's own address after `devices` (X34), which `attach` compares with the link's, so another address is I8's refusal there, not "simlock picks".
+const isAttaching = (check: Check, unit: Unit): boolean =>
+  unit.kind === "allocate" && check.identity.scope !== undefined;
+
+function wrongAddress(place: Fields, leased: TokenDevice | undefined): boolean {
+  return ["udid", "serial"].some(
+    (field) => present(place[field]) && place[field] !== leased?.address,
+  );
+}
+
 function ruleAddresses(check: Check, unit: Unit): void {
-  const leased = check.leased;
   for (const place of places(unit)) {
-    for (const field of ["udid", "serial"]) {
-      if (present(place[field]) && place[field] !== leased?.address) throw refuse(SIMLOCK_PICKS);
+    if (!isAttaching(check, unit) && wrongAddress(place, check.leased)) {
+      throw refuse(SIMLOCK_PICKS);
     }
     if (wrongDeviceKey(check, place)) throw refuse(SIMLOCK_PICKS);
   }
@@ -359,7 +370,8 @@ function buildCheck(
   kind: Unit["kind"],
   request: Request,
 ): Check {
-  const leaseId = kind === "command" ? commandLeaseId(params) : undefined;
+  const leaseId =
+    kind === "command" ? (commandLeaseId(params) ?? context.scoped?.agentDeviceLeaseId) : undefined;
   const held = leaseId === undefined ? undefined : context.map.get(leaseId);
   let devices: Promise<readonly TokenDevice[]> | undefined;
   const meta = asRecord(params["meta"]) ?? {};

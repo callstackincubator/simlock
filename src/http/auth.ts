@@ -57,23 +57,36 @@ function reasonOf(details: unknown): { reason?: string } {
   return typeof reason === "string" ? { reason } : {};
 }
 
-// why: a handover identity reaches its lease's own paths and the shared ones; a route nobody listed stays refused, so a new route cannot reach the owner's other leases (ADR 0098 §2). `/v1/agent-device/*` opens with #1906's front checks.
+// why: a handover identity reaches its lease's own paths and the shared ones; a route nobody listed stays refused, so a new route cannot reach the owner's other leases (ADR 0098 §2). `/v1/agent-device/*` passes, since the front holds every call to the lease itself.
 const SHARED_PATHS = new Set(["/v1/leases", "/v1/identity", "/v1/healthz", "/v1/session"]);
+
+// why: a segment is judged as the route will read it, decoded once: a segment that decodes to a dot, a slash, a backslash or another escape could name another path downstream, and a malformed escape is no path. A plain escape such as `%3A` changes no segment.
+function decoded(segment: string): string | undefined {
+  try {
+    const text = decodeURIComponent(segment);
+    return text === "." || text === ".." || /[%/\\]/.test(text) ? undefined : text;
+  } catch {
+    return undefined;
+  }
+}
+
+function withinScope(path: string, leaseId: string): boolean {
+  const read = path.split("/").map(decoded);
+  const segments: string[] = [];
+  for (const segment of read) {
+    if (segment === undefined) return false;
+    segments.push(segment);
+  }
+  if (segments[1] !== "v1") return false;
+  const plain = segments.join("/");
+  const ownLease = segments.length >= 4 && segments[2] === "leases" && segments[3] === leaseId;
+  return SHARED_PATHS.has(plain) || ownLease || segments[2] === "agent-device";
+}
 
 function refuseOutsideScope(c: Context<AuthEnv>): void {
   const scope = c.get("identity").scope;
   if (scope === undefined) return;
-  const path = c.req.path;
-  const segments = path.split("/");
-  const ownLease =
-    segments.length >= 4 &&
-    segments[1] === "v1" &&
-    segments[2] === "leases" &&
-    segments[3] === scope.leaseId;
-  const plain = segments.every(
-    (segment) => segment !== "." && segment !== ".." && !segment.includes("%"),
-  );
-  if (plain && (SHARED_PATHS.has(path) || ownLease)) return;
+  if (withinScope(c.req.path, scope.leaseId)) return;
   throw new HttpApiError(
     403,
     "FORBIDDEN",

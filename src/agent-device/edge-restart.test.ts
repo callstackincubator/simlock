@@ -183,6 +183,18 @@ describe("the agent-device front, through the whole worker daemon: after agent-d
         `${notAvailable}${restoring}`,
       ],
       [
+        "allocate answered `LEASE_NOT_FOUND`",
+        async (rig: Rig) => {
+          rig.fake.failNextAllocate({
+            code: "UNAUTHORIZED",
+            details: { reason: "LEASE_NOT_FOUND" },
+            message: "lease not found",
+          });
+          return heartbeat(rig, 1);
+        },
+        `${notAvailable}${restoring}`,
+      ],
+      [
         "allocate unanswered for 10 s",
         async (rig: Rig) => {
           rig.fake.holdAllocate();

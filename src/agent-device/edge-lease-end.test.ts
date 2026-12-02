@@ -249,7 +249,9 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     const rig = await setUp();
     await granted(rig, 1);
 
-    expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({ released: true });
+    expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({
+      data: { released: true },
+    });
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
     await sleep(50);
 
@@ -368,7 +370,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
 
     const agentRelease = await envelopeOf(await release(rig, 1));
 
-    expect(agentRelease.result).toMatchObject({ ok: true, released: false });
+    expect(agentRelease.result).toMatchObject({ data: { released: false }, ok: true });
     expect(wipes(rig)).toBe(before);
     rig.fake.releaseCommand();
     await expect.poll(() => wipes(rig)).toBeGreaterThan(before);
@@ -468,7 +470,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(rig)).toHaveLength(1);
     expect(rig.fake.releaseReplies).toHaveLength(1);
     expect(JSON.parse(rig.fake.releaseReplies[0] ?? "")).toMatchObject({
-      result: { ok: true, released: false },
+      result: { data: { released: false }, ok: true },
     });
   });
 

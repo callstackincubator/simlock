@@ -5,6 +5,7 @@ import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
 import { failure, frontReply, notAvailable } from "../shared/replies.js";
 import { readReply, type CallClass, type ReplyReading } from "../shared/rpc.js";
+import type { AttachedMap, ScopedView } from "./attached-map.js";
 import type { FrontMap } from "./front-map.js";
 import type { HostLink } from "./host-link.js";
 import type { Renewals } from "./renewals.js";
@@ -17,6 +18,9 @@ export interface FrontContext {
   readonly renewals: Renewals;
   readonly link: HostLink;
   readonly map: FrontMap;
+  readonly attached: AttachedMap;
+  // why: set only on the context a handover identity's call runs in, whose `map` is the attached lease's own.
+  readonly scoped?: ScopedView;
   readonly dispatch: HttpDispatch;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -107,13 +111,22 @@ export type SimlockRelease =
   | { readonly kind: "released" | "unknown" | "forbidden" }
   | { readonly kind: "failed"; readonly message: string };
 
+// why: under a handover identity the map's keys are agent-device's lease ids, and every call toward simlock names the handed-over lease.
+export function simlockIdOf(context: FrontContext, leaseId: string): string {
+  return context.scoped?.leaseId ?? leaseId;
+}
+
 export async function releaseSimlock(
   context: FrontContext,
   identity: Identity,
   leaseId: string,
 ): Promise<SimlockRelease> {
   try {
-    await context.dispatch("lease.release", { leaseId }, buildHttpSession(identity));
+    await context.dispatch(
+      "lease.release",
+      { leaseId: simlockIdOf(context, leaseId) },
+      buildHttpSession(identity),
+    );
     return { kind: "released" };
   } catch (error) {
     const code = mapError(error).code;
@@ -175,6 +188,20 @@ export async function heldForAnother(
   }
 }
 
+// why: S3, a handover identity that simlock no longer knows or accepts has no attached lease left, so its entry goes when `lease.list` for it is refused (`listLeases`) or a renewal is (`renewLease`, `renewals.ts`).
+export function dropAttachedWhenRefused(
+  context: FrontContext,
+  identity: Identity,
+  error: unknown,
+): boolean {
+  const code = mapError(error).code;
+  if (identity.scope === undefined || (code !== "UNAUTHENTICATED" && code !== "UNKNOWN_LEASE")) {
+    return false;
+  }
+  context.attached.drop(identity.scope, context.scoped as ScopedView);
+  return true;
+}
+
 const LIST_TIMEOUT_MS = 5_000;
 
 export async function listLeases(context: FrontContext, identity: Identity) {
@@ -190,6 +217,9 @@ export async function listLeases(context: FrontContext, identity: Identity) {
       timeout,
     ]);
     return leases.map((lease) => ({ id: lease.id, ttlDeadline: lease.ttlDeadline }));
+  } catch (error) {
+    dropAttachedWhenRefused(context, identity, error);
+    throw error;
   } finally {
     if (timer !== undefined) context.clock.cancel(timer);
   }

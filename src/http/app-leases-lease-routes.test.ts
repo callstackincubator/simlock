@@ -289,7 +289,7 @@ describe("lease routes", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("a handover credential through the app reaches its own lease with its scope on the dispatched session, and a mounted /v1/agent-device route is refused before its handler", async () => {
+  it("a handover credential through the app reaches its own lease with its scope on the dispatched session, and a mounted /v1/agent-device route reaches its handler", async () => {
     let mounted = 0;
     const { app, dispatcher, registry } = buildHarness({
       mounts: [
@@ -321,8 +321,8 @@ describe("lease routes", () => {
       via: "handover",
       scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1 },
     });
-    expect(device.status).toBe(403);
-    expect(mounted).toBe(0);
+    expect(device.status).toBe(200);
+    expect(mounted).toBe(1);
   });
 
   it.each([
