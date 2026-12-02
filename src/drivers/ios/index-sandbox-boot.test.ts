@@ -222,6 +222,33 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
     },
   );
 
+  it("a recover boot that fails the check shuts the simulator down and rethrows the error for the health monitor to retry", async () => {
+    const filesystem = new MemoryFilesystem();
+    await plantBootFiles(filesystem);
+    const table = new FakeProcessTable();
+    plantProcesses(table);
+    const runner = new ScriptedProcessRunner(
+      bootScript({
+        check: { code: 1, stderr: "simlock-jail: not sandboxed: 501\n" },
+        renames: false,
+      }),
+    );
+    const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+    const error = await driver
+      .makeReady(
+        { address: udid, deviceId: udid, driverData },
+        { mode: "full", purpose: "recover" },
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DriverCrashError);
+    expect((error as Error).message).toBe(
+      `${notSandboxed} ${udid}: simlock-jail: not sandboxed: 501`,
+    );
+    expect(runner.calls.map((call) => call.args.join(" "))).toContain(shutdown.join(" "));
+  });
+
   it("without ios.sandbox.enabled, a prepare boot and listManaged run only today's simctl calls, with no jail key, no compile and no check", async () => {
     const filesystem = new MemoryFilesystem();
     await plantBootFiles(filesystem);
