@@ -28,7 +28,7 @@ const SILENCE_LIMIT_MS = 60_000;
 type Environment = CommandContext["environment"];
 
 const FILES_USAGE =
-  "Usage: simlock files put <file> [--name <name>] [--lease <id>]\n" +
+  "Usage: simlock files put <file-or-folder> [--name <name>] [--lease <id>]\n" +
   "       simlock files get <name> [-o <file>] [--lease <id>]\n" +
   "       simlock files list [--lease <id>]\n" +
   "       simlock files rm <name> [--lease <id>]\n";

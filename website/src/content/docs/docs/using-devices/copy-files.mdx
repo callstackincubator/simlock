@@ -32,6 +32,8 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
    `--name <name>` stores it under another name.
 
+   A folder goes the same way, an iOS simulator app included: `simlock files put MyApp.app` packs it as one tar stream, and the worker unpacks it into your lease's folder as it arrives. Then `simlock simctl install MyApp.app` installs it. The folder appears under its name only when every entry was accepted, so a failed upload leaves nothing. It keeps executable bits, empty folders and links that stay inside it; a link that leads out, a `\` in a name, a socket and a file that changes while it is read refuse the upload, and `._` files and the top `./` entry are left out. The reply says `"kind":"folder"` and its `size` is the sum of its files.
+
 2. Use it by name. Every command runs with the lease's folder as its working folder, so a relative path finds the file:
 
    ```sh
@@ -56,9 +58,9 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 </Steps>
 
-**Check:** `simlock files list` prints `{"files":[{"name":"app-debug.apk","size":48213760}]}`.
+**Check:** `simlock files list` prints `{"files":[{"name":"app-debug.apk","size":48213760,"kind":"file"}]}`; a folder is listed too, with `"kind":"folder"`, and `simlock files rm <name>` removes either.
 
-A `simlock simctl` or `simlock adb` that fails after naming a path that exists on your machine prints a `notice` on stderr with the `simlock files put` command to run. A folder cannot be uploaded; pack it into one file first.
+A `simlock simctl` or `simlock adb` that fails after naming a path that exists on your machine prints a `notice` on stderr with the `simlock files put` command to run. It names the folder the same way: upload it with `simlock files put`.
 
 ## Over HTTP
 
@@ -96,7 +98,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | --- | --- |
 | Name | 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit. `.hidden`, `-rf` and `my file.tar` are refused. |
 | Letter case | Names match ignoring case: `A.tar` and `a.tar` are one file, and a second `PUT` replaces it. |
-| One file | 2 GiB. |
+| One file or folder | 2 GiB; a folder holds at most 100,000 entries. |
 | One lease folder | 4 GiB, counting files a command wrote there. |
 | Uploads per name | One at a time. |
 | Time | No total limit. An HTTP upload is cut when no byte arrives for 330 seconds. `simlock files` gives up when no byte moves for 60 seconds. |
@@ -106,7 +108,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 
 | Error | HTTP | Exit | Cause | Fix |
 | --- | --- | --- | --- | --- |
-| `BAD_REQUEST` | 400 | 2 | The name breaks the rules above. | Rename with `--name`. |
+| `BAD_REQUEST` | 400 | 2 | The name breaks the rules above, or a folder's tar has an entry that is refused (the message names it) or is no tar. | Rename with `--name`, or fix the entry. |
 | `FILE_TOO_LARGE` | 413 | 1 | The file is over 2 GiB. Through a gateway, a `Content-Length` over 2 GiB is refused at the gateway. | Split or shrink it. |
 | `LEASE_FILES_FULL` | 413 | 1 | The folder would pass 4 GiB. | Remove files with `simlock files rm`. |
 | `FILE_BUSY` | 409 | 1 | Another upload to that name is running. | Wait for it, or use another name. |
@@ -116,6 +118,6 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |
 | `WORKER_UNREACHABLE` | 503 | 1 | Through a gateway, the lease's worker is not connected. | Retry; the lease is still yours. |
-| A usage error | — | 2 | No `SIMLOCK_URL`, a missing local file, or a folder. | Set the farm, or pack the folder. |
+| A usage error | — | 2 | No `SIMLOCK_URL`, a missing local file, a folder name a lease cannot hold (`.`, `my folder`), or an entry the folder cannot send (a link that leads out, a `\` in a name, a socket). | Set the farm, pass `--name`, or fix the folder. |
 
 All errors: [Errors reference](/simlock/docs/reference/errors#lease-files).
