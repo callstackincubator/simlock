@@ -100,6 +100,21 @@ function targetLeadsOut(target: string): boolean {
   return target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
 }
 
+// why: one segment of a link target, read from the folder `stack` holds: `out` when it leaves the folder, the segments of the link it names when it is another link of the folder, else nothing.
+function stepInto(
+  links: ReadonlyMap<string, string>,
+  stack: string[],
+  segment: string,
+): "out" | string[] | undefined {
+  if (segment === "" || segment === ".") return undefined;
+  if (segment === "..") return stack.pop() === undefined ? "out" : undefined;
+  stack.push(segment);
+  const through = links.get(stack.join("/"));
+  if (through === undefined) return undefined;
+  stack.pop();
+  return targetLeadsOut(through) ? "out" : through.split("/");
+}
+
 // why: a link target is read as the machine unpacking it reads it, one segment at a time, so a segment that is another link of the folder is followed to where it points; `\` and a drive letter lead out on Windows.
 function linkStaysInside(
   links: ReadonlyMap<string, string>,
@@ -111,18 +126,12 @@ function linkStaysInside(
   const pending = linkname.split("/");
   let hops = 0;
   for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") {
-      if (stack.pop() === undefined) return false;
-      continue;
-    }
-    stack.push(segment);
-    const through = links.get(stack.join("/"));
-    if (through === undefined) continue;
+    const step = stepInto(links, stack, segment);
+    if (step === "out") return false;
+    if (step === undefined) continue;
     hops += 1;
-    if (hops > MAX_LINK_HOPS || targetLeadsOut(through)) return false;
-    stack.pop();
-    pending.unshift(...through.split("/"));
+    if (hops > MAX_LINK_HOPS) return false;
+    pending.unshift(...step);
   }
   return true;
 }
