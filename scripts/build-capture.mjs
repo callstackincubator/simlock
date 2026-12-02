@@ -108,43 +108,60 @@ function buildIosCapture() {
   if (copied.length > 0) copyNotices("screen-capture");
 }
 
+const JAIL_SOURCES = join(root, "src/drivers/ios/jail");
+const JAIL_CPUS = ["arm64", "x86_64"];
+// why: iOS 16 is the oldest runtime the iOS driver leases, and macOS 14 the oldest Mac the capture
+// programs run on.
+const JAIL_ARTIFACTS = [
+  {
+    output: join(dist, "jail/libsimlock-jail.dylib"),
+    what: "the simulator jail",
+    sdk: "iphonesimulator",
+    target: "-apple-ios16.0-simulator",
+    source: "Jail.swift",
+    flags: ["-parse-as-library", "-emit-library"],
+  },
+  {
+    output: join(dist, "jail/simlock-jail"),
+    what: "the simulator jail's profile compiler",
+    sdk: "macosx",
+    target: "-apple-macos14.0",
+    source: "main.swift",
+    flags: ["-lsandbox"],
+  },
+];
+
+// why: the functions below stay at cyclomatic 4 or less: Fallow counts this spawned script as 0%
+// covered, so CRAP is cyclomatic squared plus cyclomatic and its limit of 30 allows 4.
+function compileSlice({ output, sdk, target, source, flags }, arch) {
+  const slice = join(root, "node_modules/.cache/simlock-jail", arch, basename(output));
+  mkdirSync(dirname(slice), { recursive: true });
+  const args = ["--sdk", sdk, "swiftc", "-O", "-module-name", "SimlockJail"];
+  args.push("-target", `${arch}${target}`, "-import-objc-header", join(JAIL_SOURCES, "private.h"));
+  args.push(...flags, join(JAIL_SOURCES, source), "-o", slice);
+  return spawnSync("xcrun", args, { stdio: "inherit" }).status === 0 ? slice : undefined;
+}
+
+function joinSlices(slices, output) {
+  mkdirSync(dirname(output), { recursive: true });
+  if (slices.length !== JAIL_CPUS.length) return false;
+  const lipo = ["lipo", "-create", ...slices, "-output", output];
+  return spawnSync("xcrun", lipo, { stdio: "inherit" }).status === 0;
+}
+
 // why: SwiftPM builds for the Mac only, and the jail library is loaded inside simulator processes,
 // so each artifact is compiled by `swiftc` against the SDK it runs on, one slice per CPU, and
 // `lipo` joins the slices. Both CPUs, because an Intel Mac is a worker too and its simulators
 // run x86_64 code.
-function buildUniversalSwift({ output, what, sdk, triple, source, flags }) {
-  const jail = join(root, "src/drivers/ios/jail");
-  const scratch = join(root, "node_modules/.cache/simlock-jail");
-  const slices = [];
-  for (const arch of ["arm64", "x86_64"]) {
-    const slice = join(scratch, arch, basename(output));
-    mkdirSync(dirname(slice), { recursive: true });
-    const args = [
-      "--sdk",
-      sdk,
-      "swiftc",
-      "-O",
-      "-module-name",
-      "SimlockJail",
-      "-target",
-      triple(arch),
-    ];
-    args.push("-import-objc-header", join(jail, "private.h"), ...flags, join(jail, source));
-    const compiled = spawnSync("xcrun", [...args, "-o", slice], { stdio: "inherit" });
-    if (compiled.status === 0) slices.push(slice);
-  }
-  mkdirSync(dirname(output), { recursive: true });
-  const joined =
-    slices.length === 2 &&
-    spawnSync("xcrun", ["lipo", "-create", ...slices, "-output", output], { stdio: "inherit" })
-      .status === 0;
-  if (!joined) {
+function buildUniversalSwift(artifact) {
+  const slices = JAIL_CPUS.map((arch) => compileSlice(artifact, arch)).filter(Boolean);
+  if (!joinSlices(slices, artifact.output)) {
     console.warn(
-      `build-capture: could not build ${basename(output)} (is Xcode installed and selected?); ${what} will be unavailable`,
+      `build-capture: could not build ${basename(artifact.output)} (is Xcode installed and selected?); ${artifact.what} will be unavailable`,
     );
     return false;
   }
-  chmodSync(output, 0o755);
+  chmodSync(artifact.output, 0o755);
   return true;
 }
 
@@ -153,28 +170,11 @@ function buildSimulatorJail() {
     console.log("build-capture: not macOS, skipping the simulator jail");
     return;
   }
-  // why: iOS 16 is the oldest runtime the iOS driver leases, and macOS 14 the oldest Mac the
-  // capture programs run on.
-  const library = buildUniversalSwift({
-    output: join(dist, "jail/libsimlock-jail.dylib"),
-    what: "the simulator jail",
-    sdk: "iphonesimulator",
-    triple: (arch) => `${arch}-apple-ios16.0-simulator`,
-    source: "Jail.swift",
-    flags: ["-parse-as-library", "-emit-library"],
-  });
-  const program = buildUniversalSwift({
-    output: join(dist, "jail/simlock-jail"),
-    what: "the simulator jail's profile compiler",
-    sdk: "macosx",
-    triple: (arch) => `${arch}-apple-macos14.0`,
-    source: "main.swift",
-    flags: ["-lsandbox"],
-  });
+  const built = JAIL_ARTIFACTS.map((artifact) => buildUniversalSwift(artifact));
   // why: the profile is compiled per simulator on the worker, so it ships as text; it is of no
   // use without both of the others.
-  if (library && program) {
-    copyFileSync(join(root, "src/drivers/ios/jail/profile.sb"), join(dist, "jail/profile.sb"));
+  if (built.every(Boolean)) {
+    copyFileSync(join(JAIL_SOURCES, "profile.sb"), join(dist, "jail/profile.sb"));
   }
 }
 
