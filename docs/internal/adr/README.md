@@ -130,3 +130,4 @@ the status is stale.
 | [0095](0095-the-console-offers-phone-actions-on-a-worker-and-a-worker-lists-the-phones-it-could-enrol.md) | The console offers phone actions on a worker, and a worker lists the phones it could enrol | Accepted; extends 0037 §3 and narrows it for the Inbox, and narrows 0073 §5 |
 | [0096](0096-the-windows-unit-tests-run-in-three-shards-and-only-when-a-change-can-differ-on-windows.md) | The Windows unit tests run in three shards, and on a pull request only when its change can give another result on Windows | Accepted; narrows 0087 §1 |
 | [0097](0097-a-joined-worker-may-refuse-local-leases.md) | A joined worker may refuse local leases | Accepted; narrows 0005 requirement 12 and decision 9 |
+| [0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) | An Android worker may run several device backends, and Redroid is one | Accepted — not yet implemented; narrows 0084 §1 and 0092 §2 |
