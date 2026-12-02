@@ -1,5 +1,7 @@
 import { basename, dirname, join, posix } from "node:path";
+import { once } from "node:events";
 import { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
 
 import type { Filesystem } from "./filesystem.js";
 
@@ -68,6 +70,7 @@ export class TreeFormatError extends Error {
   }
 }
 
+const MAX_ENTRIES = 100_000;
 const MAX_NAME_BYTES = 255;
 const MAX_PATH_BYTES = 1024;
 const KINDS = new Set(["file", "directory", "symlink"]);
@@ -90,12 +93,26 @@ function checkEntry(name: string, type: string | null | undefined): void {
 }
 
 // why: a link is kept only when its target, read from the folder the link is in, stays inside the unpacked folder.
-function checkLink(name: string, folder: string, linkname: string): void {
+function linkStaysInside(folder: string, linkname: string): boolean {
   const target = posix.normalize(posix.join(folder, linkname));
-  if (linkname.startsWith("/") || target === ".." || target.startsWith("../")) {
+  return !(linkname.startsWith("/") || target === ".." || target.startsWith("../"));
+}
+
+function checkLink(name: string, folder: string, linkname: string): void {
+  if (!linkStaysInside(folder, linkname)) {
     throw new TreeEntryError(name, "is a link that leads outside the folder");
   }
 }
+
+type PackedEntry =
+  | {
+      readonly kind: "file";
+      readonly name: string;
+      readonly path: string;
+      readonly executable: boolean;
+    }
+  | { readonly kind: "directory"; readonly name: string }
+  | { readonly kind: "symlink"; readonly name: string; readonly target: string };
 
 /** why: `tar-stream` loads on the first call, so a command that never moves a folder never loads it. */
 export class NodeTreeArchive implements TreeArchive {
@@ -105,10 +122,130 @@ export class NodeTreeArchive implements TreeArchive {
     this.#filesystem = filesystem;
   }
 
-  async check(_path: string, _links: "refuse" | "skip"): Promise<void> {}
+  async check(path: string, links: "refuse" | "skip"): Promise<void> {
+    for await (const _entry of this.#entries(path, { links, top: false })) {
+      // why: the walk throws on the first entry that is refused; nothing else is asked of it here.
+    }
+  }
 
-  pack(_path: string, _options: PackOptions): ReadableStream<Uint8Array> {
-    return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+  pack(path: string, options: PackOptions): ReadableStream<Uint8Array> {
+    const iterator = this.#packed(path, options);
+    return new ReadableStream<Uint8Array>({
+      async cancel() {
+        await iterator.return(undefined);
+      },
+      async pull(controller) {
+        const next = await iterator.next();
+        if (next.done === true) controller.close();
+        else controller.enqueue(next.value);
+      },
+    });
+  }
+
+  // why: the tar is written as fast as the reader takes it; `entry.write` waits for `drain`, so a folder of any size is held one chunk at a time.
+  async *#packed(path: string, options: PackOptions): AsyncGenerator<Uint8Array, void> {
+    const { pack } = await import("tar-stream");
+    const archive = pack();
+    const writing = (async () => {
+      for await (const entry of this.#entries(path, options)) await this.#write(archive, entry);
+      archive.finalize();
+    })().catch((error: unknown) => archive.destroy(error as Error));
+    try {
+      for await (const chunk of archive) yield new Uint8Array(chunk as Buffer);
+    } finally {
+      archive.destroy();
+      await writing;
+    }
+  }
+
+  async #write(
+    archive: ReturnType<Awaited<typeof import("tar-stream")>["pack"]>,
+    entry: PackedEntry,
+  ): Promise<void> {
+    if (entry.kind !== "file") {
+      archive.entry(
+        entry.kind === "symlink"
+          ? { linkname: entry.target, name: entry.name, type: "symlink" }
+          : { mode: 0o755, name: entry.name, type: "directory" },
+      );
+      return;
+    }
+    const file = await this.#filesystem.openFile(entry.path);
+    try {
+      const sink = archive.entry({
+        mode: entry.executable ? 0o755 : 0o644,
+        name: entry.name,
+        size: file.size,
+        type: "file",
+      });
+      let sent = 0;
+      if (file.size > 0) {
+        for await (const chunk of file.read({ end: file.size - 1, start: 0 })) {
+          sent += chunk.byteLength;
+          if (!sink.write(chunk)) await once(sink, "drain");
+        }
+      }
+      if (sent !== file.size) {
+        throw new TreeEntryError(entry.name, "changed while it was read");
+      }
+      sink.end();
+      await finished(sink);
+    } finally {
+      await file.close();
+    }
+  }
+
+  // why: one walk decides what the folder holds, so `check` and `pack` refuse the same entries.
+  async *#entries(path: string, options: PackOptions): AsyncGenerator<PackedEntry, void> {
+    const counted = { entries: 0 };
+    const details = await this.#filesystem.stat(path);
+    if (details.kind === "file") {
+      const name = basename(path);
+      yield { executable: ((details.mode ?? 0) & EXECUTABLE) !== 0, kind: "file", name, path };
+      return;
+    }
+    yield* this.#folder(path, options.top ? basename(path) : "", options, counted);
+  }
+
+  async *#folder(
+    path: string,
+    prefix: string,
+    options: PackOptions,
+    counted: { entries: number },
+  ): AsyncGenerator<PackedEntry, void> {
+    const names = (await this.#filesystem.readdir(path)).sort();
+    if (names.length === 0 && prefix !== "") yield { kind: "directory", name: prefix };
+    for (const child of names) {
+      const name = prefix === "" ? child : `${prefix}/${child}`;
+      const childPath = join(path, child);
+      checkEntry(name, undefined);
+      counted.entries += 1;
+      if (counted.entries > MAX_ENTRIES) {
+        throw new TreeEntryError(name, `is over the limit of ${String(MAX_ENTRIES)} entries`);
+      }
+      const details = await this.#filesystem.lstat(childPath);
+      if (details.kind === "directory") {
+        yield* this.#folder(childPath, name, options, counted);
+      } else if (details.kind === "file") {
+        yield {
+          executable: (details.mode & EXECUTABLE) !== 0,
+          kind: "file",
+          name,
+          path: childPath,
+        };
+      } else if (details.kind === "symlink") {
+        const target = await this.#filesystem.readlink(childPath);
+        if (!linkStaysInside(dirname(name), target)) {
+          if (options.links === "refuse") {
+            throw new TreeEntryError(name, "is a link that leads outside the folder");
+          }
+          continue;
+        }
+        yield { kind: "symlink", name, target };
+      } else if (options.links === "refuse") {
+        throw new TreeEntryError(name, "is not a file, folder or link");
+      }
+    }
   }
 
   async unpack(

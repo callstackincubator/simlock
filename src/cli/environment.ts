@@ -16,6 +16,7 @@ import type {
   LaunchedDaemon,
   ParentWatch,
   ParentWatchHandle,
+  TreeArchive,
 } from "../ports/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
@@ -31,6 +32,31 @@ const STARTING_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 // why: the daemon bounds its own startup read at STARTUP_READ_LIMIT_MS, so the CLI waits past it before it calls a daemon that is still starting stuck.
 const STARTING_WAIT_EXTRA_MS = 30_000;
+
+// why: the archive adapter, and `tar-stream` behind it, load on the first folder a command moves.
+function lazyArchive(filesystem: Filesystem): TreeArchive {
+  let loaded: Promise<TreeArchive> | undefined;
+  const archive = (): Promise<TreeArchive> =>
+    (loaded ??= import("../ports/index.js").then(
+      ({ NodeTreeArchive }) => new NodeTreeArchive(filesystem),
+    ));
+  return {
+    check: async (path, links) => (await archive()).check(path, links),
+    pack: (path, options) => {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      return new ReadableStream<Uint8Array>({
+        cancel: async (reason) => reader?.cancel(reason),
+        pull: async (controller) => {
+          reader ??= (await archive()).pack(path, options).getReader();
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        },
+      });
+    },
+    unpack: async (root, stream, options) => (await archive()).unpack(root, stream, options),
+  };
+}
 
 // why: the adapter loads on the first transfer, so a command that moves no file never loads node:http for it.
 function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient {
@@ -497,6 +523,7 @@ export function buildCliEnvironment(
       },
     },
     httpStream: httpStreamOf(ports.httpStream),
+    archive: ports.archive ?? lazyArchive(filesystem),
     ...tcpPorts(ports),
     ...callerAdbPorts(ports, env),
     ...(env.SIMLOCK_BASELINE === undefined ? {} : { baselineFromEnv: env.SIMLOCK_BASELINE }),

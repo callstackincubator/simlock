@@ -8,8 +8,18 @@ import {
   withHelpHint,
 } from "../args.js";
 import { connectDaemonClient, checkedFarm } from "../connect.js";
-import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/index.js";
-import type { HttpStreamAnswer, HttpStreamRequest, TimerHandle } from "../../ports/index.js";
+import {
+  ERROR_TABLE,
+  isSimlockError,
+  LEASE_FILE_NAME_PATTERN,
+  SimlockError,
+} from "../../contract/index.js";
+import {
+  TreeEntryError,
+  type HttpStreamAnswer,
+  type HttpStreamRequest,
+  type TimerHandle,
+} from "../../ports/index.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
 
@@ -181,19 +191,17 @@ async function transfer<T>(
   }
 }
 
-async function localFile(environment: Environment, path: string): Promise<string> {
+async function localFile(
+  environment: Environment,
+  path: string,
+): Promise<{ readonly absolute: string; readonly kind: "file" | "directory" }> {
   const absolute = resolve(environment.workingDirectory, path);
-  let kind: "file" | "directory";
   try {
-    kind = (await environment.filesystem.stat(absolute)).kind;
+    return { absolute, kind: (await environment.filesystem.stat(absolute)).kind };
   } catch (error: unknown) {
     if ((error as { code?: unknown }).code === "ENOENT") throw new UsageError(`No file ${path}`);
     throw error;
   }
-  if (kind === "directory") {
-    throw new UsageError(`${path} is a folder; a folder cannot be uploaded yet (#1636)`);
-  }
-  return absolute;
 }
 
 function filesArgs(argv: readonly string[], environment: Environment, extra: object = {}) {
@@ -217,9 +225,10 @@ async function runPut(argv: readonly string[], context: CommandContext): Promise
   const path = requiredPositional(values.positionals, "a file to upload");
   const name = typeof values.name === "string" ? values.name : basename(path);
   await farmOf(environment);
-  const absolute = await localFile(environment, path);
+  const local = await localFile(environment, path);
+  if (local.kind === "directory") return runPutFolder(context, values.lease, path, name, local);
   const folder = await folderOf(context, values.lease);
-  const file = await environment.filesystem.openFile(absolute);
+  const file = await environment.filesystem.openFile(local.absolute);
   try {
     return await transfer(environment, folder, async (active) => {
       const answered = await send(environment, folder, active, {
@@ -228,18 +237,57 @@ async function runPut(argv: readonly string[], context: CommandContext): Promise
         method: "PUT",
         url: fileRoute(folder, name),
       });
-      const reply = JSON.parse(await new Response(answered.body).text()) as {
-        name: string;
-        size: number;
-      };
-      environment.stdout.write(
-        `${JSON.stringify({ lease: folder.leaseId, name: reply.name, size: reply.size })}\n`,
-      );
-      return 0;
+      return printStored(environment, folder, answered);
     });
   } finally {
     await file.close();
   }
+}
+
+async function printStored(
+  environment: Environment,
+  folder: Folder,
+  answered: HttpStreamAnswer,
+): Promise<number> {
+  const reply = JSON.parse(await new Response(answered.body).text()) as {
+    kind?: string;
+    name: string;
+    size: number;
+  };
+  environment.stdout.write(
+    `${JSON.stringify({ lease: folder.leaseId, name: reply.name, size: reply.size, kind: reply.kind })}\n`,
+  );
+  return 0;
+}
+
+async function runPutFolder(
+  context: CommandContext,
+  leaseFlag: unknown,
+  path: string,
+  name: string,
+  local: { readonly absolute: string },
+): Promise<number> {
+  const { environment } = context;
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold; pass --name`);
+  }
+  await environment.archive.check(local.absolute, "refuse").catch((error: unknown) => {
+    throw entryFailure(path, error);
+  });
+  const folder = await folderOf(context, leaseFlag);
+  return transfer(environment, folder, async (active) => {
+    const answered = await send(environment, folder, active, {
+      body: environment.archive.pack(local.absolute, { links: "refuse", top: false }),
+      method: "PUT",
+      url: `${fileRoute(folder, name)}/folder`,
+    });
+    return printStored(environment, folder, answered);
+  });
+}
+
+// why: an entry the walk refuses is a usage error; what else fails there is this machine's disk.
+function entryFailure(path: string, error: unknown): unknown {
+  return error instanceof TreeEntryError ? new UsageError(`${path}: ${error.message}`) : error;
 }
 
 async function runGet(argv: readonly string[], context: CommandContext): Promise<number> {

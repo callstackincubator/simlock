@@ -7,6 +7,7 @@ import {
   FakeClock,
   FakeHttpJsonClient,
   FakeHttpStreamClient,
+  NodeTreeArchive,
   FakeParentWatch,
   FakeTcpListenerFactory,
   FakeTcpStreamConnector,
@@ -91,6 +92,7 @@ describe("CLI: simlock lease while it connects", () => {
       webSocket: new FakeWebSocketClientConnector(),
       httpJson: new FakeHttpJsonClient(),
       httpStream: new FakeHttpStreamClient(),
+      archive: new NodeTreeArchive(new MemoryFilesystem()),
       tcpListeners: new FakeTcpListenerFactory(),
       tcpStreams: new FakeTcpStreamConnector(),
     };

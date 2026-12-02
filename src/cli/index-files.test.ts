@@ -110,7 +110,7 @@ describe("CLI: simlock files", () => {
     let uploaded = "";
     const put = await files(["files", "put", "app-debug.apk"], async (request) => {
       uploaded = await drain(request);
-      return answer(201, { name: "app-debug.apk", size: 9 });
+      return answer(201, { kind: "file", name: "app-debug.apk", size: 9 });
     });
     expect(put.code).toBe(0);
     expect(put.stream.requests).toEqual([
@@ -118,6 +118,7 @@ describe("CLI: simlock files", () => {
     ]);
     expect(uploaded).toBe("apk-bytes");
     expect(JSON.parse(put.output.stdout)).toEqual({
+      kind: "file",
       lease: "lse_1",
       name: "app-debug.apk",
       size: 9,
@@ -303,7 +304,6 @@ describe("CLI: simlock files", () => {
 
     const refused: [string, readonly string[], string, Options?][] = [
       ["a missing local file", ["put", "nothing.apk"], "No file nothing.apk"],
-      ["a folder", ["put", "build"], "build is a folder; a folder cannot be uploaded yet (#1636)"],
       [
         "local mode",
         ["put", "app-debug.apk"],
