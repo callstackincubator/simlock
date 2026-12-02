@@ -546,13 +546,24 @@ describe("startDaemon restart", () => {
       const daemon = await startRestartable(role, launcher);
 
       const first = await daemon.dispatch("daemon.restart", {}, operator);
+      const second = await daemon.dispatch("daemon.restart", {}, operator);
 
-      outcomes.push({ role, first, launches: launcher.launches.length });
+      outcomes.push({ role, first, second, launches: launcher.launches.length });
       expect(launcher.launches[0]).toMatchObject({ restart: true, role, pid: process.pid });
     }
     expect(outcomes).toEqual([
-      { role: "worker", first: { restarting: true }, launches: 1 },
-      { role: "gateway", first: { restarting: true }, launches: 1 },
+      {
+        role: "worker",
+        first: { restarting: true },
+        second: { restarting: true },
+        launches: 1,
+      },
+      {
+        role: "gateway",
+        first: { restarting: true },
+        second: { restarting: true },
+        launches: 1,
+      },
     ]);
   });
 });
