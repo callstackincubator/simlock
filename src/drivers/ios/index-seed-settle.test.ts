@@ -12,6 +12,7 @@ import {
 import { promiseState } from "../../test-support/promise-state.js";
 import { plantReadySeed, plantSource, memorySourceDatabase } from "./testing.js";
 import { IosSimctlDriver } from "./index.js";
+import { jail, platformCalls, plantJailFiles, sandboxedConfig } from "./test-jail.js";
 import {
   deviceHubDisable,
   deviceHubEdit,
@@ -130,6 +131,8 @@ interface SettleCase {
   readonly settledAfterMs: number;
   /** why: every read of the process table fails, so nothing is ever observed. */
   readonly readsFail?: boolean;
+  /** why: the worker has `ios.sandbox` on: a settle's copy still boots with no jail key and no check (ADR 0103 section 1). */
+  readonly sandboxed?: true;
 }
 
 const quiet = () => 3;
@@ -147,6 +150,11 @@ const settleCases: readonly SettleCase[] = [
   {
     ...quietCase("idle at 180 s, the copy marked and its clipboard sync off"),
     world: defaultWorld,
+  },
+  {
+    ...quietCase("idle at 180 s on a sandboxed worker: the copy boots with no jail key"),
+    sandboxed: true,
+    world: simlockWorld,
   },
   {
     copyCpu: (nowMs) => (Math.min(nowMs, 790_000) / 1_000) * 2,
@@ -174,7 +182,15 @@ const settleCases: readonly SettleCase[] = [
 
 describe("IosSimctlDriver settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
-    for (const { name, world, copyCpu, reason, settledAfterMs, readsFail } of settleCases) {
+    for (const {
+      name,
+      world,
+      copyCpu,
+      reason,
+      settledAfterMs,
+      readsFail,
+      sandboxed,
+    } of settleCases) {
       const hub = (command: string) =>
         world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
       const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
@@ -187,6 +203,7 @@ describe("IosSimctlDriver settleSeed", () => {
       });
       const filesystem = new MemoryFilesystem();
       if (!world.isDefault) await plantManagedDevice(filesystem);
+      if (sandboxed === true) await plantJailFiles(filesystem);
       await plantLaunchServices(filesystem, `${world.devicesDir}/${copyUdid}`);
       await plantLaunchServices(filesystem, `${world.sourcesSet}/${settledUdid}`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
@@ -195,6 +212,7 @@ describe("IosSimctlDriver settleSeed", () => {
       const rowsAtOldDelete: unknown[] = [];
       const markedAtBoot: Promise<boolean>[] = [];
       const runner = new ScriptedProcessRunner([
+        ...(sandboxed === true ? platformCalls() : []),
         {
           match: inSources("clone", seedUdid, "simlock-device-1", world.devicesDir),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
@@ -228,6 +246,7 @@ describe("IosSimctlDriver settleSeed", () => {
       const table = new FakeProcessTable();
       const driver = await IosSimctlDriver.create({
         clock,
+        ...(sandboxed === true ? { config: sandboxedConfig, jail } : {}),
         coreSimulatorRoot,
         database,
         driverConfig: world.config,
@@ -256,6 +275,17 @@ describe("IosSimctlDriver settleSeed", () => {
       );
 
       const label = `${world.label}, ${name}`;
+      const copyBoot = runner.calls.find((call) => call.args.includes("boot"));
+      expect(
+        copyBoot?.options.env,
+        `${label}: the copy's boot carries no jail key`,
+      ).toBeUndefined();
+      expect(
+        runner.calls
+          .map((call) => call.command)
+          .filter((command) => command.endsWith("simlock-jail")),
+        `${label}: nothing compiles or checks the copy`,
+      ).toEqual([]);
       await expect(settle, label).resolves.toEqual({
         reason,
         settledAfterMs,

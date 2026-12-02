@@ -115,6 +115,42 @@ describe("discoverDrivers", () => {
     });
   });
 
+  it("refuses a sandboxed worker's iOS on a Mac the sandbox was not checked on, as the driver.sandbox-rejected payload EVENTS.md documents, and logs it", async () => {
+    const sink = new MemoryLogSink();
+    const { drivers, rejections } = await discoverIos({
+      iosConfig: {
+        ...iosDriverConfig.defaults,
+        sandbox: { enabled: true, reversePorts: [8081] },
+      },
+      processRunner: new ScriptedProcessRunner([
+        {
+          match: { command: "sysctl", args: ["-n", "hw.optional.arm64"] },
+          result: { code: 0, stderr: "", stdout: "0\n" },
+        },
+      ]),
+      sink,
+    });
+
+    expect(drivers.some((driver) => driver.platform === "ios")).toBe(false);
+    expect(rejections).toEqual([
+      {
+        event: "driver.sandbox-rejected",
+        passthroughTools: ["simctl", "devicectl"],
+        payload: {
+          detail: "the iOS sandbox runs on Apple silicon only",
+          platform: "ios",
+          reason: "not-apple-silicon",
+        },
+        platform: "ios",
+        reason: "not-apple-silicon",
+        summary: "the iOS sandbox runs on Apple silicon only",
+      },
+    ]);
+    expect(sink.records.map((record) => record.message)).toContain(
+      "Skipped iOS driver: sandbox rejected",
+    );
+  });
+
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
     // why: Anything that is not an `OwnedRootError` is a bug rather than a fail-closed
     // decision, and swallowing it would hide it behind a silently missing platform.

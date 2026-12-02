@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EventBus } from "../bus/index.js";
 import {
@@ -10,6 +10,7 @@ import {
   type Platform,
   type PrerequisiteCheck,
   OwnedRootError,
+  SandboxRejectedError,
 } from "../core/index.js";
 import {
   AdbServerUnavailableError,
@@ -53,6 +54,9 @@ import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
 const PACKAGED_SCREEN_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-screen-capture", import.meta.url),
 );
+
+// why: the build puts the simulator jail's three files here (ADR 0103); a checkout that did not build them has none, and a sandboxed worker then refuses iOS (`missing-files`).
+const PACKAGED_JAIL = fileURLToPath(new URL("../jail", import.meta.url));
 
 const PACKAGED_DEVICE_CAPTURE = fileURLToPath(
   new URL("../bin/simlock-device-capture", import.meta.url),
@@ -203,6 +207,12 @@ async function discoverIosDriver(
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
       logger: logger.child("ios"),
+      jail: {
+        baseEnvironment: process.env,
+        directory: PACKAGED_JAIL,
+        home: homedir(),
+        leaseFilesRoot: join(options.simlockHome, "lease-files"),
+      },
       logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
       onSilenceFailed: logSilenceFailure(logger),
       onWindowFailed: logWindowFailure(logger),
@@ -223,6 +233,7 @@ async function discoverIosDriver(
         });
       },
       processRunner: options.processRunner,
+      processSupervisor: options.processSupervisor,
       ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
       simlockHome: options.simlockHome,
       tcpListener: new NodeTcpListenerFactory(),
@@ -238,6 +249,13 @@ async function discoverIosDriver(
     logger.info("Discovered driver", { platform: "ios" });
     return { driver };
   } catch (error: unknown) {
+    if (error instanceof SandboxRejectedError) {
+      logger.error("Skipped iOS driver: sandbox rejected", {
+        reason: error.reason,
+        summary: error.message,
+      });
+      return { rejection: sandboxRejection(error, IOS_PASSTHROUGH_TOOLS) };
+    }
     if (!(error instanceof OwnedRootError)) {
       throw error;
     }
@@ -358,6 +376,21 @@ function rootRejection(
     event: "driver.root-rejected",
     passthroughTools,
     payload: { platform: error.platform, reason: error.reason, root: error.path },
+    platform: error.platform,
+    reason: error.reason,
+    summary: error.message,
+  };
+}
+
+/** why: the payload is the wire contract of `driver.sandbox-rejected`; `detail` is the summary `doctor` prints, bounded by the contract. */
+function sandboxRejection(
+  error: SandboxRejectedError,
+  passthroughTools: readonly string[],
+): DriverRejection {
+  return {
+    event: "driver.sandbox-rejected",
+    passthroughTools,
+    payload: { detail: error.message.slice(0, 200), platform: "ios", reason: error.reason },
     platform: error.platform,
     reason: error.reason,
     summary: error.message,

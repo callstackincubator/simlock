@@ -104,8 +104,21 @@ Service problems (`Service: not loaded`, `Service: broken`, `SERVICE_FAILED`): s
 | `invalid-device-set` | `drivers.ios.deviceSet` is not `simlock` or `default`; or it is `default` and `drivers.ios.deviceRoot` is set too; or `ios.simulator.headless` is `false` without `drivers.ios.deviceSet` set to `default`. | Fix the keys. See [Watch iOS simulators in a window](/simlock/docs/worker/change-a-setting#watch-ios-simulators-in-a-window). |
 | `device-set-changed` | You switched device sets while simulators were left in the old one. | Follow the steps the message lists. See [iOS device sets](/simlock/docs/concepts/ios-device-sets). |
 | A folder reason, such as `missing-marker` or `wrong-permissions` | Simlock refused the device folder. | See [Move the device folders](/simlock/docs/worker/free-disk#move-the-device-folders). |
+| `not-apple-silicon` | `ios.sandbox.enabled` is on and this Mac is not Apple silicon. The sandbox was checked on Apple silicon only. | Turn `ios.sandbox.enabled` off, or use an Apple silicon Mac. |
+| `unchecked-macos` | `ios.sandbox.enabled` is on and the macOS major is not 26, or `sw_vers` could not be read. | Turn `ios.sandbox.enabled` off, or run macOS 26. |
+| `unchecked-xcode` | `ios.sandbox.enabled` is on and the selected Xcode's major is not 27, or `xcodebuild -version` could not be read. | Turn `ios.sandbox.enabled` off, or select Xcode 27 with `xcode-select`. |
+| `missing-files` | `ios.sandbox.enabled` is on and the build has no `dist/jail/` files (`simlock-jail`, `libsimlock-jail.dylib`, `profile.sb`). They are built on a Mac with Xcode. | Install a Simlock built on a Mac with Xcode, then restart the daemon. |
+| `device-set` | `ios.sandbox.enabled` is on and `drivers.ios.deviceSet` is `default`. Xcode's own set can boot a simulator without the sandbox, and so does `ios.simulator.headless: false`. | Set `drivers.ios.deviceSet` to `simlock` and `ios.simulator.headless` to `true`, or turn the sandbox off. |
 
 Restart the daemon after a fix.
+
+## A sandboxed simulator is refused
+
+**Symptom.** With `ios.sandbox.enabled` on, an iOS lease fails with `the sandbox did not take on <udid>: ...` or `could not compile the sandbox for <udid>: ...`, or a lease ends with `device.recovery-failed` and reason `unsandboxed`.
+
+**Cause.** Simlock checks that a simulator's root process and every process under it run inside the sandbox before it grants the simulator. A simulator that fails the check is shut down and deleted, never leased. A leased simulator found running without its sandbox, for example one booted by hand, loses its lease and is deleted.
+
+**Fix.** Read the text after the colon. `no launchd_sim found` or `not sandboxed` means the sandbox did not take: restart the daemon and lease again, and if it repeats, check that the Mac and Xcode are the ones [`doctor`](#check-the-machine-with-doctor) accepts. A compile error means the build's `profile.sb` does not suit this macOS.
 
 ## A lease waits and never starts
 
