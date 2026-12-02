@@ -705,11 +705,13 @@ export class MemoryFilesystem implements Filesystem {
     const occupant = this.#entries.get(to);
 
     if (occupant !== undefined) {
-      if (occupant.kind !== "directory" || moved.kind !== "directory") {
+      // why: POSIX replaces a file with a file in one step, as the real adapter's rename does.
+      const replacesFile = occupant.kind === "file" && moved.kind === "file";
+      if (!replacesFile && (occupant.kind !== "directory" || moved.kind !== "directory")) {
         throw errnoError("ENOTDIR", `Not a directory: ${to}`);
       }
 
-      if ((await this.readdir(to)).length > 0) {
+      if (!replacesFile && (await this.readdir(to)).length > 0) {
         throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
       }
     }

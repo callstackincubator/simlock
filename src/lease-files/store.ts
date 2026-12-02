@@ -326,6 +326,14 @@ export class LeaseFolders {
         }),
       );
       for (const held of sameName(await this.#names(grant, true), name)) {
+        // why: the rename replaces a file of the exact name in one step, so the name never answers 404 in between.
+        if (
+          kind === "file" &&
+          held === name &&
+          (await filesystem.lstat(join(folder, held))).kind === "file"
+        ) {
+          continue;
+        }
         await filesystem.rm(join(folder, held));
       }
       if (state.ended) throw unknownLease(grant);

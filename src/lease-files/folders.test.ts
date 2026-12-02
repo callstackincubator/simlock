@@ -265,6 +265,17 @@ describe("a folder put to a lease's files", () => {
     const streamed = await put("streamed", big);
     const full = await putTar("full", [{ content: "f", name: "f" }]);
     const second = await put("BUSY", big);
+    const fileOverFolder = await put("Busy", "x", "file");
+    // why: the in-memory filesystem shows a file only once its body ends, so the write call is what shows the upload running.
+    const writing = vi.spyOn(filesystem, "writeFileStream");
+    const busyFile = new TransformStream<Uint8Array>();
+    const firstFile = put("busy-file", busyFile.readable, "file");
+    const fileWriter = busyFile.writable.getWriter();
+    await fileWriter.write(new Uint8Array(1));
+    await vi.waitFor(() => expect(writing).toHaveBeenCalledTimes(1));
+    const folderOverFile = await put("BUSY-FILE", big);
+    await fileWriter.close();
+    await firstFile;
     await writer.close();
     await first;
 
@@ -286,7 +297,38 @@ describe("a folder put to a lease's files", () => {
     expect(await full.json()).toMatchObject({ error: { code: "LEASE_FILES_FULL" } });
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ error: { code: "FILE_BUSY", name: "BUSY" } });
-    expect((await filesystem.readdir(await at())).sort()).toEqual(["held"]);
+    expect(fileOverFolder.status).toBe(409);
+    expect(await fileOverFolder.json()).toMatchObject({
+      error: { code: "FILE_BUSY", name: "Busy" },
+    });
+    expect(folderOverFile.status).toBe(409);
+    expect(await folderOverFile.json()).toMatchObject({
+      error: { code: "FILE_BUSY", name: "BUSY-FILE" },
+    });
+    expect((await filesystem.readdir(await at())).sort()).toEqual(["busy-file", "held"]);
+  });
+
+  it("keeps answering with the old file under its exact name until a file put replaces it, and removes the other spellings and a folder of that name first", async () => {
+    const { at, call, filesystem, put, putTar } = rig();
+    await put("a.txt", "old", "file");
+    await put("A.TXT", "other", "file");
+    await putTar("b.txt", [{ content: "in", name: "f" }]);
+    const rename = filesystem.rename.bind(filesystem);
+    const during: { name: string; status: number; body: string }[] = [];
+    vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
+      const name = to.slice(to.lastIndexOf("/") + 1);
+      const answer = await call("GET", name);
+      during.push({ body: await answer.text(), name, status: answer.status });
+      await rename(from, to);
+    });
+
+    await put("A.TXT", "new", "file");
+    await put("b.txt", "now a file", "file");
+
+    expect(during.slice(0, 1)).toEqual([{ body: "other", name: "A.TXT", status: 200 }]);
+    expect((await filesystem.readdir(await at())).sort()).toEqual(["A.TXT", "b.txt"]);
+    expect(await filesystem.readFile(await at("A.TXT"))).toBe("new");
+    expect(await filesystem.readFile(await at("b.txt"))).toBe("now a file");
   });
 
   it("is refused when the disk is low, when no byte arrives for 330 s, or when the lease ends during it, and nothing of it stays", async () => {
