@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -75,7 +75,9 @@ describe.skipIf(
       );
       expect(listing, "an app in the simulator must not list the worker's home").toBe("refused");
 
-      const daemons = await output("pgrep", ["-f", `--simlock-home=${env.home}`]);
+      // why: the supervisor puts the resolved home in the daemon's command line, and /tmp is a link to /private/tmp on macOS.
+      const resolvedHome = await realpath(env.home);
+      const daemons = await output("pgrep", ["-f", "--", `--simlock-home=${resolvedHome}`]);
       const environments = await Promise.all(
         daemons
           .split("\n")
