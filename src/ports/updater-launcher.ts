@@ -45,7 +45,9 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
         process.execPath,
         [
           options.entry,
-          ...(options.restart === true ? [] : ["--from", options.from, "--to", options.to]),
+          ...(options.restart === true
+            ? ["--restart"]
+            : ["--from", options.from, "--to", options.to]),
           "--pid",
           String(options.pid),
           ...(options.role === "gateway" ? ["--gateway"] : []),
