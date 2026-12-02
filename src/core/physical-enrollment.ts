@@ -148,7 +148,6 @@ export class PhysicalEnrollment {
     }
   }
 
-  // fallow-ignore-next-line unused-class-member -- called through the dispatcher's enrollment port.
   async remove(id: string): Promise<PhysicalDevice> {
     return this.options.decisions.run(() => {
       const existing = this.#enrolled(id);
