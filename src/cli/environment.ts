@@ -33,7 +33,7 @@ const STARTING_FAILURE_CODES: ReadonlySet<string> = new Set([
 // why: the daemon bounds its own startup read at STARTUP_READ_LIMIT_MS, so the CLI waits past it before it calls a daemon that is still starting stuck.
 const STARTING_WAIT_EXTRA_MS = 30_000;
 
-// why: the archive adapter, and `tar-stream` behind it, load on the first folder a command moves.
+// why: the archive adapter, and the tar package behind it, load on the first folder a command moves.
 function lazyArchive(filesystem: Filesystem): TreeArchive {
   let loaded: Promise<TreeArchive> | undefined;
   const archive = (): Promise<TreeArchive> =>

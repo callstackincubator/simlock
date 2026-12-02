@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock, MemoryFilesystem, NodeTreeArchive, NoopLogger } from "../ports/index.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "./index.js";
 
@@ -264,9 +265,12 @@ describe("a folder put to a lease's files", () => {
     await vi.waitFor(async () =>
       expect(await quiet.filesystem.readdir(await quiet.at())).toContain(".upload-u0"),
     );
+    const settled = promiseState(stalled);
     clock.advance(329_999);
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled.state, "after 329.999 s with no byte").toBe("pending");
     clock.advance(1);
+    await vi.waitFor(() => expect(settled.state, "after 330 s with no byte").toBe("fulfilled"));
     const stalledAnswer = await stalled;
     expect(stalledAnswer.status).toBe(408);
     expect(await stalledAnswer.json()).toMatchObject({ error: { code: "UPLOAD_STALLED" } });

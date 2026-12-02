@@ -5,6 +5,7 @@ import { finished } from "node:stream/promises";
 import type { Entry } from "tar-stream";
 
 import type { Filesystem, PathDetails } from "./filesystem.js";
+import { errorMessage } from "../shared/index.js";
 
 export interface UnpackOptions {
   readonly links: "refuse" | "skip";
@@ -289,7 +290,7 @@ export class NodeTreeArchive implements TreeArchive {
       return await this.#writeEntries(root, extractor, parsing);
     } catch (error: unknown) {
       if (error === bodyError || !parsing.has(error)) throw error;
-      throw new TreeFormatError(error instanceof Error ? error.message : String(error));
+      throw new TreeFormatError(errorMessage(error));
     }
   }
 

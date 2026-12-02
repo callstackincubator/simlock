@@ -25,7 +25,7 @@ Lazy loading:
   the MCP server only `simlock tunnel` and a remote typed client (`url` and `token`) load it.
 - `sqlite.ts` is the only file that names `node:sqlite`, loaded with a dynamic `import()` on first
   open. On a Node without it `open` throws `SqliteUnavailableError`.
-- `tree-archive.ts` is the only file that names `tar-stream`, loaded with a dynamic `import()` on the first `unpack`. Links are made after every file.
+- `tree-archive.ts` is the only file that names `tar-stream`, loaded with a dynamic `import()` on the first `pack` or `unpack`; `check` never loads it. Links are made after every file.
 - `filterSqliteExperimentalWarning` drops Node's one SQLite `ExperimentalWarning` and no other. A
   process calls it before its first open.
 
