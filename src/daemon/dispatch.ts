@@ -358,6 +358,8 @@ async function dispatchSteps<Op extends OperationName>(
   const isQuery = operation === "daemon.update" && (input as { query?: boolean }).query === true;
   if (operation !== "status.get" && !isQuery) {
     await pipeline.awaitReady?.();
+    // why: the wait can outlast the scope's lease, and renew and release forward only the lease id, so the grant is checked again once the daemon is ready.
+    refuseEndedScope(session, pipeline);
   }
 
   const output = await handler(input as never, session);

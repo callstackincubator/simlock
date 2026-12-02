@@ -17,6 +17,8 @@ async function twoLeases() {
   return { ...built, first, second };
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
 describe("Dispatcher: a handover identity", () => {
   it("runs the allowlist on its own lease only, and refuses everything else with the scope refusal", async () => {
     const { dispatcher, clock, first, second } = await twoLeases();
@@ -115,5 +117,52 @@ describe("Dispatcher: a handover identity", () => {
       code: "UNAUTHENTICATED",
       message: "Unknown bearer token",
     });
+  });
+
+  // why: the scope check must hold after the wait for a converging daemon, which needs a dispatcher whose readiness this test holds open, so it cannot extend the test above.
+  it("refuses a call parked behind a converging daemon when its lease ended and was granted again under the same id during the wait", async () => {
+    let gate: Promise<void> | undefined;
+    const { dispatcher, clock } = await buildDispatcher({
+      awaitReady: () => {
+        const parked = gate;
+        gate = undefined;
+        return parked ?? Promise.resolve();
+      },
+    });
+    const owner = session({ principal: "tok_owner" });
+    const request = {
+      leaseId: "lse_chosen",
+      model: "iPhone 17 Pro",
+      osVersion: "26.5",
+      platform: "ios",
+      requesterId: "a",
+    } as const;
+    const first = (await dispatcher.dispatch("lease.request", request, owner)) as {
+      lease: { grantedAt: number };
+    };
+    const handover = session({
+      principal: "tok_owner",
+      via: "handover",
+      scope: { leaseId: "lse_chosen", handoverId: "hov_1", grantedAt: first.lease.grantedAt },
+    });
+
+    let open = (): void => undefined;
+    gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const parked = dispatcher.dispatch("lease.release", { leaseId: "lse_chosen" }, handover);
+    const outcome = parked.then(
+      () => "released",
+      (error: unknown) => (error as { code: string }).code,
+    );
+    await dispatcher.dispatch("lease.release", { leaseId: "lse_chosen" }, owner).catch(() => {});
+    clock.advance(DAY_MS + 1);
+    await dispatcher.dispatch("lease.request", request, owner);
+    open();
+
+    await expect(outcome).resolves.toBe("UNAUTHENTICATED");
+    await expect(
+      dispatcher.dispatch("lease.get", { leaseId: "lse_chosen" }, owner),
+    ).resolves.toMatchObject({ lease: { id: "lse_chosen" } });
   });
 });
