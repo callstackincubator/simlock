@@ -1017,6 +1017,27 @@ describe("parseUpdaterArgs", () => {
       parsed: { from: "0.3.0", to: "1".repeat(64), pid: 7, role: "worker" },
     },
     {
+      name: "a worker's restart",
+      argv: ["--restart", "--pid", "4242"],
+      parsed: { restart: true, pid: 4242, role: "worker" },
+    },
+    {
+      name: "a gateway's restart",
+      argv: ["--restart", "--pid", "7", "--gateway"],
+      parsed: { restart: true, pid: 7, role: "gateway" },
+    },
+    {
+      name: "a restart with --from",
+      argv: ["--restart", "--from", "0.3.0", "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a restart with --to",
+      argv: ["--restart", "--to", "0.4.0", "--pid", "7"],
+      parsed: undefined,
+    },
+    { name: "a restart with no pid", argv: ["--restart"], parsed: undefined },
+    {
       name: "an argument it does not know",
       argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--force"],
       parsed: undefined,
