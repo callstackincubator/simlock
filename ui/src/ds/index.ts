@@ -18,7 +18,6 @@ export {
   type SettingEdit,
   type SettingInput,
   type Settler,
-  type Settling,
 } from "./setting-dialog";
 export { Drawer } from "./drawer";
 export { Bars, ChartPanel, MinuteChart, MinuteTable } from "./chart";

@@ -62,15 +62,19 @@ function checkOf(kind: SettingsRow["kind"]): (typed: string) => Checked {
   }
 }
 
+function textOf(value: unknown, kind: SettingsRow["kind"]): string {
+  if (value === undefined) return "";
+  if (typeof value === "string") return value;
+  return kind === "json" ? JSON.stringify(value, null, 2) : String(value);
+}
+
 // why: the field starts with the value as the operator would type it: a string as it is, anything
 // else as JSON, a switch as `true` or `false`.
 function initialOf(row: SettingsRow): string {
   const value = row.saved ?? row.running;
   if (row.kind === "boolean") return String(value === true);
   if (row.kind === "enum") return typeof value === "string" ? value : (row.values?.[0] ?? "");
-  if (value === undefined) return "";
-  if (typeof value === "string") return value;
-  return row.kind === "json" ? JSON.stringify(value, null, 2) : String(value);
+  return textOf(value, row.kind);
 }
 
 const SAVE = { busy: "Saving…", confirm: "Save" } as const;
@@ -187,16 +191,23 @@ export function settingsView(answer: SettingsAnswer): SettingsView {
   };
 }
 
-function settingRows(rows: readonly SettingsRow[]): readonly SettingRowView[] {
-  return rows.map((row) => ({
+function optionalParts(row: SettingsRow): Partial<SettingRowView> {
+  const editable = !row.machineOnly && !FLEET_KEYS.includes(row.key);
+  return {
     ...(row.machineOnly && row.running !== undefined
       ? { copyValue: show(row.saved ?? row.running) }
       : {}),
-    ...(row.machineOnly || FLEET_KEYS.includes(row.key) ? {} : { edit: editAction(row) }),
     ...(row.secret ? {} : { default: `default ${show(row.default)}` }),
+    ...(editable ? { edit: editAction(row) } : {}),
+    ...(row.pending && !row.secret ? { saved: `Saved: ${show(row.saved)}` } : {}),
+  };
+}
+
+function settingRows(rows: readonly SettingsRow[]): readonly SettingRowView[] {
+  return rows.map((row) => ({
+    ...optionalParts(row),
     id: row.key,
     key: row.key,
-    ...(row.pending && !row.secret ? { saved: `Saved: ${show(row.saved)}` } : {}),
     section: row.key.split(".")[0] ?? row.key,
     value: valueOf(row),
     when: whenOf(row),

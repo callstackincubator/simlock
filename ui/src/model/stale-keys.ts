@@ -14,6 +14,20 @@ function hasLeaseId(payload: unknown): boolean {
   return typeof (payload as { readonly leaseId?: unknown }).leaseId === "string";
 }
 
+function staleKeysByPrefix(name: string, payload: unknown): readonly StaleKey[] {
+  if (name.startsWith("request.")) return REQUESTS;
+  if (name.startsWith("device."))
+    return hasLeaseId(payload) ? [["workers"], ["lease"], ["inbox"]] : WORKERS;
+  if (
+    name.startsWith("worker.") ||
+    name.startsWith("component.") ||
+    name.startsWith("daemon.update-")
+  ) {
+    return WORKERS;
+  }
+  return NONE;
+}
+
 // why: the data an event changes is stale from then on; a renewal changes only a deadline, which
 // the console takes from the event itself, and any name not listed changes nothing a page shows.
 export function staleKeys(name: string, payload: unknown): readonly StaleKey[] {
@@ -38,16 +52,6 @@ export function staleKeys(name: string, payload: unknown): readonly StaleKey[] {
     case "baseline.stale":
       return BASELINES;
     default:
+      return staleKeysByPrefix(name, payload);
   }
-  if (name.startsWith("request.")) return REQUESTS;
-  if (name.startsWith("device."))
-    return hasLeaseId(payload) ? [["workers"], ["lease"], ["inbox"]] : WORKERS;
-  if (
-    name.startsWith("worker.") ||
-    name.startsWith("component.") ||
-    name.startsWith("daemon.update-")
-  ) {
-    return WORKERS;
-  }
-  return NONE;
 }
