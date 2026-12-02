@@ -130,6 +130,66 @@ describe("IosSimctlDriver", () => {
     ]);
   });
 
+  it("a simctl command that ignores the SIGTERM sent when its time is up is sent SIGKILL 10 s later, and one that ends at the SIGTERM is not", async () => {
+    const list = listInvocation;
+    const clone = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
+    const cases = [
+      // why: a list is signalled at its 30 s limit, a clone 5 silent minutes after its own.
+      { name: "list", steps: [], hung: list, ignoresSigterm: true, upAtMs: 30_000 },
+      { name: "list that ends", steps: [], hung: list, ignoresSigterm: false, upAtMs: 30_000 },
+      { name: "clone", steps: [list], hung: clone, ignoresSigterm: true, upAtMs: 330_000 },
+      {
+        name: "clone that ends",
+        steps: [list],
+        hung: clone,
+        ignoresSigterm: false,
+        upAtMs: 330_000,
+      },
+    ];
+    const signals: Record<string, { signal: string; atMs: number }[]> = {};
+    const expected: typeof signals = {};
+
+    for (const { name, steps, hung, ignoresSigterm, upAtMs } of cases) {
+      const clock = new FakeClock();
+      const runner = new ScriptedProcessRunner([
+        ...steps.map((match) => ({
+          match,
+          result: { code: 0, stderr: "", stdout: listFixture },
+        })),
+        { hangs: true, ignoresSigterm, match: hung },
+      ]);
+      const driver = await createDriver(runner, clock, undefined, await seededDatabase());
+      const request = { model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
+      const asked = (
+        hung === list
+          ? driver.resolveSpec(request)
+          : driver.resolveSpec(request).then(async () => await driver.provision(spec))
+      ).catch((error: unknown) => error);
+      await waitForCalls(runner, steps.length + 1);
+      const handle = runner.handles[steps.length]!;
+      const sent: { signal: string; atMs: number }[] = (signals[name] = []);
+      const kill = handle.kill.bind(handle);
+      handle.kill = (signal) => {
+        sent.push({ signal: signal ?? "SIGTERM", atMs: clock.now() });
+        kill(signal);
+      };
+      expected[name] = [
+        { signal: "SIGTERM", atMs: upAtMs },
+        ...(ignoresSigterm ? [{ signal: "SIGKILL", atMs: upAtMs + 10_000 }] : []),
+      ];
+
+      // why: in steps, so a process that ends is seen to have ended before the next timer is due.
+      for (const atMs of [30_000, upAtMs, upAtMs + 9_999, upAtMs + 10_000, upAtMs + 60_000]) {
+        clock.advance(atMs - clock.now());
+        for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
+      }
+      expect(await asked, name).toBeInstanceOf(DriverCrashError);
+      expect(clock.pendingTimerCount, `${name}: timers left`).toBe(0);
+    }
+
+    expect(signals).toEqual(expected);
+  });
+
   it("provision deletes the clone and throws when the LaunchServices database cannot be dropped", async () => {
     const filesystem = new FaultyFilesystem();
     await plantManagedDevice(filesystem);

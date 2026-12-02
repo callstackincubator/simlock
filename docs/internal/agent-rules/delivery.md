@@ -224,7 +224,8 @@ is open, done means closed as completed.
     use it to tell agent text from a person's, since agents post under a
     maintainer's account. `.agents/scripts/pr-body-check.mjs` checks a PR
     body's shape and budget: the issue-state workflow runs it on every PR,
-    and the gate (rule 15) refuses a body it fails. The `gh` first on PATH
+    and the gate (rule 15) refuses a body it fails. It passes a PR that
+    Dependabot opened, whose body Dependabot writes. The `gh` first on PATH
     (`.agents/shims/gh`) refuses, as it is posted, a body or comment without the footer, and a
     handoff, triage report, "Spec updated" or review notes comment out of
     its shape or budget.
