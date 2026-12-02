@@ -815,3 +815,110 @@ describe("while an http.* row waits for the restart", () => {
     expect(screen.queryByText(/After the restart/)).toBeNull();
   });
 });
+
+function waiting(overrides: Partial<SettingsRow> = {}) {
+  return settingsRow({
+    apply: "restart",
+    key: "log.level",
+    kind: "string",
+    pending: true,
+    running: "info",
+    saved: "debug",
+    ...overrides,
+  });
+}
+
+describe("Restart daemon", () => {
+  it.each([
+    { has: false, pending: false },
+    { has: true, pending: true },
+  ])("is offered only with a row waiting: pending $pending", async ({ has, pending }) => {
+    renderConsole({
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer([waiting({ pending })]) } },
+    });
+    await screen.findByRole("table");
+
+    expect(screen.queryByRole("button", { name: "Restart daemon" }) !== null).toBe(has);
+  });
+
+  it("asks first, sends one POST /v1/restart and says the daemon restarts, and Keep sends nothing", async () => {
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([waiting()]) },
+        "POST /v1/restart": { body: { restarting: true }, status: 202 },
+      },
+    });
+    const posts = () =>
+      calls.filter((call) => call.method === "POST" && call.path === "/v1/restart");
+
+    await user.click(await screen.findByRole("button", { name: "Restart daemon" }));
+    const keep = await screen.findByRole("alertdialog", { name: "Restart the daemon?" });
+    expect(keep).toHaveTextContent(
+      "Leases are kept. Lease requests still waiting fail and must be sent again.",
+    );
+    await user.click(within(keep).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(posts()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Restart daemon" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Restart the daemon?" });
+    await user.click(within(confirm).getByRole("button", { name: "Restart daemon" }));
+
+    expect(await screen.findByText("Restarting the daemon")).toBeVisible();
+    expect(screen.getByText("The console reconnects when it is back.")).toBeVisible();
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("shows the daemon's message when it refuses", async () => {
+    const { user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([waiting()]) },
+        "POST /v1/restart": {
+          body: { error: { code: "DAEMON_UPDATING", message: "The daemon is updating" } },
+          status: 503,
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Restart daemon" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Restart the daemon?" });
+    await user.click(within(confirm).getByRole("button", { name: "Restart daemon" }));
+
+    expect((await screen.findAllByText("Couldn't restart the daemon")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("The daemon is updating").length).toBeGreaterThan(0);
+  });
+
+  it("after the console reconnects, the rows are read again", async () => {
+    let restarted = false;
+    const { events, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": () => ({
+          body: settingsAnswer([
+            restarted ? waiting({ pending: false, running: "debug", saved: "debug" }) : waiting(),
+          ]),
+        }),
+        "POST /v1/restart": () => {
+          restarted = true;
+          return { body: { restarting: true }, status: 202 };
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Restart daemon" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Restart the daemon?" });
+    await user.click(within(confirm).getByRole("button", { name: "Restart daemon" }));
+    await screen.findByText("Restarting the daemon");
+    events.drop();
+    expect(await screen.findByText(/^Reconnecting/)).toBeVisible();
+    expect(await screen.findByText("Connected", {}, { timeout: 5_000 })).toBeVisible();
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull(),
+    );
+    expect(within(line("log.level")).getByText("debug")).toBeVisible();
+  });
+});
