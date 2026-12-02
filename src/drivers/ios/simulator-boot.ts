@@ -78,13 +78,7 @@ export class SimulatorBoot {
       alreadyBooted(boot.result.stderr);
     if (!refresh) return boot;
     await this.#simctl.shutdown(udid);
-    return await this.#simctl.invoke(
-      ["boot", udid],
-      this.#left(deadline),
-      undefined,
-      undefined,
-      env,
-    );
+    return await this.#simctl.invoke(["boot", udid], this.#left(deadline), undefined);
   }
 
   #left(deadline: number): number {
