@@ -751,3 +751,67 @@ describe("a Daemon setting that can cut the console off", () => {
     await waitFor(() => expect(patches()).toEqual([{ [now.key]: sent }]));
   });
 });
+
+describe("Keep on a lock-out confirm", () => {
+  it("sends nothing and keeps the dialog with what was typed", async () => {
+    const row = settingsRow({ apply: "restart", key: "http.port", running: 8080, saved: 8080 });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer([row]) } },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit http.port" }));
+    const dialog = await screen.findByRole("dialog", { name: "http.port" });
+    await paste(user, within(dialog).getByRole("spinbutton"), "9000");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Change http.port?" });
+    await user.click(within(confirm).getByRole("button", { name: "Keep" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+    expect(await screen.findByRole("dialog", { name: "http.port" })).toBeVisible();
+    expect(screen.getByRole("spinbutton")).toHaveValue(9000);
+  });
+});
+
+describe("while an http.* row waits for the restart", () => {
+  it.each([
+    {
+      consoleUrl: "http://192.168.1.5:9000",
+      line: "After the restart, the console is at http://192.168.1.5:9000.",
+    },
+    { consoleUrl: null, line: "After the restart, HTTP is off and this console stops." },
+  ])("the page says $line", async ({ consoleUrl, line }) => {
+    const rows = [
+      settingsRow({
+        apply: "restart",
+        key: "http.port",
+        pending: true,
+        running: 8080,
+        saved: 9000,
+      }),
+    ];
+    renderConsole({
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer(rows, { consoleUrl }) } },
+    });
+
+    expect(await screen.findByText(line)).toBeVisible();
+  });
+
+  it("the page says nothing of the address while no http.* row waits", async () => {
+    renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": {
+          body: settingsAnswer([settingsRow({ key: "http.port", running: 8080, saved: 8080 })], {
+            consoleUrl: "http://x:8080",
+          }),
+        },
+      },
+    });
+    await screen.findByRole("table");
+
+    expect(screen.queryByText(/After the restart/)).toBeNull();
+  });
+});
