@@ -78,31 +78,36 @@ function paxHeader(path: string, flag = "x", key = "path"): Buffer[] {
   ];
 }
 
+function nameRecords(entry: TarFixtureEntry): Buffer[] {
+  // why: a name over 100 bytes goes in a pax `path` record, as macOS's `tar` writes it, or a GNU long name, as Android's does.
+  if (Buffer.byteLength(entry.name) <= 100) return [];
+  return entry.gnu === true ? gnuLongName(entry.name) : paxHeader(entry.name);
+}
+
+function entryBlocks(entry: TarFixtureEntry): Buffer[] {
+  const type = entry.type ?? "file";
+  // why: a pax global header carries no entry of its own; macOS's `tar` writes one first when asked for pax.
+  if (type === "global") return paxHeader(entry.name, "g", "comment");
+  const body = Buffer.from(type === "file" ? (entry.content ?? "") : "", "utf8");
+  const mode = entry.mode ?? (type === "file" ? 0o644 : 0o755);
+  const long = Buffer.byteLength(entry.name) > 100;
+  const blocks = [
+    ...nameRecords(entry),
+    header(
+      long ? "long-name" : entry.name,
+      TYPEFLAG[type],
+      body.length,
+      mode,
+      entry.linkname ?? "",
+    ),
+  ];
+  if (body.length > 0) blocks.push(body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK));
+  return blocks;
+}
+
 /** why: a ustar archive of the entries, longer names as pax records. */
 export function tarOf(entries: readonly TarFixtureEntry[]): Uint8Array<ArrayBuffer> {
-  const parts: Buffer[] = [];
-  for (const entry of entries) {
-    const type = entry.type ?? "file";
-    // why: a pax global header carries no entry of its own; macOS's `tar` writes one first when asked for pax.
-    if (type === "global") {
-      parts.push(...paxHeader(entry.name, "g", "comment"));
-      continue;
-    }
-    const body = Buffer.from(type === "file" ? (entry.content ?? "") : "", "utf8");
-    const typeflag = TYPEFLAG[type];
-    const mode = entry.mode ?? (type === "file" ? 0o644 : 0o755);
-    // why: a name over 100 bytes goes in a pax `path` record, as macOS's `tar` writes it.
-    const long = Buffer.byteLength(entry.name) > 100;
-    if (long) parts.push(...(entry.gnu === true ? gnuLongName(entry.name) : paxHeader(entry.name)));
-    parts.push(
-      header(long ? "long-name" : entry.name, typeflag, body.length, mode, entry.linkname ?? ""),
-    );
-    if (body.length > 0) {
-      parts.push(body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK));
-    }
-  }
-  parts.push(Buffer.alloc(BLOCK * 2));
-  const joined = Buffer.concat(parts);
+  const joined = Buffer.concat([...entries.flatMap(entryBlocks), Buffer.alloc(BLOCK * 2)]);
   return new Uint8Array(
     joined.buffer.slice(joined.byteOffset, joined.byteOffset + joined.length) as ArrayBuffer,
   );

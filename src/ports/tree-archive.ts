@@ -2,8 +2,9 @@ import { basename, dirname, join, posix } from "node:path";
 import { once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
+import type { Entry } from "tar-stream";
 
-import type { Filesystem } from "./filesystem.js";
+import type { Filesystem, PathDetails } from "./filesystem.js";
 
 export interface UnpackOptions {
   readonly links: "refuse" | "skip";
@@ -101,6 +102,19 @@ function linkStaysInside(folder: string, linkname: string): boolean {
 function checkLink(name: string, folder: string, linkname: string): void {
   if (!linkStaysInside(folder, linkname)) {
     throw new TreeEntryError(name, "is a link that leads outside the folder");
+  }
+}
+
+interface PendingLink {
+  readonly name: string;
+  readonly path: string;
+  readonly target: string;
+}
+
+function countEntry(counted: { entries: number }, name: string): void {
+  counted.entries += 1;
+  if (counted.entries > MAX_ENTRIES) {
+    throw new TreeEntryError(name, `is over the limit of ${String(MAX_ENTRIES)} entries`);
   }
 }
 
@@ -221,33 +235,37 @@ export class NodeTreeArchive implements TreeArchive {
       const name = prefix === "" ? child : `${prefix}/${child}`;
       const childPath = join(path, child);
       checkEntry(name, undefined);
-      counted.entries += 1;
-      if (counted.entries > MAX_ENTRIES) {
-        throw new TreeEntryError(name, `is over the limit of ${String(MAX_ENTRIES)} entries`);
-      }
+      countEntry(counted, name);
       const details = await this.#filesystem.lstat(childPath);
       if (details.kind === "directory") {
         yield* this.#folder(childPath, name, options, counted);
-      } else if (details.kind === "file") {
-        yield {
-          executable: (details.mode & EXECUTABLE) !== 0,
-          kind: "file",
-          name,
-          path: childPath,
-        };
-      } else if (details.kind === "symlink") {
-        const target = await this.#filesystem.readlink(childPath);
-        if (!linkStaysInside(dirname(name), target)) {
-          if (options.links === "refuse") {
-            throw new TreeEntryError(name, "is a link that leads outside the folder");
-          }
-          continue;
-        }
-        yield { kind: "symlink", name, target };
-      } else if (options.links === "refuse") {
-        throw new TreeEntryError(name, "is not a file, folder or link");
+        continue;
       }
+      const entry = await this.#leaf(childPath, name, details, options);
+      if (entry !== undefined) yield entry;
     }
+  }
+
+  // why: a file, or a link that stays inside, is kept; a link that leads out and what is no file is refused, or left out when the caller asked for `skip`.
+  async #leaf(
+    path: string,
+    name: string,
+    details: PathDetails,
+    options: PackOptions,
+  ): Promise<PackedEntry | undefined> {
+    if (details.kind === "file") {
+      return { executable: (details.mode & EXECUTABLE) !== 0, kind: "file", name, path };
+    }
+    if (details.kind === "symlink") {
+      const target = await this.#filesystem.readlink(path);
+      if (linkStaysInside(dirname(name), target)) return { kind: "symlink", name, target };
+      if (options.links === "refuse") {
+        throw new TreeEntryError(name, "is a link that leads outside the folder");
+      }
+      return undefined;
+    }
+    if (options.links === "refuse") throw new TreeEntryError(name, "is not a file, folder or link");
+    return undefined;
   }
 
   async unpack(
@@ -281,50 +299,49 @@ export class NodeTreeArchive implements TreeArchive {
     parsing: Set<unknown>,
   ): Promise<UnpackResult> {
     let size = 0;
-    let entries = 0;
+    const counted = { entries: 0 };
     // why: links are made after every file, so a link never redirects a file that comes later in the tar.
-    const links: { readonly name: string; readonly path: string; readonly target: string }[] = [];
+    const links: PendingLink[] = [];
     for await (const entry of extractor) {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
-      entries += 1;
-      if (entries > MAX_ENTRIES) {
-        throw new TreeEntryError(
-          entry.header.name,
-          `is over the limit of ${String(MAX_ENTRIES)} entries`,
-        );
-      }
-      const relative = entry.header.name.replace(/^(\.\/)+/, "");
-      // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
-      if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
-        entry.resume();
-        continue;
-      }
-      const path = join(root, relative);
-      if (entry.header.type === "symlink") {
-        const target = entry.header.linkname ?? "";
-        checkLink(entry.header.name, dirname(relative), target);
-        await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-        links.push({ name: entry.header.name, path, target });
-        entry.resume();
-        continue;
-      }
-      if (entry.header.type === "directory") {
-        await this.#filesystem.mkdirp(path, { mode: 0o755 });
-        entry.resume();
-        continue;
-      }
-      await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-      const executable = ((entry.header.mode ?? 0) & EXECUTABLE) !== 0;
-      size += await this.#filesystem.writeFileStream(path, bodyOf(entry), {
-        mode: executable ? 0o755 : 0o644,
-      });
+      countEntry(counted, entry.header.name);
+      size += await this.#place(root, entry, links);
     }
     for (const link of links) await this.#link(link);
     return { size };
   }
 
-  async #link(link: { readonly name: string; readonly path: string; readonly target: string }) {
+  // why: one entry of the tar becomes a file, a folder or a link waiting for the end; the bytes it wrote are answered.
+  async #place(root: string, entry: Entry, links: PendingLink[]): Promise<number> {
+    const relative = entry.header.name.replace(/^(\.\/)+/, "");
+    // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
+    if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
+      entry.resume();
+      return 0;
+    }
+    const path = join(root, relative);
+    if (entry.header.type === "symlink") {
+      const target = entry.header.linkname ?? "";
+      checkLink(entry.header.name, dirname(relative), target);
+      await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+      links.push({ name: entry.header.name, path, target });
+      entry.resume();
+      return 0;
+    }
+    if (entry.header.type === "directory") {
+      await this.#filesystem.mkdirp(path, { mode: 0o755 });
+      entry.resume();
+      return 0;
+    }
+    await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+    const executable = ((entry.header.mode ?? 0) & EXECUTABLE) !== 0;
+    return this.#filesystem.writeFileStream(path, bodyOf(entry), {
+      mode: executable ? 0o755 : 0o644,
+    });
+  }
+
+  async #link(link: PendingLink) {
     try {
       await this.#filesystem.rm(link.path);
       await this.#filesystem.symlink(link.target, link.path);
