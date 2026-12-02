@@ -221,14 +221,6 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     hub.sawDelete = undefined;
 
     hub.domain = { [udid]: { pasteboardSyncEnabled: true, windowScale: 75 } };
-    calls.length = 0;
-    hub.failing = "defaults";
-    await expect(driver.makeReady(device, prepareFull)).rejects.toThrow(
-      "Could not disable DeviceHub clipboard sync",
-    );
-    expect(calls[0]).toEqual(rename);
-    expect(calls.slice(1).every((call) => call[0] === "defaults")).toBe(true);
-    expect(hub.domain[udid]?.pasteboardSyncEnabled).toBe(true);
 
     calls.length = 0;
     hub.failing = "";
@@ -253,65 +245,23 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     await expect(driver.destroy(device)).rejects.toThrow();
     expect(calls.some((call) => call[0] === "defaults")).toBe(false);
   });
-
-  it("refuses to boot a simulator, for preparation and recovery alike, when DeviceHub's preferences do not keep the pasteboard sync off", async () => {
-    const udid = driverData.udid;
-    const calls: string[][] = [];
-    const hub = new FakeDeviceHubDomain();
-    hub.domain = { [udid]: { pasteboardSyncEnabled: true, windowScale: 75 } };
-    hub.containerBlocked = true;
-    const answersEveryCall: ProcessRunner = {
-      run: () => Promise.reject(new Error("the driver runs commands through spawn")),
-      spawn(command, args, options) {
-        calls.push([command, ...args]);
-        return new ScriptedProcessRunner([
-          { match: { args: [...args], command }, result: hub.answer(command, args) },
-        ]).spawn(command, args, options);
-      },
-      spawnStreaming: () => {
-        throw new Error("the driver streams nothing here");
-      },
-    };
-    const driver = await IosSimctlDriver.create({
-      database: await memorySourceDatabase(),
-      clock: new FakeClock(),
-      coreSimulatorRoot: "/Users/u/Library/Developer/CoreSimulator",
-      driverConfig: { deviceSet: "default" },
-      filesystem: new MemoryFilesystem(),
-      idGenerator: { generate: () => "device-1" },
-      instanceId,
-      processRunner: answersEveryCall,
-      simlockHome: "/home/.simlock",
-    });
-    const device = { address: udid, deviceId: udid, driverData };
-    const boots = () => calls.filter((call) => call[1] === "simctl" && call[2] === "boot");
-
-    for (const purpose of ["prepare", "recover"] as const) {
-      calls.length = 0;
-      await expect(driver.makeReady(device, { mode: "full", purpose })).rejects.toThrow(
-        `Could not disable DeviceHub clipboard sync for ${udid}`,
-      );
-      expect(calls).toContainEqual([
-        "defaults",
-        "import",
-        "com.apple.dt.Devices",
-        expect.any(String),
-      ]);
-      expect(boots()).toEqual([]);
-    }
-  });
 });
 
-describe("IosSimctlDriver DeviceHub clipboard refusal", () => {
+describe("IosSimctlDriver DeviceHub clipboard sync left on", () => {
   it.each([
     { name: "the import writes nothing and exits 0", containerBlocked: true, failing: "" },
     { name: "every defaults call fails", containerBlocked: false, failing: "defaults" },
   ])(
-    "under deviceSet default, when $name, the refused boot names drivers.ios.deviceSet simlock and advisories() warns devicehub-clipboard-sync until a boot keeps the pasteboard sync off",
+    "under deviceSet default, when $name, preparation and recovery boots go on, each logs a warning, and advisories() warns devicehub-clipboard-sync until a boot keeps the pasteboard sync off",
     async ({ containerBlocked, failing }) => {
+      // why: a Mac whose cfprefsd refuses DeviceHub's domain could lease no iOS simulator at all (#2014); the maintainer chose warn and continue over the refusal of #1822.
       const udid = driverData.udid;
+      const calls: string[][] = [];
+      const warnings: string[] = [];
       const hub = new FakeDeviceHubDomain();
+      hub.domain = { [udid]: { pasteboardSyncEnabled: true } };
       const spawn: ProcessRunner["spawn"] = (command, args, options) => {
+        calls.push([command, ...args]);
         const result =
           command === "/usr/bin/pgrep"
             ? { code: 1, stderr: "", stdout: "" }
@@ -338,23 +288,36 @@ describe("IosSimctlDriver DeviceHub clipboard refusal", () => {
           },
         },
         simlockHome: "/home/.simlock",
+        logger: { warn: (message: string) => warnings.push(message) } as never,
       });
       const device = { address: udid, deviceId: udid, driverData };
+      const hubWarnings = () => warnings.filter((message) => message.includes("DeviceHub"));
       await expect(driver.advisories()).resolves.toEqual([]);
 
       hub.containerBlocked = containerBlocked;
       hub.failing = failing;
-      const refused: unknown = await driver
-        .makeReady(device, prepareFull)
-        .catch((error: unknown) => error);
-      const advisories = await driver.advisories();
-      expect({ message: (refused as Error).message, advisories }).toEqual({
-        message: `Could not disable DeviceHub clipboard sync for ${udid}: the daemon could not write DeviceHub's preferences; drivers.ios.deviceSet "simlock" does not need them`,
+      const boots: { purpose: string; outcome: string; boots: string[][] }[] = [];
+      for (const purpose of ["prepare", "recover"] as const) {
+        calls.length = 0;
+        const outcome = await driver.makeReady(device, { mode: "full", purpose }).then(
+          () => "ready",
+          (error: unknown) => (error as Error).message,
+        );
+        const booted = calls.filter((call) => call[1] === "simctl" && call[2] === "boot");
+        boots.push({ purpose, outcome, boots: booted });
+      }
+      const warning = `could not disable DeviceHub clipboard sync for ${udid}; the boot goes on, and the Mac clipboard may sync with this simulator`;
+      expect({ boots, warnings: hubWarnings(), advisories: await driver.advisories() }).toEqual({
+        boots: [
+          { purpose: "prepare", outcome: "ready", boots: [["xcrun", "simctl", "boot", udid]] },
+          { purpose: "recover", outcome: "ready", boots: [["xcrun", "simctl", "boot", udid]] },
+        ],
+        warnings: [warning, warning],
         advisories: [
           {
             code: "devicehub-clipboard-sync",
             message:
-              'The daemon could not write DeviceHub\'s preferences, so iOS simulators are refused; drivers.ios.deviceSet "simlock" does not need them.',
+              "The daemon could not turn DeviceHub's clipboard sync off, so the Mac clipboard may sync with iOS simulators; drivers.ios.deviceSet \"simlock\" does not need DeviceHub's preferences.",
           },
         ],
       });
@@ -364,6 +327,7 @@ describe("IosSimctlDriver DeviceHub clipboard refusal", () => {
       await driver.makeReady(device, prepareFull);
       expect(hub.domain[udid]).toEqual({ pasteboardSyncEnabled: false });
       await expect(driver.advisories()).resolves.toEqual([]);
+      expect(hubWarnings()).toEqual([warning, warning]);
     },
   );
 });
