@@ -142,7 +142,7 @@ describe("a sandboxed worker's xcrun and xcodebuild scripts (ADR 0103, I17)", ()
       {},
       0,
       [
-        `n simctl --set ${set} list devices`,
+        `y simctl --set ${set} list devices`,
         `y simctl --set ${set} boot ${udid}`,
         `xcodebuild ${xcodebuildArgs.join(" ")}`,
       ],
@@ -153,7 +153,7 @@ describe("a sandboxed worker's xcrun and xcodebuild scripts (ADR 0103, I17)", ()
       xcodebuildArgs,
       failedBoot,
       3,
-      [`n simctl --set ${set} list devices`, `y simctl --set ${set} boot ${udid}`],
+      [`y simctl --set ${set} list devices`, `y simctl --set ${set} boot ${udid}`],
     ],
     [
       "xcodebuild on a booted simulator: no boot",
@@ -161,7 +161,7 @@ describe("a sandboxed worker's xcrun and xcodebuild scripts (ADR 0103, I17)", ()
       xcodebuildArgs,
       { FAKE_STATE: "Booted" },
       0,
-      [`n simctl --set ${set} list devices`, `xcodebuild ${xcodebuildArgs.join(" ")}`],
+      [`y simctl --set ${set} list devices`, `xcodebuild ${xcodebuildArgs.join(" ")}`],
     ],
     [
       "xcrun xcodebuild: the same as xcodebuild",
@@ -170,7 +170,7 @@ describe("a sandboxed worker's xcrun and xcodebuild scripts (ADR 0103, I17)", ()
       {},
       0,
       [
-        `n simctl --set ${set} list devices`,
+        `y simctl --set ${set} list devices`,
         `y simctl --set ${set} boot ${udid}`,
         `xcodebuild ${xcodebuildArgs.join(" ")}`,
       ],
