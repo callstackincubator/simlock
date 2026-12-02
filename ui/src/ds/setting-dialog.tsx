@@ -144,6 +144,8 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
   const field = useId();
   const [typed, setTyped] = useState(edit.initial);
   const checked = edit.check(typed);
+  // why: a field is not called wrong before the operator has tried to save it.
+  const [tried, setTried] = useState(false);
   return (
     <Dialog.Root
       open
@@ -166,14 +168,16 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
             onType={setTyped}
             busy={settling.busy}
           />
+          {tried && "error" in checked ? <p className="setting-error">{checked.error}</p> : null}
           <div className="confirm-actions">
             <Button variant="secondary" disabled={settling.busy} onClick={settling.cancel}>
               Cancel
             </Button>
             <Button
               variant="primary"
-              disabled={settling.busy || "error" in checked}
+              disabled={settling.busy}
               onClick={() => {
+                setTried(true);
                 if ("value" in checked) settling.submit({ value: checked.value });
               }}
             >
