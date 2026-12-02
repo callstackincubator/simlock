@@ -111,7 +111,11 @@ interface Scenario {
   };
 }
 
-const started = (...extra: string[]): readonly string[] => [CLI, "daemon", "start", ...extra];
+// why: a worker's start is local, so a `SIMLOCK_URL` left in the daemon's environment cannot make it remote; a gateway's is not.
+const started = (...extra: string[]): readonly string[] =>
+  extra.includes("--gateway")
+    ? [CLI, "daemon", "start", ...extra]
+    : [CLI, "--local", "daemon", "start", ...extra];
 
 const SCENARIOS: readonly Scenario[] = [
   {
