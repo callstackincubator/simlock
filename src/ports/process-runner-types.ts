@@ -161,7 +161,11 @@ export interface BoundedRunOptions extends ProcessRunOptions {
 
 export interface ProcessRunner {
   run(command: string, args: readonly string[], options: BoundedRunOptions): Promise<ProcessResult>;
-  spawn(command: string, args: readonly string[], options?: ProcessRunOptions): ProcessHandle;
+  spawn(
+    command: string,
+    args: readonly string[],
+    options?: Omit<ProcessRunOptions, "timeoutMs">,
+  ): ProcessHandle;
   spawnStreaming(
     command: string,
     args: readonly string[],
