@@ -32,7 +32,7 @@ flowchart LR
   subgraph After
     R2[core: android, spec names a backend] --> P[Android platform driver]
     P --> H[adb server + phones]
-    P --> E2[emulator backend]
+    P --> E2[avd backend]
     P --> D2[redroid backend]
   end
 ```
@@ -42,7 +42,7 @@ flowchart LR
 ### 1. The platform driver holds its backends
 
 A backend is one way to make a platform's virtual devices on a worker:
-`emulator` or `redroid` on Android. Core keeps one driver per platform. The
+`avd` (the SDK emulator) or `redroid` on Android. Core keeps one driver per platform. The
 Android driver becomes a platform driver that holds simlock's adb server,
 the phones, and the backends the operator lists, and sends each virtual
 device's work to its backend. A backend has a light definition (its id and
@@ -60,24 +60,34 @@ running. A worker with only `adb` serves phones and Redroid.
 
 A virtual Android device record and a baseline carry the id of the backend
 that made them, and devices of two backends never share a pool. An Android
-virtual record written before this change belongs to `emulator`. iOS has
+virtual record written before this change belongs to `avd`. iOS has
 one way to make devices and carries no backend id.
 
 ### 4. The operator lists the backends in order
 
 `android.virtualDevices` takes `true`, `false` or a list of backend ids.
-`true` means `["emulator"]`, which keeps today's behaviour; `false` still
-means phones only. The order of the list is the routing order.
+`true` means `["avd"]`, which keeps today's behaviour; `false` still
+means phones only. The order of the list is the routing order. The
+emulator's own settings keep their keys (`android.emulator.*`).
+
+A backend taken off the list while device records name it is drained: it
+is loaded for cleanup only, makes no new devices and is not advertised.
+Its free devices are deleted at start, as for a platform whose virtual
+devices are off, and its leased ones when their lease ends. It is loaded
+only while a record names it.
 
 ### 5. A lease picks a backend through tags and order
 
 A running backend's id is a tag that each of its devices carries. A lease
-that requires `redroid` or `emulator` gets only that backend. A lease that
+that requires `redroid` or `avd` gets only that backend. A lease that
 names neither tries the backends in order: the first that can make it with
 what is installed takes it, else the first that could after a download. A
 backend that is not running is not advertised, so a lease that requires it
 is refused at once. The contract gains no new lease field, and the gateway
-routes on the tags it already routes on.
+routes on the tags it already routes on, rereading a worker's catalog when
+one of its backends starts or stops. A tag an operator configured with a
+backend's id still loads and names that backend; doctor warns when the
+worker does not run it.
 
 ### 6. One adb server for every Android backend
 
@@ -98,7 +108,9 @@ would hide one backend's devices from them.
   with an optional context or host. Colima is a Docker context. The
   operator installs the engine and makes binder available in its kernel;
   doctor reports what is missing. A backend whose engine does not answer
-  at start is retried every 30 s.
+  at start, or stops answering later, is not running and is retried every
+  30 s; its leased devices are unreadable meanwhile, and their leases run
+  to their TTL.
 - A container runs `--privileged`, carries simlock's labels and keeps
   `/data` inside itself. Ownership is the label, never the name.
 - simlock gives each device a fixed loopback port when it creates it, and
