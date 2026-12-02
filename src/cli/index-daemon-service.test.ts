@@ -1500,7 +1500,10 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 10));
       clock.advance(29_999);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      const before = await Promise.race([
+        running,
+        new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 10)),
+      ]);
       clock.advance(1);
       const exitCode = await Promise.race([
         running,
@@ -1508,6 +1511,7 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
       ]);
       return {
         stall,
+        before,
         exitCode,
         closed,
         error: JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "{}").error,
@@ -1515,8 +1519,8 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     };
     const lost = { code: "DAEMON_CONNECTION_LOST", message };
     expect([await stalled("connecting"), await stalled("calling")]).toEqual([
-      { stall: "connecting", exitCode: 1, closed: false, error: lost },
-      { stall: "calling", exitCode: 1, closed: true, error: lost },
+      { stall: "connecting", before: "still waiting", exitCode: 1, closed: false, error: lost },
+      { stall: "calling", before: "still waiting", exitCode: 1, closed: true, error: lost },
     ]);
   });
 
