@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { renderConsole, resizeWindow } from "../../test/console";
-import { event, lease, NOW } from "../../test/fixtures";
+import { event, lease, NOW, settingsAnswer, settingsRow } from "../../test/fixtures";
 
 afterEach(() => {
   resizeWindow(1280, 720);
@@ -172,4 +172,38 @@ describe("the Daemon card", () => {
       expect(screen.queryByRole("table", { name: "Daemon settings" })).toBeNull();
     },
   );
+});
+
+describe("editing a Daemon setting", () => {
+  it("an operator edits a row in a dialog and saves it", async () => {
+    const row = settingsRow();
+    const saved = settingsRow({ running: 300_000, saved: 300_000 });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([row]) },
+        "PATCH /v1/settings": { body: { ...settingsAnswer([saved]), removed: [] } },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit idle.shutdownAfterMs" }));
+    const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
+    expect(dialog).toHaveTextContent("Applies now.");
+    const field = within(dialog).getByRole("spinbutton");
+    await user.clear(field);
+    await user.type(field, "300000");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "idle.shutdownAfterMs" })).toBeNull(),
+    );
+    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
+      { "idle.shutdownAfterMs": 300_000 },
+    ]);
+    expect(await screen.findByText("Saved idle.shutdownAfterMs")).toBeVisible();
+    expect(screen.getByText("Applied now.")).toBeVisible();
+    expect(
+      within(screen.getByRole("table", { name: "Daemon settings" })).getByText("300000"),
+    ).toBeVisible();
+  });
 });
