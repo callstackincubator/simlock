@@ -29,7 +29,7 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
     handle: async (request, identity: Identity, lease, name, action = "file") => {
       const declared = request.headers.get("content-length");
       if (name !== undefined && declared !== null && Number(declared) > MAX_FILE_BYTES) {
-        throw tooLarge(name);
+        throw tooLarge(name, action);
       }
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
       const relayed = await options.relay(lease.workerId ?? "", {
@@ -47,10 +47,14 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
 }
 
 // why: thrown, not answered, so the HTTP layer writes the 413 through `errorResponse` and its `request` line names the code.
-function tooLarge(name: string): DispatchError {
-  return new DispatchError("FILE_TOO_LARGE", `File ${name} is over the 2 GiB limit for one file`, {
-    name,
-  });
+function tooLarge(name: string, action: "file" | "folder"): DispatchError {
+  return new DispatchError(
+    "FILE_TOO_LARGE",
+    action === "folder"
+      ? `Folder ${name} is over the 2 GiB limit for one folder`
+      : `File ${name} is over the 2 GiB limit for one file`,
+    { name },
+  );
 }
 
 function workerRequest(
