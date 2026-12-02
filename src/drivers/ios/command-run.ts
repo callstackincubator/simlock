@@ -10,6 +10,9 @@ export interface LateAnswer {
   readonly onSettled: (result: ProcessResult | undefined) => void;
 }
 
+/** why: how long a command gets to end at SIGTERM before SIGKILL, as the installer and the process runner give it. */
+const SIGKILL_GRACE_MS = 10_000;
+
 /** why: one command on one deadline; with `late` it is left running past the deadline, not killed there. */
 export async function runCommand(
   processRunner: ProcessRunner,
@@ -21,7 +24,7 @@ export async function runCommand(
 ): Promise<ProcessOutcome> {
   let process;
   try {
-    // why: the runner's own timeout is a backstop past the late kill, so it never ends a command the driver let run on.
+    // why: the runner's timeout is a backstop past the late kill, so it never ends a command the driver let run on.
     const runnerTimeoutMs = late === undefined ? timeoutMs : timeoutMs + late.killAfterMs;
     process = processRunner.spawn(command, [...argv], { timeoutMs: runnerTimeoutMs });
   } catch (error: unknown) {
@@ -33,20 +36,27 @@ export async function runCommand(
     resolveTimeout = resolve;
   });
   const waited = process.wait();
-  const kill = (): void => {
+  const signal = (name: "SIGTERM" | "SIGKILL"): void => {
     try {
-      process.kill("SIGTERM");
+      process.kill(name);
     } catch {
       // why: A process that has already exited needs no timeout cleanup.
     }
   };
+  // why: `spawn` arms no timer, so a command that ignores the SIGTERM is ended here, unless it ends first.
+  const terminate = (): void => {
+    signal("SIGTERM");
+    const hardKillTimer = clock.setTimer(SIGKILL_GRACE_MS, () => signal("SIGKILL"));
+    const cancelHardKill = (): void => clock.cancel(hardKillTimer);
+    waited.then(cancelHardKill, cancelHardKill);
+  };
   const timer = clock.setTimer(timeoutMs, () => {
     resolveTimeout?.();
     if (late === undefined) {
-      kill();
+      terminate();
       return;
     }
-    const killTimer = clock.setTimer(late.killAfterMs, kill);
+    const killTimer = clock.setTimer(late.killAfterMs, terminate);
     const settled = (result: ProcessResult | undefined): void => {
       clock.cancel(killTimer);
       late.onSettled(result);
