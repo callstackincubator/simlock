@@ -1,0 +1,123 @@
+import "./setting-dialog.css";
+
+import { Dialog } from "@base-ui/react/dialog";
+import { useId, useState } from "react";
+
+import { Button } from "./button";
+
+export interface SettingInput {
+  readonly value: unknown;
+}
+
+// why: plain words and values, so `ds` knows nothing of the daemon's settings: the model builds
+// this from a row, and `check` turns what was typed into the value to send, or the line under the field.
+export interface SettingEdit {
+  readonly title: string;
+  readonly applies: string;
+  readonly initial: string;
+  readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
+}
+
+export interface Settling {
+  readonly edit: SettingEdit;
+  readonly busy: boolean;
+  readonly submit: (input: SettingInput) => void;
+  readonly cancel: () => void;
+}
+
+// why: `work` runs while the dialog stays open, its button disabled and worded busy, as the
+// confirmer's does; it answers whether the write was made, and only then does the dialog close, so a
+// refusal leaves what was typed where it was.
+export interface Settler {
+  readonly settle: (
+    edit: SettingEdit,
+    work: (input: SettingInput) => Promise<boolean>,
+  ) => Promise<void>;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly snapshot: () => Settling | undefined;
+}
+
+export function createSettler(): Settler {
+  let pending: Settling | undefined;
+  const listeners = new Set<() => void>();
+  const set = (next: Settling | undefined) => {
+    pending = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    settle: (edit, work) => {
+      if (pending !== undefined) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const cancel = () => {
+          set(undefined);
+          resolve();
+        };
+        const open = (busy: boolean): Settling => ({ busy, cancel, edit, submit });
+        const submit = (input: SettingInput) => {
+          set(open(true));
+          void work(input).then((done) => {
+            if (done) cancel();
+            else set(open(false));
+          });
+        };
+        set(open(false));
+      });
+    },
+    snapshot: () => pending,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function SettingDialog({ settling }: { readonly settling: Settling }) {
+  const { edit } = settling;
+  const field = useId();
+  const [typed, setTyped] = useState(edit.initial);
+  const checked = edit.check(typed);
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !settling.busy) settling.cancel();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="confirm-dim" />
+        <Dialog.Popup className="confirm setting">
+          <Dialog.Title className="confirm-title mono">{edit.title}</Dialog.Title>
+          <Dialog.Description className="confirm-body">{edit.applies}</Dialog.Description>
+          <label htmlFor={field} className="visually-hidden">
+            {edit.title}
+          </label>
+          <input
+            id={field}
+            className="confirm-input"
+            type="number"
+            value={typed}
+            autoComplete="off"
+            disabled={settling.busy}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+          <div className="confirm-actions">
+            <Button variant="secondary" disabled={settling.busy} onClick={settling.cancel}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={settling.busy || "error" in checked}
+              onClick={() => {
+                if ("value" in checked) settling.submit({ value: checked.value });
+              }}
+            >
+              {settling.busy ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

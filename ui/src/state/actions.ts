@@ -2,9 +2,10 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { ApiError } from "../data/api";
 import type { MenuEntry, ToastSpec } from "../ds";
-import { enrolWrite, type ItemAction } from "../model/actions";
+import { enrolWrite, type ItemAction, settingWrite } from "../model/actions";
+import { useRouteWriter } from "./live";
 import { navigate } from "./router";
-import { useApi, useConfirm, useEnrol, useNotify } from "./services";
+import { useApi, useConfirm, useEnrol, useNotify, useSetting } from "./services";
 
 // why: the in-flight flag is kept per item key, outside any component, so every surface that offers
 // an item's actions (its row, its drawer, the Inbox) sees the same flag and disables the same entries.
@@ -72,6 +73,8 @@ export function useActions(): Actions {
   const api = useApi();
   const confirm = useConfirm();
   const enrol = useEnrol();
+  const setting = useSetting();
+  const showRoute = useRouteWriter();
   const notify = useNotify();
   const busy = useSyncExternalStore(subscribe, current, current);
   const run = useCallback(
@@ -79,7 +82,9 @@ export function useActions(): Actions {
       if (inFlight.has(opened.itemKey)) return;
       // why: an action with a form is sent from what the form collects, so what it sends, and
       // what its toasts say, is that write's.
-      const send = async (action: ItemAction): Promise<void> => {
+      // why: it answers whether the write was made, so a dialog closes only on a save.
+      const send = async (action: ItemAction): Promise<boolean> => {
+        let made = false;
         const perform = async (): Promise<void> => {
           if (inFlight.has(action.itemKey)) return;
           setInFlight(action.itemKey, true);
@@ -88,6 +93,8 @@ export function useActions(): Actions {
               ...(action.body === undefined ? {} : { body: action.body }),
               ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
             });
+            made = true;
+            if (action.shows !== undefined) showRoute(action.shows, answer);
             notify(successToast(action, answer, run));
           } catch (error: unknown) {
             // why: a 401 has already signed the session out, and that is not a toast.
@@ -111,12 +118,18 @@ export function useActions(): Actions {
         };
         if (action.confirm === undefined) await perform();
         else await confirm(action.confirm, perform);
+        return made;
       };
       if (opened.form === undefined) await send(opened);
-      else {
+      else if (opened.form === "setting" && opened.edit !== undefined) {
+        const { edit } = opened;
+        await setting(edit, (input) => send(settingWrite(opened, edit.key, input)));
+      } else {
         enrolOpen.set(opened.itemKey, (enrolOpen.get(opened.itemKey) ?? 0) + 1);
         try {
-          await enrol(opened, (input) => send(enrolWrite(opened, input)));
+          await enrol(opened, async (input) => {
+            await send(enrolWrite(opened, input));
+          });
         } finally {
           const left = (enrolOpen.get(opened.itemKey) ?? 1) - 1;
           if (left === 0) enrolOpen.delete(opened.itemKey);
@@ -124,7 +137,7 @@ export function useActions(): Actions {
         }
       }
     },
-    [api, confirm, enrol, notify],
+    [api, confirm, enrol, notify, setting, showRoute],
   );
   const entries = useCallback(
     (actions: readonly ItemAction[]) =>

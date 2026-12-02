@@ -34,16 +34,22 @@ export interface ItemAction {
     | "update-worker"
     | "force-update"
     | "remove-phone"
-    | "enrol-phone";
+    | "enrol-phone"
+    | "save-setting";
   readonly itemKey: string;
   readonly label: string;
   readonly danger: boolean;
-  readonly method: "DELETE" | "POST";
+  readonly method: "DELETE" | "PATCH" | "POST";
   readonly path: `/v1/${string}`;
   readonly confirm?: ActionConfirm;
   // why: an action that asks for more than a yes opens a form; its write is sent by the form's own
   // submit, from the input typed there.
-  readonly form?: "enrol-phone";
+  readonly form?: "enrol-phone" | "setting";
+  // why: what the setting dialog shows and checks, for the action whose form is `setting`.
+  readonly edit?: SettingEditSpec;
+  // why: the route whose cached answer this write's own answer replaces, so the page shows the
+  // answer's rows without a second read.
+  readonly shows?: `/v1/${string}`;
   readonly success: ActionToast;
   // why: an action that sends a JSON body, `{}` for an update to the latest version.
   readonly body?: Readonly<Record<string, unknown>>;
@@ -54,6 +60,15 @@ export interface ItemAction {
   readonly failure: string;
   // why: an action that asks nothing can be undone from its toast, by running this one.
   readonly undo?: ItemAction;
+}
+
+// why: the words and the check of the setting dialog, built in `settings-rows.ts` and shown by `ds`.
+export interface SettingEditSpec {
+  readonly key: string;
+  readonly title: string;
+  readonly applies: string;
+  readonly initial: string;
+  readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
 
 export interface LeaseActionInput {
@@ -483,4 +498,14 @@ export function inboxActions(
       return fix === undefined ? { menu } : { fix, menu };
     }
   }
+}
+
+export interface SettingInput {
+  readonly value: unknown;
+}
+
+// why: the write a submitted setting dialog sends: PATCH with the one key and what was typed there.
+export function settingWrite(action: ItemAction, key: string, input: SettingInput): ItemAction {
+  const { edit: _edit, form: _form, ...write } = action;
+  return { ...write, body: { [key]: input.value } };
 }

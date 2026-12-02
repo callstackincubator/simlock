@@ -13,23 +13,34 @@ const console = {
 
 function render(daemon: Parameters<typeof SettingsBody>[0]["daemon"]): string {
   return renderToStaticMarkup(
-    <SettingsBody console={console} daemon={daemon} copy={() => undefined} />,
+    <SettingsBody
+      console={console}
+      daemon={daemon}
+      copy={() => undefined}
+      edit={() => undefined}
+    />,
   );
 }
 
 describe("the Settings page", () => {
-  it("shows the console choices and the daemon's settings by section, with a copy button per key", () => {
+  it("shows the console choices and the daemon's settings by section", () => {
     const html = render({
       kind: "view",
       view: {
         data: [
           {
-            entries: [{ key: "lease.defaultTtlMs", masked: false, value: "600000" }],
-            name: "lease",
+            id: "lease.defaultTtlMs",
+            key: "lease.defaultTtlMs",
+            section: "lease",
+            value: "600000",
+            when: "On restart",
           },
           {
-            entries: [{ key: "gateway.token", masked: true, value: "[redacted]" }],
-            name: "gateway",
+            id: "gateway.token",
+            key: "gateway.token",
+            section: "gateway",
+            value: "[redacted]",
+            when: "On restart",
           },
         ],
         kind: "ready",
@@ -40,11 +51,10 @@ describe("the Settings page", () => {
     for (const label of ["Theme", "Sidebar", "Default range", "Rows per page", "Holder ids"]) {
       expect(html).toContain(label);
     }
-    expect(html).toContain("simlock config set &lt;key&gt; &lt;value&gt;");
+    expect(html).toContain("Changes are written to config.json");
     expect(html).toContain("lease.defaultTtlMs");
     expect(html).toContain("600000");
     expect(html).toContain("[redacted]");
-    expect(html.match(/Copy the command to set/g)).toHaveLength(1);
   });
 
   it("says it is loading and reports an empty config", () => {

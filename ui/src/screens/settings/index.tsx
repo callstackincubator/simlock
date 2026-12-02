@@ -3,8 +3,8 @@ import "./settings.css";
 import type { ReactNode } from "react";
 
 import { Button, ChoiceChips, type Column, DataTable, Loaded, Page, Panel } from "../../ds";
+import { useActions } from "../../state/actions";
 import {
-  type ConfigSection,
   type DaemonSettings,
   HOLDER_CHOICES,
   ROWS_CHOICES,
@@ -12,6 +12,7 @@ import {
   THEME_CHOICES,
   type ConsoleSettings,
   useConsoleSettings,
+  type SettingRowView,
   useCopySetCommand,
   useDaemonSettings,
 } from "../../state/settings";
@@ -25,19 +26,30 @@ export function SettingsScreen() {
   const console = useConsoleSettings();
   const daemon = useDaemonSettings();
   const copy = useCopySetCommand();
-  return <SettingsBody console={console} daemon={daemon} copy={copy} />;
+  const { run } = useActions();
+  return (
+    <SettingsBody
+      console={console}
+      daemon={daemon}
+      copy={copy}
+      edit={(row) => {
+        if (row.edit !== undefined) void run(row.edit);
+      }}
+    />
+  );
 }
 
 export function SettingsBody(props: {
   readonly console: ConsoleSettings;
   readonly daemon: DaemonSettings;
   readonly copy: (key: string, value: string) => void;
+  readonly edit: (row: SettingRowView) => void;
 }) {
   return (
     <Page title="Settings">
       <div className="settings-stack">
         <ConsoleCard settings={props.console} />
-        <DaemonCard daemon={props.daemon} copy={props.copy} />
+        <DaemonCard daemon={props.daemon} edit={props.edit} />
       </div>
     </Page>
   );
@@ -104,45 +116,31 @@ function ConsoleCard({ settings }: { readonly settings: ConsoleSettings }) {
 
 function DaemonCard(props: {
   readonly daemon: DaemonSettings;
-  readonly copy: (key: string, value: string) => void;
+  readonly edit: (row: SettingRowView) => void;
 }) {
-  const { copy, daemon } = props;
+  const { daemon, edit } = props;
   return (
     <Panel title="Daemon">
       <p className="muted settings-note">
-        Change these with <code>simlock config set &lt;key&gt; &lt;value&gt;</code> on the
-        daemon&apos;s machine.
+        Changes are written to config.json on the daemon&apos;s machine.
       </p>
       {daemon.kind === "forbidden" ? (
         <p className="muted">Your token cannot read this daemon&apos;s settings.</p>
       ) : daemon.kind === "older" ? (
         <p className="muted">This daemon is too old to report its settings.</p>
       ) : (
-        <Loaded view={daemon.view}>
-          {(sections) => <ConfigTable sections={sections} copy={copy} />}
-        </Loaded>
+        <Loaded view={daemon.view}>{(rows) => <SettingsTable rows={rows} edit={edit} />}</Loaded>
       )}
     </Panel>
   );
 }
 
-interface ConfigRow {
-  readonly id: string;
-  readonly section: string;
-  readonly key: string;
-  readonly value: string;
-  readonly masked: boolean;
-}
-
-function ConfigTable(props: {
-  readonly sections: readonly ConfigSection[];
-  readonly copy: (key: string, value: string) => void;
+function SettingsTable(props: {
+  readonly rows: readonly SettingRowView[];
+  readonly edit: (row: SettingRowView) => void;
 }) {
-  const { copy, sections } = props;
-  const rows: ConfigRow[] = sections.flatMap((section) =>
-    section.entries.map((entry) => ({ id: entry.key, section: section.name, ...entry })),
-  );
-  const columns: readonly Column<ConfigRow>[] = [
+  const { edit, rows } = props;
+  const columns: readonly Column<SettingRowView>[] = [
     {
       header: "Key",
       mono: true,
@@ -151,23 +149,19 @@ function ConfigTable(props: {
     {
       header: "Value",
       mono: true,
-      width: "40%",
+      width: "30%",
       drop: 2,
       cell: (row) => <span title={row.value}>{row.value}</span>,
     },
+    { header: "When", width: "110px", drop: 1, cell: (row) => row.when },
     {
-      header: "Command",
+      header: "Edit",
       hideHeader: true,
       width: "88px",
       cell: (row) =>
-        row.masked ? null : (
-          <Button
-            small
-            variant="quiet"
-            aria-label={`Copy the command to set ${row.key}`}
-            onClick={() => copy(row.key, row.value)}
-          >
-            Copy
+        row.edit === undefined ? null : (
+          <Button small variant="quiet" aria-label={`Edit ${row.key}`} onClick={() => edit(row)}>
+            Edit
           </Button>
         ),
     },

@@ -14,7 +14,7 @@ import type { ApiPath } from "../data/api";
 import { createRecentFeed, type RecentFeed } from "../data/recent-feed";
 import { type DaemonFacts, type DaemonMode, type ModeStore, watchMode } from "../data/mode";
 import { useApi, useSession } from "./services";
-import { createQueries, type Queries, resourceOf } from "./queries";
+import { createQueries, type Queries, resourceOf, routeKey } from "./queries";
 import { browserClock, documentVisibility } from "../data/live/browser";
 import {
   type Clock,
@@ -86,6 +86,18 @@ function useLive(): Live {
 export function useRouteQuery<T>(path: ApiPath): ResourceState<T> {
   const { queries } = useLive();
   return resourceOf(useQuery(queries.options<T>(path), queries.client));
+}
+
+// why: a write's answer that is the route's new state replaces what the page holds, so the page
+// shows it at once; the next read of the route is the daemon's again.
+export function useRouteWriter(): (path: ApiPath, data: unknown) => void {
+  const { queries } = useLive();
+  return useCallback(
+    (path, data) => {
+      queries.client.setQueryData(routeKey(path), data);
+    },
+    [queries],
+  );
 }
 
 // why: `undefined` until a read of `GET /v1/status` has said which kind of daemon this is.

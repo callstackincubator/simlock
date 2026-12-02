@@ -1,0 +1,6 @@
+/* The setting dialog: the confirm's panel with one field under its title. */
+
+.setting {
+  max-height: calc(100% - var(--space-8));
+  overflow-y: auto;
+}

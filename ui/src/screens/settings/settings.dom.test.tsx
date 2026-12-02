@@ -161,15 +161,15 @@ describe("the Daemon card", () => {
     [403, "FORBIDDEN", "Your token cannot read this daemon's settings."],
     [404, "NOT_FOUND", "This daemon is too old to report its settings."],
   ])(
-    "names why it shows no settings when GET /v1/config answers %i",
+    "names why it shows no settings when GET /v1/settings answers %i",
     async (status, code, message) => {
       renderConsole({
         path: "/settings",
-        routes: { "/v1/config": { body: { error: { code, message: "Refused" } }, status } },
+        routes: { "/v1/settings": { body: { error: { code, message: "Refused" } }, status } },
       });
 
       expect(await screen.findByText(message)).toBeVisible();
-      expect(screen.queryByRole("table", { name: "Daemon settings" })).toBeNull();
+      expect(screen.queryByRole("table")).toBeNull();
     },
   );
 });
@@ -202,8 +202,6 @@ describe("editing a Daemon setting", () => {
     ]);
     expect(await screen.findByText("Saved idle.shutdownAfterMs")).toBeVisible();
     expect(screen.getByText("Applied now.")).toBeVisible();
-    expect(
-      within(screen.getByRole("table", { name: "Daemon settings" })).getByText("300000"),
-    ).toBeVisible();
+    expect(within(await screen.findByRole("table")).getByText("300000")).toBeVisible();
   });
 });
