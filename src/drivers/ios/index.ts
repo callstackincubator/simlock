@@ -57,6 +57,7 @@ import {
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
+import { assertSandboxPlatform } from "./jail-platform.js";
 import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
@@ -281,6 +282,7 @@ export class IosSimctlDriver implements Driver {
    */
   static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
+    if (options.config?.sandbox?.enabled === true) await assertSandboxPlatform(options, deviceSet);
     if (deviceSet === "default") {
       await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
       return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
