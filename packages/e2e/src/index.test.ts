@@ -166,6 +166,12 @@ describe("simlockDevices", () => {
       };
     });
     expect(refusals).toEqual(cases.map(([url, reason]) => ({ url, reason, printed: [] })));
+    expect(() => call({ url: "ftp://robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "ftp://farm.example"`,
+    );
+    expect(() => call({ url: "robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "farm.example"`,
+    );
   });
 
   it("picks the run id from `runId`, then `SIMLOCK_RUN` (empty is unset), then GitHub Actions' own run, else none, and refuses a `runId` or `SIMLOCK_RUN` outside the run id rule", () => {
