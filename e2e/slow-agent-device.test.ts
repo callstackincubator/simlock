@@ -890,6 +890,17 @@ describe.skipIf(AGENT_DEVICE === undefined || !iosAvailable)(
         ok(await a.run(["install", "Appduct", IOS.app]));
         ok(await a.run(["open", IOS.bundleId]));
         ok(await a.run(["snapshot"], FIRST_SNAPSHOT));
+        // why: whether this Mac refuses writes to DeviceHub's preferences is read from the daemon's own warning, so no probe writes to the maintainer's real preferences.
+        const refused = (await readFile(env.logPath, "utf8")).includes(
+          "could not disable DeviceHub clipboard sync",
+        );
+        const doctor = await env.cli(["doctor"], { timeout: 60_000 });
+        const codes = (doctor.json as { findings: { code?: string }[] }).findings.map(
+          (finding) => finding.code,
+        );
+        expect(codes.includes("devicehub-clipboard-sync"), "doctor lists the advisory").toBe(
+          refused,
+        );
         ok(await a.run(["close"]));
       },
     );
