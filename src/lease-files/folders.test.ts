@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock, MemoryFilesystem, NodeTreeArchive, NoopLogger } from "../ports/index.js";
 import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
-import { createLeaseFiles } from "./index.js";
+import { createLeaseFiles, type LeaseFilesLimits } from "./index.js";
 
 const identity = {
   ambient: false,
@@ -13,9 +13,11 @@ const identity = {
 } as const;
 const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
 
-function rig() {
+function rig(limits?: LeaseFilesLimits, counting = false) {
+  let issued = 0;
   const filesystem = new MemoryFilesystem();
   const files = createLeaseFiles({
+    ...(limits === undefined ? {} : { limits }),
     archive: new NodeTreeArchive(filesystem),
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
@@ -23,12 +25,22 @@ function rig() {
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
     // why: a fixed id gives the temporary folder a path a test can name.
-    idGenerator: { generate: () => "fixed" },
+    idGenerator: { generate: () => (counting ? `u${String(issued++)}` : "fixed") },
     logger: new NoopLogger(),
   });
-  const put = async (name: string, body: BodyInit, action: "file" | "folder" = "folder") =>
+  const put = async (
+    name: string,
+    body: BodyInit,
+    action: "file" | "folder" = "folder",
+    headers: Record<string, string> = {},
+  ) =>
     files.handle(
-      new Request(`http://worker/v1/leases/ci/files/${name}`, { body, method: "PUT" }),
+      new Request(`http://worker/v1/leases/ci/files/${name}`, {
+        body,
+        headers,
+        method: "PUT",
+        ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+      } as RequestInit),
       identity,
       { deviceId: "dev-1", id: "ci" },
       name,
@@ -161,5 +173,48 @@ describe("a folder put to a lease's files", () => {
     );
     expect(await filesystem.readdir(await at())).toEqual(["keep"]);
     expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
+  });
+
+  it("is refused when it passes the size of one folder or the lease's bytes, or its name is being written, and nothing of it stays", async () => {
+    const { at, filesystem, put, putTar } = rig(
+      { fileBytes: 1_000, leaseBytes: 5_000, silenceMs: 330_000 },
+      true,
+    );
+    const big = tarOf([{ content: "b".repeat(1_200), name: "big" }]);
+    await put("held", "f".repeat(4_000), "file");
+    const busy = new TransformStream<Uint8Array>();
+    const first = put("busy", busy.readable);
+    const writer = busy.writable.getWriter();
+    await writer.write(new Uint8Array(1));
+    await vi.waitFor(async () =>
+      expect(await filesystem.readdir(await at())).toContain(".upload-u1"),
+    );
+
+    const declared = await put("declared", "x", "folder", { "content-length": "2000" });
+    const streamed = await put("streamed", big);
+    const full = await putTar("full", [{ content: "f".repeat(900), name: "f" }]);
+    const second = await put("BUSY", big);
+    await writer.close();
+    await first;
+
+    expect(declared.status).toBe(413);
+    expect(await declared.json()).toMatchObject({
+      error: {
+        code: "FILE_TOO_LARGE",
+        message: "Folder declared is over the 2 GiB limit for one folder",
+      },
+    });
+    expect(streamed.status).toBe(413);
+    expect(await streamed.json()).toMatchObject({
+      error: {
+        code: "FILE_TOO_LARGE",
+        message: "Folder streamed is over the 2 GiB limit for one folder",
+      },
+    });
+    expect(full.status).toBe(413);
+    expect(await full.json()).toMatchObject({ error: { code: "LEASE_FILES_FULL" } });
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({ error: { code: "FILE_BUSY", name: "BUSY" } });
+    expect((await filesystem.readdir(await at())).sort()).toEqual(["held"]);
   });
 });
