@@ -300,3 +300,73 @@ describe("a Daemon setting the dialog refuses", () => {
     },
   );
 });
+
+describe("a Daemon setting the daemon does not save", () => {
+  it.each([
+    {
+      answer: () => ({
+        body: { error: { code: "BAD_REQUEST", message: "Invalid config after setting log.level" } },
+        status: 400,
+      }),
+      shown: "Invalid config after setting log.level",
+    },
+    {
+      answer: () => {
+        throw new TypeError("Failed to fetch");
+      },
+      shown: "The daemon did not answer.",
+    },
+  ])(
+    "a failed save shows $shown and the dialog keeps the typed value",
+    async ({ answer, shown }) => {
+      const row = settingsRow({
+        apply: "restart",
+        key: "gateway.label",
+        kind: "string",
+        running: "mac-1",
+        saved: "mac-1",
+      });
+      const { user } = renderConsole({
+        path: "/settings",
+        routes: {
+          "/v1/settings": { body: settingsAnswer([row]) },
+          "PATCH /v1/settings": answer,
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+      const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+      await paste(user, within(dialog).getByRole("textbox"), "mac-2");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      // why: an error toast is drawn once and announced once, so its words are on the page twice.
+      expect(await screen.findAllByText("Couldn't save gateway.label")).not.toHaveLength(0);
+      expect(screen.getAllByText(shown)).not.toHaveLength(0);
+      expect(within(dialog).getByRole("textbox")).toHaveValue("mac-2");
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    },
+  );
+
+  it("a pending row opens with its saved value, and Cancel sends nothing", async () => {
+    const row = settingsRow({
+      apply: "restart",
+      key: "gateway.label",
+      kind: "string",
+      pending: true,
+      running: "mac-1",
+      saved: "mac-2",
+    });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer([row]) } },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+    expect(within(dialog).getByRole("textbox")).toHaveValue("mac-2");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
+    expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+  });
+});
