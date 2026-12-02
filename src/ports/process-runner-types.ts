@@ -1,3 +1,5 @@
+import type { StdinPairSource } from "./headless-stdin.js";
+
 export interface ProcessRunOptions {
   readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
@@ -159,7 +161,11 @@ export interface BoundedRunOptions extends ProcessRunOptions {
 
 export interface ProcessRunner {
   run(command: string, args: readonly string[], options: BoundedRunOptions): Promise<ProcessResult>;
-  spawn(command: string, args: readonly string[], options?: ProcessRunOptions): ProcessHandle;
+  spawn(
+    command: string,
+    args: readonly string[],
+    options?: Omit<ProcessRunOptions, "timeoutMs">,
+  ): ProcessHandle;
   spawnStreaming(
     command: string,
     args: readonly string[],
@@ -171,6 +177,8 @@ export interface NodeProcessRunnerOptions {
   readonly sigkillGraceMs?: number;
   readonly exitDeferralCapMs?: number;
   readonly exitGraceMs?: number;
+  /** why: a test gives the pair a child under `conhost.exe` inherits; production leaves it out and, on Windows, shares one pair per process (`sharedHeadlessStdin`). */
+  readonly headlessStdin?: StdinPairSource;
 }
 
 /** why: the input stream of a streamed child failed to be read to its end; `bytesWritten` is what the child's stdin had been handed by then. */

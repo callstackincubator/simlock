@@ -23,6 +23,10 @@ Connect and auto-launch:
 - A pre-existing daemon is never probed or reclassified.
 - `daemon start` that still sees `starting` at its limit fails with `DAEMON_STARTUP_FAILED` and leaves the daemon running.
 
+Settings:
+
+- `config set` connects with no launch. Only an absent endpoint (`isDaemonAbsent`) lets the CLI write the file itself; any other failure is printed and nothing is written.
+
 Holding a lease:
 
 - The connection holds nothing: a lease ends by release or TTL. A lost connection is `DAEMON_CONNECTION_LOST`, and the lease runs to its deadline.

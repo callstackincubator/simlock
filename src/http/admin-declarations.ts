@@ -3,6 +3,7 @@ import { z } from "@hono/zod-openapi";
 import {
   eventEnvelopeSchema,
   OPERATIONS,
+  settingsPatchBodySchema,
   updateRequestedVersionSchema,
   WORKER_ID_MAX,
 } from "../contract/index.js";
@@ -39,6 +40,31 @@ export const configRoute = declareRoute({
   notes:
     "Answers for the daemon that serves it: a gateway's own configuration, never its workers'. A secret is shown as [redacted]. Change a value with `simlock config set` on the daemon's machine.",
   reply: OPERATIONS["config.get"].output,
+});
+
+export const settingsRoute = declareRoute({
+  method: "get",
+  path: "/v1/settings",
+  tag: "Workers",
+  summary:
+    "Every setting of the daemon: running, saved and default value, and how a change applies",
+  role: "admin",
+  notes:
+    "A worker lists all its settings, a gateway its own. A secret row says only whether it is set. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off. `fileProblem` says why config.json does not load (only the key, under a secret key), and then no row has a saved value.",
+  reply: OPERATIONS["settings.get"].output,
+});
+
+// why: ADR 0099 §2: the body is the dotted keys `config set` takes, one or more in one write, and `null` removes a key so its default holds again.
+export const settingsPatchRoute = declareRoute({
+  method: "patch",
+  path: "/v1/settings",
+  tag: "Workers",
+  summary: "Change one or more settings in config.json, written at once or not at all",
+  role: "admin",
+  notes:
+    "The body maps dotted keys to values, 1 to 50 keys; a value replaces its key whole and `null` removes the key. Three keys apply at once (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`); every other waits for a restart. A key that names a program is changed only over the daemon's local socket. The answer is `GET /v1/settings`'s, plus `removed`: retired keys the write dropped.",
+  request: { json: settingsPatchBodySchema },
+  reply: OPERATIONS["settings.set"].output,
 });
 
 export const workerDrainRoute = declareRoute({
@@ -98,6 +124,19 @@ export const updateRoute = declareRoute({
     409: ["UPDATE_UNSUPPORTED_INSTALL", "UPDATE_SHARED_INSTALL"],
     502: ["UPDATE_RESOLVE_FAILED"],
   },
+});
+
+export const restartRoute = declareRoute({
+  method: "post",
+  path: "/v1/restart",
+  tag: "System",
+  summary: "Restart this daemon",
+  role: "admin",
+  notes:
+    "The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept. Answers once the updater is launched, not once the daemon is back; a second call while one restart runs answers 202 as well. Refused while an update runs, and while `config.json` does not load, because the daemon would stop and not come back.",
+  reply: OPERATIONS["daemon.restart"].output,
+  status: 202,
+  errors: { 400: ["BAD_REQUEST"], 503: ["DAEMON_UPDATING"] },
 });
 
 export const workerUpdateRoute = declareRoute({
@@ -292,9 +331,12 @@ export const componentInstallRoute = declareRoute({
 
 export const ADMIN_ROUTES = [
   updateRoute,
+  restartRoute,
   workerListRoute,
   inboxRoute,
   configRoute,
+  settingsRoute,
+  settingsPatchRoute,
   workerDrainRoute,
   workerUndrainRoute,
   workerUpdateRoute,

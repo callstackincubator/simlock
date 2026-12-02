@@ -135,37 +135,33 @@ describe("optional modules: worker tags", () => {
       expect(await capabilities(daemon)).toEqual(expected);
     }
   });
-
-  it("a lease whose requires names a tag is granted, and one naming a name no source has, or a module that is off, is CAPABILITY_MISSING naming only the missing names", async () => {
-    const { daemon } = await start({
-      modules: definitions(fakeModule({ name: "stream" })),
-      overrides: { tags: ["bank-network"] },
-    });
-    const request = (requires: readonly string[]) =>
-      daemon.dispatch("lease.request", { ...ios, requires: [...requires] }, agent);
-
-    const grant = (await request(["bank-network"])) as { lease: { id: string } };
-    await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
-
-    await expect(request(["vpn-eu"])).rejects.toMatchObject({
-      code: "CAPABILITY_MISSING",
-      message: "This worker cannot serve vpn-eu",
-    });
-    await expect(request(["bank-network", "stream"])).rejects.toMatchObject({
-      code: "CAPABILITY_MISSING",
-      message: "This worker cannot serve stream",
-    });
-  });
 });
 
 describe("optional modules: virtual tags", () => {
-  it("a virtual lease whose requires names a virtual tag of its platform is granted, and one the platform's tags and the worker's do not hold is CAPABILITY_MISSING naming only the missing names", async () => {
+  it("a lease whose requires names a worker tag or a virtual tag of its platform is granted, and one the worker's tags and the platform's do not hold is CAPABILITY_MISSING naming only the missing names", async () => {
     const cases: readonly {
       readonly name: string;
       readonly overrides: Record<string, unknown>;
       readonly request: Record<string, unknown>;
       readonly missing?: string;
     }[] = [
+      {
+        name: "the name is a worker tag",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "the name is a worker tag no source has",
+        missing: "vpn-eu",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["vpn-eu"] },
+      },
+      {
+        name: "a worker tag and a module that is off",
+        missing: "stream",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["bank-network", "stream"] },
+      },
       {
         name: "the name is in the platform's virtual tags",
         overrides: { ios: { virtualTags: ["bank-network"] } },
@@ -412,17 +408,8 @@ describe("optional modules: HTTP routes", () => {
     expect(anonymous.status).toBe(401);
   });
 
-  it("a module named like a core route's first segment (status) fails the start, with HTTP off too", async () => {
-    const accepted = await start({ modules: definitions(fakeModule({ name: "stat" })) });
-    expect(accepted.daemon).toBeDefined();
-
-    await expect(start({ modules: definitions(fakeModule({ name: "status" })) })).rejects.toThrow(
-      "status",
-    );
-  });
-
-  it("a module named like a core lease sub-route (renew, exec, rotate, files) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
-    for (const name of ["renew", "exec", "rotate", "files"]) {
+  it("a module named like a core route (status) or lease sub-route (renew, exec, rotate, files) fails the start, with HTTP off too, and POST /v1/leases/{id}/renew still renews", async () => {
+    for (const name of ["status", "renew", "exec", "rotate", "files"]) {
       await expect(start({ modules: definitions(fakeModule({ name })) })).rejects.toThrow(name);
     }
 
@@ -431,9 +418,9 @@ describe("optional modules: HTTP routes", () => {
       modules: definitions(fakeModule({ name: "alpha" })),
       on: ["alpha"],
     });
-    expect(
-      (await start({ modules: definitions(fakeModule({ name: "stream" })) })).daemon,
-    ).toBeDefined();
+    for (const name of ["stat", "stream"]) {
+      expect((await start({ modules: definitions(fakeModule({ name })) })).daemon).toBeDefined();
+    }
     const { secret } = await daemon.dispatch(
       "token.create",
       { label: "o", role: "operator" },

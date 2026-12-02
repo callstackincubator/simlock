@@ -28,16 +28,27 @@ interface Given {
   readonly source?: string;
   readonly decisions?: readonly string[];
   readonly fixes?: readonly string[];
+  readonly restart?: boolean;
   readonly flags?: Readonly<Record<string, unknown>>;
 }
 
 // why: an agent's output file is its transcript, whose Agent calls are the lens runs.
 function transcript(report: string, lenses: number): string {
-  const lens = { type: "tool_use", name: "Agent", input: { subagent_type: "code-reviewer" } };
+  const lens = {
+    type: "tool_use",
+    name: "Agent",
+    input: { subagent_type: "code-reviewer" },
+  };
   const records = [
     { type: "user", message: { content: "ledger: pr=9 issue=7 stage=review" } },
-    ...Array.from({ length: lenses }, () => ({ type: "assistant", message: { content: [lens] } })),
-    { type: "assistant", message: { content: [{ type: "text", text: report }] } },
+    ...Array.from({ length: lenses }, () => ({
+      type: "assistant",
+      message: { content: [lens] },
+    })),
+    {
+      type: "assistant",
+      message: { content: [{ type: "text", text: report }] },
+    },
   ];
   return records.map((r) => JSON.stringify(r)).join("\n");
 }
@@ -141,7 +152,11 @@ function command(branch = "task/7", pr = "9", opened = false) {
       [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
       { encoding: "utf8" },
     );
-    return { status: out.status, stdout: out.stdout.trim(), stderr: out.stderr.trim() };
+    return {
+      status: out.status,
+      stdout: out.stdout.trim(),
+      stderr: out.stderr.trim(),
+    };
   };
   const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
   return {
@@ -186,10 +201,14 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         d.answer({ report: again.replace("cycles: 2/2", "cycles: 1/2") }),
         d.answer({ report: BUILD }),
         d.answer({ report: implementer("audit", "hardware: 3\n") }),
-        d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) }),
+        d.answer({
+          report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }),
+        }),
         d.answer({ report: FIX, head: sha(2) }),
         d.answer({ report: review("2", sha(2)), head: sha(2) }),
-        d.answer({ report: hardware("fail", "Lines: 3 fail\nEvidence: boots: expected 1") }),
+        d.answer({
+          report: hardware("fail", "Lines: 3 fail\nEvidence: boots: expected 1"),
+        }),
         d.answer({ report: implementer("hardware-fix"), head: sha(3) }),
         d.answer({ report: hardware("pass"), head: sha(3) }),
       ].map(guard),
@@ -213,7 +232,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
 
-    expect(d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) })).toBe(
+    expect(
+      d.answer({
+        report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }),
+      }),
+    ).toBe(
       [
         "spawn: implementer",
         "description: #7 implement fix",
@@ -255,17 +278,66 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  it("builds again while a report lists remaining lines and built a cycle, and parks a run that built none", () => {
+  it("builds again while a report lists remaining lines and built a cycle, asks for a decision on a run that built none, and parks a second such run in a row", () => {
     const d = delivery();
     const short = implementer("build", "remaining:\n  B2: a second lease is refused\n");
 
     expect(d.answer({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toContain(
       "mode: build\nremaining:\n  B2: a second lease is refused",
     );
-    expect(d.next({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toBe(
+    const stuck = short.replace("cycles: 2/2", "cycles: 1/2");
+    expect(d.answer({ report: stuck, source: "/out/stuck.output" })).toBe(
+      "decide: the build built no cycle since its last run: complete. Its remaining lines: " +
+        "B2: a second lease is refused. Choose how each is proven with --decision, or park",
+    );
+    expect(
+      d.answer({
+        report: stuck,
+        source: "/out/stuck.output",
+        decisions: ["B2 is proven through the harness"],
+      }),
+    ).toContain("mode: build\ndecision: B2 is proven through the harness\nremaining:\n  B2");
+    expect(d.next({ report: stuck })).toBe(
       "park: the build built no cycle since its last run: complete",
     );
+    expect(d.next({ restart: true })).toBe("spawn: implementer build -");
+    const need = `${stuck}open:\n  spec needs: which seam proves B2\n`;
+    expect(d.next({ report: need })).toBe("decide: spec needs: which seam proves B2");
+    expect(d.next({ report: need })).toBe(
+      "park: the build built no cycle since its last run: complete",
+    );
+    expect(d.next({ restart: true })).toBe("decide: spec needs: which seam proves B2");
+    expect(d.next({ report: stuck })).toMatch(/^decide: the build built no cycle/);
     expect(delivery().next({ report: BUILD })).toBe("spawn: implementer audit -");
+  });
+
+  it("takes a build that counts no cycles as one that built none, unless it lists fewer remaining lines than its last run", () => {
+    const d = delivery();
+    const uncounted = (...lines: string[]) =>
+      implementer("build", `remaining:\n${lines.map((l) => `  ${l}\n`).join("")}`).replace(
+        "cycles: 2/2",
+        "cycles: all built",
+      );
+
+    expect(d.next({ report: uncounted("B2: a", "B3: b") })).toBe("spawn: implementer build -");
+    expect(d.next({ report: uncounted("B3: b") })).toBe("spawn: implementer build -");
+    expect(d.next({ report: uncounted("B3: the rest of b") })).toMatch(
+      /^decide: the build built no cycle/,
+    );
+    expect(d.next({ report: uncounted("B3: b") })).toMatch(/^park: the build built no cycle/);
+  });
+
+  it("asks about a spec need of a second build with no cycle that has no Tests line left", () => {
+    const d = delivery();
+    d.answer({
+      report: implementer("build", "remaining:\n  B2: a second lease is refused\n"),
+    });
+    const done = implementer("build", "open:\n  spec needs: which code a refusal has\n");
+    d.answer({
+      report: done.replace("open:", "remaining:\n  B2: a second lease\nopen:"),
+    });
+
+    expect(d.next({ report: done })).toBe("decide: spec needs: which code a refusal has");
   });
 
   it.each([
@@ -293,7 +365,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         new RegExp(`^decide: the ${mode} reports incomplete — no Windows host\\.`),
       );
       expect(
-        d.next({ report, source: "/out/same.output", decisions: ["go on: CI runs Windows"] }),
+        d.next({
+          report,
+          source: "/out/same.output",
+          decisions: ["go on: CI runs Windows"],
+        }),
       ).toBe(mode === "build" ? "spawn: implementer audit -" : "spawn: reviewer review 1");
     },
   );
@@ -330,7 +406,10 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery();
 
     expect(() =>
-      d.answer({ report: BUILD, shas: "base unknown\nmerge-base unknown\nhead unknown\n" }),
+      d.answer({
+        report: BUILD,
+        shas: "base unknown\nmerge-base unknown\nhead unknown\n",
+      }),
     ).toThrow("pr-shas.sh could not read #9's commits: run this again");
   });
 
@@ -408,10 +487,110 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  it("follows review findings with a fix run and the check its Rerun line names, then parks past one extension", () => {
+  const finding = (id: string, role = "code") => R1_FIX.replace("R1 code", `${id} ${role}`);
+  // why: a delivery whose round 1 and round 2 each found something, and then one fix-check per list
+  // of finding lines; the answers to the fix-checks.
+  function fixChecks(...checks: readonly (readonly string[])[]) {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({
+      report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2" }),
+    });
+    d.answer({ report: FIX });
+    d.answer({
+      report: review("2", sha(1), { fix: finding("R2"), rerun: "fix-check" }),
+    });
+    const answers = checks.map((lines) => {
+      d.answer({ report: FIX });
+      const fix = lines.length === 0 ? "none" : `\n- ${lines.join("\n- ")}`;
+      return d.next({ report: review("fix-check", sha(1), { fix }) });
+    });
+    return { ...d, answers };
+  }
+  const GOES_ON = "spawn: implementer fix fix-check";
+
+  it("goes on past the cap for three more fix-checks while every finding is a new one, and parks at the next", () => {
+    const { answers } = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+
+    expect(answers).toEqual([
+      GOES_ON,
+      GOES_ON,
+      GOES_ON,
+      GOES_ON,
+      "park: 1 blocking findings open after the last check",
+    ]);
+  });
+
+  it.each([
+    ["one line each", [finding("R5"), finding("R4")]],
+    ["several on one line", [`${finding("R5")}. ${finding("R4")}`]],
+    ["its role in parentheses", [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")]],
+    ["its role after a colon", [finding("R5"), finding("R4").replace("R4 code:", "R4: code")]],
+  ])(
+    "parks past the cap on a finding two checks in a row found open, its lines written as %s",
+    (_name, again) => {
+      expect(fixChecks([finding("R3")], [finding("R4")], again).answers).toEqual([
+        GOES_ON,
+        GOES_ON,
+        "park: R4 still open after its fix, past the cap",
+      ]);
+    },
+  );
+
+  it("fixes a finding two checks in a row found open within the cap", () => {
+    expect(fixChecks([finding("R2")]).answers).toEqual([GOES_ON]);
+  });
+
+  it("gives findings that are all claims two more fix-checks than any other, even one found open twice", () => {
+    const claims = [finding("R9", "claims")];
+    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+
+    expect(fixChecks(...code, claims, claims, claims).answers).toEqual([
+      ...Array.from({ length: 6 }, () => GOES_ON),
+      "park: 1 blocking findings open after the last check",
+    ]);
+    expect(fixChecks(...code, [finding("R8"), ...claims]).answers.at(-1)).toBe(
+      "park: 2 blocking findings open after the last check",
+    );
+  });
+
+  it("counts a line that holds a claims finding and a code one as a code line", () => {
+    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+    const mixed = [`${finding("R8", "claims")}. ${finding("R9")}`];
+    const noId = [finding("R8", "claims"), "src/y.ts:3 the same, with no id"];
+
+    expect(fixChecks(...code, mixed).answers.at(-1)).toBe(
+      "park: 1 blocking findings open after the last check",
+    );
+    expect(fixChecks(...code, noId).answers.at(-1)).toBe(
+      "park: 2 blocking findings open after the last check",
+    );
+  });
+
+  it("goes on past the cap when the one finding open twice in a row is a claims one, beside a new code one", () => {
+    const claims = finding("R9", "claims");
+
+    expect(
+      fixChecks([finding("R3")], [finding("R4"), claims], [finding("R5"), claims]).answers,
+    ).toEqual([GOES_ON, GOES_ON, GOES_ON]);
+  });
+
+  it("counts the cap from the restart that lifted its park", () => {
+    const d = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+    d.answer({ restart: true, fixes: [finding("R7")] });
+    d.answer({ report: FIX });
+
+    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) })).toBe(GOES_ON);
+  });
+
+  it("follows review findings with a fix run and the check its Rerun line names", () => {
     const d = delivery();
     const found = (round: string, n: number, rerun: string) =>
-      d.next({ report: review(round, sha(n), { fix: R1_FIX, rerun }), head: sha(n) });
+      d.next({
+        report: review(round, sha(n), { fix: R1_FIX, rerun }),
+        head: sha(n),
+      });
     const fixed = (n: number) => d.next({ report: FIX, head: sha(n) });
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
@@ -431,7 +610,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "spawn: reviewer review fix-check",
       "spawn: implementer fix fix-check",
       "spawn: reviewer review fix-check",
-      "park: 1 blocking findings open after the last check",
+      "park: R1 still open after its fix, past the cap",
     ]);
   });
 
@@ -439,7 +618,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery();
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
-    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }) });
+    d.answer({
+      report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }),
+    });
     d.answer({ report: FIX, head: sha(2) });
     const open = { fix: R1_FIX, needs: "whether a freed lease may be renewed" };
 
@@ -447,44 +628,221 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "decide: whether a freed lease may be renewed",
     );
     expect(
-      d.next({ report: review("fix-check", sha(2), open), head: sha(2), decisions: ["no"] }),
+      d.next({
+        report: review("fix-check", sha(2), open),
+        head: sha(2),
+        decisions: ["no"],
+      }),
     ).toBe("park: 2 blocking findings open after the last check");
   });
 
-  it.each([
-    ["round 1", "1"],
-    ["round 2", "2"],
-  ])(
-    "runs a %s that reported incomplete with no lens started once more, and parks when that is incomplete too",
-    (_name, round) => {
-      const d = delivery();
-      const incomplete = review(round, sha(1), { assessment: "incomplete — I ran no lenses" });
-      d.answer({ report: BUILD });
-      d.answer({ report: AUDIT });
-      if (round === "2") {
-        d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
-        d.answer({ report: FIX });
-      }
+  // why: a delivery whose next report is that round's, and the report lines every check before it
+  // left: the last complete check's commit, findings file and ledger.
+  function before(round: string) {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    if (round === "1") return { ...d, past: [] };
+    d.answer({
+      report: review("1", sha(1), {
+        fix: R1_FIX,
+        rerun: OWED[round] ?? "none",
+      }),
+    });
+    d.answer({ report: FIX, head: sha(2) });
+    return { ...d, past: [`previous: ${sha(1)}`] };
+  }
+  const OWED: Record<string, string> = {
+    "2": "round 2",
+    "fix-check": "fix-check",
+  };
+  const short = (round: string) =>
+    review(round, sha(2), {
+      assessment: "incomplete — the claims lens left src/a.ts unread",
+    });
+  const PARKED =
+    /^park: review .* is incomplete: incomplete — the claims lens left src\/a.ts unread$/;
 
-      expect(d.next({ report: incomplete, lenses: 0 })).toBe(`spawn: reviewer review ${round}`);
-      expect(d.next({ report: `${incomplete}\nagain`, lenses: 0 })).toBe(
-        `park: review round ${round} is incomplete: incomplete — I ran no lenses`,
+  it.each([
+    ["1", 3],
+    ["2", 3],
+    ["fix-check", 3],
+    ["1", 0],
+    ["2", 0],
+    ["fix-check", 0],
+    ["1", undefined],
+  ])(
+    "runs an incomplete round %s with %s lens runs once more for what it left out, and parks when that is incomplete too",
+    (round, lenses) => {
+      const d = before(round);
+      const given = {
+        head: sha(2),
+        ...(lenses === undefined ? {} : { lenses }),
+      };
+      const again = d.answer({ report: short(round), ...given });
+
+      expect(again).toContain(`round: ${round}\nbase-sha: ${BASE}`);
+      for (const line of d.past) expect(again).toContain(line);
+      expect(again).not.toContain(`previous: ${sha(2)}`);
+      expect(d.next({ report: `${short(round)}\nagain`, ...given })).toMatch(PARKED);
+    },
+  );
+
+  it.each(["1", "2", "fix-check"])(
+    "gives an incomplete round %s's second run what is missing, its findings and its ledger, and nothing missing when no lens ran or the head moved",
+    (round) => {
+      const carried = [
+        `missing: incomplete — the claims lens left src/a.ts unread`,
+        "findings: /tmp/review-9/findings.json",
+        "resolution-ledger:",
+        "  R1 code, probe fails, open",
+      ];
+      const d = before(round);
+
+      expect(d.answer({ report: short(round), lenses: 2, head: sha(2) })).toContain(
+        carried.join("\n"),
+      );
+      expect(before(round).answer({ report: short(round), head: sha(2) })).toContain(
+        carried.join("\n"),
+      );
+      expect(before(round).answer({ report: short(round), lenses: 0, head: sha(2) })).not.toContain(
+        "missing:",
+      );
+      expect(before(round).answer({ report: short(round), lenses: 2, head: sha(3) })).not.toContain(
+        "missing:",
       );
     },
   );
 
   it.each([
-    ["started a lens", { lenses: 2 }, "1"],
-    ["came as text, its lens runs unknown", {}, "1"],
-    ["is a fix-check", { lenses: 0 }, "fix-check"],
-  ])("parks an incomplete review that %s", (_name, given, round) => {
-    const d = delivery();
-    d.answer({ report: BUILD });
-    d.answer({ report: AUDIT });
-    const report = review(round, sha(1), { assessment: "incomplete — the build failed" });
+    ["1", 2],
+    ["1", 0],
+    ["2", 2],
+    ["fix-check", 2],
+  ])(
+    "owes round %s again after a fix report nobody asked for, when it was incomplete with %s lens runs",
+    (round, lenses) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses, head: sha(2) });
 
-    expect(d.next({ report, ...given })).toMatch(/^park: review .* is incomplete/);
+      expect(d.answer({ report: FIX, head: sha(3) })).toContain(`\nround: ${round}\n`);
+    },
+  );
+
+  it("keeps the round 2 a round 1 report asks for when --fix comes with that report", () => {
+    const d = before("1");
+    const report = review("1", sha(1), { fix: R1_FIX, rerun: "round 2" });
+    d.answer({ report, fixes: ["ci: src/a.test.ts > frees"] });
+
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review 2");
   });
+
+  it("gives the second run the missing line when the lenses that ran found nothing (Ledger none)", () => {
+    const report = short("1").replace("Ledger: R1 code, probe fails, open", "Ledger: none");
+
+    expect(before("1").answer({ report, lenses: 2, head: sha(2) })).toContain("\nmissing: ");
+  });
+
+  it("gives the second run every line of what the first says it left out", () => {
+    const report = short("1").replace(
+      "left src/a.ts unread",
+      "left unread:\n- src/a.ts\nnone of docs/",
+    );
+
+    expect(before("1").answer({ report, lenses: 2, head: sha(2) })).toContain(
+      "missing: incomplete — the claims lens left unread: src/a.ts none of docs/\n",
+    );
+  });
+
+  it("keeps the ledger an incomplete check was given when its report has none", () => {
+    const report = short("2")
+      .replace("Ledger: R1 code, probe fails, open", "Ledger: none")
+      .replace("Fix: none", `Fix: ${finding("R5")}`);
+
+    expect(before("2").answer({ report, lenses: 2, head: sha(2) })).toContain(
+      "resolution-ledger:\n  R1 code, probe fails, open",
+    );
+  });
+
+  it.each(["audit", "fix", "refactor"])(
+    "asks about a spec need of a %s report that follows two builds with no cycle",
+    (mode) => {
+      const d = delivery();
+      const left = "remaining:\n  B2: a second lease is refused\n";
+      d.answer({ report: implementer("build", left) });
+      d.answer({ report: implementer("build", left) });
+      d.answer({
+        report: `${implementer("build", left)}again`,
+        decisions: ["the harness"],
+      });
+      const report = implementer(mode, `${left}open:\n  spec needs: which seam proves B2\n`);
+
+      expect(d.next({ report })).toBe("decide: spec needs: which seam proves B2");
+    },
+  );
+
+  it.each(["2", "fix-check"])(
+    "keeps the Fix lines an incomplete round %s had when its second run lists none and no ledger",
+    (round) => {
+      const d = before(round);
+      const first = short(round).replace("Fix: none", `Fix: ${finding("R5")}`);
+      const second = short(round).replace("Ledger: R1 code, probe fails, open", "Ledger: none");
+      d.answer({ report: first, lenses: 2, head: sha(2) });
+      d.answer({ report: second, lenses: 2, head: sha(2) });
+
+      expect(d.status()).toContain(`Fix:\n- ${finding("R5")}\nLedger:\n- R1 code, probe fails`);
+    },
+  );
+
+  it("owes round 1 after a --fix run that came before it", () => {
+    const d = before("1");
+    d.answer({ fixes: ["donewhen: the website build was never run"] });
+
+    expect(d.next({ report: FIX })).toBe("spawn: reviewer review 1");
+  });
+
+  it("owes round 1 after a --fix run when round 1 was incomplete twice with no lens run", () => {
+    const d = before("1");
+    d.answer({ report: short("1"), lenses: 0 });
+    d.answer({ report: `${short("1")}\nagain`, lenses: 0 });
+    d.answer({ restart: true, fixes: [R1_FIX] });
+
+    expect(d.next({ report: FIX })).toBe("spawn: reviewer review 1");
+  });
+
+  it.each(["1", "2", "fix-check"])(
+    "once the second run of a round %s is complete, its fix run starts from that run's commit",
+    (round) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses: 2, head: sha(2) });
+      const done = review(round, sha(4), {
+        fix: finding("R5"),
+        rerun: "fix-check",
+      });
+
+      expect(d.answer({ report: done, head: sha(4) })).toContain(`previous: ${sha(4)}`);
+    },
+  );
+
+  it.each(["1", "2", "fix-check"])(
+    "after an incomplete round %s parked, a --fix run carries its findings and is checked by that round, from the last complete check",
+    (round) => {
+      const d = before(round);
+      d.answer({ report: short(round), lenses: 2, head: sha(2) });
+      d.answer({ report: `${short(round)}\nagain`, lenses: 2, head: sha(2) });
+      const fix = d.answer({ restart: true, fixes: [R1_FIX], head: sha(2) });
+
+      expect(fix).toContain(`previous: ${sha(2)}`);
+      expect(fix).toContain("findings: /tmp/review-9/findings.json");
+      expect(fix).toContain("resolution-ledger:\n  R1 code, probe fails, open");
+      const check = d.answer({ report: FIX, head: sha(3) });
+      expect(check).toContain(`\nround: ${round}\n`);
+      for (const line of d.past) expect(check).toContain(line);
+      expect(check).not.toContain(`previous: ${sha(2)}`);
+      expect(d.answer({ report: `${FIX}again`, head: sha(2) })).not.toContain("missing:");
+      expect(check).toContain("resolution-ledger:\n  R1 code, probe fails, open");
+    },
+  );
 
   it("asks for a decision on a spec need, and has the choice built before the next check", () => {
     const d = delivery();
@@ -504,7 +862,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery();
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
-    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }) });
+    d.answer({
+      report: review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }),
+    });
     d.answer({ report: FIX, head: sha(2) });
 
     expect(d.answer({ report: review("fix-check", sha(2)), head: sha(2) })).toBe(
@@ -544,7 +904,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     d.answer({ report: review("1", sha(1)), ...top });
 
     expect(
-      d.answer({ report: red, ...top, triage: "unknown src/a.test.ts > x (CI run 5)\nrerun 5\n" }),
+      d.answer({
+        report: red,
+        ...top,
+        triage: "unknown src/a.test.ts > x (CI run 5)\nrerun 5\n",
+      }),
     ).toBe("gate: .agents/scripts/merge-pr.sh 10");
     expect(d.next({ report: red, ...top })).toBe("spawn: implementer fix 1");
     d.answer({ report: FIX, head: sha(2), ...top });
@@ -558,7 +922,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
   it("finishes a refactor's ledger without a spec review", () => {
     const refactor = delivery("refactor/7");
-    refactor.answer({ report: implementer("refactor").replace("task/7", "refactor/7") });
+    refactor.answer({
+      report: implementer("refactor").replace("task/7", "refactor/7"),
+    });
 
     expect(refactor.answer({ report: review("1", sha(1)) })).toContain(
       `--round 1:${sha(1)} --skipped spec\n`,
@@ -613,8 +979,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     off.answer({ report: implementer("audit", "hardware: 3\n") });
     const failing = reviewed("hardware: 3\n");
     const failures = Array.from({ length: 6 }, (_, i) => {
-      const out = failing.next({ report: hardware("fail", `Lines: 3 fail\nEvidence: run ${i}`) });
-      failing.answer({ report: implementer("hardware-fix", `fixes:\n  run ${i}\n`) });
+      const out = failing.next({
+        report: hardware("fail", `Lines: 3 fail\nEvidence: run ${i}`),
+      });
+      failing.answer({
+        report: implementer("hardware-fix", `fixes:\n  run ${i}\n`),
+      });
       return out;
     });
     const known = reviewed("hardware: 3\n");
@@ -631,7 +1001,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     ).toBe("park: needs-hardware: the run has the slow lane off");
     expect(failures.at(-1)).toBe("park: the slow lane failed 6 times");
     expect(
-      known.next({ report: hardware("pass", "Lines: 3 not covered (known)\nEvidence: none") }),
+      known.next({
+        report: hardware("pass", "Lines: 3 not covered (known)\nEvidence: none"),
+      }),
     ).toBe(
       "park: a Done when line is unproven, its test fails without the PR: 3 not covered (known)",
     );
@@ -761,9 +1133,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "finish:",
       `park: ${red}`,
     ]);
-    expect(reviewed().next({ report: "merge-pr: #9 pending 1 check(s)\nmerged #9\n" })).toBe(
-      "done: merged #9",
-    );
+    expect(
+      reviewed().next({
+        report: "merge-pr: #9 pending 1 check(s)\nmerged #9\n",
+      }),
+    ).toBe("done: merged #9");
   });
 
   it.each([
@@ -786,6 +1160,22 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review fix-check");
   });
 
+  it.each([
+    ["a line of its own", "ci: src/a.test.ts > frees"],
+    ["a stack merge", "stack: merge origin/main"],
+  ])("keeps the round 2 that is owed when a --fix run is %s", (_name, line) => {
+    const d = delivery();
+    d.answer({ report: BUILD });
+    d.answer({ report: AUDIT });
+    d.answer({
+      report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }),
+    });
+    d.answer({ report: FIX, head: sha(2) });
+    d.answer({ fixes: [line], head: sha(2) });
+
+    expect(d.next({ report: FIX, head: sha(3) })).toBe("spawn: reviewer review 2");
+  });
+
   it("gives the same answer and counts nothing twice when the same report file is given again", () => {
     const d = delivery();
     d.answer({ report: BUILD });
@@ -803,7 +1193,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery();
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
-    d.answer({ report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }) });
+    d.answer({
+      report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }),
+    });
 
     expect(
       d
@@ -919,7 +1311,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     fixRuns: 1,
     progress: false,
     incomplete: { "fix-check": 1 },
-    gate: { red: 1, fixes: 1, refusal: "not merged: CI not green on PR #9: x", merged: null },
+    gate: {
+      red: 1,
+      fixes: 1,
+      refusal: "not merged: CI not green on PR #9: x",
+      merged: null,
+    },
     lane: { runs: 2, fails: 2, fixes: 0, ok: false, known: [] },
     unknown: ["src/u.test.ts > u (CI run 4)"],
     last: "seeded",
@@ -932,7 +1329,14 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     audited: true,
     built: 2,
   };
-  const PRE_PR = { ...SEED, pr: null, done: "build", mode: "build", round: null, rounds: [] };
+  const PRE_PR = {
+    ...SEED,
+    pr: null,
+    done: "build",
+    mode: "build",
+    round: null,
+    rounds: [],
+  };
   type Seed = typeof SEED | typeof PRE_PR;
   const FIELDS: Record<string, (s: Seed) => unknown> = {
     base: (s) => s.base,
@@ -954,7 +1358,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     rounds: (s) => s.rounds,
   };
   const noPr = BUILD.replace("pr: 9", "pr: -");
-  const PRE_PR_REFACTOR = { ...PRE_PR, branch: "refactor/7", done: "refactor", mode: "refactor" };
+  const PRE_PR_REFACTOR = {
+    ...PRE_PR,
+    branch: "refactor/7",
+    done: "refactor",
+    mode: "refactor",
+  };
   const refactorNoPr = implementer("refactor")
     .replace("task/7", "refactor/7")
     .replace("pr: 9", "pr: -");
@@ -977,6 +1386,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       {
         decisions: [],
         fixRuns: 0,
+        incomplete: {},
         "last is the seeded one": false,
         rounds: [`1:${sha(1)}`, `fix-check:review:${sha(2)}`],
       },
@@ -1044,7 +1454,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
             hardware("fail", "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom"),
           ),
         ).stdout,
-      { decisions: [], "last is the seeded one": false, "lane.fails": 3, "lane.runs": 3 },
+      {
+        decisions: [],
+        "last is the seeded one": false,
+        "lane.fails": 3,
+        "lane.runs": 3,
+      },
     ],
     [
       "a lane run that failed only on tests that are not the PR's",
@@ -1058,7 +1473,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
             hardware("fail", "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom"),
           ),
         ).stdout,
-      { decisions: [], "last is the seeded one": false, "lane.runs": 3, "lane.ok": true },
+      {
+        decisions: [],
+        "last is the seeded one": false,
+        "lane.runs": 3,
+        "lane.ok": true,
+      },
     ],
     [
       "a first lane run that --bail stopped on a test that is not the PR's",
@@ -1125,8 +1545,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "mode: fix",
     );
 
-    const incomplete = review("fix-check", sha(1), { assessment: "incomplete — the build failed" });
+    const incomplete = review("fix-check", sha(1), {
+      assessment: "incomplete — the build failed",
+    });
     c.run("7", "--report", c.file("fix3.txt", FIX));
+    c.run("7", "--report", c.file("inc1.txt", incomplete));
     expect(c.run("7", "--report", c.file("inc.txt", incomplete)).stdout).toMatch(
       /^park: review fix-check is incomplete/,
     );
@@ -1146,13 +1569,18 @@ else if (at.includes("/pulls?head=")) console.log(JSON.stringify([{ number: 9 }]
 else { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
 `,
     );
-    const out = spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7"], {
-      encoding: "utf8",
-      env: { ...process.env, ...fakeCommandEnv(dir), GH_REPO: "o/r" },
-    });
+    const out = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, "deliver-step.mjs"), "7", "--state-dir", join(dir, "pending")],
+      {
+        encoding: "utf8",
+        env: { ...process.env, ...fakeCommandEnv(dir), GH_REPO: "o/r" },
+      },
+    );
 
     expect(out.status).toBe(1);
     expect(out.stdout).toBe("");
     expect(out.stderr).toMatch(/^deliver-step: could not read #9's ### Status: .*HTTP 502/);
+    expect(existsSync(join(dir, "pending", "7.md"))).toBe(false);
   });
 });

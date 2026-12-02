@@ -8,6 +8,7 @@ import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
   customDeviceXml,
+  installedImage,
   pixelDevices,
   processResult,
   writeDevicesXml,
@@ -126,12 +127,15 @@ describe("Catalog", () => {
         },
         {
           act: async (filesystem) =>
-            filesystem.mkdirp(`${sdk}/system-images/android-35/google_apis/arm64-v8a`),
+            installedImage(filesystem, `${sdk}/system-images/android-35/google_apis/arm64-v8a`),
           change: "a system image installed",
         },
         {
           act: async (filesystem) => {
-            await filesystem.mkdirp(`${sdk}/system-images/android-36/android-wear/arm64-v8a`);
+            await installedImage(
+              filesystem,
+              `${sdk}/system-images/android-36/android-wear/arm64-v8a`,
+            );
             await filesystem.writeFileAtomic(
               `${sdk}/system-images/android-36/android-wear/arm64-v8a/devices.xml`,
               "<d:devices/>",

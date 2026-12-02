@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config, OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../core/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
-import { binaries } from "../drivers/android/testing.js";
+import { binaries, installedImage } from "../drivers/android/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
 import {
@@ -282,7 +282,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
 
   it("hands the Android driver the worker's default image tag, which its advisories check against the installed images", async () => {
     const filesystem = await androidSdk();
-    await filesystem.mkdirp("/android-sdk/system-images/android-35/google_apis/arm64-v8a");
+    await installedImage(filesystem, "/android-sdk/system-images/android-35/google_apis/arm64-v8a");
     await filesystem.mkdirp(SIMLOCK_HOME);
     await filesystem.writeFileAtomic(
       join(SIMLOCK_HOME, "adb-server.json"),

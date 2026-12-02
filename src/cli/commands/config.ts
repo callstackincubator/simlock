@@ -1,4 +1,5 @@
 import { connectDaemonClient } from "../connect.js";
+import { callRunningDaemon } from "../daemon-call.js";
 import {
   commandArgs,
   isHelp,
@@ -8,6 +9,7 @@ import {
   writeResult,
 } from "../args.js";
 import type { CommandContext } from "../tree.js";
+import { isSimlockError } from "../../contract/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 const SECRET_FLAG = { "show-secrets": { type: "boolean" } } as const;
@@ -51,20 +53,47 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const [key, rawValue, ...extra] = values.positionals;
     if (key === undefined || rawValue === undefined || extra.length > 0)
       throw new UsageError("Usage: simlock config set <key> <value>");
-    const config = await environment.readConfigFile();
-    const removedRetiredKey = dropRetiredEventLogKey(config);
-    writeConfigValue(config, key, parseConfigValue(rawValue));
+    const value = parseConfigValue(rawValue);
+    if (value === null) {
+      throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
+    }
+    const { applyConfigChange, checkChangeKeys, ConfigError } = await import("../../core/index.js");
+    try {
+      checkChangeKeys([key]);
+    } catch (error: unknown) {
+      if (error instanceof ConfigError) throw new UsageError(error.message);
+      throw error;
+    }
+    const answer = await setThroughDaemon(context, key, value);
+    if (answer !== undefined) {
+      reportRemoved(environment, answer.removed);
+      environment.stdout.write(
+        `Updated ${key} in ${environment.configPath}; ${answer.live ? "applied now" : "takes effect on daemon restart"}.\n`,
+      );
+      return 0;
+    }
+    // why: a file that is not JSON or not an object is refused as the daemon's `settings.set` refuses it, so the exit code is the same with or without a daemon; a read that fails on the disk is not.
+    const refuse = (error: unknown): never => {
+      throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
+    };
+    const { file: config, removed } = await (async () => {
+      try {
+        return applyConfigChange(await environment.readConfigFile(), {
+          set: { [key]: value },
+          unset: [],
+        });
+      } catch (error: unknown) {
+        if (error instanceof ConfigError) return refuse(error);
+        throw error;
+      }
+    })();
     try {
       await environment.validateConfig(config);
     } catch (error: unknown) {
-      throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
+      refuse(error);
     }
     await environment.writeConfigFile(config);
-    if (removedRetiredKey) {
-      environment.stderr.write(
-        `Removed eventLog.rotateBytes from ${environment.configPath}: it is no longer used.\n`,
-      );
-    }
+    reportRemoved(environment, removed);
     environment.stdout.write(
       `Updated ${key} in ${environment.configPath}; takes effect on daemon restart.\n`,
     );
@@ -79,13 +108,33 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   throw new UsageError(`Unknown config command: ${String(command)}`);
 }
 
-function dropRetiredEventLogKey(config: Record<string, unknown>): boolean {
-  const eventLog = config.eventLog;
-  if (typeof eventLog !== "object" || eventLog === null || !("rotateBytes" in eventLog)) {
-    return false;
+const LOST_MESSAGE =
+  "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
+
+/** why: ADR 0099 §1: with a daemon running only it writes the file; none running (no endpoint) leaves the write to the CLI, and any other failure is the command's. The file is never written when the daemon did not answer. */
+async function setThroughDaemon(
+  context: CommandContext,
+  key: string,
+  value: unknown,
+): Promise<{ readonly live: boolean; readonly removed: readonly string[] } | undefined> {
+  try {
+    return await callRunningDaemon(context, LOST_MESSAGE, async (client) => {
+      const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
+      const { isLiveChange } = await import("../../core/index.js");
+      return { live: isLiveChange([key], rows), removed };
+    });
+  } catch (error: unknown) {
+    if (isSimlockError(error) && error.code === "BAD_REQUEST") throw new UsageError(error.message);
+    throw error;
   }
-  delete (eventLog as Record<string, unknown>).rotateBytes;
-  return true;
+}
+
+function reportRemoved(environment: CommandContext["environment"], removed: readonly string[]) {
+  for (const key of removed) {
+    environment.stderr.write(
+      `Removed ${key} from ${environment.configPath}: it is no longer used.\n`,
+    );
+  }
 }
 
 function readConfigValue(value: Record<string, unknown>, key: string): unknown {
@@ -95,19 +144,6 @@ function readConfigValue(value: Record<string, unknown>, key: string): unknown {
     current = (current as Record<string, unknown>)[segment];
   }
   return current;
-}
-
-function writeConfigValue(config: Record<string, unknown>, key: string, value: unknown): void {
-  const segments = key.split(".");
-  if (segments.some((segment) => segment === ""))
-    throw new UsageError(`Invalid config key: ${key}`);
-  let target = config;
-  for (const segment of segments.slice(0, -1)) {
-    const next = target[segment];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) target[segment] = {};
-    target = target[segment] as Record<string, unknown>;
-  }
-  target[segments.at(-1) as string] = value;
 }
 
 function parseConfigValue(value: string): unknown {

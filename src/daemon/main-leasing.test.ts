@@ -27,13 +27,8 @@ import {
   ScriptedProcessRunner,
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
-import {
-  STANDALONE_OFF,
-  runningDaemons,
-  start,
-  stopDaemons,
-  temporaryDirectories,
-} from "./test-main.js";
+import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
 

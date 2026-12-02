@@ -13,6 +13,8 @@ import {
 } from "../history/index.js";
 import {
   type Config,
+  type ConfigLayerOptions,
+  createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
   type DeviceDataTable,
@@ -24,6 +26,8 @@ import {
   warmPoolOwner,
   baselinesOwner,
 } from "../core/index.js";
+import { driversWithDefaults } from "../driver-registry/index.js";
+import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
@@ -61,7 +65,6 @@ import {
   type NpmCli,
   NodeProcessSupervisor,
   NodeSystemStats,
-  type UpdaterLauncher,
   NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
@@ -148,12 +151,6 @@ export interface StartDaemonOptions extends WorkerOptions {
   /** why: test-only, replaces the npm CLI the version check and the update coordinator run. */
   readonly npm?: NpmCli;
   readonly processRunner?: ProcessRunner;
-  /** why: test-only, replaces the launcher, package root and shared-install check of the gateway's update coordinator. */
-  readonly updater?: {
-    readonly launcher: UpdaterLauncher;
-    readonly otherRoleRunning: () => Promise<boolean>;
-    readonly packageRoot: string;
-  };
   readonly processSupervisor?: ProcessSupervisor;
   readonly socketPath?: string;
   readonly systemStats?: SystemStats;
@@ -235,9 +232,8 @@ async function composeDaemon(
   });
   const configWarnings: string[] = [];
   const moduleDefinitions = options.optionalModules ?? optionalModules;
-  const { config, defaulted } = await loadConfigWithDefaults({
-    configPath,
-    filesystem,
+  // why: kept whole, so a later read of the file (`settings.get`) loads it as this start did (ADR 0099).
+  const layerOptions: ConfigLayerOptions = {
     modules: moduleDefinitions.map(({ config: moduleConfig, enabledByDefault, name }) => ({
       name,
       ...moduleConfig,
@@ -248,8 +244,16 @@ async function composeDaemon(
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
+  };
+  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
+    ...layerOptions,
+    configPath,
+    filesystem,
     warn: (message) => configWarnings.push(message),
   });
+  // why: ADR 0099 §3: everything below reads `idle` and `diskPressure` through these objects, so a saved live key reaches it with no restart.
+  const live = createLiveSettings(loadedConfig);
+  const config: Config = { ...loadedConfig, idle: live.idle, diskPressure: live.diskPressure };
   const logger =
     options.logger ??
     new JsonLinesLogger({
@@ -278,6 +282,16 @@ async function composeDaemon(
     eventBusLogger(logger),
     idGenerator,
   );
+  const settings = createConfigSettings({
+    configPath,
+    dataDirectory,
+    eventBus,
+    filesystem,
+    layerOptions,
+    live,
+    role,
+    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
+  });
   const eventHistory = openEventHistory({
     clock,
     config,
@@ -340,6 +354,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      settings,
       socketPath,
       state,
       ...(options.updater === undefined ? {} : { updater: options.updater }),
@@ -368,6 +383,7 @@ async function composeDaemon(
       processRunner,
       processSupervisor,
       role,
+      settings,
       socketPath,
       state,
       systemStats,
@@ -403,6 +419,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly updater?: StartDaemonOptions["updater"];
@@ -547,6 +564,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ipc: options.ipc,
       npm: options.npm,
       role: "gateway",
+      settings: options.settings,
       version: options.version,
       versionCheck: options.versionCheck,
     }),
@@ -572,6 +590,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
+    settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
       ? {}

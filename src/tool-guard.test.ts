@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -15,7 +15,10 @@ const SCRIPT = join(
 );
 
 function call(input: object): { status: number | null; stderr: string } {
-  const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
+  const result = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+  });
   return { status: result.status, stderr: result.stderr };
 }
 
@@ -44,7 +47,10 @@ function answered(input: object): {
   updatedInput?: Record<string, unknown> | undefined;
   additionalContext?: string;
 } {
-  const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
+  const result = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+  });
   const output = result.stdout === "" ? {} : JSON.parse(result.stdout).hookSpecificOutput;
   return {
     status: result.status,
@@ -70,7 +76,10 @@ function unmarked(input: object, updated?: Record<string, unknown>) {
 function checkout(branch: string, config: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "tool-guard-repo-"));
   execFileSync("git", ["init", "-q", "-b", branch, dir]);
-  for (const [key, value] of Object.entries({ "push.default": "simple", ...config }))
+  for (const [key, value] of Object.entries({
+    "push.default": "simple",
+    ...config,
+  }))
     execFileSync("git", ["-C", dir, "config", key, value]);
   return slashed(dir);
 }
@@ -86,7 +95,11 @@ function tracksMain(branch: string, pushDefault = "upstream"): string {
 }
 
 function agent(toolInput: object, agentId: string | null = null) {
-  return call({ tool_name: "Agent", tool_input: toolInput, ...(agentId && { agent_id: agentId }) });
+  return call({
+    tool_name: "Agent",
+    tool_input: toolInput,
+    ...(agentId && { agent_id: agentId }),
+  });
 }
 
 // why: a command line names a path with "/" on every host, as a shell does; the guard reads "\\"
@@ -226,7 +239,10 @@ describe("tool-guard.mjs", () => {
   });
 
   it("lets the main session run a check, as a routine does", () => {
-    expect(bash("pnpm mutate origin/main", null)).toEqual({ status: 0, stderr: "" });
+    expect(bash("pnpm mutate origin/main", null)).toEqual({
+      status: 0,
+      stderr: "",
+    });
   });
 
   it.each(["implementer", "reviewer", "hardware-verifier"])(
@@ -234,7 +250,11 @@ describe("tool-guard.mjs", () => {
     (agent) => {
       const result = call({
         tool_name: "Agent",
-        tool_input: { subagent_type: agent, isolation: "worktree", prompt: "issue: 1" },
+        tool_input: {
+          subagent_type: agent,
+          isolation: "worktree",
+          prompt: "issue: 1",
+        },
       });
 
       expect(result.status).toBe(2);
@@ -243,10 +263,19 @@ describe("tool-guard.mjs", () => {
   );
 
   it("starts a stage agent without isolation, and another agent with it", () => {
-    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
-    expect(agent({ subagent_type: "general-purpose", isolation: "worktree", prompt: "x" })).toEqual(
-      OK,
-    );
+    expect(
+      agent({
+        subagent_type: "hardware-verifier",
+        prompt: `${LEDGER}\npr: 975`,
+      }),
+    ).toEqual(OK);
+    expect(
+      agent({
+        subagent_type: "general-purpose",
+        isolation: "worktree",
+        prompt: "x",
+      }),
+    ).toEqual(OK);
   });
 
   it.each([
@@ -256,7 +285,11 @@ describe("tool-guard.mjs", () => {
   ])("gives a sub-agent's test run the long timeout, and says so: %s", (command, given) => {
     const toolInput = { command, description: "run the test", ...given };
 
-    const result = answered({ tool_name: "Bash", tool_input: toolInput, agent_id: "a1" });
+    const result = answered({
+      tool_name: "Bash",
+      tool_input: toolInput,
+      agent_id: "a1",
+    });
 
     expect(result.status).toBe(0);
     expect(result.updatedInput).toEqual({ ...toolInput, timeout: 600000 });
@@ -269,7 +302,12 @@ describe("tool-guard.mjs", () => {
     expect(answered({ tool_name: "Bash", tool_input: toolInput, agent_id: "a1" })).toEqual({
       status: 0,
     });
-    expect(answered({ tool_name: "Bash", tool_input: { command: "pnpm test:changed" } })).toEqual({
+    expect(
+      answered({
+        tool_name: "Bash",
+        tool_input: { command: "pnpm test:changed" },
+      }),
+    ).toEqual({
       status: 0,
     });
   });
@@ -340,7 +378,10 @@ describe("tool-guard.mjs", () => {
       cwd: slashed(ROOT),
     });
 
-    expect(result.updatedInput).toEqual({ command: "pnpm typecheck", timeout: 600000 });
+    expect(result.updatedInput).toEqual({
+      command: "pnpm typecheck",
+      timeout: 600000,
+    });
   });
 
   // why: each row is the nearest call to an accepted form that runs tsc somewhere else, with
@@ -495,6 +536,115 @@ describe("tool-guard.mjs", () => {
     expect(bash(command, "a1", "implementer")).toEqual(OK);
   });
 
+  describe("a reviewer's or a lens's git in the checkout its session works in", () => {
+    const shared = checkout("docs/x");
+    const own = checkout("docs/y");
+
+    it.each([
+      "git checkout -q --detach 6648896b8",
+      "git checkout -q -- src/core/device-root.ts",
+      "git switch -q main",
+      "git restore src/a.ts",
+      "git reset -q --hard origin/main",
+      "git clean -fd",
+      "git merge origin/main",
+      "git pull",
+      "gh pr checkout 1988",
+      `git -C ${shared} checkout -q main`,
+      `cd ${own} && cd ${shared} && git checkout .`,
+      `cd "$W" && cd ${shared} && git checkout .`,
+      "cd src; git checkout .",
+      "cd -P src; git checkout .",
+      "cd -- src; git checkout .",
+      `cd -; cd ${shared}; git checkout .`,
+      "if true; then git checkout .; fi",
+      "while git pull; do break; done",
+      "until git merge x; do :; done",
+      "if a; then b; elif git switch main; then c; fi",
+      "if a; then b; else timeout 9 git checkout .; fi",
+      "if true; then X=1 time git pull; fi",
+      "{ ! git checkout .; }",
+      `cd "$W"; builtin cd ${shared}; git checkout .`,
+      "git clean -fd -- -n",
+      `for f in a; do cd ${shared}; git checkout .; done`,
+      `cd "$W" && git -C ${shared} checkout .`,
+      `cd "$W"; git -C ${shared} -C src checkout .`,
+      `git --work-tree=${own} checkout -q main`,
+      `GIT_DIR=${own}/.git git reset -q --hard main`,
+      `pushd "$W"; cd ${shared}; git checkout .`,
+    ])("is refused: %s", (command) => {
+      mkdirSync(join(shared, "src"), { recursive: true });
+      for (const type of ["reviewer", "code-reviewer", "spec-reviewer", "claims-reviewer"]) {
+        const result = bash(command, "a1", type, { cwd: shared });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("the checkout your session and its hooks run from");
+      }
+    });
+
+    mkdirSync(join(own, "src"));
+    it.each([
+      "git show 6648896b8:src/a.ts",
+      "git diff main",
+      "git fetch -q origin",
+      `cd ${own} && git checkout .`,
+      `git -C ${own} checkout -q --detach HEAD`,
+      'cd "$W" && git checkout .',
+      'cd "$W" && cd src && git checkout .',
+      'git -C "$W" checkout .',
+      'cd "$W" && git -C src checkout .',
+      'grep -rn "git checkout" docs',
+      `for f in a; do cd ${own}; git checkout .; done`,
+      `cd ${own} && cd - && git checkout .`,
+      `cd -P ${own}; git checkout .`,
+      `cd -L -- ${own}; git checkout .`,
+      "cd -; git checkout .",
+      "cd -; cd ..; git checkout .",
+      "cd --; git checkout .",
+      'cd -P "$W"; git checkout .',
+      `pushd ${own} && git checkout .`,
+      'if cd "$W"; then git checkout .; fi',
+      'while command cd "$W"; do git checkout .; done',
+      `git -C ${own} -C src checkout .`,
+      `git -C "$W" -C ${own} checkout .`,
+      'git -C "$W" -C src checkout .',
+      'cd "$W"; cd; git checkout .',
+      'cd "$W" && cd ~ && git checkout .',
+    ])("is let through: %s", (command) => {
+      expect(bash(command, "a1", "reviewer", { cwd: shared })).toEqual(OK);
+    });
+
+    it("is refused where the folder is written from the home folder", () => {
+      const home = mkdtempSync(join(tmpdir(), "tool-guard-home-"));
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      execFileSync("git", ["init", "-q", join(home, "x")]);
+      const cwd = slashed(join(home, "x"));
+      for (const command of ['cd "$W"; cd ~/x; git checkout .', "git -C ~/x checkout ."]) {
+        expect(bash(command, "a1", "reviewer", { cwd }).status).toBe(2);
+      }
+      vi.stubEnv("HOME", cwd);
+      vi.stubEnv("USERPROFILE", cwd);
+      expect(bash('cd "$W"; cd; git checkout .', "a1", "reviewer", { cwd }).status).toBe(2);
+      vi.unstubAllEnvs();
+    });
+
+    it("is let through where no checkout is", () => {
+      const cwd = slashed(mkdtempSync(join(tmpdir(), "tool-guard-plain-")));
+
+      expect(bash("git checkout -q main", "a1", "reviewer", { cwd })).toEqual(OK);
+    });
+
+    it("changes no other rule: a keyword-led command of another agent is read as before", () => {
+      expect(bash("if true; then git stash; fi", "a1", "implementer")).toEqual(OK);
+    });
+
+    it("is another agent's to run: an implementer, a triager and the main session", () => {
+      expect(bash("git checkout -q main", "a1", "implementer", { cwd: shared })).toEqual(OK);
+      expect(bash("git switch -c bug/1-repro", "a1", "bug-triager", { cwd: shared })).toEqual(OK);
+      expect(bash("git checkout -q main", null, "", { cwd: shared })).toEqual(OK);
+    });
+  });
+
   it("lets the main session stash and rebase", () => {
     expect(bash("git stash push -u -m tag && git rebase origin/main", null)).toEqual(OK);
   });
@@ -518,7 +668,9 @@ describe("tool-guard.mjs", () => {
         .stderr,
     ).toContain("opens no pull request");
     expect(
-      bash(`gh pr create --draft --body-file ${body}`, "a1", "bug-triager", { cwd: repro }).stderr,
+      bash(`gh pr create --draft --body-file ${body}`, "a1", "bug-triager", {
+        cwd: repro,
+      }).stderr,
     ).toContain("opens no pull request");
 
     expect(bash(`gh pr create --draft --title x --body-file ${body}`, "a1", "implementer")).toEqual(
@@ -765,8 +917,14 @@ describe("tool-guard.mjs", () => {
         const out = spawnSync("node", [SCRIPT], {
           input: JSON.stringify({
             tool_name: "Bash",
-            tool_input: { command: "gh label delete fast-track --yes", timeout: 600000 },
-            ...(agentId !== null && { agent_id: agentId, agent_type: "implementer" }),
+            tool_input: {
+              command: "gh label delete fast-track --yes",
+              timeout: 600000,
+            },
+            ...(agentId !== null && {
+              agent_id: agentId,
+              agent_type: "implementer",
+            }),
           }),
           encoding: "utf8",
         }).stdout;
@@ -819,7 +977,11 @@ describe("tool-guard.mjs", () => {
   it("refuses a sub-agent's helper agent unless it runs in the foreground", () => {
     for (const background of [undefined, true]) {
       const result = agent(
-        { subagent_type: "Explore", prompt: "x", run_in_background: background },
+        {
+          subagent_type: "Explore",
+          prompt: "x",
+          run_in_background: background,
+        },
         "a1",
       );
       expect(result.status).toBe(2);
@@ -834,7 +996,11 @@ describe("tool-guard.mjs", () => {
   it.each(["implementer", "reviewer", "hardware-verifier"])(
     "refuses a model on the %s from any session",
     (type) => {
-      const result = agent({ subagent_type: type, model: "opus", prompt: LEDGER });
+      const result = agent({
+        subagent_type: type,
+        model: "opus",
+        prompt: LEDGER,
+      });
 
       expect(result.status).toBe(2);
       expect(result.stderr).toContain(`pass no \`model\` to the ${type}`);
@@ -941,7 +1107,10 @@ describe("tool-guard.mjs", () => {
 
     const result = answered({
       tool_name: "Agent",
-      tool_input: { subagent_type: "implementer", prompt: `${first}\n${rest}` },
+      tool_input: {
+        subagent_type: "implementer",
+        prompt: `${first}\n${rest}`,
+      },
     });
 
     expect(result.status).toBe(0);
@@ -961,10 +1130,6 @@ describe("tool-guard.mjs", () => {
     expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
       "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
     );
-  });
-
-  it("leaves a prompt alone whose first line is the tag", () => {
-    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
   });
 
   it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {
@@ -1045,15 +1210,18 @@ describe("tool-guard.mjs", () => {
       join(ROOT, "docs", "internal", "agent-rules", "delivery.md"),
       "utf8",
     );
+    const testing = readFileSync(
+      join(ROOT, "docs", "internal", "agent-rules", "testing.md"),
+      "utf8",
+    );
+    const rule10 = testing.slice(testing.indexOf("\n10. **") + 1).trim();
     const rule = (from: string, to: string) =>
       delivery.slice(delivery.indexOf(`\n${from}. **`) + 1, delivery.indexOf(`\n${to}. **`)).trim();
 
     const prompt = sent("bug-triager", "issue: 1790") as string;
 
     expect(prompt).toContain(`=== toolchain.md, "Tests agents run", in full ===\n${tests}\n`);
-    expect(prompt).toMatch(
-      /=== testing\.md, rule 10, in full ===\n10\. \*\*[^\n]+\n[\s\S]+\n=== delivery/,
-    );
+    expect(prompt).toContain(`=== testing.md, rule 10, in full ===\n${rule10}\n`);
     expect(prompt).toContain(`=== delivery.md, rule 8, in full ===\n${rule("8", "9")}\n`);
     expect(prompt).toContain(`=== delivery.md, rule 17, in full ===\n${rule("17", "18")}\n`);
   });
@@ -1062,12 +1230,14 @@ describe("tool-guard.mjs", () => {
     const inputs = mkdtempSync(join(tmpdir(), "tool-guard-inputs-"));
     const plain = join(inputs, "plain");
     const strict = join(inputs, "strict");
-    for (const [dir, path] of [
-      [plain, "src/cli/main.ts"],
-      [strict, "src/leasing/wait-queue.ts"],
+    const later = join(inputs, "later");
+    for (const [dir, path, patch] of [
+      [plain, "src/cli/main.ts", "diff.patch"],
+      [strict, "src/leasing/wait-queue.ts", "diff.patch"],
+      [later, "src/leasing/wait-queue.ts", "fix.patch"],
     ] as const) {
       mkdirSync(dir);
-      writeFileSync(join(dir, "diff.patch"), `diff --git a/${path} b/${path}\n+x\n`);
+      writeFileSync(join(dir, patch), `diff --git a/${path} b/${path}\n+x\n`);
     }
     const lens = (dir: string, model?: string, stage = "review") =>
       agent(
@@ -1081,6 +1251,7 @@ describe("tool-guard.mjs", () => {
       );
 
     expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
+    expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(strict, "opus")).toEqual(OK);
     expect(lens(strict)).toEqual(OK);
     expect(lens(strict, "sonnet", "replay")).toEqual(OK);

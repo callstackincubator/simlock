@@ -1,3 +1,15 @@
+import type { Exec } from "./exec.js";
+
+export interface SetupDevice {
+  readonly platform: "ios" | "android";
+  readonly deviceId: string;
+  readonly leaseId: string;
+  readonly app: string | undefined;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+  readonly exec: Exec;
+}
+
 export interface SimlockDevicesOptions {
   url: string;
   token: string;
@@ -12,6 +24,7 @@ export interface SimlockDevicesOptions {
   queueMs?: number | undefined;
   installConcurrency?: number | undefined;
   runId?: string | undefined;
+  setup?: ((device: SetupDevice) => unknown) | undefined;
 }
 
 export interface ProviderOptions {
@@ -28,6 +41,7 @@ export interface ProviderOptions {
   queueMs: number;
   installConcurrency: number;
   runId?: string;
+  setup?: (device: SetupDevice) => unknown;
 }
 
 const KNOWN = new Set([
@@ -44,6 +58,7 @@ const KNOWN = new Set([
   "queueMs",
   "installConcurrency",
   "runId",
+  "setup",
 ]);
 
 const DEFAULT_TTL_MS = 180_000;
@@ -53,6 +68,15 @@ const MIN_TTL_MS = 30_000;
 
 function show(value: unknown): string {
   return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
+// why: the refusal quotes the url so the user sees which one it was, but the username and password go; this works on the text, so a url that does not parse is covered too.
+function showUrl(value: unknown): string {
+  const text = String(value);
+  const at = text.lastIndexOf("@");
+  if (at === -1) return show(value);
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.exec(text)?.[0] ?? "";
+  return show(`${scheme}${text.slice(at + 1)}`);
 }
 
 function fail(message: string): never {
@@ -76,10 +100,10 @@ function checkUrl(value: unknown): string {
     typeof value !== "string" ||
     (parsed?.protocol !== "http:" && parsed?.protocol !== "https:")
   ) {
-    fail(`url must be an http(s) URL of the simlock gateway or worker; got ${show(value)}`);
+    fail(`url must be an http(s) URL of the simlock gateway or worker; got ${showUrl(value)}`);
   }
   const url = stripTrailingSlashes(value);
-  if (url.endsWith("/v1")) fail(`url must not end in /v1; got ${show(value)}`);
+  if (url.endsWith("/v1")) fail(`url must not end in /v1; got ${showUrl(value)}`);
   return url;
 }
 
@@ -132,6 +156,13 @@ function checkExtraApps(value: unknown): readonly string[] {
   return apps;
 }
 
+function checkSetup(value: unknown): ProviderOptions["setup"] {
+  if (value !== undefined && typeof value !== "function") {
+    fail(`setup must be a function; got ${show(value)}`);
+  }
+  return value as ProviderOptions["setup"];
+}
+
 const RUN_ID_RULE = "must be 1 to 128 letters, digits, ., _ or -";
 const RUN_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
@@ -170,6 +201,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
   const imageTag = checkOptionalString("imageTag", given["imageTag"]);
   const deviceBaseline = checkOptionalString("deviceBaseline", given["deviceBaseline"]);
   const runId = pickRunId(given["runId"]);
+  const setup = checkSetup(given["setup"]);
   return {
     url,
     token,
@@ -180,6 +212,7 @@ export function checkOptions(options: SimlockDevicesOptions): ProviderOptions {
     ...(deviceMode === undefined ? {} : { deviceMode }),
     ...(deviceBaseline === undefined ? {} : { deviceBaseline }),
     ...(runId === undefined ? {} : { runId }),
+    ...(setup === undefined ? {} : { setup }),
     extraApps,
     ttlMs: checkNumber(
       "ttlMs",

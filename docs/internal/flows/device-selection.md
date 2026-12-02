@@ -20,7 +20,7 @@ How one lease request becomes one concrete device, virtual or physical.
 | Android profile library (16) | `drivers/android/profiles/` | Static |
 | Android SDK profiles | `avdmanager list device`, kept in `AvdmanagerDeviceList` | Asked by each catalog, each resolve of a model the library lacks, each library provision (seed); run again only when the sdklib jar, the tools' `source.properties`, the user's devices.xml, an image's or add-on's devices.xml, or an `extras/<vendor>/<item>` extra's devices.xml or `source.properties` changed size or modified time, appeared or went, or an image was installed or removed; 30 s limit |
 | Android devices.xml | `$ANDROID_USER_HOME/devices.xml`, else `.android/devices.xml` | Each catalog; a resolve no earlier source answered |
-| Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` + `source.properties` | Each resolve, catalog, provision |
+| Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` holding a `package.xml` or a `source.properties` (a folder with neither, as an interrupted download leaves, is no image) | Each resolve, catalog, provision |
 | Android fit rule | `drivers/android/image-fit.ts` `fits` | With every image read |
 | iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog |
 | Existing devices | registry snapshot | Each plan |

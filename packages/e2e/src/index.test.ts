@@ -15,6 +15,9 @@ vi.mock("./provider.js", async (importActual) => {
   };
 });
 
+const asyncSetup = async (): Promise<void> => undefined;
+const plainSetup = (): void => undefined;
+
 const GOOD = {
   url: "https://farm.example.com",
   token: "agent-token",
@@ -70,6 +73,8 @@ describe("simlockDevices", () => {
       [{ queueMs: 1 }, { queueMs: 1 }],
       [{ installConcurrency: 1 }, { installConcurrency: 1 }],
       [{ platform: "android" }, { platform: "android" }],
+      [{ setup: asyncSetup }, { setup: asyncSetup }],
+      [{ setup: plainSetup }, { setup: plainSetup }],
       [{ deviceMode: "full" }, { deviceMode: "full" }],
       [
         { osVersion: "26.0", imageTag: "x", deviceBaseline: "b", extraApps: ["a.app"] },
@@ -79,6 +84,10 @@ describe("simlockDevices", () => {
     for (const [given, checked] of accepted) {
       call(given);
       expect(checkedOptions()).toMatchObject(checked);
+    }
+    for (const given of [{}, { setup: undefined }]) {
+      call(given);
+      expect(checkedOptions(), JSON.stringify(given)).not.toHaveProperty("setup");
     }
 
     const refused: [Record<string, unknown>, string][] = [
@@ -111,6 +120,9 @@ describe("simlockDevices", () => {
       [{ extraApps: "a.app" }, "simlockDevices: extraApps must be a list of paths"],
       [{ extraApps: ["a.app", 3] }, "simlockDevices: extraApps must be a list of paths"],
       [{ tenant: "x" }, 'simlockDevices: unknown option "tenant"'],
+      [{ setup: [["spawn", "…"]] }, "simlockDevices: setup must be a function; got spawn,…"],
+      [{ setup: null }, "simlockDevices: setup must be a function; got null"],
+      [{ setup: "reset" }, 'simlockDevices: setup must be a function; got "reset"'],
       [{ osVersion: 26 }, "simlockDevices: osVersion must be a non-empty string; got 26"],
       [{ imageTag: "" }, 'simlockDevices: imageTag must be a non-empty string; got ""'],
       [{ deviceBaseline: 1 }, "simlockDevices: deviceBaseline must be a non-empty string; got 1"],
@@ -118,6 +130,48 @@ describe("simlockDevices", () => {
     for (const [given, message] of refused) {
       expect(() => call(given), message).toThrow(new Error(message));
     }
+  });
+
+  it("refuses a bad url by its reason, without the username and password the url carries", () => {
+    const notHttp = "simlockDevices: url must be an http(s) URL of the simlock gateway or worker";
+    const endsInV1 = "simlockDevices: url must not end in /v1";
+    const cases: [url: unknown, reason: string][] = [
+      ["https://robot:hunter2@farm.example/v1", endsInV1],
+      ["https://robot:hunter2@farm.example/v1//", endsInV1],
+      ["https://hunter2@farm.example/v1", endsInV1],
+      ["https://robot:p@hunter2@farm.example/v1", endsInV1],
+      ["https:robot:hunter2@farm.example/v1", endsInV1],
+      ["https:\\\\robot:hunter2@farm.example/v1", endsInV1],
+      [" ht\ttps://robot:hunter2@farm.example/v1", endsInV1],
+      ["ftp://robot:hunter2@farm.example", notHttp],
+      ["robot:hunter2@farm.example", notHttp],
+      ["robot:p@hunter2@farm.example", notHttp],
+      ["hunter2@farm.example", notHttp],
+      ["https://robot:hunter2@farm.example:port", notHttp],
+      ["https://robot:p/hunter2@farm.example", notHttp],
+      ["https://robot:p\nhunter2@", notHttp],
+      [new URL("https://robot:hunter2@farm.example"), notHttp],
+    ];
+    const refusals = cases.map(([url]) => {
+      let message = "accepted";
+      try {
+        call({ url });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      return {
+        url,
+        reason: message.split(/[;,.] /u)[0],
+        printed: ["robot", "hunter2"].filter((secret) => message.includes(secret)),
+      };
+    });
+    expect(refusals).toEqual(cases.map(([url, reason]) => ({ url, reason, printed: [] })));
+    expect(() => call({ url: "ftp://robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "ftp://farm.example"`,
+    );
+    expect(() => call({ url: "robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "farm.example"`,
+    );
   });
 
   it("picks the run id from `runId`, then `SIMLOCK_RUN` (empty is unset), then GitHub Actions' own run, else none, and refuses a `runId` or `SIMLOCK_RUN` outside the run id rule", () => {

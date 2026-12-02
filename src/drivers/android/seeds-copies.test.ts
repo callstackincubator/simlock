@@ -24,6 +24,7 @@ import {
   EmulatorExitingRunner,
   makingASeedFrom,
   makingTheSeed,
+  installedImage,
   pixelDevices,
   processResult,
   seedEmulatorLine,
@@ -794,7 +795,7 @@ describe("Seeds", () => {
         );
         if (aborting.library === true) {
           // why: the library's Pixel 9 needs Android 35; the read the profile's resolution made is kept until a file it keys changes, and a new image folder changes it, so the make reads the list again.
-          await filesystem.mkdirp(`${sdk}/system-images/android-35/google_apis/arm64-v8a`);
+          await installedImage(filesystem, `${sdk}/system-images/android-35/google_apis/arm64-v8a`);
         }
         filesystem.onWrite = (path) => {
           if (aborting.hook?.(path) === true) abort();
@@ -1503,7 +1504,8 @@ describe("Seeds", () => {
         processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
       ]);
       await harness.seeds.provision(harness.spec);
-      await harness.filesystem.mkdirp(
+      await installedImage(
+        harness.filesystem,
         `${sdk}/system-images/android-34/google_apis_playstore/arm64-v8a`,
       );
       await writeSeedFiles(harness.filesystem, makingHome);
@@ -1651,6 +1653,9 @@ describe("Seeds", () => {
       ]);
       await expect(restarted.seeds.listSources()).resolves.toEqual([]);
       expect(await harness.filesystem.exists(seedHome)).toBe(false);
+      const restartedArgs = restarted.runner.calls.map((call) => call.args.join(" "));
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu avd path`))).toBe(true);
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu kill`))).toBe(true);
       clock.advance(300_000);
       await failed;
 

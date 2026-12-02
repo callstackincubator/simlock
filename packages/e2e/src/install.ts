@@ -60,6 +60,7 @@ export class DeviceSetupFailed extends Error {
     message: string,
     readonly deviceId: string,
     cause: unknown,
+    readonly step: "install" | "setup" = "install",
   ) {
     super(message, { cause });
   }
