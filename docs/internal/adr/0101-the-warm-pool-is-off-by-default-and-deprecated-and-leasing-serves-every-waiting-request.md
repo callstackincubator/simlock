@@ -13,9 +13,9 @@
   [0062](0062-the-warm-pool-learns-a-baseline-after-repeated-leases-and-follows-its-newest-version.md),
   [0069](0069-a-learned-kind-keeps-one-ready-copy-while-its-copies-are-leased.md)
   and the rest of 0038 bind only a worker that turns the pool on, until the
-  release that removes it. [ADR 0068](0068-a-worker-pauses-warming-and-new-devices-under-host-memory-pressure.md)'s
-  `warming-paused` step pauses nothing on a worker with the pool off; its
-  `new-devices-paused` step is unchanged.
+  release that removes it. [ADR 0068](0068-a-worker-pauses-warming-and-new-devices-under-host-memory-pressure.md)
+  is unchanged: its `warming-paused` step also holds back a seed settle, so
+  it keeps a job with the pool off.
 - **Depends on:** [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md),
   [ADR 0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md):
   a cold lease is a copy of a settled seed.
@@ -68,8 +68,7 @@ is announced in the changelog and on the website.
 
 ### 2. The whole pool is deprecated, for removal one release later
 
-The pool, its config keys (all of `warmPool.*` but `warmPool.quarantine`),
-`memoryPressure.pauseWarming`, `simlock warm forget`, `status.get`'s
+The pool, its config keys (all of `warmPool.*` but `warmPool.quarantine`), `simlock warm forget`, `status.get`'s
 `warmPool` block, `warm-pool.target-missed`, the doctor's
 `warm-pool-target-unreachable` finding and the console's Warm pool tab are
 deprecated in the release that ships this. They are removed in the release
@@ -79,6 +78,8 @@ These stay, because they are not the pool's:
 
 - `warmPool.quarantine.*`: the retry rule of every quarantined device,
   physical included.
+- `memoryPressure.pauseWarming` and its `warming-paused` step: a seed
+  settle waits at that step too.
 - The `warm` and `booted` lease sources: `warm` is a grant of a device that
   was already booted, every physical lease included.
 - The gateway's `warm-hit` rank: the one rank a physical request goes
