@@ -5,6 +5,7 @@ import { guardedBody } from "./guarded-body.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
 import type { LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import { TreeEntryError, TreeFormatError } from "../ports/index.js";
 import { errorMessage } from "../shared/index.js";
 
 function folderKey(id: string, grantedAt: number): string {
@@ -46,6 +47,17 @@ function sameName(names: readonly string[], name: string): string[] {
 // why: the exact spelling wins; else the first spelling in byte order, which `names` is sorted by.
 function lookup(names: readonly string[], name: string): string | undefined {
   return names.includes(name) ? name : sameName(names, name)[0];
+}
+
+// why: an entry the tar holds, or bytes that are no tar, are the caller's to fix: 400, not an error of the worker.
+function refusal(name: string, error: unknown): unknown {
+  if (error instanceof TreeEntryError) {
+    return new LeaseFilesError("BAD_REQUEST", `Folder ${name}: ${error.entry} ${error.reason}`, {});
+  }
+  if (error instanceof TreeFormatError) {
+    return new LeaseFilesError("BAD_REQUEST", "The body is not a tar archive", {});
+  }
+  return error;
 }
 
 function unknownLease(grant: LeaseFilesGrant): LeaseFilesError {
@@ -208,7 +220,11 @@ export class LeaseFolders {
   ): Promise<{ readonly name: string; readonly size: number; readonly kind: "folder" }> {
     const stored = await this.#write(grant, name, body, contentLength, async (path, guarded) => {
       await this.#deps.filesystem.mkdir(path, { mode: 0o700 });
-      return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 })).size;
+      try {
+        return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 })).size;
+      } catch (error: unknown) {
+        throw refusal(name, error);
+      }
     });
     return { ...stored, kind: "folder" };
   }
