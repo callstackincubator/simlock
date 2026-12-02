@@ -46,7 +46,7 @@ Update:
 
 - A gateway's update holds no leases, so it never waits.
 - `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
-- `daemon.restart` (ADR 0099 §6) launches the updater in restart mode through the same chain as an update call, and is no update: it sets no `update`, emits no event and holds no leases. It is refused with `DAEMON_UPDATING` while an update runs, with `BAD_REQUEST` while `settings.fileProblem()` is set, and a second call while one restart runs answers as the first and launches nothing. While it runs, a `daemon.update` that would start one answers `DAEMON_STOPPING`; a `query` answers as ever. An updater that exits non-zero ends the restart's hold, so a later call launches again.
+- `daemon.restart` (ADR 0099 §6) is no update: it sets no `update`, emits no event and holds no leases, and a `daemon.update` that would start one while it runs answers `DAEMON_STOPPING`.
 - `DaemonServer.start` calls `readResultFile()` after convergence and before health is `running`, so a `running` daemon already shows the failure. `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it.
 
 Relays (worker side):
