@@ -24,7 +24,7 @@ export async function runCommand(
 ): Promise<ProcessOutcome> {
   let process;
   try {
-    // why: the runner's timeout is a backstop past the late kill, so it never ends a command the driver let run on.
+    // why: the runner's `spawn` reads no `timeoutMs`; the value is passed for the runner's record only, and the timers below end the command.
     const runnerTimeoutMs = late === undefined ? timeoutMs : timeoutMs + late.killAfterMs;
     process = processRunner.spawn(command, [...argv], { timeoutMs: runnerTimeoutMs });
   } catch (error: unknown) {
