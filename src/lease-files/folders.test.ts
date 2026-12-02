@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  CryptoIdGenerator,
-  FakeClock,
-  MemoryFilesystem,
-  NodeTreeArchive,
-  NoopLogger,
-} from "../ports/index.js";
+import { FakeClock, MemoryFilesystem, NodeTreeArchive, NoopLogger } from "../ports/index.js";
 import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
 import { createLeaseFiles } from "./index.js";
 
@@ -28,7 +22,8 @@ function rig() {
     diskPressureThreshold: () => 0,
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
-    idGenerator: new CryptoIdGenerator(),
+    // why: a fixed id gives the temporary folder a path a test can name.
+    idGenerator: { generate: () => "fixed" },
     logger: new NoopLogger(),
   });
   const put = async (name: string, body: BodyInit, action: "file" | "folder" = "folder") =>
@@ -66,6 +61,12 @@ describe("a folder put to a lease's files", () => {
       { name: "d", type: "directory" },
       { content: "meta", name: "d/._b" },
     ]);
+    const linked = await putTar("linked", [
+      { name: "d", type: "directory" },
+      { content: "t", name: "t" },
+      { linkname: "t", name: "l", type: "symlink" },
+      { linkname: "../t", name: "d/up", type: "symlink" },
+    ]);
     const empty = await put("empty-tar", tarOf([]));
     await putTar("again", [{ content: "old", name: "old.txt" }]);
     const replacedFolder = await putTar("again", [{ content: "new", name: "new.txt" }]);
@@ -88,6 +89,9 @@ describe("a folder put to a lease's files", () => {
     expect(leftOut.status).toBe(201);
     expect((await filesystem.readdir(await at("left-out"))).sort()).toEqual(["a", "d"]);
     expect(await filesystem.readdir(await at("left-out/d"))).toEqual([]);
+    expect(linked.status).toBe(201);
+    expect(await filesystem.readlink(await at("linked/l"))).toBe("t");
+    expect(await filesystem.readFile(await at("linked/d/up"))).toBe("t");
     expect(empty.status).toBe(201);
     expect(await empty.json()).toEqual({ kind: "folder", name: "empty-tar", size: 0 });
     expect(await filesystem.readdir(await at("empty-tar"))).toEqual([]);
@@ -111,6 +115,7 @@ describe("a folder put to a lease's files", () => {
         message: `${shown} ${reason}`,
       }) as const;
     const outside = "leads outside the folder";
+    const linkOut = "is a link that leads outside the folder";
     const notStorable = "is not a file, folder or link";
     const tooLong = "has a name that is too long";
     const longName = "n".repeat(256);
@@ -123,6 +128,13 @@ describe("a folder put to a lease's files", () => {
       unsafe({ content: "x", name: "a\\b" }, "has a \\ in its name"),
       unsafe({ content: "x", name: longName }, tooLong),
       unsafe({ content: "x", name: longPath }, tooLong),
+      unsafe({ linkname: "../x", name: "up", type: "symlink" }, linkOut),
+      unsafe({ linkname: "/etc/passwd", name: "abs", type: "symlink" }, linkOut),
+      unsafe({ linkname: "d/../../x", name: "sneaky", type: "symlink" }, linkOut),
+      unsafe(
+        { linkname: "fine", name: "l", type: "symlink" },
+        "is a link, which this machine cannot store",
+      ),
       unsafe({ linkname: "fine", name: "h", type: "hardlink" }, notStorable),
       unsafe({ name: "f", type: "fifo" }, notStorable),
       unsafe({ name: "d", type: "device" }, notStorable),
@@ -130,6 +142,8 @@ describe("a folder put to a lease's files", () => {
       { body: cutTar, message: "The body is not a tar archive" },
     ];
     await putTar("keep", [{ content: "before", name: "old.txt" }]);
+    // why: a Windows account that may not create links answers EPERM at the link.
+    filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EPERM");
 
     const answers = [];
     for (const row of rows) {
