@@ -59,6 +59,7 @@ import {
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
+import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
 import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
@@ -139,6 +140,7 @@ export class IosSimctlDriver implements Driver {
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
   readonly #jailBoot: JailBoot | undefined;
+  readonly #simlockHome: string;
 
   private constructor(
     options: IosSimctlDriverOptions,
@@ -200,6 +202,7 @@ export class IosSimctlDriver implements Driver {
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
+    this.#simlockHome = options.simlockHome;
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
     this.#catalog = new SimulatorCatalog({
@@ -303,7 +306,13 @@ export class IosSimctlDriver implements Driver {
    */
   static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
-    if (options.config?.sandbox?.enabled === true) await assertSandboxPlatform(options, deviceSet);
+    if (options.config?.sandbox?.enabled === true) {
+      await assertSandboxPlatform(options, deviceSet);
+      await writeJailScripts(options.filesystem, {
+        jailDirectory: options.jail?.directory ?? "",
+        simlockHome: options.simlockHome,
+      });
+    }
     if (deviceSet === "default") {
       await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
       return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
@@ -647,6 +656,12 @@ export class IosSimctlDriver implements Driver {
 
   virtualLeaseEnvironment(): Readonly<Record<string, string>> {
     return this.#rootOptions === undefined ? {} : { SIMLOCK_IOS_DEVICE_SET: this.#deviceRoot };
+  }
+
+  agentDeviceEnvironment(): Readonly<Record<string, string>> {
+    return this.#jailBoot === undefined
+      ? {}
+      : { SIMLOCK_IOS_XCRUN_DIR: jailBinDirectory(this.#simlockHome) };
   }
 
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {

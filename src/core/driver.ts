@@ -396,6 +396,8 @@ export interface Driver {
     device: VirtualDriverDevice | PhysicalDriverDevice,
   ): Readonly<Record<string, string>>;
   virtualLeaseEnvironment(): Readonly<Record<string, string>>;
+  /** why: what agent-device's simulator daemon needs of the worker and no lease's grant may carry (the folder of the sandbox's `xcrun`); optional so a platform with none leaves it out. */
+  agentDeviceEnvironment?(): Readonly<Record<string, string>>;
   /** why: Android must reap the adb server it supervises by pid; nothing else can. */
   dispose?(): Promise<void>;
   /** why: Spelled `| undefined` so a driver that decides at construction can still say it has none. */

@@ -1,3 +1,7 @@
+import { join } from "node:path";
+
+import type { Filesystem } from "../../ports/index.js";
+
 /** why: the paths a sandboxed worker's `xcrun` and `xcodebuild` scripts are written with (ADR 0103 §2, I17). */
 export interface JailScriptPaths {
   readonly realXcrun: string;
@@ -102,4 +106,29 @@ export function jailScripts(paths: JailScriptPaths): {
   readonly xcodebuild: string;
 } {
   return { xcodebuild: xcodebuildScript(paths), xcrun: xcrunScript(paths) };
+}
+
+const REAL_XCRUN = "/usr/bin/xcrun";
+const REAL_XCODEBUILD = "/usr/bin/xcodebuild";
+
+/** why: the folder of the two scripts, under the folder every simulator's jail files live in. */
+export function jailBinDirectory(simlockHome: string): string {
+  return join(simlockHome, "jail", "bin");
+}
+
+/** why: written at every start of a sandboxed worker, so the real paths and the build's library are always the current ones. */
+export async function writeJailScripts(
+  filesystem: Filesystem,
+  options: { readonly simlockHome: string; readonly jailDirectory: string },
+): Promise<void> {
+  const bin = jailBinDirectory(options.simlockHome);
+  const scripts = jailScripts({
+    jailRoot: join(options.simlockHome, "jail"),
+    library: join(options.jailDirectory, "libsimlock-jail.dylib"),
+    realXcodebuild: REAL_XCODEBUILD,
+    realXcrun: REAL_XCRUN,
+  });
+  await filesystem.mkdirp(bin, { mode: 0o700 });
+  await filesystem.writeFileAtomic(join(bin, "xcrun"), scripts.xcrun, { mode: 0o755 });
+  await filesystem.writeFileAtomic(join(bin, "xcodebuild"), scripts.xcodebuild, { mode: 0o755 });
 }
