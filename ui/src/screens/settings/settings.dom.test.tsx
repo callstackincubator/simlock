@@ -453,3 +453,96 @@ describe("a secret Daemon setting", () => {
     ]);
   });
 });
+
+function line(key: string): HTMLElement {
+  const cell = within(screen.getByRole("table")).getByText(key, { selector: "span" });
+  const row = cell.closest("tr");
+  if (row === null) throw new Error(`No row for ${key}`);
+  return row;
+}
+
+describe("the Daemon card's rows", () => {
+  it("an operator opens Settings and sees the rows grouped by section, each with its value, default, state and buttons", async () => {
+    const rows = [
+      settingsRow({
+        default: 1_800_000,
+        key: "idle.shutdownAfterMs",
+        running: 600_000,
+        saved: 600_000,
+      }),
+      settingsRow({
+        apply: "restart",
+        default: "info",
+        key: "log.level",
+        kind: "enum",
+        pending: true,
+        running: "info",
+        saved: "debug",
+        values: ["debug", "info"],
+      }),
+      settingsRow({
+        apply: "restart",
+        default: undefined,
+        key: "gateway.label",
+        kind: "string",
+        pending: true,
+        running: "mac-1",
+        saved: undefined,
+      }),
+      settingsRow({
+        apply: "restart",
+        default: undefined,
+        key: "gateway.alerts.destinations",
+        kind: "json",
+        running: undefined,
+        saved: undefined,
+        secret: true,
+        set: true,
+      }),
+      settingsRow({
+        apply: "restart",
+        default: undefined,
+        key: "gateway.admission.command",
+        kind: "string",
+        machineOnly: true,
+        running: "/usr/bin/admit",
+        saved: "/usr/bin/admit",
+      }),
+    ];
+    renderConsole({
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer(rows) } },
+    });
+    await screen.findByRole("table");
+
+    const table = within(screen.getByRole("table"));
+    for (const section of ["idle", "log", "gateway"]) {
+      expect(table.getByText(section, { selector: "td" })).toBeVisible();
+    }
+    const idle = within(line("idle.shutdownAfterMs"));
+    expect(idle.getByText("600000")).toBeVisible();
+    expect(idle.getByText("default 1800000")).toBeVisible();
+    expect(idle.getByText("Live")).toBeVisible();
+    expect(idle.queryByText(/^Saved:/)).toBeNull();
+
+    const level = within(line("log.level"));
+    expect(level.getByText("Saved: debug")).toBeVisible();
+    expect(level.getByText("Restart pending")).toBeVisible();
+
+    const label = within(line("gateway.label"));
+    expect(label.getByText("Saved: Not set")).toBeVisible();
+    expect(label.getByText("default Not set")).toBeVisible();
+
+    const secret = within(line("gateway.alerts.destinations"));
+    expect(secret.getByText("Set")).toBeVisible();
+    expect(secret.queryByText(/^Saved:/)).toBeNull();
+    expect(secret.getByText("On restart")).toBeVisible();
+
+    const program = within(line("gateway.admission.command"));
+    expect(
+      program.getByRole("button", { name: "Copy the command to set gateway.admission.command" }),
+    ).toBeVisible();
+    expect(program.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(idle.queryByRole("button", { name: /^Copy/ })).toBeNull();
+  });
+});
