@@ -80,7 +80,7 @@ function underFailed(log, test) {
   );
 }
 
-// why: the progress reporter prints a Windows path with backslashes; a PR's diff and vitest's own FAIL lines use slashes.
+// why: a log written by an earlier run printed a Windows path with backslashes; a PR's diff and vitest's own FAIL lines use slashes.
 function posix(rest) {
   const at = rest.indexOf(" > ");
   return at === -1 ? rest : rest.slice(0, at).replaceAll("\\", "/") + rest.slice(at);

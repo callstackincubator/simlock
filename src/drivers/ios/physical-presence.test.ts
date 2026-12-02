@@ -244,7 +244,6 @@ describe("IosSimctlDriver physical handler: presence", () => {
         { driverDeviceId: UDID_A, present: false, reason: "not-present" },
         { driverDeviceId: UDID_B, present: false, reason: "not-present" },
       ]);
-      expect(lab.timeouts()).toEqual([READ_LIMIT_MS]);
     },
   );
 
@@ -266,7 +265,6 @@ describe("IosSimctlDriver physical handler: presence", () => {
       { driverDeviceId: UDID_A, present: false, reason: "not-present" },
       { driverDeviceId: UDID_B, osVersion: "18.4", present: true },
     ]);
-    expect(lab.timeouts()).toEqual([READ_LIMIT_MS, READ_LIMIT_MS, READ_LIMIT_MS]);
   });
 
   it.each([

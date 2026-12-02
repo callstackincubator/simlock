@@ -137,8 +137,8 @@ async function readOutput(body: ReadableStream<Uint8Array>, command: string): Pr
   throw new DeviceCommandError(`${command} failed: the connection closed before the command ended`);
 }
 
-// why: fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the request goes to the parsed url without its username and password, so fetch never sees them and the error stays the cause unchanged (ECONNREFUSED in its chain).
-function requestBase(url: string): string {
+// why: the lease's daemon address and agent-device's errors quote the url they were given, so both take this base too; fetch refuses a url with credentials and quotes the raw url in its message, which the runner prints with the cause; the request goes to the parsed url without its username and password, so fetch never sees them and the error stays the cause unchanged (ECONNREFUSED in its chain).
+export function requestBase(url: string): string {
   const parsed = new URL(url.trim());
   const path = parsed.pathname;
   let end = path.length;

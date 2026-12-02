@@ -43,7 +43,7 @@ function viaLaneScript(dir: string, command: string): string {
     timeout: 60_000,
     env: colorEnv(false),
   });
-  // why: the progress reporter prints the file with backslashes on Windows.
+  // why: a log from an earlier run, or a vitest line, may spell the file with backslashes on Windows; compare it slashed.
   return `${ran.stdout}${ran.stderr}`.replaceAll("\\", "/");
 }
 
