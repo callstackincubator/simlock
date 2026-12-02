@@ -5,8 +5,8 @@
 - **Issue:** [#2033](https://github.com/callstackincubator/simlock/issues/2033). The warning text, the cases and the code paths are in the feature's design tables.
 - **Narrows:** [ADR 0038](0038-the-warm-pool-learns-its-kinds-from-leases-and-boots-for-every-queued-request.md)
   §1 ("with no configuration, a worker learns": now only a worker that sets
-  `warmPool.enabled: true` learns) and §6 (serving the queue moves from the
-  pool to leasing; the pool's own queue step stays while the pool does).
+  `warmPool.enabled: true` learns) and §6 (with the pool off, leasing serves
+  the whole line; with it on, the pool still does).
   [ADR 0017](0017-the-warm-pool-is-a-module-beside-the-lease-transaction.md),
   [0050](0050-an-operator-can-forget-a-learned-warm-kind.md),
   [0051](0051-configured-warm-targets-come-first-and-learning-can-be-turned-off.md),
@@ -87,7 +87,7 @@ These stay, because they are not the pool's:
 
 ### 3. Leasing serves every waiting request, in line order
 
-Every waiting virtual request plans its own device, oldest first, each one
+With the pool off, every waiting virtual request plans its own device, oldest first, each one
 under the lock and against the capacity left by the ones before it. A
 request that capacity refuses waits with its own reason. One behind it that
 fits may be served first: a slim or Android request behind an iOS one
@@ -97,9 +97,14 @@ requests today. A `noWait` request is still refused
 dispatch does not overtake a worker's local line. Physical requests are
 unchanged.
 
-With the pool turned on, its queue step still runs. It skips a request
-already being served, and a request whose plan finds a pool device on its
-way waits for it, as today (ADR 0017 §6).
+A request that arrives while others wait plans at once against the
+capacity left, and joins the back of the line only when refused.
+
+With the pool turned on, leasing keeps today's rule: only the first
+waiting request plans, and the pool serves the rest (ADR 0038 §6). The pool
+reserves capacity for a waiting request and registers its device only once
+the copy is made, so a request that planned beside it would get a second
+device. The removal of the pool removes this case.
 
 ## Consequences
 
