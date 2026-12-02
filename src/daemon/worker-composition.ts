@@ -614,6 +614,8 @@ export async function composeWorker(
       stopping = true;
       await leasing.settle();
       await core.autoEnrollment.settle();
+      // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
+      leasing.stopCreations();
       await core.drain();
       // why: after the reclaims settled, so a device that just came back ready is shut down too; before `dispose`, which stops adb.
       await core.shutdownIdle();
@@ -689,7 +691,7 @@ export async function composeWorker(
       // `events.subscribe` does park on startup readiness, so the refresh that follows the
       // subscribe reads `running` instead of keeping `starting`. A daemon that fails its
       // claim never reaches this line, so its uplink is never dialled. Nothing awaits the
-      // uplink: a worker whose gateway is down must still come up and serve its local agents
+      // uplink: a worker whose gateway is down must still come up and serve its local agents (or refuse new leases, under `gateway.localLeases: "deny"`)
       // (`GatewayUplink` retries on its own backoff). The dial waits for the first host load reading,
       // because the gateway reads `status.get` once on connect and next on its 30 s beat, so a dial that beats the first host load reading leaves the worker without a Load for that long.
       if (gatewayUplink !== undefined) {

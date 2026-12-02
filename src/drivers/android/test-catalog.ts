@@ -13,6 +13,7 @@ import {
   ANDROID_SDK_ROOT as sdk,
   fitDevices,
   type FitImage,
+  installedImage,
   processResult,
   type Refusal,
   writeDevicesXml,
@@ -29,7 +30,7 @@ export async function androidFilesystem(
   filesystem: MemoryFilesystem = new MemoryFilesystem(),
 ): Promise<MemoryFilesystem> {
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${sdk}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(filesystem, `${sdk}/system-images/android-${api}/${tag}/${abi}`);
   }
   return filesystem;
 }

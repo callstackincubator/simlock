@@ -241,6 +241,7 @@ describe("device.add and device.remove ids (ADR 0022 §2)", () => {
       osVersion: "18",
       platform: "ios",
       reenrolled: true,
+      tags: ["public-net"],
     };
 
     expect(OPERATIONS["device.add"].name).toBe("device.add");
@@ -261,6 +262,8 @@ describe("device.add and device.remove ids (ADR 0022 §2)", () => {
       false,
     );
     expect(OPERATIONS["device.remove"].input.safeParse({}).success).toBe(false);
+    expect(OPERATIONS["device.attached"].input.safeParse({}).success).toBe(true);
+    expect(OPERATIONS["device.attached"].input.safeParse({ id: "A" }).success).toBe(false);
   });
 });
 

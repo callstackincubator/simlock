@@ -82,7 +82,7 @@ A request in the fleet queue that only this worker could serve fails with `NO_CA
 **Check:** `worker list` no longer shows `drained` on its line.
 
 - A drain lasts until you undrain: across a disconnect, a worker restart and a gateway restart. An update and a reconnect don't end it.
-- It stops only leases from the gateway. Agents on the worker machine itself still lease its devices.
+- It stops only leases from the gateway. Agents on the worker machine itself still lease its devices, unless the worker refuses local leases (see [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases)).
 - Draining twice, or undraining a worker that isn't drained, changes nothing.
 - In the console, a worker's **Drain** and **Undrain** do the same.
 

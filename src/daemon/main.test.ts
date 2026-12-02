@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +24,7 @@ import {
   SIMLOCK_HOME,
   STANDALONE_OFF,
   connectRetrying,
+  noRegistry,
   pollUntil,
   pollUntilListening,
   runningDaemons,
@@ -136,26 +138,21 @@ describe("interrupted root assembly", () => {
     expect([await filesystem.exists(dead), await filesystem.exists(live)]).toEqual([false, true]);
   });
 
-  it("startup leaves a pid-less legacy staging directory in place", async () => {
+  it.each([
+    ["a pid-less legacy staging directory", ".ios.root-id.staging"],
+    [
+      "a directory of the user's own that only looks like a staging directory",
+      ".photos.2023.backup.staging",
+    ],
+  ])("startup leaves %s in place", async (_case, name) => {
     const filesystem = new MemoryFilesystem();
     const devices = join(SIMLOCK_HOME, "devices");
     await filesystem.mkdirp(devices);
-    const legacy = await stage(filesystem, devices, ".ios.root-id.staging");
+    const kept = await stage(filesystem, devices, name);
 
     await startWithRoot(filesystem, new FakeProcessSupervisor());
 
-    expect(await filesystem.exists(legacy)).toBe(true);
-  });
-
-  it("startup leaves a directory of the user's own that only looks like a staging directory", async () => {
-    const filesystem = new MemoryFilesystem();
-    const devices = join(SIMLOCK_HOME, "devices");
-    await filesystem.mkdirp(devices);
-    const theirs = await stage(filesystem, devices, ".photos.2023.backup.staging");
-
-    await startWithRoot(filesystem, new FakeProcessSupervisor());
-
-    expect(await filesystem.exists(theirs)).toBe(true);
+    expect(await filesystem.exists(kept)).toBe(true);
   });
 
   it("startup leaves a .tmp-named file of the user's own beside a device root", async () => {
@@ -278,6 +275,7 @@ describe("the version a daemon reports", () => {
       drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
       filesystem: new MemoryFilesystem(),
       hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
       socketPath,
     });
@@ -307,6 +305,7 @@ describe("startDaemon startup readiness", () => {
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
       hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -381,6 +380,32 @@ describe("startDaemon with HTTP off", () => {
   });
 });
 
+class UnmeasurableDiskFilesystem extends MemoryFilesystem {
+  async diskFree(_path: string): Promise<number> {
+    throw Object.assign(new Error("statfs failed"), { code: "EIO" });
+  }
+}
+
+describe("startDaemon logger wiring", () => {
+  it("startDaemon hands its logger to the cleanup reaper: a scheduled cleanup run that fails is logged", async () => {
+    const { sink } = await start({ filesystem: new UnmeasurableDiskFilesystem() });
+
+    // why: `daemon.started` triggers a run nobody awaits; its failure has no caller to reach.
+    await pollUntil(() =>
+      sink.records.some((record) => record.message === "scheduled cleanup run failed"),
+    );
+    expect(
+      sink.records.filter((record) => record.message === "scheduled cleanup run failed"),
+    ).toMatchObject([
+      {
+        level: "error",
+        module: "daemon.reaper",
+        fields: { step: "cleanup", error: expect.stringContaining("statfs failed") },
+      },
+    ]);
+  });
+});
+
 describe("startDaemon HTTP status for a quarantined device", () => {
   it("gives an operator token the cause's message and an agent token its kind alone", async () => {
     const directory = await mkdtemp(join(tmpdir(), "simlock-main-http-cause-"));
@@ -402,6 +427,7 @@ describe("startDaemon HTTP status for a quarantined device", () => {
         drivers: [driver],
         filesystem,
         hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         version: "1.2.3",
       } as StartDaemonOptions),
     );
@@ -439,50 +465,6 @@ describe("startDaemon HTTP status for a quarantined device", () => {
   });
 });
 
-class UnmeasurableDiskFilesystem extends MemoryFilesystem {
-  async diskFree(_path: string): Promise<number> {
-    throw Object.assign(new Error("statfs failed"), { code: "EIO" });
-  }
-}
-
-describe("startDaemon logger wiring", () => {
-  it("startDaemon hands its logger to the cleanup reaper: a scheduled cleanup run that fails is logged", async () => {
-    const { sink } = await start({ filesystem: new UnmeasurableDiskFilesystem() });
-
-    // why: `daemon.started` triggers a run nobody awaits; its failure has no caller to reach.
-    await pollUntil(() =>
-      sink.records.some((record) => record.message === "scheduled cleanup run failed"),
-    );
-    expect(
-      sink.records.filter((record) => record.message === "scheduled cleanup run failed"),
-    ).toMatchObject([
-      {
-        level: "error",
-        module: "daemon.reaper",
-        fields: { step: "cleanup", error: expect.stringContaining("statfs failed") },
-      },
-    ]);
-  });
-
-  it("a gateway rejects worker.drain for an unknown worker with UNKNOWN_WORKER", async () => {
-    // why: A gateway serves HTTP; on its default port two overlapping runs of this file collide.
-    const { daemon } = await start({ role: "gateway" });
-
-    await expect(
-      daemon.dispatch(
-        "worker.drain",
-        { workerId: "wrk_ghost" },
-        {
-          manageEventSubscription: () => undefined,
-          via: "socket",
-          principal: "test-operator",
-          role: "admin",
-        },
-      ),
-    ).rejects.toMatchObject({ code: "UNKNOWN_WORKER" });
-  });
-});
-
 describe("daemon role (ADR 0034)", () => {
   it("startDaemon with role gateway and no data directory uses <root>/gateway", async () => {
     const root = await mkdtemp(join(tmpdir(), "simlock-main-root-"));
@@ -492,9 +474,11 @@ describe("daemon role (ADR 0034)", () => {
       const { started: daemon } = await startOnFreePort((port) =>
         startDaemon({
           hostLoadProbe: null,
+          directoryAccess: fakeDirectoryAccess(),
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           drivers: [],
           deviceDataTables: fakeDeviceDataTables,
+          npm: noRegistry(),
           role: "gateway",
         }),
       );

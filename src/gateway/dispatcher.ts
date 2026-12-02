@@ -289,6 +289,14 @@ export class GatewayDispatcher {
         "device.add",
         "device.add enrols a device plugged into one machine; run it on the worker the device is plugged into",
       ),
+      "device.tag": unsupportedByDesign(
+        "device.tag",
+        "device.tag sets the tags of a device plugged into one machine; run it on the worker the device is plugged into",
+      ),
+      "device.attached": unsupportedByDesign(
+        "device.attached",
+        "device.attached lists the phones plugged into one machine; run it on the worker they are plugged into",
+      ),
       "device.remove": unsupportedByDesign(
         "device.remove",
         "device.remove unenrols a device plugged into one machine; run it on the worker the device is plugged into",

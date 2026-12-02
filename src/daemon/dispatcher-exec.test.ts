@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   PassthroughRefusedError,
@@ -8,12 +11,15 @@ import {
   ExecOutputDeliveryStalledError,
   FakeClock,
   NodeProcessRunner,
+  NodeProcessSupervisor,
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
+  type StreamingProcessHandle,
 } from "../ports/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
+import { FakeDriver } from "../core/testing.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 interface RecordedPassthrough {
@@ -659,48 +665,82 @@ describe("Dispatcher: device.exec", () => {
     // default, and a short guard would leave one slow child-process spawn on a busy machine
     // between it and a false failure.
 
-    it("delivers every chunk in full, in order, even when one delivery stalls past the exit grace window", async () => {
-      const seen: string[] = [];
-      let releaseFirst!: () => void;
-      const firstDelivery = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
-      const { dispatcher, leaseId } = await withLease({
-        passthroughOverride: realCommand(
-          "process.stdout.write('before-exit-A');" +
-            "setTimeout(() => { process.stdout.write('before-exit-B'); process.exit(0); }, 20);",
-        ),
-        processRunner: new NodeProcessRunner({ exitGraceMs: 300 }),
-      });
+    it("delivers every chunk in full, in order, even when the child starts late and one delivery stalls past the exit grace window", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
+      try {
+        const go = join(folder, "go");
+        const seen: string[] = [];
+        let releaseFirst!: () => void;
+        const firstDelivery = new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        const processRunner = new NodeProcessRunner({
+          exitDeferralCapMs: 30_000,
+          exitGraceMs: 300,
+        });
+        const spawned = vi.spyOn(processRunner, "spawnStreaming");
+        // why: the child writes its second chunk only once the test holds the first, so a slow
+        // start or a busy event loop can neither skip the stalled state nor merge the two chunks;
+        // the 15 s exit is an orphan guard.
+        const { dispatcher, leaseId } = await withLease({
+          passthroughOverride: realCommand(
+            "const fs = require('node:fs');" +
+              "process.stdout.write('before-exit-A');" +
+              "setTimeout(() => process.exit(1), 15000);" +
+              "setInterval(() => { if (fs.existsSync(" +
+              JSON.stringify(go) +
+              ")) { process.stdout.write('before-exit-B'); process.exit(0); } }, 10);",
+          ),
+          processRunner,
+        });
 
-      const pending = dispatcher.dispatch(
-        "device.exec",
-        { args: [], leaseId, tool: "simctl" },
-        session({
-          onOutput: (_stream, chunk) => {
-            seen.push(chunk);
-            // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
-            // this handle used to settle on regardless.
-            return seen.length === 1 ? firstDelivery : undefined;
-          },
-          principal: "tok_agent",
-        }),
-      );
+        const pending = dispatcher.dispatch(
+          "device.exec",
+          { args: [], leaseId, tool: "simctl" },
+          session({
+            onOutput: (_stream, chunk) => {
+              seen.push(chunk);
+              // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
+              // this handle used to settle on regardless.
+              return seen.length === 1 ? firstDelivery : undefined;
+            },
+            principal: "tok_agent",
+          }),
+        );
 
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      let settledEarly = false;
-      void pending.then(() => {
-        settledEarly = true;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        settledEarly,
-        "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
-      ).toBe(false);
+        await vi.waitFor(() => expect(seen).toEqual(["before-exit-A"]), {
+          interval: 10,
+          timeout: 10_000,
+        });
+        writeFileSync(go, "");
+        const child = spawned.mock.results[0]?.value as { readonly pid: number };
+        const supervisor = new NodeProcessSupervisor({
+          platform: process.platform,
+          processRunner,
+        });
+        await vi.waitFor(() => expect(supervisor.isAlive(child.pid)).toBe(false), {
+          interval: 10,
+          timeout: 10_000,
+        });
+        // why: the exit grace starts at the child's exit, so this sleep starts there too; a
+        // correct runner never settles in it, so a slow host cannot fail it.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        let settledEarly = false;
+        void pending.then(() => {
+          settledEarly = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(
+          settledEarly,
+          "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
+        ).toBe(false);
 
-      releaseFirst();
-      await expect(pending).resolves.toEqual({ exitCode: 0 });
-      expect(seen).toEqual(["before-exit-A", "before-exit-B"]);
+        releaseFirst();
+        await expect(pending).resolves.toEqual({ exitCode: 0 });
+        expect(seen).toEqual(["before-exit-A", "before-exit-B"]);
+      } finally {
+        rmSync(folder, { force: true, recursive: true });
+      }
     }, 30_000);
 
     it("fails device.exec loudly, rather than answering a truncated exit code, when a chunk's delivery never resolves", async () => {
@@ -726,30 +766,43 @@ describe("Dispatcher: device.exec", () => {
     }, 30_000);
 
     it("reports EXEC_TIMEOUT, not the stalled-delivery error it provokes, when a consumer that stopped reading is why the command outran its timeout", async () => {
+      const processRunner = new NodeProcessRunner({ exitDeferralCapMs: 100 });
+      const spawned = vi.spyOn(processRunner, "spawnStreaming");
       const { clock, dispatcher, leaseId } = await withLease({
         exec: { timeoutMs: 50 },
-        passthroughOverride: realCommand("process.stdout.write('x'); setInterval(() => {}, 1000);"),
-        processRunner: new NodeProcessRunner({ exitDeferralCapMs: 100 }),
+        passthroughOverride: realCommand(
+          "process.stdout.write('x'); setTimeout(() => process.exit(1), 15_000);",
+        ),
+        processRunner,
       });
+      const seen: string[] = [];
 
       const pending = dispatcher.dispatch(
         "device.exec",
         { args: [], leaseId, tool: "simctl" },
         session({
-          onOutput: () =>
-            new Promise<void>(() => {
+          onOutput: (_stream, chunk) => {
+            seen.push(chunk);
+            return new Promise<void>(() => {
               // why: Never resolves: the stream is paused on this chunk's delivery for the rest
               // of the test, exactly as a client that opened the stream and stopped reading
               // would leave it.
-            }),
+            });
+          },
           principal: "tok_agent",
         }),
       );
 
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // why: the timeout must expire with a delivery pending, so wait for the chunk, not a fixed
+      // time a slow child start would outrun. The child ends itself after 15 s if never killed.
+      await vi.waitFor(() => expect(seen).toEqual(["x"]), { interval: 10, timeout: 10_000 });
       clock.advance(50);
 
       await expect(pending).rejects.toMatchObject({ code: "EXEC_TIMEOUT" });
+      // why: the answer above proves something only when the command's own outcome was the
+      // stalled delivery; without one, any timeout gives the same answer.
+      const child = spawned.mock.results[0]?.value as StreamingProcessHandle;
+      await expect(child.wait()).rejects.toThrow(ExecOutputDeliveryStalledError);
     }, 30_000);
   });
 });
@@ -818,9 +871,114 @@ describe("Dispatcher: device.add and device.remove", () => {
       osVersion: "18.5",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     });
     expect(removed).toEqual({ driverDeviceId: UDID, id: registry.snapshot.devices[0]?.id });
     expect(registry.snapshot.devices[0]?.state).toBe("deleted");
+  });
+
+  it("enrolls a phone with tags in order; a re-enrolment keeps them unless it names tags, which replace them", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+    const enrol = (tags?: string[]) =>
+      dispatcher.dispatch(
+        "device.add",
+        { id: UDID, platform: "ios", ...(tags === undefined ? {} : { tags }) },
+        admin(),
+      );
+    const steps = [
+      { call: ["public-net"], answered: ["public-net"] },
+      { call: undefined, answered: ["public-net"] },
+      { call: ["eu-west", "a-first"], answered: ["eu-west", "a-first"] },
+      { call: [], answered: [] },
+    ];
+
+    for (const { call, answered } of steps) {
+      const added = await enrol(call);
+
+      expect(added.tags).toEqual(answered);
+      const stored = registry.snapshot.devices[0];
+      expect(stored?.physical === true ? (stored.tags ?? []) : undefined).toEqual(answered);
+    }
+  });
+
+  it("device tag replaces a phone's tags with the names given, by its id or the UDID typed at enrolment, and none clears them", async () => {
+    const { dispatcher, registry } = await withEnrollment();
+    const { id } = await dispatcher.dispatch(
+      "device.add",
+      { id: UDID, platform: "ios", tags: ["public-net"] },
+      admin(),
+    );
+    const stored = () => {
+      const device = registry.snapshot.devices[0];
+      return device?.physical === true ? (device.tags ?? []) : undefined;
+    };
+    const steps = [
+      { tags: ["eu-west", "a-first"], typed: id },
+      { tags: ["by-udid"], typed: UDID },
+      { tags: [], typed: id },
+    ];
+
+    for (const { tags, typed } of steps) {
+      const answered = await dispatcher.dispatch("device.tag", { id: typed, tags }, admin());
+
+      expect(answered).toEqual({ id, tags });
+      expect(stored()).toEqual(tags);
+    }
+  });
+
+  it("refuses bad tags with BAD_REQUEST on add and tag, and device tag refuses an emulator's id, an unknown id and an agent", async () => {
+    const { dispatcher, driver, registry } = await buildDispatcher({
+      capabilitySources: [{ name: "stream", read: () => Promise.resolve({ state: "available" }) }],
+      driverOptions: { physicalDevices: [{ ids: [UDID], model: "iPad", osVersion: "18.5" }] },
+      includeEnrollment: true,
+    });
+    const { id } = await dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin());
+    const spec = {
+      mode: "slim",
+      model: "iPhone 17 Pro",
+      osVersion: "26.5",
+      physical: false,
+      platform: "ios",
+    } as const;
+    const provisioned = await driver.provision(spec);
+    const emulator = await registry.registerDevice({
+      driverData: provisioned.driverData,
+      driverDeviceId: provisioned.deviceId,
+      provisionDuration: 0,
+      spec,
+    });
+    const nameRule =
+      "a name of 1 to 32 lowercase letters, digits and hyphens that starts with a letter";
+    const badTags: [string[], string][] = [
+      [["Bank"], `tags.0: ${nameRule}`],
+      [["1st-floor"], `tags.0: ${nameRule}`],
+      [["a".repeat(33)], `tags.0: ${nameRule}`],
+      [["a", "b", "c", "d", "e", "f", "g", "h", "i"], "tags: at most 8 names"],
+      [["a", "a"], 'tags: each name once, "a" is listed twice'],
+      [["stream"], 'tags: no module name, "stream" names an optional module'],
+    ];
+
+    for (const [tags, message] of badTags) {
+      await expect(dispatcher.dispatch("device.tag", { id, tags }, admin())).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message,
+      });
+      await expect(
+        dispatcher.dispatch("device.add", { id: UDID, platform: "ios", tags }, admin()),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST", message });
+    }
+    await expect(
+      dispatcher.dispatch("device.tag", { id: emulator.id, tags: ["x"] }, admin()),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: `${emulator.id} is a virtual device; its tags come from ios.virtualTags`,
+    });
+    await expect(
+      dispatcher.dispatch("device.tag", { id: "NOPE", tags: ["x"] }, admin()),
+    ).rejects.toMatchObject({ code: "UNKNOWN_DEVICE", details: { id: "NOPE" } });
+    await expect(
+      dispatcher.dispatch("device.tag", { id, tags: ["x"] }, session()),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("answers a refusal as DEVICE_NOT_ENROLLABLE with the ID as typed, the platform, the reason and the driver's message", async () => {
@@ -913,5 +1071,160 @@ describe("Dispatcher: device.add and device.remove", () => {
       dispatcher.dispatch("device.remove", { id: UDID }, session()),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(driver.calls.filter((call) => call.operation === "inspectPhysical")).toEqual([]);
+  });
+});
+
+describe("Dispatcher: device.attached", () => {
+  const admin = () => session({ principal: "tok_operator", role: "admin" });
+  const record = (driverDeviceId: string, state: string) => ({
+    createdAt: 1,
+    driverDeviceId,
+    enrolledApps: [],
+    id: `dev_${driverDeviceId}`,
+    spec: { class: "phone", model: "iPhone", osVersion: "18.5" },
+    state,
+  });
+
+  it("lists the phones plugged in that have no live record, by platform then id, and nothing when none is plugged in", async () => {
+    const plugged = (...ids: string[]) => ids.map((id) => ({ ids: [id] }));
+    const clock = new FakeClock(1_000);
+    const iosIds = ["IOS-B", "IOS-A", "IOS-READY", "IOS-LEASED", "IOS-ABSENT", "IOS-QUARANTINED"];
+    const androidIds = ["R5CT-NEW", "R5CT-WIFI", "192.168.1.5:5555"];
+    const android = new FakeDriver({
+      clock,
+      physicalDevices: plugged(...androidIds),
+      platform: "android",
+    });
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: { physicalDevices: plugged(...iosIds, "IOS-DELETED") },
+      extraDrivers: [android],
+      includeEnrollment: true,
+      physicalDevices: [
+        record("IOS-READY", "ready"),
+        record("IOS-LEASED", "leased"),
+        record("IOS-ABSENT", "absent"),
+        record("IOS-QUARANTINED", "quarantined"),
+        record("IOS-DELETED", "deleted"),
+        record("192.168.1.5:5555", "ready"),
+      ],
+      seedState: (state) => {
+        state.database
+          .prepare("UPDATE devices SET hardware_serial = ? WHERE driver_device_id = ?")
+          .run("R5CT-WIFI", "192.168.1.5:5555");
+      },
+    });
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, true);
+    for (const id of androidIds) android.setPhysicalPresence(id, true);
+
+    const listed = await dispatcher.dispatch("device.attached", {}, admin());
+
+    expect(listed).toEqual({
+      phones: [
+        { id: "R5CT-NEW", platform: "android" },
+        { id: "IOS-A", platform: "ios" },
+        { id: "IOS-B", platform: "ios" },
+        { id: "IOS-DELETED", platform: "ios" },
+      ],
+      unreadable: [],
+    });
+
+    for (const id of [...iosIds, "IOS-DELETED"]) driver.setPhysicalPresence(id, false);
+    for (const id of androidIds) android.setPhysicalPresence(id, false);
+
+    await expect(dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [],
+      unreadable: [],
+    });
+  });
+
+  it("lists the other platform's phones when one platform's list throws, passes its limit, or has no driver", async () => {
+    const attach = async (options: {
+      readonly ios?: ConstructorParameters<typeof FakeDriver>[0]["latencyMs"];
+      readonly failIos?: Error;
+      readonly withAndroid?: boolean;
+    }) => {
+      const clock = new FakeClock(1_000);
+      const android = new FakeDriver({
+        clock,
+        physicalDevices: [{ ids: ["R5CT-NEW"] }],
+        platform: "android",
+      });
+      const { dispatcher, driver } = await buildDispatcher({
+        clock,
+        driverOptions: {
+          physicalDevices: [{ ids: ["IOS-A"] }],
+          ...(options.ios === undefined ? {} : { latencyMs: options.ios }),
+        },
+        ...(options.withAndroid === false ? {} : { extraDrivers: [android] }),
+        includeEnrollment: true,
+      });
+      driver.setPhysicalPresence("IOS-A", true);
+      android.setPhysicalPresence("R5CT-NEW", true);
+      if (options.failIos !== undefined) driver.failOn("listAttachedPhysical", 1, options.failIos);
+      return { clock, dispatcher };
+    };
+
+    for (const [thrown, message] of [
+      [new Error("usbmuxd went away"), "usbmuxd went away"],
+      [new Error("x".repeat(300)), "x".repeat(200)],
+      [new Error(""), "the list failed with no message"],
+    ] as const) {
+      const failing = await attach({ failIos: thrown });
+      await expect(failing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+        phones: [{ id: "R5CT-NEW", platform: "android" }],
+        unreadable: [{ message, platform: "ios" }],
+      });
+    }
+
+    const slow = await attach({ ios: { listAttachedPhysical: 20_000 } });
+    const pending = slow.dispatcher.dispatch("device.attached", {}, admin());
+    const settled = vi.fn();
+    void pending.then(settled);
+    await flush();
+    slow.clock.advance(7_999);
+    await flush();
+    expect(settled).not.toHaveBeenCalled();
+    slow.clock.advance(1);
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "R5CT-NEW", platform: "android" }],
+      unreadable: [{ message: "did not answer within 8 seconds", platform: "ios" }],
+    });
+
+    const missing = await attach({ withAndroid: false });
+    await expect(missing.dispatcher.dispatch("device.attached", {}, admin())).resolves.toEqual({
+      phones: [{ id: "IOS-A", platform: "ios" }],
+      unreadable: [],
+    });
+  });
+
+  it("takes no decision lock while a list is pending, leaves no timer behind, and leaves out a phone enrolled while it waited", async () => {
+    const clock = new FakeClock(1_000);
+    const { dispatcher, driver } = await buildDispatcher({
+      clock,
+      driverOptions: {
+        latencyMs: { listAttachedPhysical: 5_000 },
+        physicalDevices: [{ ids: ["IOS-A"] }, { ids: ["IOS-B"] }],
+      },
+      includeEnrollment: true,
+    });
+    driver.setPhysicalPresence("IOS-A", true);
+    driver.setPhysicalPresence("IOS-B", true);
+
+    const timersBefore = clock.pendingTimerCount;
+    const pending = dispatcher.dispatch("device.attached", {}, admin());
+    await flush();
+    const added = dispatcher.dispatch("device.add", { id: "IOS-A", platform: "ios" }, admin());
+    const settled = vi.fn();
+    void added.then(settled);
+    await flush();
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ driverDeviceId: "IOS-A" }));
+    clock.advance(5_000);
+
+    await expect(pending).resolves.toEqual({
+      phones: [{ id: "IOS-B", platform: "ios" }],
+      unreadable: [],
+    });
+    expect(clock.pendingTimerCount).toBe(timersBefore);
   });
 });

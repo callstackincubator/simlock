@@ -260,7 +260,7 @@ describe("the Fleet page", () => {
 });
 
 describe("Fleet worker actions", () => {
-  it("on a single host no Fleet menu or worker page offers Drain, Undrain or Remove", async () => {
+  it("on a single host the Fleet menu and the worker page offer Enrol phone… and no Drain, Undrain or Remove", async () => {
     const solo = worker({ id: "wrk_solo", label: "solo" });
     const view = renderConsole({
       mode: "worker",
@@ -271,11 +271,13 @@ describe("Fleet worker actions", () => {
     const card = rowOf("solo");
 
     await view.user.pointer({ keys: "[MouseRight]", target: card });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem")).toHaveLength(1);
+    expect(screen.getByRole("menuitem", { name: "Enrol phone…" })).toBeVisible();
+    await view.user.keyboard("{Escape}");
 
     await view.user.click(within(card).getByRole("link", { name: "solo" }));
     expect(await screen.findByRole("heading", { level: 1 })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Enrol phone…" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: /^(Drain|Undrain|Remove)/ }),
     ).not.toBeInTheDocument();

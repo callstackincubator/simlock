@@ -10,6 +10,8 @@ import type {
   CleanupReaper,
   ComponentInstaller,
   Config,
+  PhysicalDevice,
+  Platform,
   Doctor,
   Driver,
   HostFacts,
@@ -65,7 +67,16 @@ export interface DispatcherOptions {
   readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
   /** why: `seed.make`'s one way in: the settler and the lease's resolution; optional so tests that never make a seed need none. */
   readonly seeds?: SeedMaking;
-  readonly enrollment?: Pick<PhysicalEnrollment, "add" | "remove">;
+  readonly enrollment?: {
+    add(
+      platform: Platform,
+      id: string,
+      options?: { readonly initiator: "operator"; readonly tags?: readonly string[] },
+    ): Promise<{ readonly device: PhysicalDevice; readonly reenrolled: boolean }>;
+    attached: PhysicalEnrollment["attached"];
+    remove: PhysicalEnrollment["remove"];
+    setTags: PhysicalEnrollment["setTags"];
+  };
   readonly passthrough?: PassthroughResolver;
   /** why: the lease's device input, which `device.rotate` writes to; optional so tests that never rotate need none. */
   readonly inputs?: ModuleInputs;

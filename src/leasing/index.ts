@@ -4,6 +4,7 @@ export {
   DaemonUpdatingError,
   ModeUnavailableError,
   NoCapacityError,
+  PhysicalCapabilityMissingError,
   ProvisionFailedError,
 } from "./lease-acquisition-coordinator.js";
 export { LeaseHealthMonitor } from "./lease-health-monitor.js";

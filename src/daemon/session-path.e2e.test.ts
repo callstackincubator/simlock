@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,6 +15,7 @@ import { FakeClock, NodeFilesystem, NoopLogger, SystemClock } from "../ports/ind
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon } from "./main.js";
+import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
 
@@ -184,6 +186,7 @@ describe("the session path", () => {
     const { port, started } = await startOnFreePort(async (port) =>
       startDaemon({
         hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         ...(clock === undefined ? {} : { clock }),
         configOverrides: {
           // why: the default capacity derives from the host's CPUs, and a 4-CPU runner allows one Android device while this file holds two leases at once.
@@ -205,6 +208,7 @@ describe("the session path", () => {
         // why: the exec runs a real child process in the lease's folder, which has to exist.
         filesystem: new NodeFilesystem(),
         logger: new NoopLogger(),
+        npm: noRegistry(),
         version: "1.0.0-e2e",
       }),
     );

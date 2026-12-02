@@ -318,7 +318,13 @@ export interface Driver {
     receipt: ComponentReceipt,
     options: { readonly signal: AbortSignal },
   ): Promise<ComponentRemoval>;
-  provision(spec: VirtualSpec, options?: { readonly source?: string }): Promise<DriverDevice>;
+  /**
+   * why: `signal` asks the driver to give up a long provision and reject with `signal.reason`; a driver may ignore it (the warm pool's stop passes it).
+   */
+  provision(
+    spec: VirtualSpec,
+    options?: { readonly source?: string; readonly signal?: AbortSignal },
+  ): Promise<DriverDevice>;
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;

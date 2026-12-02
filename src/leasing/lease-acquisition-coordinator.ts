@@ -29,6 +29,7 @@ export {
   DaemonUpdatingError,
   ModeUnavailableError,
   NoCapacityError,
+  PhysicalCapabilityMissingError,
   ProvisionFailedError,
 } from "./acquisition-errors.js";
 export type { LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
@@ -93,6 +94,7 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
       admitted = await this.options.decisions.run(async () => {
         const replay = this.options.requests.replay(request, options);
         if (replay !== undefined) return { replay };
+        if (options.refuseNew !== undefined) throw options.refuseNew();
         const requestId = newLeaseRequestId(this.options.idGenerator);
         if (this.#gates.updateHold) {
           this.#admission.refuseForUpdate(requestId, request, options);
@@ -173,6 +175,10 @@ export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {
   async settleAcquisitions(): Promise<void> {
     this.#gates.stopPlanningForGood();
     await this.#workflow.waitForWorkflows();
+  }
+
+  stopCreations(): void {
+    this.#gates.stopCreationsForGood();
   }
 
   async holdForUpdate(): Promise<void> {

@@ -554,55 +554,67 @@ describe("AndroidDriver", () => {
     expect(harness.clock.pendingTimerCount, "timers still armed after shutdown").toBe(0);
   });
 
-  it("fails the boot as soon as the emulator exits, naming the emulator's own error line", async () => {
-    const harness = await provisionedHarness({ bootCompleted: "0\n" });
-    // why: Emulator 36.1.9's real output for a flag it does not know (#1199); it then exits 1.
-    const output = [
-      "INFO         | Android emulator version 36.1.9.0 (build_id 13823996) (CL:N/A)",
-      "unknown option: -crash-report-mode",
-      "please use -help for a list of valid options",
-    ];
-    const originalSpawn = harness.runner.spawn.bind(harness.runner);
-    vi.spyOn(harness.runner, "spawn").mockImplementation((command, args, options) => {
-      const handle = originalSpawn(command, args, options);
-      if (command !== binaries.emulator || !args.includes("-avd")) return handle;
-      handle.kill("SIGKILL");
-      // why: whichever way the driver keeps the emulator's output (a log file or a pipe), it gets these lines.
-      const written =
-        typeof options?.stdio === "object"
-          ? harness.filesystem.writeFileAtomic(options.stdio.file, `${output.join("\n")}\n`)
-          : Promise.resolve();
-      async function* lines(): AsyncGenerator<string> {
-        yield* output;
-      }
-      return {
-        pid: handle.pid,
-        stderr: lines(),
-        stdout: lines(),
-        kill: () => undefined,
-        unref: () => undefined,
-        wait: async () => {
-          await written;
-          return { code: 1, stderr: "", stdout: `${output.join("\n")}\n` };
-        },
-      };
-    });
-    const armedBefore = harness.clock.pendingTimerCount;
+  it.each([
+    { code: 1, signal: undefined, termination: "code 1" },
+    { code: null, signal: "SIGSEGV" as const, termination: "signal SIGSEGV" },
+  ])(
+    "fails the boot as soon as the emulator exits, naming its $termination and error line",
+    async ({ code, signal, termination }) => {
+      const harness = await provisionedHarness({ bootCompleted: "0\n" });
+      // why: Emulator 36.1.9's real output for a flag it does not know (#1199); it then exits 1.
+      const output = [
+        "INFO         | Android emulator version 36.1.9.0 (build_id 13823996) (CL:N/A)",
+        "unknown option: -crash-report-mode",
+        "please use -help for a list of valid options",
+      ];
+      const originalSpawn = harness.runner.spawn.bind(harness.runner);
+      vi.spyOn(harness.runner, "spawn").mockImplementation((command, args, options) => {
+        const handle = originalSpawn(command, args, options);
+        if (command !== binaries.emulator || !args.includes("-avd")) return handle;
+        handle.kill("SIGKILL");
+        // why: the driver keeps the emulator's output in the log file it passes as `stdio.file`, so the lines go there.
+        const written =
+          typeof options?.stdio === "object"
+            ? harness.filesystem.writeFileAtomic(options.stdio.file, `${output.join("\n")}\n`)
+            : Promise.resolve();
+        async function* lines(): AsyncGenerator<string> {
+          yield* output;
+        }
+        return {
+          pid: handle.pid,
+          stderr: lines(),
+          stdout: lines(),
+          kill: () => undefined,
+          unref: () => undefined,
+          wait: async () => {
+            await written;
+            return {
+              code,
+              ...(signal === undefined ? {} : { signal }),
+              stderr: "",
+              stdout: `${output.join("\n")}\n`,
+            };
+          },
+        };
+      });
+      const armedBefore = harness.clock.pendingTimerCount;
 
-    let outcome: unknown;
-    harness.driver.makeReady(harness.device).then(
-      () => (outcome = "ready"),
-      (error: unknown) => (outcome = error),
-    );
-    // why: the clock never moves, so a driver that is still waiting for adb has armed its poll timer.
-    await vi.waitFor(() =>
-      expect(outcome !== undefined || harness.clock.pendingTimerCount > armedBefore).toBe(true),
-    );
+      let outcome: unknown;
+      harness.driver.makeReady(harness.device).then(
+        () => (outcome = "ready"),
+        (error: unknown) => (outcome = error),
+      );
+      // why: the clock never moves, so a driver that is still waiting for adb has armed its poll timer.
+      await vi.waitFor(() =>
+        expect(outcome !== undefined || harness.clock.pendingTimerCount > armedBefore).toBe(true),
+      );
 
-    expect(outcome, "still waiting for the boot after the emulator exited").toMatchObject({
-      message: expect.stringContaining("unknown option: -crash-report-mode"),
-    });
-  });
+      expect(outcome, "still waiting for the boot after the emulator exited").toMatchObject({
+        message: expect.stringContaining("unknown option: -crash-report-mode"),
+      });
+      expect(outcome).toMatchObject({ message: expect.stringContaining(termination) });
+    },
+  );
 
   it("sends the emulator's output to <avd folder>/emulator.log, mode 0600, emptied in place at each start", async () => {
     const harness = await provisionedHarness();

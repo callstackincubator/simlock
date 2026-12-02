@@ -156,13 +156,16 @@ export function defaultConfig(
       defaultModels: {},
       modes: ["slim", "full"],
       virtualDevices: true,
+      virtualTags: [],
     },
     android: {
       ...driverDefaults(driverSections, "android"),
       defaultModels: {},
       virtualDevices: true,
+      virtualTags: [],
     },
     gateway: {
+      localLeases: "allow",
       disconnectedRetentionMs: DEFAULT_DISCONNECTED_RETENTION_MS,
       execTimeoutMs: DEFAULT_GATEWAY_EXEC_TIMEOUT_MS,
       leaseRequestTimeoutMs: DEFAULT_LEASE_REQUEST_TIMEOUT_MS,

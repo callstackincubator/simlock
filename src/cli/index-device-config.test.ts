@@ -47,20 +47,130 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ driverDeviceId: "SER-1", platform: "android" });
   });
 
+  it("prints the phone's tags before the final period of the enrollment line, and nothing for a phone with none", async () => {
+    const lineFor = async (tags: string[]) => {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: async (input) => ({ ...(await fakeClient().addDevice(input)), tags }),
+          }),
+        }),
+      );
+      return output.stdout;
+    };
+
+    expect(await lineFor(["public-net", "eu-west"])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded, tags public-net, eu-west.\n",
+    );
+    expect(await lineFor([])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded.\n",
+    );
+  });
+
+  it("prints the phones plugged in with no record one per line, an empty line, an unreadable platform's line after them, and the answer with --json", async () => {
+    const answers = [
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [
+            { id: "00008110-001A2B3C4D5E", platform: "ios" as const },
+            { id: "R5CT1234ABC", platform: "android" as const },
+          ],
+          unreadable: [],
+        },
+        stdout: "ios      00008110-001A2B3C4D5E\nandroid  R5CT1234ABC\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [],
+          unreadable: [
+            {
+              message: "could not read the device list (adb devices -l)",
+              platform: "android" as const,
+            },
+          ],
+        },
+        stdout:
+          "No phone without a record is plugged in.\nandroid: could not list phones: could not read the device list (adb devices -l)\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [{ id: "R5CT\u001b[31m1", platform: "android" as const }],
+          unreadable: [{ message: "x\u001b[31my", platform: "ios" as const }],
+        },
+        stdout: "android  R5CT\\u001b[31m1\nios: could not list phones: x\\u001b[31my\n",
+      },
+    ];
+
+    for (const { argv, answer, stdout } of answers) {
+      const output = outputCapture();
+      const code = await runCli(
+        argv,
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            listAttachedPhones: () => Promise.resolve(answer),
+          }),
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(output.stdout).toBe(stdout);
+    }
+
+    const json = await runDevice(["device", "attached", "--json"]);
+    expect(json.stdout).toBe(
+      '{"phones":[{"id":"00008110-001A2B3C4D5E","platform":"ios"},{"id":"R5CT1234ABC","platform":"android"}],"unreadable":[]}\n',
+    );
+  });
+
+  it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
+    const sent: unknown[] = [];
+    for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", ...extra, "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: (input) => {
+              sent.push(input);
+              return fakeClient().addDevice(input);
+            },
+          }),
+        }),
+      );
+    }
+
+    expect(sent).toEqual([
+      { id: "SER-1", platform: "android", tags: ["public-net", "eu-west"] },
+      { id: "SER-1", platform: "android", tags: ["public-net"] },
+      { id: "SER-1", platform: "android" },
+    ]);
+  });
+
   it.each([
     ["device", ["device"]],
     ["device --help", ["device", "--help"]],
     ["device -h", ["device", "-h"]],
     ["device add --help", ["device", "add", "--help"]],
     ["device remove -h", ["device", "remove", "-h"]],
+    ["device attached --help", ["device", "attached", "--help"]],
   ])("prints the usage and contacts nobody for %s", async (_case, argv) => {
     const result = await runDevice(argv);
 
     expect(result.code).toBe(0);
     expect(result.connected).toBe(false);
     expect(result.stdout).toBe(
-      "Usage: simlock device add --platform <ios|android> <id> [--json]\n" +
-        "       simlock device remove <id> [--json]\n",
+      "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
+        "       simlock device tag <id> [<a,b>] [--json]\n" +
+        "       simlock device remove <id> [--json]\n" +
+        "       simlock device attached [--json]\n",
     );
   });
 
@@ -84,13 +194,15 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(await messages(["device", "remove", "--platform", "ios", "X"])).toContain(
       "Unknown option '--platform'",
     );
+    expect(await messages(["device", "attached", "X"])).toContain("device attached takes no <id>");
   });
 
-  it("closes the connection after an enrollment and after a removal", async () => {
+  it("closes the connection after an enrollment, a removal and a list of attached phones", async () => {
     const closed: string[] = [];
     for (const argv of [
       ["device", "add", "--platform", "ios", "U"],
       ["device", "remove", "U"],
+      ["device", "attached"],
     ]) {
       const output = outputCapture();
       await runCli(
@@ -107,7 +219,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       );
     }
 
-    expect(closed).toEqual(["add", "remove"]);
+    expect(closed).toEqual(["add", "remove", "attached"]);
   });
 
   it("says again for a re-enrollment, one user app in the singular, and the Android OS name", async () => {
@@ -127,6 +239,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
               osVersion: "15",
               platform: "android" as const,
               reenrolled: true,
+              tags: [],
             }),
         }),
       }),
@@ -135,6 +248,45 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(output.stdout).toBe(
       "Enrolled Pixel Tablet (Android 15) as SER-1 again, 1 user app recorded.\n",
     );
+  });
+
+  it("device tag sends the names in order and prints the phone's tags escaped, none as no tags, and the output with --json", async () => {
+    const run = async (argv: string[]) => {
+      const sent: unknown[] = [];
+      const output = outputCapture();
+      const code = await runCli(
+        ["device", "tag", ...argv],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            tagDevice: (input) => {
+              sent.push(input);
+              return fakeClient().tagDevice(input);
+            },
+          }),
+        }),
+      );
+      return { code, sent, stdout: output.stdout };
+    };
+
+    const two = await run(["dev_1", "public-net,eu-west"]);
+    const none = await run(["dev_1"]);
+    const json = await run(["dev_1", "public-net", "--json"]);
+    const control = await run(["dev_1", "a\u001b[31mb"]);
+
+    expect(two).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: ["public-net", "eu-west"] }],
+      stdout: "dev_1: tags public-net, eu-west\n",
+    });
+    expect(none).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: [] }],
+      stdout: "dev_1: no tags\n",
+    });
+    expect(JSON.parse(json.stdout)).toEqual({ id: "dev_1", tags: ["public-net"] });
+    expect(control.stdout).not.toContain("\u001b");
+    expect(control.stdout).toContain("tags a");
   });
 
   it("prints the operation's output for remove with --json", async () => {
