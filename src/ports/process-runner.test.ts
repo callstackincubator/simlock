@@ -823,11 +823,9 @@ describe("NodeProcessRunner", () => {
   // grandchild. Only `setTimeout`, `clearTimeout` and `Date` are faked; the children are real.
   // Each grandchild exits on its own after 30 s, so a failed test leaves nothing running.
   async function untilGraceIsArmed(): Promise<void> {
-    // why: the wait is on the real clock (`performance` is not faked) so that a grace which is
-    // never armed fails with this message instead of vitest's bare timeout.
-    const giveUpAt = performance.now() + 3_000;
+    // why: no real-time bound: a grace that is never armed ends in vitest's own timeout, which a
+    // slow host cannot trip on a correct runner.
     while (vi.getTimerCount() === 0) {
-      if (performance.now() > giveUpAt) throw new Error("the exit grace was never armed");
       await new Promise((resolve) => setImmediate(resolve));
     }
   }
@@ -860,7 +858,7 @@ describe("NodeProcessRunner", () => {
     // and the late chunk restarts the grace window -- correct behaviour, but it moves the
     // moment this test asserts on.
     // why: The child forks its own detached grandchild that inherits our pipe's write
-    // end, prints the grandchild's pid, then exits immediately -- reproducing the
+    // end, prints the grandchild's pid, then exits once the `go` file exists -- reproducing the
     // real defect, where a surviving grandchild silences `close` even though the
     // process wait() is meant to be waiting for is already gone.
     const handle = runner.spawn(process.execPath, [
@@ -895,6 +893,7 @@ describe("NodeProcessRunner", () => {
       expect(await handle.wait()).toMatchObject({ code: 3 });
     } finally {
       vi.useRealTimers();
+      killQuietly(handle.pid);
       killQuietly(grandchildPid);
       rmSync(dir, { recursive: true, force: true });
     }
@@ -959,6 +958,7 @@ describe("NodeProcessRunner", () => {
       expect(result.stdout).toContain("chunk-5");
     } finally {
       vi.useRealTimers();
+      killQuietly(handle.pid);
       killQuietly(grandchildPid);
       rmSync(dir, { recursive: true, force: true });
     }
