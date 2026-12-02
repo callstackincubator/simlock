@@ -27,7 +27,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
    ```
 
    ```json
-   {"lease":"lse_3b9d6c1e-7f2a-4c55-9e0b-8a41d2f6c7e3","name":"app-debug.apk","size":48213760}
+   {"lease":"lse_3b9d6c1e-7f2a-4c55-9e0b-8a41d2f6c7e3","name":"app-debug.apk","size":48213760,"kind":"file"}
    ```
 
    `--name <name>` stores it under another name.
@@ -69,7 +69,7 @@ The same calls, with raw bytes in the body. They work on a worker and on a gatew
 ```sh
 curl -X PUT "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" --data-binary @fixture.tar
-# {"name":"fixture.tar","size":70000000}   (201)
+# {"name":"fixture.tar","size":70000000,"kind":"file"}   (201)
 
 tar -cf - -C MyApp.app . | curl -X PUT "$SIMLOCK_URL/v1/leases/$LEASE/files/MyApp.app/folder" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" --data-binary @-
@@ -80,7 +80,7 @@ curl "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Range: bytes=0-99" \
 # 206, Content-Range: bytes 0-99/70000000
 
 curl "$SIMLOCK_URL/v1/leases/$LEASE/files" -H "Authorization: Bearer $SIMLOCK_TOKEN"
-# {"files":[{"name":"fixture.tar","size":70000000}]}
+# {"files":[{"name":"fixture.tar","size":70000000,"kind":"file"}]}
 
 curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorization: Bearer $SIMLOCK_TOKEN"
 # 204
