@@ -912,6 +912,8 @@ export class MemoryFilesystem implements Filesystem {
     );
   }
 
+  defineOther(_path: string): void {}
+
   defineAttributes(
     path: string,
     attributes: { readonly uid?: number; readonly mode?: number; readonly modifiedAtMs?: number },

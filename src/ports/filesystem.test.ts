@@ -470,6 +470,20 @@ describe("MemoryFilesystem", () => {
     await expect(filesystem.realpath("/devices/ios")).resolves.toBe("/private/devices/ios");
   });
 
+  it("resolves a relative link target against the link's own folder, and holds a socket where a test puts one", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/a/b");
+    await filesystem.writeFileAtomic("/a/b/target", "bytes");
+
+    await filesystem.symlink("b/target", "/a/near");
+    await filesystem.symlink("../a/b/target", "/a/b/far");
+    filesystem.defineOther("/a/socket");
+
+    expect(await filesystem.readFile("/a/near")).toBe("bytes");
+    expect(await filesystem.readFile("/a/b/far")).toBe("bytes");
+    expect((await filesystem.lstat("/a/socket")).kind).toBe("other");
+  });
+
   it("reports the ownership and permissions a test defines for a path", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/devices/ios");
