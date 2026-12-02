@@ -60,11 +60,18 @@ the extension calls.
    them, so a leased one found without the sandbox (booted before the operator
    turned it on) loses its lease, and an unleased ready one is shut down at
    startup.
-3a. **The simulator cannot stop itself.** The profile keeps every process of
-   the simulator from killing its root `launchd_sim`, so no app can shut the
-   simulator down for a boot without the sandbox (agent-device's runner boots a
-   simulator that is not booted). The exact signal rule is settled by a spike
-   before this ADR is accepted.
+3a. **The simulator cannot kill itself, and every boot carries the sandbox.**
+   The profile keeps every process of the simulator from signalling its root
+   `launchd_sim` (matched by launchd's signing identifier and Apple's
+   signature together) and from starting another `launchd_sim`. An app can
+   still shut its simulator down from inside (`launchctl reboot`), which no
+   profile rule stops, so the sandbox does not depend on who boots: the
+   library finds its profile by the simulator's UDID in the worker's jail
+   folder, and agent-device's simulator daemon runs a Simlock `xcrun` that
+   turns its `bootstatus -b` (which drops the boot environment) into a
+   `simctl boot` with the jail's keys. A boot Simlock did not make is noticed
+   at the next health check: its grants are issued again, and one found
+   without the sandbox loses its lease.
 4. **Only checked platforms.** A Simlock release lists the macOS and Xcode
    majors the sandbox was checked on, on Apple silicon. On any other, and when
    the jail's files were not built or `ios.simulator.headless` is `false`
@@ -166,13 +173,21 @@ flowchart LR
 - **Per lease instead of per worker.** A sandboxed and an unsandboxed lease on
   one worker leaves the unsandboxed one able to reach the other's simulator;
   the guarantee is the worker's.
-- **Notice a simulator that came back unsandboxed and end its lease, instead
-  of keeping it from stopping.** An app would get the seconds before the
-  check, enough to read the worker's keys; the maintainer chose to block the
-  kill.
-- **Give agent-device's daemon the boot environment, so its boots are
-  sandboxed too.** Covers that one tool's boots only, and needs the library to
-  find its profile by UDID; blocking the kill closes every route at once.
+- **Notice a simulator that came back unsandboxed and end its lease, with
+  nothing else ("watch only").** An app would get the seconds before the
+  check, enough to read the worker's keys.
+- **Let processes signal only themselves and their children.** Blocks the
+  kill, but runningboardd can then no longer stop apps and `simctl launch`
+  hangs (spike).
+- **Match `launchd_sim` by signing identifier alone.** A tenant can sign a
+  program with that identifier ad hoc; it could then not be killed, even by a
+  shutdown from the Mac (spike).
+- **Ask agent-device not to boot a device its policy denies booting.** Clean,
+  but the feature would wait for another tool's release; Simlock's `xcrun`
+  does it alone.
+- **Block the kill only.** `launchctl reboot` and `reboot3()` still shut the
+  simulator down, and agent-device's next command would boot it without the
+  sandbox.
 - **Sandbox the simulator only, keep passthrough as is.** A holder could
   reboot their simulator unsandboxed or write the worker's files through
   `simctl`: the farm outcome is not met.
