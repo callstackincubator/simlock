@@ -236,9 +236,10 @@ new macOS, Xcode or iOS runtime needs a check by hand:
 1. `simlock-jail compile profile.sb <out> NAME=VALUE ...` with the values
    `profile.sb` lists at its top, every path a real path.
 2. `simctl boot` (never `bootstatus -b`, which drops the environment) with
-   `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES` naming the library,
-   `SIMCTL_CHILD_SIMLOCK_JAIL_PROFILE` the compiled profile and
-   `SIMCTL_CHILD_SIMLOCK_JAIL_TOKEN` the same token the profile was given.
+   `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES` naming the library and
+   `SIMCTL_CHILD_SIMLOCK_JAIL_DIR` the folder that holds one folder per
+   simulator, named by its UDID: the compiled profile is that folder's
+   `profile`, and its `token` file holds the token the profile was given.
 3. `simlock-jail check` with the pid of that simulator's `launchd_sim` and of
    its children exits 0, Settings opens, and an app installed from a folder
    inside the simulator's own folder cannot list the worker's home.
