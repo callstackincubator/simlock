@@ -557,8 +557,6 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
 
   const fileHint = (path: string) =>
     `${JSON.stringify({ notice: `${path} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${path}\` and name it by its file name` })}\n`;
-  const folderHint = (path: string) =>
-    `${JSON.stringify({ notice: `${path} is a folder on this machine, and the command ran on the worker; a folder cannot be uploaded yet (#1636): install it with agent-device, or from a path on the worker` })}\n`;
 
   it("prints one hint for the first argument that names a path here, keeps the tool's exit code, and prints none on success, for no such path, or in local mode", async () => {
     const cases: [
@@ -573,7 +571,7 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
         "a local folder",
         ["simctl", "install", "booted", "./MyApp.app"],
         1,
-        folderHint("./MyApp.app"),
+        fileHint("./MyApp.app"),
       ],
       ["exit 0", ["simctl", "install", "booted", "./MyApp.app"], 0, ""],
       ["no such local path", ["adb", "install", "missing.apk"], 1, ""],
