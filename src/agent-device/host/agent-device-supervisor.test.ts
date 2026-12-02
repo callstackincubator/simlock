@@ -351,6 +351,18 @@ describe("AgentDeviceSupervisor spawning", () => {
     );
   });
 
+  it("puts the folder the drivers name as SIMLOCK_IOS_XCRUN_DIR in front of the simulator daemon's PATH, and leaves PATH alone without it", async () => {
+    const sandboxed = await run({
+      driverEnvironment: { SIMLOCK_IOS_XCRUN_DIR: "/home/.simlock/jail/bin" },
+    });
+    const plain = await run({ driverEnvironment: { SIMLOCK_IOS_DEVICE_SET: "/devices/ios" } });
+
+    expect(sandboxed.runner.calls[1]?.options.env?.["PATH"]).toBe(
+      "/home/.simlock/jail/bin:/usr/local/bin:/usr/bin",
+    );
+    expect(plain.runner.calls[1]?.options.env?.["PATH"]).toBe("/usr/local/bin:/usr/bin");
+  });
+
   it("points the daemon at an empty private directory when the iOS driver is off", async () => {
     const harness = await run({
       driverEnvironment: { ANDROID_ADB_SERVER_PORT: "5199" },
