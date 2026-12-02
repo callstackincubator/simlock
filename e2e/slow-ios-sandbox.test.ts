@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -53,6 +54,14 @@ describe.skipIf(
         (error: { code?: number }) => error.code ?? 1,
       );
       expect(checked, "simlock-jail check on the root launchd_sim").toBe(0);
+
+      // why: `launchd_sim` reads the token file before it enters the sandbox, which closes the file to it; the simulator's socket folders carry the token only if that read happened.
+      const token = (await readFile(join(env.home, "jail", udid, "token"), "utf8")).trim();
+      const socketFolders = await readdir("/private/var/tmp");
+      expect(
+        socketFolders.some((name) => name.startsWith(`com.apple.launchd.${token}`)),
+        "a socket folder of launchd_sim named with the simulator's token",
+      ).toBe(true);
 
       // why: a program started in the simulator is under its sandbox, so the worker's home folder is closed to it.
       const listing = await simctlInSet(iosDeviceSet(env.home), [

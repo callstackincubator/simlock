@@ -743,12 +743,12 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.
   // fallow-ignore-next-line unused-class-member -- reached through the Driver interface by the worker composition.
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }
 
+  // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {
     if (!isPhysicalDriverDevice(device)) return this.#leaseEnvironment;
     return this.platform === "ios"

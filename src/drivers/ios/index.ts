@@ -512,9 +512,24 @@ export class IosSimctlDriver implements Driver {
     await this.#simctl.bestEffortShutdown(data.udid);
     await this.#simctl.run(["delete", data.udid], COMMAND_TIMEOUT_MS);
     if (strays !== undefined) this.#jailBoot?.killRunning(strays);
+    await this.#forgetJail(data.udid);
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
+  }
+
+  /** why: the jail folder (S1-S3) outlives `simctl delete` like the overrides folder, so a failed removal is logged and never fails a destroy that already deleted the simulator. */
+  async #forgetJail(udid: string): Promise<void> {
+    try {
+      await this.#jailBoot?.forget(udid);
+    } catch (error: unknown) {
+      this.#logger?.warn(`could not remove the jail folder of ${udid}: ${errorMessage(error)}`);
+    }
+  }
+
+  /** why: ADR 0103 §2 (X4): the pid of the root `launchd_sim` the last passing sandbox check of a simulator found, the identity of its boot; `undefined` on a worker without the sandbox. */
+  jailRootPid(udid: string): number | undefined {
+    return this.#jailBoot?.rootPid(udid);
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {

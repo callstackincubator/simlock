@@ -29,6 +29,11 @@ func readFile(_ path: String, limit: Int) -> [UInt8]? {
 // answer. Only honest processes are helped: the kernel and the host's launchd still refuse.
 @_cdecl("simlock_jail_allowed") func jailAllowed() -> Int32 { 0 }
 
+// why: the token file is closed to a sandboxed process (the profile opens `grants` and `ack`
+// only), so `enterJail` reads it into this before the sandbox is applied and `jailMkdtemp`, which
+// runs after, uses the copy.
+var jailToken: [UInt8]?
+
 // why: `launchd_sim` makes its socket folders in /private/var/tmp, which every simulator of the
 // worker shares. A per-simulator token in the name lets a profile allow this simulator's folders
 // and no other's. The name keeps its length, because the caller owns the buffer.
@@ -36,7 +41,7 @@ func readFile(_ path: String, limit: Int) -> [UInt8]? {
 func jailMkdtemp(_ template: UnsafeMutablePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
   let prefix = "/private/var/tmp/com.apple.launchd."
   let length = prefix.utf8.count
-  if let template, let folder = jailFolder(), let token = readFile(folder + "/token", limit: 6),
+  if let template, let token = jailToken,
     token.count == 6, strncmp(template, prefix, length) == 0,
     strcmp(template + length, "XXXXXXXXXX") == 0
   {
@@ -68,6 +73,7 @@ let interposeMakeTemp: (MakeTemp, MakeTemp) = (jailMkdtemp, mkdtemp)
 let enterJail: @convention(c) () -> Void = {
   guard getenv("SIMLOCK_JAIL_DIR") != nil else { return }
   if sandbox_check(getpid(), nil, 0) == 1 { return }
+  if let folder = jailFolder() { jailToken = readFile(folder + "/token", limit: 6) }
   guard let folder = jailFolder(), let bytes = readFile(folder + "/profile", limit: 1 << 20) else {
     _exit(78)
   }

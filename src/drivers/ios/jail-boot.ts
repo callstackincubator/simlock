@@ -45,6 +45,7 @@ export interface JailedBoot {
 /** why: ADR 0103 §2: the part of the iOS driver that makes a simulator's boot sandboxed (a profile of its own, compiled, and the jail's two keys) and checks, after it, that the sandbox took. */
 export class JailBoot {
   readonly #options: JailBootOptions;
+  readonly #roots = new Map<string, number>();
 
   constructor(options: JailBootOptions) {
     this.#options = options;
@@ -136,11 +137,15 @@ export class JailBoot {
 
   /** why: ADR 0103 §2: a simulator is granted only after `simlock-jail check` says its root `launchd_sim` and every process under it run sandboxed. */
   async verify(udid: string, boot: JailedBoot): Promise<void> {
-    const outcome = await this.#check(udid, boot.program);
-    if (outcome === undefined) {
+    const checked = await this.#check(udid, boot.program);
+    if (checked === undefined) {
       throw new DriverCrashError(`the sandbox did not take on ${udid}: no launchd_sim found`);
     }
-    if (outcome.kind === "finished" && outcome.result.code === 0) return;
+    const { outcome, root } = checked;
+    if (outcome.kind === "finished" && outcome.result.code === 0) {
+      this.#roots.set(udid, root);
+      return;
+    }
     const detail =
       outcome.kind === "finished"
         ? firstLine(outcome.result.stderr)
@@ -148,20 +153,35 @@ export class JailBoot {
     throw new DriverCrashError(`the sandbox did not take on ${udid}: ${detail}`);
   }
 
+  /** why: ADR 0103 §2 (X4): the pid of the root `launchd_sim` the last passing check of `udid` found, which is the identity of that boot; `undefined` before one and after the simulator is destroyed. */
+  rootPid(udid: string): number | undefined {
+    return this.#roots.get(udid);
+  }
+
+  /** why: a destroyed simulator's boot identity and jail folder go with it (S1). */
+  async forget(udid: string): Promise<void> {
+    this.#roots.delete(udid);
+    await this.#options.filesystem.rm(join(this.#jailRoot, udid));
+  }
+
   /** why: runs `simlock-jail check` on the simulator's root `launchd_sim` and every process under it; `undefined` when no process is proven its root. */
-  async #check(udid: string, program: string): Promise<ProcessOutcome | undefined> {
+  async #check(
+    udid: string,
+    program: string,
+  ): Promise<{ readonly outcome: ProcessOutcome; readonly root: number } | undefined> {
     const entries = (await this.#options.processTable?.list()) ?? [];
     const candidates = rootCandidates(entries, join(this.#options.deviceRoot, udid));
     const root = await this.#root(candidates, program);
     if (root === undefined) return undefined;
     const pids = [root, ...descendantsOf(entries, root)];
-    return await runCommand(
+    const outcome = await runCommand(
       this.#options.processRunner,
       this.#options.clock,
       join(this.#options.jail.directory, "simlock-jail"),
       ["check", ...pids.map(String)],
       JAIL_COMMAND_TIMEOUT_MS,
     );
+    return { outcome, root };
   }
 
   /**
@@ -189,21 +209,19 @@ export class JailBoot {
     const root = catalog.runtimes.find((runtime) => runtime.identifier === runtimeId)?.runtimeRoot;
     if (root === undefined) return undefined;
     const program = await this.#options.filesystem.realpath(join(root, "sbin", "launchd_sim"));
-    const outcome = await this.#check(udid, program);
+    const outcome = (await this.#check(udid, program))?.outcome;
     if (outcome?.kind !== "finished") return undefined;
     if (outcome.result.code === 0) return true;
     return outcome.result.code === 1 ? false : undefined;
   }
 
   /**
-   * why: ADR 0103 §2: a copy of `launchd_sim` run from a simulator's folder keeps Apple's signature and cannot be killed from inside, and the delete takes the file away, so the processes whose program lies there are listed before it.
+   * why: ADR 0103 §2: a copy of `launchd_sim` run from a simulator's folder keeps Apple's signature and cannot be killed from inside, and the delete takes the file away, so the processes whose program lies there are listed before it. Every process is asked, never only those whose command names the folder: a tenant sets its own command line.
    */
   async programsInFolder(udid: string): Promise<readonly number[]> {
     const folder = join(this.#options.deviceRoot, udid);
     const entries = (await this.#options.processTable?.list()) ?? [];
-    const candidates = entries
-      .filter((entry) => entry.command.includes(folder))
-      .map((entry) => entry.pid);
+    const candidates = entries.map((entry) => entry.pid);
     if (candidates.length === 0) return [];
     const programs = await this.#programs(candidates);
     return candidates.filter((pid) => programs.get(pid)?.startsWith(`${folder}${sep}`) === true);

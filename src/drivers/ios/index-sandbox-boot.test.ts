@@ -105,6 +105,7 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       SIMCTL_CHILD_SIMLOCK_JAIL_DIR: `${simlockHome}/jail`,
     });
     expect(env("bootstatus")).toBeUndefined();
+    expect(driver.jailRootPid(udid)).toBe(500);
   });
 
   it.each([
@@ -217,6 +218,7 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       expect(error).toBeInstanceOf(DriverCrashError);
       expect((error as Error).message).toBe(message);
       const argv = runner.calls.map((call) => call.args);
+      expect(driver.jailRootPid(udid), "a boot that failed is never recorded").toBeUndefined();
       expect(argv.some((args) => args.includes("boot"))).toBe(booted);
       expect(argv.some((args) => args.join(" ") === shutdown.join(" "))).toBe(shutDown);
     },
