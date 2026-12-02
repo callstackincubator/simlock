@@ -532,8 +532,15 @@ describe("startDaemon restart", () => {
   } as const;
 
   async function startRestartable(role: "worker" | "gateway", launcher: FakeUpdaterLauncher) {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
     const { daemon } = await start({
       role,
+      filesystem,
+      npm: new FakeNpmCli({
+        globalRoot: [{ ok: true, output: "/opt" }],
+        view: [{ ok: true, output: "2.0.0" }],
+      }),
       updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
     });
     return daemon;
@@ -618,5 +625,52 @@ describe("startDaemon restart", () => {
       },
       { name: "the launch throws", first: "INTERNAL", launches: 2, update: null, failures: 0 },
     ]);
+  });
+
+  it("a restart is refused while an update runs, an update is refused while a restart runs, a query is answered as before, and an agent is refused", async () => {
+    const agent = { ...operator, principal: "agent", role: "agent" } as const;
+    const answer = (call: Promise<unknown>) =>
+      call.then(
+        (value) => value,
+        (error: unknown) => (error as { code: string }).code,
+      );
+    const request = {
+      leaseId: "held",
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+      requesterId: "agent-1",
+    } as const;
+
+    const waiting = await startRestartable("worker", new FakeUpdaterLauncher());
+    await waiting.dispatch("lease.request", request, agent);
+    await waiting.dispatch("daemon.update", {}, operator);
+    const restartWhileWaiting = await answer(waiting.dispatch("daemon.restart", {}, operator));
+
+    const installing = await startRestartable("worker", new FakeUpdaterLauncher());
+    await installing.dispatch("daemon.update", {}, operator);
+    const restartWhileInstalling = await answer(
+      installing.dispatch("daemon.restart", {}, operator),
+    );
+
+    const restarting = await startRestartable("gateway", new FakeUpdaterLauncher());
+    await restarting.dispatch("daemon.restart", {}, operator);
+    const updateWhileRestarting = await answer(restarting.dispatch("daemon.update", {}, operator));
+    const query = await restarting.dispatch("daemon.update", { query: true }, operator);
+    const restartAsAgent = await answer(restarting.dispatch("daemon.restart", {}, agent));
+
+    expect({
+      restartWhileWaiting,
+      restartWhileInstalling,
+      updateWhileRestarting,
+      query: { started: query.started, update: query.update },
+      restartAsAgent,
+    }).toEqual({
+      restartWhileWaiting: "DAEMON_UPDATING",
+      restartWhileInstalling: "DAEMON_UPDATING",
+      updateWhileRestarting: "DAEMON_STOPPING",
+      query: { started: false, update: null },
+      restartAsAgent: "FORBIDDEN",
+    });
   });
 });
