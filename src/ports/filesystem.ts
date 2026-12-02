@@ -489,6 +489,7 @@ interface MemoryAttributes {
 type MemoryEntryKind =
   | { readonly kind: "file"; contents: string; bytes?: Uint8Array; encoding?: "utf8" | "utf16le" }
   | { readonly kind: "directory" }
+  | { readonly kind: "other" }
   | { readonly kind: "symlink"; readonly target: string; readonly given?: string };
 
 type MemoryEntry = MemoryAttributes & MemoryEntryKind;
@@ -872,7 +873,11 @@ export class MemoryFilesystem implements Filesystem {
     if (this.#entries.has(at)) throw errnoError("EEXIST", `File already exists: ${path}`);
     this.#entries.set(
       at,
-      this.#newEntry({ given: target, kind: "symlink", target: memoryPath(target) }),
+      this.#newEntry({
+        given: target,
+        kind: "symlink",
+        target: resolveTarget(parentPath(at), target),
+      }),
     );
   }
 
@@ -912,7 +917,10 @@ export class MemoryFilesystem implements Filesystem {
     );
   }
 
-  defineOther(_path: string): void {}
+  /** why: a socket (or any entry that is no file, folder or link) for a test of what refuses one. */
+  defineOther(path: string): void {
+    this.#entries.set(memoryPath(path), this.#newEntry({ kind: "other" }));
+  }
 
   defineAttributes(
     path: string,
@@ -1023,6 +1031,18 @@ function fileBytes(entry: { readonly contents: string; readonly bytes?: Uint8Arr
 function memoryPath(path: string): string {
   const absolute = path.replace(/^[A-Za-z]:(?=[\\/]|$)/, "");
   return /^[\\/]/.test(absolute) ? absolute.replaceAll("\\", "/") : path;
+}
+
+// why: a relative link target reads against the folder the link is in, as the kernel reads it; `defineSymlink` keeps taking a target as an absolute path.
+function resolveTarget(folder: string, target: string): string {
+  const absolute = memoryPath(target);
+  if (absolute.startsWith("/")) return absolute;
+  const parts = folder.split("/").filter((part) => part !== "");
+  for (const part of target.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
 }
 
 function joinMemoryPath(parent: string, child: string): string {

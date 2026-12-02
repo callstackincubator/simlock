@@ -476,7 +476,7 @@ describe("MemoryFilesystem", () => {
     await filesystem.writeFileAtomic("/a/b/target", "bytes");
 
     await filesystem.symlink("b/target", "/a/near");
-    await filesystem.symlink("../a/b/target", "/a/b/far");
+    await filesystem.symlink("../b/target", "/a/b/far");
     filesystem.defineOther("/a/socket");
 
     expect(await filesystem.readFile("/a/near")).toBe("bytes");
