@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SettingsRow } from "../../../../src/contract/index";
@@ -346,6 +346,43 @@ describe("a Daemon setting the daemon does not save", () => {
       expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     },
   );
+
+  it("a Retry left from a refused save sends nothing while the dialog is open, and the dialog's own Save still sends", async () => {
+    const row = settingsRow({
+      apply: "restart",
+      key: "gateway.label",
+      kind: "string",
+      running: "mac-1",
+      saved: "mac-1",
+    });
+    let refuse = true;
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([row]) },
+        "PATCH /v1/settings": () =>
+          refuse
+            ? { body: { error: { code: "BAD_REQUEST", message: "locked" } }, status: 400 }
+            : { body: { ...settingsAnswer([row]), removed: [] } },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+    await paste(user, within(dialog).getByRole("textbox"), "mac-2");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const retry = await within(
+      await screen.findByRole("region", { name: "Notifications" }),
+    ).findByText("Retry", { exact: true });
+
+    refuse = false;
+    fireEvent.click(retry);
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(2);
+  });
 
   it("a pending row opens with its saved value, and Cancel sends nothing", async () => {
     const row = settingsRow({
