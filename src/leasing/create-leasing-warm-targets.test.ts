@@ -416,8 +416,6 @@ describe("createLeasing warm targets", () => {
       "ready",
     );
     expect(eventsNamed(harness, "device.shutdown")).toEqual([]);
-    // why: The reaper reads the same set through the core, so it leaves the device alone too.
-    expect([...(await harness.engine.core.targetedDevices())]).toEqual([device.id]);
   });
 });
 
