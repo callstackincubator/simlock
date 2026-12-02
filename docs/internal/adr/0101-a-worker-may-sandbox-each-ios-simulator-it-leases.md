@@ -33,7 +33,8 @@ consumed there, opens one loopback port for every process of that simulator
 (apps already running included), and releasing it closes the port again. A
 token for another simulator or another port does nothing. With the
 prototype's profile a jailed process could issue the token to itself; one
-`deny generic-issue-extension` rule stopped it.
+`deny generic-issue-extension` rule stopped it. Only one rule order held: an
+allow of the port followed by a deny unless the grant is held.
 
 All of it rests on private Apple interfaces: the profile language, the layout
 `__sandbox_ms` takes, the `SIMCTL_CHILD_` environment of `simctl boot`, and
@@ -50,10 +51,20 @@ the extension calls.
    profile and boots it with the jail library. Seed throwaways and settle
    copies are not: no client code runs in them, and their clones boot under
    their own profile.
-3. **Fail closed.** After each such boot the driver checks that `launchd_sim`
-   and every process under it are sandboxed. A simulator whose profile did not
-   compile or whose check fails is a failed boot: it is destroyed and never
-   leased.
+3. **Fail closed.** After each such boot the driver checks that the root
+   `launchd_sim` (the one whose parent is not a `launchd_sim`) and every live
+   process under it are sandboxed. A simulator whose profile did not compile or
+   whose check fails is shut down and is a failed boot: never leased, destroyed
+   after a lease boot, retried and then lost after a recovery boot. With the
+   sandbox on, the driver also checks every running simulator when it lists
+   them, so a leased one found without the sandbox (booted before the operator
+   turned it on) loses its lease, and an unleased ready one is shut down at
+   startup.
+3a. **The simulator cannot stop itself.** The profile keeps every process of
+   the simulator from killing its root `launchd_sim`, so no app can shut the
+   simulator down for a boot without the sandbox (agent-device's runner boots a
+   simulator that is not booted). The exact signal rule is settled by a spike
+   before this ADR is accepted.
 4. **Only checked platforms.** A Simlock release lists the macOS and Xcode
    majors the sandbox was checked on, on Apple silicon. On any other, and when
    the jail's files were not built or `ios.simulator.headless` is `false`
@@ -62,29 +73,43 @@ the extension calls.
    the reason. A new major is added by a release after the check
    `toolchain.md` describes.
 5. **`simctl` passthrough is an allow-list** on such a worker, as `devicectl`
-   is: only reviewed verbs pass, never `boot` or `shutdown` (a shutdown and a
-   boot by hand would bring the simulator back unsandboxed), and never an
-   option that names a path on the worker. `install` and `addmedia` stay:
-   their source is read inside the simulator, so the sandbox decides.
+   is: only reviewed verbs pass, never `boot`, `shutdown` or `bootstatus -b`
+   (each would bring the simulator back unsandboxed), never `spawn -s` (it runs
+   a program outside the simulator), and never an option that names a path on
+   the worker. `install` and `addmedia` stay: the prototype found their source
+   read inside the simulator, so the sandbox decides, and the slow lane proves
+   it again.
 6. **Loopback ports by grant.** The profile names a bounded list of ports a
    lease may `reverse` (a default list of common dev-server ports, which the
    operator may replace, at most 200), each denied unless the simulator holds
    that port's grant. A `reverse` on a listed port issues the grant when it
    opens and releases it when it closes; any other port is refused. The worker
-   writes grants to a file the simulator can read but not write, and the jail
-   library in `launchd_sim` consumes and releases them. A tenant who reads a
-   token cannot use it: it works only in `launchd_sim`. The listener also
+   issues tokens with the `simlock-jail` program (the daemon cannot call the
+   private functions), writes them to a file the simulator can read but not
+   write, and the jail library in the root `launchd_sim` consumes and releases
+   them and writes back how far it got; the worker reads that answer as a small
+   regular file only, since the simulator can replace it. A tenant who reads a
+   token cannot use it: it works only in `launchd_sim`. The profile also
+   refuses a `com.simlock.` grant issued from inside, file or generic. A
+   recovery boot gets the open tunnels' grants again; a daemon start releases
+   the grants left behind, since no tunnel outlives the daemon. The listener
    accepts a connection only from a process under that lease's `launchd_sim`,
-   found by its parent chain, never by its environment.
+   found by its parent chain, never by its environment, and forward tunnels
+   use the same check.
 7. **Install inputs by grant.** A `simctl install` or `addmedia` through
    `device.exec` reads from the lease's folder: the driver grants the
-   simulator read access to that folder before the command. The grant dies
-   with the simulator at the lease end.
+   simulator read access to that folder before the command, once per boot. The
+   token is not bound to a pid: a tenant who consumes it gains only its own
+   lease's folder. The grant dies with the simulator at the lease end.
 8. **What it does not cover, said in the docs.** The Mac services CoreSimulator
    forwards into every simulator stay shared; POSIX shared-memory names stay
    global; every terminal of the worker's user can be opened (XCTest needs
    one whose name is not known before boot), so a sandboxed worker runs as its
-   own macOS user with nobody logged in on a terminal; Android's `adb`
+   own macOS user with nobody logged in on a terminal, and an app can still
+   read and write another lease's test-runner console; outbound connections to
+   any address but loopback are open, a cloud Mac's metadata service at
+   169.254.169.254 included; an Android guest reaches listeners inside a
+   simulator through the worker's loopback; Android's `adb`
    passthrough still reaches the worker's files; an agent-device install from
    an upload is not supported. The docs call it weaker than a VM, and make no
    claim about the shared services before a probe has tested them.
@@ -97,14 +122,15 @@ sequenceDiagram
   W->>W: compile profile (UDID, folders, listed ports)
   W->>S: simctl boot, SIMCTL_CHILD_ jail env
   S->>L: start; library applies the profile
-  W->>W: simlock-jail check launchd_sim and children
+  W->>W: simlock-jail check root launchd_sim and children
   alt not sandboxed
-    W->>S: shutdown, destroy (never leased)
+    W->>S: shutdown; destroy (never leased)
   end
   Note over W,L: lease granted
-  W->>W: reverse 8081: issue grant bound to launchd_sim
+  W->>W: reverse 8081: simlock-jail issue, bound to launchd_sim
   W-->>L: grants file (read-only to the simulator)
   L->>L: consume: port open for the whole simulator
+  L-->>W: ack file (read as a small regular file)
   W->>W: reverse closed: release
 ```
 
@@ -140,6 +166,13 @@ flowchart LR
 - **Per lease instead of per worker.** A sandboxed and an unsandboxed lease on
   one worker leaves the unsandboxed one able to reach the other's simulator;
   the guarantee is the worker's.
+- **Notice a simulator that came back unsandboxed and end its lease, instead
+  of keeping it from stopping.** An app would get the seconds before the
+  check, enough to read the worker's keys; the maintainer chose to block the
+  kill.
+- **Give agent-device's daemon the boot environment, so its boots are
+  sandboxed too.** Covers that one tool's boots only, and needs the library to
+  find its profile by UDID; blocking the kill closes every route at once.
 - **Sandbox the simulator only, keep passthrough as is.** A holder could
   reboot their simulator unsandboxed or write the worker's files through
   `simctl`: the farm outcome is not met.
