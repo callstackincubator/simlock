@@ -151,8 +151,9 @@ async function setThroughDaemon(
 
 function reportRemoved(environment: CommandContext["environment"], removed: readonly string[]) {
   for (const key of removed) {
-    environment.stderr.write(`Removed ${key} from ${environment.configPath}: it is no longer used.
-`);
+    environment.stderr.write(
+      `Removed ${key} from ${environment.configPath}: it is no longer used.\n`,
+    );
   }
 }
 

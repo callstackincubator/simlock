@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { FakeDriver } from "../core/testing.js";
 import {
@@ -513,11 +513,9 @@ describe("settings.set on a worker", () => {
     });
     expect(((await filesystem.stat(configPath)).mode ?? 0) & 0o777).toBe(0o600);
 
-    const both = await Promise.all([
-      patch({ "lease.defaultTtlMs": 600_000 }),
-      patch({ "log.level": "error" }),
-    ]);
-    expect(both.map((answer) => answer.status)).toEqual([200, 200]);
+    const call = (set: Record<string, unknown>) =>
+      daemon.dispatch("settings.set", { set, unset: [] }, operator);
+    await Promise.all([call({ "lease.defaultTtlMs": 600_000 }), call({ "log.level": "error" })]);
     expect(await fileNow()).toMatchObject({
       lease: { defaultTtlMs: 600_000, maxTtlMs: 7_200_000 },
       log: { level: "error" },
@@ -601,9 +599,14 @@ describe("settings.set on a worker", () => {
       },
       { body: { "__proto__.x": 1 }, message: /^Invalid config key: __proto__\.x$/ },
       { body: { "constructor.x": 1 }, message: /^Invalid config key: constructor\.x$/ },
-      { body: {}, message: /./ },
-      { body: tooMany, message: /./ },
-      { body: { [`a${"b".repeat(200)}`]: 1 }, message: /./ },
+      { body: { "prototype.x": 1 }, message: /^Invalid config key: prototype\.x$/ },
+      { body: {}, message: /^The body names 1 to 50 keys$/ },
+      { body: tooMany, message: /^The body names 1 to 50 keys$/ },
+      {
+        body: { [`a${"b".repeat(200)}`]: 1 },
+        message: /^ab{200}: Invalid key in record$/,
+      },
+      { body: { [`a${"b".repeat(199)}`]: 1 }, message: /^Invalid config after setting ab{199}: / },
     ];
 
     for (const { body, message } of refused) {
@@ -623,6 +626,19 @@ describe("settings.set on a worker", () => {
       message: "Keys overlap: log.level and log.level",
     });
 
+    // why: over the socket the same bounds hold for `set` and `unset` together; 50 keys is the most.
+    const unsetKeys = (count: number) => Array.from({ length: count }, (_, i) => `a.k${String(i)}`);
+    for (const input of [
+      { set: {}, unset: [] },
+      { set: { "log.level": "info" }, unset: unsetKeys(50) },
+    ]) {
+      await expect(daemon.dispatch("settings.set", input, operator)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "A change names 1 to 50 keys",
+      });
+    }
+    expect(await filesystem.readFile(configPath)).toBe(untouched);
+
     const inherited = await patch('{"idle":{"__proto__":{"shutdownAfterMs":1}}}');
     expect({}).not.toHaveProperty("shutdownAfterMs");
     expect([400, 200], JSON.stringify(inherited.body)).toContain(inherited.status);
@@ -631,7 +647,8 @@ describe("settings.set on a worker", () => {
     );
     await write(untouched);
 
-    for (const broken of ["{nope", "[]"]) {
+    // why: a hand edit naming `toString` is an unknown key, not the inherited function the loader would call.
+    for (const broken of ["{nope", "[]", '{"toString":1}']) {
       await write(broken);
       const answer = await patch({ "log.level": "debug" });
       expect(answer.status, broken).toBe(400);
@@ -639,11 +656,30 @@ describe("settings.set on a worker", () => {
     }
 
     await write(untouched);
-    filesystem.defineFailure(configPath, "EIO");
-    const failed = await patch({ "log.level": "debug" });
+    const changes = async () =>
+      (
+        (await daemon.dispatch("events.replay", {}, operator)) as readonly { event: string }[]
+      ).filter((entry) => entry.event === "config.changed");
+    // why: the write alone fails, so a live value swapped before the write, or an event emitted before it, shows.
+    vi.spyOn(filesystem, "writeFileAtomic").mockRejectedValueOnce(new Error("EIO: write failed"));
+    const failed = await patch({ "idle.shutdownAfterMs": 1_000 });
     expect(failed.status).toBe(500);
     expect(failed.body.error?.code).toBe("INTERNAL");
-    expect((await read()).rows.find((row) => row.key === "log.level")?.running).toBe("warn");
+    expect(await changes()).toEqual([]);
+    expect((await read()).rows.find((row) => row.key === "idle.shutdownAfterMs")).toMatchObject({
+      running: 600_000,
+      pending: false,
+    });
+    expect(await filesystem.readFile(configPath)).toBe(untouched);
+
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "log.level": "warn" }, unset: unsetKeys(49) },
+      operator,
+    );
+
+    filesystem.defineFailure(configPath, "EIO");
+    expect((await patch({ "log.level": "debug" })).status).toBe(500);
   });
 
   it("a program key changes only over the local socket", async () => {

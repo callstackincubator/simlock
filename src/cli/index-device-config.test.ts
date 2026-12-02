@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FakeClock, FakeDaemonLauncher, IpcError, MemoryFilesystem } from "../ports/index.js";
+import {
+  FakeClock,
+  FakeDaemonLauncher,
+  IpcError,
+  MemoryFilesystem,
+  MemoryIpcTransport,
+  resolveDaemonSocketPath,
+} from "../ports/index.js";
 import { SimlockError } from "../contract/index.js";
 import type { LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
@@ -1189,18 +1196,27 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
           },
         }),
       );
+      let ended = false;
+      void running.then(() => {
+        ended = true;
+      });
       await new Promise((resolve) => setTimeout(resolve, 10));
-      clock.advance(30_000);
+      clock.advance(29_999);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // why: the limit is 30 s, so a command that ends a millisecond before it has cut the wait short.
+      const endedEarly = stall === "stopping" || stall === "foreign-protocol" ? false : ended;
+      clock.advance(1);
       // why: a command that ignores the limit would wait forever, so the wait is bounded here and the assertion names what is missing.
       const exitCode = await Promise.race([
         running,
         new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 100)),
       ]);
-      return { closed, exitCode, signal, stderr: output.stderr, written };
+      return { closed, endedEarly, exitCode, signal, stderr: output.stderr, written };
     };
 
     for (const stall of ["connecting", "calling", "stopping", "foreign-protocol"] as const) {
       const result = await stalled(stall);
+      expect(result.endedEarly, stall).toBe(false);
       expect(result.exitCode, stall).toBe(1);
       expect(result.written, stall).toEqual([]);
       expect(JSON.parse(result.stderr.trim().split("\n").at(-1) ?? "").error, stall).toEqual({
@@ -1210,5 +1226,31 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       if (stall === "connecting") expect(result.signal?.aborted).toBe(true);
       else if (stall !== "foreign-protocol") expect(result.closed, stall).toBe(true);
     }
+
+    // why: the real connect holds the socket; a daemon that took it and never said hello sees it closed at the limit.
+    const ipc = new MemoryIpcTransport();
+    const silent: { closed: boolean } = { closed: false };
+    await ipc.listen(resolveDaemonSocketPath("/simlock", "linux"), (connection) => {
+      connection.onClose(() => {
+        silent.closed = true;
+      });
+    });
+    const clock = new FakeClock(0);
+    const real = outputCapture({ ...realCliEnvironmentPorts(), clock, ipc });
+    const writes: unknown[] = [];
+    const running = runCli(
+      ["config", "set", "log.level", "debug"],
+      real.environmentWith({
+        writeConfigFile: async (contents) => {
+          writes.push(contents);
+        },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(silent.closed).toBe(false);
+    clock.advance(30_000);
+    expect(await running).toBe(1);
+    expect(silent.closed).toBe(true);
+    expect(writes).toEqual([]);
   });
 });

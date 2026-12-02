@@ -90,7 +90,16 @@ describe("IosSimctlDriver screen capture commands", () => {
       const capture = driver.screenCapture;
       if (capture === undefined) throw new Error("the driver offers no screen capture");
       await capture.open(device, settings, new AbortController().signal);
-      expect(launcher.starts.map((start) => start.command)).toEqual([expected]);
+      // why: the simulator's input helper is the same program, so it too ignores the retired key; a physical iPhone starts none.
+      if (!device.physical) {
+        const opening = driver.input?.open(device, new AbortController().signal);
+        await new Promise((resolve) => setImmediate(resolve));
+        launcher.last.exit();
+        await expect(opening).rejects.toThrow(/before it reported the screen size/);
+      }
+      expect(launcher.starts.map((start) => start.command)).toEqual(
+        device.physical ? [expected] : [expected, expected],
+      );
     },
   );
 });
