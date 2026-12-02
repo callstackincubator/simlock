@@ -522,3 +522,37 @@ describe("startDaemon gateway update", () => {
     await expect(filesystem.exists(join(directory, "update-result.json"))).resolves.toBe(false);
   });
 });
+
+describe("startDaemon restart", () => {
+  const operator = {
+    manageEventSubscription: () => undefined,
+    via: "socket",
+    principal: "test-operator",
+    role: "admin",
+  } as const;
+
+  async function startRestartable(role: "worker" | "gateway", launcher: FakeUpdaterLauncher) {
+    const { daemon } = await start({
+      role,
+      updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+    });
+    return daemon;
+  }
+
+  it("an admin restarts the daemon of either role, and the daemon launches the updater once in restart mode", async () => {
+    const outcomes = [];
+    for (const role of ["worker", "gateway"] as const) {
+      const launcher = new FakeUpdaterLauncher();
+      const daemon = await startRestartable(role, launcher);
+
+      const first = await daemon.dispatch("daemon.restart", {}, operator);
+
+      outcomes.push({ role, first, launches: launcher.launches.length });
+      expect(launcher.launches[0]).toMatchObject({ restart: true, role, pid: process.pid });
+    }
+    expect(outcomes).toEqual([
+      { role: "worker", first: { restarting: true }, launches: 1 },
+      { role: "gateway", first: { restarting: true }, launches: 1 },
+    ]);
+  });
+});

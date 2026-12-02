@@ -44,6 +44,7 @@ export interface UpdateOutcome extends UpdateProgress {
 export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
+  restart(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
 }
@@ -137,6 +138,8 @@ class Coordinator implements UpdateCoordinator {
     this.#calls = result.catch(() => undefined);
     return result;
   }
+
+  async restart(): Promise<void> {}
 
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
     const run = this.#run;

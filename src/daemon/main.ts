@@ -65,7 +65,6 @@ import {
   type NpmCli,
   NodeProcessSupervisor,
   NodeSystemStats,
-  type UpdaterLauncher,
   NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
@@ -152,12 +151,6 @@ export interface StartDaemonOptions extends WorkerOptions {
   /** why: test-only, replaces the npm CLI the version check and the update coordinator run. */
   readonly npm?: NpmCli;
   readonly processRunner?: ProcessRunner;
-  /** why: test-only, replaces the launcher, package root and shared-install check of the gateway's update coordinator. */
-  readonly updater?: {
-    readonly launcher: UpdaterLauncher;
-    readonly otherRoleRunning: () => Promise<boolean>;
-    readonly packageRoot: string;
-  };
   readonly processSupervisor?: ProcessSupervisor;
   readonly socketPath?: string;
   readonly systemStats?: SystemStats;

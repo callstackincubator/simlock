@@ -203,6 +203,14 @@ export const daemonStop = defineOperation({
   output: z.object({ stopping: z.literal(true) }),
 });
 
+export const daemonRestart = defineOperation({
+  name: "daemon.restart",
+  role: "admin",
+  effect: "write",
+  input: z.object({}),
+  output: z.object({ restarting: z.literal(true) }),
+});
+
 // why: `DaemonServer` dispatches it on a connection whose protocol range does not overlap (like `daemon.stop`), so its input and answer never change shape.
 export const daemonUpdate = defineOperation({
   name: "daemon.update",

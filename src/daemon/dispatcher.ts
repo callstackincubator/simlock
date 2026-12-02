@@ -109,6 +109,7 @@ export class Dispatcher {
       "device.attached": this.#devices.deviceAttached,
       "device.remove": this.#devices.deviceRemove,
       "device.tag": this.#devices.deviceTag,
+      "daemon.restart": this.#admin.daemonRestart,
       "daemon.update": this.#admin.daemonUpdate,
       "worker.list": this.#fleet.workerList,
       "worker.drain": unsupportedOnWorker("worker.drain"),
