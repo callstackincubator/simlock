@@ -7,6 +7,7 @@ import type {
   IdGenerator,
   Logger,
   ProcessRunner,
+  ProcessSupervisor,
   ProcessTable,
   SqliteDatabase,
   SqliteOpener,
@@ -32,6 +33,8 @@ export interface IosSimctlDriverOptions {
   readonly processRunner: ProcessRunner;
   /** why: a settle judges its copy idle from the copy's own process tree (ADR 0090); with none given the driver offers no `settleSeed`. */
   readonly processTable?: ProcessTable;
+  /** why: a sandboxed worker ends a deleted simulator's leftover processes by pid; with none given it ends none. */
+  readonly processSupervisor?: ProcessSupervisor;
   readonly simlockHome: string;
   readonly uid?: number;
   /** why: the daemon's pid is named in the staging directory of a new root. */
