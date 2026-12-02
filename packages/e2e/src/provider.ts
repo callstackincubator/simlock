@@ -11,7 +11,7 @@ import type { createAgentDeviceClient, Lease, LeaseScopedOptions } from "agent-d
 import type { ProviderOptions } from "./options.js";
 import { DeviceSetupFailed, installAll, limiter, type Installation } from "./install.js";
 import { messageOf } from "./errors.js";
-import { createExec } from "./exec.js";
+import { createExec, requestBase } from "./exec.js";
 import { allocateQueued } from "./queue.js";
 import { untilAborted } from "./pause.js";
 import { startRenewal } from "./renew.js";
@@ -98,7 +98,7 @@ export function createProvider(
   options: ProviderOptions,
   loadClient: () => Promise<AgentDeviceClientFactory>,
 ): DeviceProvider {
-  const daemonBaseUrl = `${options.url}/v1/agent-device`;
+  const daemonBaseUrl = `${requestBase(options.url)}/v1/agent-device`;
   const leaseBackend = `${options.platform}-instance` as const;
   const withinLimit = limiter(options.installConcurrency);
   const held = new Map<string, { stop: () => void; scope: LeaseScopedOptions }>();
