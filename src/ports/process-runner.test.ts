@@ -43,8 +43,10 @@ function readLog(path: string): string {
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
-// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
-const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
+// why: a loaded host starts a child later than any fixed wait; this child does nothing for `ms`.
+const startsLateBy = (ms: number): string =>
+  `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${String(ms)});`;
+const startsLate = startsLateBy(600);
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -251,7 +253,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("").length).toBe(64 * 16 * 1024);
   });
 
-  it("rejects inputFailed with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
+  it("rejects inputFailed on a child that starts late with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
     const runner = new NodeProcessRunner();
     const oneMiB = 1024 * 1024;
     const failingAfter = (bytes: number): ReadableStream<Uint8Array> => {
@@ -269,7 +271,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     };
     const drainingChild = [
       "-e",
-      "process.stdin.on('data', () => {}); setInterval(() => {}, 1_000)",
+      startsLateBy(1_200) + "process.stdin.on('data', () => {}); setInterval(() => {}, 1_000)",
     ];
 
     for (const bytes of [oneMiB, 0]) {
@@ -369,7 +371,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("")).toBe("before-exit-Abefore-exit-B");
   }, 10_000);
 
-  it("rejects wait() instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
+  it("rejects wait() on a child that starts late instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
     // why: The deferral this handle allows for an outstanding delivery is not unbounded -- but
     // reaching that bound with a delivery still stuck must not look like a clean exit. A
     // caller that got `{ exitCode: 0 }` here would have no way to know the command's output
@@ -380,7 +382,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
 
     const handle = runner.spawnStreaming(
       process.execPath,
-      ["-e", "process.stdout.write('stuck'); process.exit(0);"],
+      ["-e", startsLateBy(2_600) + "process.stdout.write('stuck'); process.exit(0);"],
       {
         onChunk: (_stream, chunk) => {
           seen.push(chunk);
@@ -424,13 +426,15 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
   });
 
-  it("settles wait() on the pipe's close, without waiting out the exit grace window", async () => {
+  it("settles wait() on the close of a late starting child's pipe, without waiting out the exit grace window", async () => {
     // why: a grace far longer than the bound below: only `close` can settle in time.
     const runner = new NodeProcessRunner({ exitGraceMs: 30_000 });
 
-    const handle = runner.spawnStreaming(process.execPath, ["-e", "process.exitCode = 4"], {
-      onChunk: () => {},
-    });
+    const handle = runner.spawnStreaming(
+      process.execPath,
+      ["-e", startsLateBy(3_200) + "process.exitCode = 4"],
+      { onChunk: () => {} },
+    );
     const outcome = await Promise.race([
       handle.wait(),
       new Promise<"not settled within 3 s">((resolve) => {
@@ -1042,10 +1046,13 @@ describe("NodeProcessRunner: line ends", () => {
     },
   );
 
-  it("yields a \\r-ended line while the process is still running", async () => {
+  it("yields a \\r-ended line of a process that starts late while it is still running", async () => {
     const handle = new NodeProcessRunner().spawn(
       process.execPath,
-      ["-e", "process.stdout.write('10%\\r'); setTimeout(() => undefined, 30000)"],
+      [
+        "-e",
+        startsLateBy(2_200) + "process.stdout.write('10%\\r'); setTimeout(() => undefined, 30000)",
+      ],
       { lineEnd: "carriage-return-too" },
     );
     const iterator = handle.stdout[Symbol.asyncIterator]();
