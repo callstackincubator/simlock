@@ -148,6 +148,9 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #restart(): Promise<void> {
+    if (this.#run !== undefined) {
+      throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
+    }
     if (this.#restarting) return;
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
     let updater: LaunchedUpdater;
@@ -171,6 +174,7 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
+    if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
     if (run !== undefined) {
       if (input.force === true && run.stage === "waiting") {
