@@ -92,6 +92,7 @@ export const CORE_ROUTE_SEGMENTS: readonly string[] = [
   "inbox",
   "lease-requests",
   "leases",
+  "restart",
   "session",
   "settings",
   "stats",

@@ -126,6 +126,19 @@ export const updateRoute = declareRoute({
   },
 });
 
+export const restartRoute = declareRoute({
+  method: "post",
+  path: "/v1/restart",
+  tag: "System",
+  summary: "Restart this daemon",
+  role: "admin",
+  notes:
+    "The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept. Answers once the updater is launched, not once the daemon is back; a second call while one restart runs answers 202 as well. Refused while an update runs, and while `config.json` does not load, because the daemon would stop and not come back.",
+  reply: OPERATIONS["daemon.restart"].output,
+  status: 202,
+  errors: { 400: ["BAD_REQUEST"], 503: ["DAEMON_UPDATING"] },
+});
+
 export const workerUpdateRoute = declareRoute({
   method: "post",
   path: "/v1/workers/{id}/update",
@@ -318,6 +331,7 @@ export const componentInstallRoute = declareRoute({
 
 export const ADMIN_ROUTES = [
   updateRoute,
+  restartRoute,
   workerListRoute,
   inboxRoute,
   configRoute,
