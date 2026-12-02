@@ -207,6 +207,18 @@ describe("a folder put to a lease's files", () => {
         ]),
         message: `e\u0301 ${linkOut}`,
       },
+      {
+        body: tarOf([
+          { linkname: "..", name: "d/\u03c2", type: "symlink" },
+          { linkname: "d/\u03c3/..", name: "e", type: "symlink" },
+        ]),
+        message: `e ${linkOut}`,
+      },
+      unsafe({ linkname: "../..", name: ".//x", type: "symlink" }, linkOut),
+      unsafe(
+        { linkname: "a/".repeat(2_100), name: "long", type: "symlink" },
+        "is a link with a target that is too long",
+      ),
       unsafe(
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",
@@ -327,6 +339,7 @@ describe("a folder put to a lease's files", () => {
     const { at, call, filesystem, put, putTar } = rig();
     await put("a.txt", "old", "file");
     await put("A.TXT", "other", "file");
+    await filesystem.writeFileAtomic(await at("a.Txt"), "third");
     await putTar("b.txt", [{ content: "in", name: "f" }]);
     const rename = filesystem.rename.bind(filesystem);
     const during: { name: string; status: number; body: string }[] = [];

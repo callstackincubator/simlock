@@ -84,6 +84,12 @@ function nameRecords(entry: TarFixtureEntry): Buffer[] {
   return entry.gnu === true ? gnuLongName(entry.name) : paxHeader(entry.name);
 }
 
+// why: a link target over 100 bytes goes in a pax `linkpath` record, as macOS's `tar` writes it.
+function linkRecords(entry: TarFixtureEntry): Buffer[] {
+  const target = entry.linkname ?? "";
+  return Buffer.byteLength(target) > 100 ? paxHeader(target, "x", "linkpath") : [];
+}
+
 function bodyBlocks(body: Buffer): Buffer[] {
   return body.length === 0 ? [] : [body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK)];
 }
@@ -97,12 +103,13 @@ function entryBlocks(entry: TarFixtureEntry): Buffer[] {
   const stored = nameRecords(entry).length > 0 ? "long-name" : entry.name;
   return [
     ...nameRecords(entry),
+    ...linkRecords(entry),
     header(
       stored,
       TYPEFLAG[type],
       body.length,
       entry.mode ?? (isFile ? 0o644 : 0o755),
-      entry.linkname ?? "",
+      Buffer.byteLength(entry.linkname ?? "") > 100 ? "long-link" : (entry.linkname ?? ""),
     ),
     ...bodyBlocks(body),
   ];

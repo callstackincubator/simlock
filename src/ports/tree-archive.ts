@@ -75,6 +75,8 @@ export class TreeFormatError extends Error {
 const MAX_ENTRIES = 100_000;
 const MAX_NAME_BYTES = 255;
 const MAX_PATH_BYTES = 1024;
+// why: a link target is a path, and one longer than the longest path is no honest link; the walk of a target costs its length.
+const MAX_LINK_TARGET_BYTES = 4096;
 const KINDS = new Set(["file", "directory", "symlink"]);
 
 function checkEntry(name: string, type: string | null | undefined): void {
@@ -145,9 +147,9 @@ function hasLinkAbove(links: ReadonlyMap<string, string>, name: string): boolean
   return false;
 }
 
-// why: APFS and NTFS read two spellings that differ in case or Unicode form as one name, so links are compared folded, as the machine unpacking them would find them.
+// why: APFS and NTFS read two spellings that differ in case or Unicode form as one name (ς and σ too), so links are compared folded, as the machine unpacking them would find them.
 function folded(path: string): string {
-  return path.normalize("NFD").toLowerCase().normalize("NFD");
+  return path.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
 }
 
 /** why: the names of the links, by their path in the folder, that lead out of it once every link is followed; dropping one can change where another leads, so it runs until none is left. Names are compared folded, and two links whose names fold alike are both refused, as one would hide the other. */
@@ -415,8 +417,12 @@ export class NodeTreeArchive implements TreeArchive {
     const path = join(root, relative);
     if (entry.header.type === "symlink") {
       const target = entry.header.linkname ?? "";
+      if (Buffer.byteLength(target) > MAX_LINK_TARGET_BYTES) {
+        throw new TreeEntryError(entry.header.name, "is a link with a target that is too long");
+      }
       await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-      links.push({ name: entry.header.name, path, relative: posix.normalize(relative), target });
+      const key = posix.normalize(relative).replace(/^\/+/, "");
+      links.push({ name: entry.header.name, path, relative: key, target });
       entry.resume();
       return 0;
     }
