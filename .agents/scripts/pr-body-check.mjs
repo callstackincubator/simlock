@@ -46,6 +46,8 @@
 //     `e2e/slow-*` or a `fixtures/` or `recordings/` folder of `src/`, and the body has no
 //     `No hardware test: <reason>` line (testing rule 9).
 //
+// A PR that `dependabot[bot]` opened passes with one `skipped` line: its body is Dependabot's.
+//
 // The diff is read from this clone: a PR's base and head SHAs, or `--base <sha> --head <sha>`;
 // `--kind <kind>` gives the kind instead. A PR whose SHAs this clone lacks gets a warning in
 // place of the diff checks. It warns (exit 0) when the Review section has no `Rounds: <n>.
@@ -104,6 +106,12 @@ if (fileAt !== -1) {
   // why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr view` uses; repo-scoped
   // REST works.
   pull = api(`pulls/${pr}`);
+  // why: rule 12 binds text an agent writes; Dependabot writes this body and rewrites it on
+  // every rebase, so no edit could make it pass.
+  if (pull.user?.login === "dependabot[bot]") {
+    console.log("pr-body: skipped: Dependabot wrote this body (delivery rule 12)");
+    process.exit(0);
+  }
   body = pull.body ?? "";
   branch = pull.head.ref;
   prNumber = pr;
