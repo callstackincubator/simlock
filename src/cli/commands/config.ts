@@ -71,14 +71,25 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       );
       return 0;
     }
-    const { file: config, removed } = applyConfigChange(await environment.readConfigFile(), {
-      set: { [key]: value },
-      unset: [],
-    });
+    // why: a file that is not JSON or not an object is refused as the daemon's `settings.set` refuses it, so the exit code is the same with or without a daemon; a read that fails on the disk is not.
+    const refuse = (error: unknown): never => {
+      throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
+    };
+    const { file: config, removed } = await (async () => {
+      try {
+        return applyConfigChange(await environment.readConfigFile(), {
+          set: { [key]: value },
+          unset: [],
+        });
+      } catch (error: unknown) {
+        if (error instanceof ConfigError) return refuse(error);
+        throw error;
+      }
+    })();
     try {
       await environment.validateConfig(config);
     } catch (error: unknown) {
-      throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
+      refuse(error);
     }
     await environment.writeConfigFile(config);
     reportRemoved(environment, removed);

@@ -20,12 +20,12 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
-// why: a key the loader still reads but nothing uses; a change drops it from the file and says so (ADR 0099 I9's `removed`).
+// why: a key the loader still reads but nothing uses; a change drops it from the file and says so (the `removed` list of `config set`).
 const RETIRED_SETTING_KEYS = ["eventLog.rotateBytes"];
 
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
-/** why: ADR 0099 I12's first group: a key that cannot name a setting, or two keys one of which holds the other, is refused before the file is read. */
+/** why: a key that cannot name a setting, or two keys one of which holds the other, is refused before the file is read. */
 export function checkChangeKeys(keys: readonly string[]): void {
   for (const key of keys) {
     const segments = key.split(".");
@@ -42,7 +42,7 @@ export function checkChangeKeys(keys: readonly string[]): void {
   });
 }
 
-/** why: ADR 0099 I11: the whole file is checked as a start would load it, and a key the loader only warns about is refused too, as `config set` always refused it. */
+/** why: the whole file is checked as a start would load it, and a key the loader only warns about is refused too, as `config set` always refused it. */
 export function checkConfigFile(file: unknown, options: ConfigLayerOptions): Config {
   if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
   const unknownKeys: string[] = [];
@@ -84,7 +84,7 @@ export function applyConfigChange(
   return { file: copy, removed };
 }
 
-/** why: ADR 0099 I23: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */
+/** why: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */
 export function isLiveChange(
   keys: readonly string[],
   rows: readonly { readonly key: string; readonly apply: "live" | "restart" }[],
@@ -107,7 +107,7 @@ function liveView<Section extends object>(source: Section): Section {
 }
 
 export interface LiveSettings extends LiveFields {
-  /** why: ADR 0099 I14: swaps the live values a call touched (it names the key or a parent) to the checked config's. */
+  /** why: swaps the live values a call touched (it names the key or a parent) to the checked config's. */
   swap(checked: Config, keys: readonly string[]): void;
 }
 

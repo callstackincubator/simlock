@@ -27,7 +27,7 @@ export interface LeaseFilesLimits {
 export interface LeaseFilesDeps {
   readonly filesystem: Filesystem;
   readonly dataDirectory: string;
-  // why: a function, so a threshold saved while the daemon runs (ADR 0099 I14) is the one the next upload meets.
+  // why: a function, so a threshold saved while the daemon runs (ADR 0099 §3) is the one the next upload meets.
   readonly diskPressureThreshold: () => number;
   readonly clock: Clock;
   readonly logger: Logger;

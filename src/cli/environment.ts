@@ -277,12 +277,6 @@ async function readAdminTokenFile(
   }
 }
 
-function requireObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("Daemon returned an invalid response");
-  return value as Record<string, unknown>;
-}
-
 /** why: the default parent watcher is the ports' Node adapter, and the barrel behind it loads
  * with every port the CLI never uses; this stands in until a command actually watches a parent,
  * which only `lease` (through `termination.ts`) ever does. */
@@ -400,7 +394,7 @@ export function buildCliEnvironment(
     const connection = await connector.connect(
       resolveDaemonSocketPath(dataDirectory, ports.hostPlatform),
     );
-    // why: ADR 0099 I16: at the caller's limit the close starts without being awaited, so a daemon that took the connection and never said hello does not keep the process.
+    // why: at the caller's limit the close starts without being awaited, so a daemon that took the connection and never said hello does not keep the process.
     signal?.addEventListener("abort", () => void connection.close().catch(() => undefined), {
       once: true,
     });
@@ -482,8 +476,8 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      if (!(await filesystem.exists(configPath))) return {};
-      return requireObject(JSON.parse(await filesystem.readFile(configPath)) as unknown);
+      const { readConfigFile } = await import("../core/index.js");
+      return readConfigFile(filesystem, configPath);
     },
     runPassthrough:
       ports.runPassthrough ??

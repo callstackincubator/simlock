@@ -919,6 +919,40 @@ describe("CLI: config set and the file mode of config.json (#252)", () => {
   });
 });
 
+describe("CLI: config set with no daemon reads a config.json it cannot use", () => {
+  it.each([
+    {
+      name: "invalid JSON",
+      text: "{nope",
+      message:
+        "Invalid config after setting log.level: Invalid JSON in config file: /simlock/config.json",
+    },
+    {
+      name: "a JSON array",
+      text: "[]",
+      message: "Invalid config after setting log.level: config.json is not a JSON object",
+    },
+  ])("refuses $name with exit 2, USAGE and the file untouched", async ({ text, message }) => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    await filesystem.writeFileAtomic("/simlock/config.json", text, { mode: 0o600 });
+    const output = outputCapture(realCliEnvironmentPorts(filesystem));
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith({
+        connectExistingAdmin: async () => {
+          throw new IpcError("endpoint-not-found", "no daemon", undefined);
+        },
+      }),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error).toEqual({ code: "USAGE", message });
+    expect(await filesystem.readFile("/simlock/config.json")).toBe(text);
+  });
+});
+
 describe("CLI: --json shape is the contract, as-is (ADR 0003 §11)", () => {
   it("status --json carries camelCase fields, not expires_at_ms, estimated_boot_ms, queue_position or device_unhealthy", async () => {
     const output = outputCapture();

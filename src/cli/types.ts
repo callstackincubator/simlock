@@ -98,7 +98,7 @@ export interface CliEnvironment {
   ) => Promise<SimlockAdminClient>;
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,
-    // why: ADR 0099 I16: aborting closes a connection that never finished its hello, so the process can end.
+    // why: aborting closes a connection that never finished its hello, so the process can end.
     options?: { readonly signal?: AbortSignal },
   ) => Promise<SimlockAdminClient>;
   /** why: only a refused or missing endpoint proves no daemon is there; `config set` then writes the file itself (ADR 0099 §1). */
@@ -114,7 +114,7 @@ export interface CliEnvironment {
   readonly githubRunFromEnv?: string;
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
-  readonly readConfigFile: () => Promise<Record<string, unknown>>;
+  readonly readConfigFile: () => Promise<unknown>;
   readonly writeConfigFile: (contents: Record<string, unknown>) => Promise<void>;
   readonly validateConfig: (merged: Record<string, unknown>) => Promise<void>;
   readonly service?: CliServiceAccess;
