@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { FakeProcessTable, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
@@ -23,19 +25,19 @@ describe("a sandboxed worker's listManaged (ADR 0103 section 3)", () => {
       (tail) => udid.slice(0, -1) + tail,
     ) as [string, string, string, string];
     for (const other of [second, third, stopped, broken]) {
-      await filesystem.mkdirp(`${deviceRoot}/${other}/data`);
+      await filesystem.mkdirp(join(deviceRoot, other, "data"));
     }
     const table = new FakeProcessTable();
     plantProcesses(table);
     const bootstrap = (folder: string) =>
-      `${launchdProgram} ${folder}/data/var/run/launchd_bootstrap.plist`;
+      `${launchdProgram} ${join(folder, "data/var/run/launchd_bootstrap.plist")}`;
     table.set([
       ...(await table.list()),
-      { command: bootstrap(`${deviceRoot}/${second}`), cpuSeconds: 0, pid: 600, ppid: 1 },
+      { command: bootstrap(join(deviceRoot, second)), cpuSeconds: 0, pid: 600, ppid: 1 },
       { command: "/System/backboardd", cpuSeconds: 0, pid: 601, ppid: 600 },
-      { command: bootstrap(`${deviceRoot}/${third}`), cpuSeconds: 0, pid: 700, ppid: 1 },
-      { command: bootstrap(`${deviceRoot}/${broken}`), cpuSeconds: 0, pid: 800, ppid: 1 },
-      { command: bootstrap(`${deviceRoot}/${stopped}`), cpuSeconds: 0, pid: 950, ppid: 1 },
+      { command: bootstrap(join(deviceRoot, third)), cpuSeconds: 0, pid: 700, ppid: 1 },
+      { command: bootstrap(join(deviceRoot, broken)), cpuSeconds: 0, pid: 800, ppid: 1 },
+      { command: bootstrap(join(deviceRoot, stopped)), cpuSeconds: 0, pid: 950, ppid: 1 },
     ]);
     const entry = (name: string, id: string, state: string) => ({ name, state, udid: id });
     const listing = JSON.stringify({

@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 
 import {
   FakeClock,
@@ -48,7 +48,7 @@ export async function plantJailFiles(
   files: readonly string[] = jailFiles,
 ): Promise<void> {
   await filesystem.mkdirp(jailDirectory);
-  for (const file of files) await filesystem.writeFileAtomic(`${jailDirectory}/${file}`, "x");
+  for (const file of files) await filesystem.writeFileAtomic(join(jailDirectory, file), "x");
 }
 
 export const jail = {
@@ -82,10 +82,10 @@ export async function startSandboxed(
 }
 
 export const udid = driverData.udid;
-export const jailFolder = `${simlockHome}/jail/${udid}`;
-export const deviceFolder = `${deviceRoot}/${udid}`;
+export const jailFolder = join(simlockHome, "jail", udid);
+export const deviceFolder = join(deviceRoot, udid);
 const runtimeRoot = "/Runtimes/iOS-26-5/RuntimeRoot";
-export const launchdProgram = `${runtimeRoot}/sbin/launchd_sim`;
+export const launchdProgram = join(runtimeRoot, "sbin", "launchd_sim");
 export const xcodeContents = "/Applications/Xcode.app/Contents";
 export const baseProfile = "BASE-PROFILE\n";
 
@@ -96,7 +96,7 @@ export function compileValues(token = "device"): string[] {
     `TOKEN=${token}`,
     `DEVICE=${deviceFolder}`,
     `RUNTIME=${runtimeRoot}`,
-    `LIBRARY=${jailDirectory}/libsimlock-jail.dylib`,
+    `LIBRARY=${join(jailDirectory, "libsimlock-jail.dylib")}`,
     `HOME=${jail.home}`,
     `XCODE=${xcodeContents}`,
     `JAIL=${jailFolder}`,
@@ -107,9 +107,9 @@ export function compileValues(token = "device"): string[] {
 /** why: a worker's files as a sandboxed boot reads them: the build's jail files, the simulator's folder, its runtime and Xcode. */
 export async function plantBootFiles(filesystem: MemoryFilesystem): Promise<void> {
   await plantJailFiles(filesystem);
-  await filesystem.writeFileAtomic(`${jailDirectory}/profile.sb`, baseProfile);
+  await filesystem.writeFileAtomic(join(jailDirectory, "profile.sb"), baseProfile);
   await plantManagedDevice(filesystem);
-  await filesystem.mkdirp(`${runtimeRoot}/sbin`);
+  await filesystem.mkdirp(join(runtimeRoot, "sbin"));
   await filesystem.writeFileAtomic(launchdProgram, "x");
   await filesystem.mkdirp(jail.home);
   await filesystem.mkdirp(xcodeContents);
@@ -139,7 +139,7 @@ export function catalogListed() {
 export function plantProcesses(table: FakeProcessTable): void {
   table.set([
     {
-      command: `${launchdProgram} ${deviceFolder}/data/var/run/launchd_bootstrap.plist`,
+      command: `${launchdProgram} ${join(deviceFolder, "data/var/run/launchd_bootstrap.plist")}`,
       cpuSeconds: 0,
       pid: 500,
       ppid: 1,
@@ -159,7 +159,7 @@ export function lsofCalls(...pids: readonly number[]) {
 export function checkCall(code = 0, stderr = "", ...pids: readonly number[]) {
   return {
     match: {
-      command: `${jailDirectory}/simlock-jail`,
+      command: join(jailDirectory, "simlock-jail"),
       args: ["check", ...(pids.length === 0 ? ["500", "501"] : pids.map(String))],
     },
     result: done("", code, stderr),
@@ -186,8 +186,13 @@ export function bootScript(
     },
     {
       match: {
-        command: `${jailDirectory}/simlock-jail`,
-        args: ["compile", `${jailFolder}/profile.sb`, `${jailFolder}/profile`, ...compileValues()],
+        command: join(jailDirectory, "simlock-jail"),
+        args: [
+          "compile",
+          join(jailFolder, "profile.sb"),
+          join(jailFolder, "profile"),
+          ...compileValues(),
+        ],
       },
       result: compile,
     },

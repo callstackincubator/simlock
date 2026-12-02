@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
@@ -10,7 +12,7 @@ import {
 } from "./test-jail.js";
 
 describe("a sandboxed worker's xcrun for agent-device (ADR 0103, I17)", () => {
-  const bin = `${simlockHome}/jail/bin`;
+  const bin = join(simlockHome, "jail/bin");
 
   it("a sandboxed start writes the xcrun and xcodebuild scripts and names their folder for agent-device", async () => {
     const filesystem = new MemoryFilesystem();
@@ -23,8 +25,8 @@ describe("a sandboxed worker's xcrun for agent-device (ADR 0103, I17)", () => {
     }
     const xcrun = await filesystem.readFile(`${bin}/xcrun`);
     expect(xcrun).toContain("real_xcrun='/usr/bin/xcrun'");
-    expect(xcrun).toContain(`'${jailDirectory}/libsimlock-jail.dylib'`);
-    expect(xcrun).toContain(`SIMCTL_CHILD_SIMLOCK_JAIL_DIR='${simlockHome}/jail'`);
+    expect(xcrun).toContain(`'${join(jailDirectory, "libsimlock-jail.dylib")}'`);
+    expect(xcrun).toContain(`SIMCTL_CHILD_SIMLOCK_JAIL_DIR='${join(simlockHome, "jail")}'`);
     expect(await filesystem.readFile(`${bin}/xcodebuild`)).toContain(
       "real_xcodebuild='/usr/bin/xcodebuild'",
     );

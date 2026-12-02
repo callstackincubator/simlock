@@ -1,3 +1,5 @@
+import { delimiter } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/index.js";
 import {
@@ -358,7 +360,7 @@ describe("AgentDeviceSupervisor spawning", () => {
     const plain = await run({ driverEnvironment: { SIMLOCK_IOS_DEVICE_SET: "/devices/ios" } });
 
     expect(sandboxed.runner.calls[1]?.options.env?.["PATH"]).toBe(
-      "/home/.simlock/jail/bin:/usr/local/bin:/usr/bin",
+      ["/home/.simlock/jail/bin", "/usr/local/bin:/usr/bin"].join(delimiter),
     );
     expect(plain.runner.calls[1]?.options.env?.["PATH"]).toBe("/usr/local/bin:/usr/bin");
   });

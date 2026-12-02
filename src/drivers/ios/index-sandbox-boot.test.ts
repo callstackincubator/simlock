@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { DriverCrashError } from "../../core/index.js";
@@ -59,11 +61,11 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       },
       {
         match: {
-          command: `${jailDirectory}/simlock-jail`,
+          command: join(jailDirectory, "simlock-jail"),
           args: [
             "compile",
-            `${jailFolder}/profile.sb`,
-            `${jailFolder}/profile`,
+            join(jailFolder, "profile.sb"),
+            join(jailFolder, "profile"),
             ...compileValues(),
           ],
         },
@@ -71,9 +73,9 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       {
         match: simctl("boot", udid),
         onSpawn: async () => {
-          seenAtBoot["profile.sb"] = await filesystem.exists(`${jailFolder}/profile.sb`);
-          seenAtBoot["grants"] = (await filesystem.readFile(`${jailFolder}/grants`)) === "";
-          seenAtBoot["token"] = (await filesystem.readFile(`${jailFolder}/token`)) === "device";
+          seenAtBoot["profile.sb"] = await filesystem.exists(join(jailFolder, "profile.sb"));
+          seenAtBoot["grants"] = (await filesystem.readFile(join(jailFolder, "grants"))) === "";
+          seenAtBoot["token"] = (await filesystem.readFile(join(jailFolder, "token"))) === "device";
         },
       },
       { match: simctl("bootstatus", udid, "-b") },
@@ -82,27 +84,27 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
       checkCall(),
     ]);
     await filesystem.mkdirp(jailFolder);
-    await filesystem.writeFileAtomic(`${jailFolder}/ack`, "7");
-    await filesystem.writeFileAtomic(`${jailFolder}/grants`, "1 grant x y\n");
+    await filesystem.writeFileAtomic(join(jailFolder, "ack"), "7");
+    await filesystem.writeFileAtomic(join(jailFolder, "grants"), "1 grant x y\n");
     const driver = await startSandboxed(runner, { processTable: table }, filesystem);
 
     await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
 
-    const profile = await filesystem.readFile(`${jailFolder}/profile.sb`);
+    const profile = await filesystem.readFile(join(jailFolder, "profile.sb"));
     expect(profile.startsWith(baseProfile)).toBe(true);
     expect(profile).toContain('(allow network-outbound (remote tcp "localhost:8081"))');
     expect(profile).toContain(
       `(deny network-outbound (require-all (remote tcp "localhost:3000") (require-not (extension "com.simlock.loopback.${udid}.3000"))))`,
     );
     expect(seenAtBoot).toEqual({ "profile.sb": true, grants: true, token: true });
-    expect(await filesystem.exists(`${jailFolder}/ack`)).toBe(false);
+    expect(await filesystem.exists(join(jailFolder, "ack"))).toBe(false);
     const env = (verb: string) =>
       runner.calls.find((call) => call.args.includes(verb) && call.command === "xcrun")?.options
         .env;
     expect(env("boot")).toEqual({
       ...jail.baseEnvironment,
-      SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: `${jailDirectory}/libsimlock-jail.dylib`,
-      SIMCTL_CHILD_SIMLOCK_JAIL_DIR: `${simlockHome}/jail`,
+      SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: join(jailDirectory, "libsimlock-jail.dylib"),
+      SIMCTL_CHILD_SIMLOCK_JAIL_DIR: join(simlockHome, "jail"),
     });
     expect(env("bootstatus")).toBeUndefined();
     expect(driver.jailRootPid(udid)).toBe(500);
@@ -127,15 +129,15 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
 
       await driver.makeReady({ address: udid, deviceId: udid, driverData }, options);
 
-      const profile = await filesystem.readFile(`${jailFolder}/profile.sb`);
+      const profile = await filesystem.readFile(join(jailFolder, "profile.sb"));
       expect(profile.split("\n").filter((line) => line.includes("localhost:"))).toHaveLength(
         reversePorts.length * 2,
       );
       const boot = runner.calls.find((call) => call.args.includes("boot"));
       expect(boot?.options.env).toEqual({
         ...jail.baseEnvironment,
-        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: `${jailDirectory}/libsimlock-jail.dylib`,
-        SIMCTL_CHILD_SIMLOCK_JAIL_DIR: `${simlockHome}/jail`,
+        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: join(jailDirectory, "libsimlock-jail.dylib"),
+        SIMCTL_CHILD_SIMLOCK_JAIL_DIR: join(simlockHome, "jail"),
       });
       expect(runner.calls.some((call) => call.args.includes("rename"))).toBe(renames);
     },
@@ -290,8 +292,8 @@ describe("a sandboxed worker's seed boots (ADR 0103 section 1)", () => {
   it("a seed's throwaway boots with no jail key, no compile and no check", async () => {
     const filesystem = new MemoryFilesystem();
     await plantBootFiles(filesystem);
-    await filesystem.mkdirp(`${deviceRoot}/${throwawayUdid}/data`);
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await filesystem.mkdirp(join(deviceRoot, throwawayUdid, "data"));
+    await filesystem.mkdirp(join(deviceRoot, copyUdid, "data"));
     const [create, boot, bootstatus, listapps, shutdown, clone, remove] = throwawaySeedSteps();
     const runner = new ScriptedProcessRunner([
       ...platformCalls(),
@@ -315,6 +317,8 @@ describe("a sandboxed worker's seed boots (ADR 0103 section 1)", () => {
     const booted = runner.calls.filter((call) => call.args.includes("boot"));
     expect(booted).toHaveLength(1);
     expect(booted[0]?.options.env).toBeUndefined();
-    expect(runner.calls.map((call) => call.command)).not.toContain(`${jailDirectory}/simlock-jail`);
+    expect(runner.calls.map((call) => call.command)).not.toContain(
+      join(jailDirectory, "simlock-jail"),
+    );
   });
 });
