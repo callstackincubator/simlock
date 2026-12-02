@@ -97,7 +97,7 @@ export class DeviceHubPreferences {
       return await buddy(`Add ${path}:pasteboardSyncEnabled bool false`);
     }, `${path}:pasteboardSyncEnabled`);
     this.#syncLeftOn = !done;
-    // why: a Mac whose cfprefsd refuses DeviceHub's domain could lease no iOS simulator at all (#2014); the boot goes on and advisories() says why.
+    // why: cfprefsd can refuse writes to DeviceHub's domain.
     if (!done) {
       this.#logger?.warn(
         `could not disable DeviceHub clipboard sync for ${udid}; the boot goes on, and the Mac clipboard may sync with this simulator`,

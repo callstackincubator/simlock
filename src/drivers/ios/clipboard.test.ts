@@ -254,7 +254,7 @@ describe("IosSimctlDriver DeviceHub clipboard sync left on", () => {
   ])(
     "under deviceSet default, when $name, preparation and recovery boots go on, each logs a warning, and advisories() warns devicehub-clipboard-sync until a boot keeps the pasteboard sync off",
     async ({ containerBlocked, failing }) => {
-      // why: a Mac whose cfprefsd refuses DeviceHub's domain could lease no iOS simulator at all (#2014); the maintainer chose warn and continue over the refusal of #1822.
+      // why: cfprefsd can refuse writes to DeviceHub's domain.
       const udid = driverData.udid;
       const calls: string[][] = [];
       const warnings: string[] = [];
