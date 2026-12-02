@@ -84,25 +84,28 @@ function nameRecords(entry: TarFixtureEntry): Buffer[] {
   return entry.gnu === true ? gnuLongName(entry.name) : paxHeader(entry.name);
 }
 
+function bodyBlocks(body: Buffer): Buffer[] {
+  return body.length === 0 ? [] : [body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK)];
+}
+
 function entryBlocks(entry: TarFixtureEntry): Buffer[] {
   const type = entry.type ?? "file";
   // why: a pax global header carries no entry of its own; macOS's `tar` writes one first when asked for pax.
   if (type === "global") return paxHeader(entry.name, "g", "comment");
-  const body = Buffer.from(type === "file" ? (entry.content ?? "") : "", "utf8");
-  const mode = entry.mode ?? (type === "file" ? 0o644 : 0o755);
-  const long = Buffer.byteLength(entry.name) > 100;
-  const blocks = [
+  const isFile = type === "file";
+  const body = Buffer.from(isFile ? (entry.content ?? "") : "", "utf8");
+  const stored = nameRecords(entry).length > 0 ? "long-name" : entry.name;
+  return [
     ...nameRecords(entry),
     header(
-      long ? "long-name" : entry.name,
+      stored,
       TYPEFLAG[type],
       body.length,
-      mode,
+      entry.mode ?? (isFile ? 0o644 : 0o755),
       entry.linkname ?? "",
     ),
+    ...bodyBlocks(body),
   ];
-  if (body.length > 0) blocks.push(body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK));
-  return blocks;
 }
 
 /** why: a ustar archive of the entries, longer names as pax records. */
