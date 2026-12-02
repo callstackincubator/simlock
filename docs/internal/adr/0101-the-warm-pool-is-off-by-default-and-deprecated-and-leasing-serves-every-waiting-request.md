@@ -1,6 +1,6 @@
 # 0101. The warm pool is off by default and deprecated, and leasing serves every waiting request
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-02
 - **Issue:** [#2033](https://github.com/callstackincubator/simlock/issues/2033). The warning text, the cases and the code paths are in the feature's design tables.
 - **Narrows:** [ADR 0038](0038-the-warm-pool-learns-its-kinds-from-leases-and-boots-for-every-queued-request.md)
