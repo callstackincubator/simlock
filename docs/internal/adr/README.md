@@ -132,3 +132,4 @@ the status is stale.
 | [0096](0096-the-windows-unit-tests-run-in-three-shards-and-only-when-a-change-can-differ-on-windows.md) | The Windows unit tests run in three shards, and on a pull request only when its change can give another result on Windows | Accepted; narrows 0087 §1 |
 | [0097](0097-a-joined-worker-may-refuse-local-leases.md) | A joined worker may refuse local leases | Accepted; narrows 0005 requirement 12 and decision 9 |
 | [0098](0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md) | A lease owner hands one lease to an agent with a credential that dies with it | Accepted — not yet implemented; narrows 0023 §2 and §4, 0026 §5, 0033 §2 and §4, 0070 §3, 0071 §4 and 0081 §2 |
+| [0099](0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md) | The daemon owns config.json while it runs, and the console edits settings through it | Accepted; extends 0037 §3; narrows 0003 §11 |

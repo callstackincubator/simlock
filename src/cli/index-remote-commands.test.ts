@@ -112,6 +112,7 @@ describe("CLI: commands in remote mode", () => {
     const refusals: string[][] = [
       ["daemon", "start"],
       ["daemon", "stop"],
+      ["daemon", "restart"],
       ["daemon", "status"],
       ["daemon", "logs"],
       ["daemon", "install"],

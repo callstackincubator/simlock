@@ -37,6 +37,7 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
@@ -86,6 +87,9 @@ import type {
   RotateInput,
   RotateOutput,
   SimlockConfig,
+  SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -297,8 +301,20 @@ class SimlockClientImpl {
     return this.#call("config.get", input);
   }
 
+  getSettings(): Promise<SimlockSettings> {
+    return this.#call("settings.get", {});
+  }
+
+  setSettings(input: SettingsSetInput): Promise<SettingsSetOutput> {
+    return this.#call("settings.set", input);
+  }
+
   stopDaemon(): Promise<DaemonStopOutput> {
     return this.#call("daemon.stop", {});
+  }
+
+  restartDaemon(): Promise<DaemonRestartOutput> {
+    return this.#call("daemon.restart", {});
   }
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {

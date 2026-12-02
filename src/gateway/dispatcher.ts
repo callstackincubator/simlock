@@ -105,12 +105,22 @@ export type AlertTestOutcome =
 
 type DaemonUpdateOutput = z.infer<(typeof OPERATIONS)["daemon.update"]["output"]>;
 
+/** why: the settings of this gateway's own config, read from its file (ADR 0099 §8). */
+export interface GatewaySettings {
+  get(): Promise<z.infer<(typeof OPERATIONS)["settings.get"]["output"]>>;
+  set(
+    input: z.infer<(typeof OPERATIONS)["settings.set"]["input"]>,
+    session: DispatchSession,
+  ): Promise<z.infer<(typeof OPERATIONS)["settings.set"]["output"]>>;
+}
+
 // why: ADR 0042 §6: the gateway's own update has no lease wait and goes straight to installing; `src/daemon` supplies it.
 export interface GatewayUpdate {
   request(
     input: z.infer<(typeof OPERATIONS)["daemon.update"]["input"]>,
   ): Promise<Omit<DaemonUpdateOutput, "health" | "version">>;
   state(): Pick<DaemonUpdateOutput, "lastUpdateFailure" | "latestVersion" | "update">;
+  restart(): Promise<void>;
 }
 
 export interface GatewayDispatcherOptions {
@@ -138,6 +148,8 @@ export interface GatewayDispatcherOptions {
   readonly version: string;
   readonly latestVersion: () => string | null;
   readonly update: GatewayUpdate;
+  // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
+  readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
   readonly load?: () => AggregateStatusOptions["load"];
   readonly awaitReady: () => Promise<void>;
@@ -239,6 +251,8 @@ export class GatewayDispatcher {
       "catalog.get": this.#catalogGet,
       "status.get": this.#statusGet,
       "config.get": this.#configGet,
+      "settings.get": this.#settingsGet,
+      "settings.set": this.#settingsSet,
       "events.replay": this.#eventsReplay,
       "usage.get": this.#usageGet,
       "events.subscribe": this.#eventsSubscribe,
@@ -253,6 +267,7 @@ export class GatewayDispatcher {
       "worker.remove": this.#workerRemove,
       "worker.update": this.#workerUpdate,
       "alerts.test": this.#alertsTest,
+      "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
@@ -408,6 +423,20 @@ export class GatewayDispatcher {
   #configGet: Handler<"config.get"> = (input) =>
     input.showSecrets === true ? this.options.config : redactConfig(this.options.config);
 
+  #settingsGet: Handler<"settings.get"> = async () => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.get();
+  };
+
+  #settingsSet: Handler<"settings.set"> = async (input, session) => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.set(input, session);
+  };
+
   #usageGet: Handler<"usage.get"> = (input) => usageAnswer(this.#usage.get(input));
 
   #eventsReplay: Handler<"events.replay"> = (input) =>
@@ -486,6 +515,11 @@ export class GatewayDispatcher {
   #workerUndrain: Handler<"worker.undrain"> = async (input) => {
     await this.options.workers.setDrained(input.workerId, false);
     return { drained: false, workerId: input.workerId };
+  };
+
+  #daemonRestart: Handler<"daemon.restart"> = async () => {
+    await this.options.update.restart();
+    return { restarting: true };
   };
 
   #daemonUpdate: Handler<"daemon.update"> = async (input) => ({

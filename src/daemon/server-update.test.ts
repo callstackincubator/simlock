@@ -578,6 +578,20 @@ describe("daemon.update", () => {
     ).resolves.toMatchObject({ payload: { started: true, upToDate: false, resolved: "0.4.0" } });
   });
 
+  it("hands daemon.restart from the socket to the updater in restart mode, with no update shown and no update event", async () => {
+    const rig = await updateRig(1);
+
+    const answer = await rig.client.request("daemon.restart", {});
+
+    expect(answer).toMatchObject({ payload: { restarting: true } });
+    expect(rig.launcher.launches).toEqual([
+      expect.objectContaining({ restart: true, role: "worker", pid: 4242 }),
+    ]);
+    expect(await rig.updateOf()).toBeNull();
+    expect(rig.started).toEqual([]);
+    expect(rig.registry.snapshot.leases).toHaveLength(1);
+  });
+
   it("refuses a new and a queued lease request with DAEMON_UPDATING while a held lease renews and releases as usual", async () => {
     const rig = await updateRig(1, 1);
     const rejected: unknown[] = [];

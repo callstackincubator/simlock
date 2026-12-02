@@ -17,6 +17,7 @@ import {
 } from "../ports/index.js";
 import { socketHeld } from "../updater/index.js";
 import { type UpdateCoordinatorOptions } from "./update-coordinator.js";
+import type { Settings } from "./settings.js";
 import { type VersionCheck } from "./version-check.js";
 import { errorMessage } from "../shared/index.js";
 
@@ -28,6 +29,7 @@ export interface UpdateOptionsParts {
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly npm: NpmCli;
   readonly role: DaemonRole;
+  readonly settings: Settings;
   readonly version: string;
   readonly versionCheck: VersionCheck;
 }
@@ -56,6 +58,7 @@ export function updateOptionsFor(
     packageRoot: fileURLToPath(new URL("../../", import.meta.url)),
     pid: process.pid,
     role,
+    settings: parts.settings,
     simlockHome: resolveSimlockHome(),
     version: parts.version,
   };
