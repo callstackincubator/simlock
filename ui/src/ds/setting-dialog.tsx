@@ -5,9 +5,7 @@ import { useId, useState } from "react";
 
 import { Button } from "./button";
 
-export interface SettingInput {
-  readonly value: unknown;
-}
+export type SettingInput = { readonly value: unknown } | { readonly useDefault: true };
 
 // why: plain words and values, so `ds` knows nothing of the daemon's settings: the model builds
 // this from a row, and `check` turns what was typed into the value to send, or the line under the field.
@@ -16,6 +14,7 @@ export interface SettingEdit {
   readonly applies: string;
   readonly kind: "boolean" | "number" | "string" | "enum" | "json";
   readonly values: readonly string[];
+  readonly canDefault: boolean;
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
@@ -173,6 +172,15 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
             <Button variant="secondary" disabled={settling.busy} onClick={settling.cancel}>
               Cancel
             </Button>
+            {edit.canDefault ? (
+              <Button
+                variant="secondary"
+                disabled={settling.busy}
+                onClick={() => settling.submit({ useDefault: true })}
+              >
+                Use default
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               disabled={settling.busy}

@@ -69,6 +69,8 @@ export interface SettingEditSpec {
   readonly applies: string;
   readonly kind: "boolean" | "number" | "string" | "enum" | "json";
   readonly values: readonly string[];
+  // why: a row the file holds can go back to the default; any other already is.
+  readonly canDefault: boolean;
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
@@ -502,12 +504,10 @@ export function inboxActions(
   }
 }
 
-export interface SettingInput {
-  readonly value: unknown;
-}
+export type SettingInput = { readonly value: unknown } | { readonly useDefault: true };
 
 // why: the write a submitted setting dialog sends: PATCH with the one key and what was typed there.
 export function settingWrite(action: ItemAction, key: string, input: SettingInput): ItemAction {
   const { edit: _edit, form: _form, ...write } = action;
-  return { ...write, body: { [key]: input.value } };
+  return { ...write, body: { [key]: "useDefault" in input ? null : input.value } };
 }

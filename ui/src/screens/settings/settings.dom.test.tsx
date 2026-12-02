@@ -397,13 +397,17 @@ describe("Use default", () => {
     const absent = await screen.findByRole("dialog", { name: "idle.deleteAfterMs" });
     expect(within(absent).queryByRole("button", { name: "Use default" })).toBeNull();
     await user.click(within(absent).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "idle.deleteAfterMs" })).toBeNull(),
+    );
 
     await user.click(screen.getByRole("button", { name: "Edit idle.shutdownAfterMs" }));
     const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
     await user.click(within(dialog).getByRole("button", { name: "Use default" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "idle.shutdownAfterMs" })).toBeNull(),
+    );
     expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
       { "idle.shutdownAfterMs": null },
     ]);

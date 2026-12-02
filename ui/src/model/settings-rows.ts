@@ -65,6 +65,7 @@ function initialOf(row: SettingsRow): string {
 function editAction(row: SettingsRow): ItemAction {
   const edit: SettingEditSpec = {
     applies: row.apply === "live" ? "Applies now." : "Applies when the daemon restarts.",
+    canDefault: row.inFile,
     check: checkOf(row.kind),
     initial: initialOf(row),
     key: row.key,
