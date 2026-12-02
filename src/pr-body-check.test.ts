@@ -668,6 +668,22 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     });
   });
 
+  it("passes a PR Dependabot opened whatever its body, and holds anyone else's body on a dependabot/ branch", () => {
+    const bump = {
+      body: "Bumps x from 1.0.0 to 2.0.0.",
+      head: { ref: "dependabot/npm_and_yarn/x-2.0.0" },
+    };
+
+    expect(fromGitHub({ ...bump, user: { login: "dependabot[bot]" } })).toEqual({
+      status: 0,
+      lines: [expect.stringContaining("Dependabot")],
+    });
+    expect(fromGitHub({ ...bump, user: { login: "someone" } }).lines).toEqual([
+      expect.stringContaining('the last line is not "*Written by an agent.*"'),
+      expect.stringContaining("no `## Review` section"),
+    ]);
+  });
+
   it("takes the repo from the origin remote when GH_REPO is unset", () => {
     const bare = `## Review\n\n${COUNTS}\nRounds: 1. Tokens: 1.0M.\n\n${FOOTER}\n`;
     const result = fromGitHub({ body: bare, head: { ref: "chore/x" } }, { origin: true });

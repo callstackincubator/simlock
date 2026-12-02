@@ -924,8 +924,7 @@ describe("CLI: config set with no daemon reads a config.json it cannot use", () 
     {
       name: "invalid JSON",
       text: "{nope",
-      message:
-        "Invalid config after setting log.level: Invalid JSON in config file: /simlock/config.json",
+      message: `Invalid config after setting log.level: Invalid JSON in config file: ${join("/simlock", "config.json")}`,
     },
     {
       name: "a JSON array",
