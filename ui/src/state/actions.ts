@@ -80,6 +80,12 @@ function successToast(
   };
 }
 
+// why: anything but the daemon's own refusal is a write that got no answer (a dropped connection or
+// the client's timeout).
+function failureWords(error: unknown): string {
+  return error instanceof ApiError ? error.message : "The daemon did not answer.";
+}
+
 export function useActions(): Actions {
   const api = useApi();
   const confirm = useConfirm();
@@ -112,10 +118,7 @@ export function useActions(): Actions {
           } catch (error: unknown) {
             // why: a 401 has already signed the session out, and that is not a toast.
             if (error instanceof ApiError && error.status === 401) return;
-            // why: anything but the daemon's own refusal is a write that got no answer (a dropped
-            // connection or the client's timeout).
-            const message =
-              error instanceof ApiError ? error.message : "The daemon did not answer.";
+            const message = failureWords(error);
             if (inline) {
               shown = message;
               return;
