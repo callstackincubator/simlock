@@ -81,8 +81,14 @@ const REFUSED_OPTION_REASONS: Readonly<Record<string, string>> = {
 export function assertSandboxedSimctl(words: readonly string[]): void {
   const [verb, ...rest] = words;
   if (verb === undefined) return;
-  const rule = VERBS[verb];
-  if (rule === undefined) refuse(verb, REFUSED_VERB_REASONS[verb] ?? WORKER_FILE);
+  // why: an own-key lookup, so a word such as `constructor` is no verb of the table.
+  const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
+  if (rule === undefined) {
+    refuse(
+      verb,
+      (Object.hasOwn(REFUSED_VERB_REASONS, verb) && REFUSED_VERB_REASONS[verb]) || WORKER_FILE,
+    );
+  }
   let operands = 0;
   let skipValue = false;
   for (const word of rest) {

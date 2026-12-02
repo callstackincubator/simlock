@@ -36,6 +36,8 @@ const refused: readonly (readonly [readonly string[], string])[] = [
   [["diagnose"], refusal("diagnose", workerFile)],
   [["push", udid, "com.x", "payload.json"], refusal("push", workerFile)],
   [["list", "--json-output=/tmp/x"], refusal("list", workerFile)],
+  [["constructor", udid], refusal("constructor", workerFile)],
+  [["launch", "-a", "arm64", udid, "--stdout=/tmp/x", "com.x"], refusal("launch", workerFile)],
 ];
 
 const allowed: readonly (readonly string[])[] = [
@@ -46,6 +48,7 @@ const allowed: readonly (readonly string[])[] = [
   ["launch", "--console", "-a", "arm64", udid, "com.x"],
   ["spawn", udid, "/bin/sh", "-c", "id"],
   ["spawn", "-w", udid, "/bin/ls"],
+  ["spawn", udid, "-", "--foo"],
   ["bootstatus", udid],
   ["bootstatus", udid, "-c"],
   ["push", udid, "com.x", "-"],
