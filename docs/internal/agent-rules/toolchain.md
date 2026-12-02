@@ -3,7 +3,6 @@
 This project's commands and project-only checks. Agents and skills name no
 command of their own: they take every command from here. `implementer.md`
 copies "Tests agents run"; change both together (a repo test compares them).
-A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
 
@@ -11,7 +10,6 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | ---------------------------------------------- | -------------------------------------------- |
 | Unit tests that import what the branch changed | `pnpm test:changed`                          |
 | One unit test file                             | `pnpm exec vitest run --project unit <file>` |
-| Types across the project, before a commit      | `pnpm typecheck`                             |
 | One console DOM test file (`*.dom.test.tsx`)   | `pnpm exec vitest run --project ui-dom <file>` |
 | One timing file (`*.timing.test.ts`)           | `pnpm exec vitest run --project timing <file>` |
 | Fast e2e files (builds first)                  | `pnpm test:e2e <files>`                      |
@@ -20,11 +18,14 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
 
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
-`src/contract/`, and only the spec files it changed or whose page it
-changes; CI runs the whole lane. A page's behaviour is a DOM test, which
-`pnpm test:changed` runs; this lane holds what needs a real daemon or
-browser engine. Always with a spec file, in the foreground; the tool guard
-sets `timeout: 600000` on a sub-agent's test run.
+`src/contract/`, and only the spec files the diff changed or whose page
+it changes: the whole lane is CI's, on every push. The lane holds only
+what needs a real daemon or a real browser engine; a page's behaviour is a
+DOM test, which `pnpm test:changed` runs. A stage agent never
+runs it without a spec file (the tool guard refuses), never in the
+background, and sets `timeout: 600000` on the Bash call: the default
+120 s moves the run to the background, where it holds the agent's
+report until it ends.
 
 (2) Only when the diff touches `website/`, `src/http/`, `src/contract/`,
 `src/modules/` or a module's `definition.ts`.
@@ -32,81 +33,38 @@ sets `timeout: 600000` on a sub-agent's test run.
 (3) Writes `docs/internal/console-redesign/current/*.png` from the fixture
 pages; it compares nothing. Open the pictures the change touched.
 
-## Code search
-
-ast-grep is a dev dependency, not on `PATH`: run it as `pnpm exec
-ast-grep`. Claude Code also loads ast-grep's two skills, from the plugin
-`.claude/settings.json` pins to one commit.
-
-| What                                      | Command                                                        |
-| ----------------------------------------- | -------------------------------------------------------------- |
-| Find a code shape                         | `pnpm exec ast-grep run --lang ts -p '<pattern>' src`, again with `--lang tsx` for `ui/src` |
-| Find a shape a pattern cannot say         | `pnpm exec ast-grep scan --inline-rules '<YAML rule>' <paths>` |
-| What a module exports, before a new helper | `pnpm exec ast-grep outline <dir> --items exports`            |
-| A file's structure, before reading it     | `pnpm exec ast-grep outline <file>`                            |
-| How ast-grep read a pattern               | add `--debug-query=pattern`, or `=ast` for the code's tree     |
-
-A zero result proves nothing until the same pattern or rule matches a
-sample file that holds the shape, and a count is trusted only after a
-broader search (the bare call, or grep) shows what it left out. Traps,
-each measured on this repo:
-
-- A pattern matches whole nodes. `new Promise($$$)` skips `new
-  Promise<void>(…)`; match on `kind` with `has`, or write each spelling.
-- `async` and `await` are not kinds; match them with `regex`.
-- `try { $$$ } catch ($E) {}` misses `catch {}` and matches a catch that
-  holds only a comment.
-- `has` with `field: attribute` checks only an element's first JSX
-  attribute; drop `field` for a list of children.
-- `has` also sees punctuation, so `not: { has: { regex: "." } }` matches
-  no block.
-- `.ts` files parse as `ts` and `.tsx` as `tsx`; a JSX kind in a `ts` rule
-  is an error.
-
 ## Checks agents never run
 
 Hooks and CI run these. Never run them by hand, and never the tools behind
 them (from `node_modules/.bin` or any other path): `pnpm check`, `pnpm test`,
-`pnpm test:timing`, `pnpm typecheck:e2e`, `pnpm typecheck:e2e:types`, `pnpm lint`, `pnpm lint:comments`, `pnpm lint:tests`,
+`pnpm test:timing`, `pnpm typecheck`, `pnpm typecheck:e2e`, `pnpm typecheck:e2e:types`, `pnpm lint`, `pnpm lint:comments`, `pnpm lint:tests`,
 `pnpm format`, `pnpm format:check`,
 `pnpm fallow`, `pnpm mutate` (outside the `harden-tests` routine and a
 refactor's `--touched-by` run, below), the whole
 e2e suite, the console lane in every browser (`pnpm test:console`), `tsc`,
 `oxlint`, `depcruise`, `oxfmt`, `fallow`, `stryker`, `.agents/scripts/comment-lint.mjs`
 (outside the `garden-comments` routine), `.agents/scripts/test-lint.mjs`. A PreToolUse hook
-(`.agents/scripts/tool-guard.mjs`) refuses them in every sub-agent, but runs `tsc --noEmit`
-on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and this one the same.
+(`.agents/scripts/tool-guard.mjs`) refuses them in every sub-agent; keep its
+list and this one the same.
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6 and 10 and always-in-scope 8, on the lines the commit adds) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
   `bug/<n>-repro` one that is not `test: reproduce #<n> — <claim>`.
-- **Push hook:** CI's Fallow command on the whole tree, the
-  `*.repo.test.ts` files, the protocol and docs-surface checks, then the
-  e2e typecheck. A test that reads the repository's files instead of
-  importing code is named `*.repo.test.ts` and runs in about a second:
-  `pnpm test:changed` selects it only when the branch edits the test
-  itself, so the hook runs every one, except on `bug/<n>-repro` and
-  `wip/<n>-repro`, where a triage's reproduction fails by design; CI runs
-  them all.
+- **Push hook:** Fallow's audit (the findings the branch adds against
+  `origin/main`), then the e2e typecheck.
 - **CI:** what `pnpm check` runs, and Fallow, on every push. CI's Fallow
   (`fallow --ci`) checks the whole tree and fails on any dead-code finding
   or clone group, `warn` rules included; complexity fails above the
   `.fallowrc.json` limits, and refactoring targets never fail. Its findings
   show as annotations on the PR. A `fallow-ignore` comment names its reason
   after ` -- `, and one that no longer hides a finding fails. The `pnpm
-  check` steps run as parallel jobs (static checks, unit tests, the unit
-  tests on Windows in three shards, the timing tests, the e2e lane in three
-  shards); the Quality check passes only when all of them do. The Windows
-  shards run on every push to `main`, and on a pull request whose change
-  can give another result on Windows (list in `ci.yml`). A contributor on Windows
-  runs the tests from Git Bash with Python 3 and jq installed, never PowerShell. A
-  failure only a `Unit tests (Windows) (n/3)` job shows is reproduced by
-  rerunning that job on the base commit's CI run (`gh run rerun <run> --job
-  <job>`), not locally. The console DOM tests run with the unit tests. The console lane runs
+  check` steps run as parallel jobs (static checks, unit tests, the timing
+  tests, the e2e lane in three shards); the Quality check passes only when all of them
+  do. The console DOM tests run with the unit tests. The console lane runs
   in Chromium in two shards (the required Console check passes only when
   they all do) on every push to `main`, and on a pull request when it
   changes a source, UI, console spec or build file.
@@ -146,6 +104,7 @@ kind gets and the merge gate:
 | Test hardening     | `harden-tests`      | weekly |
 | Test audit         | `audit-tests`       | weekly |
 | Comment gardening  | `garden-comments`   | weekly |
+| Review calibration | `calibrate-reviews` | weekly |
 | Recurring findings | `recurring-findings` | weekly |
 | Refactor           | `refactor`          | weekly |
 | Upstream check     | `check-upstream`    | weekly |
@@ -158,13 +117,13 @@ it ready and runs `deliver` on it, whose gate ends it instead. Every other routi
 only what it changes:
 
 1. `reviewer` with the PR number, round 1, started as the `review` skill
-   starts it. Fix each Fix line yourself, within the routine's kind of
-   edit, then the check its `Rerun` names: `reviewer` with that round,
-   `previous <Commit>` and the complete resolution ledger. `Rerun: none`
-   with findings open: leave the PR in draft and report them.
+   starts it. Fix each Fix line yourself,
+   within the routine's kind of edit, then the check its `Rerun` names:
+   `reviewer` with that round, `previous <Commit>` and the complete
+   resolution ledger. `Rerun: none` with findings open: leave the PR in
+   draft and report them.
 2. Add the `## Review` section as the `deliver` skill's step 4 shapes it,
-   `skipped` for each review the diff's kind left out, a fix-check passed
-   to `review-ledger.mjs` as `--round fix-check:review:<Commit>`.
+   `skipped` for each review the diff's kind left out.
 3. `gh pr ready <M>`, then `.agents/scripts/merge-pr.sh <M>`. Anything but
    a merge: leave the PR open and report.
 
@@ -210,13 +169,47 @@ envelope -- and the console lane runs a stand-in program that writes the same
 envelope from stills (`e2e/console/screen-capture.ts`), named by the fake
 driver's `screenCaptureCommand`. On a Mac with Xcode, `swift test
 --package-path vendor/screen-capture` runs the Swift tests (the envelope's
-size changes, the log-line parser, the panel follower and its watchdog, a
-dead daemon, the registration record); CI's `Swift tests` job runs it too. A
+size changes, the log-line parser, the panel follower and its watchdog). A
 change to the Swift program that reads a real screen is checked by
 hand on a machine with a simulator, where
 `node vendor/screen-capture/scripts/unframe.mjs <capture> out.264` turns the
 bytes it wrote into Annex-B and counts each tag, and `ffprobe out.264` says
 whether they decode.
+
+## The simulator jail
+
+The same script builds `src/drivers/ios/jail/` (Swift, ours, no upstream) into
+`dist/jail/`: `libsimlock-jail.dylib` for the iOS Simulator and `simlock-jail`
+for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
+`swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
+build, or lost a slice, is left out with a warning, and the profile ships only
+beside both. Nothing in the driver uses them yet: the three files are the
+whole sandbox, and booting a simulator under it is done by hand.
+
+All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
+the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
+new macOS, Xcode or iOS runtime needs a check by hand:
+
+1. `simlock-jail compile profile.sb <out> NAME=VALUE ...` with the values
+   `profile.sb` lists at its top, every path a real path.
+2. `simctl boot` (never `bootstatus -b`, which drops the environment) with
+   `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES` naming the library,
+   `SIMCTL_CHILD_SIMLOCK_JAIL_PROFILE` the compiled profile and
+   `SIMCTL_CHILD_SIMLOCK_JAIL_TOKEN` the same token the profile was given.
+3. `simlock-jail check` with the pid of that simulator's `launchd_sim` and of
+   its children exits 0, Settings opens, and an app installed from a folder
+   inside the simulator's own folder cannot list the worker's home.
+
+That was done on macOS 26.6 with Xcode 27.2 and the iOS 27.2 runtime, on Apple
+silicon, with an XCTest run and an agent-device session inside the jail. The
+x86_64 library slice has not run in a simulator. The unit lane covers only
+what the script does with the tools' results (`src/build-capture.test.ts`).
+
+What the jail changes for whoever boots under it: `simctl install`,
+`addmedia` and Xcode's test-runner install read their source inside the
+simulator, so it must be in a folder the profile allows; `simctl spawn` of a
+program of the Mac's is refused; a loopback port is reachable only when it
+was named at compile time.
 
 ## Slow lane
 
@@ -230,26 +223,19 @@ Tests that start real simulators or emulators. Run them only through
   is deleted (`SIMLOCK_E2E_LOG_DIR`); a flow in the lane's reused home
   (`keepSeeds`, see `e2e/README.md`) gets `simlock-lane-home-<6 hex digits>/`.
 - Exit 75: another run holds the lock; the script prints the holder.
-- Exit 69: the machine is unfit (low disk, a Simlock worker outside the
-  lane holding the machine, or the pinned agent-device not installed);
-  the script prints why.
+- Exit 69: the machine is unfit (low disk, another tool at the
+  wrong version or not built); the script prints why.
 - Vitest arguments pass through: `-t "<title>"` runs one test, `--bail=1`
   ends the run at the first failure.
 - It first stops what earlier runs left behind. By hand: `scripts/slow-e2e.sh
   clean` (refused while a run holds the lock). Never stop a simulator,
   emulator or daemon any other way.
-- `scripts/slow-e2e.sh check`: the checks a run starts with, without a
-  run. Exit 69 with why when the machine is unfit. While a lane runs it
-  stops nothing and checks only free disk and the other tools.
-- `scripts/slow-e2e.sh check --fix`: the same, and installs the agent-device
-  version `package.json` pins. With `--dry-run` it only lists what it would do.
 - `scripts/slow-e2e.sh status`: the running test, the counts so far, how
   long the log has been quiet, and each failure. `scripts/slow-e2e.sh stop`
   ends the running lane and what it started.
-- `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
-  root (untracked): the variables below. The script reads it; nobody
-  passes them by hand.
+  root (untracked): `SIMLOCK_E2E_AGENT_DEVICE=<path>` and any other
+  variable below. The script reads it; nobody passes them by hand.
 
 The machine can run a line only if:
 
@@ -259,9 +245,8 @@ The machine can run a line only if:
 | Android    | `command -v emulator adb` finds both                       |
 | iOS window | the iOS check; `mdfind "kMDItemCFBundleIdentifier == 'com.apple.dt.Devices'"` prints a path; `stat -f %Su /dev/console` is not `root` (someone is logged in); `pgrep -x DeviceHub` finds nothing (the test starts DeviceHub itself with `-shutdownStartedDevicesOnQuit NO` and quits it at the end). Run `scripts/slow-e2e.sh e2e/slow-ios-window.test.ts` |
 | Physical iOS | `uname -s` is `Darwin`; `SIMLOCK_PHYSICAL_IOS` is the UDID of an iPhone on USB (trusted, Developer Mode on, unlocked, Auto-Lock Never); `SIMLOCK_PHYSICAL_IOS_APP` is a `.app` signed for it. `/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" /Library/Developer/PrivateFrameworks/CoreDevice.framework/Resources/Info.plist` prints a version whose major is 642 or later (streaming a phone needs the CoreDevice of Xcode 27 or later; the framework is machine-wide and does not follow `xcode-select`). DeviceHub and Xcode are not running during the lane. The stream cases need the iPhone on iOS 27 or later; an older iPhone runs the refusal case instead. Run `scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts` |
-| iOS foldable | the iOS check; `xcrun simctl list runtimes` lists iOS 27.1 or later and `xcrun simctl list devicetypes` lists `iPhone Duo`; `scripts/slow-e2e.sh check --fix` passes; `command -v ffmpeg` finds it. Run `scripts/slow-e2e.sh e2e/slow-ios-foldable.test.ts` |
-| iOS simulator input | the iOS check; `xcrun simctl list runtimes` lists an iOS 27 or later runtime; `uname -m` is `arm64`; `scripts/slow-e2e.sh check --fix` passes. Run `scripts/slow-e2e.sh e2e/slow-ios-input.test.ts` |
-| agent-device through simlock | `node -v` is 22.12.0 or later (agent-device's own minimum); the iOS check and `uname -m` is `arm64` (the fixture app is arm64 only), or the Android check; `scripts/slow-e2e.sh check --fix` passes (it installs the agent-device version `package.json` pins for `@agent-device/proxy`); room for two devices: `node -p "os.totalmem() / 2**30"` prints at least 7 for iOS or 12 for Android (simlock's 4 GiB OS reserve plus two of its default 1.5 GiB iOS or 4 GiB Android per-device budgets). Run `scripts/slow-e2e.sh e2e/slow-agent-device.test.ts` or `scripts/slow-e2e.sh e2e/slow-agent-device-gateway.test.ts` |
+| iOS foldable | the iOS check; `xcrun simctl list runtimes` lists iOS 27.1 or later and `xcrun simctl list devicetypes` lists `iPhone Duo`; `SIMLOCK_E2E_AGENT_DEVICE` names agent-device 0.21.35 or later; `command -v ffmpeg` finds it. Run `scripts/slow-e2e.sh e2e/slow-ios-foldable.test.ts` |
+| agent-device through simlock | `node -v` is 22.12.0 or later (agent-device's own minimum); the iOS check and `uname -m` is `arm64` (the fixture app is arm64 only), or the Android check; `SIMLOCK_E2E_AGENT_DEVICE` (in `.slow-lane.env`) is the absolute path of `bin/agent-device.mjs` in an install of the agent-device version `package.json` pins for `@agent-device/proxy` (`npm install -g agent-device@<version>`, or a checkout at tag `v<version>` built with `pnpm install && pnpm build && pnpm build:android`, the last building the Android snapshot helper); room for two devices: `node -p "os.totalmem() / 2**30"` prints at least 7 for iOS or 12 for Android (simlock's 4 GiB OS reserve plus two of its default 1.5 GiB iOS or 4 GiB Android per-device budgets). Run `scripts/slow-e2e.sh e2e/slow-agent-device.test.ts` or `scripts/slow-e2e.sh e2e/slow-agent-device-gateway.test.ts` |
 | Physical Android | `command -v adb` finds it; `adb devices -l` lists `$SIMLOCK_PHYSICAL_ANDROID` on a USB transport (a `usb:` field) in state `device`; `SIMLOCK_PHYSICAL_ANDROID_APK` names an APK; `SIMLOCK_PHYSICAL_ANDROID_NETWORK` beside it names an address `adb devices -l` lists in state `device` with no `usb:` field, for the network case. Run `scripts/slow-e2e.sh --physical e2e/slow-android-physical.test.ts` |
 | agent-device with a physical phone | the agent-device through simlock checks above (the Android or iOS one), and the Physical Android checks with `SIMLOCK_PHYSICAL_ANDROID`, or the Physical iOS checks with `SIMLOCK_PHYSICAL_IOS`; for iOS also `SIMLOCK_E2E_IOS_TEAM_ID` and `SIMLOCK_E2E_IOS_BUNDLE_ID` (in `.slow-lane.env`); set `SIMLOCK_E2E_IOS_PROVISIONING_PROFILE` and `SIMLOCK_E2E_IOS_SIGNING_IDENTITY` only for manual signing, which an Xcode-managed profile fails. Run `scripts/slow-e2e.sh --physical e2e/slow-agent-device-physical.test.ts` |
 | Physical Android, a person at the phone | the Physical Android checks above, and `SIMLOCK_PHYSICAL_PERSON` is `1`. Run `scripts/slow-e2e.sh --physical-manual e2e/slow-android-physical-manual.test.ts` |
@@ -285,7 +270,7 @@ the tool's docs alone.
 
 | Tool | Version | Read it |
 | ---- | ------- | ------- |
-| agent-device | the version `package.json` pins for `@agent-device/proxy` (tag `v<version>`) | `git -C <checkout> show v<version>:<path>` in a clone of `callstack/agent-device`. No clone: `gh api 'repos/callstack/agent-device/contents/<path>?ref=v<version>' -H 'Accept: application/vnd.github.raw'`. The proxy as simlock bundles it: `node_modules/@agent-device/proxy/dist` |
+| agent-device | the version `package.json` pins for `@agent-device/proxy` (tag `v<version>`) | `git -C <checkout> show v<version>:<path>` in a clone of `callstack/agent-device` (on a machine that runs the slow lane, the one `.slow-lane.env` names). No clone: `gh api 'repos/callstack/agent-device/contents/<path>?ref=v<version>' -H 'Accept: application/vnd.github.raw'`. The proxy as simlock bundles it: `node_modules/@agent-device/proxy/dist` |
 | Android SDK tools, Xcode tools | the installed ones | run them: `<tool> --help`, or the command itself |
 | simlock's own CLI | `main` | `pnpm build`, then `node dist/cli/main.js <command> --help` or the command itself |
 | systemd (Linux service units) | tag `v255` (Ubuntu 24.04 LTS); CI's fast lane runs on Linux (`ubuntu-24.04`), the slow lane does not | `gh api 'repos/systemd/systemd/contents/<path>?ref=v255' -H 'Accept: application/vnd.github.raw'` |
@@ -328,12 +313,6 @@ ledger: pr=<M> issue=<N> stage=<build|audit|fix|hardware-fix|review|hardware> ro
 <file>]` reads the runs so tagged from Claude Code's transcripts on this
 machine and prints their models, seconds, tokens and cost, and with
 `--findings` the outcome and class counts; [REVIEW.md](../REVIEW.md) says
-what goes in the findings file and where the result is posted. With
-`--findings` it also checks the findings file and writes a class that
-starts with a rule and its number back as that rule plus `detail`; the
-script's header says what it refuses. Runs tagged `stage=replay` (a frozen snapshot reviewed
+what goes in the findings file and where the result is posted. It reports,
+it checks nothing. Runs tagged `stage=replay` (a frozen snapshot reviewed
 again by `review-replay.sh`) are left out unless `--replay` is given.
-`node .agents/scripts/delivery-metrics.mjs [--end <iso>] [--days 14] [--prs <n,n>] [--json]`
-prints cost, time and autonomy per merged PR, the orchestrator included; its header lists every
-option. Run it weekly: it keeps the sleep record the wall times need.
-`node .agents/scripts/deliver-step.mjs` writes this line on every stage prompt it prints.
