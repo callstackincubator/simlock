@@ -136,7 +136,7 @@ export class IosSimctlDriver implements Driver {
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
   readonly #fullBootTimeoutMs: number;
-  readonly #sandboxed: boolean;
+  readonly #config: IosSimctlDriverOptions["config"];
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
@@ -202,7 +202,7 @@ export class IosSimctlDriver implements Driver {
     this.#rootOptions = rootOptions;
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
-    this.#sandboxed = options.config?.sandbox?.enabled === true;
+    this.#config = options.config;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
     this.#simlockHome = options.simlockHome;
     this.#afterBoot = this.#afterBootFor(options);
@@ -700,7 +700,7 @@ export class IosSimctlDriver implements Driver {
       args,
       context,
       (a) => this.#simctl.scopedArgv(a),
-      this.#sandboxed,
+      this.#config?.sandbox?.enabled === true,
     );
   }
 }
