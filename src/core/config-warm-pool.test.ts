@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MemoryFilesystem, FakeSystemStats } from "../ports/index.js";
 import { loadConfig } from "./index.js";
 import { configPath, gibibyte, createStats } from "./test-config.js";
+import { testConfig } from "./testing.js";
 
 describe("loadConfig", () => {
   it("applies a file-level warm-pool quarantine override", async () => {
@@ -21,18 +22,28 @@ describe("loadConfig", () => {
     });
   });
 
-  it("keeps the warm pool on by default and applies a file-level warmPool.enabled override", async () => {
+  it("keeps the warm pool off by default and applies a file-level warmPool.enabled override", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/home/agent/.simlock");
+    const enabledWith = async (file: unknown): Promise<boolean> => {
+      await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
+      const config = await loadConfig({ configPath, filesystem, systemStats: createStats() });
+      return config.warmPool.enabled;
+    };
+
     expect(
-      (await loadConfig({ configPath, filesystem, systemStats: createStats() })).warmPool.enabled,
-    ).toBe(true);
-
-    await filesystem.writeFileAtomic(configPath, JSON.stringify({ warmPool: { enabled: false } }));
-
-    const config = await loadConfig({ configPath, filesystem, systemStats: createStats() });
-    expect(config.warmPool.enabled).toBe(false);
-    expect(config.warmPool.quarantine.maxRetries).toBe(3);
+      [
+        await enabledWith({}),
+        await enabledWith({ warmPool: { enabled: true } }),
+        await enabledWith({ warmPool: { enabled: false } }),
+      ],
+      "no key, enabled true, enabled false",
+    ).toEqual([false, true, false]);
+    expect(testConfig().warmPool.enabled).toBe(false);
+    expect(
+      (await loadConfig({ configPath, filesystem, systemStats: createStats() })).warmPool.quarantine
+        .maxRetries,
+    ).toBe(3);
   });
 
   it("rejects a warmPool.enabled that is not a boolean", async () => {
