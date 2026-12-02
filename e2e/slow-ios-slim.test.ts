@@ -442,7 +442,7 @@ describe.skipIf(process.platform !== "darwin")(
             await expectSlim(env, excluded.mode, "a worker with only an exclude must grant slim");
             expect((await printDisabled(excluded)).has(diagnosticd)).toBe(true);
             expect(
-              await runtimeRootProcesses("diagnosticd"),
+              await runtimeRootProcesses("diagnosticd", excluded),
               "no diagnosticd runs while the excluding worker's device is booted",
             ).toEqual([]);
             await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });

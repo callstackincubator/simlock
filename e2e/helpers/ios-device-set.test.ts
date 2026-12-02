@@ -69,12 +69,6 @@ const otherLaneSim = launchdSim(
   `/var/folders/tb/x/T/simlock-e2e-other/devices/ios/${otherLaneUdid}`,
 );
 
-// why: the device the call names; the helper today takes only the binary, so the cast lets the reproduction call the scoped shape.
-const scopedRuntimeRootProcesses = runtimeRootProcesses as (
-  binary: string,
-  device: { readonly deviceSet: string; readonly udid: string },
-) => Promise<string[]>;
-
 // why: an ordering the surface cannot force: which simulators the Mac has booted beside the lease is outside any e2e test's control, so the slow lane cannot pin it.
 describe("runtimeRootProcesses", () => {
   beforeEach(() => {
@@ -91,7 +85,7 @@ describe("runtimeRootProcesses", () => {
       daemon(3101, 3100, runtime27, "diagnosticd"),
     ];
     expect(
-      await scopedRuntimeRootProcesses("diagnosticd", leased),
+      await runtimeRootProcesses("diagnosticd", leased),
       "no diagnosticd of the leased simulator",
     ).toEqual([]);
 
@@ -101,7 +95,7 @@ describe("runtimeRootProcesses", () => {
       otherWorkerSim,
       daemon(2101, 2100, runtime26, "diagnosticd"),
     ];
-    const found = await scopedRuntimeRootProcesses("diagnosticd", leased);
+    const found = await runtimeRootProcesses("diagnosticd", leased);
     expect(
       found.map((line) => line.includes("iOS 27.0.simruntime")),
       "the leased simulator's diagnosticd, and only it",
