@@ -380,18 +380,8 @@ export class SystemImages {
       for (const tag of (await this.#filesystem.readdir(apiPath)).filter(isVisibleEntry)) {
         const tagPath = `${apiPath}/${tag}`;
         for (const abi of (await this.#filesystem.readdir(tagPath)).filter(isVisibleEntry)) {
-          const path = `${tagPath}/${abi}`;
-          const properties = await readSourceProperties(this.#filesystem, path);
-          const sourceApiLevel = sourcePropertyValue(properties, "AndroidVersion.ApiLevel");
-          images.push({
-            abi,
-            apiLevel: apiMatch[1],
-            path,
-            ...(sourceApiLevel === undefined ? {} : { sourceApiLevel }),
-            tag,
-            tags: systemImageTags(properties, tag),
-            version: await systemImageVersion(this.#filesystem, path),
-          });
+          const image = await installedImageAt(this.#filesystem, apiMatch[1], tag, abi, tagPath);
+          if (image !== undefined) images.push(image);
         }
       }
     }
@@ -478,6 +468,36 @@ export function installedApiLevels(images: readonly SystemImage[]): string[] {
   );
 }
 
+async function installedImageAt(
+  filesystem: Filesystem,
+  apiLevel: string,
+  tag: string,
+  abi: string,
+  tagPath: string,
+): Promise<SystemImage | undefined> {
+  const path = `${tagPath}/${abi}`;
+  // why: the SDK's package loader knows a folder by its `package.xml`, or by a legacy
+  // `source.properties`; an interrupted download leaves only `.installer/`, which avdmanager
+  // refuses and the next `--install` takes over, so that folder is no image.
+  if (
+    !(await hasPackageFile(filesystem, `${path}/source.properties`)) &&
+    !(await hasPackageFile(filesystem, `${path}/package.xml`))
+  ) {
+    return undefined;
+  }
+  const properties = await readSourceProperties(filesystem, path);
+  const sourceApiLevel = sourcePropertyValue(properties, "AndroidVersion.ApiLevel");
+  return {
+    abi,
+    apiLevel,
+    path,
+    ...(sourceApiLevel === undefined ? {} : { sourceApiLevel }),
+    tag,
+    tags: systemImageTags(properties, tag),
+    version: await systemImageVersion(filesystem, path),
+  };
+}
+
 function isVisibleEntry(name: string): boolean {
   return !name.startsWith(".");
 }
@@ -526,6 +546,20 @@ async function readSourceProperties(
     return await filesystem.readFile(`${imagePath}/source.properties`);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * why: absent means not there (`ENOENT`) or a stray file beside the ABI folders (`ENOTDIR`). Any
+ * other failure counts the folder as an image: dropping it would send `component install` to
+ * download it again, and rejecting would let one unreadable folder hide every Android image.
+ */
+async function hasPackageFile(filesystem: Filesystem, path: string): Promise<boolean> {
+  try {
+    await filesystem.stat(path);
+    return true;
+  } catch (error: unknown) {
+    return !(isMissingPathError(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR");
   }
 }
 

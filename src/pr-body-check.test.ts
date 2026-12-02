@@ -331,7 +331,7 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     ]);
   });
 
-  it("reads a fix-check's trigger, and warns over three checks and over one extension", () => {
+  it("reads a fix-check's trigger, and warns over three checks and over four extensions", () => {
     const { dir, older } = scratchRepo();
     const task = (rounds: string) =>
       fromGitHub(
@@ -355,9 +355,10 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(
       task(`${capped}\nRound fix-check: ${older} ci\nRound fix-check: ${older}`).lines,
     ).toEqual(["pr-body: warning: the ledger has 5 checks: 1 1, 2 1, review 1, ci 1, fix-check 1"]);
-    expect(task(`Round 1: ${older}\nextension: 2`)).toEqual({
+    expect(task(`Round 1: ${older}\nextension: 4`)).toEqual({ status: 0, lines: [] });
+    expect(task(`Round 1: ${older}\nextension: 5`)).toEqual({
       status: 0,
-      lines: [expect.stringContaining("the ledger has 2 review fix-checks past the cap")],
+      lines: [expect.stringContaining("the ledger has 5 review fix-checks past the first")],
     });
     expect(task(`Round fix-check: ${older} lint`).lines).toEqual([
       expect.stringContaining("a fix-check's with its trigger"),
@@ -665,6 +666,22 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
         "pr-body: warning: #12 was seen on device; the diff is unread, so its hardware test is unchecked",
       ],
     });
+  });
+
+  it("passes a PR Dependabot opened whatever its body, and holds anyone else's body on a dependabot/ branch", () => {
+    const bump = {
+      body: "Bumps x from 1.0.0 to 2.0.0.",
+      head: { ref: "dependabot/npm_and_yarn/x-2.0.0" },
+    };
+
+    expect(fromGitHub({ ...bump, user: { login: "dependabot[bot]" } })).toEqual({
+      status: 0,
+      lines: [expect.stringContaining("Dependabot")],
+    });
+    expect(fromGitHub({ ...bump, user: { login: "someone" } }).lines).toEqual([
+      expect.stringContaining('the last line is not "*Written by an agent.*"'),
+      expect.stringContaining("no `## Review` section"),
+    ]);
   });
 
   it("takes the repo from the origin remote when GH_REPO is unset", () => {

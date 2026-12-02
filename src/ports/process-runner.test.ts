@@ -43,8 +43,12 @@ function readLog(path: string): string {
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
 
-// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
-const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
+// why: a loaded host starts a child later than any fixed wait; this child does nothing for `ms`.
+const startsLateBy = (ms: number): string =>
+  `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${String(ms)});`;
+const startsLate = startsLateBy(600);
+// why: the wait for a child to start must outlast its delay on any host, so it is not the bound under test.
+const childStartDeadlineMs = 30_000;
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -251,7 +255,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("").length).toBe(64 * 16 * 1024);
   });
 
-  it("rejects inputFailed with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
+  it("rejects inputFailed on a child that starts late with the bytes written when the input stream cannot be read to its end, and not when the child closes its stdin early", async () => {
     const runner = new NodeProcessRunner();
     const oneMiB = 1024 * 1024;
     const failingAfter = (bytes: number): ReadableStream<Uint8Array> => {
@@ -269,14 +273,20 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     };
     const drainingChild = [
       "-e",
-      "process.stdin.on('data', () => {}); setInterval(() => {}, 1_000)",
+      startsLateBy(1_200) +
+        "process.stdin.on('data', () => {}); process.stdout.write('ready'); setInterval(() => {}, 1_000)",
     ];
 
     for (const bytes of [oneMiB, 0]) {
+      let childReady = false;
       const handle = runner.spawnStreaming(process.execPath, drainingChild, {
         inputStream: failingAfter(bytes),
-        onChunk: () => {},
+        onChunk: () => {
+          childReady = true;
+        },
       });
+      // why: the 1 s bound below is for the failure to surface, not for the child to start.
+      await waitUntil(() => childReady, childStartDeadlineMs);
       const outcome = await Promise.race([
         handle.inputFailed?.catch((error: unknown) => error),
         new Promise((resolve) => setTimeout(() => resolve("no failure"), 1_000)),
@@ -310,7 +320,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(failed).toBe(false);
     expect(chunks).toBeGreaterThan(0);
-  });
+  }, 70_000);
 
   it("does not settle wait() on a child that starts late while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
     // why: The defect this guards: a paused readable never emits `close`, so the exit-to-close
@@ -369,7 +379,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(seen.join("")).toBe("before-exit-Abefore-exit-B");
   }, 10_000);
 
-  it("rejects wait() instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
+  it("rejects wait() on a child that starts late instead of silently truncating when a chunk's delivery never resolves after exit", async () => {
     // why: The deferral this handle allows for an outstanding delivery is not unbounded -- but
     // reaching that bound with a delivery still stuck must not look like a clean exit. A
     // caller that got `{ exitCode: 0 }` here would have no way to know the command's output
@@ -378,11 +388,14 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     const runner = new NodeProcessRunner({ exitDeferralCapMs: 100 });
     const seen: string[] = [];
 
+    // why: the clock starts at the first chunk, so the child's start is not part of the bound.
+    let startedAt = 0;
     const handle = runner.spawnStreaming(
       process.execPath,
-      ["-e", "process.stdout.write('stuck'); process.exit(0);"],
+      ["-e", startsLateBy(2_600) + "process.stdout.write('stuck'); process.exit(0);"],
       {
         onChunk: (_stream, chunk) => {
+          startedAt = Date.now();
           seen.push(chunk);
           return new Promise<void>(() => {
             // why: Never resolves: models a consumer (an SSE write, a socket write) whose
@@ -392,7 +405,6 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
-    const startedAt = Date.now();
     const error = await handle.wait().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ExecOutputDeliveryStalledError);
     expect((error as Error).message).toContain("still unresolved 100ms later");
@@ -424,13 +436,17 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
   });
 
-  it("settles wait() on the pipe's close, without waiting out the exit grace window", async () => {
+  it("settles wait() on the close of a late starting child's pipe, without waiting out the exit grace window", async () => {
     // why: a grace far longer than the bound below: only `close` can settle in time.
     const runner = new NodeProcessRunner({ exitGraceMs: 30_000 });
 
-    const handle = runner.spawnStreaming(process.execPath, ["-e", "process.exitCode = 4"], {
-      onChunk: () => {},
-    });
+    const handle = runner.spawnStreaming(
+      process.execPath,
+      ["-e", startsLateBy(3_200) + "process.exitCode = 4"],
+      { onChunk: () => {} },
+    );
+    // why: the 3 s bound below is for `close` to settle wait(), not for the child to start.
+    await waitUntil(() => !isAlive(handle.pid), childStartDeadlineMs);
     const outcome = await Promise.race([
       handle.wait(),
       new Promise<"not settled within 3 s">((resolve) => {
@@ -439,7 +455,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
 
     expect(outcome).toEqual({ code: 4, signal: null });
-  }, 6_000);
+  }, 40_000);
 
   it("does not crash the process when onChunk throws synchronously -- treated as a failed delivery instead", async () => {
     // why: nothing stops a transport's `onChunk` from throwing synchronously, and inside a `data`
@@ -846,23 +862,62 @@ describe("NodeProcessRunner", () => {
     },
   );
 
+  // why: the exit grace is a timer in the runner, so these two tests run it on a fake clock:
+  // a real one would also count the time a loaded host takes to start the child or the
+  // grandchild. Only `setTimeout`, `clearTimeout` and `Date` are faked; the children are real.
+  // Each grandchild exits on its own after 30 s, so a failed test leaves nothing running.
+  async function untilGraceIsArmed(): Promise<void> {
+    // why: no real-time bound: a grace that is never armed ends in vitest's own timeout, which a
+    // slow host cannot trip on a correct runner.
+    while (vi.getTimerCount() === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  async function settledAfter(handle: { wait(): Promise<unknown> }, ms: number): Promise<boolean> {
+    let settled = false;
+    void handle.wait().then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+    return settled;
+  }
+
+  function killQuietly(pid: number | undefined): void {
+    if (pid === undefined) return;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // why: Already gone by the time we get here.
+    }
+  }
+
   it("settles wait() when a detached grandchild keeps the stdio pipe open after the process exits", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const dir = mkdtempSync(join(tmpdir(), "simlock-runner-"));
     const runner = new NodeProcessRunner({ exitGraceMs: 100 });
+    // why: The child waits for the test's `go` file before it exits, so the runner has already
+    // captured the pid line when `exit` arrives. Under load `exit` can otherwise come first,
+    // and the late chunk restarts the grace window -- correct behaviour, but it moves the
+    // moment this test asserts on.
     // why: The child forks its own detached grandchild that inherits our pipe's write
-    // end, prints the grandchild's pid, then exits immediately -- reproducing the
+    // end, prints the grandchild's pid, then exits once the `go` file exists -- reproducing the
     // real defect, where a surviving grandchild silences `close` even though the
     // process wait() is meant to be waiting for is already gone.
     const handle = runner.spawn(process.execPath, [
       "-e",
       `
           const { spawn } = require("node:child_process");
-          const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
+          const grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], {
             detached: true,
             stdio: "inherit",
           });
           grandchild.unref();
           require("node:fs").writeSync(1, String(grandchild.pid) + "\\n");
-          process.exit(3);
+          setInterval(() => {
+            if (require("node:fs").existsSync(${JSON.stringify(join(dir, "go"))})) process.exit(3);
+          }, 5);
         `,
     ]);
 
@@ -870,55 +925,51 @@ describe("NodeProcessRunner", () => {
     try {
       const lines = handle.stdout[Symbol.asyncIterator]();
       grandchildPid = Number((await lines.next()).value);
-      const printedAt = Date.now();
+      writeFileSync(join(dir, "go"), "");
+      await untilGraceIsArmed();
 
-      // why: Race a generous but bounded timeout so a regression here fails as a clear
-      // assertion instead of vitest's own suite-wide test timeout.
-      const result = await Promise.race([
-        handle.wait(),
-        new Promise<never>((_resolve, reject) => {
-          setTimeout(
-            () => reject(new Error("wait() did not settle while a grandchild held stdio open")),
-            2_000,
-          ).unref();
-        }),
-      ]);
-
-      expect(result.code).toBe(3);
-      expect(Date.now() - printedAt, "settled only after the default 1 s exit grace").toBeLessThan(
-        900,
+      expect(await settledAfter(handle, 99), "settled before the 100 ms exit grace ended").toBe(
+        false,
       );
+      expect(await settledAfter(handle, 1), "wait() did not settle once the exit grace ended").toBe(
+        true,
+      );
+      expect(await handle.wait()).toMatchObject({ code: 3 });
     } finally {
-      if (grandchildPid !== undefined) {
-        try {
-          process.kill(grandchildPid, "SIGKILL");
-        } catch {
-          // why: Already gone by the time we get here.
-        }
-      }
+      vi.useRealTimers();
+      killQuietly(handle.pid);
+      killQuietly(grandchildPid);
+      rmSync(dir, { recursive: true, force: true });
     }
-  }, 4_000);
+  });
 
   it("keeps waiting while output is still arriving after the process exits", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const dir = mkdtempSync(join(tmpdir(), "simlock-runner-"));
     const runner = new NodeProcessRunner({ exitGraceMs: 300 });
     // why: same shape as above, but the pipe is still delivering when the process goes:
-    // the grandchild emits a chunk every 100ms for well over a 300ms grace window, then
-    // goes quiet. Settling on a bare post-exit timer would cut the capture off at
+    // the grandchild prints `chunk-n` once the test creates file `n`, six chunks, then goes
+    // quiet. Settling on a bare post-exit timer would cut the capture off at
     // the first chunk -- a truncated capture surfaces later as a parse error, far
     // from its cause -- so the window has to restart while output keeps arriving.
+    const grandchildSource = `
+      const { existsSync } = require("node:fs");
+      const dir = process.argv[1];
+      let n = 0;
+      setTimeout(() => process.exit(0), 30_000);
+      const t = setInterval(() => {
+        if (!existsSync(dir + "/" + n)) return;
+        console.log("chunk-" + n);
+        if (++n === 6) clearInterval(t);
+      }, 5);
+    `;
     const handle = runner.spawn(process.execPath, [
       "-e",
       `
           const { spawn } = require("node:child_process");
           const grandchild = spawn(
             process.execPath,
-            [
-              "-e",
-              // why: console.log appends its own newline, which keeps this three-deep
-              // nested source free of escape sequences that have to survive two
-              // rounds of string parsing on the way down.
-              "let n = 0; const t = setInterval(() => { console.log('chunk-' + n); if (++n === 6) { clearInterval(t); setTimeout(() => {}, 3_000); } }, 100);",
-            ],
+            ["-e", ${JSON.stringify(grandchildSource)}, ${JSON.stringify(dir)}],
             { detached: true, stdio: "inherit" },
           );
           grandchild.unref();
@@ -931,23 +982,31 @@ describe("NodeProcessRunner", () => {
     try {
       const lines = handle.stdout[Symbol.asyncIterator]();
       grandchildPid = Number((await lines.next()).value);
+      await untilGraceIsArmed();
 
-      const result = await handle.wait();
-
-      expect(result.code).toBe(0);
-      expect(result.stdout, "capture was cut off while the pipe was still delivering").toContain(
-        "chunk-5",
-      );
-    } finally {
-      if (grandchildPid !== undefined) {
-        try {
-          process.kill(grandchildPid, "SIGKILL");
-        } catch {
-          // why: Already gone by the time we get here.
-        }
+      for (let n = 0; n < 6; n++) {
+        writeFileSync(join(dir, String(n)), "");
+        expect((await lines.next()).value).toBe(`chunk-${String(n)}`);
+        const settledEarly = await settledAfter(handle, 300);
+        expect(settledEarly, `capture was cut off after chunk-${String(n)}`).toBe(false);
       }
+      expect(await settledAfter(handle, 299), "settled before a quiet exit grace ended").toBe(
+        false,
+      );
+      expect(
+        await settledAfter(handle, 1),
+        "wait() did not settle once the output stopped for the exit grace",
+      ).toBe(true);
+      const result = await handle.wait();
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("chunk-5");
+    } finally {
+      vi.useRealTimers();
+      killQuietly(handle.pid);
+      killQuietly(grandchildPid);
+      rmSync(dir, { recursive: true, force: true });
     }
-  }, 8_000);
+  });
 });
 
 describe("NodeProcessRunner: line ends", () => {
@@ -999,13 +1058,19 @@ describe("NodeProcessRunner: line ends", () => {
     },
   );
 
-  it("yields a \\r-ended line while the process is still running", async () => {
+  it("yields a \\r-ended line of a process that starts late while it is still running", async () => {
     const handle = new NodeProcessRunner().spawn(
       process.execPath,
-      ["-e", "process.stdout.write('10%\\r'); setTimeout(() => undefined, 30000)"],
+      [
+        "-e",
+        startsLateBy(2_200) +
+          "process.stdout.write('10%\\r'); process.stderr.write('started\\n'); setTimeout(() => undefined, 30000)",
+      ],
       { lineEnd: "carriage-return-too" },
     );
     const iterator = handle.stdout[Symbol.asyncIterator]();
+    // why: the 2 s bound below is for the line to arrive, not for the child to start.
+    await handle.stderr[Symbol.asyncIterator]().next();
     let timer: NodeJS.Timeout | undefined;
     const noLineYet = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve("no line within 2 s"), 2_000);
