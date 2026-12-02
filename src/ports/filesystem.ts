@@ -704,17 +704,7 @@ export class MemoryFilesystem implements Filesystem {
     const moved = this.#rawEntryAt(from);
     const occupant = this.#entries.get(to);
 
-    if (occupant !== undefined) {
-      // why: POSIX replaces a file with a file in one step, as the real adapter's rename does.
-      const replacesFile = occupant.kind === "file" && moved.kind === "file";
-      if (!replacesFile && (occupant.kind !== "directory" || moved.kind !== "directory")) {
-        throw errnoError("ENOTDIR", `Not a directory: ${to}`);
-      }
-
-      if (!replacesFile && (await this.readdir(to)).length > 0) {
-        throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
-      }
-    }
+    if (occupant !== undefined) await this.#requireReplaceable(to, occupant, moved);
 
     this.#requireDirectory(parentPath(to));
     const prefix = `${from}/`;
@@ -733,6 +723,21 @@ export class MemoryFilesystem implements Filesystem {
         entryPath === from ? to : joinMemoryPath(to, entryPath.slice(prefix.length)),
         entry,
       );
+    }
+  }
+
+  // why: POSIX replaces a file with a file in one step, as the real adapter's rename does; a folder takes only an empty folder.
+  async #requireReplaceable(
+    to: string,
+    occupant: { readonly kind: string },
+    moved: { readonly kind: string },
+  ): Promise<void> {
+    if (occupant.kind === "file" && moved.kind === "file") return;
+    if (occupant.kind !== "directory" || moved.kind !== "directory") {
+      throw errnoError("ENOTDIR", `Not a directory: ${to}`);
+    }
+    if ((await this.readdir(to)).length > 0) {
+      throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
     }
   }
 

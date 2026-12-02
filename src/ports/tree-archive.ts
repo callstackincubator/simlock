@@ -96,15 +96,17 @@ function checkEntry(name: string, type: string | null | undefined): void {
 
 const MAX_LINK_HOPS = 40;
 
+function targetLeadsOut(target: string): boolean {
+  return target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
+}
+
 // why: a link target is read as the machine unpacking it reads it, one segment at a time, so a segment that is another link of the folder is followed to where it points; `\` and a drive letter lead out on Windows.
 function linkStaysInside(
   links: ReadonlyMap<string, string>,
   folder: string,
   linkname: string,
 ): boolean {
-  const leadsOut = (target: string) =>
-    target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
-  if (leadsOut(linkname)) return false;
+  if (targetLeadsOut(linkname)) return false;
   const stack = folder === "." || folder === "" ? [] : folder.split("/");
   const pending = linkname.split("/");
   let hops = 0;
@@ -118,7 +120,7 @@ function linkStaysInside(
     const through = links.get(stack.join("/"));
     if (through === undefined) continue;
     hops += 1;
-    if (hops > MAX_LINK_HOPS || leadsOut(through)) return false;
+    if (hops > MAX_LINK_HOPS || targetLeadsOut(through)) return false;
     stack.pop();
     pending.unshift(...through.split("/"));
   }
@@ -174,6 +176,17 @@ type PackedEntry =
     }
   | { readonly kind: "directory"; readonly name: string }
   | { readonly kind: "symlink"; readonly name: string; readonly target: string };
+
+// why: whether a link leads out depends on the other links, so it is decided once the whole folder is listed, before a byte is sent.
+function keptEntries(entries: readonly PackedEntry[], links: "refuse" | "skip"): PackedEntry[] {
+  const targets = new Map<string, string>();
+  for (const entry of entries) if (entry.kind === "symlink") targets.set(entry.name, entry.target);
+  const escaping = escapingLinks(targets);
+  if (escaping[0] !== undefined && links === "refuse") {
+    throw new TreeEntryError(escaping[0], "is a link that leads outside the folder");
+  }
+  return entries.filter((entry) => entry.kind !== "symlink" || !escaping.includes(entry.name));
+}
 
 /** why: `tar-stream` loads on the first call, so a command that never moves a folder never loads it. */
 export class NodeTreeArchive implements TreeArchive {
@@ -270,19 +283,7 @@ export class NodeTreeArchive implements TreeArchive {
     const entries: PackedEntry[] = [];
     const prefix = options.top ? basename(path) : "";
     for await (const entry of this.#folder(path, prefix, options, counted)) entries.push(entry);
-    // why: whether a link leads out depends on the other links, so it is decided once the whole folder is listed, before a byte is sent.
-    const links = new Map<string, string>();
-    for (const entry of entries) if (entry.kind === "symlink") links.set(entry.name, entry.target);
-    const escaping = new Set(escapingLinks(links));
-    if (escaping.size > 0 && options.links === "refuse") {
-      throw new TreeEntryError(
-        [...escaping][0] as string,
-        "is a link that leads outside the folder",
-      );
-    }
-    for (const entry of entries) {
-      if (entry.kind !== "symlink" || !escaping.has(entry.name)) yield entry;
-    }
+    yield* keptEntries(entries, options.links);
   }
 
   async *#folder(

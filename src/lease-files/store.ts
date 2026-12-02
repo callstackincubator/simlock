@@ -325,17 +325,7 @@ export class LeaseFolders {
           silenceMs: this.#limits.silenceMs,
         }),
       );
-      for (const held of sameName(await this.#names(grant, true), name)) {
-        // why: the rename replaces a file of the exact name in one step, so the name never answers 404 in between.
-        if (
-          kind === "file" &&
-          held === name &&
-          (await filesystem.lstat(join(folder, held))).kind === "file"
-        ) {
-          continue;
-        }
-        await filesystem.rm(join(folder, held));
-      }
+      await this.#clearName(grant, folder, name, kind);
       if (state.ended) throw unknownLease(grant);
       await filesystem.rename(temporary, join(folder, name));
       return { name, size };
@@ -344,6 +334,23 @@ export class LeaseFolders {
       throw error;
     } finally {
       state.uploads.delete(upload);
+    }
+  }
+
+  // why: the rename replaces a file of the exact name in one step, so the name never answers 404 in between; every other spelling, and a folder, goes first.
+  async #clearName(
+    grant: LeaseFilesGrant,
+    folder: string,
+    name: string,
+    kind: "file" | "folder",
+  ): Promise<void> {
+    const { filesystem } = this.#deps;
+    for (const held of sameName(await this.#names(grant, true), name)) {
+      const replacedByRename =
+        kind === "file" &&
+        held === name &&
+        (await filesystem.lstat(join(folder, held))).kind === "file";
+      if (!replacedByRename) await filesystem.rm(join(folder, held));
     }
   }
 
