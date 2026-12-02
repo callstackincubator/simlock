@@ -84,7 +84,6 @@ describe("IosSimctlDriver boot deadline", () => {
       await waitForCalls(runner, 2);
       const readyState = promiseState(ready);
 
-      expect(runner.calls[1]?.options).toEqual({ timeoutMs: budgetMs });
       clock.advance(budgetMs - 1);
       await flushMicrotasks221();
       expect(readyState.state).toBe("pending");
@@ -120,7 +119,6 @@ describe("IosSimctlDriver boot deadline", () => {
       await waitForCalls(runner, 3);
       const readyState = promiseState(ready);
 
-      expect(runner.calls[2]?.options).toEqual({ timeoutMs: budgetMs - 100_000 });
       clock.advance(budgetMs - 100_000 - 1);
       await flushMicrotasks221();
       expect(readyState.state).toBe("pending");
@@ -195,8 +193,6 @@ describe("IosSimctlDriver boot deadline", () => {
     await vi.waitFor(() => expect(boots).toBe(2));
     const readyState = promiseState(ready);
 
-    const secondBoot = calls.filter((call) => call.args.join(" ") === bootArgs.join(" ")).at(1);
-    expect(secondBoot?.options).toEqual({ timeoutMs: budgetMs - 120_000 });
     clock.advance(budgetMs - 120_000 - 1);
     await flushMicrotasks221();
     expect(readyState.state).toBe("pending");

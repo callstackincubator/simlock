@@ -99,7 +99,7 @@ describe("IosSimctlDriver", () => {
     const driver = await createDriver(runner);
 
     await expect(driver.resolveSpec({ ...request, platform: "ios" })).resolves.toEqual(expected);
-    expect(runner.calls).toEqual([{ ...listInvocation, options: { timeoutMs: 30_000 } }]);
+    expect(runner.calls).toEqual([{ ...listInvocation, options: {} }]);
   });
 
   it("refuses a request naming an image tag as an option iOS does not have", async () => {

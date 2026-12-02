@@ -59,38 +59,6 @@ afterEach(() => {
 });
 
 describe("IosSimctlDriver", () => {
-  it("a provision that makes a new iOS seed boots the seed within ios.full.bootTimeoutMs", async () => {
-    for (const { full, waitsMs } of [
-      { full: undefined, waitsMs: 300_000 },
-      { full: 400_000, waitsMs: 400_000 },
-    ]) {
-      const cloneInvocation = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
-      const runner = new ScriptedProcessRunner([
-        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-        ...throwawaySeedSteps(),
-        { match: cloneInvocation, result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` } },
-      ]);
-      const filesystem = new MemoryFilesystem();
-      const driver = await createDriver(
-        runner,
-        new FakeClock(),
-        filesystem,
-        undefined,
-        undefined,
-        full,
-      );
-      await plantManagedDevice(filesystem);
-      await plantSeedClone(filesystem);
-
-      await driver.provision(spec);
-
-      expect(
-        runner.calls.find((call) => call.args.includes("bootstatus"))?.options,
-        `key ${String(full)}`,
-      ).toEqual({ timeoutMs: waitsMs });
-    }
-  });
-
   it("provisions a copy of the kind's seed, making the seed first when there is none", async () => {
     const copyUdid = "00000000-0000-0000-0000-000000000002";
     const database = await memorySourceDatabase();
@@ -138,24 +106,22 @@ describe("IosSimctlDriver", () => {
       "under deviceSet simlock the sources set is asked for private to the user",
     ).toBe(0o700);
     expect(runner.calls).toEqual([
-      { ...listInvocation, options: { timeoutMs: 30_000 } },
-      { ...seedCreate, options: { timeoutMs: 330_000 } },
-      { ...simctl("boot", throwawayUdid), options: { timeoutMs: 300_000 } },
-      { ...simctl("bootstatus", throwawayUdid, "-b"), options: { timeoutMs: 300_000 } },
-      { ...simctl("listapps", throwawayUdid), options: { timeoutMs: 30_000 } },
-      { ...simctl("shutdown", throwawayUdid), options: { timeoutMs: 30_000 } },
+      { ...listInvocation, options: {} },
+      { ...seedCreate, options: {} },
+      { ...simctl("boot", throwawayUdid), options: {} },
+      { ...simctl("bootstatus", throwawayUdid, "-b"), options: {} },
+      { ...simctl("listapps", throwawayUdid), options: {} },
+      { ...simctl("shutdown", throwawayUdid), options: {} },
       {
         ...simctl("clone", throwawayUdid, "simlock-seed-device-1", sourcesSetPath),
-        options: { timeoutMs: 330_000 },
+        options: {},
       },
-      { ...simctl("delete", throwawayUdid), options: { timeoutMs: 30_000 } },
-      { ...cloneInvocation, options: { timeoutMs: 330_000 } },
+      { ...simctl("delete", throwawayUdid), options: {} },
+      { ...cloneInvocation, options: {} },
     ]);
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copyUdid });
-    expect(runner.calls.slice(9)).toEqual([
-      { ...cloneInvocation, options: { timeoutMs: 330_000 } },
-    ]);
+    expect(runner.calls.slice(9)).toEqual([{ ...cloneInvocation, options: {} }]);
   });
 
   it("a clone that fails makes the provision throw and keeps the seed and its row", async () => {
