@@ -57,7 +57,7 @@ import {
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
-import { JailBoot } from "./jail-boot.js";
+import { JailBoot, type JailedBoot } from "./jail-boot.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
@@ -440,9 +440,19 @@ export class IosSimctlDriver implements Driver {
       options.purpose === "prepare",
       jailed?.environment,
     );
-    if (jailed !== undefined) await this.#jailBoot?.verify(data.udid, jailed);
+    if (jailed !== undefined) await this.#verifyJailed(data.udid, jailed);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: a simulator the sandbox did not take is shut down before the boot fails, so no booted simulator is left without it (ADR 0103 §2). */
+  async #verifyJailed(udid: string, jailed: JailedBoot): Promise<void> {
+    try {
+      await this.#jailBoot?.verify(udid, jailed);
+    } catch (error: unknown) {
+      await this.#simctl.bestEffortShutdown(udid);
+      throw error;
+    }
   }
 
   /**

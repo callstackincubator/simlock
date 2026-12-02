@@ -147,7 +147,10 @@ export class JailBoot {
       JAIL_COMMAND_TIMEOUT_MS,
     );
     if (outcome.kind === "finished" && outcome.result.code === 0) return;
-    const detail = outcome.kind === "finished" ? firstLine(outcome.result.stderr) : "";
+    const detail =
+      outcome.kind === "finished"
+        ? firstLine(outcome.result.stderr)
+        : "simlock-jail did not answer in 10 s";
     throw new DriverCrashError(`the sandbox did not take on ${udid}: ${detail}`);
   }
 
