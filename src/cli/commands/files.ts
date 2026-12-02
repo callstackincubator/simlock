@@ -178,7 +178,9 @@ async function transfer<T>(
   try {
     return await work({ signal: controller.signal, watch });
   } catch (error: unknown) {
-    if (isSimlockError(error) || isLocalFileError(error)) throw error;
+    if (isSimlockError(error) || isLocalFileError(error) || error instanceof TreeEntryError) {
+      throw error;
+    }
     throw unreachable(
       folder.origin,
       silent
@@ -275,14 +277,20 @@ async function runPutFolder(
     throw entryFailure(path, error);
   });
   const folder = await folderOf(context, leaseFlag);
-  return transfer(environment, folder, async (active) => {
-    const answered = await send(environment, folder, active, {
-      body: environment.archive.pack(local.absolute, { links: "refuse", top: false }),
-      method: "PUT",
-      url: `${fileRoute(folder, name)}/folder`,
+  try {
+    return await transfer(environment, folder, async (active) => {
+      const answered = await send(environment, folder, active, {
+        body: environment.archive.pack(local.absolute, { links: "refuse", top: false }),
+        method: "PUT",
+        url: `${fileRoute(folder, name)}/folder`,
+      });
+      return printStored(environment, folder, answered);
     });
-    return printStored(environment, folder, answered);
-  });
+  } catch (error: unknown) {
+    // why: an entry that fails while the tar is sent leaves the exit code at 1, and names the folder like the check before it.
+    if (error instanceof TreeEntryError) throw new Error(`${path}: ${error.message}`);
+    throw error;
+  }
 }
 
 // why: an entry the walk refuses is a usage error; what else fails there is this machine's disk.

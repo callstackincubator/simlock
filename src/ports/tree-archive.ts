@@ -178,6 +178,8 @@ export class NodeTreeArchive implements TreeArchive {
         size: file.size,
         type: "file",
       });
+      // why: a failure of the walk destroys the archive, and its open entry then raises the same error; the archive's own stream carries it to the reader.
+      sink.on("error", () => undefined);
       let sent = 0;
       if (file.size > 0) {
         for await (const chunk of file.read({ end: file.size - 1, start: 0 })) {
