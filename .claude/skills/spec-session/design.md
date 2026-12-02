@@ -13,12 +13,22 @@ until this stage is done.
    PR one agent can land, about ten Behaviours rows and twenty modules at
    most. A small feature is one task. Task cells hold `T1`, `T2`. A row
    that claims "every", "any", an order or one write names the cases that
-   prove it; a claim an existing test already proves names that test.
+   prove it; a claim an existing test already proves names that test. The
+   seam names the helper or test (`path:line`) that brings the system to
+   each case's starting state. A state no existing test reaches is reached
+   once, in a throwaway test run now; one it cannot reach gets another seam,
+   or the helper becomes a row.
 3. Stored state, Interfaces and Existing code, as each template comment
    says. Fill Existing code by searching for the state and the code paths
    the feature changes, not for names. Open every line you cite. For each
    value a row sends to another module, process or tool, open the line
-   that accepts it and check the value passes.
+   that accepts it and check the value passes. What a row rests on about
+   another tool, the OS or a runtime (a reply's shape, whose id it keeps,
+   what outlives a restart) is run, not read: the row cites the command
+   and the line it printed. A call the product will make runs with the
+   values it will send, refused and repeated calls included, and the
+   captured replies are what the tests' fake answers. What cannot run here
+   or in CI goes under Open questions.
 4. Walk each Behaviours row through the code: its entry point, each
    function that must change, each thing it needs from another task. What
    it needs is a row; add the ones the walk finds. A point you cannot
@@ -69,8 +79,11 @@ touch. When all have reported:
    interview round, then fold the answers into the rows.
 3. Post the body. `SendMessage` each checker that reported a blocking
    finding `recheck` and the diff of the body, nothing else. Fix what it
-   reports and send that diff once more. A finding still open after that
-   goes into the approval, not into another fix.
+   reports and send that diff once more.
+4. When the rechecks end, start one new `spec-checker`, `#<N> design
+   build`, on the body as posted: a recheck reads only what a fix changed.
+   Steps 1 to 3 for what it reports, with no second fresh check. A finding
+   still open after that goes into the approval, not into another fix.
 
 Notes never start a round: fix one when the fix is one row and decides
 nothing.

@@ -163,7 +163,8 @@ is open, done means closed as completed.
    feature's design against the code before any task exists, and the
    tasks against the design before they get `task:ready`; the spec
    session fixes what they report, and the same checker rechecks only
-   what the fix changed. Before the tasks are written the maintainer
+   what the fix changed. A new one then checks the whole design once more.
+   Before the tasks are written the maintainer
    approves the feature, its design and its ADRs once, when a new ADR or a
    `Decision: yes` finding is left; otherwise the session posts its summary
    and goes on. A later finding that needs a decision goes back to them.
@@ -233,8 +234,8 @@ is open, done means closed as completed.
 14. **Review before ready.** Every PR starts in draft and leaves it only
     after [the review protocol](../REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
-    at most one full round, one targeted round 2, one fix-check and the
-    protocol's one extension. A PR with an open blocking finding or an
+    at most one full round, one targeted round 2 and the fix-checks the
+    protocol's cap allows. A PR with an open blocking finding or an
     incomplete assessment at the cap stays in draft for the maintainer.
 
 15. **An agent merges only through the gate, and a feature merges as one

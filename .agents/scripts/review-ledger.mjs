@@ -13,8 +13,8 @@
 // The comment: one `Round <r>: <full sha>` line per --round, in the order given (a short sha is
 // expanded). <r> is 1, 2 or `fix-check:<trigger>`, the trigger being what the checked commits
 // answered: `review` findings, red `ci`, a `merge` of the base or a `hardware` loop; its line is
-// `Round fix-check: <full sha> <trigger>`. Each review fix-check after the first is one past
-// the cap (REVIEW.md), counted on a line `extension: <n>`. Then what
+// `Round fix-check: <full sha> <trigger>`. The review fix-checks after the
+// first (REVIEW.md, the cap) are counted on a line `extension: <n>`. Then what
 // `review-metrics.mjs --pr <pr> --issue <n> --findings <file>` prints, in a code block, then
 // the findings file in a `json` code block, then `*Written by an agent.*`. It refuses (exit 2,
 // nothing posted) a sha that is no commit after fetching the PR's head, a fix-check with no
