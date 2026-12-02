@@ -70,6 +70,15 @@ function show(value: unknown): string {
   return typeof value === "string" ? JSON.stringify(value) : String(value);
 }
 
+// why: the refusal quotes the url so the user sees which one it was, but the username and password go; this works on the text, so a url that does not parse is covered too.
+function showUrl(value: unknown): string {
+  const text = String(value);
+  const at = text.lastIndexOf("@");
+  if (at === -1) return show(value);
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.exec(text)?.[0] ?? "";
+  return show(`${scheme}${text.slice(at + 1)}`);
+}
+
 function fail(message: string): never {
   throw new Error(`simlockDevices: ${message}`);
 }
@@ -91,10 +100,10 @@ function checkUrl(value: unknown): string {
     typeof value !== "string" ||
     (parsed?.protocol !== "http:" && parsed?.protocol !== "https:")
   ) {
-    fail(`url must be an http(s) URL of the simlock gateway or worker; got ${show(value)}`);
+    fail(`url must be an http(s) URL of the simlock gateway or worker; got ${showUrl(value)}`);
   }
   const url = stripTrailingSlashes(value);
-  if (url.endsWith("/v1")) fail(`url must not end in /v1; got ${show(value)}`);
+  if (url.endsWith("/v1")) fail(`url must not end in /v1; got ${showUrl(value)}`);
   return url;
 }
 

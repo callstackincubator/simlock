@@ -26,6 +26,8 @@ export interface SeededLease {
   readonly id: string;
   readonly deviceId: string;
   readonly deadlineInMs: number;
+  /** why: a renew moves the deadline this far from the clock, so a test can start the lease's clock after the daemon is up. */
+  readonly ttlMs?: number;
 }
 
 export const READY: PhysicalSeed = {
@@ -115,7 +117,7 @@ export async function seedPhysicalState(
             PHYSICAL_AGENT,
             PHYSICAL_AGENT,
             now - 60_000,
-            600_000,
+            lease.ttlMs ?? 600_000,
             now + lease.deadlineInMs,
             now - 60_000,
           );
