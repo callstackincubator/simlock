@@ -1,11 +1,16 @@
 import { resolve } from "node:path";
 
-import type { ProcessResult } from "../../ports/index.js";
-import { MemoryFilesystem, ScriptedProcessRunner, type Filesystem } from "../../ports/index.js";
-import { FakeClock } from "../../ports/index.js";
+import {
+  FakeClock,
+  FakeProcessTable,
+  MemoryFilesystem,
+  ScriptedProcessRunner,
+  type Filesystem,
+  type ProcessResult,
+} from "../../ports/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
-import { deviceRoot, instanceId } from "./test-slim.js";
+import { deviceRoot, driverData, instanceId, plantManagedDevice, simctl } from "./test-slim.js";
 
 // why: the fixtures of the sandboxed driver's tests (ADR 0103), shared by the files that start and boot one.
 
@@ -45,6 +50,13 @@ export async function plantJailFiles(
   for (const file of files) await filesystem.writeFileAtomic(`${jailDirectory}/${file}`, "x");
 }
 
+export const jail = {
+  baseEnvironment: { PATH: "/usr/bin" },
+  directory: jailDirectory,
+  home: "/Users/worker",
+  leaseFilesRoot: "/data/lease-files",
+};
+
 export const sandboxedConfig = { sandbox: { enabled: true, reversePorts: [8081, 3000] } };
 
 /** why: starts the driver the way the daemon does, with the sandbox on unless a test says otherwise. */
@@ -61,9 +73,94 @@ export async function startSandboxed(
     filesystem,
     idGenerator: { generate: () => "device-1" },
     instanceId,
-    jail: { baseEnvironment: { PATH: "/usr/bin" }, directory: jailDirectory },
+    jail,
     processRunner: runner,
     simlockHome,
     ...extra,
   });
+}
+
+export const udid = driverData.udid;
+export const jailFolder = `${simlockHome}/jail/${udid}`;
+export const deviceFolder = `${deviceRoot}/${udid}`;
+export const runtimeRoot = "/Runtimes/iOS-26-5/RuntimeRoot";
+export const launchdProgram = `${runtimeRoot}/sbin/launchd_sim`;
+export const xcodeContents = "/Applications/Xcode.app/Contents";
+export const baseProfile = "BASE-PROFILE\n";
+
+/** why: the compiled-profile values `simlock-jail compile` is given for the simulator `udid`, in the order `profile.sb` lists them. */
+export function compileValues(token = "device"): string[] {
+  return [
+    `UDID=${udid}`,
+    `TOKEN=${token}`,
+    `DEVICE=${deviceFolder}`,
+    `RUNTIME=${runtimeRoot}`,
+    `LIBRARY=${jailDirectory}/libsimlock-jail.dylib`,
+    `HOME=${jail.home}`,
+    `XCODE=${xcodeContents}`,
+    `JAIL=${jailFolder}`,
+    `LEASE_FILES=${jail.leaseFilesRoot}`,
+  ];
+}
+
+/** why: a worker's files as a sandboxed boot reads them: the build's jail files, the simulator's folder, its runtime and Xcode. */
+export async function plantBootFiles(filesystem: MemoryFilesystem): Promise<void> {
+  await plantJailFiles(filesystem);
+  await filesystem.writeFileAtomic(`${jailDirectory}/profile.sb`, baseProfile);
+  await plantManagedDevice(filesystem);
+  await filesystem.mkdirp(`${runtimeRoot}/sbin`);
+  await filesystem.writeFileAtomic(launchdProgram, "x");
+  await filesystem.mkdirp(jail.home);
+  await filesystem.mkdirp(xcodeContents);
+}
+
+export function catalogListed() {
+  const stdout = JSON.stringify({
+    devicetypes: [],
+    runtimes: [
+      {
+        identifier: driverData.runtimeId,
+        isAvailable: true,
+        name: "iOS 26.5",
+        runtimeRoot,
+        supportedDeviceTypes: [],
+        version: "26.5",
+      },
+    ],
+  });
+  return {
+    match: { command: "xcrun", args: simctl("list", "-j", "devicetypes", "runtimes").args },
+    result: done(stdout),
+  };
+}
+
+/** why: the root `launchd_sim` of the simulator, a process of its own and one of another's, as `ps` shows them. */
+export function plantProcesses(table: FakeProcessTable): void {
+  table.set([
+    {
+      command: `${launchdProgram} ${deviceFolder}/data/var/run/launchd_bootstrap.plist`,
+      cpuSeconds: 0,
+      pid: 500,
+      ppid: 1,
+    },
+    { command: "/System/backboardd", cpuSeconds: 0, pid: 501, ppid: 500 },
+    { command: "/bin/other", cpuSeconds: 0, pid: 900, ppid: 1 },
+  ]);
+}
+
+export function lsofCalls(...pids: readonly number[]) {
+  return {
+    match: { command: "lsof", args: ["-a", "-d", "txt", "-Fpn", "-p", pids.join(",")] },
+    result: done(pids.map((pid) => `p${String(pid)}\nftxt\nn${launchdProgram}\n`).join("")),
+  };
+}
+
+export function checkCall(code = 0, stderr = "", ...pids: readonly number[]) {
+  return {
+    match: {
+      command: `${jailDirectory}/simlock-jail`,
+      args: ["check", ...(pids.length === 0 ? ["500", "501"] : pids.map(String))],
+    },
+    result: done("", code, stderr),
+  };
 }

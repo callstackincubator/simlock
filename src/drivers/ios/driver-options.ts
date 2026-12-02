@@ -44,7 +44,14 @@ export interface IosSimctlDriverOptions {
   // why: where launchd_sim keeps each simulator's overrides folder; a test points it elsewhere.
   readonly launchdOverridesRoot?: string;
   /** why: where the build put the sandbox's files (`dist/jail/`) and the environment its programs run with; with none given a sandboxed worker refuses iOS (`missing-files`). */
-  readonly jail?: { readonly directory: string; readonly baseEnvironment: NodeJS.ProcessEnv };
+  readonly jail?: {
+    readonly directory: string;
+    readonly baseEnvironment: NodeJS.ProcessEnv;
+    /** why: the home folder of the user the worker runs as, which the profile lets a simulator read agent-device's runner from. */
+    readonly home: string;
+    /** why: where every lease's folder lives (`<dataDir>/lease-files`), which the profile lets a granted simulator read. */
+    readonly leaseFilesRoot: string;
+  };
   readonly onSlimmed?: (fact: SlimmedFact) => void;
   readonly onSlimSkipped?: (fact: SlimSkippedFact) => void;
   /** why: the driver's own keys of the `ios` config section; with no `slim` the driver slims nothing, with no `simulator` it keeps audio on and opens no window. */
