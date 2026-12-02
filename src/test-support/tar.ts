@@ -1,7 +1,9 @@
 // why: tests build the tars a caller sends without the package the port loads, so a test of the port's reading does not use the port's own writer.
 export interface TarFixtureEntry {
   readonly name: string;
-  readonly type?: "file" | "directory" | "symlink" | "hardlink" | "fifo" | "device";
+  readonly type?: "file" | "directory" | "symlink" | "hardlink" | "fifo" | "device" | "global";
+  /** why: Android's `tar` writes a long name as a GNU `././@LongLink` entry, not a pax record. */
+  readonly gnu?: boolean;
   readonly content?: string;
   readonly mode?: number;
   readonly linkname?: string;
@@ -46,13 +48,23 @@ const TYPEFLAG = {
   directory: "5",
   fifo: "6",
   file: "0",
+  global: "g",
   hardlink: "1",
   symlink: "2",
 } as const;
 
-function paxHeader(path: string): Buffer[] {
+function gnuLongName(name: string): Buffer[] {
+  const body = Buffer.from(`${name}\0`);
+  return [
+    header("././@LongLink", "L", body.length, 0o644, ""),
+    body,
+    Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK),
+  ];
+}
+
+function paxHeader(path: string, flag = "x", key = "path"): Buffer[] {
   const record = (() => {
-    const text = ` path=${path}\n`;
+    const text = ` ${key}=${path}\n`;
     let length = Buffer.byteLength(text) + 1;
     while (String(length).length + Buffer.byteLength(text) !== length) {
       length = String(length).length + Buffer.byteLength(text);
@@ -60,7 +72,7 @@ function paxHeader(path: string): Buffer[] {
     return Buffer.from(`${String(length)}${text}`);
   })();
   return [
-    header("PaxHeader", "x", record.length, 0o644, ""),
+    header("PaxHeader", flag, record.length, 0o644, ""),
     record,
     Buffer.alloc((BLOCK - (record.length % BLOCK)) % BLOCK),
   ];
@@ -71,12 +83,17 @@ export function tarOf(entries: readonly TarFixtureEntry[]): Uint8Array<ArrayBuff
   const parts: Buffer[] = [];
   for (const entry of entries) {
     const type = entry.type ?? "file";
+    // why: a pax global header carries no entry of its own; macOS's `tar` writes one first when asked for pax.
+    if (type === "global") {
+      parts.push(...paxHeader(entry.name, "g", "comment"));
+      continue;
+    }
     const body = Buffer.from(type === "file" ? (entry.content ?? "") : "", "utf8");
     const typeflag = TYPEFLAG[type];
     const mode = entry.mode ?? (type === "file" ? 0o644 : 0o755);
     // why: a name over 100 bytes goes in a pax `path` record, as macOS's `tar` writes it.
     const long = Buffer.byteLength(entry.name) > 100;
-    if (long) parts.push(...paxHeader(entry.name));
+    if (long) parts.push(...(entry.gnu === true ? gnuLongName(entry.name) : paxHeader(entry.name)));
     parts.push(
       header(long ? "long-name" : entry.name, typeflag, body.length, mode, entry.linkname ?? ""),
     );

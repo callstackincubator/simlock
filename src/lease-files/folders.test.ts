@@ -88,6 +88,12 @@ describe("a folder put to a lease's files", () => {
       { linkname: "t", name: "l", type: "symlink" },
       { linkname: "../t", name: "d/up", type: "symlink" },
     ]);
+    const longPath = `${"p".repeat(60)}/${"q".repeat(60)}/file.txt`;
+    const pax = await putTar("pax", [
+      { name: "pax_global_header", type: "global" },
+      { content: "long", name: longPath },
+    ]);
+    const gnu = await putTar("gnu", [{ content: "long", gnu: true, name: longPath }]);
     const empty = await put("empty-tar", tarOf([]));
     await putTar("again", [{ content: "old", name: "old.txt" }]);
     const replacedFolder = await putTar("again", [{ content: "new", name: "new.txt" }]);
@@ -113,6 +119,10 @@ describe("a folder put to a lease's files", () => {
     expect(linked.status).toBe(201);
     expect(await filesystem.readlink(await at("linked/l"))).toBe("t");
     expect(await filesystem.readFile(await at("linked/d/up"))).toBe("t");
+    expect(pax.status).toBe(201);
+    expect(await filesystem.readFile(await at(`pax/${longPath}`))).toBe("long");
+    expect(gnu.status).toBe(201);
+    expect(await filesystem.readFile(await at(`gnu/${longPath}`))).toBe("long");
     expect(empty.status).toBe(201);
     expect(await empty.json()).toEqual({ kind: "folder", name: "empty-tar", size: 0 });
     expect(await filesystem.readdir(await at("empty-tar"))).toEqual([]);
