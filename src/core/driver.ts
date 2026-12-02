@@ -146,6 +146,8 @@ export interface ObservedMark {
 export interface ObservedDevice extends DriverDevice {
   readonly runState: ObservedRunState;
   readonly mark?: ObservedMark;
+  /** why: ADR 0103 §3: set by a sandboxed worker's driver for a running simulator, `false` only when its check ran and failed; a lease on such a device is lost. */
+  readonly sandboxed?: boolean;
 }
 
 export interface DriverReality {
