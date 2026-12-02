@@ -226,8 +226,8 @@ for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
 `swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
 build, or lost a slice, is left out with a warning, and the profile ships only
 beside both. The release job fails when `dist/jail/` lacks one of the three or the
-tarball does. Nothing in the driver uses them yet: the three files are the
-whole sandbox, and booting a simulator under it is done by hand.
+tarball does. The iOS driver uses them on a worker with `ios.sandbox.enabled` (ADR 0103):
+it compiles a profile per simulator and boots with the jail's keys.
 
 All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
 the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
