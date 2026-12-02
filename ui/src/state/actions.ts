@@ -123,7 +123,7 @@ export function useActions(): Actions {
       if (opened.form === undefined) await send(opened);
       else if (opened.form === "setting" && opened.edit !== undefined) {
         const { edit } = opened;
-        await setting(edit, (input) => send(settingWrite(opened, edit.key, input)));
+        await setting(edit, (input) => send(settingWrite(opened, edit, input)));
       } else {
         enrolOpen.set(opened.itemKey, (enrolOpen.get(opened.itemKey) ?? 0) + 1);
         try {

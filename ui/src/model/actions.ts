@@ -74,6 +74,8 @@ export interface SettingEditSpec {
   // why: a secret is never shown, so its field starts empty and an empty one is not a value to send.
   readonly secret: boolean;
   readonly initial: string;
+  // why: a change that can cut the console off asks first; what it asks depends on what is sent.
+  readonly confirmFor: (input: SettingInput) => ActionConfirm | undefined;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
 
@@ -509,7 +511,16 @@ export function inboxActions(
 export type SettingInput = { readonly value: unknown } | { readonly useDefault: true };
 
 // why: the write a submitted setting dialog sends: PATCH with the one key and what was typed there.
-export function settingWrite(action: ItemAction, key: string, input: SettingInput): ItemAction {
+export function settingWrite(
+  action: ItemAction,
+  edit: SettingEditSpec,
+  input: SettingInput,
+): ItemAction {
   const { edit: _edit, form: _form, ...write } = action;
-  return { ...write, body: { [key]: "useDefault" in input ? null : input.value } };
+  const confirm = edit.confirmFor(input);
+  return {
+    ...write,
+    body: { [edit.key]: "useDefault" in input ? null : input.value },
+    ...(confirm === undefined ? {} : { confirm }),
+  };
 }

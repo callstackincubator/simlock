@@ -1,7 +1,7 @@
 // why: the Daemon card's rows as the page draws them, built from `GET /v1/settings`; the daemon
 // owns what a key is, this only words it and decides what the operator may do with it.
 import type { SettingsRow } from "../../../src/contract/index";
-import type { ItemAction, SettingEditSpec } from "./actions";
+import type { ActionConfirm, ItemAction, SettingEditSpec, SettingInput } from "./actions";
 
 export interface SettingsAnswer {
   readonly rows: readonly SettingsRow[];
@@ -67,11 +67,45 @@ function initialOf(row: SettingsRow): string {
   return row.kind === "json" ? JSON.stringify(value, null, 2) : String(value);
 }
 
+const SAVE = { busy: "Saving…", confirm: "Save" } as const;
+
+// why: ADR 0099 §7: the keys that decide where the console is, and who may sign in to it, are the
+// ones a wrong value cuts the console off from; turning HTTP on cannot.
+function confirmOf(row: SettingsRow): (input: SettingInput) => ActionConfirm | undefined {
+  switch (row.key) {
+    case "http.host":
+    case "http.port":
+      return () => ({
+        ...SAVE,
+        body: "After the restart, the console moves to the new address.",
+        title: `Change ${row.key}?`,
+      });
+    case "http.proxyAuth":
+      return () => ({
+        ...SAVE,
+        body: "After the restart, the console asks for the new sign-in. A wrong value locks every person out.",
+        title: "Change sign-in?",
+      });
+    case "http.enabled":
+      return (input) =>
+        ("useDefault" in input ? row.default : input.value) === false
+          ? {
+              ...SAVE,
+              body: "After the restart, this console stops. Turn it back on with simlock config set http.enabled true.",
+              title: "Turn HTTP off?",
+            }
+          : undefined;
+    default:
+      return () => undefined;
+  }
+}
+
 function editAction(row: SettingsRow): ItemAction {
   const edit: SettingEditSpec = {
     applies: row.apply === "live" ? "Applies now." : "Applies when the daemon restarts.",
     canDefault: row.inFile,
     check: checkOf(row.kind),
+    confirmFor: confirmOf(row),
     initial: initialOf(row),
     key: row.key,
     kind: row.kind,
