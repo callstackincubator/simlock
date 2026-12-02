@@ -1,8 +1,9 @@
 import { createHash, randomFillSync } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { tarOf } from "../test-support/tar.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
 import { NodeFilesystem, NodeTreeArchive } from "../ports/index.js";
 import { agentAuth, buildHarness, operatorAuth, otherAgentAuth } from "./test-app.js";
@@ -567,6 +568,34 @@ describe("a lease's files on a worker", () => {
         name: "missing.bin",
       },
     });
+  });
+
+  it("a lease holder PUTs a tar to the folder route and sees it listed as a folder; a refused entry, a bad name and a caller that does not hold the lease get their errors", async () => {
+    const { leaseFolder, list, put } = await filesRig();
+    const tar = tarOf([
+      { content: "<plist/>", name: "Info.plist" },
+      { name: "bin", type: "directory" },
+      { content: "#!/bin/sh", mode: 0o755, name: "bin/run" },
+    ]);
+
+    const stored = await put("MyApp.app/folder", tar);
+    const outside = await put("Bad.app/folder", tarOf([{ content: "x", name: "../x" }]));
+    const badName = await put(".hidden/folder", tar);
+    const stranger = await put("Other.app/folder", tar, otherAgentAuth);
+
+    expect(stored.status).toBe(201);
+    expect(await stored.json()).toEqual({ kind: "folder", name: "MyApp.app", size: 17 });
+    expect(await readFile(join(leaseFolder, "MyApp.app", "bin", "run"), "utf8")).toBe("#!/bin/sh");
+    expect(await (await list()).json()).toEqual({
+      files: [{ kind: "folder", name: "MyApp.app", size: 17 }],
+    });
+    expect(outside.status).toBe(400);
+    expect(await outside.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", message: "Folder Bad.app: ../x leads outside the folder" },
+    });
+    expect(badName.status).toBe(400);
+    expect(stranger.status).toBe(404);
+    expect(await folderEntries(leaseFolder)).toEqual(["MyApp.app"]);
   });
 
   it("a caller that does not hold the lease gets 404 UNKNOWN_LEASE on every file route, and an operator is served", async () => {
