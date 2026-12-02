@@ -170,8 +170,8 @@ export class LeaseFolders {
     }
   }
 
-  // why: only regular files whose names pass the name rule are the lease's files; a command may have left a subfolder or `my file.png` beside them.
-  async #names(grant: LeaseFilesGrant): Promise<string[]> {
+  // why: only regular files whose names pass the name rule are the lease's files; a command may have left a subfolder or `my file.png` beside them. A name a put replaces is held by a folder too.
+  async #names(grant: LeaseFilesGrant, withFolders = false): Promise<string[]> {
     const { filesystem } = this.#deps;
     const folder = this.#pathOf(grant);
     const entries = await filesystem.readdir(folder).catch((error: unknown) => {
@@ -182,7 +182,9 @@ export class LeaseFolders {
     for (const entry of entries) {
       if (!isFileName(entry)) continue;
       const details = await filesystem.lstat(join(folder, entry)).catch(() => undefined);
-      if (details?.kind === "file") names.push(entry);
+      if (details?.kind === "file" || (withFolders && details?.kind === "directory")) {
+        names.push(entry);
+      }
     }
     return names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
@@ -293,8 +295,8 @@ export class LeaseFolders {
           silenceMs: this.#limits.silenceMs,
         }),
       );
-      for (const other of sameName(await this.#names(grant), name)) {
-        if (other !== name) await filesystem.rm(join(folder, other));
+      for (const held of sameName(await this.#names(grant, true), name)) {
+        await filesystem.rm(join(folder, held));
       }
       if (state.ended) throw unknownLease(grant);
       await filesystem.rename(temporary, join(folder, name));

@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { Filesystem } from "./filesystem.js";
@@ -60,7 +60,13 @@ export class NodeTreeArchive implements TreeArchive {
     source.pipe(extractor);
     let size = 0;
     for await (const entry of extractor) {
-      const path = join(root, entry.header.name);
+      const relative = entry.header.name.replace(/^(\.\/)+/, "");
+      // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
+      if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
+        entry.resume();
+        continue;
+      }
+      const path = join(root, relative);
       if (entry.header.type === "directory") {
         await this.#filesystem.mkdirp(path, { mode: 0o755 });
         entry.resume();
