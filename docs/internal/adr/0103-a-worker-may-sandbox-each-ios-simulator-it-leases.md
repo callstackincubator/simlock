@@ -6,7 +6,13 @@
 - **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) "Not a security
   boundary" and [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)
   ("an accident boundary, not a security boundary") for the iOS simulators of a
-  worker that turns the sandbox on, and the `device.exec` known gap "an `agent`
+  worker that turns the sandbox on; [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)
+  §1 (`deviceSet: "default"` is allowed) is refused with the sandbox (§4);
+  [ADR 0064](0064-a-tunnel-reaches-an-ios-simulators-ports-and-an-emulators-adb-port.md)
+  §2 (a forward tunnel's `SIMULATOR_UDID` check) is replaced by the
+  parent-chain check (§6) and §3 ("any simulator or local process on the
+  worker can reach the listener") by the same check on the reverse listener,
+  for such a worker; and the `device.exec` known gap "an `agent`
   token on a worker is a host-level credential" for `simctl` on such a worker.
   Android and physical devices are unchanged.
 
@@ -60,8 +66,8 @@ the extension calls.
    after a lease boot, retried and then lost after a recovery boot. With the
    sandbox on, the driver also checks every running simulator when it lists
    them, so a leased one found without the sandbox (booted before the operator
-   turned it on) loses its lease, and an unleased ready one is shut down at
-   startup.
+   turned it on) loses its lease, and an unleased ready one is deleted at
+   startup, with any process still running from its folder after the delete.
 3a. **The simulator cannot kill itself, and every boot carries the sandbox.**
    The profile keeps every process of the simulator from signalling its root
    `launchd_sim` (matched by launchd's signing identifier and Apple's
@@ -119,7 +125,10 @@ the extension calls.
    global; every terminal of the worker's user can be opened (XCTest needs
    one whose name is not known before boot), so a sandboxed worker runs as its
    own macOS user with nobody logged in on a terminal, and an app can still
-   read and write another lease's test-runner console; outbound connections to
+   read and write another lease's test-runner console; a sandboxed app may
+   listen on any port, so a lease holding a `reversePorts` port gives another
+   lease's `reverse` on it `TUNNEL_PORT_IN_USE`; agent-device's fast
+   accessibility snapshot stays off and it falls back to its XCTest path; outbound connections to
    any address but loopback are open, a cloud Mac's metadata service at
    169.254.169.254 included; an Android guest reaches listeners inside a
    simulator through the worker's loopback; Android's `adb`
