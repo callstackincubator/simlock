@@ -60,6 +60,7 @@ import {
   type ProcessSupervisor,
   type TcpProbe,
   type UplinkConnector,
+  type UpdaterLauncher,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
@@ -68,6 +69,7 @@ import {
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
+import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -93,6 +95,12 @@ export interface WorkerOptions {
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly serviceCheck?: ServiceCheck;
+  /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
+  readonly updater?: {
+    readonly launcher: UpdaterLauncher;
+    readonly otherRoleRunning: () => Promise<boolean>;
+    readonly packageRoot: string;
+  };
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -117,6 +125,7 @@ export interface SharedParts {
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
   readonly role: "worker";
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
@@ -157,6 +166,7 @@ export async function composeWorker(
     processRunner,
     processSupervisor,
     role,
+    settings,
     socketPath,
     state,
     systemStats,
@@ -356,7 +366,7 @@ export async function composeWorker(
   const leaseFiles = createLeaseFiles({
     clock,
     dataDirectory,
-    diskPressureThreshold: config.diskPressure.freeBytesThreshold,
+    diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
     filesystem,
     findGrant: (leaseId) => {
       const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
@@ -529,6 +539,7 @@ export async function composeWorker(
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
     config: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
     doctor: core.doctor,
+    settings,
     driverRejections: rejections,
     defaultRequesterId:
       options.defaultRequesterId ?? process.env.SIMLOCK_AGENT_ID ?? String(process.pid),
@@ -605,9 +616,11 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),
+      ...options.updater,
       leasing,
       registry,
     }),

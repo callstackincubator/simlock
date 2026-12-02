@@ -30,11 +30,10 @@ import {
   STANDALONE_OFF,
   connectRetrying,
   pollUntilListening,
-  runningDaemons,
   start,
   stopDaemons,
-  temporaryDirectories,
 } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import {
   freeLoopbackPort,
   portLostIn,

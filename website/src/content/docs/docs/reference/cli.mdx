@@ -81,7 +81,7 @@ With a farm URL (`--url`, else `SIMLOCK_URL`; an empty `SIMLOCK_URL` counts as u
 
 `--local` or `--gateway` beats `SIMLOCK_URL`, so a variable left in a shell does not stop you from reaching this machine's daemon.
 
-These commands act on this machine and exit 2 in remote mode, with `` `simlock <command>` acts on this machine; it does not run with --url or SIMLOCK_URL. Run it on the daemon's machine, or unset SIMLOCK_URL. ``: `daemon start`, `daemon stop`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup`.
+These commands act on this machine and exit 2 in remote mode, with `` `simlock <command>` acts on this machine; it does not run with --url or SIMLOCK_URL. Run it on the daemon's machine, or unset SIMLOCK_URL. ``: `daemon start`, `daemon stop`, `daemon restart`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup`.
 
 A few commands differ in remote mode:
 
@@ -506,11 +506,12 @@ simlock whoami [--json]
 
 ## simlock daemon
 
-Start, stop and inspect the daemon. See [Start, stop and update the daemon](/simlock/docs/worker/daemon).
+Start, stop, restart and inspect the daemon. See [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 
 ```text
 simlock daemon start [--json]
 simlock daemon stop [--json]
+simlock daemon restart [--json]
 simlock daemon status [--json]
 simlock daemon logs [--follow | --json]
 simlock daemon install [--json]
@@ -521,6 +522,7 @@ simlock daemon uninstall [--json]
 | --- | --- |
 | `start` | Start the daemon if it is not running, wait until it has finished starting (up to 90 seconds), and print `Daemon running` with the console address. A start that fails (for example, the HTTP port is taken) exits 1 with `DAEMON_STARTUP_FAILED` and the daemon's own error; a daemon still starting after the wait is left running and reported as such. `simlock --gateway daemon start` creates the gateway on first run. |
 | `stop` | Ask the daemon to stop, wait until it has exited (up to 300 s, then `SERVICE_FAILED`) and print `Daemon stopping`. With no daemon running it prints `Daemon not running` and exits 0. Before it exits the daemon shuts down every idle device it booted; leased devices keep running. Needs the admin role. Never starts a daemon. |
+| `restart` | Ask the running daemon to restart: it hands the restart to the updater, which stops it and starts it again with no install, and leases are kept. Prints `Daemon restarting` as soon as the daemon answers, not when it is back; run `simlock daemon status` for that. With no daemon running it prints `Daemon not running` and exits 0, and never starts one. A daemon that does not answer within 30 seconds is `DAEMON_CONNECTION_LOST` (exit 1) and may still restart. Refused (`DAEMON_UPDATING`, exit 1) while an update runs, and refused (exit 2) while `config.json` does not load, because the daemon would stop and not come back. Needs the admin role. |
 | `status` | Print the daemon's status, or `Daemon stopped` when none is running, then one `Service:` line: `not installed`, `installed (launchd, <name>)`, `not loaded (launchd, <name>): commands start the daemon without it` or `broken (launchd, <name>): <path> is gone; run simlock daemon install` (`<path>, <path> are gone` for two). The manager is `launchd` on macOS, `systemd` on Linux and `task-scheduler` on Windows, where not loaded means the user has no desktop session or the task is disabled. Never starts a daemon. Exits 1 when a daemon answers but refuses the connection, with no `Service:` line. |
 | `logs` | Print the last 100 lines of `daemon.log`. |
 | `install` | macOS, Linux and Windows only. `simlock --gateway daemon install` installs the gateway's own service. A `config.json` the CLI refuses is a usage error (exit 2) before anything else, so no service is added and a running daemon keeps running. Otherwise stop a running daemon (leases are kept), add a LaunchAgent (macOS), a systemd user unit at `$XDG_CONFIG_HOME/systemd/user/<name>.service`, else `~/.config/systemd/user/<name>.service` (Linux) or a per-user logon task in Task Scheduler (Windows) for this role and start the daemon through it. Prints `Service installed: <name> (launchd)`, `(systemd)` or `(task-scheduler)`, `Daemon running` and a hint: `To start after a reboot, turn on automatic login for this user.` on macOS and Windows, `To start after a reboot without logging in, run: loginctl enable-linger <user>` on Linux. Without linger the last logout stops the user's systemd, the daemon and its emulators with it. On another platform it is a usage error: `daemon install is supported on macOS, Linux and Windows only`. |
@@ -528,7 +530,7 @@ simlock daemon uninstall [--json]
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, each plus the `service` object on macOS, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` or `{"status":"not-installed"}` plus the same `service` object. | Off |
+| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `restart` prints `{"status":"restarting"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, each plus the `service` object on macOS, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` or `{"status":"not-installed"}` plus the same `service` object. | Off |
 | `--follow` | `logs` only: keep printing new lines, across log rotations, until Ctrl-C. Cannot be combined with `--json`. | Off |
 
 ## simlock config
@@ -544,10 +546,10 @@ simlock config set <key> <value>
 | Subcommand | What it does |
 | --- | --- |
 | (none) | Print the daemon's whole effective configuration as one JSON line. `gateway.token`, every `gateway.headers` value and every alert destination's `url` and `secret` read `[redacted]`. Needs the admin role. |
-| `get <key>` | Print one value, with the same secrets redacted. `<key>` is a dotted path, such as `lease.defaultTtlMs`. A key you have not set prints its default, `drivers.*` keys included; `drivers.ios.screenCaptureCommand` and `drivers.ios.deviceCaptureCommand` print only when set, and under `drivers.ios.deviceSet: default` `drivers.ios.deviceRoot` has no value (Xcode's own set uses no device root), so asking for it is a usage error. An unknown key is a usage error. Needs the admin role. |
-| `set <key> <value>` | Write one value to `config.json` in the daemon's data folder. `<value>` is read as JSON when it parses (`900000`, `true`, `["ios"]`), else as a string. Does not contact the daemon. |
+| `get <key>` | Print one value, with the same secrets redacted. `<key>` is a dotted path, such as `lease.defaultTtlMs`. A key you have not set prints its default, `drivers.*` keys included; under `drivers.ios.deviceSet: default` `drivers.ios.deviceRoot` has no value (Xcode's own set uses no device root), so asking for it is a usage error. An unknown key is a usage error. Needs the admin role. |
+| `set <key> <value>` | Write one value to `config.json` in the daemon's data folder. `<value>` is read as JSON when it parses (`900000`, `true`, `["ios"]`), else as a string. Goes through the running daemon, which writes the file, and needs the admin role there; with no daemon running it writes the file itself and starts none. `null` is refused. |
 
-`config set` checks the whole file after the change and refuses an invalid value or an unknown key with a usage error (exit 2), leaving the file as it was. The file is written with owner-only permissions. A change takes effect the next time the daemon starts; the command prints `Updated <key> in <path>; takes effect on daemon restart.`
+`config set` checks the whole file after the change and refuses an invalid value or an unknown key with a usage error (exit 2), leaving the file as it was. The file is written with owner-only permissions. `idle.shutdownAfterMs`, `idle.deleteAfterMs` and `diskPressure.freeBytesThreshold` apply as they are saved, and the command prints `Updated <key> in <path>; applied now.`; any other key takes effect the next time the daemon starts, and the command prints `Updated <key> in <path>; takes effect on daemon restart.` A daemon that does not answer in 30 seconds fails the command with `DAEMON_CONNECTION_LOST`, exit 1; the change may still have been made.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |

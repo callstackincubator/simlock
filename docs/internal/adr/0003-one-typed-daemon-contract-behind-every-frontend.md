@@ -5,6 +5,8 @@
 - **Issue:** [#71](https://github.com/callstackincubator/simlock/issues/71)
   (part of [#70](https://github.com/callstackincubator/simlock/issues/70))
 - **Supersedes:** nothing
+- **Narrowed by:** [ADR 0099](0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md)
+  §1 on §11's "`config set` stays a file write": a running daemon takes it.
 
 ## Context
 

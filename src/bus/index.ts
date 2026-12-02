@@ -296,6 +296,11 @@ export interface EventMap {
     readonly version: number;
     readonly reason: string;
   };
+  "config.changed": {
+    readonly keys: readonly string[];
+    readonly applied: "live" | "restart";
+    readonly requesterId: string;
+  };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };
   "daemon.stopping": { readonly reason: string };
   "daemon.update-failed": {

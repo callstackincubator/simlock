@@ -26,15 +26,8 @@ import {
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { productionDeviceDataTables, resolveDeviceDataTables } from "./driver-discovery.js";
-import {
-  STANDALONE_OFF,
-  noRegistry,
-  runningDaemons,
-  start,
-  stopDaemons,
-  temporaryDirectories,
-  writeModule,
-} from "./test-main.js";
+import { STANDALONE_OFF, noRegistry, start, stopDaemons, writeModule } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
