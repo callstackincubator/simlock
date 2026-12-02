@@ -316,7 +316,7 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
 
-    it.for([
+    it.for<[string, (versions: readonly string[]) => string | undefined]>([
       ["iOS 18.5", (versions: readonly string[]) => versions.find((v) => v === "18.5")],
       [
         "the newest iOS 26.x",
