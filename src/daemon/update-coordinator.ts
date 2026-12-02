@@ -139,7 +139,24 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  async restart(): Promise<void> {}
+  // why: ADR 0099 §6: the restart is not an update, so it sets no run and emits no update event; it shares the chain so an update call already resolving its version ends first.
+  restart(): Promise<void> {
+    const result = this.#calls.then(() => this.#restart());
+    this.#calls = result.catch(() => undefined);
+    return result;
+  }
+
+  async #restart(): Promise<void> {
+    const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
+    await launcher.launch({
+      entry: join(packageRoot, "dist", "updater", "main.js"),
+      restart: true,
+      role,
+      pid,
+      simlockHome,
+      logPath,
+    });
+  }
 
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
     const run = this.#run;
