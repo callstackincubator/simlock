@@ -270,22 +270,28 @@ export async function checkInstall(options: {
   return { ok: false, foundPath };
 }
 
-export interface UpdaterArguments {
-  readonly from: string;
-  readonly to: string;
-  readonly pid: number;
-  readonly role: DaemonRole;
-}
+export type UpdaterArguments =
+  | {
+      readonly restart?: undefined;
+      readonly from: string;
+      readonly to: string;
+      readonly pid: number;
+      readonly role: DaemonRole;
+    }
+  | { readonly restart: true; readonly pid: number; readonly role: DaemonRole };
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 
 export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
   const values = new Map<string, string>();
   let role: DaemonRole = "worker";
+  let restart = false;
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? "";
     if (flag === "--gateway") {
       role = "gateway";
+    } else if (flag === "--restart") {
+      restart = true;
     } else if (["--from", "--to", "--pid"].includes(flag) && argv[index + 1] !== undefined) {
       values.set(flag, argv[index + 1] ?? "");
       index += 1;
@@ -293,15 +299,19 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
       throw new Error(`bad updater arguments: ${flag}`);
     }
   }
+  const pid = Number(values.get("--pid"));
+  if (!Number.isInteger(pid) || pid < 1) {
+    throw new Error("bad updater arguments: --pid is required");
+  }
+  if (restart) {
+    if (values.has("--from") || values.has("--to")) {
+      throw new Error("bad updater arguments: --restart takes neither --from nor --to");
+    }
+    return { restart: true, pid, role };
+  }
   const from = values.get("--from") ?? "";
   const to = values.get("--to") ?? "";
-  const pid = Number(values.get("--pid"));
-  if (
-    !VERSION_PATTERN.test(from) ||
-    !VERSION_PATTERN.test(to) ||
-    !Number.isInteger(pid) ||
-    pid < 1
-  ) {
+  if (!VERSION_PATTERN.test(from) || !VERSION_PATTERN.test(to)) {
     throw new Error("bad updater arguments: --from, --to and --pid are required");
   }
   return { from, to, pid, role };
