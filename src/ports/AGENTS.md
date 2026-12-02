@@ -46,10 +46,10 @@ Windows:
 
 - No directory guards a pipe. The default pipe ACL lets other accounts only read, and a client
   needs read and write.
-- A file-logged `outlivesCaller` child needs the stdin pair of `HeadlessStdin`, opened when the
-  first `NodeProcessRunner` is built. A `spawn` before it is open throws `HeadlessStdinError`
-  with `pending` set; one after opening failed throws it with the cause. Neither falls back to
-  another stdin.
+- A detached, file-logged child under `conhost.exe --headless` (every one but a batch file) never
+  gets `"ignore"` for stdin: conhost exits at once on the NUL device (#1920), so it gets
+  `HeadlessStdin`'s pipe pair. The pair opens after the process's first runner is built, so an
+  early `spawn` throws `HeadlessStdinError` with `pending` set: retry it.
 
 ## Adding an external API
 

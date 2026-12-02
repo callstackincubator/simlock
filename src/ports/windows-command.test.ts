@@ -342,9 +342,11 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
    */
   it("keeps one file-logged detached child running when another started in the same process is killed", async () => {
     const first = await startChild("first");
-    const second = await startChild("second");
+    let second: Child | undefined;
     try {
       await first.writes();
+      // why: started after the first conhost is reading the shared stdin, so a shared handle that blocked a later start would hang here.
+      second = await startChild("second");
       await second.writes();
       const firstProgram = await first.programPid();
       const secondProgram = await second.programPid();
@@ -360,7 +362,7 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
       );
     } finally {
       await first.cleanUp();
-      await second.cleanUp();
+      await second?.cleanUp();
     }
   }, 40_000);
 
@@ -422,7 +424,7 @@ async function withStepReport(steps: StepLog, body: () => Promise<void>): Promis
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`no step finished in time; steps done: ${steps.report()}`));
+      reject(new Error(`the test did not finish in time; steps done: ${steps.report()}`));
     }, STEP_REPORT_BUDGET_MS);
   });
   try {
