@@ -1,3 +1,5 @@
+import { delimiter } from "node:path";
+
 import {
   type Clock,
   type Filesystem,
@@ -580,8 +582,16 @@ export class AgentDeviceSupervisor {
       }),
     );
     if (phones) Object.assign(env, this.#phoneEnvironment());
+    this.#putXcrunFirst(env);
     await this.#hideUnusedPlatforms(env);
     return env;
+  }
+
+  /** why: I17: a sandboxed worker's simulator daemon finds simlock's `xcrun` before the real one; the phone daemon takes no driver key. */
+  #putXcrunFirst(env: NodeJS.ProcessEnv): void {
+    const folder = this.#o.driverEnvironment["SIMLOCK_IOS_XCRUN_DIR"];
+    if (this.#o.role === "phones" || folder === undefined) return;
+    env["PATH"] = env["PATH"] === undefined ? folder : `${folder}${delimiter}${env["PATH"]}`;
   }
 
   #phoneEnvironment(): Record<string, string> {
