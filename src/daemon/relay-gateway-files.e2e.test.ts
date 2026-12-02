@@ -1,10 +1,11 @@
 import { request as httpRequest } from "node:http";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { LeaseFilesLimits } from "../lease-files/index.js";
 import { TYPE } from "../link/testing.js";
+import { tarOf } from "../test-support/tar.js";
 import { NodeFilesystem } from "../ports/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
@@ -304,6 +305,25 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     });
     expect(channelsOpened()).toBe(opened);
   }, 120_000);
+
+  it("through a gateway, the put of a folder reaches the lease's worker, which stores the tar's tree under the name", async () => {
+    const { call, worker } = await fileRig();
+    const tar = tarOf([
+      { content: "<plist/>", name: "Info.plist" },
+      { name: "bin", type: "directory" },
+      { content: "#!/bin/sh", mode: 0o755, name: "bin/run" },
+    ]);
+
+    const put = await call("/MyApp.app/folder", { body: tar, method: "PUT" });
+
+    expect(put.status).toBe(201);
+    expect(await put.json()).toEqual({ kind: "folder", name: "MyApp.app", size: 17 });
+    const root = join(worker.directory, "lease-files");
+    const [leaseFolder] = await readdir(root);
+    const app = join(root, leaseFolder ?? "", "MyApp.app");
+    expect(await readFile(join(app, "Info.plist"), "utf8")).toBe("<plist/>");
+    expect(await readFile(join(app, "bin", "run"), "utf8")).toBe("#!/bin/sh");
+  }, 30_000);
 
   it("through a gateway, a PUT of a name whose upload is still arriving gets 409 FILE_BUSY, once that upload has reached the worker late and is still arriving", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: 512 * MIB, silenceMs: 330_000 });
