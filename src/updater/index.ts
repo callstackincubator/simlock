@@ -110,8 +110,10 @@ async function runRestart(given: RestartRun): Promise<number> {
   if (!(await waitUntilStopped(options, options.pid))) {
     options.supervisor.signal(options.pid, "SIGKILL");
   }
-  await startDaemon(options, undefined);
-  return 0;
+  const reason = await startDaemon(options, undefined);
+  if (reason === undefined) return 0;
+  options.stderr.write(`restart failed: ${reason}\n`);
+  return 1;
 }
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
