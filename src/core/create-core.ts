@@ -452,6 +452,7 @@ export function createCore(options: CoreOptions): Core {
     },
     quarantineRestore: { restore: (include) => quarantine.restore(include) },
     registry,
+    unsandboxedDeletion: { deleteUnsandboxed: async () => undefined },
     spentDeviceDeletion: {
       // why: A failed delete must not stop the daemon from starting: the device stays `shutdown`
       // and ungrantable, and the next start (or the idle delete rule) tries again.

@@ -29,6 +29,11 @@ export interface IdleDeviceDeletion {
   deleteIdle(device: VirtualDevice): Promise<void>;
 }
 
+/** why: ADR 0103 §3: deletes an unleased ready device a sandboxed worker's startup listing found running without its sandbox, because a ready simulator is granted without a boot. */
+export interface UnsandboxedDeviceDeletion {
+  deleteUnsandboxed(device: VirtualDevice): Promise<void>;
+}
+
 export interface QuarantineRestorer {
   restore(include: (device: DeviceRecord) => boolean): void;
 }
@@ -45,6 +50,7 @@ export interface StartupConvergerOptions {
   readonly quarantineRestore: QuarantineRestorer;
   readonly registry: StartupRegistry;
   readonly spentDeviceDeletion: SpentDeviceDeletion;
+  readonly unsandboxedDeletion: UnsandboxedDeviceDeletion;
 }
 
 /**
