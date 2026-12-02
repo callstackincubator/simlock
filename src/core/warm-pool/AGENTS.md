@@ -7,7 +7,7 @@ Flows: [startup](../../../docs/internal/flows/startup.md). Parent: [core](../AGE
 
 Warm means virtual, `ready` and unleased.
 
-Off by default and deprecated (ADR 0101): `warmPool.enabled` is `false` unless a layer sets it, a pool that is off learns nothing and shuts every idle ready device down, and a worker whose merged `warmPool.targets` is not empty with no layer setting `enabled` logs one warning at load (`warnTargetsWithoutEnabled`, `core/config-role-checks.ts`). Everything below describes the pool once it is on.
+Off by default and deprecated (ADR 0101). Everything below describes the pool once it is on.
 
 Boundaries:
 

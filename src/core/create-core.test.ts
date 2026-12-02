@@ -564,7 +564,10 @@ describe("createCore", () => {
     async function overBudgetWithARefusedPlatformsDeviceFirst() {
       const sink = new MemoryLogSink();
       const rig = await build({
-        overrides: { capacity: { config: { maxRunning: 1 }, strategy: "fixed" } },
+        overrides: {
+          capacity: { config: { maxRunning: 1 }, strategy: "fixed" },
+          warmPool: { enabled: true },
+        },
         sink,
       });
       rig.core.connect(ports());
