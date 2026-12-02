@@ -16,7 +16,7 @@ import {
 } from "../../ports/index.js";
 import type { AndroidDriverConfig } from "./definition.js";
 import { AndroidDriver } from "./index.js";
-import { binaries, memoryAndroidSourceDatabase } from "./testing.js";
+import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 export const sdk = "/android-sdk";
 
@@ -261,7 +261,7 @@ export async function androidFilesystem(): Promise<MemoryFilesystem> {
     `${avdDirectory}/${OWNED_ROOT_MARKER_FILE}`,
     JSON.stringify({ instanceId, owner: "simlock", platform: "android", schemaVersion: 1 }),
   );
-  await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/arm64-v8a`);
+  await installedImage(filesystem, `${sdk}/system-images/android-34/google_apis/arm64-v8a`);
   return filesystem;
 }
 

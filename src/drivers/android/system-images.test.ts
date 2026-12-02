@@ -6,6 +6,7 @@ import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js
 import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
+  installedImage,
   InstallReflectingProcessRunner,
   processResult,
   userAvd,
@@ -22,7 +23,7 @@ async function androidFilesystem(
     await filesystem.mkdirp(`${sdk}/${directory}`);
   }
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${sdk}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(filesystem, `${sdk}/system-images/android-${api}/${tag}/${abi}`);
   }
   return filesystem;
 }
@@ -300,6 +301,62 @@ describe("SystemImages", () => {
       });
     });
 
+    it("finds and lists nothing of a folder an interrupted download left, but keeps an image known by its package.xml alone beside a stray file", async () => {
+      const filesystem = await androidFilesystem({ images: [] });
+      const partial = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(`${partial}/.installer`);
+      await filesystem.writeFileAtomic(`${partial}/.installer/.installData`, "partial");
+      const described = `${sdk}/system-images/android-34/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(described);
+      await filesystem.writeFileAtomic(`${described}/package.xml`, "<ns2:repository/>");
+      await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/google_apis/README`, "");
+      const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+      await expect(part.findComponent("35")).resolves.toBeUndefined();
+      await expect(part.findComponent("34")).resolves.toEqual({
+        receipt: {
+          package: "system-images;android-34;google_apis;arm64-v8a",
+          revision: "unknown",
+          stamp: "",
+        },
+        version: "34",
+      });
+      expect((await part.listComponents()).map((component) => component.version)).toEqual(["34"]);
+    });
+
+    it("fails an install after which sdkmanager exits 0 and the folder still holds nothing else", async () => {
+      const filesystem = await androidFilesystem({ images: [] });
+      const partial = `${sdk}/system-images/android-35/google_apis/arm64-v8a`;
+      await filesystem.mkdirp(`${partial}/.installer`);
+      await filesystem.writeFileAtomic(`${partial}/.installer/.installData`, "partial");
+      const runner = new ScriptedProcessRunner([
+        processResult(sdkmanager, ["--install", package35]),
+      ]);
+      const part = createPart(filesystem, runner);
+
+      const outcome = await installFor(part, "35").catch((caught: unknown) => caught);
+
+      expect({ calls: runner.calls.map((call) => call.args), outcome }).toMatchObject({
+        calls: [["--install", package35]],
+        outcome: {
+          message: `sdkmanager reported success but ${package35} is still not installed`,
+          name: "DriverCrashError",
+        },
+      });
+    });
+
+    it("keeps an image whose package.xml or source.properties cannot be read for another reason", async () => {
+      for (const file of ["package.xml", "source.properties"]) {
+        const filesystem = await androidFilesystem({ images: [] });
+        const image = `${sdk}/system-images/android-34/google_apis/arm64-v8a`;
+        await filesystem.mkdirp(image);
+        filesystem.defineFailure(`${image}/${file}`, "EIO");
+        const part = createPart(filesystem, new ScriptedProcessRunner([]));
+
+        await expect(part.findComponent("34"), file).resolves.toMatchObject({ version: "34" });
+      }
+    });
+
     it("finds the image an API level means with its receipt, and nothing for a level that is not installed", async () => {
       const filesystem = await androidFilesystem();
       await filesystem.writeFileAtomic(
@@ -348,7 +405,7 @@ describe("SystemImages", () => {
           receipt: {
             package: "system-images;android-35;default;arm64-v8a",
             revision: "unknown",
-            stamp: "",
+            stamp: expect.stringMatching(/^.+@\d+$/),
           },
           sizeBytes: 3,
           variant: "default/arm64-v8a",

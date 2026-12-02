@@ -21,6 +21,7 @@ import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
 import {
   ANDROID_SDK_ROOT,
+  installedImage,
   processResult,
   pixelDevices,
   writeDevicesXml,
@@ -241,7 +242,10 @@ export async function androidFilesystem(
     );
   }
   for (const [api, tag, abi] of options.images ?? [["34", "google_apis", "arm64-v8a"]]) {
-    await filesystem.mkdirp(`${ANDROID_SDK_ROOT}/system-images/android-${api}/${tag}/${abi}`);
+    await installedImage(
+      filesystem,
+      `${ANDROID_SDK_ROOT}/system-images/android-${api}/${tag}/${abi}`,
+    );
   }
   if (options.config !== undefined) {
     await filesystem.mkdirp(`${avdDirectory}/simlock_one.avd`);
