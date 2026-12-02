@@ -121,7 +121,7 @@ Each change needs a daemon restart.
 | Keep idle devices longer | `idle.shutdownAfterMs`, `idle.deleteAfterMs` | [Free disk space](/simlock/docs/worker/free-disk#keep-devices-longer) |
 | Let Simlock download runtimes and images | `downloads.policy`, `downloads.acceptAndroidLicenses` | [Install runtimes and images](/simlock/docs/worker/runtimes-and-images) |
 | Run more or fewer devices | `capacity.strategy`, `capacity.config` | [Run more devices at once](/simlock/docs/worker/capacity) |
-| Keep devices booted and ready | `warmPool.targets` | [Make leases start faster](/simlock/docs/worker/warm-pool) |
+| Keep devices booted and ready (deprecated; needs `warmPool.enabled: true`) | `warmPool.enabled`, `warmPool.targets` | [Make leases start faster](/simlock/docs/worker/warm-pool) |
 | Make iOS devices slim by default, or serve one mode | `ios.defaultMode`, `ios.modes` | [Run more devices at once](/simlock/docs/worker/capacity#fit-more-ios-simulators-with-slim) |
 | Turn on screen streaming | `capabilities.stream.enabled` | [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http#turn-on-screen-streaming) |
 | Keep more or less history, or log more | `eventLog.*`, `metrics.retention`, `log.level` | [See what the worker is doing](/simlock/docs/worker/monitoring) |
