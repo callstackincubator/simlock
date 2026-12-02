@@ -169,7 +169,6 @@ export class FleetLeaseCoordinator {
     return this.#queue.depth;
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached only through `GatewayDispatcher`'s `Pick<FleetLeaseCoordinator, ...>`-typed `coordinator` option.
   get physicalQueueDepth(): number {
     return this.#queue.physicalDepth;
   }
@@ -189,17 +188,14 @@ export class FleetLeaseCoordinator {
     });
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   ownerId(gatewayLeaseId: string): string | undefined {
     return this.options.leaseIndex.ownerId(gatewayLeaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached via `authorizeLookups.leaseRequesterId`.
   leaseRequesterId(gatewayLeaseId: string): string | undefined {
     return this.options.leaseIndex.leaseRequesterId(gatewayLeaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached via `authorizeLookups.pendingRequestOwner`.
   pendingRequestOwner(requesterId: string, platform?: Platform): string | undefined {
     return this.#queue.findPendingWaiter(requesterId, platform)?.options.ownerId;
   }
@@ -219,7 +215,6 @@ export class FleetLeaseCoordinator {
     return this.#forwarding.renew(gatewayLeaseId, ttlMs);
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   saveBaseline(
     gatewayLeaseId: string,
     input: Pick<BaselineSaveInput, "name" | "note">,
@@ -231,12 +226,10 @@ export class FleetLeaseCoordinator {
     return this.#forwarding.release(gatewayLeaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   releaseAll(): Promise<readonly string[]> {
     return this.#forwarding.releaseAll();
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   async releaseRun(
     runId: string,
     ownerId: string | undefined,
@@ -246,12 +239,10 @@ export class FleetLeaseCoordinator {
     return { leaseIds: await this.#forwarding.releaseRun(runId, ownerId), requestIds };
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   exec(input: FleetExecInput, session: DispatchSession): Promise<{ readonly exitCode: number }> {
     return this.#forwarding.exec(input, session);
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the dispatcher's Pick of the coordinator.
   rotate(input: FleetRotateInput, session: DispatchSession): Promise<RotateOutput> {
     return this.#forwarding.rotate(input, session);
   }

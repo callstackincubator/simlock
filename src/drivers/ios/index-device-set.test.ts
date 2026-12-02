@@ -433,7 +433,7 @@ describe("IosSimctlDriver device set", () => {
       expect(failing.runner.calls.at(-1)).toEqual({
         args: argv("delete", driverData.udid),
         command: "xcrun",
-        options: { timeoutMs: 30_000 },
+        options: {},
       });
     },
   );

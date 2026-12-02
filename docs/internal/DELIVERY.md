@@ -78,8 +78,8 @@ the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
 3. It posts the feature with its design: tables of the behaviours, the
    stored state, the interfaces between tasks and the existing code they
    meet. `spec-checker` agents check the tables against the code, and it
-   fixes what they find. It asks you only about findings that need a
-   decision.
+   fixes what they find; then a new checker reads the whole design once
+   more. It asks you only about findings that need a decision.
 4. You approve once, from a short summary (the feature, each ADR, its own
    decisions, the tasks with their rows and Depends on), only when an ADR
    or a finding needs a decision. You can leave after this.
@@ -136,8 +136,9 @@ What you will see:
   to ask.
 - **A parked issue with a `## Handoff` comment**: the run stops only for a
   contradiction with a rule or an accepted ADR, a blocking review finding
-  still open after the last round, a slow-lane check that could not run,
-  or a gate refusal. A handoff that names a blocker moves the issue to
+  whose fix did not hold or that is open after the last round, a review
+  incomplete twice, a build stuck twice, a slow-lane check that could not
+  run, or a gate refusal. A handoff that names a blocker moves the issue to
   `<kind>:blocked`.
 - **One `## Delivery run` comment** at the end: merged, parked, waiting,
   decided.

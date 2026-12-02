@@ -142,4 +142,71 @@ describe("IosSimctlDriver physical handler: files and limits", () => {
     expect(resolvingState.state).toBe("fulfilled");
     expect(await resolving).toMatchObject({ model: "iPhone 16", physical: false });
   });
+
+  it.each([
+    {
+      act: "inspect",
+      hang: 1,
+      lab: () => new Lab().list(listDocument([wire(PHONE)]), { hangs: true }),
+      limitMs: READ_LIMIT_MS,
+      title: "list devices",
+    },
+    {
+      act: "inspect",
+      hang: 2,
+      lab: () =>
+        new Lab()
+          .list([wire(PHONE)])
+          .lock(PHONE_UDID, { hangs: true })
+          .apps(PHONE_UDID, []),
+      limitMs: READ_LIMIT_MS,
+      title: "device info lockState",
+    },
+    {
+      act: "reclaim",
+      hang: 1,
+      lab: () => new Lab().apps(PHONE_UDID, { hangs: true }),
+      limitMs: READ_LIMIT_MS,
+      title: "device info apps",
+    },
+    {
+      act: "reclaim",
+      hang: 2,
+      lab: () =>
+        new Lab()
+          .apps(PHONE_UDID, ["com.example.a"])
+          .uninstall(PHONE_UDID, "com.example.a", { hangs: true }),
+      limitMs: 60_000,
+      title: "device uninstall app",
+    },
+  ])(
+    "a hung devicectl $title is ended by the clock at $limitMs ms and not 1 ms before, and is spawned with no limit of its own",
+    async ({ act, hang, lab: scripted, limitMs }) => {
+      const lab = scripted();
+      const driver = await lab.driver();
+      const phone = {
+        address: PHONE_UDID,
+        deviceId: PHONE_UDID,
+        driverData: {},
+        enrolledApps: [],
+        physical: true,
+      } as const;
+      const done: Promise<unknown> =
+        act === "inspect"
+          ? driver.inspectPhysical(PHONE_UDID)
+          : driver.reclaim(phone, { clean: "standard" });
+      void done.catch(() => undefined);
+      await waitForCalls(lab.runner, hang);
+      const command = promiseState(lab.runner.handles[hang - 1]!.wait());
+
+      lab.clock.advance(limitMs - 1);
+      await turns(1);
+      expect(command.state).toBe("pending");
+      lab.clock.advance(1);
+      await turns(1);
+      expect(command.state).toBe("fulfilled");
+
+      expect(lab.runner.calls[hang - 1]?.options).toEqual({});
+    },
+  );
 });

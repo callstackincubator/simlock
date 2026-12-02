@@ -437,6 +437,13 @@ describe("Catalog", () => {
     const filesystem = await androidFilesystem({ images: [["34", "google_apis", "arm64-v8a"]] });
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/.DS_Store`, "");
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/google_apis/.DS_Store`, "");
+    // why: a dot folder that holds `source.properties` passes the image check, so only the
+    // dot-entry filter keeps it out.
+    await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/.hidden`);
+    await filesystem.writeFileAtomic(
+      `${sdk}/system-images/android-34/google_apis/.hidden/source.properties`,
+      "Pkg.Revision=1\n",
+    );
     const runner = new ScriptedProcessRunner([
       processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
     ]);
