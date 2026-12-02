@@ -80,13 +80,15 @@ describe("NodeProcessSupervisor", () => {
     ["linux", true, false],
   ] as const)(
     "on %s, a signal with tree %s ends the process and what it started through PowerShell: %s",
-    (platform, tree, throughPowerShell) => {
+    async (platform, tree, throughPowerShell) => {
       const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+      // why: the third entry is a read of the wrapper that a fallback would answer with the
+      // same line, so a fallback after the script's exit 0 would signal and fail this case.
       const runner = new ScriptedProcessRunner(
         throughPowerShell
-          ? [1, 2].map(() => ({
+          ? [1, 2, 3].map(() => ({
               match: { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" },
-              result: { code: 0, stderr: "", stdout: "" },
+              result: { code: 0, stderr: "", stdout: "conhost.exe --headless adb\r\n" },
             }))
           : [],
       );
@@ -94,6 +96,8 @@ describe("NodeProcessSupervisor", () => {
       new NodeProcessSupervisor({ platform, processRunner: runner }).signal(4242, "SIGTERM", {
         tree,
       });
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(runner.calls.map((call) => call.command)).toEqual(
         throughPowerShell ? ["powershell.exe", "powershell.exe"] : [],
@@ -111,35 +115,52 @@ describe("NodeProcessSupervisor", () => {
     },
   );
 
+  const wrapperLine = "conhost.exe --headless adb";
   const timedOut = { code: null, stderr: "", stdout: "", endedBy: "timeout" as const };
   it.each([
     {
       name: "never finishes and the pid still shows the wrapper",
+      first: wrapperLine,
       result: timedOut,
-      later: "conhost.exe --headless adb",
+      later: wrapperLine,
       signalled: true,
     },
     {
       name: "never finishes and the pid now shows another process",
+      first: wrapperLine,
       result: timedOut,
       later: "notepad.exe",
       signalled: false,
     },
     {
       name: "never finishes and the pid shows nothing",
+      first: wrapperLine,
       result: timedOut,
       later: "",
       signalled: false,
     },
     {
-      name: "exits because the wrapper is already gone",
-      result: { code: 1, stderr: "gone", stdout: "" },
-      later: undefined,
+      name: "never finishes and the pid showed nothing before either",
+      first: "",
+      result: timedOut,
+      later: "",
       signalled: false,
+      calls: 2,
+    },
+    {
+      // why: the later read is scripted with the wrapper's line, so a fallback after this exit
+      // would read it and signal; the case proves none runs by the unread script.
+      name: "exits because the wrapper is already gone",
+      first: wrapperLine,
+      result: { code: 1, stderr: "gone", stdout: "" },
+      later: wrapperLine,
+      signalled: false,
+      calls: 2,
     },
   ])(
     "when the PowerShell call that ends its tree $name, the wrapper is signalled: $signalled",
-    async ({ result, later, signalled }) => {
+    async ({ first, result, later, signalled, ...rest }) => {
+      const calls = "calls" in rest ? rest.calls : 3;
       const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
       const anyPowerShell = { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" };
       const read = (stdout: string) => ({
@@ -147,9 +168,9 @@ describe("NodeProcessSupervisor", () => {
         result: { code: 0, stderr: "", stdout },
       });
       const runner = new ScriptedProcessRunner([
-        read("conhost.exe --headless adb\r\n"),
+        read(`${first}\r\n`),
         { match: anyPowerShell, result },
-        ...(later === undefined ? [] : [read(`${later}\r\n`)]),
+        read(`${later}\r\n`),
       ]);
 
       new NodeProcessSupervisor({ platform: "win32", processRunner: runner }).signal(
@@ -158,9 +179,10 @@ describe("NodeProcessSupervisor", () => {
         { tree: true },
       );
 
-      await vi.waitFor(() => expect(runner.calls).toHaveLength(later === undefined ? 2 : 3));
+      await vi.waitFor(() => expect(runner.calls).toHaveLength(calls));
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
+      expect(runner.calls).toHaveLength(calls);
       expect(kill).toHaveBeenCalledTimes(signalled ? 1 : 0);
     },
   );
