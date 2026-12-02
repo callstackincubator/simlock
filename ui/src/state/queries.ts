@@ -44,11 +44,11 @@ const TIMES: Readonly<Record<string, Times>> = {
   // with a phone already enrolled still in it.
   "attached-phones": { dropMs: 0, freshMs: FRESH_MS, pollMs: 5_000 },
   baselines: { freshMs: FRESH_MS, pollMs: 15_000 },
-  config: { freshMs: 30_000 },
   inbox: { freshMs: FRESH_MS, pollMs: 10_000 },
   lease: { freshMs: FRESH_MS, pollMs: 10_000 },
   "lease-requests": { freshMs: FRESH_MS, pollMs: 5_000 },
   leases: { freshMs: FRESH_MS, pollMs: 10_000 },
+  settings: { freshMs: 30_000 },
   stats: { freshMs: 30_000, pollMs: 60_000 },
   tokens: { freshMs: 300_000 },
   workers: { freshMs: FRESH_MS, pollMs: 15_000 },

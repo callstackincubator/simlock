@@ -6,6 +6,7 @@ const LEASES: readonly StaleKey[] = [["leases"], ["workers"], ["lease"], ["inbox
 const REQUESTS: readonly StaleKey[] = [["lease-requests"], ["inbox"]];
 const WORKERS: readonly StaleKey[] = [["workers"], ["inbox"]];
 const BASELINES: readonly StaleKey[] = [["baselines"]];
+const SETTINGS: readonly StaleKey[] = [["settings"]];
 const NONE: readonly StaleKey[] = [];
 
 function hasLeaseId(payload: unknown): boolean {
@@ -30,6 +31,8 @@ export function staleKeys(name: string, payload: unknown): readonly StaleKey[] {
     case "capacity.changed":
     case "memory.pressure-changed":
       return WORKERS;
+    case "config.changed":
+      return SETTINGS;
     case "baseline.saved":
     case "baseline.removed":
     case "baseline.stale":

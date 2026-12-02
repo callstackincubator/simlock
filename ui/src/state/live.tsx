@@ -90,11 +90,13 @@ export function useRouteQuery<T>(path: ApiPath): ResourceState<T> {
 
 // why: a write's answer that is the route's new state replaces what the page holds, so the page
 // shows it at once; the next read of the route is the daemon's again.
+// why: used by the action runner, which also runs where no page reads a route, so outside the live
+// data it writes nothing.
 export function useRouteWriter(): (path: ApiPath, data: unknown) => void {
-  const { queries } = useLive();
+  const queries = useContext(LiveContext)?.queries;
   return useCallback(
     (path, data) => {
-      queries.client.setQueryData(routeKey(path), data);
+      queries?.client.setQueryData(routeKey(path), data);
     },
     [queries],
   );
