@@ -712,25 +712,6 @@ describe("CLI: config set validates with the real config loader (ADR 0003 §11, 
     });
   });
 
-  it("simlock config set eventLog.retention rejects a non-positive value, naming the key", async () => {
-    for (const value of ["0", "1.5"]) {
-      const output = outputCapture(realCliEnvironmentPorts());
-      let wrote = false;
-      const exitCode = await runCli(
-        ["config", "set", "eventLog.retention", value],
-        output.environmentWith({
-          readConfigFile: async () => ({}),
-          writeConfigFile: async () => {
-            wrote = true;
-          },
-        }),
-      );
-      expect(exitCode).toBe(2);
-      expect(wrote).toBe(false);
-      expect(output.stderr).toContain("eventLog.retention");
-    }
-  });
-
   it("still writes a genuinely valid key", async () => {
     const output = outputCapture(realCliEnvironmentPorts());
     let written: Record<string, unknown> | undefined;

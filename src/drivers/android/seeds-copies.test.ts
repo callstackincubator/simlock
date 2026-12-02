@@ -1653,6 +1653,9 @@ describe("Seeds", () => {
       ]);
       await expect(restarted.seeds.listSources()).resolves.toEqual([]);
       expect(await harness.filesystem.exists(seedHome)).toBe(false);
+      const restartedArgs = restarted.runner.calls.map((call) => call.args.join(" "));
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu avd path`))).toBe(true);
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu kill`))).toBe(true);
       clock.advance(300_000);
       await failed;
 
