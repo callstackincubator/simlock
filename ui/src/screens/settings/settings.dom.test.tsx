@@ -384,28 +384,36 @@ describe("a Daemon setting the daemon does not save", () => {
     expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(2);
   });
 
-  it("a pending row opens with its saved value, and Cancel sends nothing", async () => {
-    const row = settingsRow({
-      apply: "restart",
-      key: "gateway.label",
-      kind: "string",
-      pending: true,
-      running: "mac-1",
-      saved: "mac-2",
-    });
-    const { calls, user } = renderConsole({
-      path: "/settings",
-      routes: { "/v1/settings": { body: settingsAnswer([row]) } },
-    });
+  it.each([
+    { saved: "mac-2", field: "mac-2" },
+    { saved: undefined, field: "" },
+  ])(
+    "a pending row opens with its saved value, or empty when the saved value was removed, and Cancel sends nothing ($saved)",
+    async ({ saved, field }) => {
+      const row = settingsRow({
+        apply: "restart",
+        key: "gateway.label",
+        kind: "string",
+        pending: true,
+        running: "mac-1",
+        saved,
+      });
+      const { calls, user } = renderConsole({
+        path: "/settings",
+        routes: { "/v1/settings": { body: settingsAnswer([row]) } },
+      });
 
-    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
-    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
-    expect(within(dialog).getByRole("textbox")).toHaveValue("mac-2");
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+      const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+      expect(within(dialog).getByRole("textbox")).toHaveValue(field);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
-    expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
-  });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull(),
+      );
+      expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+    },
+  );
 });
 
 describe("Use default", () => {

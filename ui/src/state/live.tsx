@@ -14,7 +14,7 @@ import type { ApiPath } from "../data/api";
 import { createRecentFeed, type RecentFeed } from "../data/recent-feed";
 import { type DaemonFacts, type DaemonMode, type ModeStore, watchMode } from "../data/mode";
 import { useApi, useSession } from "./services";
-import { createQueries, type Queries, resourceOf, routeKey } from "./queries";
+import { createQueries, type Queries, resourceOf } from "./queries";
 import { browserClock, documentVisibility } from "../data/live/browser";
 import {
   type Clock,
@@ -96,7 +96,7 @@ export function useRouteWriter(): (path: ApiPath, data: unknown) => void {
   const queries = useContext(LiveContext)?.queries;
   return useCallback(
     (path, data) => {
-      queries?.client.setQueryData(routeKey(path), data);
+      queries?.write(path, data);
     },
     [queries],
   );

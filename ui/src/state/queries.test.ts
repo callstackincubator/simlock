@@ -536,6 +536,22 @@ describe("a route's ETag", () => {
   });
 });
 
+describe("a route's ETag after a write", () => {
+  it("a write's answer drops the route's tag, so the next read sends none and a daemon back at the old state is read whole", async () => {
+    const { daemon, queries } = start();
+    daemon.etag = '"v1"';
+    const observer = new QueryObserver(queries.client, queries.options("/v1/workers"));
+    disposers.push(observer.subscribe(() => undefined));
+    await settle();
+
+    queries.write("/v1/workers", { written: true });
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(daemon.gets.map((get) => get.tag)).toEqual([undefined, undefined]);
+    expect(observer.getCurrentResult().data).toEqual({ read: 2 });
+  });
+});
+
 describe("a lease renewal", () => {
   const NOW = Date.parse("2026-10-02T12:00:00Z");
   const lease = (id: string, over: Record<string, unknown> = {}) => ({

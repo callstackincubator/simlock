@@ -65,6 +65,7 @@ export interface QueriesOptions {
 export interface Queries {
   readonly client: QueryClient;
   options<T>(path: ApiPath): QueryObserverOptions<T>;
+  write(path: ApiPath, data: unknown): void;
   dispose(): void;
 }
 
@@ -249,6 +250,12 @@ export function createQueries({ clock, connection, visibility }: QueriesOptions)
       stopConnection();
       client.unmount();
       client.clear();
+    },
+    // why: the tag of the last read describes the state before this write, and the daemon may
+    // return to that state, where a 304 would keep the written data instead of its own.
+    write: (path, data) => {
+      tags.delete(hashKey(routeKey(path)));
+      client.setQueryData(routeKey(path), data);
     },
     options: <T>(path: ApiPath): QueryObserverOptions<T> => {
       const key = routeKey(path);

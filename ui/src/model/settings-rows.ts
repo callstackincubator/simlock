@@ -71,7 +71,9 @@ function textOf(value: unknown, kind: SettingsRow["kind"]): string {
 // why: the field starts with the value as the operator would type it: a string as it is, anything
 // else as JSON, a switch as `true` or `false`.
 function initialOf(row: SettingsRow): string {
-  const value = row.saved ?? row.running;
+  // why: a pending row whose saved value was removed starts empty, so Save does not write the
+  // running value back; the running value is the start only while nothing waits for a restart.
+  const value = row.pending ? row.saved : (row.saved ?? row.running);
   if (row.kind === "boolean") return String(value === true);
   if (row.kind === "enum") return typeof value === "string" ? value : (row.values?.[0] ?? "");
   return textOf(value, row.kind);
