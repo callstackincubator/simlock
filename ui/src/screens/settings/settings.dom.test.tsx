@@ -546,3 +546,50 @@ describe("the Daemon card's rows", () => {
     expect(idle.queryByRole("button", { name: /^Copy/ })).toBeNull();
   });
 });
+
+describe("the Daemon card of a worker joined to a fleet", () => {
+  it("has no Edit on gateway.url, gateway.token, gateway.headers or gateway.localLeases, and has one on gateway.label", async () => {
+    const keys = [
+      ["gateway.url", "string"],
+      ["gateway.token", "string"],
+      ["gateway.headers", "json"],
+      ["gateway.localLeases", "enum"],
+      ["gateway.label", "string"],
+    ] as const;
+    const rows = keys.map(([key, kind]) =>
+      settingsRow({
+        apply: "restart",
+        key,
+        kind,
+        secret: key === "gateway.token" || key === "gateway.headers",
+      }),
+    );
+    renderConsole({
+      mode: "worker",
+      path: "/settings",
+      routes: { "/v1/settings": { body: settingsAnswer(rows) } },
+    });
+    await screen.findByRole("table");
+
+    for (const [key] of keys) {
+      const edit = within(line(key)).queryByRole("button", { name: `Edit ${key}` });
+      if (key === "gateway.label") expect(edit).not.toBeNull();
+      else expect(edit).toBeNull();
+    }
+  });
+
+  it("puts the file's problem above the rows and offers no Restart daemon", async () => {
+    renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": {
+          body: settingsAnswer([settingsRow()], { fileProblem: "Unexpected token } in JSON" }),
+        },
+      },
+    });
+    await screen.findByRole("table");
+
+    expect(screen.getByText("config.json does not load: Unexpected token } in JSON")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull();
+  });
+});

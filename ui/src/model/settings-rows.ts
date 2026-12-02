@@ -116,7 +116,22 @@ function whenOf(row: SettingsRow): SettingRowView["when"] {
   return row.apply === "live" ? "Live" : "On restart";
 }
 
-export function settingRows(rows: readonly SettingsRow[]): readonly SettingRowView[] {
+export interface SettingsView {
+  readonly rows: readonly SettingRowView[];
+  // why: the loader's own message, shown above the rows when `config.json` does not load.
+  readonly fileProblem?: string;
+}
+
+export function settingsView(answer: SettingsAnswer): SettingsView {
+  return {
+    ...(answer.fileProblem === undefined
+      ? {}
+      : { fileProblem: `config.json does not load: ${answer.fileProblem}` }),
+    rows: settingRows(answer.rows),
+  };
+}
+
+function settingRows(rows: readonly SettingsRow[]): readonly SettingRowView[] {
   return rows.map((row) => ({
     ...(row.machineOnly && row.running !== undefined
       ? { copyValue: show(row.saved ?? row.running) }

@@ -11,14 +11,19 @@ import {
   THEME_CHOICES,
   type Settings,
 } from "../model/settings";
-import { settingRows, type SettingRowView, type SettingsAnswer } from "../model/settings-rows";
+import {
+  type SettingRowView,
+  type SettingsAnswer,
+  settingsView,
+  type SettingsView,
+} from "../model/settings-rows";
 import { useRouteQuery } from "./live";
 import { loadView, mapView } from "./resource";
 import { useNotify, usePreferences } from "./services";
 import { useSidebarChoice } from "./sidebar";
 
 export { HOLDER_CHOICES, ROWS_CHOICES, SETTINGS_RANGE_CHOICES, THEME_CHOICES };
-export type { SettingRowView, Settings };
+export type { SettingRowView, Settings, SettingsView };
 
 export function useSettings(): Settings {
   const preferences = usePreferences();
@@ -59,7 +64,7 @@ export type DaemonSettings =
   | { readonly kind: "forbidden" }
   // why: a daemon older than this console has no such route.
   | { readonly kind: "older" }
-  | { readonly kind: "view"; readonly view: LoadView<readonly SettingRowView[]> };
+  | { readonly kind: "view"; readonly view: LoadView<SettingsView> };
 
 export function useDaemonSettings(): DaemonSettings {
   const state = useRouteQuery<SettingsAnswer>("/v1/settings");
@@ -69,7 +74,7 @@ export function useDaemonSettings(): DaemonSettings {
   if (state.data === undefined && state.error instanceof ApiError && state.error.status === 404) {
     return { kind: "older" };
   }
-  return { kind: "view", view: mapView(loadView(state), (answer) => settingRows(answer.rows)) };
+  return { kind: "view", view: mapView(loadView(state), settingsView) };
 }
 
 const COPY_WAIT_MS = 3_000;

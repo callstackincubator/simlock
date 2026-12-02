@@ -27,22 +27,24 @@ describe("the Settings page", () => {
     const html = render({
       kind: "view",
       view: {
-        data: [
-          {
-            id: "lease.defaultTtlMs",
-            key: "lease.defaultTtlMs",
-            section: "lease",
-            value: "600000",
-            when: "On restart",
-          },
-          {
-            id: "gateway.token",
-            key: "gateway.token",
-            section: "gateway",
-            value: "[redacted]",
-            when: "On restart",
-          },
-        ],
+        data: {
+          rows: [
+            {
+              id: "lease.defaultTtlMs",
+              key: "lease.defaultTtlMs",
+              section: "lease",
+              value: "600000",
+              when: "On restart",
+            },
+            {
+              id: "gateway.token",
+              key: "gateway.token",
+              section: "gateway",
+              value: "[redacted]",
+              when: "On restart",
+            },
+          ],
+        },
         kind: "ready",
       },
     });
@@ -59,7 +61,7 @@ describe("the Settings page", () => {
 
   it("says it is loading and reports an empty config", () => {
     expect(render({ kind: "view", view: { kind: "loading" } })).toContain("Loading");
-    expect(render({ kind: "view", view: { data: [], kind: "ready" } })).toContain(
+    expect(render({ kind: "view", view: { data: { rows: [] }, kind: "ready" } })).toContain(
       "reports no settings",
     );
   });

@@ -131,7 +131,14 @@ function DaemonCard(props: {
         <p className="muted">This daemon is too old to report its settings.</p>
       ) : (
         <Loaded view={daemon.view}>
-          {(rows) => <SettingsTable rows={rows} edit={edit} copy={copy} />}
+          {(view) => (
+            <>
+              {view.fileProblem === undefined ? null : (
+                <p className="settings-problem">{view.fileProblem}</p>
+              )}
+              <SettingsTable rows={view.rows} edit={edit} copy={copy} />
+            </>
+          )}
         </Loaded>
       )}
     </Panel>
