@@ -81,29 +81,31 @@ const REFUSED_OPTION_REASONS: Readonly<Record<string, string>> = {
 export function assertSandboxedSimctl(words: readonly string[]): void {
   const [verb, ...rest] = words;
   if (verb === undefined) return;
-  // why: an own-key lookup, so a word such as `constructor` is no verb of the table.
   const rule = Object.hasOwn(VERBS, verb) ? VERBS[verb] : undefined;
-  if (rule === undefined) {
-    refuse(
-      verb,
-      (Object.hasOwn(REFUSED_VERB_REASONS, verb) && REFUSED_VERB_REASONS[verb]) || WORKER_FILE,
-    );
-  }
+  if (rule === undefined) refuse(verb, refusedVerbReason(verb));
+  readWords(verb, rule, rest);
+  if (rule.stdinFile === true && rest.at(-1) !== "-") refuse(verb, WORKER_FILE);
+}
+
+// why: an own-key lookup, so a word such as `constructor` is no verb of the table.
+function refusedVerbReason(verb: string): string {
+  return (Object.hasOwn(REFUSED_VERB_REASONS, verb) && REFUSED_VERB_REASONS[verb]) || WORKER_FILE;
+}
+
+/** why: reads each word up to the verb's last operand, so what follows goes to the app or program unread. */
+function readWords(verb: string, rule: VerbRule, rest: readonly string[]): void {
   let operands = 0;
   let skipValue = false;
   for (const word of rest) {
-    if (rule.operands !== undefined && operands >= rule.operands) break;
+    if (rule.operands !== undefined && operands >= rule.operands) return;
     if (skipValue) {
       skipValue = false;
-      continue;
-    }
-    if (!word.startsWith("-") || word === "-") {
+    } else if (!word.startsWith("-") || word === "-") {
       operands += 1;
-      continue;
+    } else {
+      skipValue = readOption(verb, rule, word);
     }
-    skipValue = readOption(verb, rule, word);
   }
-  if (rule.stdinFile === true && rest.at(-1) !== "-") refuse(verb, WORKER_FILE);
 }
 
 /** why: returns whether the option takes the next word as its value; a long option is read whole, a short cluster letter by letter. */
