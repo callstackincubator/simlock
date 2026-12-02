@@ -43,7 +43,8 @@ const VERBS: Readonly<Record<string, VerbRule>> = {
       "checked-allocations",
     ],
     operands: 2,
-    short: "w",
+    // why: simctl 27.2's `launch` takes the word after `-w` as its value, whatever its help says.
+    valued: [...ARCH.valued, "w"],
   },
   list: { long: ["json", "json-fd", "no-escape-slashes"], short: "jev" },
   listapps: {},

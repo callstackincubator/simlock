@@ -38,6 +38,7 @@ const refused: readonly (readonly [readonly string[], string])[] = [
   [["list", "--json-output=/tmp/x"], refusal("list", workerFile)],
   [["constructor", udid], refusal("constructor", workerFile)],
   [["launch", "-a", "arm64", udid, "--stdout=/tmp/x", "com.x"], refusal("launch", workerFile)],
+  [["launch", "-w", "X", udid, "--stdout=/tmp/x", "com.x"], refusal("launch", workerFile)],
 ];
 
 const allowed: readonly (readonly string[])[] = [
