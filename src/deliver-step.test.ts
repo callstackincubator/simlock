@@ -1,11 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,17 +8,9 @@ import { describe, expect, it } from "vitest";
 
 // @ts-expect-error why: a plain script with no types
 import { answerTo, readState } from "../.agents/scripts/deliver-step.mjs";
-import {
-  fakeCommandEnv,
-  writeFakeCommand,
-} from "./test-support/fake-command.js";
+import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
 
-const SCRIPTS = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  ".agents",
-  "scripts",
-);
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", ".agents", "scripts");
 const BASE = "b".repeat(40);
 const sha = (n: number) => String(n).repeat(40);
 const SHAS = (head: string, mergeable = "true", baseRef = "main", stack = "") =>
@@ -84,10 +70,7 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
       triage = "none\n",
       ...asked
     } = given;
-    const raw =
-      report !== undefined && lenses !== undefined
-        ? transcript(report, lenses)
-        : report;
+    const raw = report !== undefined && lenses !== undefined ? transcript(report, lenses) : report;
     files += 1;
     const out = answerTo({
       n: from.n ?? "7",
@@ -106,9 +89,7 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
   // why: the first line of an answer says what it is; a spawn's stage is on its ledger line.
   const next = (given: Given = {}) => {
     const lines = answer(given).split("\n");
-    const tag = /stage=(\S+) round=(\S+)/.exec(
-      lines.find((l) => l.startsWith("ledger:")) ?? "",
-    );
+    const tag = /stage=(\S+) round=(\S+)/.exec(lines.find((l) => l.startsWith("ledger:")) ?? "");
     return tag === null ? lines[0] : `${lines[0]} ${tag[1]} ${tag[2]}`;
   };
   return { answer, next, status: () => status };
@@ -138,8 +119,7 @@ const review = (round: string, commit: string, r: Review = {}) =>
     "Why: the fix needs a check",
     "Findings file: /tmp/review-9/findings.json",
   ].join("\n");
-const R1_FIX =
-  "R1 code: src/x.ts:12 the lease is freed twice [testing 2] behavior";
+const R1_FIX = "R1 code: src/x.ts:12 the lease is freed twice [testing 2] behavior";
 const hardware = (result: string, rest = "Lines: 3 pass\nEvidence: none") =>
   `PR: #9  Hardware: ${result}\nRan: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run\n${rest}`;
 
@@ -159,34 +139,17 @@ function command(branch = "task/7", pr = "9", opened = false) {
     writeFileSync(join(dir, name), text);
     return join(dir, name);
   };
-  const offline = [
-    "--status-file",
-    join(dir, "status.md"),
-    "--state-dir",
-    join(dir, "pending"),
-  ];
-  offline.push(
-    "--branch",
-    branch,
-    "--shas-file",
-    file("shas.txt", SHAS(sha(1))),
-  );
+  const offline = ["--status-file", join(dir, "status.md"), "--state-dir", join(dir, "pending")];
+  offline.push("--branch", branch, "--shas-file", file("shas.txt", SHAS(sha(1))));
   const run = (...args: string[]) => {
     const triage = args.includes("--triage-file")
       ? []
       : ["--triage-file", file("none.txt", "none\n")];
     // why: GitHub knows the PR once it is opened; offline, its Status file says so.
-    const known =
-      opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
+    const known = opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
     const out = spawnSync(
       process.execPath,
-      [
-        join(SCRIPTS, "deliver-step.mjs"),
-        ...args,
-        ...offline,
-        ...triage,
-        ...known,
-      ],
+      [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
       { encoding: "utf8" },
     );
     return {
@@ -195,8 +158,7 @@ function command(branch = "task/7", pr = "9", opened = false) {
       stderr: out.stderr.trim(),
     };
   };
-  const read = (path: string) =>
-    existsSync(path) ? readFileSync(path, "utf8") : null;
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
   return {
     file,
     run,
@@ -222,22 +184,15 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         prompt: lines.slice(at + 1).join("\n"),
         run_in_background: true,
       };
-      const out = spawnSync(
-        process.execPath,
-        [join(SCRIPTS, "tool-guard.mjs")],
-        {
-          input: JSON.stringify({ tool_name: "Agent", tool_input: input }),
-          encoding: "utf8",
-        },
-      );
+      const out = spawnSync(process.execPath, [join(SCRIPTS, "tool-guard.mjs")], {
+        input: JSON.stringify({ tool_name: "Agent", tool_input: input }),
+        encoding: "utf8",
+      });
       return `${lines[at + 1]} -> ${out.status === 0 ? "accepted" : out.stderr.trim()}`;
     };
     const d = delivery();
     const refactor = delivery("refactor/7");
-    const again = implementer(
-      "build",
-      "remaining:\n  B2: a second lease is refused\n",
-    );
+    const again = implementer("build", "remaining:\n  B2: a second lease is refused\n");
 
     expect(
       [
@@ -252,10 +207,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         d.answer({ report: FIX, head: sha(2) }),
         d.answer({ report: review("2", sha(2)), head: sha(2) }),
         d.answer({
-          report: hardware(
-            "fail",
-            "Lines: 3 fail\nEvidence: boots: expected 1",
-          ),
+          report: hardware("fail", "Lines: 3 fail\nEvidence: boots: expected 1"),
         }),
         d.answer({ report: implementer("hardware-fix"), head: sha(3) }),
         d.answer({ report: hardware("pass"), head: sha(3) }),
@@ -328,14 +280,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
   it("builds again while a report lists remaining lines and built a cycle, asks for a decision on a run that built none, and parks a second such run in a row", () => {
     const d = delivery();
-    const short = implementer(
-      "build",
-      "remaining:\n  B2: a second lease is refused\n",
-    );
+    const short = implementer("build", "remaining:\n  B2: a second lease is refused\n");
 
-    expect(
-      d.answer({ report: short.replace("cycles: 2/2", "cycles: 1/2") }),
-    ).toContain("mode: build\nremaining:\n  B2: a second lease is refused");
+    expect(d.answer({ report: short.replace("cycles: 2/2", "cycles: 1/2") })).toContain(
+      "mode: build\nremaining:\n  B2: a second lease is refused",
+    );
     const stuck = short.replace("cycles: 2/2", "cycles: 1/2");
     expect(d.answer({ report: stuck, source: "/out/stuck.output" })).toBe(
       "decide: the build built no cycle since its last run: complete. Its remaining lines: " +
@@ -347,72 +296,48 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         source: "/out/stuck.output",
         decisions: ["B2 is proven through the harness"],
       }),
-    ).toContain(
-      "mode: build\ndecision: B2 is proven through the harness\nremaining:\n  B2",
-    );
+    ).toContain("mode: build\ndecision: B2 is proven through the harness\nremaining:\n  B2");
     expect(d.next({ report: stuck })).toBe(
       "park: the build built no cycle since its last run: complete",
     );
     expect(d.next({ restart: true })).toBe("spawn: implementer build -");
     const need = `${stuck}open:\n  spec needs: which seam proves B2\n`;
-    expect(d.next({ report: need })).toBe(
-      "decide: spec needs: which seam proves B2",
-    );
+    expect(d.next({ report: need })).toBe("decide: spec needs: which seam proves B2");
     expect(d.next({ report: need })).toBe(
       "park: the build built no cycle since its last run: complete",
     );
-    expect(d.next({ restart: true })).toBe(
-      "decide: spec needs: which seam proves B2",
-    );
-    expect(d.next({ report: stuck })).toMatch(
-      /^decide: the build built no cycle/,
-    );
-    expect(delivery().next({ report: BUILD })).toBe(
-      "spawn: implementer audit -",
-    );
+    expect(d.next({ restart: true })).toBe("decide: spec needs: which seam proves B2");
+    expect(d.next({ report: stuck })).toMatch(/^decide: the build built no cycle/);
+    expect(delivery().next({ report: BUILD })).toBe("spawn: implementer audit -");
   });
 
   it("takes a build that counts no cycles as one that built none, unless it lists fewer remaining lines than its last run", () => {
     const d = delivery();
     const uncounted = (...lines: string[]) =>
-      implementer(
-        "build",
-        `remaining:\n${lines.map((l) => `  ${l}\n`).join("")}`,
-      ).replace("cycles: 2/2", "cycles: all built");
+      implementer("build", `remaining:\n${lines.map((l) => `  ${l}\n`).join("")}`).replace(
+        "cycles: 2/2",
+        "cycles: all built",
+      );
 
-    expect(d.next({ report: uncounted("B2: a", "B3: b") })).toBe(
-      "spawn: implementer build -",
-    );
-    expect(d.next({ report: uncounted("B3: b") })).toBe(
-      "spawn: implementer build -",
-    );
+    expect(d.next({ report: uncounted("B2: a", "B3: b") })).toBe("spawn: implementer build -");
+    expect(d.next({ report: uncounted("B3: b") })).toBe("spawn: implementer build -");
     expect(d.next({ report: uncounted("B3: the rest of b") })).toMatch(
       /^decide: the build built no cycle/,
     );
-    expect(d.next({ report: uncounted("B3: b") })).toMatch(
-      /^park: the build built no cycle/,
-    );
+    expect(d.next({ report: uncounted("B3: b") })).toMatch(/^park: the build built no cycle/);
   });
 
   it("asks about a spec need of a second build with no cycle that has no Tests line left", () => {
     const d = delivery();
     d.answer({
-      report: implementer(
-        "build",
-        "remaining:\n  B2: a second lease is refused\n",
-      ),
+      report: implementer("build", "remaining:\n  B2: a second lease is refused\n"),
     });
-    const done = implementer(
-      "build",
-      "open:\n  spec needs: which code a refusal has\n",
-    );
+    const done = implementer("build", "open:\n  spec needs: which code a refusal has\n");
     d.answer({
       report: done.replace("open:", "remaining:\n  B2: a second lease\nopen:"),
     });
 
-    expect(d.next({ report: done })).toBe(
-      "decide: spec needs: which code a refusal has",
-    );
+    expect(d.next({ report: done })).toBe("decide: spec needs: which code a refusal has");
   });
 
   it.each([
@@ -437,9 +362,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       if (mode === "audit") d.answer({ report: BUILD });
 
       expect(d.answer({ report, source: "/out/same.output" })).toMatch(
-        new RegExp(
-          `^decide: the ${mode} reports incomplete — no Windows host\\.`,
-        ),
+        new RegExp(`^decide: the ${mode} reports incomplete — no Windows host\\.`),
       );
       expect(
         d.next({
@@ -447,11 +370,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
           source: "/out/same.output",
           decisions: ["go on: CI runs Windows"],
         }),
-      ).toBe(
-        mode === "build"
-          ? "spawn: implementer audit -"
-          : "spawn: reviewer review 1",
-      );
+      ).toBe(mode === "build" ? "spawn: implementer audit -" : "spawn: reviewer review 1");
     },
   );
 
@@ -459,9 +378,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery();
     d.answer({ report: BUILD });
 
-    expect(
-      d.next({ report: AUDIT.replace("Assessment: complete\n", "") }),
-    ).toBe("spawn: reviewer review 1");
+    expect(d.next({ report: AUDIT.replace("Assessment: complete\n", "") })).toBe(
+      "spawn: reviewer review 1",
+    );
   });
 
   it("refuses a report of another issue or PR and keeps this delivery's state", () => {
@@ -477,9 +396,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         ),
       }),
     ).toThrow("the report is #8's (PR #12), not #7's (PR #9)");
-    expect(() =>
-      d.answer({ report: review("1", sha(1)).replace("PR: #9", "PR: #12") }),
-    ).toThrow("the report is #7's (PR #12)");
+    expect(() => d.answer({ report: review("1", sha(1)).replace("PR: #9", "PR: #12") })).toThrow(
+      "the report is #7's (PR #12)",
+    );
     expect(d.status()).toBe(status);
   });
 
@@ -518,9 +437,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const d = delivery("refactor/7");
 
     expect(d.answer()).toContain("mode: refactor");
-    expect(d.next({ report: implementer("refactor") })).toBe(
-      "spawn: reviewer review 1",
-    );
+    expect(d.next({ report: implementer("refactor") })).toBe("spawn: reviewer review 1");
   });
 
   it.each<[string, Given, string]>([
@@ -534,21 +451,13 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       { triage: "reach job Lint (CI run 5)\n  src/a.ts:3 x\n" },
       "  ci: job Lint (CI run 5)\n  ci:   src/a.ts:3 x",
     ],
-    [
-      "a branch GitHub cannot merge",
-      { mergeable: "false" },
-      "  stack: merge origin/main",
-    ],
+    ["a branch GitHub cannot merge", { mergeable: "false" }, "  stack: merge origin/main"],
   ])("sends %s to a fix run before round 1", (_name, given, fixes) => {
     const d = delivery();
     d.answer({ report: BUILD });
 
-    expect(d.answer({ report: AUDIT, ...given }).split("fixes:\n")[1]).toBe(
-      fixes,
-    );
-    expect(d.next({ report: FIX, head: sha(2) })).toBe(
-      "spawn: reviewer review 1",
-    );
+    expect(d.answer({ report: AUDIT, ...given }).split("fixes:\n")[1]).toBe(fixes);
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review 1");
   });
 
   it.each([
@@ -557,10 +466,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "stale: run 5 is aaaaaaa, head is 1111111; checks for the head are pending\nreach src/a.test.ts > frees (CI run 5)\n",
     ],
     ["flaky", "flaky src/a.test.ts > frees (CI run 5)\nrerun 5\n"],
-    [
-      "unknown, the first time",
-      "unknown src/a.test.ts > frees (CI run 5)\nrerun 5\n",
-    ],
+    ["unknown, the first time", "unknown src/a.test.ts > frees (CI run 5)\nrerun 5\n"],
   ])("starts no fix run for a CI failure that is %s", (_name, triage) => {
     const d = delivery();
     d.answer({ report: BUILD });
@@ -581,8 +487,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     );
   });
 
-  const finding = (id: string, role = "code") =>
-    R1_FIX.replace("R1 code", `${id} ${role}`);
+  const finding = (id: string, role = "code") => R1_FIX.replace("R1 code", `${id} ${role}`);
   // why: a delivery whose round 1 and round 2 each found something, and then one fix-check per list
   // of finding lines; the answers to the fix-checks.
   function fixChecks(...checks: readonly (readonly string[])[]) {
@@ -606,9 +511,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   const GOES_ON = "spawn: implementer fix fix-check";
 
   it("goes on past the cap for three more fix-checks while every finding is a new one, and parks at the next", () => {
-    const { answers } = fixChecks(
-      ...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]),
-    );
+    const { answers } = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
 
     expect(answers).toEqual([
       GOES_ON,
@@ -622,20 +525,12 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it.each([
     ["one line each", [finding("R5"), finding("R4")]],
     ["several on one line", [`${finding("R5")}. ${finding("R4")}`]],
-    [
-      "its role in parentheses",
-      [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")],
-    ],
-    [
-      "its role after a colon",
-      [finding("R5"), finding("R4").replace("R4 code:", "R4: code")],
-    ],
+    ["its role in parentheses", [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")]],
+    ["its role after a colon", [finding("R5"), finding("R4").replace("R4 code:", "R4: code")]],
   ])(
     "parks past the cap on a finding two checks in a row found open, its lines written as %s",
     (_name, again) => {
-      expect(
-        fixChecks([finding("R3")], [finding("R4")], again).answers,
-      ).toEqual([
+      expect(fixChecks([finding("R3")], [finding("R4")], again).answers).toEqual([
         GOES_ON,
         GOES_ON,
         "park: R4 still open after its fix, past the cap",
@@ -677,24 +572,16 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const claims = finding("R9", "claims");
 
     expect(
-      fixChecks(
-        [finding("R3")],
-        [finding("R4"), claims],
-        [finding("R5"), claims],
-      ).answers,
+      fixChecks([finding("R3")], [finding("R4"), claims], [finding("R5"), claims]).answers,
     ).toEqual([GOES_ON, GOES_ON, GOES_ON]);
   });
 
   it("counts the cap from the restart that lifted its park", () => {
-    const d = fixChecks(
-      ...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]),
-    );
+    const d = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
     d.answer({ restart: true, fixes: [finding("R7")] });
     d.answer({ report: FIX });
 
-    expect(
-      d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) }),
-    ).toBe(GOES_ON);
+    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) })).toBe(GOES_ON);
   });
 
   it("follows review findings with a fix run and the check its Rerun line names", () => {
@@ -737,9 +624,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     d.answer({ report: FIX, head: sha(2) });
     const open = { fix: R1_FIX, needs: "whether a freed lease may be renewed" };
 
-    expect(
-      d.answer({ report: review("fix-check", sha(2), open), head: sha(2) }),
-    ).toBe("decide: whether a freed lease may be renewed");
+    expect(d.answer({ report: review("fix-check", sha(2), open), head: sha(2) })).toBe(
+      "decide: whether a freed lease may be renewed",
+    );
     expect(
       d.next({
         report: review("fix-check", sha(2), open),
@@ -797,9 +684,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       expect(again).toContain(`round: ${round}\nbase-sha: ${BASE}`);
       for (const line of d.past) expect(again).toContain(line);
       expect(again).not.toContain(`previous: ${sha(2)}`);
-      expect(d.next({ report: `${short(round)}\nagain`, ...given })).toMatch(
-        PARKED,
-      );
+      expect(d.next({ report: `${short(round)}\nagain`, ...given })).toMatch(PARKED);
     },
   );
 
@@ -814,18 +699,18 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       ];
       const d = before(round);
 
-      expect(
-        d.answer({ report: short(round), lenses: 2, head: sha(2) }),
-      ).toContain(carried.join("\n"));
-      expect(
-        before(round).answer({ report: short(round), head: sha(2) }),
-      ).toContain(carried.join("\n"));
-      expect(
-        before(round).answer({ report: short(round), lenses: 0, head: sha(2) }),
-      ).not.toContain("missing:");
-      expect(
-        before(round).answer({ report: short(round), lenses: 2, head: sha(3) }),
-      ).not.toContain("missing:");
+      expect(d.answer({ report: short(round), lenses: 2, head: sha(2) })).toContain(
+        carried.join("\n"),
+      );
+      expect(before(round).answer({ report: short(round), head: sha(2) })).toContain(
+        carried.join("\n"),
+      );
+      expect(before(round).answer({ report: short(round), lenses: 0, head: sha(2) })).not.toContain(
+        "missing:",
+      );
+      expect(before(round).answer({ report: short(round), lenses: 2, head: sha(3) })).not.toContain(
+        "missing:",
+      );
     },
   );
 
@@ -840,9 +725,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       const d = before(round);
       d.answer({ report: short(round), lenses, head: sha(2) });
 
-      expect(d.answer({ report: FIX, head: sha(3) })).toContain(
-        `\nround: ${round}\n`,
-      );
+      expect(d.answer({ report: FIX, head: sha(3) })).toContain(`\nround: ${round}\n`);
     },
   );
 
@@ -851,20 +734,13 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const report = review("1", sha(1), { fix: R1_FIX, rerun: "round 2" });
     d.answer({ report, fixes: ["ci: src/a.test.ts > frees"] });
 
-    expect(d.next({ report: FIX, head: sha(2) })).toBe(
-      "spawn: reviewer review 2",
-    );
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review 2");
   });
 
   it("gives the second run the missing line when the lenses that ran found nothing (Ledger none)", () => {
-    const report = short("1").replace(
-      "Ledger: R1 code, probe fails, open",
-      "Ledger: none",
-    );
+    const report = short("1").replace("Ledger: R1 code, probe fails, open", "Ledger: none");
 
-    expect(before("1").answer({ report, lenses: 2, head: sha(2) })).toContain(
-      "\nmissing: ",
-    );
+    expect(before("1").answer({ report, lenses: 2, head: sha(2) })).toContain("\nmissing: ");
   });
 
   it("gives the second run every line of what the first says it left out", () => {
@@ -899,14 +775,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         report: `${implementer("build", left)}again`,
         decisions: ["the harness"],
       });
-      const report = implementer(
-        mode,
-        `${left}open:\n  spec needs: which seam proves B2\n`,
-      );
+      const report = implementer(mode, `${left}open:\n  spec needs: which seam proves B2\n`);
 
-      expect(d.next({ report })).toBe(
-        "decide: spec needs: which seam proves B2",
-      );
+      expect(d.next({ report })).toBe("decide: spec needs: which seam proves B2");
     },
   );
 
@@ -915,16 +786,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     (round) => {
       const d = before(round);
       const first = short(round).replace("Fix: none", `Fix: ${finding("R5")}`);
-      const second = short(round).replace(
-        "Ledger: R1 code, probe fails, open",
-        "Ledger: none",
-      );
+      const second = short(round).replace("Ledger: R1 code, probe fails, open", "Ledger: none");
       d.answer({ report: first, lenses: 2, head: sha(2) });
       d.answer({ report: second, lenses: 2, head: sha(2) });
 
-      expect(d.status()).toContain(
-        `Fix:\n- ${finding("R5")}\nLedger:\n- R1 code, probe fails`,
-      );
+      expect(d.status()).toContain(`Fix:\n- ${finding("R5")}\nLedger:\n- R1 code, probe fails`);
     },
   );
 
@@ -954,9 +820,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         rerun: "fix-check",
       });
 
-      expect(d.answer({ report: done, head: sha(4) })).toContain(
-        `previous: ${sha(4)}`,
-      );
+      expect(d.answer({ report: done, head: sha(4) })).toContain(`previous: ${sha(4)}`);
     },
   );
 
@@ -975,29 +839,18 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       expect(check).toContain(`\nround: ${round}\n`);
       for (const line of d.past) expect(check).toContain(line);
       expect(check).not.toContain(`previous: ${sha(2)}`);
-      expect(d.answer({ report: `${FIX}again`, head: sha(2) })).not.toContain(
-        "missing:",
-      );
-      expect(check).toContain(
-        "resolution-ledger:\n  R1 code, probe fails, open",
-      );
+      expect(d.answer({ report: `${FIX}again`, head: sha(2) })).not.toContain("missing:");
+      expect(check).toContain("resolution-ledger:\n  R1 code, probe fails, open");
     },
   );
 
   it("asks for a decision on a spec need, and has the choice built before the next check", () => {
     const d = delivery();
     d.answer({ report: BUILD });
-    const audit = implementer(
-      "audit",
-      "open:\n  spec needs: what a drained worker answers\n",
-    );
+    const audit = implementer("audit", "open:\n  spec needs: what a drained worker answers\n");
 
-    expect(d.answer({ report: audit })).toBe(
-      "decide: spec needs: what a drained worker answers",
-    );
-    expect(
-      d.answer({ report: audit, decisions: ["it answers UNKNOWN_MODEL"] }),
-    ).toContain(
+    expect(d.answer({ report: audit })).toBe("decide: spec needs: what a drained worker answers");
+    expect(d.answer({ report: audit, decisions: ["it answers UNKNOWN_MODEL"] })).toContain(
       "mode: fix\ndecision: it answers UNKNOWN_MODEL\n" +
         `base-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\n` +
         "fixes:\n  spec: what a drained worker answers",
@@ -1014,9 +867,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     });
     d.answer({ report: FIX, head: sha(2) });
 
-    expect(
-      d.answer({ report: review("fix-check", sha(2)), head: sha(2) }),
-    ).toBe(
+    expect(d.answer({ report: review("fix-check", sha(2)), head: sha(2) })).toBe(
       [
         "finish:",
         "1. tick every Done when line in the PR body",
@@ -1028,28 +879,21 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   });
 
   it.each<[string, Given, Given]>([
-    [
-      "given --stacked on the first call only",
-      { flags: { stacked: true } },
-      {},
-    ],
+    ["given --stacked on the first call only", { flags: { stacked: true } }, {}],
     ["based on another task's branch", {}, { baseRef: "task/6" }],
-  ])(
-    "leaves a stacked PR in its stack when it is %s",
-    (_name, first, later) => {
-      const d = delivery();
-      d.answer(first);
-      d.answer({ report: BUILD, ...later });
-      d.answer({ report: AUDIT, ...later });
+  ])("leaves a stacked PR in its stack when it is %s", (_name, first, later) => {
+    const d = delivery();
+    d.answer(first);
+    d.answer({ report: BUILD, ...later });
+    d.answer({ report: AUDIT, ...later });
 
-      expect(
-        d
-          .answer({ report: review("1", sha(1)), ...later })
-          .split("\n")
-          .at(-1),
-      ).toBe("4. the PR waits in its feature's stack: no gate");
-    },
-  );
+    expect(
+      d
+        .answer({ report: review("1", sha(1)), ...later })
+        .split("\n")
+        .at(-1),
+    ).toBe("4. the PR waits in its feature's stack: no gate");
+  });
 
   it("sends a stacked PR back from the stack's gate through a sync and the gate of the stack's top", () => {
     const d = delivery();
@@ -1073,10 +917,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         .answer({ report: review("fix-check", sha(2)), head: sha(2), ...top })
         .split("\n")
         .slice(4),
-    ).toEqual([
-      "4. .agents/scripts/stack-sync.sh 10",
-      "5. .agents/scripts/merge-pr.sh 10",
-    ]);
+    ).toEqual(["4. .agents/scripts/stack-sync.sh 10", "5. .agents/scripts/merge-pr.sh 10"]);
   });
 
   it("finishes a refactor's ledger without a spec review", () => {
@@ -1110,36 +951,27 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.answer({ report: hardware("pass"), head: sha(2) })).toContain(
       `round: fix-check\nbase-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(2)}\nprevious: ${sha(1)}`,
     );
-    expect(
-      d.answer({ report: review("fix-check", sha(2)), head: sha(2) }),
-    ).toContain(
+    expect(d.answer({ report: review("fix-check", sha(2)), head: sha(2) })).toContain(
       `--round 1:${sha(1)} --round fix-check:hardware:${sha(2)}\n3. gh pr ready 9\n4. .agents/scripts/merge-pr.sh 9`,
     );
   });
 
   it.each([
-    [
-      "is busy",
-      hardware("busy (pid 41)"),
-      "park: needs-hardware: the lane is busy (pid 41)",
-    ],
+    ["is busy", hardware("busy (pid 41)"), "park: needs-hardware: the lane is busy (pid 41)"],
     [
       "cannot run",
       hardware("unavailable (no iOS runtime)"),
       "park: needs-hardware: the lane is unavailable (no iOS runtime)",
     ],
-  ])(
-    "readies the PR with needs-hardware and parks when the lane %s",
-    (_name, report, parked) => {
-      const d = reviewed("hardware: 3\n");
+  ])("readies the PR with needs-hardware and parks when the lane %s", (_name, report, parked) => {
+    const d = reviewed("hardware: 3\n");
 
-      expect(d.answer({ report }).split("\n").slice(3)).toEqual([
-        "3. gh pr ready 9",
-        "4. gh pr edit 9 --add-label needs-hardware",
-        parked,
-      ]);
-    },
-  );
+    expect(d.answer({ report }).split("\n").slice(3)).toEqual([
+      "3. gh pr ready 9",
+      "4. gh pr edit 9 --add-label needs-hardware",
+      parked,
+    ]);
+  });
 
   it("parks when the lane is off for the run, after six failed lane runs, and on a line only a known failing test covers", () => {
     const off = delivery();
@@ -1158,10 +990,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const known = reviewed("hardware: 3\n");
     known.answer({ report: hardware("fail", "Lines: 3 fail\nEvidence: x") });
     known.answer({
-      report: implementer(
-        "hardware-fix",
-        "open:\n  base fails: e2e/slow-b.test.ts\n",
-      ),
+      report: implementer("hardware-fix", "open:\n  base fails: e2e/slow-b.test.ts\n"),
     });
 
     expect(
@@ -1173,10 +1002,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(failures.at(-1)).toBe("park: the slow lane failed 6 times");
     expect(
       known.next({
-        report: hardware(
-          "pass",
-          "Lines: 3 not covered (known)\nEvidence: none",
-        ),
+        report: hardware("pass", "Lines: 3 not covered (known)\nEvidence: none"),
       }),
     ).toBe(
       "park: a Done when line is unproven, its test fails without the PR: 3 not covered (known)",
@@ -1194,11 +1020,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     "unsorted e2e/slow-d.test.ts > pan: the PR did not change its file; run it at the merge base";
   function toLane(c: ReturnType<typeof command>) {
     c.run("7", "--report", c.file("build.txt", BUILD));
-    c.run(
-      "7",
-      "--report",
-      c.file("audit.txt", implementer("audit", "hardware: 3\n")),
-    );
+    c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
     return c.run("7", "--report", c.file("r1.txt", review("1", sha(1)))).stdout;
   }
   const laneOf = (c: ReturnType<typeof command>) => readState(c.status())?.lane;
@@ -1210,22 +1032,14 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       [REACH],
     ],
     // why: an unsorted line is one the verifier could not rerun at the merge base; nothing showed it is not the PR's, so the fix run sorts it first.
-    [
-      "an unsorted line, which the fix run sorts first",
-      `${UNSORTED}\n  ${FLAKY}`,
-      [UNSORTED],
-    ],
+    ["an unsorted line, which the fix run sorts first", `${UNSORTED}\n  ${FLAKY}`, [UNSORTED]],
   ])(
     "as a command, a lane run that failed on %s starts a hardware-fix with only those lines and spends a lane run",
     (_name, evidence, sent) => {
       const c = command();
       expect(toLane(c)).toMatch(/^spawn: hardware-verifier/);
 
-      const out = c.run(
-        "7",
-        "--report",
-        c.file("hw.txt", laneRun("3 fail", evidence)),
-      ).stdout;
+      const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", evidence))).stdout;
 
       expect(out).toContain("mode: hardware-fix");
       expect(out.split("fixes:\n")[1]?.split("\n")).toEqual([
@@ -1242,11 +1056,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const c = command();
     toLane(c);
 
-    const out = c.run(
-      "7",
-      "--report",
-      c.file("hw.txt", laneRun("3 pass", OTHERS)),
-    ).stdout;
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 pass", OTHERS))).stdout;
 
     expect(out.split("\n").at(0)).toBe("finish:");
     expect(out).toContain(".agents/scripts/merge-pr.sh 9");
@@ -1298,11 +1108,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     const c = command();
     toLane(c);
 
-    const out = c.run(
-      "7",
-      "--report",
-      c.file("hw.txt", laneRun("3 fail", "none")),
-    ).stdout;
+    const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", "none"))).stdout;
 
     expect(out.split("\n").at(-1)).toBe(
       "park: the lane run failed with no Evidence line to sort: 3 fail",
@@ -1335,11 +1141,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   });
 
   it.each([
-    [
-      "a conflict",
-      "not merged: GitHub reports PR #9 as not mergeable",
-      "spawn: implementer fix 1",
-    ],
+    ["a conflict", "not merged: GitHub reports PR #9 as not mergeable", "spawn: implementer fix 1"],
     [
       "a fast-track hold",
       "not merged: PR #9 is held by the fast track (above)",
@@ -1352,12 +1154,10 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("starts a fix run the orchestrator asks for with --fix, and checks it", () => {
     const d = reviewed();
 
-    expect(
-      d.answer({ fixes: ["donewhen: the website build was never run"] }),
-    ).toContain("fixes:\n  donewhen: the website build was never run");
-    expect(d.next({ report: FIX, head: sha(2) })).toBe(
-      "spawn: reviewer review fix-check",
+    expect(d.answer({ fixes: ["donewhen: the website build was never run"] })).toContain(
+      "fixes:\n  donewhen: the website build was never run",
     );
+    expect(d.next({ report: FIX, head: sha(2) })).toBe("spawn: reviewer review fix-check");
   });
 
   it.each([
@@ -1373,9 +1173,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     d.answer({ report: FIX, head: sha(2) });
     d.answer({ fixes: [line], head: sha(2) });
 
-    expect(d.next({ report: FIX, head: sha(3) })).toBe(
-      "spawn: reviewer review 2",
-    );
+    expect(d.next({ report: FIX, head: sha(3) })).toBe("spawn: reviewer review 2");
   });
 
   it("gives the same answer and counts nothing twice when the same report file is given again", () => {
@@ -1421,9 +1219,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     d.answer({ report: AUDIT });
     const escaped = `Done.\n\n\`\`\`\n${review("1", sha(1), { fix: "R1 code: a -&gt; b", rerun: "fix-check" })}\n\`\`\``;
 
-    expect(d.answer({ report: escaped })).toContain(
-      "fixes:\n  R1 code: a -> b",
-    );
+    expect(d.answer({ report: escaped })).toContain("fixes:\n  R1 code: a -> b");
     expect(() => d.answer({ report: "The work is done." })).toThrow(
       "the report holds no report block: ask the agent for it with SendMessage",
     );
@@ -1475,9 +1271,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
     expect(c.run("7", "--report", c.file("other.txt", other))).toMatchObject({
       status: 1,
-      stderr: expect.stringContaining(
-        "the report is #8's (PR #12), not #7's (PR #none)",
-      ),
+      stderr: expect.stringContaining("the report is #8's (PR #12), not #7's (PR #none)"),
     });
     expect([c.pending(7), c.pending(8), c.status()]).toEqual([null, null, ""]);
   });
@@ -1494,10 +1288,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     c.run(
       "8",
       "--report",
-      c.file(
-        "r1.txt",
-        adr(review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" })),
-      ),
+      c.file("r1.txt", adr(review("1", sha(1), { fix: R1_FIX, rerun: "fix-check" }))),
     );
 
     expect(c.run("8", "--report", c.file("fix.txt", fix)).stdout).toContain(
@@ -1580,8 +1371,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   const SAID: Record<string, RegExp> = {
     "a park before the PR": /^park: the build reported no PR$/,
     "a refactor's park before the PR": /^park: the refactor reported no PR$/,
-    "--restart before the PR":
-      /\nmode: build\n(?:decision: .*\n)*base: task\/6$/,
+    "--restart before the PR": /\nmode: build\n(?:decision: .*\n)*base: task\/6$/,
   };
   const EVENTS: [
     string,
@@ -1592,9 +1382,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     [
       "a new report",
       SEED,
-      (c) =>
-        c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(2))))
-          .stdout,
+      (c) => c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(2)))).stdout,
       {
         decisions: [],
         fixRuns: 0,
@@ -1621,12 +1409,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       (c) => c.run("7", "--decision", "a second choice").stdout,
       { decisions: ["the seeded choice", "a second choice"] },
     ],
-    [
-      "--fix",
-      SEED,
-      (c) => c.run("7", "--fix", "ci: the runner image").stdout,
-      {},
-    ],
+    ["--fix", SEED, (c) => c.run("7", "--fix", "ci: the runner image").stdout, {}],
     [
       "--restart",
       SEED,
@@ -1668,10 +1451,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
           "--report",
           c.file(
             "hw.txt",
-            hardware(
-              "fail",
-              "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom",
-            ),
+            hardware("fail", "Lines: 3 fail\nEvidence: reach e2e/a.test.ts > a: boom"),
           ),
         ).stdout,
       {
@@ -1690,10 +1470,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
           "--report",
           c.file(
             "hw.txt",
-            hardware(
-              "fail",
-              "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom",
-            ),
+            hardware("fail", "Lines: 3 pass\nEvidence: base e2e/b.test.ts > b: boom"),
           ),
         ).stdout,
       {
@@ -1712,10 +1489,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
           "--report",
           c.file(
             "hw.txt",
-            hardware(
-              "fail",
-              "Lines: 3 not covered\nEvidence: base e2e/b.test.ts > b: boom",
-            ),
+            hardware("fail", "Lines: 3 not covered\nEvidence: base e2e/b.test.ts > b: boom"),
           ),
         ).stdout,
       { decisions: [], "last is the seeded one": false, "lane.runs": 1 },
@@ -1738,18 +1512,14 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
       const said = act(c);
       const stored = readState(
-        seed.pr === null && event !== "the PR first seen"
-          ? (c.pending(7) ?? "")
-          : c.status(),
+        seed.pr === null && event !== "the PR first seen" ? (c.pending(7) ?? "") : c.status(),
       );
       const fields = (s: Seed) =>
         Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, f(s)]));
 
       expect(stored).not.toBeNull();
       expect(fields(stored)).toEqual({ ...fields(seed), ...changed });
-      expect(c.pending(7) === null).toBe(
-        seed.pr !== null || event === "the PR first seen",
-      );
+      expect(c.pending(7) === null).toBe(seed.pr !== null || event === "the PR first seen");
       if (SAID[event] !== undefined) expect(said).toMatch(SAID[event]);
     },
   );
@@ -1757,10 +1527,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("as a command, starts the budgets a park ended again on --restart: a red gate after its fix, an incomplete review", () => {
     const c = command();
     const red = "not merged: CI not green on PR #9: fail Unit tests;";
-    const reach = c.file(
-      "reach.txt",
-      "reach src/a.test.ts > frees (CI run 5)\n",
-    );
+    const reach = c.file("reach.txt", "reach src/a.test.ts > frees (CI run 5)\n");
     c.run("7", "--report", c.file("build.txt", BUILD));
     c.run("7", "--report", c.file("audit.txt", AUDIT));
     c.run("7", "--report", c.file("r1.txt", review("1", sha(1))));
@@ -1768,27 +1535,24 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     c.run("7", "--report", c.file("fix.txt", FIX));
     c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
 
-    expect(c.run("7", "--report", c.file("g2.txt", red)).stdout).toBe(
-      `park: ${red}`,
+    expect(c.run("7", "--report", c.file("g2.txt", red)).stdout).toBe(`park: ${red}`);
+    expect(c.run("7", "--restart", "--fix", "ci: the runner image").stdout).toContain(
+      "fixes:\n  ci: the runner image",
     );
-    expect(
-      c.run("7", "--restart", "--fix", "ci: the runner image").stdout,
-    ).toContain("fixes:\n  ci: the runner image");
     c.run("7", "--report", c.file("fix2.txt", FIX));
     c.run("7", "--report", c.file("fc2.txt", review("fix-check", sha(1))));
-    expect(
-      c.run("7", "--report", c.file("g3.txt", red), "--triage-file", reach)
-        .stdout,
-    ).toContain("mode: fix");
+    expect(c.run("7", "--report", c.file("g3.txt", red), "--triage-file", reach).stdout).toContain(
+      "mode: fix",
+    );
 
     const incomplete = review("fix-check", sha(1), {
       assessment: "incomplete — the build failed",
     });
     c.run("7", "--report", c.file("fix3.txt", FIX));
     c.run("7", "--report", c.file("inc1.txt", incomplete));
-    expect(
-      c.run("7", "--report", c.file("inc.txt", incomplete)).stdout,
-    ).toMatch(/^park: review fix-check is incomplete/);
+    expect(c.run("7", "--report", c.file("inc.txt", incomplete)).stdout).toMatch(
+      /^park: review fix-check is incomplete/,
+    );
     expect(c.run("7", "--restart").stdout).toContain("round: fix-check");
   });
 
@@ -1807,12 +1571,7 @@ else { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
     );
     const out = spawnSync(
       process.execPath,
-      [
-        join(SCRIPTS, "deliver-step.mjs"),
-        "7",
-        "--state-dir",
-        join(dir, "pending"),
-      ],
+      [join(SCRIPTS, "deliver-step.mjs"), "7", "--state-dir", join(dir, "pending")],
       {
         encoding: "utf8",
         env: { ...process.env, ...fakeCommandEnv(dir), GH_REPO: "o/r" },
@@ -1821,9 +1580,7 @@ else { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
 
     expect(out.status).toBe(1);
     expect(out.stdout).toBe("");
-    expect(out.stderr).toMatch(
-      /^deliver-step: could not read #9's ### Status: .*HTTP 502/,
-    );
+    expect(out.stderr).toMatch(/^deliver-step: could not read #9's ### Status: .*HTTP 502/);
     expect(existsSync(join(dir, "pending", "7.md"))).toBe(false);
   });
 });
