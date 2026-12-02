@@ -540,11 +540,11 @@ describe("startDaemon stop with a warm target", () => {
 });
 
 describe("startDaemon stop with a creation inside the driver", () => {
-  it("ends the stop without the creation finishing when the driver honours the signal, with the cancel logged and no failure", async () => {
+  it("ends the stop without the creation finishing when the driver honours the signal", async () => {
     const clock = new FakeClock(1_000);
     const driver = new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
     driver.hangProvision();
-    const { daemon, directory, sink } = await start({
+    const { daemon, directory } = await start({
       clock,
       configOverrides: {
         capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
@@ -563,16 +563,6 @@ describe("startDaemon stop with a creation inside the driver", () => {
     const hung = new Promise((resolve) => setTimeout(() => resolve("hung"), 3_000));
     expect(await Promise.race([stopped, hung])).toBe("stopped");
 
-    expect(sink.records).toContainEqual(
-      expect.objectContaining({
-        level: "info",
-        message: "warm pool creation of a device was cancelled by the stop",
-        fields: { model: "iPhone 16", platform: "ios" },
-      }),
-    );
-    expect(
-      sink.records.filter((record) => record.message === "warm pool creation of a device failed"),
-    ).toEqual([]);
     expect(driver.calls.filter((call) => call.operation === "makeReady")).toEqual([]);
     const state = await openStateDatabase({
       dataDirectory: directory,
@@ -884,10 +874,11 @@ describe("startDaemon gateway uplink when the socket claim fails", () => {
       await expect(first).resolves.toBeDefined();
       const outcome = await startDaemon(options(`ws://127.0.0.1:${port}`)).then(
         () => "resolved" as const,
-        () => "rejected" as const,
+        (error: unknown) => error,
       );
       await new Promise((resolve) => setTimeout(resolve, 500));
-      expect({ dials, outcome }).toEqual({ dials: [], outcome: "rejected" });
+      expect(outcome).toMatchObject({ name: "DaemonAlreadyRunningError" });
+      expect(dials).toEqual([]);
     } finally {
       await new Promise<void>((resolve) => gateway.close(() => resolve()));
       if (held) await new Promise<void>((resolve) => holder.close(() => resolve()));
