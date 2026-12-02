@@ -268,6 +268,38 @@ describe("editing a Daemon setting", () => {
   );
 });
 
+describe("a saved Daemon setting, then the daemon's own answer", () => {
+  it("a config.changed after a save shows what the daemon holds even when its tag is the one read before the save", async () => {
+    const row = settingsRow({
+      apply: "restart",
+      default: "mac-1",
+      key: "gateway.label",
+      kind: "string",
+      running: "mac-1",
+      saved: "mac-1",
+    });
+    const saved = settingsRow({ ...row, running: "mac-2", saved: "mac-2" });
+    const { events, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([row]), etag: '"settings-1"' },
+        "PATCH /v1/settings": { body: { ...settingsAnswer([saved]), removed: [] } },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+    await paste(user, within(dialog).getByRole("textbox"), "mac-2");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(await screen.findByRole("table")).findByText("mac-2")).toBeVisible();
+
+    events.push("config.changed", event("config.changed", {}));
+
+    await waitFor(() => expect(within(screen.getByRole("table")).queryByText("mac-2")).toBeNull());
+    expect(within(screen.getByRole("table")).getAllByText("mac-1").length).toBeGreaterThan(0);
+  });
+});
+
 describe("a Daemon setting the dialog refuses", () => {
   it.each([
     {
