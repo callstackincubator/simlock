@@ -90,6 +90,8 @@ export interface Leasing extends LeaseCommands, QueueControl, DeviceModeReader, 
   settle(): Promise<void>;
   /** why: waits for every request provisioning or booting now; called in `dispose` after the components close and before any driver is disposed (#1200). */
   settleAcquisitions(): Promise<void>;
+  /** why: the stop's order is settle, `stopCreations`, then the warm pool's drain: from here no request starts a creation or an eviction, and the rest of planning goes on until `settleAcquisitions`. */
+  stopCreations(): void;
   /**
    * why: cancelling expires nothing and releases nothing: `ttlDeadline` is persisted and
    * re-armed on the next start. Without this a lease's TTL timer keeps the process alive after
@@ -296,6 +298,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       await releaseCoordinator.settleBackgroundReclaims();
     },
     settleAcquisitions: () => acquisition.settleAcquisitions(),
+    stopCreations: () => acquisition.stopCreations(),
     dispose: () => {
       releaseCoordinator.dispose();
       physicalDeviceWatcher.dispose();

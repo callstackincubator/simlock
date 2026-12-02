@@ -15,6 +15,9 @@ vi.mock("./provider.js", async (importActual) => {
   };
 });
 
+const asyncSetup = async (): Promise<void> => undefined;
+const plainSetup = (): void => undefined;
+
 const GOOD = {
   url: "https://farm.example.com",
   token: "agent-token",
@@ -70,6 +73,8 @@ describe("simlockDevices", () => {
       [{ queueMs: 1 }, { queueMs: 1 }],
       [{ installConcurrency: 1 }, { installConcurrency: 1 }],
       [{ platform: "android" }, { platform: "android" }],
+      [{ setup: asyncSetup }, { setup: asyncSetup }],
+      [{ setup: plainSetup }, { setup: plainSetup }],
       [{ deviceMode: "full" }, { deviceMode: "full" }],
       [
         { osVersion: "26.0", imageTag: "x", deviceBaseline: "b", extraApps: ["a.app"] },
@@ -79,6 +84,10 @@ describe("simlockDevices", () => {
     for (const [given, checked] of accepted) {
       call(given);
       expect(checkedOptions()).toMatchObject(checked);
+    }
+    for (const given of [{}, { setup: undefined }]) {
+      call(given);
+      expect(checkedOptions(), JSON.stringify(given)).not.toHaveProperty("setup");
     }
 
     const refused: [Record<string, unknown>, string][] = [
@@ -111,6 +120,9 @@ describe("simlockDevices", () => {
       [{ extraApps: "a.app" }, "simlockDevices: extraApps must be a list of paths"],
       [{ extraApps: ["a.app", 3] }, "simlockDevices: extraApps must be a list of paths"],
       [{ tenant: "x" }, 'simlockDevices: unknown option "tenant"'],
+      [{ setup: [["spawn", "…"]] }, "simlockDevices: setup must be a function; got spawn,…"],
+      [{ setup: null }, "simlockDevices: setup must be a function; got null"],
+      [{ setup: "reset" }, 'simlockDevices: setup must be a function; got "reset"'],
       [{ osVersion: 26 }, "simlockDevices: osVersion must be a non-empty string; got 26"],
       [{ imageTag: "" }, 'simlockDevices: imageTag must be a non-empty string; got ""'],
       [{ deviceBaseline: 1 }, "simlockDevices: deviceBaseline must be a non-empty string; got 1"],

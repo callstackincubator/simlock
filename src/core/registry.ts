@@ -82,6 +82,11 @@ export type {
 } from "./registry-types.js";
 export { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./registry-errors.js";
 
+/** why: no tags is an absent field, never an empty list, so a phone with none reads as it did before ADR 0092. */
+function tagsField(tags: readonly string[] | undefined): { tags?: readonly string[] } {
+  return tags === undefined || tags.length === 0 ? {} : { tags: [...tags] };
+}
+
 /**
  * Devices, leases, lease requests (stored before they are queued, see `LeaseRequestBook`) and
  * the components Simlock installed (`ComponentRecord`). All four are written through one
@@ -576,6 +581,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
       driverDeviceId: input.driverDeviceId,
       enrolledApps: [...input.apps],
       ...(input.hardwareSerial === undefined ? {} : { hardwareSerial: input.hardwareSerial }),
+      ...tagsField(input.tags),
       id: `dev_${this.options.idGenerator.generate()}`,
       physical: true,
       readyAt: now,
@@ -617,11 +623,12 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         throw error;
       }
     }
-    const { hardwareSerial: _previousSerial, ...unserialed } = settled;
+    const { hardwareSerial: _previousSerial, tags: previousTags, ...unserialed } = settled;
     const updated: PhysicalDevice = {
       ...unserialed,
       enrolledApps: [...input.apps],
       ...(input.hardwareSerial === undefined ? {} : { hardwareSerial: input.hardwareSerial }),
+      ...tagsField(input.tags ?? previousTags),
       readyAt: this.options.clock.now(),
       spec: {
         class: input.class,
@@ -635,6 +642,28 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     devices[index] = updated;
     this.#commit(devices, this.#leases);
     this.#emitEnrolled(updated, true, "operator");
+    return this.#committed(deviceId) as PhysicalDevice;
+  }
+
+  async setPhysicalTags(deviceId: string, tags: readonly string[]): Promise<PhysicalDevice> {
+    const { device, index } = this.#requireDeviceRecord(deviceId);
+    if (!device.physical) throw new RegistryEventError(`Cannot tag device: ${deviceId}`);
+    const { tags: previous, ...rest } = device;
+    const before = previous ?? [];
+    if (
+      before.length === tags.length &&
+      before.every((name, position) => name === tags[position])
+    ) {
+      return this.#committed(deviceId) as PhysicalDevice;
+    }
+    const devices = [...this.#devices];
+    devices[index] = { ...rest, ...tagsField(tags) };
+    this.#commit(devices, this.#leases);
+    this.options.eventBus.emit(
+      "device.tags-changed",
+      { deviceId, platform: device.spec.platform, tags: [...tags] },
+      "registry",
+    );
     return this.#committed(deviceId) as PhysicalDevice;
   }
 
@@ -680,6 +709,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
+        tags: [...(device.tags ?? [])],
       },
       "registry",
     );

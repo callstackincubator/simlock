@@ -11,14 +11,31 @@
 // test it added or changed probed: audits that skipped the probe left half of all review
 // findings to the reviewers. Unless its Assessment is incomplete, an implementer's `cycles
 // <b>/<t>` with b < t lists the t - b Tests lines not built under `remaining`, or an `open` line
-// `spec needs: ...`; an audit's `donewhen <k>/<n>` or `covered <c>/<f>` short of its total has an
-// `open` line per missing one. A reviewer's `Rerun:` is `round 2`, `fix-check` or `none`; its
-// Spec, Code and Claims review counts are each `<n> findings (<b> blocking)` or `skipped`; and
-// its `Findings file:` exists (relative paths from the agent's cwd). Other agents stop freely.
-// Claude Code ends the turn anyway after eight blocks in a row.
+// `spec needs: ...`, and a build's that lists `remaining` lines has that count; an audit's
+// `donewhen <k>/<n>` or `covered <c>/<f>` short of its total has an `open` line per missing one. A reviewer's `Rerun:` starts with `round 2`, `fix-check` or `none`;
+// its Spec, Code and Claims review counts each start with `<n> findings (<b> blocking` or
+// `skipped`; and the first path after `Findings file:` exists (relative paths from the agent's
+// cwd); words after any of the three are not read. A report that names no path needs one only
+// when its Assessment is complete and it is no round 2 or fix-check that found nothing.
+//
+// A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
+// lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
+// calls it made. A fix-check is sent back the same way when its run started no code lens and the
+// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed; a rerun
+// for a `missing:` scope too, as the line is free text nothing can read a lens from. Sent back
+// once already, a report that still says incomplete may stop, so a run that cannot start a lens
+// ends; a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
+// Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
+import { semanticLines } from "./semantic-lines.mjs";
+
+const OWED = "spawn the lenses this round owes";
+const DELEGATION_BAN =
+  /\b(?:prohibit\w*|forbid\w*|no|without|not use|never use|do not (?:use|start|spawn)|don't (?:use|start|spawn))\s+(?:any\s+)?(?:sub-?agents?|delegation)\b/i;
+const LENS_TYPES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const REPORT = {
   implementer: /^issue: \d+/m,
   reviewer: /^PR: #\d+\s+Round:/m,
@@ -45,6 +62,8 @@ if (!shape.test(message)) {
       "still running, wait for it in the foreground. Then finish the work and end with the " +
       "report block your instructions define, and nothing after it.",
   );
+} else if (input.agent_type === "reviewer" && lensDefect() !== null) {
+  block(lensDefect());
 } else if (
   input.agent_type === "reviewer" &&
   !/^Assessment: (complete|incomplete)\b/m.test(message)
@@ -98,6 +117,13 @@ function firstDefect(checks) {
 
 function cyclesDefect() {
   const cycles = /\bcycles: (\d+)\/(\d+)/.exec(message);
+  // why: without the count nothing tells a build that stands still from one that moves on.
+  if (cycles === null && /\bmode: build\b/.test(message) && items("remaining").length > 0) {
+    return (
+      "Your build report lists `remaining` lines but no `cycles: <built>/<Tests lines>`, two " +
+      "numbers. Report again with them."
+    );
+  }
   const missing = cycles === null ? 0 : Number(cycles[2]) - Number(cycles[1]);
   if (missing <= 0 || items("remaining").length >= missing) return null;
   if (items("open").some((l) => l.startsWith("spec needs:"))) return null;
@@ -120,14 +146,143 @@ function auditCount(name, what) {
   };
 }
 
+// why: a round 1 or 2 nobody but the coordinator read is not the blind review, yet such reports
+// came back as complete (PR #1862 round 1) and as incomplete, which parks the delivery.
+function lensDefect() {
+  const run = reviewerRun();
+  const owed = run === null ? null : owedBy(run);
+  if (owed === null) return null;
+  if (run.sentBack && /^Assessment: incomplete\b/m.test(message)) return null;
+  // why: a user who prohibits delegation gets the self-check reviewer.md asks for instead.
+  if (DELEGATION_BAN.test(run.prompt) && /\bself-check\b/i.test(message)) return null;
+  return (
+    `${owed}: ${OWED} (REVIEW.md, "Routing"), each with its ledger tag, wait for them in the ` +
+    "foreground, then report again. A round the coordinator alone read is not a review, " +
+    "whatever its Assessment says."
+  );
+}
+
+function owedBy(run) {
+  if (["1", "2"].includes(run.round)) {
+    return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
+  }
+  if (run.lenses.includes("code")) return null;
+  const range = fixRange(run);
+  const lines = range === null ? null : semanticLines(range);
+  if (lines === null) {
+    return "This fix-check ran no code lens, and nothing shows the fix it checked is mechanical (no readable inputs directory or `previous:` commit)";
+  }
+  const changed = Object.entries(lines);
+  if (changed.length === 0) return null;
+  const files = changed.map(([file, n]) => `${file} (${n} lines)`).join(", ");
+  return `The fix changed code or test lines in ${files}, and this fix-check ran no code lens`;
+}
+
+// why: the inputs directory of the reported commit pins the range, mapped across a rebase; a
+// prompt also names an earlier check's, which comes first. A run that built none is judged by
+// what its prompt and its report name.
+function fixRange({ dirs, prompt }) {
+  const reported = /^PR: #\d+.*\bCommit:\s*`?([0-9a-f]{7,40})/m.exec(message)?.[1];
+  if (reported === undefined) return null;
+  const pinned = dirs.map(pinnedRange).findLast((range) => range?.head.startsWith(reported));
+  if (pinned !== undefined) return { cwd: input.cwd, ...pinned };
+  const previous = /\bprevious(?: commit)?:\s*`?([0-9a-f]{7,40})/i.exec(prompt)?.[1];
+  if (previous === undefined) return null;
+  return { cwd: input.cwd, previous, head: reported, base: "origin/main" };
+}
+
+function pinnedRange(dir) {
+  const pinned = (name) => fs.readFileSync(path.join(dir, name), "utf8").trim();
+  try {
+    return { previous: pinned("previous"), head: pinned("commit"), base: pinned("base") };
+  } catch {
+    return null;
+  }
+}
+
+// why: null when the run's transcript cannot be read, and then nothing is known about its lenses.
+function reviewerRun() {
+  let records;
+  try {
+    records = fs.readFileSync(transcriptPath(), "utf8").split("\n").map(record).filter(Boolean);
+  } catch {
+    return null;
+  }
+  const prompt = text(records.find((r) => r.type === "user")?.message?.content);
+  const calls = records
+    .filter((r) => r.type === "assistant")
+    .flatMap((r) => r.message?.content ?? [])
+    .filter((b) => b.type === "tool_use" && (b.name === "Agent" || b.name === "Task"));
+  return {
+    prompt,
+    round: roundOf(prompt),
+    lenses: calls.map((b) => lensOf(b.input ?? {})).filter((lens) => lens !== null),
+    dirs: inputsDirs(JSON.stringify(records)),
+    sentBack: records.some((r) => r.type === "user" && text(r.message?.content).includes(OWED)),
+  };
+}
+
+function transcriptPath() {
+  const named = input.agent_transcript_path;
+  if (typeof named === "string") return named.replace(/^~(?=\/|$)/, os.homedir());
+  const session = String(input.transcript_path ?? "").replace(/\.jsonl$/, "");
+  return path.join(
+    session,
+    "subagents",
+    `agent-${String(input.agent_id).replace(/^agent-/, "")}.jsonl`,
+  );
+}
+
+function record(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+function text(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+}
+
+// why: the prompt's ledger tag names the round; the report's own `Round:` stands in for it.
+function roundOf(prompt) {
+  const first = prompt.replace(/^\s+/, "").split("\n")[0];
+  return (
+    /\bround=(\S+)/.exec(first)?.[1] ??
+    /^round:\s*`?([\w-]+)/m.exec(prompt)?.[1] ??
+    /^PR: #\d+\s+Round:\s*([\w-]+)/m.exec(message)?.[1] ??
+    ""
+  );
+}
+
+// why: a lens is a lens agent, or any agent whose prompt's tag gives it a lens's role.
+function lensOf(call) {
+  const first = String(call.prompt ?? "")
+    .replace(/^\s+/, "")
+    .split("\n")[0];
+  if (LENS_TYPES.has(call.subagent_type)) return call.subagent_type.replace("-reviewer", "");
+  return /\brole=(spec|code|claims)\b/.exec(first)?.[1] ?? null;
+}
+
+// why: in JSON a Windows path's separators are doubled backslashes.
+function inputsDirs(json) {
+  const records = json.replaceAll("\\\\", "/");
+  const pr = /^PR: #(\d+)/m.exec(message)?.[1];
+  const dir = new RegExp(`(?:[A-Za-z]:)?/[^\\s"'\\\\\`]*review-${pr}\\.\\w{6}`, "g");
+  return [...new Set(records.match(dir) ?? [])];
+}
+
 function rerunDefect() {
-  if (/^Rerun: (?:round 2|fix-check|none)\s*$/m.test(message)) return null;
-  return "Your report's `Rerun:` line is `round 2`, `fix-check` or `none`. Report again with it.";
+  if (/^Rerun:\s*(?:round 2|fix-check|none)(?![\w-])/m.test(message)) return null;
+  return "Your report's `Rerun:` line starts with `round 2`, `fix-check` or `none`. Report again with it.";
 }
 
 function lensCountsDefect() {
   const lens = ["Spec", "Code", "Claims"].find(
-    (l) => !/^(?:\d+ findings? \(\d+ blocking\)|skipped)$/.test(lensCount(l)),
+    (l) => !/^(?:\d+ (?:new )?findings? \(\d+ blocking\b|skipped(?![\w-]))/.test(lensCount(l)),
   );
   if (lens === undefined) return null;
   return (
@@ -144,13 +299,28 @@ function lensCount(lens) {
   return value ?? "";
 }
 
+// why: the path is the first word after the key, or the whole line when the path has spaces; a
+// first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
 function findingsFileDefect() {
-  const file = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
-  const needed = file !== "" || /^Assessment: complete\b/m.test(message);
-  if (!needed || (file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file)))) return null;
+  const value = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
+  const first = /^[`'"]?([^\s`'"]+)/.exec(value)?.[1] ?? "";
+  const onDisk = (file) => file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file));
+  if (onDisk(first) || onDisk(value)) return null;
+  const named = /\.\w+$|[\\/].*[\\/]/.test(first);
+  if (!named && (!/^Assessment: complete\b/m.test(message) || cleanLaterCheck())) return null;
   return (
     "Your report's `Findings file:` names no file on disk. Write the findings file REVIEW.md " +
     '"Measurement" describes and report its path.'
+  );
+}
+
+// why: a round 2 or fix-check that found nothing adds nothing to the findings file the earlier
+// check wrote, which the orchestrator already holds.
+function cleanLaterCheck() {
+  const round = /^PR: #\d+\s+Round:\s*([\w-]+)/m.exec(message)?.[1];
+  if (round !== "2" && round !== "fix-check") return false;
+  return ["Spec", "Code", "Claims"].every((l) =>
+    /^(?:0 findings? \(0 blocking\)|skipped)(?![\w-])/.test(lensCount(l)),
   );
 }
 

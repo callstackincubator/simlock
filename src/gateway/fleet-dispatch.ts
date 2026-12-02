@@ -194,7 +194,9 @@ export class FleetDispatch {
     const isPhysical = lineOf(waiter.request) === "physical";
     const claimedThisPass = isPhysical ? claims.physical : claims.virtual;
     const claimKey = (workerId: string): string =>
-      isPhysical ? `${workerId}\u0000${physicalMatchKey(waiter.request)}` : workerId;
+      isPhysical
+        ? `${workerId}\u0000${physicalMatchKey(waiter.request, waiter.options.requires)}`
+        : workerId;
     const refusals = this.#refusals.cannotServe(waiter);
     // why: A worker claimed this pass or one that answered `NO_CAPACITY` is busy, not unable, so it
     // stays in the table's view.

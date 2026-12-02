@@ -52,9 +52,11 @@ import {
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
+  attachedPhonesRoute,
   catalogRoute,
   deviceAddRoute,
   deviceRemoveRoute,
+  deviceTagRoute,
   devicesReplySchema,
   devicesRoute,
   healthzRoute,
@@ -212,9 +214,24 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
   });
 
+  app.openapi({ ...attachedPhonesRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("device.attached", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
   app.openapi({ ...deviceAddRoute, middleware: [agentAuth] }, async (c) =>
     c.json(
       await deps.dispatch("device.add", c.req.valid("json"), buildHttpSession(c.get("identity"))),
+      200,
+    ),
+  );
+
+  app.openapi({ ...deviceTagRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(
+      await deps.dispatch(
+        "device.tag",
+        { id: c.req.valid("param").id, tags: c.req.valid("json").tags },
+        buildHttpSession(c.get("identity")),
+      ),
       200,
     ),
   );

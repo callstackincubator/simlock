@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# First `gh` on PATH in a Claude Code session (session-env.sh puts this folder there): checks the
+# body a call posts, then runs the real gh. See ../scripts/gh-shim.mjs.
+exec node "$(dirname -- "$0")/../scripts/gh-shim.mjs" "$@"

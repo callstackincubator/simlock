@@ -11,9 +11,11 @@ permissions: {}
 env:
   COREPACK_ENABLE_PROJECT_SPEC: "0"
 
+# why: each push to main keeps its own run, so the next push never cancels a run that would have
+# shown main red (red-main.mjs reads it); a pull request's new push still cancels its last run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # why: `pnpm check` runs these one after another in ~5 min; split, the slowest part (one e2e
@@ -101,7 +103,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Enable Corepack

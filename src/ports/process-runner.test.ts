@@ -25,12 +25,26 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5_000): Promise<v
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error("timed out waiting for a process condition");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => realSetTimeout(resolve, 10));
+  }
+}
+
+// why: a test that fakes `setTimeout` still polls on the real one.
+const realSetTimeout = setTimeout;
+
+function readLog(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
   }
 }
 
 // why: `run` takes a deadline on every call; one these children never reach.
 const longDeadline = { timeoutMs: 30_000 };
+
+// why: a loaded host starts a child later than any fixed wait; this child writes nothing for 600 ms.
+const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);";
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -198,7 +212,7 @@ describe("ScriptedProcessRunner: spawnStreaming", () => {
 });
 
 describe("NodeProcessRunner: spawnStreaming", () => {
-  it("stops reading the child while a delivery is pending, and resumes once it resolves", async () => {
+  it("stops reading a child that starts late while a delivery is pending, and resumes once it resolves", async () => {
     // why: ADR 0005 §19e end to end: "never buffered" only holds if the slow end can push back, so
     // a delivery that has not resolved pauses the child's stream. The child below writes far
     // more than a pipe buffer holds, so if this leaked the whole thing would arrive anyway.
@@ -213,7 +227,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       process.execPath,
       [
         "-e",
-        "const line = 'x'.repeat(16 * 1024);" +
+        startsLate +
+          "const line = 'x'.repeat(16 * 1024);" +
           "for (let index = 0; index < 64; index += 1) process.stdout.write(line);",
       ],
       {
@@ -224,6 +239,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late, so wait for its first chunk; only the pause after it is a fixed time.
+    await waitUntil(() => seen.length > 0);
     // why: Long enough for an unpaused stream to have delivered the rest several times over.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(seen).toHaveLength(1);
@@ -295,7 +312,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     expect(chunks).toBeGreaterThan(0);
   });
 
-  it("does not settle wait() while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
+  it("does not settle wait() on a child that starts late while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
     // why: The defect this guards: a paused readable never emits `close`, so the exit-to-close
     // grace window used to treat "quiet because we paused it" the same as "quiet because the
     // child is gone" and settled `wait()` while a chunk still sat undelivered. Round 4's test-
@@ -316,7 +333,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       process.execPath,
       [
         "-e",
-        "process.stdout.write('before-exit-A');" +
+        startsLate +
+          "process.stdout.write('before-exit-A');" +
           "setTimeout(() => { process.stdout.write('before-exit-B'); process.exit(0); }, 20);",
       ],
       {
@@ -327,6 +345,8 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       },
     );
 
+    // why: The child may start late; its exit is where the 100 ms grace window starts.
+    await waitUntil(() => seen.join("") === "before-exit-Abefore-exit-B" && !isAlive(handle.pid));
     // why: 400 ms is comfortably past the child's own exit (20ms) and past the exit-to-close grace window
     // (100ms here) the old code settled on, while the first chunk's delivery is deliberately still
     // unresolved.
@@ -781,33 +801,50 @@ describe("NodeProcessRunner", () => {
     expect(outcome).toMatchObject({ code: null, endedBy: "timeout", signal: "SIGTERM" });
   });
 
-  // why: real end-to-end coverage of the SIGTERM -> SIGKILL escalation: a child that installs a
-  // no-op SIGTERM handler survives the initial signal `run()` sends on timeout, so this only
-  // resolves at all if the follow-up SIGKILL actually lands once the grace period elapses.
-  // The grace is shortened through the constructor; the child is still real.
-  it("escalates to SIGKILL when a timed-out process ignores SIGTERM, within the configured grace", async () => {
-    const runner = new NodeProcessRunner({ sigkillGraceMs: 100 });
-    const startedAt = Date.now();
+  // why: real end-to-end coverage of the SIGTERM -> SIGKILL escalation: a child that handles
+  // SIGTERM without exiting survives the first signal, so the run only ends if the follow-up
+  // SIGKILL lands once the grace elapses. The test's clock is fake and moves only after the child
+  // logs that it is ready and that it handled SIGTERM, so a slow start cannot let SIGTERM kill it.
+  // Windows ends a process on any signal, so the SIGTERM already ends the child there.
+  it.skipIf(process.platform === "win32")(
+    "escalates to SIGKILL when a timed-out process ignores SIGTERM, one configured grace after SIGTERM",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "simlock-sigkill-"));
+      const log = join(dir, "log");
+      const killSpy = vi.spyOn(process, "kill");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const runner = new NodeProcessRunner({ sigkillGraceMs: 250 });
+        // why: the child exits on its own after 4 s, so a missing SIGKILL fails on the assertion.
+        const outcome = runner.run(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("node:fs"); process.on("SIGTERM", () => fs.appendFileSync(${JSON.stringify(log)}, " SIGTERM")); setInterval(() => {}, 1_000); setTimeout(() => process.exit(0), 4_000); fs.appendFileSync(${JSON.stringify(log)}, "ready")`,
+          ],
+          { timeoutMs: 100 },
+        );
+        await waitUntil(() => readLog(log) === "ready");
 
-    // why: the child outlives the 2 s bound below by exiting on its own after 4 s, so a missing
-    // SIGKILL fails on the assertion instead of waiting out vitest's timeout or leaking it.
-    const outcome = await Promise.race([
-      runner.run(
-        process.execPath,
-        [
-          "-e",
-          "process.on('SIGTERM', () => {}); setInterval(() => {}, 1_000); setTimeout(() => process.exit(0), 4_000)",
-        ],
-        { timeoutMs: 100 },
-      ),
-      new Promise<"still running after 2 s">((resolve) => {
-        setTimeout(() => resolve("still running after 2 s"), 2_000).unref();
-      }),
-    ]);
+        vi.advanceTimersByTime(100);
+        await waitUntil(() => readLog(log) === "ready SIGTERM");
+        vi.advanceTimersByTime(249);
+        expect(killSpy.mock.calls.map(([, signal]) => signal)).toEqual(["SIGTERM"]);
 
-    expect(outcome).toMatchObject({ code: null, stderr: "", stdout: "" });
-    expect(Date.now() - startedAt).toBeLessThan(3_000);
-  }, 15_000);
+        vi.advanceTimersByTime(1);
+        expect(await outcome).toMatchObject({
+          code: null,
+          signal: "SIGKILL",
+          stderr: "",
+          stdout: "",
+        });
+      } finally {
+        vi.useRealTimers();
+        killSpy.mockRestore();
+        rmSync(dir, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("settles wait() when a detached grandchild keeps the stdio pipe open after the process exits", async () => {
     const runner = new NodeProcessRunner({ exitGraceMs: 100 });

@@ -3,6 +3,7 @@ import { defineOperation } from "./operation-definition.js";
 import { daemonUpdate } from "./operations-admin.js";
 import { componentVersionSchema, leaseIdSchema } from "./operations-lease-request.js";
 import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "./relay.js";
+import { deviceTagsSchema } from "./schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,
@@ -213,7 +214,13 @@ export const deviceAdd = defineOperation({
   name: "device.add",
   role: "admin",
   effect: "write",
-  input: z.object({ platform: platformSchema, id: enrollmentDeviceIdSchema }).strict(),
+  input: z
+    .object({
+      platform: platformSchema,
+      id: enrollmentDeviceIdSchema,
+      tags: deviceTagsSchema.optional(),
+    })
+    .strict(),
   output: z.object({
     id: z.string(),
     driverDeviceId: z.string(),
@@ -223,7 +230,16 @@ export const deviceAdd = defineOperation({
     class: z.enum(["phone", "tablet"]),
     appCount: z.number().int().nonnegative(),
     reenrolled: z.boolean(),
+    tags: deviceTagsSchema,
   }),
+});
+
+export const deviceTag = defineOperation({
+  name: "device.tag",
+  role: "admin",
+  effect: "write",
+  input: z.object({ id: enrollmentDeviceIdSchema, tags: deviceTagsSchema }).strict(),
+  output: z.object({ id: z.string().max(ENROLLED_DEVICE_ID_MAX_LENGTH), tags: deviceTagsSchema }),
 });
 
 export const deviceRemove = defineOperation({
@@ -232,6 +248,34 @@ export const deviceRemove = defineOperation({
   effect: "write",
   input: z.object({ id: enrollmentDeviceIdSchema }).strict(),
   output: z.object({ id: z.string(), driverDeviceId: z.string() }),
+});
+
+const ATTACHED_PHONES_MAX = 256;
+const UNREADABLE_MESSAGE_MAX_LENGTH = 200;
+
+export const deviceAttached = defineOperation({
+  name: "device.attached",
+  role: "admin",
+  effect: "read",
+  input: z.object({}).strict(),
+  output: z.object({
+    phones: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          id: z.string().min(1).max(ENROLLED_DEVICE_ID_MAX_LENGTH),
+        }),
+      )
+      .max(ATTACHED_PHONES_MAX),
+    unreadable: z
+      .array(
+        z.object({
+          platform: platformSchema,
+          message: z.string().min(1).max(UNREADABLE_MESSAGE_MAX_LENGTH),
+        }),
+      )
+      .max(2),
+  }),
 });
 
 const RELAY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;

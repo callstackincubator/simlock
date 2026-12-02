@@ -246,6 +246,8 @@ function daemonConfig(mode: "worker" | "gateway", port: number, options: StartOp
   const config = {
     ...(mode === "worker" ? FAKE_CAPACITY : {}),
     http,
+    // why: the daemon's version check runs `npm view simlock@latest` at every start, and a lane daemon must not ask the registry (#1885); a test's own `update` replaces this.
+    update: { check: false },
     ...extraConfig,
     // why: a standalone worker has agent-device on by default (ADR 0046); the console specs do not ask for it, and a test's own `capabilities` (a stream, say) must not replace this pin, so it merges one level deep.
     ...(mode === "worker"

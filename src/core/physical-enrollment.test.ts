@@ -518,6 +518,7 @@ describe("PhysicalEnrollment", () => {
     const harness = await build();
     const bare = new PhysicalEnrollment({
       claims: harness.core.claims,
+      clock: harness.clock,
       decisions: { run: (operation) => Promise.resolve().then(operation) },
       drivers: { get: () => harness.driver },
       registry: harness.registry,
@@ -525,6 +526,7 @@ describe("PhysicalEnrollment", () => {
     const ready = vi.fn();
     const watched = new PhysicalEnrollment({
       claims: harness.core.claims,
+      clock: harness.clock,
       decisions: { run: (operation) => Promise.resolve().then(operation) },
       drivers: { get: () => harness.driver },
       physicalDeviceReady: ready,

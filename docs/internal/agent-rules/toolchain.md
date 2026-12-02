@@ -79,7 +79,7 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
@@ -246,6 +246,7 @@ Tests that start real simulators or emulators. Run them only through
 - `scripts/slow-e2e.sh status`: the running test, the counts so far, how
   long the log has been quiet, and each failure. `scripts/slow-e2e.sh stop`
   ends the running lane and what it started.
+- `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
   root (untracked): the variables below. The script reads it; nobody
   passes them by hand.
@@ -335,3 +336,4 @@ again by `review-replay.sh`) are left out unless `--replay` is given.
 `node .agents/scripts/delivery-metrics.mjs [--end <iso>] [--days 14] [--prs <n,n>] [--json]`
 prints cost, time and autonomy per merged PR, the orchestrator included; its header lists every
 option. Run it weekly: it keeps the sleep record the wall times need.
+`node .agents/scripts/deliver-step.mjs` writes this line on every stage prompt it prints.

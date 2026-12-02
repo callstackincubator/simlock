@@ -174,6 +174,7 @@ const DEVICE_COLUMNS = [
   "baseline_version",
   "except_categories",
   "hardware_serial",
+  "tags",
 ] as const;
 
 const LEASE_COLUMNS = [
@@ -292,6 +293,7 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     ...baselineColumns(device),
     device.except === undefined ? null : device.except.join(","),
     device.physical ? (device.hardwareSerial ?? null) : null,
+    device.physical ? tagsText(device.tags) : null,
   ];
 }
 
@@ -535,6 +537,7 @@ function deviceFromRow(
       enrolledApps: appsByDevice.get(id) ?? [],
       physical: true,
       ...present("hardwareSerial", reader.optText("hardware_serial")),
+      ...present("tags", tagsFromRow(reader)),
       ...present("reclaimingSince", reader.optInt("reclaiming_since")),
       ...present("absentReason", reader.optOneOf("absent_reason", ABSENT_REASONS)),
       spec: {
@@ -570,6 +573,20 @@ function deviceFromRow(
 
 function exceptOf(reader: RowReader): readonly string[] | undefined {
   return reader.optText("except_categories")?.split(",");
+}
+
+function tagsText(tags: readonly string[] | undefined): string | null {
+  return tags === undefined || tags.length === 0 ? null : JSON.stringify(tags);
+}
+
+function tagsFromRow(reader: RowReader): readonly string[] | undefined {
+  const text = reader.optText("tags");
+  if (text === undefined) return undefined;
+  const names: unknown = JSON.parse(text);
+  if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) {
+    throw new RegistryLoadError("Invalid devices row: bad value in tags");
+  }
+  return names as string[];
 }
 
 function requiresText(requires: readonly string[] | undefined): string | null {

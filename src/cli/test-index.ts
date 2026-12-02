@@ -330,8 +330,18 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
         osVersion: "18.4",
         platform: input.platform,
         reenrolled: false,
+        tags: [],
+      }),
+    listAttachedPhones: () =>
+      Promise.resolve({
+        phones: [
+          { id: "00008110-001A2B3C4D5E", platform: "ios" as const },
+          { id: "R5CT1234ABC", platform: "android" as const },
+        ],
+        unreadable: [],
       }),
     removeDevice: (input) => Promise.resolve({ driverDeviceId: input.id, id: input.id }),
+    tagDevice: (input) => Promise.resolve({ id: input.id, tags: input.tags }),
     ...overrides,
   };
   return base;

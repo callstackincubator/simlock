@@ -2,6 +2,7 @@ import { eventSummary, eventTone, squareTone, summaryParts } from "./activity";
 import { inboxItems } from "../../../src/contract/inbox";
 import {
   type ConsoleEvent,
+  eventWorkerId,
   payloadPairs,
   type Subject,
   subjectOf,
@@ -192,7 +193,7 @@ export function eventAction(event: ConsoleEvent, places: EventPlaces): EventActi
   if (item !== undefined) {
     return { label: "Open Inbox item", to: inboxPath(item.key) };
   }
-  const worker = places.workers.find((entry) => entry.id === workerId);
+  const worker = places.workers.find((entry) => entry.id === eventWorkerId(event));
   if (worker !== undefined) return { label: "Open worker", to: workerPath(worker.id) };
   return undefined;
 }

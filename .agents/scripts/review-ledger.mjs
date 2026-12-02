@@ -13,13 +13,13 @@
 // The comment: one `Round <r>: <full sha>` line per --round, in the order given (a short sha is
 // expanded). <r> is 1, 2 or `fix-check:<trigger>`, the trigger being what the checked commits
 // answered: `review` findings, red `ci`, a `merge` of the base or a `hardware` loop; its line is
-// `Round fix-check: <full sha> <trigger>`. Each review fix-check after the first is one past
-// the cap (REVIEW.md), counted on a line `extension: <n>`. Then what
+// `Round fix-check: <full sha> <trigger>`. The review fix-checks after the
+// first (REVIEW.md, the cap) are counted on a line `extension: <n>`. Then what
 // `review-metrics.mjs --pr <pr> --issue <n> --findings <file>` prints, in a code block, then
 // the findings file in a `json` code block, then `*Written by an agent.*`. It refuses (exit 2,
 // nothing posted) a sha that is no commit after fetching the PR's head, a fix-check with no
-// trigger, a findings file review-metrics.mjs rejects, and a finding with no `round` or a round
-// no --round names; it warns on stderr when a sha is not in the PR head's history. It updates
+// trigger, a findings file review-metrics.mjs rejects, a finding with no `round` or a round no
+// --round names, and a finding whose `path` is not `path:line` (or `path:line-line`); it warns on stderr when a sha is not in the PR head's history. It updates
 // the PR's existing comment headed `## Review ledger`, else posts a new one, prints `ledger:
 // updated <comment url>` or `ledger: posted <url>`, sets the body's Review section through
 // issue-body.mjs, then runs `pr-body-check.mjs <pr>`, prints its output and exits with its
@@ -98,6 +98,11 @@ for (const f of Array.isArray(findings.findings) ? findings.findings : []) {
   if (f.round === undefined) refuse(`finding ${f.id} has no round`);
   if (!named.has(String(f.round))) {
     refuse(`finding ${f.id} names round ${f.round}, which no --round gives`);
+  }
+  if (!/\S:[1-9]\d*(?:-\d+)?$/.test(String(f.path ?? ""))) {
+    refuse(
+      `finding ${f.id} has path ${JSON.stringify(f.path ?? "")}: give the line it is at, as \`path:line\` (\`src/a.ts:12\`)`,
+    );
   }
 }
 const metrics = spawnSync(

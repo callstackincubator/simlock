@@ -134,7 +134,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--os <version or range>` | An exact OS version (`18.4`, `35`), or a range such as `>=18 <26` or `18 - 26`. A range never downloads. | The newest runtime installed for the platform |
 | `--mode <slim or full>` | The device mode. `full` is guaranteed; `slim` is best effort and falls back to `full`. | The serving worker's default mode (`full` unless configured) |
 | `--except <category,...>` | iOS only: keep these slim categories running on a slim simulator, such as `store,other`. One to 16 names, each lowercase letters, digits and `-`, starting with a letter, none twice. Needs a slim lease: a `--mode full`, a worker whose default mode is `full` with no `--mode`, a full `--baseline`, `--physical` and `--platform android` are each a `BAD_REQUEST`. The grant's `device.except` lists them; on a runtime older than iOS 18.5 you get a `full` device with no `except`. See [Slim iOS simulators](/simlock/docs/concepts/slim-simulators). | None: the worker's whole slim set is turned off |
-| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it. At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
+| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
 | `--image-tag <tag>` | Android only: the system image type, such as `google_apis_playstore`. Never downloads. | Simlock picks an installed image |
 | `--baseline <name>` | Start from a saved baseline: the device is a new copy of it, with the operator's apps, files and settings. The `SIMLOCK_BASELINE` environment variable sets it when the flag is absent; an empty value sends nothing. Cannot be combined with `--class` or `--physical`. See [Lease a prepared device](/simlock/docs/using-devices/lease-a-prepared-device). | None: a plain device |
 | `--agent-id <id>` | The requester identity for this lease. Must not be empty, hold no control characters, and be at most 256 characters. | See [Requester identity](#requester-identity) |
@@ -780,20 +780,26 @@ When idle devices were made from it, the line ends with ` Deleted 2 idle devices
 
 ## simlock device
 
-Enrol a physical device plugged into this machine, or forget one. Needs the admin role. See [Enrol a phone](/simlock/docs/worker/enrol-phones).
+Enrol a physical device plugged into this machine, tag it, forget one, or list the phones plugged in that Simlock has no record of. Needs the admin role. See [Enrol a phone](/simlock/docs/worker/enrol-phones).
 
 ```text
-simlock device add --platform <ios|android> <id> [--json]
+simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]
+simlock device tag <id> [<a,b>] [--json]
 simlock device remove <id> [--json]
+simlock device attached [--json]
 ```
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
 | `<id>` | The device's ID: the UDID for iOS, the adb serial for Android. Required. | — |
 | `--platform <ios or android>` | `add` only: which platform the device is. Required for `add`. | — |
+| `--tags <a,b>` | `add` only: names a lease can require with `--physical --requires`, such as `public-net,eu-west`. At most 8, each 1 to 32 lowercase letters, digits and hyphens that starts with a letter, none twice, none the name of an optional module; a bad list exits 2. Enrolling a phone again without `--tags` keeps its tags; with `--tags` they replace them. | None |
+| `<a,b>` | `tag` only: the phone's new tags, in place of the old ones. No names clears them. | None |
 | `--json` | Print one JSON line in place of the text line. | Off |
 
-`add` prints a line such as `Enrolled iPhone 15 Pro (iOS 18.4) as 00008110-001A2B3C4D5E, 12 user apps recorded.` `remove` forgets the device and changes nothing on it. A gateway refuses both with `UNSUPPORTED_IN_GATEWAY_MODE`.
+`attached` lists each phone a platform's tools report as plugged in that has no live record, one line each: the platform, then its ID, sorted by platform and ID. A phone you removed while it is still plugged in is listed. With none, it prints `No phone without a record is plugged in.` A platform that fails or takes over 8 seconds is not an error: its line, `<platform>: could not list phones: <message>`, follows the phones, and the other platform's phones are still listed. `--json` prints `{"phones":[{"platform":"ios","id":"00008110-001A2B3C4D5E"}],"unreadable":[]}`. It lists IDs only; the model and OS show once the phone is enrolled.
+
+`add` prints a line such as `Enrolled iPhone 15 Pro (iOS 18.4) as 00008110-001A2B3C4D5E, 12 user apps recorded, tags public-net, eu-west.` The `, tags` part appears only when the phone has tags. `tag` replaces a phone's tags at once, with no restart, and prints `<id>: tags public-net, eu-west` or `<id>: no tags`. `<id>` is the ID `add` printed or the UDID or serial you typed. A lease already held keeps its device; the new tags apply from the next grant. `tag` refuses an emulator's or simulator's ID with `BAD_REQUEST` (its tags are `ios.virtualTags` and `android.virtualTags`) and an ID that is not enrolled with `UNKNOWN_DEVICE`. `remove` forgets the device and changes nothing on it. A gateway refuses all four with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock token
 
@@ -910,7 +916,7 @@ Flags that take a duration (`--ttl`, `--timeout`, `--since`) accept a whole numb
 | 13 | You already hold a lease, or the lease ID is taken. |
 | 14 | `lease` without `--detach`: the daemon ended the lease before you did. |
 | 15 | `component install` with `--worker` or `--all-workers`: at least one worker did not install. |
-| 16 | The gateway's admission policy refused the request, or could not decide. |
+| 16 | The gateway's admission policy refused the request or could not decide, or this worker takes leases only through its gateway. |
 
 `simlock simctl` and `simlock adb` exit with the tool's own exit code, which can collide with these numbers. Check stderr for an `{"error":...}` line, which only Simlock writes. The [errors reference](/simlock/docs/reference/errors#exit-codes) lists which error code gives which exit code.
 

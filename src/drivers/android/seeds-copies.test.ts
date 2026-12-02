@@ -3,12 +3,17 @@ import { join } from "node:path";
 
 import {
   FakeClock,
+  FakeTcpProbe,
   MemoryFilesystem,
   NoopLogger,
   type Logger,
+  type ProcessHandle,
+  type ProcessResult,
   type ScriptedProcessExpectation,
 } from "../../ports/index.js";
 
+import { portAllocatorFor } from "./console-ports.js";
+import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { createPart, sources, seedHome, seedHarness } from "./test-seeds.js";
 import {
   ANDROID_SDK_ROOT as sdk,
@@ -90,6 +95,66 @@ class CopyRecordingFilesystem extends MemoryFilesystem {
       throw new Error("cp: interrupted");
     }
     return super.copyTree(from, to, options);
+  }
+}
+
+/** why: aborts a signal at the moment the make writes a file, so a test can land an abort between two commands where no process is running. */
+class WriteHookFilesystem extends MemoryFilesystem {
+  onWrite: ((path: string) => void) | undefined;
+
+  override writeFileAtomic(
+    path: string,
+    ...rest: Parameters<MemoryFilesystem["writeFileAtomic"]> extends [string, ...infer Rest]
+      ? Rest
+      : never
+  ) {
+    this.onWrite?.(path);
+    return super.writeFileAtomic(path, ...rest);
+  }
+
+  override writeFileInPlace(
+    path: string,
+    ...rest: Parameters<MemoryFilesystem["writeFileInPlace"]> extends [string, ...infer Rest]
+      ? Rest
+      : never
+  ) {
+    this.onWrite?.(path);
+    return super.writeFileInPlace(path, ...rest);
+  }
+}
+
+/** why: aborts a signal at the moment a folder is removed, so a test can land an abort between a stale seed's deletion and the make that follows. */
+class RemoveHookFilesystem extends MemoryFilesystem {
+  onRemove: ((path: string) => void) | undefined;
+
+  override async rm(path: string, ...rest: unknown[]): Promise<void> {
+    await super.rm(path, ...(rest as []));
+    this.onRemove?.(path);
+  }
+}
+
+/** why: holds the make of the seed open at its first filesystem step, so a test can add callers and abort a signal while it runs. */
+class HeldMakeFilesystem extends CopyRecordingFilesystem {
+  #gate: Promise<void> | undefined;
+  #onStarted: (() => void) | undefined;
+
+  holdMake(): { readonly started: Promise<void>; readonly release: () => void } {
+    let release = () => {};
+    this.#gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      this.#onStarted = resolve;
+    });
+    return { started, release };
+  }
+
+  override async mkdirp(path: string, options?: Parameters<MemoryFilesystem["mkdirp"]>[1]) {
+    if (path === seedHome) {
+      this.#onStarted?.();
+      await this.#gate;
+    }
+    return super.mkdirp(path, options);
   }
 }
 
@@ -240,6 +305,80 @@ describe("Seeds", () => {
       await expect(later.seeds.listSources()).resolves.toMatchObject([{ id: "seed_five" }]);
     });
 
+    it("rejects with the signal's reason and starts no command after it when a caller aborts as the stale seed is destroyed", async () => {
+      const filesystem = new RemoveHookFilesystem(Number.MAX_SAFE_INTEGER);
+      const harness = await seedHarness(makingTheSeed(), { filesystem });
+      await harness.seeds.provision(harness.spec);
+      const newer = "Android emulator version 36.2.0";
+      const later = await reopened(harness, [
+        processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+        processResult(binaries.emulator, ["-version"], newer),
+        ...makingTheSeed(join(sources, "seed_five"), newer),
+      ]);
+      const reason = new Error("stop");
+      const controller = new AbortController();
+      let callsAtAbort = -1;
+      filesystem.onRemove = (path) => {
+        if (path !== seedHome) return;
+        callsAtAbort = later.runner.calls.length;
+        controller.abort(reason);
+      };
+
+      await expect(
+        later.seeds.provision(harness.spec, { signal: controller.signal }),
+        "aborted as the stale seed was destroyed",
+      ).rejects.toBe(reason);
+
+      expect(callsAtAbort, "the stale seed was destroyed").toBeGreaterThan(-1);
+      expect(
+        later.runner.calls.slice(callsAtAbort).map((call) => call.args.join(" ")),
+        "commands started after the abort",
+      ).toEqual([]);
+    });
+
+    it("settles with the signal's reason only after a boot probe that ignores the signal has ended, when the emulator exits as the caller aborts", async () => {
+      const stage = seedStages();
+      const [spawned, bootCompleted, bootAnimation, avdPath] = stage.firstBoot as [
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+        ScriptedProcessExpectation,
+      ];
+      const harness = await seedHarness([
+        stage.version,
+        stage.create,
+        stage.devices,
+        spawned,
+        bootCompleted,
+        bootAnimation,
+        { ...avdPath, hangs: true },
+      ]);
+      const reason = new Error("stop");
+      const controller = new AbortController();
+      let outcome: unknown = "pending";
+      void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+        () => (outcome = "resolved"),
+        (error: unknown) => (outcome = error),
+      );
+      const index = (match: (call: { readonly args: readonly string[] }) => boolean) =>
+        harness.runner.calls.findIndex(match);
+      await vi.waitFor(() =>
+        expect(index((call) => call.args.join(" ").endsWith("emu avd path"))).toBeGreaterThan(-1),
+      );
+
+      controller.abort(reason);
+      harness.runner.handles[index((call) => call.args.includes("-avd"))]?.kill("SIGKILL");
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+
+      expect(outcome, "the probe still runs").toBe("pending");
+
+      harness.runner.handles[index((call) => call.args.join(" ").endsWith("emu avd path"))]?.kill(
+        "SIGKILL",
+      );
+
+      await vi.waitFor(() => expect(outcome, "the probe ended").toBe(reason));
+    });
+
     it("removes a seed's folder and row and throws when making it fails at any step", async () => {
       const stage = seedStages();
       const serial = "emulator-5586";
@@ -350,6 +489,766 @@ describe("Seeds", () => {
         await expect(harness.seeds.listSources()).resolves.toEqual([]);
         expect(harness.database.prepare("SELECT 1 FROM android_source_data").all()).toEqual([]);
       }
+    });
+
+    it("rejects with the signal's reason, with the emulator gone, folder and row removed, the port free and no command started after, when a caller aborts provision during the make", async () => {
+      const stage = seedStages();
+      const serial = "emulator-5586";
+      const hangs = (expectation: ScriptedProcessExpectation): ScriptedProcessExpectation => ({
+        ...expectation,
+        hangs: true,
+      });
+      const probe = (calls: readonly { readonly args: readonly string[] }[]) =>
+        calls.filter((call) => call.args.includes("sys.boot_completed")).length;
+      const hangingProbe = hangs(
+        processResult(binaries.adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"]),
+      );
+      type Call = { readonly args: readonly string[] };
+      const cases: readonly {
+        readonly during: string;
+        readonly expectations: (ignoreKills: () => void) => ScriptedProcessExpectation[];
+        readonly ignoresEmuKill?: true;
+        readonly reached: (calls: readonly Call[]) => boolean;
+      }[] = [
+        {
+          during: "avdmanager create",
+          expectations: () => [stage.version, hangs(stage.create)],
+          reached: (calls) => calls.some((call) => call.args[0] === "create"),
+        },
+        {
+          during: "the first boot's wait for the device",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            stage.firstBoot[0] as ScriptedProcessExpectation,
+            hangingProbe,
+          ],
+          reached: (calls) => probe(calls) === 1,
+        },
+        {
+          during: "the pause between two boot probes",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            stage.firstBoot[0] as ScriptedProcessExpectation,
+            processResult(
+              binaries.adb,
+              ["-s", serial, "shell", "getprop", "sys.boot_completed"],
+              "0\n",
+            ),
+          ],
+          reached: (calls) => probe(calls) === 1,
+        },
+        {
+          during: "sync",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            hangs(stage.sync),
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("sync")),
+        },
+        {
+          during: "the wait for power-off",
+          expectations: (ignoreKills) => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            { ...stage.powerOff, onSpawn: ignoreKills },
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("reboot")),
+        },
+        {
+          during: "the second boot's wait",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            stage.secondBoot[0] as ScriptedProcessExpectation,
+            hangingProbe,
+          ],
+          reached: (calls) => probe(calls) === 2,
+        },
+        {
+          during: "the snapshot save",
+          expectations: () => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            ...stage.secondBoot,
+            hangs(stage.save),
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("save")),
+        },
+        {
+          during: "the wait for the emulator's exit after the save",
+          expectations: (ignoreKills) => [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            stage.powerOff,
+            ...stage.secondBoot,
+            stage.save,
+            stage.list,
+            stage.probe,
+            { ...stage.kill, onSpawn: ignoreKills },
+          ],
+          reached: (calls) => calls.some((call) => call.args.includes("kill")),
+        },
+      ];
+
+      for (const aborting of cases) {
+        // eslint-disable-next-line prefer-const -- why: the expectations name the harness that is built from them.
+        let harness: Awaited<ReturnType<typeof seedHarness>>;
+        harness = await seedHarness(
+          aborting.expectations(() => {
+            harness.runner.ignoresEmuKill = true;
+          }),
+        );
+        // why: a real emulator exits a moment after its SIGKILL, so a make that rejects without waiting for the exit rejects while the emulator still runs.
+        let emulators = 0;
+        let exitedEmulators = 0;
+        const spawn = harness.runner.spawn.bind(harness.runner);
+        harness.runner.spawn = (command, args, options) => {
+          const handle = spawn(command, args, options);
+          if (args.includes("-avd")) {
+            emulators += 1;
+            void handle.wait().then(() => (exitedEmulators += 1));
+            const kill = handle.kill.bind(handle);
+            handle.kill = (signal) => void setImmediate(() => kill(signal));
+          }
+          return handle;
+        };
+        const controller = new AbortController();
+        const reason = new Error(`stop during ${aborting.during}`);
+        let outcome: unknown = "pending";
+        let goneAtSettle = false;
+        void harness.seeds.provision(harness.spec, { signal: controller.signal }).then(
+          () => (outcome = "resolved"),
+          (error: unknown) => {
+            goneAtSettle = emulators === exitedEmulators;
+            outcome = error;
+          },
+        );
+        await vi.waitFor(() => expect(aborting.reached(harness.runner.calls)).toBe(true));
+        // why: the call is recorded as it starts, and the wait on it begins a turn later.
+        await new Promise((resolve) => setImmediate(resolve));
+
+        controller.abort(reason);
+
+        await vi.waitFor(() =>
+          expect(
+            outcome,
+            `provision ended with the reason, aborted during ${aborting.during}`,
+          ).toBe(reason),
+        );
+        expect(
+          goneAtSettle,
+          `the emulator had exited when provision rejected, aborted during ${aborting.during}`,
+        ).toBe(true);
+        const callsAtReject = harness.runner.calls.length;
+        for (const [index, call] of harness.runner.calls.entries()) {
+          if (!call.args.includes("-avd")) continue;
+          let exited = false;
+          void harness.runner.handles[index]?.wait().then(() => {
+            exited = true;
+          });
+          await vi.waitFor(() =>
+            expect(exited, `the emulator exited, aborted during ${aborting.during}`).toBe(true),
+          );
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(harness.runner.calls, aborting.during).toHaveLength(callsAtReject);
+        expect(await harness.filesystem.exists(seedHome), aborting.during).toBe(false);
+        expect(
+          harness.database.prepare("SELECT 1 FROM android_source_data").all(),
+          aborting.during,
+        ).toEqual([]);
+        harness.runner.run = () =>
+          Promise.resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+        await expect(
+          portAllocatorFor(harness.runner, binaries.adb).allocate({}, new FakeTcpProbe([])),
+          `the console port is free, aborted during ${aborting.during}`,
+        ).resolves.toBe(5586);
+      }
+    });
+
+    it("starts no command after an abort that lands as one command of the make starts or between two of them", async () => {
+      const script = makingTheSeed();
+      const steps = [
+        "the emulator version",
+        "avdmanager create",
+        "adb devices",
+        "the first emulator",
+        "the first boot's boot_completed probe",
+        "the first boot's bootanim probe",
+        "the first boot's avd path probe",
+        "the first boot's pm probe",
+        "sync",
+        "power-off",
+        "the second emulator",
+        "the second boot's boot_completed probe",
+        "the second boot's bootanim probe",
+        "the second boot's avd path probe",
+        "the second boot's pm probe",
+        "the snapshot save",
+        "the snapshot list",
+        "the shutdown's ownership probe",
+      ];
+      const reason = new Error("stop");
+      const failing = { code: 1, stderr: "killed", stdout: "" };
+      // why: a command that fails as the signal aborts reads as its own failure unless the make ends with the signal's reason.
+      const listing = {
+        ...processResult(binaries.avdmanager, ["list", "device"], ""),
+        result: failing,
+      };
+      const cases: {
+        readonly during: string;
+        readonly emulator?: AndroidEmulatorLaunchOptions;
+        readonly fails?: true;
+        readonly helpNeverAnswers?: true;
+        readonly hook?: (path: string) => boolean;
+        readonly library?: true;
+        readonly listSucceeds?: true;
+        readonly spawn?: number;
+      }[] = [
+        ...steps.map((during, spawn) => ({ during, spawn })),
+        { during: "the emulator version, which fails", fails: true, spawn: 0 },
+        {
+          during: "the device list a library profile's seed is made from, which fails",
+          fails: true,
+          library: true,
+          spawn: 0,
+        },
+        {
+          during: "the device list a library profile's seed is made from, which succeeds",
+          library: true,
+          listSucceeds: true,
+          spawn: 0,
+        },
+        {
+          during: "the cores written to config.ini, before the first boot",
+          emulator: { audio: true, bootAnimation: true, cores: 2, gpu: "auto", headless: false },
+          hook: (path) => path.endsWith("config.ini"),
+        },
+        {
+          during: "the emulator's log file written, before its spawn",
+          hook: (path) => path.endsWith(".log"),
+        },
+        {
+          during: "the emulator's flag probe, which never answers",
+          helpNeverAnswers: true,
+        },
+      ];
+
+      for (const aborting of cases) {
+        const controller = new AbortController();
+        const filesystem = new WriteHookFilesystem(Number.MAX_SAFE_INTEGER);
+        let callsAtAbort = -1;
+        let helpRunsAtAbort = -1;
+        // eslint-disable-next-line prefer-const -- why: the hooks name the harness that is built from them.
+        let harness: Awaited<ReturnType<typeof seedHarness>>;
+        const abort = (): void => {
+          if (controller.signal.aborted) return;
+          callsAtAbort = harness.runner.calls.length;
+          helpRunsAtAbort = harness.runner.helpRuns;
+          controller.abort(reason);
+        };
+        const expectations =
+          aborting.library === true
+            ? [
+                aborting.listSucceeds === true
+                  ? processResult(binaries.avdmanager, ["list", "device"], pixelDevices)
+                  : listing,
+                ...script,
+              ]
+            : script;
+        harness = await seedHarness(
+          expectations.map((expectation, index) =>
+            index === aborting.spawn
+              ? {
+                  ...expectation,
+                  ...(aborting.fails === true ? { result: failing } : {}),
+                  onSpawn: abort,
+                }
+              : expectation,
+          ),
+          {
+            ...(aborting.emulator === undefined ? {} : { emulator: aborting.emulator }),
+            filesystem,
+          },
+        );
+        if (aborting.library === true) {
+          // why: the library's Pixel 9 needs Android 35; the read the profile's resolution made is kept until a file it keys changes, and a new image folder changes it, so the make reads the list again.
+          await filesystem.mkdirp(`${sdk}/system-images/android-35/google_apis/arm64-v8a`);
+        }
+        filesystem.onWrite = (path) => {
+          if (aborting.hook?.(path) === true) abort();
+        };
+        if (aborting.helpNeverAnswers === true) {
+          harness.runner.helpHangs = true;
+          harness.runner.onHelp = abort;
+        }
+        let outcome: unknown = "pending";
+        const spec =
+          aborting.library === true
+            ? { ...harness.spec, model: "Pixel 9", osVersion: "35" }
+            : harness.spec;
+        void harness.seeds.provision(spec, { signal: controller.signal }).then(
+          () => (outcome = "resolved"),
+          (error: unknown) => (outcome = error),
+        );
+
+        await vi.waitFor(() =>
+          expect(
+            outcome,
+            `provision ended with the reason, aborted during ${aborting.during}`,
+          ).toBe(reason),
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(
+          harness.runner.calls.slice(callsAtAbort).map((call) => call.args.join(" ")),
+          `commands started after the abort during ${aborting.during}`,
+        ).toEqual([]);
+        expect(
+          harness.runner.helpRuns - helpRunsAtAbort,
+          `emulator -help runs started after the abort during ${aborting.during}`,
+        ).toBe(0);
+      }
+    });
+
+    it("sends no emu kill when a caller aborts a make whose emulator ignored the power-off, as the ownership probe runs or just before it", async () => {
+      const reason = new Error("stop");
+      for (const landing of ["as the ownership probe runs", "just before the ownership probe"]) {
+        const stage = seedStages();
+        const clock = new FakeClock();
+        const controller = new AbortController();
+        const probing = landing === "as the ownership probe runs";
+        const harness = await seedHarness(
+          [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...bootingAt(seedHome, ["-no-snapshot-load"], true),
+            stage.sync,
+            stage.powerOff,
+            probing ? { ...stage.probe, onSpawn: () => controller.abort(reason) } : stage.probe,
+            stage.kill,
+          ],
+          { clock },
+        );
+        // why: the stuck emulator ignores `reboot -p`; only the 60 s deadline ends the wait.
+        harness.runner.ignoresEmuKill = true;
+        const outcome = harness.seeds
+          .provision(harness.spec, { signal: controller.signal })
+          .catch((error: unknown) => error);
+        await vi.waitFor(() =>
+          expect(harness.runner.calls.some((call) => call.args.includes("reboot"))).toBe(true),
+        );
+
+        clock.advance(60_000);
+        if (!probing) controller.abort(reason);
+
+        expect(await outcome, `provision ended with the reason, aborted ${landing}`).toBe(reason);
+        expect(
+          harness.runner.calls.filter((call) => call.args.includes("kill")),
+          `emu kill commands, aborted ${landing}`,
+        ).toEqual([]);
+        expect(
+          harness.runner.calls.filter((call) => call.args.includes("path")).length,
+          `avd path probes (the first boot's two, and the power-off's when the abort comes as it runs), aborted ${landing}`,
+        ).toBe(probing ? 3 : 2);
+      }
+    });
+
+    it("starts no adb devices for a make aborted while another allocation holds the port lock, and frees the lock", async () => {
+      const stage = seedStages();
+      const reason = new Error("stop");
+      const harness = await seedHarness([stage.version, stage.create]);
+      const allocator = portAllocatorFor(harness.runner, binaries.adb);
+      let finishOther!: () => void;
+      const otherDevices = new Promise<ProcessResult>((resolve) => {
+        finishOther = () => resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+      });
+      const run = harness.runner.run.bind(harness.runner);
+      let other = true;
+      harness.runner.run = (...call: Parameters<typeof run>) => {
+        if (other && call[1][0] === "devices") {
+          other = false;
+          return otherDevices;
+        }
+        return run(...call);
+      };
+      const holder = allocator.allocate({}, new FakeTcpProbe([]));
+      const controller = new AbortController();
+      const outcome = harness.seeds
+        .provision(harness.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await vi.waitFor(() =>
+        expect(harness.runner.calls.some((call) => call.args.includes("create"))).toBe(true),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      controller.abort(reason);
+      finishOther();
+
+      expect(await holder, "the other allocation took the first port").toBe(5586);
+      expect(await outcome, "provision ended with the reason").toBe(reason);
+      expect(
+        harness.runner.calls.filter((call) => call.args[0] === "devices"),
+        "adb devices commands the aborted make started",
+      ).toEqual([]);
+      harness.runner.run = () =>
+        Promise.resolve({ code: 0, stderr: "", stdout: "List of devices attached\n" });
+      await expect(
+        allocator.allocate({}, new FakeTcpProbe([])),
+        "the lock was released",
+      ).resolves.toBe(5588);
+    });
+
+    it("sends no ownership probe when a caller aborts the shutdown it passed its signal to before it starts", async () => {
+      const harness = await seedHarness([]);
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      controller.abort(reason);
+      const callsBefore = harness.runner.calls.length;
+
+      await expect(
+        harness.emulator.shutdown(
+          {
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          undefined,
+          controller.signal,
+        ),
+      ).rejects.toBe(reason);
+      expect(
+        harness.runner.calls.slice(callsBefore),
+        "commands started by an aborted shutdown",
+      ).toEqual([]);
+    });
+
+    it("starts no adb devices when a caller aborts the shutdown it passed its signal to in the wait on a handle that ignores SIGKILL", async () => {
+      const stage = seedStages();
+      const clock = new FakeClock();
+      const harness = await seedHarness([stage.probe, stage.kill], { clock });
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const handle: ProcessHandle = {
+        pid: 1,
+        stderr: (async function* () {})(),
+        stdout: (async function* () {})(),
+        kill: () => undefined,
+        unref: () => undefined,
+        wait: () => new Promise<ProcessResult>(() => undefined),
+      };
+      const outcome = harness.emulator
+        .shutdown(
+          {
+            avdHome: seedHome,
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          handle,
+          controller.signal,
+        )
+        .catch((error: unknown) => error);
+      await vi.waitFor(() => expect(clock.pendingTimerCount).toBeGreaterThan(0));
+
+      controller.abort(reason);
+      clock.advance(30_000);
+
+      expect(await outcome, "shutdown ended with the reason").toBe(reason);
+      expect(
+        harness.runner.calls.filter((call) => call.args[0] === "devices"),
+        "adb devices commands started after the abort",
+      ).toEqual([]);
+    });
+
+    it("waits no further for a handle when a caller aborts the shutdown it passed its signal to as the adb devices after the grace runs", async () => {
+      const stage = seedStages();
+      const clock = new FakeClock();
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const harness = await seedHarness(
+        [
+          stage.probe,
+          stage.kill,
+          {
+            ...processResult(
+              binaries.adb,
+              ["devices"],
+              "List of devices attached\nemulator-5586\tdevice\n",
+            ),
+            onSpawn: () => controller.abort(reason),
+          },
+        ],
+        { clock },
+      );
+      const kill = vi.fn();
+      const handle: ProcessHandle = {
+        pid: 1,
+        stderr: (async function* () {})(),
+        stdout: (async function* () {})(),
+        kill,
+        unref: () => undefined,
+        wait: () => new Promise<ProcessResult>(() => undefined),
+      };
+      let settled = false;
+      const outcome = harness.emulator
+        .shutdown(
+          {
+            avdHome: seedHome,
+            avdName: "simlock",
+            configHash: "",
+            port: 5586,
+            serial: "emulator-5586",
+          },
+          handle,
+          controller.signal,
+        )
+        .catch((error: unknown) => error)
+        .finally(() => {
+          settled = true;
+        });
+      // why: the fake clock only moves when told to, so each pass lets the next wait register and then ends it.
+      await vi.waitFor(() => {
+        clock.advance(30_000);
+        expect(settled, "shutdown ended").toBe(true);
+      });
+
+      expect(await outcome, "shutdown ended with the reason").toBe(reason);
+      expect(kill, "the handle was killed after the abort").not.toHaveBeenCalled();
+    });
+
+    it("rejects with the signal's reason, logs the warning and keeps the making row when the folder of an aborted make cannot be removed", async () => {
+      const stage = seedStages();
+      const warnings: string[] = [];
+      const logger: Logger = new (class extends NoopLogger {
+        override warn(message: string): void {
+          warnings.push(message);
+        }
+      })();
+      const harness = await seedHarness(
+        [
+          stage.version,
+          stage.create,
+          stage.devices,
+          ...stage.firstBoot,
+          stage.sync,
+          stage.powerOff,
+          ...stage.secondBoot,
+          { ...stage.save, hangs: true },
+        ],
+        { filesystem: new BusySeedFilesystem(), logger },
+      );
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const outcome = harness.seeds
+        .provision(harness.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await vi.waitFor(() =>
+        expect(harness.runner.calls.some((call) => call.args.includes("save"))).toBe(true),
+      );
+
+      controller.abort(reason);
+
+      expect(await outcome).toBe(reason);
+      expect(warnings).toEqual(["android folder was not removed after a failed operation"]);
+      expect(harness.database.prepare("SELECT state FROM android_source_data").all()).toEqual([
+        { state: "making" },
+      ]);
+    });
+
+    it("keeps a make running for a caller with no signal, cancels it for callers that all have the aborted signal, and makes a new seed for a caller that comes after the abort", async () => {
+      const stage = seedStages();
+      const secondHome = join(sources, "seed_four");
+      const reason = new Error("stop");
+      const creations = (harness: Awaited<ReturnType<typeof seedHarness>>) =>
+        harness.runner.calls.filter((call) => call.args[0] === "create").length;
+      const hangsAtSync = [
+        stage.version,
+        stage.create,
+        stage.devices,
+        ...stage.firstBoot,
+        { ...stage.sync, hangs: true },
+      ];
+      const reachedSync = (harness: Awaited<ReturnType<typeof seedHarness>>) =>
+        vi.waitFor(() =>
+          expect(harness.runner.calls.some((call) => call.args.includes("sync"))).toBe(true),
+        );
+      const settled = (promise: Promise<unknown>) =>
+        promise.then(
+          () => "resolved",
+          (error: unknown) => error,
+        );
+
+      for (const waiter of ["provision", "ensureSeed"] as const) {
+        const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
+        const harness = await seedHarness(
+          [
+            ...makingTheSeed(),
+            // why: the waiting call finds the made seed and checks it is not stale.
+            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
+          ],
+          { filesystem },
+        );
+        const held = filesystem.holdMake();
+        const controller = new AbortController();
+        const maker = settled(harness.seeds.provision(harness.spec, { signal: controller.signal }));
+        await held.started;
+        const waiting =
+          waiter === "provision"
+            ? harness.seeds.provision(harness.spec)
+            : harness.seeds.ensureSeed(harness.spec);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        controller.abort(reason);
+        held.release();
+
+        await expect(waiting, waiter).resolves.toBeDefined();
+        expect(await maker, waiter).toBe(reason);
+        expect(creations(harness), waiter).toBe(1);
+        expect(filesystem.copies, `${waiter}: only the waiting call copied`).toHaveLength(
+          waiter === "provision" ? 1 : 0,
+        );
+      }
+
+      const sameSignal = await seedHarness(hangsAtSync);
+      const shared = new AbortController();
+      const first = settled(sameSignal.seeds.provision(sameSignal.spec, { signal: shared.signal }));
+      await reachedSync(sameSignal);
+      const second = settled(
+        sameSignal.seeds.provision(sameSignal.spec, { signal: shared.signal }),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      shared.abort(reason);
+      expect([await first, await second], "both calls with the aborted signal").toEqual([
+        reason,
+        reason,
+      ]);
+      expect(creations(sameSignal), "one make only").toBe(1);
+
+      const later = await seedHarness([...hangsAtSync, ...makingTheSeed(secondHome)], {
+        ids: ["one", "two", "three", "four", "five"],
+      });
+      await writeSeedFiles(later.filesystem, secondHome);
+      const aborted = new AbortController();
+      const cancelled = settled(later.seeds.provision(later.spec, { signal: aborted.signal }));
+      await reachedSync(later);
+      aborted.abort(reason);
+      const arriving = later.seeds.provision(later.spec);
+      expect(await cancelled).toBe(reason);
+      await expect(arriving, "a call with no signal after the abort").resolves.toBeDefined();
+      expect(creations(later), "the later call made its own seed").toBe(2);
+
+      const stageAtSecond = seedStages(secondHome);
+      const hangsAtSecondHome = [
+        stageAtSecond.version,
+        stageAtSecond.create,
+        stageAtSecond.devices,
+        ...stageAtSecond.firstBoot,
+        { ...stageAtSecond.sync, hangs: true },
+      ];
+      const afterFinished = await seedHarness(
+        [
+          stage.version,
+          { ...stage.create, result: { code: 1, stderr: "no such package", stdout: "" } },
+          ...hangsAtSecondHome,
+        ],
+        { ids: ["one", "two", "three", "four", "five"] },
+      );
+      await writeSeedFiles(afterFinished.filesystem, secondHome);
+      await expect(
+        afterFinished.seeds.provision(afterFinished.spec),
+        "a call with no signal that has finished",
+      ).rejects.toThrow("no such package");
+      const abortedLater = new AbortController();
+      let laterOutcome: unknown = "pending";
+      void settled(
+        afterFinished.seeds.provision(afterFinished.spec, { signal: abortedLater.signal }),
+      ).then((outcome) => (laterOutcome = outcome));
+      await reachedSync(afterFinished);
+      abortedLater.abort(reason);
+      await vi.waitFor(() =>
+        expect(laterOutcome, "an aborted call after a call with no signal finished").toBe(reason),
+      );
+    });
+
+    it("rejects with the signal's reason and makes and copies nothing when the signal is aborted before a make of its own runs", async () => {
+      const reason = new Error("stop");
+      const staleCheck = processResult(
+        binaries.emulator,
+        ["-version"],
+        "Android emulator version 36.1.9",
+      );
+      const before = await seedHarness([]);
+      const early = new AbortController();
+      early.abort(reason);
+      const callsBefore = before.runner.calls.length;
+
+      await expect(
+        before.seeds.provision(before.spec, { signal: early.signal }),
+        "aborted before the call",
+      ).rejects.toBe(reason);
+      expect(before.runner.calls, "aborted before the call").toHaveLength(callsBefore);
+
+      const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
+      const waiting = await seedHarness([...makingTheSeed(), staleCheck], { filesystem });
+      const held = filesystem.holdMake();
+      const making = waiting.seeds.provision(waiting.spec);
+      await held.started;
+      const controller = new AbortController();
+      const aborted = waiting.seeds
+        .provision(waiting.spec, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      controller.abort(reason);
+      held.release();
+
+      await expect(making, "the make of the other call").resolves.toBeDefined();
+      expect(await aborted, "aborted while it waits for the lock").toBe(reason);
+      expect(filesystem.copies, "only the other call copied").toHaveLength(1);
+      expect(
+        waiting.runner.calls.filter((call) => call.args.includes("-version")),
+        "the aborted call, which had the lock only after the abort, judged no seed stale",
+      ).toHaveLength(1);
+    });
+
+    it("returns the device when a caller aborts after the copy of the finished seed began", async () => {
+      const filesystem = new CopyRecordingFilesystem(Number.MAX_SAFE_INTEGER);
+      const harness = await seedHarness(makingTheSeed(), { filesystem });
+      const held = filesystem.holdCopies();
+      const controller = new AbortController();
+      const provisioning = harness.seeds.provision(harness.spec, { signal: controller.signal });
+      await held.started;
+
+      controller.abort(new Error("stop"));
+      held.release();
+
+      await expect(provisioning).resolves.toMatchObject({ driverData: { avdName: "simlock" } });
+      expect(filesystem.copies).toHaveLength(1);
     });
 
     it("waits for the seed's emulator to exit after killing it before removing the folder of a failed make (#1765)", async () => {

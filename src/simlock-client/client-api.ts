@@ -27,9 +27,12 @@ import type {
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -213,7 +216,13 @@ export interface SimlockAdminClient extends SimlockClient {
 
   addDevice(input: DeviceAddInput): Promise<DeviceAddOutput>;
 
+  /** why: ADR 0095 §1: the phones plugged into this worker that Simlock has no live record of; a platform it could not read is under `unreadable`. */
+  listAttachedPhones(): Promise<DeviceAttachedOutput>;
+
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput>;
+
+  /** why: replaces a phone's tags (ADR 0092 §1); an empty list clears them. */
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput>;
 }
 
 export type OperationInput<Name extends OperationName> = z.infer<

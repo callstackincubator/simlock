@@ -42,9 +42,12 @@ import type {
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -419,8 +422,16 @@ class SimlockClientImpl {
     return this.#call("device.add", input);
   }
 
+  listAttachedPhones(): Promise<DeviceAttachedOutput> {
+    return this.#call("device.attached", {});
+  }
+
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput> {
     return this.#call("device.remove", input);
+  }
+
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput> {
+    return this.#call("device.tag", input);
   }
 
   #requestLeaseWithAbort(

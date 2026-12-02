@@ -1,4 +1,5 @@
-import type { EventBus, EventMap } from "../bus/index.js";
+import { LEASE_FAILURE_MESSAGE_MAX_LENGTH, type EventBus, type EventMap } from "../bus/index.js";
+import { boundFailureMessage } from "../shared/index.js";
 import type { FleetQueue, FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
 
@@ -24,7 +25,7 @@ export class FleetFacts {
   rejected(
     waiter: FleetWaiter,
     reason: EventMap["lease.rejected"]["reason"],
-    failedOn?: { readonly code: string; readonly worker: string },
+    failedOn?: { readonly code: string; readonly worker: string; readonly message: string },
   ): void {
     this.emit("lease.rejected", {
       requestId: waiter.id,
@@ -32,7 +33,7 @@ export class FleetFacts {
       requestSpec: waiter.request,
       reason,
       // why: `worker`, never `workerId`: that key marks an event relayed from a worker (ADR 0014 §6).
-      ...(failedOn === undefined ? {} : { code: failedOn.code, worker: failedOn.worker }),
+      ...failedOn,
     });
   }
 }
@@ -68,7 +69,16 @@ export class FleetOutcomes {
     failedOn?: { readonly code: string; readonly worker: string },
   ): void {
     if (this.options.queue.reject(waiter, error)) {
-      this.options.facts.rejected(waiter, reason, failedOn);
+      this.options.facts.rejected(
+        waiter,
+        reason,
+        failedOn === undefined
+          ? undefined
+          : {
+              ...failedOn,
+              message: boundFailureMessage(error.message, LEASE_FAILURE_MESSAGE_MAX_LENGTH),
+            },
+      );
     }
   }
 }

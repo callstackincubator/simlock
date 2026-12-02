@@ -1,11 +1,12 @@
 // why: ADR 0037 §3. One action list per kind of item, read by every surface that offers it; the
 // wording of each dialog and toast is fixed here, so no surface words it differently.
-import { describeRequestedDevice, workerOfLease } from "../../../src/contract/inbox";
+import { describeRequestedDevice, platformName, workerOfLease } from "../../../src/contract/inbox";
+import type { EnrolledPhone, PhonePlatform } from "./attached";
 import type { InboxItem } from "./inbox";
 import { workerNameOfLease } from "./leases";
 import { devicePath } from "./paths";
 import { isBehind, type UpdateFacts, updateFactsFrom } from "./versions";
-import { type WorkerView, workerName } from "./workers";
+import { type WorkerDevice, type WorkerView, workerName } from "./workers";
 
 export type DaemonModeName = "gateway" | "worker";
 
@@ -31,13 +32,18 @@ export interface ItemAction {
     | "undrain"
     | "remove-worker"
     | "update-worker"
-    | "force-update";
+    | "force-update"
+    | "remove-phone"
+    | "enrol-phone";
   readonly itemKey: string;
   readonly label: string;
   readonly danger: boolean;
   readonly method: "DELETE" | "POST";
   readonly path: `/v1/${string}`;
   readonly confirm?: ActionConfirm;
+  // why: an action that asks for more than a yes opens a form; its write is sent by the form's own
+  // submit, from the input typed there.
+  readonly form?: "enrol-phone";
   readonly success: ActionToast;
   // why: an action that sends a JSON body, `{}` for an update to the latest version.
   readonly body?: Readonly<Record<string, unknown>>;
@@ -295,6 +301,119 @@ export function workerActions(
     });
   }
   return actions;
+}
+
+export interface DeviceActionInput {
+  readonly key: string;
+  readonly model: string;
+  readonly physical: boolean;
+  readonly state: WorkerDevice["state"];
+  readonly udid: string | undefined;
+}
+
+// why: the states the daemon's `device remove` accepts (ADR 0022); in any other a phone is in use
+// or already gone, and the daemon would refuse.
+const REMOVABLE_STATES: readonly WorkerDevice["state"][] = ["ready", "absent", "quarantined"];
+
+// why: ADR 0095 §2. Only an enrolled phone has a record to remove, `device remove` is for phones
+// only (ADR 0050), and a gateway or an unknown mode never offers it.
+export function deviceActions(
+  device: DeviceActionInput,
+  mode: DaemonModeName | undefined,
+): readonly ItemAction[] {
+  if (mode !== "worker" || !device.physical || device.udid === undefined) return [];
+  if (!REMOVABLE_STATES.includes(device.state)) return [];
+  return [
+    {
+      confirm: {
+        body: "Simlock stops leasing it and forgets its app list. Nothing on the phone changes. To use it again, enrol it again; with auto-enroll on, unplug it and plug it back in.",
+        busy: "Removing…",
+        confirm: "Remove phone",
+        title: `Remove ${device.model} (${device.udid})?`,
+      },
+      danger: true,
+      failure: `Couldn't remove ${device.model}`,
+      id: "remove-phone",
+      itemKey: device.key,
+      label: "Remove phone",
+      method: "DELETE",
+      path: `/v1/devices/${encodeURIComponent(device.udid)}`,
+      success: { title: `Removed ${device.model}` },
+    },
+  ];
+}
+
+export interface EnrolActionInput {
+  readonly id: string;
+  readonly name: string;
+}
+
+// why: ADR 0095 §2. Enrol phone… acts on a phone plugged into the worker the console is served by,
+// so it is offered in worker mode only, and never while the mode is unknown.
+export function enrolActions(
+  worker: EnrolActionInput,
+  mode: DaemonModeName | undefined,
+): readonly ItemAction[] {
+  if (mode !== "worker") return [];
+  return [
+    {
+      danger: false,
+      failure: "Couldn't enrol a phone",
+      form: "enrol-phone",
+      id: "enrol-phone",
+      itemKey: `enrol/${worker.id}`,
+      label: "Enrol phone…",
+      method: "POST",
+      path: "/v1/devices",
+      success: { title: "Enrolled a phone" },
+    },
+  ];
+}
+
+// why: the words of the Enrol dialog, fixed here so no surface words it differently.
+export const ENROL_WORDS = {
+  android: "Android",
+  another: "Another id",
+  body: "Pick a phone plugged into this worker, or type its id.",
+  busy: "Enrolling…",
+  cancel: "Cancel",
+  empty: "No phone without a record is plugged in.",
+  enrol: "Enrol",
+  hint: "The UDID from xcrun devicectl list devices, the serial from adb devices -l, or a network phone's address.",
+  ios: "iOS",
+  loading: "Looking for phones…",
+  phoneId: "Phone id",
+  platform: "Platform",
+  title: "Enrol a phone",
+} as const;
+
+export interface EnrolInput {
+  readonly platform: PhonePlatform;
+  readonly id: string;
+}
+
+// why: the console waits longer than for any other write: the daemon's inspection of a phone runs
+// several reads of up to 30 s each.
+const ENROL_TIMEOUT_MS = 120_000;
+
+function enrolToast(answer: unknown): ActionToast {
+  const phone = answer as EnrolledPhone;
+  return {
+    description: `${plural(phone.appCount, "user app")} recorded.`,
+    title: `Enrolled ${phone.model} (${platformName(phone.platform)} ${phone.osVersion})${phone.reenrolled ? " again" : ""}`,
+  };
+}
+
+// why: the write a submitted form sends: the form's action with the typed phone as its body.
+export function enrolWrite(action: ItemAction, input: EnrolInput): ItemAction {
+  const { form: _form, ...write } = action;
+  return {
+    ...write,
+    body: { id: input.id, platform: input.platform },
+    failure: `Couldn't enrol ${input.id}`,
+    outcome: enrolToast,
+    timeoutMs: ENROL_TIMEOUT_MS,
+  };
 }
 
 const FIX_OF: Readonly<Partial<Record<InboxItem["condition"], ItemAction["id"]>>> = {

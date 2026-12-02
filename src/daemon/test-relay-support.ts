@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { createCipheriv, createHash } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -19,6 +20,7 @@ import type { LinkChannel, LinkConnection } from "../link/index.js";
 import { linkPair, TappedTransport, type LinkPair } from "../link/testing.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
+import { noRegistry } from "./test-main.js";
 import type { RelayTarget, RelayTargets, TwoWayRelayTarget } from "./relay.js";
 import type { DaemonServer } from "./server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
@@ -167,6 +169,7 @@ export async function startWorker(
   const logger = new RecordingLogger();
   const options: StartDaemonOptions = {
     hostLoadProbe: null,
+    directoryAccess: fakeDirectoryAccess(),
     // why: a standalone worker serves HTTP and agent-device by default (ADR 0046); a relay test asks for neither.
     configOverrides: {
       capabilities: { "agent-device": { enabled: false } },
@@ -185,6 +188,7 @@ export async function startWorker(
     // why: some tests run a real command on this worker, in a lease folder that has to exist on disk.
     filesystem: new NodeFilesystem(),
     logger,
+    npm: noRegistry(),
     relayTargets,
     version: "1.0.0-e2e",
     ...extra,
@@ -343,6 +347,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
   const { port, started: gateway } = await startOnFreePort((candidate) =>
     startDaemon({
       hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       configOverrides: {
         http: {
           enabled: true,

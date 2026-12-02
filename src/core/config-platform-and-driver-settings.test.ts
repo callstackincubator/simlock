@@ -54,12 +54,17 @@ describe("loadConfig", () => {
       'Invalid config value for "android.turbo"',
     );
     expect(unknown.warn).toHaveBeenCalledWith('Unknown config key: "android.turbo"');
-    expect(unknown.config.android).toEqual({ defaultModels: {}, virtualDevices: true });
+    expect(unknown.config.android).toEqual({
+      defaultModels: {},
+      virtualDevices: true,
+      virtualTags: [],
+    });
     expect(set.config.ios).toEqual({
       defaultMode: "full",
       defaultModels: {},
       modes: ["slim", "full"],
       virtualDevices: true,
+      virtualTags: [],
     });
   });
 

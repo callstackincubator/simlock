@@ -186,7 +186,7 @@ describe("DaemonServer", () => {
     });
   });
 
-  it("answers device.add and device.remove over the socket from the daemon's enrollment", async () => {
+  it("answers device.attached, device.add and device.remove over the socket from the daemon's enrollment", async () => {
     const clock = new FakeClock(1_000);
     const driver = new FakeDriver({
       clock,
@@ -199,9 +199,16 @@ describe("DaemonServer", () => {
     const client = await createClient(harness.socketPath);
     await hello(client);
 
+    driver.setPhysicalPresence("UDID-1", true);
+
+    const attached = await client.request("device.attached", {}, "attached-1");
     const added = await client.request("device.add", { id: "UDID-1", platform: "ios" }, "add-1");
     const removed = await client.request("device.remove", { id: "UDID-1" }, "remove-1");
 
+    expect(attached).toMatchObject({
+      ok: true,
+      payload: { phones: [{ id: "UDID-1", platform: "ios" }], unreadable: [] },
+    });
     expect(added).toMatchObject({
       ok: true,
       payload: { appCount: 1, driverDeviceId: "UDID-1", platform: "ios", reenrolled: false },

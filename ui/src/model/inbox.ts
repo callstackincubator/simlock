@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { describeRequestedDevice, problemCount } from "../../../src/contract/inbox";
 import type { inboxItemSchema } from "../../../src/contract/index";
 import { eventSummary, eventTone } from "./activity";
-import { type ConsoleEvent, timeOfDay, workerIdOf } from "./events";
+import { type ConsoleEvent, eventWorkerId, timeOfDay } from "./events";
 import { eventsOfLease, leasePath } from "./leases";
 import { inboxPath, itemPath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
@@ -305,7 +305,7 @@ function eventsOfItem(item: InboxItem, events: readonly ConsoleEvent[]): readonl
   }
   return events.filter(
     (event) =>
-      workerIdOf(event) === ("device" in item ? item.device.workerId : item.worker.id) ||
+      eventWorkerId(event) === ("device" in item ? item.device.workerId : item.worker.id) ||
       ("device" in item && payloadField(event, "deviceId") === item.device.id),
   );
 }

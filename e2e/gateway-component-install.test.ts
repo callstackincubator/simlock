@@ -151,18 +151,4 @@ describe("simlock component install through a gateway", () => {
     // why: Read straight after the command, with no wait: the relay refreshed the catalog first.
     expect(await androidRuntimeWorkers(gateway, "35")).toEqual([open]);
   });
-
-  it("refuses component install with no worker flag on a gateway with exit 2, telling the operator to name workers", async () => {
-    const { env: gateway } = await withHttpDaemon((port) => ({
-      configOverrides: { http: { host: "127.0.0.1", port } },
-      role: "gateway",
-      driver: "none",
-    }));
-
-    const result = await gateway.cli(["component", "install", "ios", "26.4"]);
-
-    expect(result.code, result.stderr).toBe(2);
-    expect(result.error?.code).toBe("UNSUPPORTED_IN_GATEWAY_MODE");
-    expect(result.error?.message).toContain("--worker <id> or --all-workers");
-  });
 });

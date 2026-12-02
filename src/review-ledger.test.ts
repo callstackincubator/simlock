@@ -22,21 +22,74 @@ function git(cwd: string, ...args: string[]): string {
   ).trim();
 }
 
+// why: a clone whose origin holds PR 7's head, and the dry run of the script there.
+function dryRun(findings: object[]) {
+  const root = mkdtempSync(join(tmpdir(), "review-ledger-"));
+  const origin = join(root, "origin.git");
+  const work = join(root, "work");
+  mkdirSync(origin);
+  mkdirSync(work);
+  mkdirSync(join(root, "config"));
+  git(origin, "init", "-q", "--bare");
+  git(work, "init", "-q", "-b", "main");
+  git(work, "remote", "add", "origin", origin);
+  git(work, "commit", "-q", "--allow-empty", "-m", "head");
+  const head = git(work, "rev-parse", "HEAD");
+  git(work, "push", "-q", "origin", `${head}:refs/pull/7/head`);
+  const file = join(root, "findings.json");
+  writeFileSync(file, JSON.stringify({ findings }));
+  return spawnSync(
+    process.execPath,
+    [SCRIPT, "7", "--issue", "5", "--findings", file, "--round", `1:${head}`, "--dry-run"],
+    {
+      cwd: work,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_CONFIG_DIR: join(root, "config"), GH_REPO: "o/r" },
+    },
+  );
+}
+
 describe("review-ledger.mjs", () => {
+  it.each([
+    ["a file alone", "src/a.ts"],
+    ["a line of 0", "src/a.ts:0"],
+    ["a line before the file", "12:src/a.ts"],
+    ["no path", undefined],
+  ])("refuses a finding whose path is %s, naming the finding", (_, path) => {
+    const finding = (id: string, at?: string) => ({
+      id,
+      role: "code",
+      class: "testing 3",
+      outcome: "fixed",
+      round: "1",
+      ...(at !== undefined && { path: at }),
+    });
+
+    const run = dryRun([finding("R1", "src/b.ts:4"), finding("R2", path)]);
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain("review-ledger: finding R2 has path");
+    expect(run.stderr).toContain("as `path:line`");
+    expect(run.stdout).toBe("");
+  });
+
+  it("posts findings at a line or a range of lines", () => {
+    const finding = (id: string, at: string) => ({
+      id,
+      role: "code",
+      class: "testing 3",
+      outcome: "fixed",
+      round: "1",
+      path: at,
+    });
+
+    const run = dryRun([finding("R1", "src/a.ts:12"), finding("R2", "docs/x.md:3-9")]);
+
+    expect(run.stderr).not.toContain("has path");
+    expect(run.stdout).toContain("## Review ledger");
+  });
+
   it("posts the findings as review-metrics.mjs wrote them back: a class with words after its rule is the rule plus a detail", () => {
-    const root = mkdtempSync(join(tmpdir(), "review-ledger-"));
-    const origin = join(root, "origin.git");
-    const work = join(root, "work");
-    mkdirSync(origin);
-    mkdirSync(work);
-    mkdirSync(join(root, "config"));
-    git(origin, "init", "-q", "--bare");
-    git(work, "init", "-q", "-b", "main");
-    git(work, "remote", "add", "origin", origin);
-    git(work, "commit", "-q", "--allow-empty", "-m", "head");
-    const head = git(work, "rev-parse", "HEAD");
-    git(work, "push", "-q", "origin", `${head}:refs/pull/7/head`);
-    const findings = join(root, "findings.json");
     const finding = (id: string, name: string) => ({
       id,
       role: "code",
@@ -45,25 +98,11 @@ describe("review-ledger.mjs", () => {
       path: "src/a.ts:1",
       round: "1",
     });
-    writeFileSync(
-      findings,
-      JSON.stringify({
-        findings: [
-          finding("R1", "testing 3: error path"),
-          finding("R2", "testing 3 wiring untested"),
-        ],
-      }),
-    );
 
-    const run = spawnSync(
-      process.execPath,
-      [SCRIPT, "7", "--issue", "5", "--findings", findings, "--round", `1:${head}`, "--dry-run"],
-      {
-        cwd: work,
-        encoding: "utf8",
-        env: { ...process.env, CLAUDE_CONFIG_DIR: join(root, "config"), GH_REPO: "o/r" },
-      },
-    );
+    const run = dryRun([
+      finding("R1", "testing 3: error path"),
+      finding("R2", "testing 3 wiring untested"),
+    ]);
 
     const block = /```json\n(.*)\n```/.exec(run.stdout)?.[1] ?? "{}";
     const posted = JSON.parse(block) as { findings?: { class: string; detail?: string }[] };
