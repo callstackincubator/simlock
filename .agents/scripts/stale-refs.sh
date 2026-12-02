@@ -5,6 +5,8 @@
 #
 #   .agents/scripts/stale-refs.sh [<base>] [<head>] [<spec>...]      defaults: origin/main, HEAD
 #
+# A <base> that is a tree is compared as it is, with no merge base.
+#
 # Each <spec> is an issue body saved to a file. Its `Retired words` section (any heading level)
 # lists, one bullet each, a backticked word or phrase whose old meaning the change ends (a
 # behaviour removed or renamed, such as `wiped` once a device is deleted instead). Every line
@@ -22,7 +24,10 @@ head=${2:-HEAD}
 if [ $# -ge 2 ]; then shift 2; else shift $#; fi
 max=${STALE_REFS_MAX:-20}
 exclude=${STALE_REFS_EXCLUDE:-":(exclude)docs/internal/adr/ :(exclude)CHANGELOG.md"}
-fork=$(git merge-base "$base" "$head")
+case $(git cat-file -t "$base" 2>/dev/null || true) in
+  tree) fork=$base ;;
+  *) fork=$(git merge-base "$base" "$head") ;;
+esac
 keywords='class|interface|type|enum|struct|trait|protocol|function|func|fn|def|const|let|var|val'
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/stale-refs.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT

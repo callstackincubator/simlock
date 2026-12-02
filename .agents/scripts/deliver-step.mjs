@@ -10,12 +10,13 @@
 //   --decision <text>  the choice taken on the `decide:` it printed for this report; the next
 //                      prompt carries it as a `decision:` line. Repeat it per choice.
 //   --restart          the maintainer resolved the park it printed: the budgets that ended it
-//                      (fix runs in a row, the gate's red runs and fix, lane failures, incomplete
-//                      reviews) start again; an incomplete review runs again, and a delivery
-//                      with no PR builds again.
+//                      (fix runs in a row, fix-checks, the gate's red runs and fix, lane
+//                      failures, incomplete reviews, builds with no cycle) start again; an
+//                      incomplete review runs again, and a delivery with no PR builds again.
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
-//                      origin/<parent>` after a sync conflict); its check follows. Repeat it.
+//                      origin/<parent>` after a sync conflict); the check already owed follows,
+//                      else a fix-check. Repeat it.
 //   --base <branch>    the build starts from this branch, and the PR waits in its feature's
 //                      stack instead of the gate. `--stacked` says only the latter.
 //   --also <n,n>       more bugs bundled into the PR (coding rule 3).
@@ -43,17 +44,20 @@
 // The path it walks (delivery rules 14 to 16, REVIEW.md "Synthesis and convergence"): build,
 // again while its report lists `remaining` and built a cycle since the last; audit; review round
 // 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
-// 2, one fix-check and one more fix-check when no `Spec needs` is open; the slow lane when the
+// 2, one fix-check and, when no `Spec needs` is open, one more. Past that cap it goes on for three
+// more fix-checks while no finding but a claims one stays open from one check to the next, and for
+// two more again while every open finding is a claims one; the slow lane when the
 // audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
 // `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
 // the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
 // none of the six: it passes when every Lines entry passed, else the first lane run reruns once in
 // full (it ran with --bail=1); a later run, or one with no classed Evidence line, parks. An ADR PR (`feature/<n>-adr*`) starts at round 1. CI
 // failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
-// the next fix run, or get one of their own. A round 1 or 2 that reports `Assessment: incomplete`
-// having started no lens runs once more. An implementer report that says it is incomplete, or a
-// spec need, is a `decide:`. It parks on a build that built no cycle since its last run, any
-// other incomplete review, findings open past the cap, a lane that cannot run or gave up, and at
+// the next fix run, or get one of their own. A check that reports `Assessment: incomplete` runs
+// once more: for what it left out (`missing:`) when a lens ran and the head has not moved, else
+// whole. An implementer report that says it is incomplete, a spec need, or a build that built no
+// cycle since its last run is a `decide:`; one that counts none built one when it lists fewer lines. It parks on the second such build in a row, a check
+// incomplete twice, findings open past the cap, a lane that cannot run or gave up, and at
 // the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
 // gate run), a conflict after its one fix run, and anything else the gate refuses. A stacked PR
 // (`--base`, `--stacked`, or a PR based on a branch other than main) waits in its stack; sent
@@ -93,6 +97,9 @@ const USAGE =
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
+const CAP = 2;
+const PAST_CAP = 3;
+const PAST_CAP_CLAIMS = 2;
 const REVIEW_KEYS = [
   "Assessment",
   "Risk",
@@ -119,6 +126,8 @@ const IMPLEMENTER_KEYS = [
   "assumptions",
   "open",
 ];
+// why: in a list a line that starts with "none" is an empty list; in a sentence it is a word.
+const PROSE = new Set(["Assessment"]);
 const HARDWARE_KEYS = ["Ran", "Lines", "Evidence"];
 // why: some reviewers list under Fix a finding they then call fixed and verified.
 const FIXED = /\bfixed in [0-9a-f]{7,40}\b/i;
@@ -160,19 +169,19 @@ function sections(text, keys, from, indentedOnly) {
     const key = keyOf(line);
     if (key !== undefined) {
       current = key;
-      pushItem(out[key], line.slice(key.length + 1));
+      pushItem(out[key], line.slice(key.length + 1), PROSE.has(key));
     } else if (indentedOnly && !/^\s{2,}\S/.test(line)) {
       current = null;
     } else if (current !== null) {
-      pushItem(out[current], line);
+      pushItem(out[current], line, PROSE.has(current));
     }
   }
   return out;
 }
 
-function pushItem(list, raw) {
+function pushItem(list, raw, prose) {
   const item = raw.trim().replace(/^- /, "");
-  if (item !== "" && !/^none\b/i.test(item)) list.push(item);
+  if (item !== "" && (prose || !/^none\b/i.test(item))) list.push(item);
 }
 
 const headerAt = (text, shape) => text.split("\n").findIndex((l) => shape.test(l));
@@ -216,7 +225,7 @@ const REPORTS = [
         round: /\bRound:\s*(?:round\s*)?(1|2|fix-check)/.exec(head)?.[1] ?? null,
         commit: /\bCommit:\s*([0-9a-f]{7,40})/.exec(head)?.[1] ?? null,
         complete: complete(s.Assessment),
-        assessment: s.Assessment[0] ?? "",
+        assessment: s.Assessment.join(" "),
         fixes: s.Fix.map((l) => l.replace(/^Fix:\s*/, "")).filter((l) => !FIXED.test(l)),
         ledger: s.Ledger,
         specNeeds: s["Spec needs"],
@@ -308,6 +317,7 @@ const EMPTY = {
   audited: false,
   adr: false,
   progress: true,
+  stuck: 0,
   complete: true,
   assessment: "",
   remaining: [],
@@ -322,6 +332,10 @@ const EMPTY = {
   rerun: "none",
   lenses: null,
   incomplete: {},
+  partial: null,
+  ids: [],
+  again: [],
+  capFrom: 0,
   specNeeds: [],
   findings: null,
   next: null,
@@ -392,13 +406,18 @@ function gateWord(s, answer) {
 
 const roundName = (r) => (r === "fix-check" ? "fix-check" : `round ${r}`);
 
+// why: a build that counts no cycles moved on when it lists fewer lines than its last run did, so
+// such runs end.
+const fewerRemaining = (state, r) =>
+  state.remaining.length === 0 || r.remaining.length < state.remaining.length;
+
 // why: what each mode's report adds to the state beside the fields every report sets.
 const BY_MODE = {
-  build: (state, r) => ({
-    progress: r.built === null || r.built > state.built,
-    built: r.built ?? state.built,
-  }),
-  refactor: (state, r) => ({ ...BY_MODE.build(state, r), audited: true }),
+  build: (state, r) => {
+    const progress = r.built === null ? fewerRemaining(state, r) : r.built > state.built;
+    return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
+  },
+  refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
   audit: (state, r) => ({
     audited: true,
     hardware: state.hardware === "" ? r.hardware : state.hardware,
@@ -406,6 +425,33 @@ const BY_MODE = {
   fix: (state) => ({ fixes: [], fixRuns: state.fixRuns + 1 }),
   "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
 };
+
+// why: what an incomplete check's lenses found and where, so its second run, or the fix run after a park,
+// starts from it. `commit` stays the last complete check's: the next check still covers the delta
+// from there.
+function leftBy(state, r, lenses) {
+  const saw = lenses === null ? r.ledger.length > 0 || r.fixes.length > 0 : lenses > 0;
+  return {
+    incomplete: { ...state.incomplete, [r.round]: (state.incomplete[r.round] ?? 0) + 1 },
+    ...(saw && {
+      partial: { commit: r.commit, missing: r.assessment },
+      fixes: keptLines(r.fixes, state.fixes),
+      ledger: keptLines(r.ledger, state.ledger),
+      findings: r.findings ?? state.findings,
+    }),
+  };
+}
+
+// why: a Fix line starts with its finding's id, and some reviewers write several on one line. An
+// id a line only mentions is not one it opens.
+const FINDING = /(?:^|[.;]\s+)\(?(R\d+)(?::?\s+\(?(spec|code|claims)\b|:)/g;
+const found = (line) => [...line.matchAll(FINDING)].map(([, id, role]) => ({ id, role }));
+const keptLines = (lines, before) => (lines.length > 0 ? lines : before);
+const isClaims = (line) => found(line).length > 0 && found(line).every((f) => f.role === "claims");
+// why: a claims finding open again never parks, so only the others are compared.
+const idsOf = (lines) => [
+  ...new Set(lines.flatMap((l) => found(l).flatMap((f) => (f.role === "claims" ? [] : [f.id])))),
+];
 
 const ABSORB = {
   implementer(state, r) {
@@ -426,6 +472,7 @@ const ABSORB = {
             .map((l) => l.slice(0, 160))
             .slice(0, 5),
       remaining: r.remaining,
+      stuck: 0,
       ...BY_MODE[r.mode]?.(state, r),
     };
   },
@@ -440,10 +487,7 @@ const ABSORB = {
       lenses,
       fixRuns: 0,
     };
-    if (!r.complete) {
-      next.incomplete = { ...state.incomplete, [r.round]: (state.incomplete[r.round] ?? 0) + 1 };
-      return next;
-    }
+    if (!r.complete) return { ...next, ...leftBy(state, r, lenses) };
     const trigger = r.round === "fix-check" ? `:${state.next?.trigger ?? "review"}` : "";
     return {
       ...next,
@@ -453,6 +497,10 @@ const ABSORB = {
       rerun: r.rerun,
       fixes: r.fixes,
       ledger: r.ledger,
+      ids: idsOf(r.fixes),
+      again: idsOf(r.fixes).filter((id) => state.ids.includes(id)),
+      incomplete: {},
+      partial: null,
       specNeeds: r.specNeeds,
       findings: r.findings ?? state.findings,
       decisions: [],
@@ -561,7 +609,7 @@ function fixRun(state, env, fixes, next) {
     env,
     "fix",
     [
-      ...optional("previous", state.commit),
+      ...optional("previous", state.partial?.commit ?? state.commit),
       ...optional("findings", state.findings),
       ...list("fixes", fixes),
       ...list("resolution-ledger", state.ledger),
@@ -571,9 +619,18 @@ function fixRun(state, env, fixes, next) {
   return { ...answer, state: { next } };
 }
 
+// why: only the part a check left out runs again, and only on the commit the rest was covered at;
+// after a fix run or a merge the whole round is owed.
+function missing(state, env) {
+  const { partial } = state;
+  if (state.done !== "review" || !partial?.commit) return [];
+  return env.shas.head.startsWith(partial.commit) ? [`missing: ${partial.missing}`] : [];
+}
+
 function reviewer(state, env, round, trigger) {
   const later = round !== "1";
   const moved = later && state.checkedBase !== null && state.checkedBase !== env.shas.base;
+  const carries = later || state.partial !== null;
   return {
     type: "spawn",
     agent: "reviewer",
@@ -585,8 +642,9 @@ function reviewer(state, env, round, trigger) {
       ...shaLines(env.shas),
       ...(later ? optional("previous", state.commit) : []),
       ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
-      ...(later ? optional("findings", state.findings) : []),
-      ...(later ? list("resolution-ledger", state.ledger) : []),
+      ...missing(state, env),
+      ...(carries ? optional("findings", state.findings) : []),
+      ...(carries ? list("resolution-ledger", state.ledger) : []),
     ],
     summary: `review ${roundName(round)}`,
     state: { next: later ? { round, trigger } : null, reviewBase: env.shas.base },
@@ -662,33 +720,47 @@ function afterReviewPass(state, env) {
   return verifier(state);
 }
 
-// why: round 1, round 2 and one fix-check on review findings; a second such fix-check is the
-// one extension, and only with no Spec needs open (REVIEW.md).
+const fixChecks = (state) => state.rounds.filter((r) => r.startsWith("fix-check:review:")).length;
+
+// why: the cap (REVIEW.md, "Synthesis and convergence"): null when another check is allowed, else
+// the park's reason. Of 11 deliveries parked at the cap of two, 9 had only findings no check had
+// seen before and passed within three more; a finding whose fix did not hold is a design problem.
+function pastCap(state) {
+  const owed = fixChecks(state) - state.capFrom + 1;
+  const open = `${state.fixes.length + state.specNeeds.length} blocking findings open after the last check`;
+  if (owed <= 1) return null;
+  if (state.specNeeds.length > 0) return open;
+  if (owed <= CAP) return null;
+  const claims = state.fixes.every(isClaims);
+  if (owed > CAP + PAST_CAP + (claims ? PAST_CAP_CLAIMS : 0)) return open;
+  if (state.again.length === 0) return null;
+  return `${state.again.join(", ")} still open after its fix, past the cap`;
+}
+
 function checkAfterFixes(state) {
   if (state.round === "1") return state.rerun === "round 2" ? "2" : "fix-check";
   if (state.round === "2") return "fix-check";
-  const owed = state.rounds.filter((r) => r.startsWith("fix-check:review:")).length + 1;
-  return owed === 1 || (owed === 2 && state.specNeeds.length === 0) ? "fix-check" : null;
+  return pastCap(state) === null ? "fix-check" : null;
 }
 
 // why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
-function checkOwed(state) {
+function checkOwed(state, trigger = "review") {
   if (state.next !== null) return state.next;
-  if (state.round === null) return { round: "1", trigger: "review" };
-  return { round: checkAfterFixes(state) ?? "fix-check", trigger: "review" };
+  if (state.commit === null) return { round: "1", trigger };
+  return { round: checkAfterFixes(state) ?? "fix-check", trigger };
 }
 
 function afterIncompleteReview(state, env) {
-  const first = (state.incomplete[state.round] ?? 0) === 1;
-  if (first && state.round !== "fix-check" && state.lenses === 0) {
+  if (state.incomplete[state.round] === 1) {
     const answer = reviewer(state, env, state.round, state.next?.trigger ?? "review");
-    return { ...answer, summary: `${answer.summary} again: the first run started no lens` };
+    return { ...answer, summary: `${answer.summary} again: the first run was incomplete` };
   }
   return park(`review ${roundName(state.round)} is incomplete: ${state.assessment}`);
 }
 
 // why: a spec need stops the path until the orchestrator decides; its choice is then built.
 function undecided(state) {
+  if (stuckTwice(state)) return null;
   const needs = specNeeds(state.open);
   return needs.length > 0 && state.decisions.length === 0 ? decide(needs.join("; ")) : null;
 }
@@ -708,6 +780,18 @@ function unfinished(state) {
 const decided = (state, needs = state.open) =>
   state.decisions.length === 0 ? [] : needs.map((n) => n.replace(/^spec needs:\s*/i, "spec: "));
 
+const stuckTwice = (state) => state.stuck > 1 && state.remaining.length > 0;
+
+// why: a Tests line nothing can build is a spec gap, and the orchestrator closes those; a build
+// that stands still with the choice taken is not one it can close.
+function noCycle(state, remaining) {
+  const what = `the build built no cycle since its last run: ${state.assessment}`;
+  if (stuckTwice(state)) return park(what);
+  return decide(
+    `${what}. Its remaining lines: ${remaining.join(" | ")}. Choose how each is proven with --decision, or park`,
+  );
+}
+
 const PLAN = {
   start(state, env) {
     if (state.adr) return reviewer(state, env, "1", "review");
@@ -717,7 +801,7 @@ const PLAN = {
   build(state, env) {
     const remaining = [...state.remaining, ...decided(state)];
     if (remaining.length > 0 && !state.progress && state.decisions.length === 0)
-      return park(`the build built no cycle since its last run: ${state.assessment}`);
+      return noCycle(state, remaining);
     if (remaining.length > 0) {
       const extra = list("remaining", remaining);
       return implementer(state, env, "build", extra, "implement, the remaining Tests lines");
@@ -763,7 +847,7 @@ const PLAN = {
     const open = [...state.fixes, ...decided(state, state.specNeeds)];
     if (open.length === 0) return afterReviewPass(state, env);
     const round = checkAfterFixes(state);
-    if (round === null) return park(`${open.length} blocking findings open after the last check`);
+    if (round === null) return park(pastCap(state));
     const fixes = [...open, ...ciFixes(state, env).lines];
     return fixRun(state, env, fixes, { round, trigger: "review" });
   },
@@ -832,13 +916,16 @@ function afterRedGate(state, env, refusal) {
 }
 
 // why: a park the maintainer resolved starts the budgets that ended it again: the fix runs in a
-// row, the gate's red runs and fix, the lane's failures, the incomplete reviews.
+// row, the fix-checks past the cap, the gate's red runs and fix, the lane's failures, the
+// incomplete reviews, the builds with no cycle.
 function restarted(state) {
   return {
     ...state,
     fixRuns: 0,
     progress: true,
+    stuck: 0,
     incomplete: {},
+    capFrom: fixChecks(state),
     gate: { ...state.gate, red: 0, fixes: 0 },
     lane: { ...state.lane, fails: 0 },
   };
@@ -856,11 +943,11 @@ function again(state, env, restart) {
 const noPath = (state) => park(`no path from a \`mode: ${state.done}\` report`);
 
 // why: a fix run the orchestrator asks for itself (a Done when line unproven, a maintainer's
-// answer, a stack conflict) is checked like any other.
+// answer, a stack conflict) is checked like any other, never by a lighter check than the one
+// already owed, and by round 1 while no commit has been reviewed whole.
 function askedFixRun(state, env, fixes) {
   const trigger = fixes.every((f) => f.startsWith("stack:")) ? "merge" : "review";
-  const next = state.round === null ? { round: "1", trigger } : { round: "fix-check", trigger };
-  return fixRun(state, env, fixes, next);
+  return fixRun(state, env, fixes, checkOwed(state, trigger));
 }
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
