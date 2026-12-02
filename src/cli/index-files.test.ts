@@ -351,7 +351,10 @@ describe("CLI: simlock files put <folder>", () => {
         sentTar = new Uint8Array(await new Response(request.body).arrayBuffer());
         return answer(201, { kind: "folder", name: "MyApp.app", size: 12 });
       },
-      { existing: { "MyApp.app/Info.plist": "plist", "MyApp.app/bin/run": "binary" } },
+      {
+        existing: { "MyApp.app/Info.plist": "plist", "MyApp.app/bin/run": "binary" },
+        prepare: (filesystem) => filesystem.mkdirp("/work/project/MyApp.app/cache"),
+      },
     );
     expect(result.code).toBe(0);
     expect(result.stream.requests).toEqual([
@@ -371,6 +374,7 @@ describe("CLI: simlock files put <folder>", () => {
     });
     expect(await unpacked.readFile("/out/Info.plist")).toBe("plist");
     expect(await unpacked.readFile("/out/bin/run")).toBe("binary");
+    expect(await unpacked.readdir("/out/cache")).toEqual([]);
 
     const folderUrl = (name: string) => `${URL}/v1/leases/lse_1/files/${name}/folder`;
     const stored = async (request: HttpStreamRequest) => {

@@ -95,6 +95,11 @@ describe("a folder put to a lease's files", () => {
       { linkname: "t", name: "l", type: "symlink" },
       { linkname: "../t", name: "d/up", type: "symlink" },
     ]);
+    const overFile = await putTar("over-file", [
+      { content: "file", name: "x" },
+      { linkname: "y", name: "x", type: "symlink" },
+      { content: "y", name: "y" },
+    ]);
     const longPath = `${"p".repeat(60)}/${"q".repeat(60)}/file.txt`;
     const pax = await putTar("pax", [
       { name: "pax_global_header", type: "global" },
@@ -126,6 +131,8 @@ describe("a folder put to a lease's files", () => {
     expect(linked.status).toBe(201);
     expect(await filesystem.readlink(await at("linked/l"))).toBe("t");
     expect(await filesystem.readFile(await at("linked/d/up"))).toBe("t");
+    expect(overFile.status).toBe(201);
+    expect(await filesystem.readlink(await at("over-file/x"))).toBe("y");
     expect(pax.status).toBe(201);
     expect(await filesystem.readFile(await at(`pax/${longPath}`))).toBe("long");
     expect(gnu.status).toBe(201);
@@ -203,6 +210,24 @@ describe("a folder put to a lease's files", () => {
     );
     expect(await filesystem.readdir(await at())).toEqual(["keep"]);
     expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
+  });
+
+  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder only by PUT", async () => {
+    const { at, files, filesystem, put } = rig();
+    const body = tarOf([{ linkname: "t", name: "l", type: "symlink" }]);
+    expect((await put("ok", body)).status).toBe(201);
+    filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EIO");
+
+    const failed = put("broken", body);
+    const relayed = await Promise.all(
+      ["GET", "DELETE"].map((method) =>
+        files.relayTarget(new Request(`http://worker/files/leases/ci/ok/folder`, { method })),
+      ),
+    );
+
+    await expect(failed).rejects.toMatchObject({ code: "EIO" });
+    expect(relayed.map((answer) => answer.status)).toEqual([400, 400]);
+    expect(await filesystem.readdir(await at())).toEqual(["ok"]);
   });
 
   it("is refused when it passes the size of one folder or the lease's bytes, or its name is being written, and nothing of it stays", async () => {
