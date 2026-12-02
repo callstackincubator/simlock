@@ -110,6 +110,9 @@ These would break a device behind Simlock's back, or hit every agent at once. `s
 | simctl | `shutdown all` | Stops every agent's device. `shutdown <udid>` on your own device is allowed. |
 | simctl | `runtime delete` | Deletes an OS version other devices use. |
 | simctl | `--set` or `--profiles` before the subcommand | Simlock chooses where simulators live. |
+| simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
+| simctl, with `ios.sandbox.enabled` | `spawn -s`, `spawn --standalone` | They run a program outside the simulator's sandbox. |
+| simctl, with `ios.sandbox.enabled` | `io`, `keychain`, `diagnose`, `launch --stdout`, `launch --stderr`, `push` with a file, and any other verb or option not on the reviewed list | They read or write a file of the worker. `install` and `addmedia` stay: the simulator reads the file inside its sandbox. Use the console's Screen tab or agent-device's screenshot instead of `io`. |
 | adb | `kill-server` | Disconnects every leased emulator. |
 | adb | `disconnect`, with or without an address | Drops other leases' emulators. (`adb shell echo disconnect` still runs.) |
 | adb | `emu kill`, `emu avd stop` | Stops a device Simlock thinks is running. |
