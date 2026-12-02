@@ -37,6 +37,7 @@ import {
   eventsStreamRoute,
   inboxRoute,
   tokenListRoute,
+  restartRoute,
   updateRoute,
   workerDrainRoute,
   workerListRoute,
@@ -307,6 +308,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
     return c.json(update, update.started ? 202 : 200);
   });
+
+  app.openapi({ ...restartRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("daemon.restart", {}, buildHttpSession(c.get("identity"))), 202),
+  );
 
   app.openapi({ ...workerUpdateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(

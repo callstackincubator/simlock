@@ -58,6 +58,7 @@ export function buildDegradedClient(
     getSettings: () => rejected(),
     setSettings: () => rejected(),
     stopDaemon: () => frozenCall(wire, "daemon.stop", {}),
+    restartDaemon: () => rejected(),
     updateDaemon: (input = {}) => frozenCall(wire, "daemon.update", input),
     replayEvents: () => rejected(),
     usage: () => rejected(),

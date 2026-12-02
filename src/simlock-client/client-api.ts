@@ -22,6 +22,7 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
@@ -170,6 +171,8 @@ export interface SimlockAdminClient extends SimlockClient {
    * purely as an API-surface choice matching the ADR's operation matrix (the daemon itself
    * does not gate this operation by role at all -- see the caveat in the PR report). */
   stopDaemon(): Promise<DaemonStopOutput>;
+  /** why: ADR 0099 §6: the daemon hands the restart to the updater, which stops it and starts it again with no install; the answer comes once the updater is launched. */
+  restartDaemon(): Promise<DaemonRestartOutput>;
   updateDaemon(input?: DaemonUpdateInput): Promise<DaemonUpdateOutput>;
   replayEvents(input?: EventsReplayInput): Promise<EventsReplayOutput>;
   usage(window: UsageGetInput): Promise<UsageGetOutput>;

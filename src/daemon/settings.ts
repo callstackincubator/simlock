@@ -33,6 +33,8 @@ export interface SettingsAnswer {
 /** why: ADR 0099 §2: the one handle both dispatchers read settings through. */
 export interface Settings {
   get(): Promise<SettingsAnswer>;
+  /** why: ADR 0099 §6: a restart of a daemon whose file does not load would stop it and not bring it back. */
+  fileProblem(): Promise<string | undefined>;
   set(
     input: ConfigChange,
     caller: DispatchSession,
@@ -184,6 +186,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
   let queue: Promise<unknown> = Promise.resolve();
   return {
     get,
+    fileProblem: async () => (await get()).fileProblem,
     set(input, caller) {
       const run = queue.then(() => settle(input, caller));
       queue = run.catch(() => undefined);

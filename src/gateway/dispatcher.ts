@@ -120,6 +120,7 @@ export interface GatewayUpdate {
     input: z.infer<(typeof OPERATIONS)["daemon.update"]["input"]>,
   ): Promise<Omit<DaemonUpdateOutput, "health" | "version">>;
   state(): Pick<DaemonUpdateOutput, "lastUpdateFailure" | "latestVersion" | "update">;
+  restart(): Promise<void>;
 }
 
 export interface GatewayDispatcherOptions {
@@ -266,6 +267,7 @@ export class GatewayDispatcher {
       "worker.remove": this.#workerRemove,
       "worker.update": this.#workerUpdate,
       "alerts.test": this.#alertsTest,
+      "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
@@ -509,6 +511,11 @@ export class GatewayDispatcher {
   #workerUndrain: Handler<"worker.undrain"> = async (input) => {
     await this.options.workers.setDrained(input.workerId, false);
     return { drained: false, workerId: input.workerId };
+  };
+
+  #daemonRestart: Handler<"daemon.restart"> = async () => {
+    await this.options.update.restart();
+    return { restarting: true };
   };
 
   #daemonUpdate: Handler<"daemon.update"> = async (input) => ({

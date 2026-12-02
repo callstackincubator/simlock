@@ -118,6 +118,7 @@ describe("the routes createHttpApp registers", () => {
         "inbox",
         "lease-requests",
         "leases",
+        "restart",
         "session",
         "settings",
         "stats",

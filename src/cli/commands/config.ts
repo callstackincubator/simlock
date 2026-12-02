@@ -1,4 +1,5 @@
 import { connectDaemonClient } from "../connect.js";
+import { callRunningDaemon } from "../daemon-call.js";
 import {
   commandArgs,
   isHelp,
@@ -107,56 +108,24 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   throw new UsageError(`Unknown config command: ${String(command)}`);
 }
 
-const DAEMON_LIMIT_MS = 30_000;
+const LOST_MESSAGE =
+  "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
 
-/** why: ADR 0099 §1: with a daemon running only it writes the file; none running (no endpoint) leaves the write to the CLI, and any other failure is the command's. Connect and call together end `DAEMON_LIMIT_MS` after the connect began (architecture rule 11), and the file is never written then. */
+/** why: ADR 0099 §1: with a daemon running only it writes the file; none running (no endpoint) leaves the write to the CLI, and any other failure is the command's. The file is never written when the daemon did not answer. */
 async function setThroughDaemon(
-  { environment, token }: CommandContext,
+  context: CommandContext,
   key: string,
   value: unknown,
 ): Promise<{ readonly live: boolean; readonly removed: readonly string[] } | undefined> {
-  const { SimlockError } = await import("../../contract/index.js");
-  const aborted = new AbortController();
-  const lost = () =>
-    new SimlockError(
-      "DAEMON_CONNECTION_LOST",
-      "transport",
-      "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.",
-      {},
-    );
-  let client: Awaited<ReturnType<typeof connectDaemonClient>> | undefined;
-  let timer: ReturnType<typeof environment.clock.setTimer> | undefined;
-  const limit = new Promise<never>((_resolve, reject) => {
-    timer = environment.clock.setTimer(DAEMON_LIMIT_MS, () => {
-      aborted.abort();
-      void client?.close().catch(() => undefined);
-      reject(lost());
-    });
-  });
-  const change = async () => {
-    try {
-      client = await connectDaemonClient(environment, token, {
-        launch: false,
-        signal: aborted.signal,
-      });
-    } catch (error: unknown) {
-      if (await environment.isDaemonAbsent(error)) return undefined;
-      throw error;
-    }
-    const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
-    const { isLiveChange } = await import("../../core/index.js");
-    return { live: isLiveChange([key], rows), removed };
-  };
   try {
-    return await Promise.race([change(), limit]);
+    return await callRunningDaemon(context, LOST_MESSAGE, async (client) => {
+      const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
+      const { isLiveChange } = await import("../../core/index.js");
+      return { live: isLiveChange([key], rows), removed };
+    });
   } catch (error: unknown) {
     if (isSimlockError(error) && error.code === "BAD_REQUEST") throw new UsageError(error.message);
-    if (isSimlockError(error) && error.code === "DAEMON_CONNECTION_LOST") throw lost();
     throw error;
-  } finally {
-    if (timer !== undefined) environment.clock.cancel(timer);
-    // why: at the limit the close already started and a silent daemon may never finish it, so only a normal end waits for it.
-    if (!aborted.signal.aborted) await client?.close().catch(() => undefined);
   }
 }
 

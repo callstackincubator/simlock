@@ -374,6 +374,7 @@ export async function createHarness(
             npm: options.update.npm,
             latestVersion: () => null,
             launcher: options.update.launcher,
+            settings: { fileProblem: async () => undefined },
             leasing: engine.leasing,
             registry,
             eventBus,

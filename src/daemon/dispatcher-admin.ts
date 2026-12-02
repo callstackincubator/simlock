@@ -31,6 +31,15 @@ export class AdminHandlers {
     };
   };
 
+  readonly daemonRestart: Handler<"daemon.restart"> = async () => {
+    const update = this.options.update;
+    if (update === undefined) {
+      throw new DispatchError("UNKNOWN_REQUEST", "This daemon does not update itself");
+    }
+    await update.restart();
+    return { restarting: true };
+  };
+
   readonly settingsGet: Handler<"settings.get"> = async () => {
     if (this.options.settings === undefined) {
       throw new DispatchError("INTERNAL", "Settings are unavailable");

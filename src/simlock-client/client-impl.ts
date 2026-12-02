@@ -37,6 +37,7 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
@@ -310,6 +311,10 @@ class SimlockClientImpl {
 
   stopDaemon(): Promise<DaemonStopOutput> {
     return this.#call("daemon.stop", {});
+  }
+
+  restartDaemon(): Promise<DaemonRestartOutput> {
+    return this.#call("daemon.restart", {});
   }
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {

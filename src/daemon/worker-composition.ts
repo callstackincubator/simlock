@@ -59,6 +59,7 @@ import {
   type ProcessSupervisor,
   type TcpProbe,
   type UplinkConnector,
+  type UpdaterLauncher,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
@@ -93,6 +94,12 @@ export interface WorkerOptions {
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly serviceCheck?: ServiceCheck;
+  /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
+  readonly updater?: {
+    readonly launcher: UpdaterLauncher;
+    readonly otherRoleRunning: () => Promise<boolean>;
+    readonly packageRoot: string;
+  };
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -606,9 +613,11 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),
+      ...options.updater,
       leasing,
       registry,
     }),

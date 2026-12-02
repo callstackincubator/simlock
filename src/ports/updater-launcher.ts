@@ -6,15 +6,27 @@ import { createInterface } from "node:readline";
 
 import type { DaemonRole } from "./paths.js";
 
-export interface UpdaterLaunch {
+interface LaunchBase {
   readonly entry: string;
-  readonly from: string;
-  readonly to: string;
   readonly role: DaemonRole;
   readonly pid: number;
   readonly simlockHome: string;
   readonly logPath: string;
 }
+
+/** why: ADR 0042: install `to` over `from`, then start the role's daemon again, rolling back when it does not start. */
+export interface UpdateLaunch extends LaunchBase {
+  readonly restart?: undefined;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** why: ADR 0099 §6: stop, wait and start again; no version, no install. */
+export interface RestartLaunch extends LaunchBase {
+  readonly restart: true;
+}
+
+export type UpdaterLaunch = UpdateLaunch | RestartLaunch;
 
 export interface LaunchedUpdater {
   readonly lines: AsyncIterable<string>;
@@ -34,10 +46,9 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
         process.execPath,
         [
           options.entry,
-          "--from",
-          options.from,
-          "--to",
-          options.to,
+          ...(options.restart === true
+            ? ["--restart"]
+            : ["--from", options.from, "--to", options.to]),
           "--pid",
           String(options.pid),
           ...(options.role === "gateway" ? ["--gateway"] : []),
