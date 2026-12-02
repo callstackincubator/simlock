@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { request, createHarness, flush } from "./test-create-leasing.js";
+import { FakeDriver } from "../core/testing.js";
+import { FakeClock } from "../ports/index.js";
+import { NoCapacityError, RequestCancelledError } from "./index.js";
+import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";
 
 describe("createLeasing: with the warm pool off every waiting request plans (#2037)", () => {
   const twoSlots = {
@@ -7,27 +10,226 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
     ios: { maxDevices: 2, maxRunning: 2 },
     maxRunning: 2,
   };
-  const asking = (requesterId: string) => ({ ownerId: requesterId, requesterId });
+  const runningLimit = {
+    android: { maxDevices: 1, maxRunning: 1 },
+    ios: { maxDevices: 2, maxRunning: 1 },
+    maxRunning: 2,
+  };
+  const asking = (requesterId: string, more: Record<string, unknown> = {}) => ({
+    ownerId: requesterId,
+    requesterId,
+    ...more,
+  });
+  const androidDriver = () =>
+    new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+  const iosDriver = (versions = ["26.5"]) =>
+    new FakeDriver({ availableOsVersions: versions, clock: new FakeClock(1_000), platform: "ios" });
+  const build = (options: {
+    readonly limits: typeof twoSlots;
+    readonly versions?: string[];
+    readonly warmPoolEnabled?: boolean;
+  }) => {
+    const driver = iosDriver(options.versions);
+    return createHarness({
+      driver,
+      drivers: [driver, androidDriver()],
+      limits: options.limits,
+      warmPoolEnabled: options.warmPoolEnabled ?? false,
+    });
+  };
+  type Harness = Awaited<ReturnType<typeof build>>;
+  const listing = (harness: Harness) =>
+    harness.engine.waitingRequests().map((entry) => ({
+      reason: (entry as { reason?: string }).reason,
+      requesterId: entry.requesterId,
+      stage: entry.stage,
+    }));
+  const operations = (harness: Harness, operation: string) =>
+    harness.driver.calls.filter((call) => call.operation === operation).length;
+  const releaseAll = async (harness: Harness, ...holders: { lease: { id: string } }[]) => {
+    await Promise.all(holders.map((held) => harness.engine.release(held.lease.id, "explicit")));
+    await flush();
+  };
 
-  it("starts a device for each of two waiting requests at once when two slots free together", async () => {
-    const harness = await createHarness({ limits: twoSlots, warmPoolEnabled: false });
+  const cases: readonly { readonly name: string; readonly run: () => Promise<void> }[] = [
+    {
+      name: "two waiting, two slots free at once: two creations in flight together",
+      run: async () => {
+        const harness = await build({ limits: twoSlots });
+        const first = await harness.engine.request(request, asking("holder-1"));
+        const second = await harness.engine.request(request, asking("holder-2"));
+        void harness.engine.request(request, asking("waiter-1"));
+        void harness.engine.request(request, asking("waiter-2"));
+        await flush();
+        const before = operations(harness, "makeReady");
+        harness.driver.hangMakeReady();
+
+        await releaseAll(harness, first, second);
+
+        expect(operations(harness, "makeReady") - before).toBe(2);
+      },
+    },
+    {
+      name: "two waiting, one slot free: only the older starts, the other stays queued with its capacity reason",
+      run: async () => {
+        const harness = await build({ limits: twoSlots });
+        const first = await harness.engine.request(request, asking("holder-1"));
+        await harness.engine.request(request, asking("holder-2"));
+        void harness.engine.request(request, asking("waiter-1"));
+        void harness.engine.request(request, asking("waiter-2"));
+        await flush();
+        const before = operations(harness, "makeReady");
+        harness.driver.hangMakeReady();
+
+        await releaseAll(harness, first);
+
+        expect(operations(harness, "makeReady") - before).toBe(1);
+        expect(listing(harness).slice(-2)).toEqual([
+          { reason: undefined, requesterId: "waiter-1", stage: "starting" },
+          { reason: "device-limit", requesterId: "waiter-2", stage: "queued" },
+        ]);
+      },
+    },
+    {
+      name: "iOS first refused for its running limit, Android second fits: Android is granted, iOS keeps waiting",
+      run: async () => {
+        const harness = await build({ limits: runningLimit });
+        await harness.engine.request(request, asking("holder-ios"));
+        const holderAndroid = await harness.engine.request(androidRequest, asking("holder-and"));
+        void harness.engine.request(request, asking("waiter-ios"));
+        const android = harness.engine.request(androidRequest, asking("waiter-and"));
+        await flush();
+
+        await releaseAll(harness, holderAndroid);
+
+        await expect(android).resolves.toMatchObject({ lease: { requesterId: "waiter-and" } });
+        expect(listing(harness)).toMatchObject([{ requesterId: "waiter-ios", stage: "queued" }]);
+      },
+    },
+    {
+      name: "a shut-down device that serves the second is booted for it while the first creates",
+      run: async () => {
+        const harness = await build({
+          limits: { ...twoSlots, ios: { maxDevices: 4, maxRunning: 2 } },
+          versions: ["26.4", "26.5"],
+        });
+        const shutdown = await seedReady(harness);
+        await harness.registry.transitionDevice(shutdown.id, "shutdown", {
+          event: "device.shutdown",
+          payload: { deviceId: shutdown.id, initiator: "test" },
+        });
+        const old = { ...request, osVersion: "26.4" };
+        const first = await harness.engine.request(old, asking("holder-1"));
+        const second = await harness.engine.request(old, asking("holder-2"));
+        void harness.engine.request(old, asking("waiter-1"));
+        void harness.engine.request(request, asking("waiter-2"));
+        await flush();
+        const provisions = operations(harness, "provision");
+        const boots = operations(harness, "makeReady");
+        harness.driver.hangMakeReady();
+
+        await releaseAll(harness, first, second);
+
+        expect(operations(harness, "provision") - provisions).toBe(1);
+        expect(operations(harness, "makeReady") - boots).toBe(2);
+      },
+    },
+    {
+      name: "a waiting request cancelled while the one ahead creates: the one behind it plans",
+      run: async () => {
+        const harness = await build({ limits: twoSlots });
+        const first = await harness.engine.request(request, asking("holder-1"));
+        await harness.engine.request(request, asking("holder-2"));
+        void harness.engine.request(request, asking("waiter-1"));
+        const cancelled = harness.engine.request(request, asking("waiter-2"));
+        void harness.engine.request(request, asking("waiter-3"));
+        await flush();
+        harness.driver.hangMakeReady();
+        await releaseAll(harness, first);
+
+        await expect(harness.engine.cancelPending("waiter-2")).resolves.toBe("cancelled");
+        await expect(cancelled).rejects.toBeInstanceOf(RequestCancelledError);
+        await flush();
+
+        expect(listing(harness).slice(-2)).toEqual([
+          { reason: undefined, requesterId: "waiter-1", stage: "starting" },
+          { reason: "device-limit", requesterId: "waiter-3", stage: "queued" },
+        ]);
+      },
+    },
+    {
+      name: "a new request while one waits and a slot is free: it plans at once",
+      run: async () => {
+        const harness = await build({ limits: runningLimit });
+        await harness.engine.request(request, asking("holder"));
+        void harness.engine.request(request, asking("waiter"));
+        await flush();
+
+        await expect(
+          harness.engine.request(androidRequest, asking("newcomer")),
+        ).resolves.toMatchObject({ lease: { requesterId: "newcomer" } });
+      },
+    },
+  ];
+
+  it("plans each waiting request in line order against the capacity the earlier ones left, and a new request at once", async () => {
+    for (const { name, run } of cases) {
+      await run().catch((error: unknown) => {
+        throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+  });
+
+  it("refuses a --no-wait request NO_CAPACITY behind-earlier-request while a virtual request waits, and plans as today with the line empty", async () => {
+    const queued = await build({ limits: runningLimit });
+    await queued.engine.request(request, asking("holder"));
+    void queued.engine.request(request, asking("waiter"));
+    await flush();
+    const refused = await queued.engine
+      .request(androidRequest, asking("no-wait", { noWait: true }))
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(NoCapacityError);
+    expect(refused).toMatchObject({ reason: "behind-earlier-request" });
+
+    const empty = await build({ limits: runningLimit });
+    await expect(
+      empty.engine.request(request, asking("alone", { noWait: true })),
+    ).resolves.toMatchObject({ lease: { requesterId: "alone" } });
+  });
+  it("lists each queued virtual request with its own reason, never behind-earlier-request, with the pool off", async () => {
+    const harness = await build({ limits: runningLimit });
+    await harness.engine.request(request, asking("holder"));
+    void harness.engine.request(request, asking("first"));
+    void harness.engine.request(request, asking("second"));
+    await flush();
+
+    expect(listing(harness)).toEqual([
+      { reason: "platform-running-limit", requesterId: "first", stage: "queued" },
+      { reason: "platform-running-limit", requesterId: "second", stage: "queued" },
+    ]);
+  });
+
+  it("with the pool on only the first in line plans, the second is listed behind-earlier-request, and each request gets one device", async () => {
+    const harness = await build({ limits: twoSlots, warmPoolEnabled: true });
+    await harness.engine.convergeRunningCapacity();
     const first = await harness.engine.request(request, asking("holder-1"));
     const second = await harness.engine.request(request, asking("holder-2"));
-    void harness.engine.request(request, asking("waiter-1"));
-    void harness.engine.request(request, asking("waiter-2"));
+    const one = harness.engine.request(request, asking("waiter-1"));
+    const two = harness.engine.request(request, asking("waiter-2"));
     await flush();
-    expect(harness.engine.queueDepth).toBe(2);
-    const started = () =>
-      harness.driver.calls.filter((call) => call.operation === "makeReady").length;
-    const before = started();
-    harness.driver.hangMakeReady();
-
-    await Promise.all([
-      harness.engine.release(first.lease.id, "explicit"),
-      harness.engine.release(second.lease.id, "explicit"),
+    expect(listing(harness).map((entry) => entry.reason)).toEqual([
+      "device-limit",
+      "behind-earlier-request",
     ]);
-    await flush();
+    const before = operations(harness, "provision");
 
-    expect(started() - before).toBe(2);
+    await releaseAll(harness, first, second);
+    await Promise.all([one, two]);
+
+    expect(operations(harness, "provision") - before).toBe(2);
   });
 });

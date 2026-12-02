@@ -87,6 +87,8 @@ same platform, same image tag, model equal or `classOf(model)` equal to the clas
 3. A `shutdown` device that serves → boot it.
 4. Else provision the spec, evict an idle device, wait, or `NO_CAPACITY`.
 
+Which waiting requests plan (ADR 0101 §3): with the warm pool off, every queued virtual request plans in line order, each against the capacity the earlier ones left, and a new request plans at once and joins the back only when refused. With the pool on, only the head of the virtual line plans. A `noWait` request is refused `behind-earlier-request` while a virtual request waits, either way. Every physical waiter plans.
+
 Existing devices are never re-checked against the Android fit rule: an older device serves a
 class or range request whenever its OS satisfies it.
 
