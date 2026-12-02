@@ -413,3 +413,43 @@ describe("Use default", () => {
     ]);
   });
 });
+
+describe("a secret Daemon setting", () => {
+  it("its field starts empty and an empty one cannot be saved", async () => {
+    const secret = settingsRow({
+      apply: "restart",
+      default: undefined,
+      inFile: true,
+      key: "gateway.alerts.destinations",
+      kind: "json",
+      running: undefined,
+      saved: undefined,
+      secret: true,
+      set: true,
+    });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([secret]) },
+        "PATCH /v1/settings": { body: { ...settingsAnswer([secret]), removed: [] } },
+      },
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Edit gateway.alerts.destinations" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "gateway.alerts.destinations" });
+    expect(within(dialog).getByRole("textbox")).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await paste(user, within(dialog).getByRole("textbox"), '["https://hooks.example/x"]');
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "gateway.alerts.destinations" })).toBeNull(),
+    );
+    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
+      { "gateway.alerts.destinations": ["https://hooks.example/x"] },
+    ]);
+  });
+});
