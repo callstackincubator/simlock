@@ -209,16 +209,41 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
     }
   });
 
-  it("refuses a --no-wait request NO_CAPACITY behind-earlier-request while a virtual request waits, and plans as today with the line empty", async () => {
-    const queued = await build({ limits: runningLimit });
-    await queued.engine.request(request, asking("holder"));
-    void queued.engine.request(request, asking("waiter"));
-    await flush();
-    const refused = await queued.engine
-      .request(androidRequest, asking("no-wait", { noWait: true }))
-      .catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(NoCapacityError);
-    expect(refused).toMatchObject({ reason: "behind-earlier-request" });
+  it("refuses a --no-wait request NO_CAPACITY behind-earlier-request while a virtual request waits queued or starting, and plans as today with the line empty", async () => {
+    const waitingStates = [
+      {
+        name: "queued",
+        setup: async () => {
+          const harness = await build({ limits: runningLimit });
+          await harness.engine.request(request, asking("holder"));
+          void harness.engine.request(request, asking("waiter"));
+          await flush();
+          return harness;
+        },
+      },
+      {
+        name: "starting",
+        setup: async () => {
+          const harness = await build({ limits: twoSlots });
+          const first = await harness.engine.request(request, asking("holder-1"));
+          await harness.engine.request(request, asking("holder-2"));
+          void harness.engine.request(request, asking("waiter"));
+          await flush();
+          harness.driver.hangMakeReady();
+          await releaseAll(harness, first);
+          expect(listing(harness).map((entry) => entry.stage)).toEqual(["starting"]);
+          return harness;
+        },
+      },
+    ];
+    for (const { name, setup } of waitingStates) {
+      const harness = await setup();
+      const refused = await harness.engine
+        .request(androidRequest, asking("no-wait", { noWait: true }))
+        .catch((error: unknown) => error);
+      expect(refused, name).toBeInstanceOf(NoCapacityError);
+      expect(refused, name).toMatchObject({ reason: "behind-earlier-request" });
+    }
 
     const empty = await build({ limits: runningLimit });
     await expect(
