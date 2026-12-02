@@ -51,7 +51,11 @@ its `because:`, protocol bumps, Done when commands, or task size.
   cannot do what the row says is a finding. So is a cited line that does
   not show what the row claims, and a seam that cannot see its Behaviours
   row (a fake that lacks what the row needs, a result checked on an
-  internal callback). A bound a row takes from a measurement is a finding
+  internal callback), and a case whose starting state the helper the seam
+  names cannot reach: follow that helper, and name the line that stops it.
+  So is a row whose outcome depends on what another tool, the OS or a
+  runtime does and that cites no command and output showing it; name the
+  answer that would break the row. A bound a row takes from a measurement is a finding
   when the runs it names did not go through the path the row describes,
   were fewer than three a side, or leave the bound inside a side's range.
 - **handoffs.** For every row one task provides and another uses: can each

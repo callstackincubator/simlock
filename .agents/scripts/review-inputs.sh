@@ -11,7 +11,8 @@
 #
 # The directory holds, when each exists:
 #
-#   diff.patch             the PR's diff against its base, as GitHub shows it
+#   diff.patch             with no previous commit: the PR's diff against its base, as GitHub
+#                          shows it
 #   commit                 the PR head the directory was built from
 #   base, merge-base       immutable actual PR base tip and fork
 #   previous               validated ancestor for targeted checks
@@ -20,13 +21,16 @@
 #   kind                   what .agents/scripts/diff-kind.mjs calls the diff: adr-only,
 #                          docs-only, comments-only, tests-only, full or large; it sets which
 #                          reviews run
-#   fix.patch              with a previous commit: the diff from it to the head
+#   fix.patch              with a previous commit, instead of diff.patch: what the PR itself
+#                          changed since, without what a merge of the base brought in (a
+#                          conflict shows as its markers resolved)
 #   findings.json          with a previous commit: a copy of the findings file the previous
 #                          check left in its own inputs (the newest `review-<pr>.*` directory
 #                          beside this one built from that commit), for this check to carry on
 #   stale-refs.txt         what .agents/scripts/stale-refs.sh finds for the PR: lines anywhere in
 #                          the repo that still name something the diff removed, or a word the
-#                          Retired words section of issue.md or feature.md names
+#                          Retired words section of issue.md or feature.md names; with a previous
+#                          commit, only what fix.patch removed
 #   briefs/                every file in .agents/briefs/ as the base has it: each reviewer's
 #                          brief
 #   issue.md               the issue the PR closes: the second segment of a <kind>/<n> branch
@@ -40,7 +44,7 @@
 #                          adr-index.md
 #   tests-after-red.patch  each later change to a file a `test:` commit wrote (a build cycle's
 #                          failing test, or a bug's reproduction), but a `test:` commit that
-#                          only adds lines
+#                          only adds lines; with a previous commit, only those after it
 #   assumptions.md         the PR body's `Assumption:` lines (coding rule 2)
 #
 # Nothing else: never the rest of the PR body, commit messages, or any other comment. Rules, ADRs
@@ -138,6 +142,14 @@ if [ -n "$previous" ]; then
       exit 65
     fi
   fi
+  # why: the previous commit merged with the base the head holds, so that a later merge of the
+  # base is not read as the PR's change. A conflict exits 1 and still writes the tree.
+  merged=$(git merge-tree --write-tree "$previous" "$fork") || [ $? -eq 1 ] || merged=
+  since=$(printf '%s\n' "$merged" | head -n 1)
+  if ! git cat-file -e "$since^{tree}" 2>/dev/null; then
+    say "previous commit cannot be merged with the base; assessment incomplete"
+    exit 65
+  fi
 fi
 
 tmp=${TMPDIR:-/tmp}
@@ -146,7 +158,7 @@ out=$(mktemp -d "${tmp%/}/review-$pr.XXXXXX")
 ! command -v cygpath >/dev/null 2>&1 || out=$(cygpath -m "$out")
 mkdir "$out/spec" "$out/rules"
 
-git diff "$fork" "$head" >"$out/diff.patch"
+[ -n "$previous" ] || git diff "$fork" "$head" >"$out/diff.patch"
 echo "$head" >"$out/commit"
 echo "$base" >"$out/base"
 echo "$fork" >"$out/merge-base"
@@ -157,7 +169,7 @@ if git cat-file -e "$rules_ref:docs/internal/REVIEW.md" 2>/dev/null; then
 fi
 node "$(dirname "$0")/diff-kind.mjs" "$fork" "$head" >"$out/kind"
 if [ -n "$previous" ]; then
-  git diff "$previous" "$head" >"$out/fix.patch"
+  git diff "$since" "$head" >"$out/fix.patch"
   # why: the check before this one wrote its findings into its own inputs; a later check adds to
   # that file, and one that finds nothing reports it as it stands.
   last=$(ls -dt "${tmp%/}/review-$pr".* 2>/dev/null | while read -r d; do
@@ -270,8 +282,10 @@ fi
 
 # why: after the issue bodies, so the sweep also lists the words their Retired words sections name.
 set --
-for f in "$out/issue.md" "$out/feature.md"; do [ ! -f "$f" ] || set -- "$@" "$f"; done
-"$(dirname "$0")/stale-refs.sh" "$fork" "$head" "$@" >"$out/stale-refs.txt"
+if [ -z "$previous" ]; then
+  for f in "$out/issue.md" "$out/feature.md"; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+fi
+"$(dirname "$0")/stale-refs.sh" "${since:-$fork}" "$head" "$@" >"$out/stale-refs.txt"
 # why: always written, so a reviewer can tell "the sweep found nothing" from "the sweep did not run".
 [ -s "$out/stale-refs.txt" ] || echo "(the sweep found no line naming anything the diff removed)" >"$out/stale-refs.txt"
 
@@ -279,10 +293,10 @@ changed_adrs=$(git diff --name-only "$fork" "$head" -- docs/internal/adr/ \
   | grep -oE 'adr/[0-9]{4}-' | grep -oE '[0-9]{4}' || true)
 adrs=$({
   cat "$out/issue.md" "$out/feature.md" "$out/triage.md" 2>/dev/null || true
-  awk '
+  git diff "$fork" "$head" | awk '
     /^diff --git / { adr = ($4 ~ /^b\/docs\/internal\/adr\/[0-9]/); next }
     adr && /^\+/ && !/^\+\+\+/ { print }
-  ' "$out/diff.patch"
+  '
 } | grep -oE 'ADRs?[ -]?[0-9]{4}((,? and |, | & |/)[0-9]{4})*|adr/[0-9]{4}-' \
   | grep -oE '[0-9]{4}' | sort -u || true)
 for n in $adrs; do
@@ -309,7 +323,7 @@ if [ -n "$red" ]; then
       case $written in *" $f "*) later="$later $f" ;; esac
     done
     subject=$(git log -1 --format=%s "$c")
-    if [ -n "$later" ]; then
+    if [ -n "$later" ] && ! { [ -n "$previous" ] && git merge-base --is-ancestor "$c" "$previous"; }; then
       removed=$(git diff --numstat "$c^" "$c" -- $later | awk '{ n += $2 } END { print n + 0 }')
       case $subject in
         test:*) [ "$removed" -eq 0 ] || git show --format='commit %H %s' "$c" -- $later ;;
