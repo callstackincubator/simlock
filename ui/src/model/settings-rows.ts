@@ -154,6 +154,8 @@ export interface SettingsView {
   readonly rows: readonly SettingRowView[];
   // why: the loader's own message, shown above the rows when `config.json` does not load.
   readonly fileProblem?: string;
+  // why: a waiting `http.*` change moves or stops the console, so the page says where it will be.
+  readonly httpNote?: string;
 }
 
 export function settingsView(answer: SettingsAnswer): SettingsView {
@@ -161,6 +163,14 @@ export function settingsView(answer: SettingsAnswer): SettingsView {
     ...(answer.fileProblem === undefined
       ? {}
       : { fileProblem: `config.json does not load: ${answer.fileProblem}` }),
+    ...(answer.rows.some((row) => row.pending && row.key.startsWith("http."))
+      ? {
+          httpNote:
+            answer.consoleUrl === null
+              ? "After the restart, HTTP is off and this console stops."
+              : `After the restart, the console is at ${answer.consoleUrl}.`,
+        }
+      : {}),
     rows: settingRows(answer.rows),
   };
 }

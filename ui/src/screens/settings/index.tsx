@@ -136,6 +136,9 @@ function DaemonCard(props: {
               {view.fileProblem === undefined ? null : (
                 <p className="settings-problem">{view.fileProblem}</p>
               )}
+              {view.httpNote === undefined ? null : (
+                <p className="muted settings-note">{view.httpNote}</p>
+              )}
               <SettingsTable rows={view.rows} edit={edit} copy={copy} />
             </>
           )}
