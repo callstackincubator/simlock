@@ -104,8 +104,14 @@ function writeLine(options: RunUpdaterOptions, line: unknown): void {
   options.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
-async function runRestart(_options: RestartRun): Promise<number> {
-  return 1;
+async function runRestart(given: RestartRun): Promise<number> {
+  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
+  await options.probe.stop();
+  if (!(await waitUntilStopped(options, options.pid))) {
+    options.supervisor.signal(options.pid, "SIGKILL");
+  }
+  await startDaemon(options, undefined);
+  return 0;
 }
 
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
