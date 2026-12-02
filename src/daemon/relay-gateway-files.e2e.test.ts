@@ -309,7 +309,8 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
   }, 120_000);
 
   it("through a gateway, the put of a folder reaches the lease's worker, which stores the tar's tree under the name", async () => {
-    const { call, worker } = await fileRig();
+    const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: MIB, silenceMs: 330_000 });
+    const { call, worker } = rig;
     const tar = tarOf([
       { content: "<plist/>", name: "Info.plist" },
       { name: "bin", type: "directory" },
@@ -325,7 +326,31 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const app = join(root, leaseFolder ?? "", "MyApp.app");
     expect(await readFile(join(app, "Info.plist"), "utf8")).toBe("<plist/>");
     expect(await readFile(join(app, "bin", "run"), "utf8")).toBe("#!/bin/sh");
-  }, 30_000);
+
+    const full = await call("/Big.app/folder", {
+      body: tarOf([{ content: "b".repeat(MIB), name: "big" }]),
+      method: "PUT",
+    });
+    const declared = await rig.declare("/Huge.app/folder", 2 * 1024 * MIB + 1);
+    await rig.gateway.dispatch("lease.release", { leaseId: rig.leaseId }, rig.holder);
+    const next = await rig.newLease();
+    await worker.worker.stop("test");
+    await poll(
+      async () => (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).status,
+    ).toBe(503);
+
+    expect(full.status).toBe(413);
+    const fullBody = (await full.json()) as { error: { code: string; message: string } };
+    expect(fullBody.error).toMatchObject({ code: "LEASE_FILES_FULL", leaseId: rig.leaseId });
+    expect(fullBody.error.message).toContain(`Lease ${rig.leaseId} holds`);
+    expect(declared.status).toBe(413);
+    expect(JSON.parse(declared.body)).toMatchObject({
+      error: { code: "FILE_TOO_LARGE", name: "Huge.app" },
+    });
+    expect(
+      await (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).json(),
+    ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
+  }, 60_000);
 
   it("through a gateway, a PUT of a name whose upload is still arriving gets 409 FILE_BUSY, once that upload has reached the worker late and is still arriving", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: 512 * MIB, silenceMs: 330_000 });
