@@ -47,6 +47,8 @@ const longDeadline = { timeoutMs: 30_000 };
 const startsLateBy = (ms: number): string =>
   `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${String(ms)});`;
 const startsLate = startsLateBy(600);
+// why: the wait for a child to start must outlast its delay on any host, so it is not the bound under test.
+const childStartDeadlineMs = 30_000;
 
 describe("ScriptedProcessRunner", () => {
   it("returns the scripted result for a matching invocation", async () => {
@@ -284,7 +286,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
         },
       });
       // why: the 1 s bound below is for the failure to surface, not for the child to start.
-      await waitUntil(() => childReady);
+      await waitUntil(() => childReady, childStartDeadlineMs);
       const outcome = await Promise.race([
         handle.inputFailed?.catch((error: unknown) => error),
         new Promise((resolve) => setTimeout(() => resolve("no failure"), 1_000)),
@@ -318,7 +320,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(failed).toBe(false);
     expect(chunks).toBeGreaterThan(0);
-  });
+  }, 70_000);
 
   it("does not settle wait() on a child that starts late while a chunk's delivery is still pending past the exit grace window, even though a real pipe already delivered what the child wrote after it", async () => {
     // why: The defect this guards: a paused readable never emits `close`, so the exit-to-close
@@ -444,7 +446,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
       { onChunk: () => {} },
     );
     // why: the 3 s bound below is for `close` to settle wait(), not for the child to start.
-    await waitUntil(() => !isAlive(handle.pid));
+    await waitUntil(() => !isAlive(handle.pid), childStartDeadlineMs);
     const outcome = await Promise.race([
       handle.wait(),
       new Promise<"not settled within 3 s">((resolve) => {
@@ -453,7 +455,7 @@ describe("NodeProcessRunner: spawnStreaming", () => {
     ]);
 
     expect(outcome).toEqual({ code: 4, signal: null });
-  }, 10_000);
+  }, 40_000);
 
   it("does not crash the process when onChunk throws synchronously -- treated as a failed delivery instead", async () => {
     // why: nothing stops a transport's `onChunk` from throwing synchronously, and inside a `data`
