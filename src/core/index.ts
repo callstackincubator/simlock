@@ -61,6 +61,7 @@ export {
   positiveInteger,
   positiveNumber,
   stringArray,
+  type Validator,
 } from "./validation.js";
 export {
   BootTimeoutError,
