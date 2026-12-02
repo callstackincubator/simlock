@@ -84,7 +84,7 @@ export async function startSandboxed(
 export const udid = driverData.udid;
 export const jailFolder = `${simlockHome}/jail/${udid}`;
 export const deviceFolder = `${deviceRoot}/${udid}`;
-export const runtimeRoot = "/Runtimes/iOS-26-5/RuntimeRoot";
+const runtimeRoot = "/Runtimes/iOS-26-5/RuntimeRoot";
 export const launchdProgram = `${runtimeRoot}/sbin/launchd_sim`;
 export const xcodeContents = "/Applications/Xcode.app/Contents";
 export const baseProfile = "BASE-PROFILE\n";

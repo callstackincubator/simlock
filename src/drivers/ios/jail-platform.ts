@@ -8,7 +8,7 @@ const CHECKED_PLATFORMS: readonly { readonly macos: number; readonly xcode: numb
 ];
 
 /** why: the three files of `dist/jail/` the sandbox needs: the checker, the library and the profile. */
-export const JAIL_FILES = ["simlock-jail", "libsimlock-jail.dylib", "profile.sb"] as const;
+const JAIL_FILES = ["simlock-jail", "libsimlock-jail.dylib", "profile.sb"] as const;
 
 const READ_TIMEOUT_MS = 10_000;
 
