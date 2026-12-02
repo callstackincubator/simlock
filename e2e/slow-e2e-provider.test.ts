@@ -42,6 +42,7 @@ describe.skipIf(AGENT_DEVICE === undefined || !hasIosRuntime())(
             input: { enabled: true },
           },
           capacity: { config: { limits: { ios: { maxDevices: 1, maxRunning: 1 } } } },
+          warmPool: { enabled: true },
         },
       });
       const probe = await newAgentToken(env);

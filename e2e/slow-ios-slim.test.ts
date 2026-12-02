@@ -384,7 +384,10 @@ describe.skipIf(process.platform !== "darwin")(
       "a warm slim device is rebooted with the smaller list and granted",
       { timeout: 1_200_000 },
       async () => {
-        const env = await withRealDaemon({ ios: { defaultMode: "slim" } });
+        const env = await withRealDaemon({
+          ios: { defaultMode: "slim" },
+          warmPool: { enabled: true },
+        });
         const { model, os } = await catalogModelWithOs(env, (versions) =>
           versions.find((version) => version.startsWith("26.")),
         );

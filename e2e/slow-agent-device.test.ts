@@ -188,6 +188,7 @@ function defineSuite(target: Target): void {
         capacity: {
           config: { limits: { [platform]: { maxDevices: 1, maxRunning: 1 } } },
         },
+        warmPool: { enabled: true },
       },
     });
     sharedEnvs.add(env);
@@ -854,6 +855,7 @@ describe.skipIf(AGENT_DEVICE === undefined || !iosAvailable)(
           capabilities: { "agent-device": { enabled: true, command: pinned } },
           capacity: { config: { limits: { ios: { maxDevices: 1, maxRunning: 1 } } } },
           drivers: { ios: { deviceSet: "default" } },
+          warmPool: { enabled: true },
         },
       });
       sharedEnvs.add(env);
