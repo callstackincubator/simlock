@@ -1,4 +1,4 @@
-# 0101. A worker may sandbox each iOS simulator it leases
+# 0103. A worker may sandbox each iOS simulator it leases
 
 - **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-02
