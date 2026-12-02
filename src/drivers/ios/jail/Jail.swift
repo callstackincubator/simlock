@@ -1,7 +1,27 @@
 // why: this library is loaded into `launchd_sim` (DYLD_INSERT_LIBRARIES on `simctl boot`) and, with
-// the environment `launchd_sim` passes on, into every process of that simulator. Nothing in the
-// driver boots a simulator with it yet.
+// the environment `launchd_sim` passes on, into every process of that simulator.
 import Darwin
+
+// why: the library is loaded with two keys only, `SIMLOCK_JAIL_DIR` (the worker's folder of
+// simulator jails) and the `SIMULATOR_UDID` CoreSimulator sets itself; the simulator's profile and
+// token are the files of its own folder there, so one environment serves every simulator and a
+// boot that drops a key (a `bootstatus -b`) cannot hand one simulator another's profile.
+func jailFolder() -> String? {
+  guard let directory = getenv("SIMLOCK_JAIL_DIR"), let udid = getenv("SIMULATOR_UDID") else {
+    return nil
+  }
+  return String(cString: directory) + "/" + String(cString: udid)
+}
+
+func readFile(_ path: String, limit: Int) -> [UInt8]? {
+  let file = open(path, O_RDONLY)
+  guard file >= 0 else { return nil }
+  defer { close(file) }
+  var bytes = [UInt8](repeating: 0, count: limit)
+  let count = read(file, &bytes, limit)
+  guard count > 0 else { return nil }
+  return Array(bytes[0..<count])
+}
 
 // why: a stock simulator has no sandbox, so there every advisory check answers "allowed" and "is
 // this process sandboxed?" answers no. iOS daemons ask before they talk to each other (SpringBoard
@@ -16,8 +36,9 @@ import Darwin
 func jailMkdtemp(_ template: UnsafeMutablePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
   let prefix = "/private/var/tmp/com.apple.launchd."
   let length = prefix.utf8.count
-  if let template, let token = getenv("SIMLOCK_JAIL_TOKEN"), strlen(token) == 6,
-    strncmp(template, prefix, length) == 0, strcmp(template + length, "XXXXXXXXXX") == 0
+  if let template, let folder = jailFolder(), let token = readFile(folder + "/token", limit: 6),
+    token.count == 6, strncmp(template, prefix, length) == 0,
+    strcmp(template + length, "XXXXXXXXXX") == 0
   {
     memcpy(template + length, token, 6)
   }
@@ -45,14 +66,12 @@ let interposeMakeTemp: (MakeTemp, MakeTemp) = (jailMkdtemp, mkdtemp)
 // run, so every failure ends the process.
 @used @section("__DATA,__mod_init_func")
 let enterJail: @convention(c) () -> Void = {
-  guard let path = getenv("SIMLOCK_JAIL_PROFILE") else { return }
+  guard getenv("SIMLOCK_JAIL_DIR") != nil else { return }
   if sandbox_check(getpid(), nil, 0) == 1 { return }
-  let file = open(path, O_RDONLY)
-  guard file >= 0 else { _exit(78) }
-  var bytes = [UInt8](repeating: 0, count: 1 << 20)
-  let count = read(file, &bytes, bytes.count)
-  close(file)
-  guard count > 0 else { _exit(78) }
+  guard let folder = jailFolder(), let bytes = readFile(folder + "/profile", limit: 1 << 20) else {
+    _exit(78)
+  }
+  let count = bytes.count
   let applied = bytes.withUnsafeBufferPointer { buffer in
     var profile = simlock_jail_profile(
       data: buffer.baseAddress, size: count, container: nil, container_len: 0)
