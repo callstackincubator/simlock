@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  CryptoIdGenerator,
+  FakeClock,
+  MemoryFilesystem,
+  NodeTreeArchive,
+  NoopLogger,
+} from "../ports/index.js";
+import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
+import { createLeaseFiles } from "./index.js";
+
+const identity = {
+  ambient: false,
+  name: "agent",
+  principal: "agent-1",
+  role: "agent",
+  via: "token",
+} as const;
+const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
+
+function rig() {
+  const filesystem = new MemoryFilesystem();
+  const files = createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
+    clock: new FakeClock(1_000),
+    dataDirectory: "/data",
+    diskPressureThreshold: () => 0,
+    filesystem,
+    findGrant: (id) => ({ ...grant, id }),
+    idGenerator: new CryptoIdGenerator(),
+    logger: new NoopLogger(),
+  });
+  const put = async (name: string, body: BodyInit, action: "file" | "folder" = "folder") =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}`, { body, method: "PUT" }),
+      identity,
+      { deviceId: "dev-1", id: "ci" },
+      name,
+      action,
+    );
+  const putTar = (name: string, entries: readonly TarFixtureEntry[]) => put(name, tarOf(entries));
+  const at = async (path = "") => `${await files.folderOf(grant)}/${path}`.replace(/\/$/, "");
+  return { at, files, filesystem, put, putTar };
+}
+
+describe("a folder put to a lease's files", () => {
+  it("is stored as the tar's tree under its name, whatever it holds and whatever it replaces", async () => {
+    const { at, filesystem, put, putTar } = rig();
+
+    const one = await putTar("one", [{ content: "hi", name: "a.txt" }]);
+    const nested = await putTar("nested", [
+      { name: "d", type: "directory" },
+      { name: "d/e", type: "directory" },
+      { name: "empty", type: "directory" },
+      { content: "abc", name: "d/f.txt" },
+    ]);
+    const modes = await putTar("modes", [
+      { content: "#!/bin/sh", mode: 0o755, name: "run" },
+      { content: "x", mode: 0o600, name: "plain" },
+    ]);
+    const leftOut = await putTar("left-out", [
+      { name: "./", type: "directory" },
+      { content: "keep", name: "./a" },
+      { content: "meta", name: "._a" },
+      { name: "d", type: "directory" },
+      { content: "meta", name: "d/._b" },
+    ]);
+    const empty = await put("empty-tar", tarOf([]));
+    await putTar("again", [{ content: "old", name: "old.txt" }]);
+    const replacedFolder = await putTar("again", [{ content: "new", name: "new.txt" }]);
+    await put("was-file", "plain bytes", "file");
+    const replacedFile = await putTar("was-file", [{ content: "n", name: "n" }]);
+    await putTar("Spelled", [{ content: "1", name: "one" }]);
+    const otherSpelling = await putTar("SPELLED", [{ content: "2", name: "two" }]);
+    const folderOverFile = await put("again", "now a file", "file");
+
+    expect(one.status).toBe(201);
+    expect(await one.json()).toEqual({ kind: "folder", name: "one", size: 2 });
+    expect(await filesystem.readFile(await at("one/a.txt"))).toBe("hi");
+    expect(await nested.json()).toEqual({ kind: "folder", name: "nested", size: 3 });
+    expect(await filesystem.readdir(await at("nested/d/e"))).toEqual([]);
+    expect(await filesystem.readdir(await at("nested/empty"))).toEqual([]);
+    expect(await filesystem.readFile(await at("nested/d/f.txt"))).toBe("abc");
+    expect(modes.status).toBe(201);
+    expect((await filesystem.lstat(await at("modes/run"))).mode & 0o777).toBe(0o755);
+    expect((await filesystem.lstat(await at("modes/plain"))).mode & 0o777).toBe(0o644);
+    expect(leftOut.status).toBe(201);
+    expect((await filesystem.readdir(await at("left-out"))).sort()).toEqual(["a", "d"]);
+    expect(await filesystem.readdir(await at("left-out/d"))).toEqual([]);
+    expect(empty.status).toBe(201);
+    expect(await empty.json()).toEqual({ kind: "folder", name: "empty-tar", size: 0 });
+    expect(await filesystem.readdir(await at("empty-tar"))).toEqual([]);
+    expect(replacedFolder.status).toBe(201);
+    expect(replacedFile.status).toBe(201);
+    expect(await filesystem.readFile(await at("was-file/n"))).toBe("n");
+    expect(otherSpelling.status).toBe(201);
+    expect(
+      (await filesystem.readdir(await at())).filter((name) => /^spelled$/i.test(name)),
+    ).toEqual(["SPELLED"]);
+    expect(await filesystem.readdir(await at("SPELLED"))).toEqual(["two"]);
+    expect(folderOverFile.status).toBe(201);
+    expect(await filesystem.readFile(await at("again"))).toBe("now a file");
+  });
+});
