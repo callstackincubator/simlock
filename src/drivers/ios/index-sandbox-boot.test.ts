@@ -26,8 +26,20 @@ import {
   udid,
   xcodeContents,
 } from "./test-jail.js";
-import { driverData, simctl } from "./test-slim.js";
+import {
+  listFixture,
+  listInvocation,
+  logsRoot,
+  plantSeedClone,
+  seedUdid,
+  sourcesSimctl,
+  spec,
+  throwawaySeedSteps,
+  throwawayUdid,
+} from "./test-index.js";
+import { deviceRoot, driverData, simctl } from "./test-slim.js";
 
+const copyUdid = "00000000-0000-0000-0000-000000000002";
 const prepareFull = { mode: "full", purpose: "prepare" } as const;
 
 describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
@@ -242,5 +254,38 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
     expect(runner.calls.map((call) => call.options.env)).toEqual(Array(5).fill(undefined));
     expect(reality.devices.map((device) => device.sandboxed)).toEqual([undefined]);
     expect(await filesystem.exists(jailFolder)).toBe(false);
+  });
+});
+
+describe("a sandboxed worker's seed boots (ADR 0103 section 1)", () => {
+  it("a seed's throwaway boots with no jail key, no compile and no check", async () => {
+    const filesystem = new MemoryFilesystem();
+    await plantBootFiles(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${throwawayUdid}/data`);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    const [create, boot, bootstatus, listapps, shutdown, clone, remove] = throwawaySeedSteps();
+    const runner = new ScriptedProcessRunner([
+      ...platformCalls(),
+      { match: listInvocation, result: done(listFixture) },
+      create,
+      boot,
+      bootstatus,
+      listapps,
+      shutdown,
+      { ...clone, onSpawn: () => void plantSeedClone(filesystem) },
+      remove,
+      {
+        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        result: done(`${copyUdid}\n`),
+      },
+    ]);
+    const driver = await startSandboxed(runner, { logsRoot }, filesystem);
+
+    await driver.provision(spec);
+
+    const booted = runner.calls.filter((call) => call.args.includes("boot"));
+    expect(booted).toHaveLength(1);
+    expect(booted[0]?.options.env).toBeUndefined();
+    expect(runner.calls.map((call) => call.command)).not.toContain(`${jailDirectory}/simlock-jail`);
   });
 });
