@@ -416,14 +416,7 @@ export class NodeTreeArchive implements TreeArchive {
     }
     const path = join(root, relative);
     if (entry.header.type === "symlink") {
-      const target = entry.header.linkname ?? "";
-      if (Buffer.byteLength(target) > MAX_LINK_TARGET_BYTES) {
-        throw new TreeEntryError(entry.header.name, "is a link with a target that is too long");
-      }
-      await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-      const key = posix.normalize(relative).replace(/^\/+/, "");
-      links.push({ name: entry.header.name, path, relative: key, target });
-      entry.resume();
+      await this.#queueLink(entry, path, relative, links);
       return 0;
     }
     if (entry.header.type === "directory") {
@@ -436,6 +429,18 @@ export class NodeTreeArchive implements TreeArchive {
     return this.#filesystem.writeFileStream(path, bodyOf(entry), {
       mode: executable ? 0o755 : 0o644,
     });
+  }
+
+  // why: a link waits for the end of the tar; its target is bounded here, and its key is the normalized path without a leading `/`, so `.//x` and `x` are one name.
+  async #queueLink(entry: Entry, path: string, relative: string, links: PendingLink[]) {
+    const target = entry.header.linkname ?? "";
+    if (Buffer.byteLength(target) > MAX_LINK_TARGET_BYTES) {
+      throw new TreeEntryError(entry.header.name, "is a link with a target that is too long");
+    }
+    await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+    const key = posix.normalize(relative).replace(/^\/+/, "");
+    links.push({ name: entry.header.name, path, relative: key, target });
+    entry.resume();
   }
 
   async #link(link: PendingLink) {

@@ -90,6 +90,11 @@ function linkRecords(entry: TarFixtureEntry): Buffer[] {
   return Buffer.byteLength(target) > 100 ? paxHeader(target, "x", "linkpath") : [];
 }
 
+function storedLink(entry: TarFixtureEntry): string {
+  const target = entry.linkname ?? "";
+  return Buffer.byteLength(target) > 100 ? "long-link" : target;
+}
+
 function bodyBlocks(body: Buffer): Buffer[] {
   return body.length === 0 ? [] : [body, Buffer.alloc((BLOCK - (body.length % BLOCK)) % BLOCK)];
 }
@@ -109,7 +114,7 @@ function entryBlocks(entry: TarFixtureEntry): Buffer[] {
       TYPEFLAG[type],
       body.length,
       entry.mode ?? (isFile ? 0o644 : 0o755),
-      Buffer.byteLength(entry.linkname ?? "") > 100 ? "long-link" : (entry.linkname ?? ""),
+      storedLink(entry),
     ),
     ...bodyBlocks(body),
   ];
