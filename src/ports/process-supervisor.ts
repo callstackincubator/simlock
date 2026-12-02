@@ -93,29 +93,23 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     }
 
     if (options?.tree === true && this.#options.platform === "win32") {
-      try {
-        // why: depth 2 is the wrapper, its program and the program's children (the emulator's
-        // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
-        const { command, args } = windowsKillCommand(pid, 2);
-        // why: `spawn` takes no limit, so this helper has none yet (#1979).
-        const killer = this.#options.processRunner.spawn(command, args, {
-          stdio: "ignore",
-        });
-        // why: the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
-        const fallBack = () => {
-          try {
-            this.#signalAlone(pid, signal);
-          } catch {
-            // why: best effort, and nobody is waiting on this call any more.
-          }
-        };
-        void killer.wait().then((result) => {
+      // why: depth 2 is the wrapper, its program and the program's children (the emulator's
+      // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
+      const { command, args } = windowsKillCommand(pid, 2);
+      // why: `run` bounds the helper, which `spawn` would not; the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
+      const fallBack = () => {
+        try {
+          this.#signalAlone(pid, signal);
+        } catch {
+          // why: best effort, and nobody is waiting on this call any more.
+        }
+      };
+      void this.#options.processRunner
+        .run(command, args, { stdio: "ignore", timeoutMs: TREE_KILL_TIMEOUT_MS })
+        .then((result) => {
           if (result.code === null || result.endedBy !== undefined) fallBack();
         }, fallBack);
-        return;
-      } catch {
-        // why: without PowerShell the wrapper alone is ended, as before.
-      }
+      return;
     }
 
     this.#signalAlone(pid, signal);
@@ -190,6 +184,7 @@ export class FakeProcessSupervisor implements ProcessSupervisor {
 
 /** why: PowerShell's first start on a cold host takes seconds, and `ps` answers in milliseconds; one bound covers both. */
 const COMMAND_LINE_TIMEOUT_MS = 5_000;
+const TREE_KILL_TIMEOUT_MS = 10_000;
 
 /**
  * why: Windows has no `ps`; `Win32_Process` holds the command line as the parent passed it.
