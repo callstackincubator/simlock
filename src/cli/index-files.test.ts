@@ -1,7 +1,12 @@
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, FakeHttpStreamClient, MemoryFilesystem } from "../ports/index.js";
+import {
+  FakeClock,
+  FakeHttpStreamClient,
+  MemoryFilesystem,
+  NodeTreeArchive,
+} from "../ports/index.js";
 import type { HttpStreamAnswer, HttpStreamRequest } from "../ports/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
@@ -56,6 +61,7 @@ async function files(
   stream.reply = reply;
   await filesystem.writeFileAtomic("/work/project/big.bin", "");
   for (const [name, contents] of Object.entries(options.existing ?? {})) {
+    await filesystem.mkdirp(dirname(`/work/project/${name}`));
     await filesystem.writeFileAtomic(`/work/project/${name}`, contents);
   }
   if (options.leavesPartial === true) {
@@ -330,6 +336,38 @@ describe("CLI: simlock files", () => {
     expect(named_lease.stream.requests.map(({ url }) => url)).toEqual([
       `${URL}/v1/leases/lse_9/files/app-debug.apk`,
     ]);
+  });
+});
+
+describe("CLI: simlock files put <folder>", () => {
+  it("packs the folder, sends it as one tar to the folder route and prints the reply with its lease and kind", async () => {
+    let sentTar = new Uint8Array();
+    const result = await files(
+      ["files", "put", "MyApp.app"],
+      async (request) => {
+        sentTar = new Uint8Array(await new Response(request.body).arrayBuffer());
+        return answer(201, { kind: "folder", name: "MyApp.app", size: 12 });
+      },
+      { existing: { "MyApp.app/Info.plist": "plist", "MyApp.app/bin/run": "binary" } },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stream.requests).toEqual([
+      { method: "PUT", token: "slk_t", url: `${URL}/v1/leases/lse_1/files/MyApp.app/folder` },
+    ]);
+    expect(JSON.parse(result.output.stdout)).toEqual({
+      kind: "folder",
+      lease: "lse_1",
+      name: "MyApp.app",
+      size: 12,
+    });
+    const unpacked = new MemoryFilesystem();
+    await unpacked.mkdirp("/out");
+    await new NodeTreeArchive(unpacked).unpack("/out", new Response(sentTar).body!, {
+      links: "refuse",
+      strip: 0,
+    });
+    expect(await unpacked.readFile("/out/Info.plist")).toBe("plist");
+    expect(await unpacked.readFile("/out/bin/run")).toBe("binary");
   });
 });
 

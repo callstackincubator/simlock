@@ -8,6 +8,11 @@ export interface UnpackOptions {
   readonly strip: 0 | 1;
 }
 
+export interface PackOptions {
+  readonly links: "refuse" | "skip";
+  readonly top: boolean;
+}
+
 export interface UnpackResult {
   /** why: the sum of the written files' sizes. */
   readonly size: number;
@@ -15,6 +20,10 @@ export interface UnpackResult {
 
 /** why: one port reads and writes a folder as a tar stream, so one set of entry rules holds on every OS. */
 export interface TreeArchive {
+  /** why: rejects on the first entry of the folder `path` that `links` refuses, so a caller learns before it sends a byte. */
+  check(path: string, links: "refuse" | "skip"): Promise<void>;
+  /** why: the file or folder `path` as a tar stream; with `top` under its own name, else what is in it. */
+  pack(path: string, options: PackOptions): ReadableStream<Uint8Array>;
   /** why: writes the tar's entries into the existing folder `root`, through the `Filesystem` port. */
   unpack(
     root: string,
@@ -94,6 +103,12 @@ export class NodeTreeArchive implements TreeArchive {
 
   constructor(filesystem: Filesystem) {
     this.#filesystem = filesystem;
+  }
+
+  async check(_path: string, _links: "refuse" | "skip"): Promise<void> {}
+
+  pack(_path: string, _options: PackOptions): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
   }
 
   async unpack(
