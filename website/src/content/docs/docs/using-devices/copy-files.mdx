@@ -69,6 +69,10 @@ curl -X PUT "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" --data-binary @fixture.tar
 # {"name":"fixture.tar","size":70000000}   (201)
 
+tar -cf - -C MyApp.app . | curl -X PUT "$SIMLOCK_URL/v1/leases/$LEASE/files/MyApp.app/folder" \
+  -H "Authorization: Bearer $SIMLOCK_TOKEN" --data-binary @-
+# {"name":"MyApp.app","size":1048576,"kind":"folder"}   (201)
+
 curl "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Range: bytes=0-99" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" -o head.bin
 # 206, Content-Range: bytes 0-99/70000000
@@ -81,6 +85,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 ```
 
 - The lease's holder and an operator can use the files.
+- `PUT /v1/leases/{id}/files/{name}/folder` takes a tar of what is in a folder, with no top folder. It is unpacked as it arrives and appears under the name only when every entry was accepted.
 - The body streams to disk; the file appears under its name once the whole body has arrived. A `PUT` that is cut leaves the previous file untouched.
 - `GET` answers the whole file, or one `Range` (`bytes=a-b`, `a-` or `-n`) as `206`. A start past the end is `416`.
 - An `exec` call can send a stored file as the command's input with `stdinFile`: see [Lease over the HTTP API](/simlock/docs/using-devices/http-api#run-a-command-on-the-device).
