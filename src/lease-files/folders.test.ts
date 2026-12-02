@@ -13,15 +13,21 @@ const identity = {
 } as const;
 const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
 
-function rig(limits?: LeaseFilesLimits, counting = false) {
+interface RigOptions {
+  readonly clock?: FakeClock;
+  readonly freeDiskBytes?: number;
+  readonly threshold?: number;
+}
+
+function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = {}) {
   let issued = 0;
-  const filesystem = new MemoryFilesystem();
+  const filesystem = new MemoryFilesystem(options.freeDiskBytes);
   const files = createLeaseFiles({
     ...(limits === undefined ? {} : { limits }),
     archive: new NodeTreeArchive(filesystem),
-    clock: new FakeClock(1_000),
+    clock: options.clock ?? new FakeClock(1_000),
     dataDirectory: "/data",
-    diskPressureThreshold: () => 0,
+    diskPressureThreshold: () => options.threshold ?? 0,
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
     // why: a fixed id gives the temporary folder a path a test can name.
@@ -169,6 +175,10 @@ describe("a folder put to a lease's files", () => {
       unsafe({ linkname: "fine", name: "h", type: "hardlink" }, notStorable),
       unsafe({ name: "f", type: "fifo" }, notStorable),
       unsafe({ name: "d", type: "device" }, notStorable),
+      {
+        body: tarOf(Array.from({ length: 100_001 }, () => ({ name: "e", type: "directory" }))),
+        message: "e is over the limit of 100000 entries",
+      },
       { body: new TextEncoder().encode("x".repeat(600)), message: "The body is not a tar archive" },
       { body: cutTar, message: "The body is not a tar archive" },
     ];
@@ -235,6 +245,56 @@ describe("a folder put to a lease's files", () => {
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ error: { code: "FILE_BUSY", name: "BUSY" } });
     expect((await filesystem.readdir(await at())).sort()).toEqual(["held"]);
+  });
+
+  it("is refused when the disk is low, when no byte arrives for 330 s, or when the lease ends during it, and nothing of it stays", async () => {
+    const tar = tarOf([{ content: "x".repeat(2_000), name: "big" }]);
+    const low = rig(undefined, false, { freeDiskBytes: 10, threshold: 100 });
+    const lowAnswer = await low.put("low", tar);
+    expect(lowAnswer.status).toBe(422);
+    expect(await lowAnswer.json()).toMatchObject({ error: { code: "INSUFFICIENT_DISK_SPACE" } });
+    expect(await low.filesystem.readdir(await low.at())).toEqual([]);
+
+    const clock = new FakeClock(1_000);
+    const quiet = rig(undefined, true, { clock });
+    const stream = new TransformStream<Uint8Array>();
+    const stalled = quiet.put("quiet", stream.readable);
+    const writer = stream.writable.getWriter();
+    await writer.write(tar.subarray(0, 700));
+    await vi.waitFor(async () =>
+      expect(await quiet.filesystem.readdir(await quiet.at())).toContain(".upload-u0"),
+    );
+    clock.advance(329_999);
+    await Promise.resolve();
+    clock.advance(1);
+    const stalledAnswer = await stalled;
+    expect(stalledAnswer.status).toBe(408);
+    expect(await stalledAnswer.json()).toMatchObject({ error: { code: "UPLOAD_STALLED" } });
+    expect(await quiet.filesystem.readdir(await quiet.at())).toEqual([]);
+
+    const ending = rig(undefined, true);
+    const open = new TransformStream<Uint8Array>();
+    const interrupted = ending.put("ending", open.readable);
+    const openWriter = open.writable.getWriter();
+    await openWriter.write(tar.subarray(0, 700));
+    await vi.waitFor(async () =>
+      expect(await ending.filesystem.readdir(await ending.at())).toContain(".upload-u0"),
+    );
+    await ending.files.leaseEnd.leaseEnded(
+      {
+        deviceId: "dev-1",
+        grantedAt: 1,
+        leaseId: "ci",
+        ownerId: "agent-1",
+        platform: "ios",
+        reason: "explicit",
+      },
+      new AbortController().signal,
+    );
+    const endedAnswer = await interrupted;
+    expect(endedAnswer.status).toBe(404);
+    expect(await endedAnswer.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+    expect(await ending.filesystem.readdir("/data/lease-files")).toEqual([]);
   });
 
   it("is listed with its kind and its files' sizes beside the files, and is deleted by any spelling of its name", async () => {

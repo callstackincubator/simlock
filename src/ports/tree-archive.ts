@@ -281,11 +281,19 @@ export class NodeTreeArchive implements TreeArchive {
     parsing: Set<unknown>,
   ): Promise<UnpackResult> {
     let size = 0;
+    let entries = 0;
     // why: links are made after every file, so a link never redirects a file that comes later in the tar.
     const links: { readonly name: string; readonly path: string; readonly target: string }[] = [];
     for await (const entry of extractor) {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
+      entries += 1;
+      if (entries > MAX_ENTRIES) {
+        throw new TreeEntryError(
+          entry.header.name,
+          `is over the limit of ${String(MAX_ENTRIES)} entries`,
+        );
+      }
       const relative = entry.header.name.replace(/^(\.\/)+/, "");
       // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
       if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
