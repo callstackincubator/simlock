@@ -145,8 +145,9 @@ jobs:
   build:
     name: Build
     needs: plan
-    # why: dist/bin/ holds two Swift programs that only a Mac with Xcode builds; a package built
-    # on Linux would stream no iOS screen for anyone who installs it. simlock-device-capture links
+    # why: dist/bin/ holds two Swift programs and dist/jail/ the simulator jail's, which only a Mac
+    # with Xcode builds; a package built on Linux would stream no iOS screen for anyone who installs
+    # it, and a sandboxed worker would refuse iOS with `missing-files`. simlock-device-capture links
     # CoreDevice symbols that first ship with Xcode 27 (ADR 0031), and macos-15 and macos-26 carry
     # Xcode 26 at most, so only the xcode-27 image (a preview, 2026-10) builds it.
     runs-on: xcode-27
@@ -181,6 +182,14 @@ jobs:
               exit 1
             fi
           done
+      - name: The simulator jail built
+        run: |
+          for file in libsimlock-jail.dylib simlock-jail profile.sb; do
+            if [ ! -f "dist/jail/$file" ]; then
+              echo "::error::dist/jail/$file is missing; a release ships the simulator jail's three files"
+              exit 1
+            fi
+          done
       - name: Pack
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -193,7 +202,7 @@ jobs:
           pnpm --dir packages/e2e pack --config.ignore-scripts=true --pack-destination "$RUNNER_TEMP/package"
           cd "$RUNNER_TEMP/package"
           tar tzf "simlock-$VERSION.tgz" | tee contents.txt
-          for file in package/dist/cli/main.js package/dist/bin/simlock-screen-capture package/dist/bin/simlock-device-capture package/dist/vendor/scrcpy/NOTICE.md; do
+          for file in package/dist/cli/main.js package/dist/bin/simlock-screen-capture package/dist/bin/simlock-device-capture package/dist/vendor/scrcpy/NOTICE.md package/dist/jail/libsimlock-jail.dylib package/dist/jail/simlock-jail package/dist/jail/profile.sb; do
             grep -qx "$file" contents.txt || { echo "::error::$file is not in the tarball"; exit 1; }
           done
           tar tzf "simlock-e2e-$VERSION.tgz" | tee contents.txt
