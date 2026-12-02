@@ -763,7 +763,9 @@ describe("runUpdater in restart mode", () => {
   const restart = async (spec: {
     readonly role: DaemonRole;
     readonly oldDaemonStaysUp?: boolean;
-    readonly running?: { health: string; version: string };
+    readonly running?: { health: string; version: string } | undefined;
+    readonly start?: { code: number; stderr: string };
+    readonly hangs?: boolean;
   }) => {
     const clock = new FakeClock(EPOCH);
     const filesystem = new MemoryFilesystem();
@@ -783,9 +785,11 @@ describe("runUpdater in restart mode", () => {
           command: process.execPath,
           args: started(...(spec.role === "gateway" ? ["--gateway"] : [])),
         },
-        result: { code: 0, stdout: "", stderr: "" },
+        result: { stdout: "", ...(spec.start ?? { code: 0, stderr: "" }) },
+        ...(spec.hangs === true ? { hangs: true } : {}),
         onSpawn: () => {
-          probe.newDaemon = spec.running ?? { health: "running", version: "0.9.9" };
+          probe.newDaemon =
+            "running" in spec ? spec.running : { health: "running", version: "0.9.9" };
         },
       },
     ]);
@@ -858,6 +862,51 @@ describe("runUpdater in restart mode", () => {
       },
     ]);
     expect(stuck.waitedMs).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("a start that fails ends with one stderr line and exit 1, and reinstalls nothing", async () => {
+    const outcomes = [];
+    for (const [name, spec] of [
+      ["daemon start exits non-zero", { start: { code: 1, stderr: "port 4701 is taken\n" } }],
+      ["daemon start never exits", { hangs: true }],
+      ["the daemon never answers", { running: undefined }],
+      ["the daemon health failed", { running: { health: "failed", version: "0.9.9" } }],
+    ] as const) {
+      const result = await restart({ role: "worker", ...spec });
+      outcomes.push({
+        name,
+        exit: result.exit,
+        stderr: result.stderr,
+        stdout: result.stdout,
+        installs: result.installs,
+        resultFile: result.resultFile,
+        backup: result.backup,
+      });
+    }
+
+    const none = { exit: 1, stdout: [], installs: 0, resultFile: false, backup: false };
+    expect(outcomes).toEqual([
+      {
+        name: "daemon start exits non-zero",
+        ...none,
+        stderr: ["restart failed: daemon start: port 4701 is taken\n"],
+      },
+      {
+        name: "daemon start never exits",
+        ...none,
+        stderr: ["restart failed: daemon start: did not exit within 2 minutes\n"],
+      },
+      {
+        name: "the daemon never answers",
+        ...none,
+        stderr: ["restart failed: did not answer within 2 minutes\n"],
+      },
+      {
+        name: "the daemon health failed",
+        ...none,
+        stderr: ["restart failed: health failed\n"],
+      },
+    ]);
   });
 });
 
