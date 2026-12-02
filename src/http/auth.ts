@@ -31,6 +31,7 @@ export function requireAuth(
         extra,
       );
     }
+    refuseOutsideScope(c);
     refuseCrossSiteChange(c);
     await next();
   };
@@ -54,4 +55,28 @@ function refuseCrossSiteChange(c: Context<AuthEnv>): void {
 function reasonOf(details: unknown): { reason?: string } {
   const reason = (details as { reason?: unknown } | null)?.reason;
   return typeof reason === "string" ? { reason } : {};
+}
+
+// why: a handover identity reaches its lease's own paths and the shared ones; a route nobody listed stays refused, so a new route cannot reach the owner's other leases (ADR 0098 §2). `/v1/agent-device/*` opens with #1906's front checks.
+const SHARED_PATHS = new Set(["/v1/leases", "/v1/identity", "/v1/healthz", "/v1/session"]);
+
+function refuseOutsideScope(c: Context<AuthEnv>): void {
+  const scope = c.get("identity").scope;
+  if (scope === undefined) return;
+  const path = c.req.path;
+  const segments = path.split("/");
+  const ownLease =
+    segments.length >= 4 &&
+    segments[1] === "v1" &&
+    segments[2] === "leases" &&
+    segments[3] === scope.leaseId;
+  const plain = segments.every(
+    (segment) => segment !== "." && segment !== ".." && !segment.includes("%"),
+  );
+  if (plain && (SHARED_PATHS.has(path) || ownLease)) return;
+  throw new HttpApiError(
+    403,
+    "FORBIDDEN",
+    `A handover credential reaches only lease ${scope.leaseId}`,
+  );
 }

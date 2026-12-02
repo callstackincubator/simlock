@@ -13,8 +13,10 @@ import type { Role } from "../contract/index.js";
 import type { Identity } from "./identity.js";
 import { AuthError, type AuthConfig, type AuthStrategyDefinition } from "./strategy.js";
 import { authStrategies } from "./strategies/index.js";
+import { UNBOUND_LIVE_LEASES, type LiveLeases } from "./live-leases.js";
 import { AdminSecretManager } from "./admin-secret.js";
 import { AdminAuthenticationFailedError } from "./hello.js";
+import { HandoverStore, handoversOwner, type HandoverOperations } from "./handover-store.js";
 import { TokenStore, tokensOwner } from "./token-store.js";
 import { isExpired, type TokenOperations } from "./tokens.js";
 
@@ -22,7 +24,9 @@ export { AuthError } from "./strategy.js";
 export type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
 export type { Identity } from "./identity.js";
 export type { TokenOperations, TokenRole } from "./tokens.js";
-export { authStrategies, tokensOwner };
+export type { LiveLease, LiveLeases } from "./live-leases.js";
+export type { HandoverOperations, HandoverRecord } from "./handover-store.js";
+export { authStrategies, handoversOwner, tokensOwner };
 export { AdminAuthenticationFailedError, resolveAgentRole } from "./hello.js";
 export type { SessionRoleResolver } from "./hello.js";
 
@@ -56,6 +60,9 @@ export interface Auth {
     claimedWorkerId: string | undefined,
   ): Promise<UplinkAnswer>;
   readonly tokens: TokenOperations;
+  readonly handovers: HandoverOperations;
+  // why: the daemon binds its registry or lease index once it exists, after auth is built before the mode branch.
+  bindLiveLeases(liveLeases: LiveLeases): Promise<void>;
   readonly adminSecret: { persist(): Promise<void>; remove(): Promise<void> };
 }
 
@@ -69,17 +76,26 @@ export function createAuthFrom(
     idGenerator: options.idGenerator,
     secrets: options.secrets,
   });
+  const handovers = new HandoverStore({
+    clock: options.clock,
+    database: options.database,
+    idGenerator: options.idGenerator,
+    secrets: options.secrets,
+  });
   const adminSecret = new AdminSecretManager({
     filesystem: options.filesystem,
     secrets: options.secrets,
     path: join(options.dataDirectory, "admin.token"),
   });
+  let liveLeases: LiveLeases = UNBOUND_LIVE_LEASES;
   const strategies = definitions
     .filter((definition) => definition.enabled(options.config))
     .map((definition) =>
       definition.create({
         config: options.config,
-        tokens: store,
+        tokens: { verify: (secret) => store.verify(secret), byId: (id) => store.byId(id) },
+        handovers,
+        liveLeases: { liveLease: (leaseId) => liveLeases.liveLease(leaseId) },
         clock: options.clock,
         logger: options.logger,
         keySetFetcher: options.keySetFetcher,
@@ -124,8 +140,26 @@ export function createAuthFrom(
     tokens: {
       create: (role, label, expiresInMs) => store.create(role, label, expiresInMs),
       list: () => store.list(),
-      revoke: (id) => store.revoke(id),
+      // why: a handover dies with its owner's token, so its rows go with the revoke on both roles; the rows go first so a failed removal leaves the token for a retry.
+      revoke: async (id) => {
+        await handovers.removeForOwner(id);
+        return store.revoke(id);
+      },
       verify: (secret) => store.verify(secret),
+    },
+    handovers: {
+      create: (lease) => handovers.create(lease),
+      verify: (secret) => handovers.verify(secret),
+      list: () => handovers.list(),
+      remove: (id) => handovers.remove(id),
+      removeForOwner: (ownerId) => handovers.removeForOwner(ownerId),
+    },
+    // why: the first bind is the daemon's start, so rows of a lease the daemon knows ended go now; an `unknown` lease keeps its row.
+    bindLiveLeases: async (bound) => {
+      liveLeases = bound;
+      for (const row of await handovers.list()) {
+        if (bound.liveLease(row.leaseId).state === "ended") await handovers.remove(row.id);
+      }
     },
     adminSecret: {
       persist: () => adminSecret.persist(),

@@ -6,9 +6,13 @@ Does: turns a credential into an identity. The token store, the per-start admin 
 
 Strategies (ADR 0033):
 
-- `authenticateRequest` asks the enabled strategies in registry order (`strategies/index.ts`): `token`, then `proxy`, so a good `slk_` token wins. The first answer other than `not-mine` ends the list, and the refusal's message and details come from the strategy.
+- `authenticateRequest` asks the enabled strategies in registry order (`strategies/index.ts`): `handover`, `token`, then `proxy`, so a good `slk_` token wins. The first answer other than `not-mine` ends the list, and the refusal's message and details come from the strategy.
 - `not-mine` means the strategy's credential is absent. It is not a refusal: the next strategy is asked.
 - `strategies/conformance.test.ts` runs every registered strategy: `not-mine` without its credential, `via` equal to its name.
+
+The handover strategy (ADR 0098):
+
+- An owner whose id starts `tok_` is checked: a missing or expired token refuses it, and the owner's `expiresAt` is the identity's. `tokens.revoke` deletes the owner's rows.
 
 The proxy strategy:
 

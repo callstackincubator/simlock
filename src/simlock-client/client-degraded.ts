@@ -31,6 +31,7 @@ export function buildDegradedClient(
     requestLease: () => rejected(),
     cancelLease: () => rejected(),
     renewLease: () => rejected(),
+    handoverLease: () => rejected(),
     releaseLease: () => rejected(),
     releaseRunLeases: () => rejected(),
     listLeases: () => rejected(),

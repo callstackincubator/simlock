@@ -8,7 +8,12 @@ import {
   type StrategyAnswer,
 } from "../auth/index.js";
 import { tokensOwner } from "../auth/index.js";
-import { createAuthWith, openMemoryStateDatabase } from "../auth/testing.js";
+import {
+  createAuthWith,
+  fakeAuth,
+  openMemoryStateDatabase,
+  tokenIdentity,
+} from "../auth/testing.js";
 import {
   CryptoTokenSecrets,
   FakeClock,
@@ -95,5 +100,78 @@ describe("requireAuth over src/auth", () => {
     });
 
     expect(response.status).toBe(500);
+  });
+});
+
+describe("requireAuth's scope gate", () => {
+  const scoped = {
+    ...tokenIdentity("tok_owner"),
+    via: "handover",
+    scope: { leaseId: "L1", handoverId: "hov_1", grantedAt: 1 },
+  };
+
+  function appFor(identity: typeof scoped | ReturnType<typeof tokenIdentity>) {
+    const app = new Hono<AuthEnv>();
+    app.onError((error, c) => errorResponse(c, error));
+    app.all("*", requireAuth(fakeAuth(new Map([["slk_x", identity]]))), (c) =>
+      c.json({ ok: true }),
+    );
+    return app;
+  }
+  // why: a standard `Request` normalizes dot segments before Hono sees the path, so the request keeps its `url` as written: only then does the gate's own refusal of a dot or an escaped percent segment show.
+  const call = (app: ReturnType<typeof appFor>, method: string, path: string) => {
+    const request = new Request("http://localhost/", {
+      method,
+      headers: { authorization: "Bearer slk_x" },
+    });
+    return app.fetch(
+      new Proxy(request, {
+        get: (target, key) =>
+          key === "url" ? `http://localhost${path}` : Reflect.get(target, key, target),
+      }),
+    );
+  };
+
+  it("passes a handover identity on only to its own lease's paths and the shared ones, and refuses every other path, a dot segment and an escaped percent included", async () => {
+    const app = appFor(scoped);
+    const passed = [
+      ["GET", "/v1/leases"],
+      ["GET", "/v1/leases/L1"],
+      ["GET", "/v1/leases/L1/stream"],
+      ["POST", "/v1/leases/L1/files/a.txt"],
+      ["GET", "/v1/identity"],
+      ["GET", "/v1/session"],
+    ] as const;
+    const refused = [
+      ["GET", "/v1/leases/L2"],
+      ["POST", "/v1/leases/L2/exec"],
+      ["GET", "/v1/leases/L10"],
+      ["GET", "/v1/leases/L1/../L2"],
+      ["GET", "/v1/leases/L1/./x"],
+      ["GET", "/v1/leases/L1/%252e/x"],
+      ["GET", "/v1/leases/%4C2"],
+      ["GET", "/v1/agent-device/rpc"],
+      ["POST", "/v1/lease-requests"],
+      ["GET", "/v1/tokens"],
+      ["GET", "/v1/devices"],
+      ["GET", "/v1/attached-phones"],
+      ["PUT", "/v1/devices/dev_1/tags"],
+      ["GET", "/v1/catalog"],
+      ["GET", "/v1/status"],
+    ] as const;
+
+    for (const [method, path] of passed) {
+      expect((await call(app, method, path)).status, path).toBe(200);
+    }
+    for (const [method, path] of refused) {
+      const response = await call(app, method, path);
+      expect(response.status, path).toBe(403);
+      expect(await response.json(), path).toEqual({
+        error: { code: "FORBIDDEN", message: "A handover credential reaches only lease L1" },
+      });
+    }
+    expect((await call(appFor(tokenIdentity("tok_owner")), "GET", "/v1/leases/L2")).status).toBe(
+      200,
+    );
   });
 });

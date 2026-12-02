@@ -65,7 +65,14 @@ const filesModule = () => import("./commands/files.js");
 const warmModule = () => import("./commands/warm.js");
 
 export const COMMANDS: readonly CommandNode[] = [
-  { name: "lease", load: leaseModule, children: [{ name: "renew", load: leaseModule }] },
+  {
+    name: "lease",
+    load: leaseModule,
+    children: [
+      { name: "renew", load: leaseModule },
+      { name: "handover", load: leaseModule },
+    ],
+  },
   { name: "release", load: () => import("./commands/release.js") },
   { name: "status", load: () => import("./commands/status.js") },
   { name: "update", load: () => import("./commands/update.js") },

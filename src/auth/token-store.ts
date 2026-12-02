@@ -108,6 +108,11 @@ export class TokenStore {
     });
   }
 
+  async byId(id: string): Promise<TokenRecord | undefined> {
+    const row = this.#database.prepare("SELECT * FROM tokens WHERE id = ?").get(id);
+    return row === undefined ? undefined : toRecord(row);
+  }
+
   async verify(secret: string): Promise<TokenRecord | undefined> {
     const row = this.#database
       .prepare("SELECT * FROM tokens WHERE hash = ?")

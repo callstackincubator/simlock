@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, TokenOperations } from "../auth/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import type {
@@ -106,6 +106,8 @@ export interface DispatcherOptions {
    * clear `DispatchError` when it is missing rather than crashing on `undefined.create(...)`.
    */
   readonly tokens?: TokenOperations;
+  // why: the store of handover credentials; absent in tests that make none.
+  readonly handovers?: HandoverOperations;
   // why: ADR 0081 §2: a revoked token's open sessions close at once; the daemon server holds them, and is built after the dispatcher.
   readonly closeSessionsForToken?: (tokenId: string) => void;
   readonly health: () => "starting" | "running" | "failed";

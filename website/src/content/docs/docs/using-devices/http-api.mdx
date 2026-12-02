@@ -93,6 +93,8 @@ export SIMLOCK_TOKEN=slk_d2FybS1wb29sLWFnZW50LXRva2VuLWV4YW1wbGUtMDM
    - `notices` lists device problems since the last renew, such as `{"event":"device_unhealthy"}` and `{"event":"device_recovered","attempts":1}`.
    - Losing your connection does nothing to the lease. A lease nobody renews expires at `expiresAt`.
 
+   To give an agent this one lease without your token, `POST $SIMLOCK_URL/v1/leases/$LEASE/handovers` (or `simlock lease handover $LEASE`) answers 201 with `{"secret":"slk_…","handover":{"id","leaseId","createdAt"}}`. The secret is shown once. With it as `Authorization: Bearer`, the agent reaches `/v1/leases` (its lease only) and the paths under `/v1/leases/$LEASE`, plus `/v1/identity` and `/v1/session`. Every other path, another lease, `exec`, a new lease request and another handover answer 403 `FORBIDDEN`. It stops working at once when the lease ends or the owner's token is revoked or expires, with 401 `Unknown bearer token`. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent).
+
 4. **Run commands** with `exec` ([below](#run-a-command-on-the-device)).
 
 5. **Release the device:**

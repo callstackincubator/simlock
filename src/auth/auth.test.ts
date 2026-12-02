@@ -280,7 +280,11 @@ describe("the registry", () => {
       ],
     };
 
-    expect(authStrategies.map((definition) => definition.name)).toEqual(["token", "proxy"]);
+    expect(authStrategies.map((definition) => definition.name)).toEqual([
+      "handover",
+      "token",
+      "proxy",
+    ]);
     expect(owning.map(({ key }) => key)).toContain("proxyAuth");
     for (const { key, schema, defaults } of owning) {
       const mirrored = contractHttp[key];

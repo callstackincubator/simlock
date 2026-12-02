@@ -287,10 +287,21 @@ export class DaemonServer {
       this.#ownerRoutedFacts.subscribe((fact) => {
         switch (fact.type) {
           case "lease-lost":
-            this.#pushes.notifyLeaseLost(fact.leaseId, fact.deviceId, fact.reason, fact.ownerId);
+            this.#pushes.notifyLeaseLost(
+              fact.leaseId,
+              fact.deviceId,
+              fact.reason,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-unhealthy":
-            this.#pushes.notifyDeviceUnhealthy(fact.leaseId, fact.deviceId, fact.ownerId);
+            this.#pushes.notifyDeviceUnhealthy(
+              fact.leaseId,
+              fact.deviceId,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-recovered":
             this.#pushes.notifyDeviceRecovered(
@@ -298,6 +309,7 @@ export class DaemonServer {
               fact.deviceId,
               fact.attempts,
               fact.ownerId,
+              fact.grantedAt,
             );
             return;
         }
@@ -489,7 +501,8 @@ export class DaemonServer {
       identity: {
         close: (code, reason) => socket.closeWith(code, reason),
         name: session.name ?? session.principal,
-        via: session.via === "proxy" ? "proxy" : "token",
+        via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
+        ...(session.scope === undefined ? {} : { scope: session.scope }),
         ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
       },
       principal: session.principal,
@@ -502,8 +515,11 @@ export class DaemonServer {
    */
   closeSessionsForToken(tokenId: string): void {
     for (const connection of this.#connections) {
-      if (connection.session?.via === "token" && connection.principal === tokenId) {
-        connection.session.close(4003, "token revoked");
+      // why: a handover session carries its owner's principal, so it ends with the owner's token.
+      const session = connection.session;
+      const ofToken = session?.via === "token" || session?.via === "handover";
+      if (session !== undefined && ofToken && connection.principal === tokenId) {
+        session.close(4003, "token revoked");
       }
     }
   }
@@ -688,6 +704,10 @@ export class DaemonServer {
         this.#requests.describeError(error),
         error instanceof DispatchError ? error.details : undefined,
       );
+      // why: a handover session whose lease ended is refused with the unknown-token words and then closed, as its credential is now unknown (ADR 0098 §3).
+      if (code === "UNAUTHENTICATED" && connection.session?.via === "handover") {
+        connection.session.close(4003, "lease ended");
+      }
     }
   }
 

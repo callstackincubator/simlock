@@ -151,7 +151,7 @@ describe("the typed client over a farm's session path", () => {
         new WebSocketRefusedError(401, "{}"),
         {
           code: "UNAUTHENTICATED",
-          message: `${url} refused the token: create one with \`simlock token create\` on the worker or gateway`,
+          message: `${url} refused the token: create one with \`simlock token create\` on the worker or gateway, or ask the owner of the lease for a new handover credential if this one was handed over`,
         },
       ],
       [
@@ -357,7 +357,7 @@ describe("the typed client over a farm's session path", () => {
       });
     });
 
-    it("rejects the calls in flight when the connection drops, when the farm is silent for 45 s, and with UNAUTHENTICATED on close 4003", async () => {
+    it("rejects the calls in flight when the connection drops, when the farm is silent for 45 s, and with UNAUTHENTICATED on close 4003, naming a revoked token or an ended lease", async () => {
       const dropped = await opened();
       const inFlight = dropped.client.identity();
       const inFlightState = promiseState(inFlight);
@@ -394,6 +394,18 @@ describe("the typed client over a farm's session path", () => {
         message: `${url} ended the session: the token was revoked`,
       });
       await expect(revoked.client.identity()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+      const ended = await opened();
+      const endedCall = ended.client.identity();
+      const endedState = promiseState(endedCall);
+      await flushMicrotasks();
+      ended.peer.dropped(4003, "lease ended");
+      await flushMicrotasks();
+      expect(endedState.state).toBe("rejected");
+      await expect(endedCall).rejects.toMatchObject({
+        code: "UNAUTHENTICATED",
+        message: `${url} ended the session: the lease ended`,
+      });
     });
   });
 });

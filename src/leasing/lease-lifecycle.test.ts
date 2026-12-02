@@ -140,7 +140,7 @@ describe("LeaseLifecycle", () => {
     expect(released.eventBus.replay()).toContainEqual(
       expect.objectContaining({
         event: "lease.released",
-        payload: expect.objectContaining({ reason: "explicit" }),
+        payload: expect.objectContaining({ grantedAt: grant.lease.grantedAt, reason: "explicit" }),
       }),
     );
 
@@ -162,7 +162,10 @@ describe("LeaseLifecycle", () => {
     await vi.waitFor(() => expect(expired.registry.snapshot.leases).toEqual([]));
     expect(expiredLeaseCountAtEvent).toBe(0);
     expect(expired.eventBus.replay()).toContainEqual(
-      expect.objectContaining({ event: "lease.expired" }),
+      expect.objectContaining({
+        event: "lease.expired",
+        payload: expect.objectContaining({ grantedAt: expect.any(Number) }),
+      }),
     );
   });
 

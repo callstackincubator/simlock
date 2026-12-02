@@ -23,6 +23,8 @@ export type LeaseRenewInput = OpInput<"lease.renew">;
 /** Also `lease.renew`'s output, and the element type of `lease.list`'s array -- one shape,
  * reused wherever the contract reuses `leaseRecordSchema`. */
 export type LeaseRecord = OpOutput<"lease.renew">;
+export type LeaseHandoverInput = OpInput<"lease.handover">;
+export type LeaseHandoverOutput = OpOutput<"lease.handover">;
 export type LeaseReleaseInput = OpInput<"lease.release">;
 export type LeaseReleaseOutput = OpOutput<"lease.release">;
 export type LeaseReleaseRunInput = OpInput<"lease.release-run">;

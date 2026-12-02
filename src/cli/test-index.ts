@@ -239,6 +239,7 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     rotate: (leaseId, orientation) => Promise.resolve({ leaseId, orientation }),
     cancelLease: () => Promise.resolve({ result: "not-found" }),
     renewLease: () => Promise.resolve(grant.lease as LeaseRecord),
+    handoverLease: () => Promise.reject(new Error("not scripted")),
     releaseLease: (input) => Promise.resolve({ leaseId: input.leaseId }),
     releaseRunLeases: () => Promise.resolve({ leaseIds: [], requestIds: [] }),
     listLeases: () => Promise.resolve(emptyLeaseList),

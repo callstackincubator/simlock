@@ -61,6 +61,8 @@ import type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRequestInput,
   ListGetInput,
@@ -111,6 +113,7 @@ export interface SimlockClient {
   requestLease(input: LeaseRequestInput, options?: RequestLeaseOptions): Promise<LeaseGrant>;
   cancelLease(input?: LeaseCancelInput): Promise<LeaseCancelOutput>;
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord>;
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput>;
   releaseLease(input: LeaseReleaseInput): Promise<LeaseReleaseOutput>;
   releaseRunLeases(input: LeaseReleaseRunInput): Promise<LeaseReleaseRunOutput>;
   listLeases(): Promise<LeaseListOutput>;

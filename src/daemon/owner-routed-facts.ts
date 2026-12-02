@@ -19,12 +19,14 @@ export type OwnerRoutedFact =
       readonly deviceId: string;
       readonly reason: string;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     }
   | {
       readonly type: "device-unhealthy";
       readonly leaseId: string;
       readonly deviceId: string;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     }
   | {
       readonly type: "device-recovered";
@@ -32,7 +34,12 @@ export type OwnerRoutedFact =
       readonly deviceId: string;
       readonly attempts: number;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     };
+
+function grantedAtOf(grantedAt: number | undefined): { readonly grantedAt?: number } {
+  return grantedAt === undefined ? {} : { grantedAt };
+}
 
 export interface OwnerRoutedFacts {
   subscribe(listener: (fact: OwnerRoutedFact) => void): () => void;
@@ -58,6 +65,7 @@ export class OwnerRoutedFactBus implements OwnerRoutedFacts {
     this.#unsubscribers = [
       eventBus.subscribe("lease.expired", (envelope) =>
         this.#emit({
+          ...grantedAtOf(envelope.payload.grantedAt),
           deviceId: envelope.payload.deviceId,
           leaseId: envelope.payload.leaseId,
           ownerId: envelope.payload.ownerId,
@@ -67,6 +75,7 @@ export class OwnerRoutedFactBus implements OwnerRoutedFacts {
       ),
       eventBus.subscribe("lease.released", (envelope) =>
         this.#emit({
+          ...grantedAtOf(envelope.payload.grantedAt),
           deviceId: envelope.payload.deviceId,
           leaseId: envelope.payload.leaseId,
           ownerId: envelope.payload.ownerId,
@@ -75,23 +84,25 @@ export class OwnerRoutedFactBus implements OwnerRoutedFacts {
         }),
       ),
       eventBus.subscribe("device.crash-detected", (envelope) => {
-        const ownerId = this.#leaseOwner(envelope.payload.leaseId);
-        if (ownerId === undefined) return;
+        const lease = this.#lease(envelope.payload.leaseId);
+        if (lease === undefined) return;
         this.#emit({
           deviceId: envelope.payload.deviceId,
+          grantedAt: lease.grantedAt,
           leaseId: envelope.payload.leaseId,
-          ownerId,
+          ownerId: lease.ownerId,
           type: "device-unhealthy",
         });
       }),
       eventBus.subscribe("device.recovered", (envelope) => {
-        const ownerId = this.#leaseOwner(envelope.payload.leaseId);
-        if (ownerId === undefined) return;
+        const lease = this.#lease(envelope.payload.leaseId);
+        if (lease === undefined) return;
         this.#emit({
           attempts: envelope.payload.attempts,
           deviceId: envelope.payload.deviceId,
+          grantedAt: lease.grantedAt,
           leaseId: envelope.payload.leaseId,
-          ownerId,
+          ownerId: lease.ownerId,
           type: "device-recovered",
         });
       }),
@@ -107,8 +118,8 @@ export class OwnerRoutedFactBus implements OwnerRoutedFacts {
     for (const unsubscribe of this.#unsubscribers) unsubscribe();
   }
 
-  #leaseOwner(leaseId: string): string | undefined {
-    return this.registry.snapshot.leases.find((lease) => lease.id === leaseId)?.ownerId;
+  #lease(leaseId: string): { readonly ownerId: string; readonly grantedAt: number } | undefined {
+    return this.registry.snapshot.leases.find((lease) => lease.id === leaseId);
   }
 
   #emit(fact: OwnerRoutedFact): void {

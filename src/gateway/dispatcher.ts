@@ -33,7 +33,7 @@
  * the message say why. The table is typed total over the contract minus `daemon.stop`, so a
  * newly declared operation is a compile error here until someone decides where it belongs.
  */
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
 import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
@@ -135,6 +135,8 @@ export interface GatewayDispatcherOptions {
   readonly testDestination?: (destination: string) => Promise<AlertTestOutcome>;
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
+  readonly handovers?: HandoverOperations;
+  readonly liveLeases?: LiveLeases;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
   // why: ADR 0081 §2: a revoked token's open sessions close at once, as its uplinks do.
   readonly closeSessionsForToken?: (tokenId: string) => void;
@@ -320,6 +322,7 @@ export class GatewayDispatcher {
       "lease.request": this.#leaseRequest,
       "lease.renew": this.#leaseRenew,
       "lease.release": this.#leaseRelease,
+      "lease.handover": this.#leaseHandover,
       "lease.cancel": this.#leaseCancel,
       "lease.release-all": this.#leaseReleaseAll,
       "lease.release-run": this.#leaseReleaseRun,
@@ -350,6 +353,7 @@ export class GatewayDispatcher {
           this.options.coordinator.pendingRequestOwner(id, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      ...(this.options.liveLeases === undefined ? {} : { liveLeases: this.options.liveLeases }),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,
@@ -619,10 +623,15 @@ export class GatewayDispatcher {
    * itself issued, so it cannot produce that collision. An admin session sees the whole fleet,
    * which is what `GET /v1/leases` is for.
    */
-  #leaseList: Handler<"lease.list"> = (_input, session) => ({
-    leases:
-      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal),
-  });
+  #leaseList: Handler<"lease.list"> = (_input, session) => {
+    const leases =
+      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal);
+    // why: a handover identity's list holds its one lease (ADR 0098 §2).
+    const scope = session.scope;
+    return {
+      leases: scope === undefined ? leases : leases.filter((lease) => lease.id === scope.leaseId),
+    };
+  };
 
   // why: the one place a gateway lease record gets `workerLeaseId` (the worker's own id), so `lease.list`, `lease.get` and `list.get kind=leases` agree and `status.get` (which calls `project` directly) does not carry it.
   #fleetLease<Lease extends { readonly id: string; readonly requesterId: string }>(
@@ -805,6 +814,28 @@ export class GatewayDispatcher {
   #leaseRenew: Handler<"lease.renew"> = async (input) => {
     this.#requireTtlWithinCap(input.ttlMs);
     return this.options.coordinator.renew(input.leaseId, input.ttlMs);
+  };
+
+  // why: the gateway's handover credentials are its own (ADR 0098 §5); the worker never sees one.
+  #leaseHandover: Handler<"lease.handover"> = async (input) => {
+    const entry = this.options.leaseIndex.resolve(input.leaseId);
+    if (entry === undefined) {
+      throw new DispatchError("UNKNOWN_LEASE", `Unknown lease: ${input.leaseId}`, {
+        leaseId: input.leaseId,
+      });
+    }
+    if (this.options.handovers === undefined) {
+      throw new DispatchError("INTERNAL", "Handover store is unavailable");
+    }
+    const { record, secret } = await this.options.handovers.create({
+      leaseId: entry.gatewayLeaseId,
+      grantedAt: entry.grantedAt,
+      ownerId: entry.ownerId,
+    });
+    return {
+      secret,
+      handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
+    };
   };
 
   #leaseRelease: Handler<"lease.release"> = async (input) => {
