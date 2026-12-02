@@ -267,3 +267,36 @@ describe("editing a Daemon setting", () => {
     },
   );
 });
+
+describe("a Daemon setting the dialog refuses", () => {
+  it.each([
+    {
+      error: "Not a number.",
+      now: { key: "idle.shutdownAfterMs", kind: "number", saved: 1_800_000 },
+      typed: "e",
+    },
+    {
+      error: "Not valid JSON.",
+      now: { apply: "restart", key: "update.skipVersions", kind: "json", saved: ["0.1.0"] },
+      typed: '["0.2.0"',
+    },
+  ] as const)(
+    "a $now.kind that does not parse is refused in the dialog and nothing is sent",
+    async ({ error, now, typed }) => {
+      const row = settingsRow({ ...now, default: now.saved, running: now.saved });
+      const { calls, user } = renderConsole({
+        path: "/settings",
+        routes: { "/v1/settings": { body: settingsAnswer([row]) } },
+      });
+
+      await user.click(await screen.findByRole("button", { name: `Edit ${now.key}` }));
+      const dialog = await screen.findByRole("dialog", { name: now.key });
+      const field = within(dialog).getByRole(now.kind === "number" ? "spinbutton" : "textbox");
+      await paste(user, field, typed);
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      expect(within(dialog).getByText(error)).toBeVisible();
+      expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+    },
+  );
+});
