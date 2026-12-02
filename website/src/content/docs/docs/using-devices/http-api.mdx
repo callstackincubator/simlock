@@ -184,7 +184,7 @@ Each text message is one protocol line, and `hello` works as on the local socket
 | --- | --- |
 | `1009` | A message over 32 MiB. |
 | `1003` | A binary message. |
-| `4001` | A signed-in proxy identity's sign-in expired. |
+| `4001` | The sign-in of a proxy identity, or the token the session was opened with, expired. |
 | `4003` | `simlock token revoke` revoked the token. |
 
 A peer that stops answering pings is closed.
@@ -250,7 +250,7 @@ Errors come back as JSON with an HTTP status:
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
 | `400` | `BAD_REQUEST` | The body names both `device` and `class`, a `ttlMs` above the maximum, or both `stdin` and `stdinFile`. A body that is not JSON gets `Invalid JSON body`. | Fix the body. |
-| `401` | `UNAUTHENTICATED` | The token is missing or unknown. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | The token is missing, unknown or expired. | Check the `Authorization` header; an expired token needs a new one. |
 | `403` | `FORBIDDEN` | The lease or request belongs to another token, or the route needs an operator token. | Use your own lease. |
 | `404` | `UNKNOWN_LEASE` | The lease has ended or never existed. | Request a new one. |
 | `404` | `UNKNOWN_FILE` | A `stdinFile` that names no file. | Upload it first. |

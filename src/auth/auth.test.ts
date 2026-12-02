@@ -129,6 +129,41 @@ describe("authenticateRequest with the token strategy", () => {
   });
 });
 
+describe("a token with an expiry", () => {
+  async function expiringAuth() {
+    const opts = await options();
+    const insert = opts.database.prepare(
+      "INSERT INTO tokens (id, hash, role, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    insert.run("tok_day", opts.secrets.hash("slk_day"), "agent", "day", 1, 2_000);
+    insert.run("tok_op_day", opts.secrets.hash("slk_op_day"), "operator", null, 1, 2_000);
+    return { auth: createAuth(opts), clock: opts.clock };
+  }
+
+  it("is identified with expiresAt until that time and refused as expired from it, over HTTP and at hello", async () => {
+    const { auth, clock } = await expiringAuth();
+
+    clock.advance(999);
+    await expect(auth.authenticateRequest(headers("Bearer slk_day"))).resolves.toMatchObject({
+      expiresAt: 2_000,
+      principal: "tok_day",
+    });
+    await expect(auth.resolveHelloRole({ credential: "slk_op_day" })).resolves.toBe("admin");
+
+    clock.advance(1);
+    await expect(auth.authenticateRequest(headers("Bearer slk_day"))).rejects.toMatchObject({
+      message: "Token tok_day expired at 1970-01-01T00:00:02.000Z",
+      status: 401,
+    });
+    await expect(auth.resolveHelloRole({ credential: "slk_op_day" })).rejects.toBeInstanceOf(
+      AdminAuthenticationFailedError,
+    );
+    await expect(auth.authenticateRequest(headers("Bearer slk_agent"))).resolves.not.toHaveProperty(
+      "expiresAt",
+    );
+  });
+});
+
 describe("authenticateRequest over several strategies", () => {
   const identity = {
     principal: "p",

@@ -24,6 +24,7 @@ The proxy strategy:
 
 Tokens and the uplink:
 
+- A token made with an expiry is refused as expired from `expiresAt` on (`isExpired`, `tokens.ts`), with its own 401 message; the row stays listed until revoked. An unexpired one's identity carries `expiresAt`. A worker join token never has one.
 - A worker join token is `forbidden` on HTTP and accepted only by `authenticateUplink`.
 - The claimed worker id is checked against the id alphabet before any pin, so `*`, `.`, `..` and an empty id never reach the store.
 - A join token is pinned to the first worker id it is accepted with, and a worker id to one live token. Re-pairing is `token revoke` + `token create`.

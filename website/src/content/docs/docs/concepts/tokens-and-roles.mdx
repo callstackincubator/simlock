@@ -23,7 +23,8 @@ A session with an operator token has the **admin** role, the role every page mea
 
 - **A token works only on the daemon that made it.** A gateway's tokens do not work on its workers, and a worker's tokens do not work on the gateway.
 - **The secret is shown once**, when the token is made. A lost secret cannot be shown again: make a new token and revoke the old one.
-- **A wrong role answers `403 FORBIDDEN`. An unknown or revoked token answers `401 UNAUTHENTICATED`.**
+- **A wrong role answers `403 FORBIDDEN`. An unknown, revoked or expired token answers `401 UNAUTHENTICATED`.**
+- **A token can expire.** `simlock token create --expires-in 7d` makes an agent or operator token that stops working at that time; a worker token cannot expire. Past it, the token answers `401 UNAUTHENTICATED` with a message that says it expired, and a session or screen stream opened with it ends then. `token list` shows `expiresAt`, and an expired token stays listed until you revoke it. A token made without the flag never expires.
 - **Revoking takes effect on the next request.** It also closes the token's open connections. Leases made with a revoked agent token stay until their TTL runs out or an operator releases them; the agent can no longer renew or release them.
 - **A worker token is pinned to the first worker that joins with it.** Another machine trying it is refused, and the worker cannot join with a second token while the first is valid. Revoking it closes that worker's connection.
 - **A label** on a token shows wherever its leases are listed, such as the console's **Held by** column.

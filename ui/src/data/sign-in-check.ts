@@ -3,6 +3,7 @@ import { type Fetch, RequestTimeoutError, send } from "./api";
 export type SignInOutcome =
   | { readonly kind: "signed-in" }
   | { readonly kind: "unknown-token" }
+  | { readonly kind: "expired-token"; readonly message: string }
   | { readonly kind: "not-operator" }
   | { readonly kind: "starting" }
   | { readonly kind: "unreachable" }
@@ -23,22 +24,45 @@ export async function checkToken(token: string, fetch: Fetch): Promise<SignInOut
   } catch {
     return { kind: "unreachable" };
   }
-  let status: number;
+  let answer: { readonly status: number; readonly expired: string | undefined };
   try {
-    status = await send("/v1/workers", { fetch, token }, async (response) => response.status);
+    answer = await send("/v1/workers", { fetch, token }, async (response) => ({
+      expired: response.status === 401 ? await expiredMessage(response) : undefined,
+      status: response.status,
+    }));
   } catch (error: unknown) {
     return { kind: error instanceof RequestTimeoutError ? "starting" : "unreachable" };
   }
+  const { expired, status } = answer;
   if (status === 200) return { kind: "signed-in" };
-  if (status === 401) return { kind: "unknown-token" };
+  if (status === 401) {
+    return expired === undefined
+      ? { kind: "unknown-token" }
+      : { kind: "expired-token", message: expired };
+  }
   if (status === 403) return { kind: "not-operator" };
   return { kind: "failed", status };
+}
+
+// why: an expired token is the one 401 the daemon words for the person (`Token <id> expired at <time>`, src/auth/strategies/token/index.ts); the token was real, so "does not know that token" would mislead. Any other 401 body, or none, is an unknown token.
+async function expiredMessage(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { error?: { message?: unknown } };
+    const message = body.error?.message;
+    return typeof message === "string" && /^Token \S+ expired at /.test(message)
+      ? message
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function refusalMessage(outcome: Exclude<SignInOutcome, { kind: "signed-in" }>): string {
   switch (outcome.kind) {
     case "unknown-token":
       return "This daemon does not know that token.";
+    case "expired-token":
+      return outcome.message;
     case "not-operator":
       return "That token is real, but the console needs an operator token.";
     case "starting":

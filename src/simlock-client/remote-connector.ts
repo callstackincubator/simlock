@@ -139,6 +139,11 @@ function unreachable(origin: string, reason: string): SimlockError<"REMOTE_UNREA
 // why: a refusal at the upgrade is an HTTP answer: 401 and 403 are the farm judging the token, while anything else (a 404 where the path is not served, a proxy's 502) or no answer at all means the farm was not reached.
 function refusalOf(origin: string, error: unknown): AnySimlockError {
   if (error instanceof WebSocketRefusedError && error.status === 401) {
+    // why: an expired token is the one 401 the farm words for the person (`Token <id> expired at <time>`), and "create one" would hide that the token was real.
+    const refusal = farmMessage(error.body, "");
+    if (/^Token \S+ expired at /.test(refusal)) {
+      return new SimlockError("UNAUTHENTICATED", "protocol", refusal, {});
+    }
     return new SimlockError(
       "UNAUTHENTICATED",
       "protocol",

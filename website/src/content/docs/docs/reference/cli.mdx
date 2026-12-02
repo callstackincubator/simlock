@@ -808,7 +808,7 @@ simlock device attached [--json]
 Create, list and revoke the tokens that agents, operators and workers use to connect. Needs the admin role. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
 
 ```text
-simlock token create --role <agent|operator|worker> [--label <text>]
+simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]
 simlock token list
 simlock token revoke <token-id>
 ```
@@ -817,9 +817,10 @@ simlock token revoke <token-id>
 | --- | --- | --- | --- |
 | `create` | `--role <agent, operator or worker>` | What the token may do. `worker` tokens let a worker join a gateway. Required. | — |
 | `create` | `--label <text>` | A name to tell the token apart in `token list`. Must not be empty. | None |
+| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent` and `operator` tokens only: a `worker` token with it is refused with `BAD_REQUEST`. | Never expires |
 | `revoke` | `<token-id>` | The ID `token list` shows. Required. | — |
 
-Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label` and `createdAt`, and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.
+Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label`, `createdAt` and, for a token made with `--expires-in`, `expiresAt` (epoch milliseconds), and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.
 
 ## simlock worker
 

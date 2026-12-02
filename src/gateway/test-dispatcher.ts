@@ -34,7 +34,7 @@ class FakeTokens implements TokenOperations {
   readonly created: string[] = [];
   readonly revoked: string[] = [];
 
-  async create(role: "agent" | "operator" | "worker", label?: string) {
+  async create(role: "agent" | "operator" | "worker", label?: string, expiresInMs?: number) {
     this.created.push(role);
     return {
       record: {
@@ -43,6 +43,7 @@ class FakeTokens implements TokenOperations {
         id: "tok_1",
         role,
         ...(label === undefined ? {} : { label }),
+        ...(expiresInMs === undefined ? {} : { expiresAt: 1 + expiresInMs }),
       },
       secret: "slk_secret",
     };
