@@ -94,7 +94,7 @@ second server would hide one backend's devices from them.
 ## Consequences
 
 - A contract change: `android.virtualDevices` widens, the catalog reports
-  backend tags, and device records and events gain a backend.
+  backend tags, and device records and device views gain a backend; events keep their shape.
 - A worker user who can run privileged containers is root on the
   container host (the Colima VM, or the Linux host). The docs say so.
 - Docker Desktop and OrbStack cannot run Redroid: their kernels lack
