@@ -150,15 +150,24 @@ class Coordinator implements UpdateCoordinator {
   async #restart(): Promise<void> {
     if (this.#restarting) return;
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
-    await launcher.launch({
-      entry: join(packageRoot, "dist", "updater", "main.js"),
-      restart: true,
-      role,
-      pid,
-      simlockHome,
-      logPath,
-    });
+    let updater: LaunchedUpdater;
+    try {
+      updater = await launcher.launch({
+        entry: join(packageRoot, "dist", "updater", "main.js"),
+        restart: true,
+        role,
+        pid,
+        simlockHome,
+        logPath,
+      });
+    } catch (error: unknown) {
+      throw new DispatchError("INTERNAL", `The updater could not be started: ${describe(error)}`);
+    }
     this.#restarting = true;
+    // why: an updater that exits non-zero before the stop leaves this daemon running, so a later call may restart it; it is no update, so it shows in no update field and emits no event.
+    void updater.exited.then((code) => {
+      if (code !== 0) this.#restarting = false;
+    });
   }
 
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
