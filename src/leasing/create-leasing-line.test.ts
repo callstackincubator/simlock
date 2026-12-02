@@ -27,7 +27,12 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
       platform: "android",
     });
   const iosDriver = (versions = ["26.5"]) =>
-    new FakeDriver({ availableOsVersions: versions, clock: new FakeClock(1_000), platform: "ios" });
+    new FakeDriver({
+      availableOsVersions: versions,
+      clock: new FakeClock(1_000),
+      knownModels: [request.model],
+      platform: "ios",
+    });
   const build = (options: {
     readonly limits: typeof twoSlots;
     readonly versions?: string[];
@@ -158,6 +163,26 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
         expect(listing(harness).slice(-2)).toEqual([
           { reason: undefined, requesterId: "waiter-1", stage: "starting" },
           { reason: "device-limit", requesterId: "waiter-3", stage: "queued" },
+        ]);
+      },
+    },
+    {
+      name: "a request admitted first that finishes resolving after a later one: the one ahead in line starts, not the one admitted first",
+      run: async () => {
+        const harness = await build({ limits: twoSlots });
+        const first = await harness.engine.request(request, asking("holder-1"));
+        await harness.engine.request(request, asking("holder-2"));
+        // why: an OS range reads the catalog before it enqueues, an exact one does not, so this request is admitted first and enqueues last.
+        void harness.engine.request({ ...request, osVersion: ">=26" }, asking("admitted-first"));
+        void harness.engine.request(request, asking("enqueued-first"));
+        await flush();
+        harness.driver.hangMakeReady();
+
+        await releaseAll(harness, first);
+
+        expect(listing(harness).slice(-2)).toEqual([
+          { reason: "device-limit", requesterId: "admitted-first", stage: "queued" },
+          { reason: undefined, requesterId: "enqueued-first", stage: "starting" },
         ]);
       },
     },
