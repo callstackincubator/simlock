@@ -41,6 +41,7 @@ function run(argv: readonly string[], sent: unknown[]) {
     connectAdmin: async () => client,
     connectExistingAdmin: async () => client,
     daemonEndpointPresent: async () => false,
+    isDaemonAbsent: async () => false,
     daemonHome: { dataDirectory: "/simlock", gatewayPresent: false, role: "worker" },
     filesystem: new MemoryFilesystem(),
     homeDirectory: "/home/operator",

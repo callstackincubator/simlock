@@ -220,7 +220,8 @@ export class LeaseFolders {
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
   ): Promise<{ readonly name: string; readonly size: number }> {
-    const { filesystem, diskPressureThreshold } = this.#deps;
+    const { filesystem } = this.#deps;
+    const diskPressureThreshold = this.#deps.diskPressureThreshold();
     const folder = await this.folderOf(grant);
     const free = await filesystem.diskFree(folder);
     if (free < diskPressureThreshold) {
