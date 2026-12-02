@@ -30,13 +30,11 @@ function gibibytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
-function tooLarge(name: string): LeaseFilesError {
+function tooLarge(name: string, kind: "file" | "folder"): LeaseFilesError {
   return new LeaseFilesError(
     "FILE_TOO_LARGE",
-    `File ${name} is over the 2 GiB limit for one file`,
-    {
-      name,
-    },
+    `${kind === "file" ? "File" : "Folder"} ${name} is over the 2 GiB limit for one ${kind}`,
+    { name },
   );
 }
 
@@ -207,7 +205,7 @@ export class LeaseFolders {
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
   ): Promise<{ readonly name: string; readonly size: number }> {
-    return this.#write(grant, name, body, contentLength, (path, guarded) =>
+    return this.#write(grant, name, "file", body, contentLength, (path, guarded) =>
       this.#deps.filesystem.writeFileStream(path, guarded, { mode: 0o600 }),
     );
   }
@@ -218,14 +216,22 @@ export class LeaseFolders {
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
   ): Promise<{ readonly name: string; readonly size: number; readonly kind: "folder" }> {
-    const stored = await this.#write(grant, name, body, contentLength, async (path, guarded) => {
-      await this.#deps.filesystem.mkdir(path, { mode: 0o700 });
-      try {
-        return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 })).size;
-      } catch (error: unknown) {
-        throw refusal(name, error);
-      }
-    });
+    const stored = await this.#write(
+      grant,
+      name,
+      "folder",
+      body,
+      contentLength,
+      async (path, guarded) => {
+        await this.#deps.filesystem.mkdir(path, { mode: 0o700 });
+        try {
+          return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 }))
+            .size;
+        } catch (error: unknown) {
+          throw refusal(name, error);
+        }
+      },
+    );
     return { ...stored, kind: "folder" };
   }
 
@@ -233,12 +239,13 @@ export class LeaseFolders {
   async #write(
     grant: LeaseFilesGrant,
     name: string,
+    kind: "file" | "folder",
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
     writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     if (contentLength !== undefined && contentLength > this.#limits.fileBytes) {
-      throw tooLarge(name);
+      throw tooLarge(name, kind);
     }
     const state = this.#stateOf(grant);
     const slot = name.toLowerCase();
@@ -250,7 +257,7 @@ export class LeaseFolders {
     state.writers.add(slot);
     try {
       return await this.#track(state, grant, () =>
-        this.#receive(grant, name, state, body, contentLength, writeInto),
+        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
       );
     } finally {
       state.writers.delete(slot);
@@ -260,6 +267,7 @@ export class LeaseFolders {
   async #receive(
     grant: LeaseFilesGrant,
     name: string,
+    kind: "file" | "folder",
     state: GrantState,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
@@ -296,7 +304,7 @@ export class LeaseFolders {
           onChunk: (chunk) => {
             const beforeThis = others();
             upload.received += chunk.byteLength;
-            if (upload.received > this.#limits.fileBytes) throw tooLarge(name);
+            if (upload.received > this.#limits.fileBytes) throw tooLarge(name, kind);
             if (stored + beforeThis + upload.received > this.#limits.leaseBytes) {
               throw leaseFull(grant, stored + beforeThis);
             }

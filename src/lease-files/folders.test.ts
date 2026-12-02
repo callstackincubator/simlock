@@ -177,11 +177,11 @@ describe("a folder put to a lease's files", () => {
 
   it("is refused when it passes the size of one folder or the lease's bytes, or its name is being written, and nothing of it stays", async () => {
     const { at, filesystem, put, putTar } = rig(
-      { fileBytes: 1_000, leaseBytes: 5_000, silenceMs: 330_000 },
+      { fileBytes: 4_000, leaseBytes: 5_000, silenceMs: 330_000 },
       true,
     );
-    const big = tarOf([{ content: "b".repeat(1_200), name: "big" }]);
-    await put("held", "f".repeat(4_000), "file");
+    const big = tarOf([{ content: "b".repeat(4_000), name: "big" }]);
+    await put("held", "f".repeat(3_500), "file");
     const busy = new TransformStream<Uint8Array>();
     const first = put("busy", busy.readable);
     const writer = busy.writable.getWriter();
@@ -190,9 +190,9 @@ describe("a folder put to a lease's files", () => {
       expect(await filesystem.readdir(await at())).toContain(".upload-u1"),
     );
 
-    const declared = await put("declared", "x", "folder", { "content-length": "2000" });
+    const declared = await put("declared", "x", "folder", { "content-length": "5000" });
     const streamed = await put("streamed", big);
-    const full = await putTar("full", [{ content: "f".repeat(900), name: "f" }]);
+    const full = await putTar("full", [{ content: "f", name: "f" }]);
     const second = await put("BUSY", big);
     await writer.close();
     await first;
