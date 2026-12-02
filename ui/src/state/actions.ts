@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { ApiError } from "../data/api";
-import type { MenuEntry, ToastSpec } from "../ds";
+import type { MenuEntry, SettingResult, ToastSpec } from "../ds";
 import { enrolWrite, type ItemAction, settingWrite } from "../model/actions";
 import { useRouteWriter } from "./live";
 import { navigate } from "./router";
@@ -93,9 +93,11 @@ export function useActions(): Actions {
       if (inFlight.has(opened.itemKey)) return;
       // why: an action with a form is sent from what the form collects, so what it sends, and
       // what its toasts say, is that write's.
-      // why: it answers whether the write was made, so a dialog closes only on a save.
-      const send = async (action: ItemAction): Promise<boolean> => {
+      // why: it answers whether the write was made, so a dialog closes only on a save; with
+      // `inline` a failure is the answer's `error` for the dialog to show, and raises no toast.
+      const send = async (action: ItemAction, inline = false): Promise<SettingResult> => {
         let made = false;
+        let shown: string | undefined;
         const perform = async (): Promise<void> => {
           if (inFlight.has(action.itemKey)) return;
           setInFlight(action.itemKey, true);
@@ -110,6 +112,14 @@ export function useActions(): Actions {
           } catch (error: unknown) {
             // why: a 401 has already signed the session out, and that is not a toast.
             if (error instanceof ApiError && error.status === 401) return;
+            // why: anything but the daemon's own refusal is a write that got no answer (a dropped
+            // connection or the client's timeout).
+            const message =
+              error instanceof ApiError ? error.message : "The daemon did not answer.";
+            if (inline) {
+              shown = message;
+              return;
+            }
             notify({
               action: {
                 label: "Retry",
@@ -117,9 +127,7 @@ export function useActions(): Actions {
                   if (!formOpen.has(action.itemKey)) void perform();
                 },
               },
-              // why: anything but the daemon's own refusal is a write that got no answer (a dropped
-              // connection or the client's timeout).
-              description: error instanceof ApiError ? error.message : "The daemon did not answer.",
+              description: message,
               title: action.failure,
               tone: "error",
             });
@@ -129,13 +137,15 @@ export function useActions(): Actions {
         };
         if (action.confirm === undefined) await perform();
         else await confirm(action.confirm, perform);
-        return made;
+        return made
+          ? { made: true }
+          : { made: false, ...(shown === undefined ? {} : { error: shown }) };
       };
       if (opened.form === undefined) await send(opened);
       else if (opened.form === "setting" && opened.edit !== undefined) {
         const { edit } = opened;
         await whileOpen(opened.itemKey, () =>
-          setting(edit, (input) => send(settingWrite(opened, edit, input))),
+          setting(edit, (input) => send(settingWrite(opened, edit, input), true)),
         );
       } else {
         await whileOpen(opened.itemKey, () =>

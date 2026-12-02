@@ -17,6 +17,7 @@ export {
   SettingDialog,
   type SettingEdit,
   type SettingInput,
+  type SettingResult,
   type Settler,
 } from "./setting-dialog";
 export { Drawer } from "./drawer";

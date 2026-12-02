@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SettingsRow } from "../../../../src/contract/index";
@@ -334,12 +334,21 @@ describe("a Daemon setting the dialog refuses", () => {
 });
 
 describe("a Daemon setting the daemon does not save", () => {
+  const refusal = (message: string) => ({
+    body: { error: { code: "BAD_REQUEST", message } },
+    status: 400,
+  });
+  const labelRow = settingsRow({
+    apply: "restart",
+    key: "gateway.label",
+    kind: "string",
+    running: "mac-1",
+    saved: "mac-1",
+  });
+
   it.each([
     {
-      answer: () => ({
-        body: { error: { code: "BAD_REQUEST", message: "Invalid config after setting log.level" } },
-        status: 400,
-      }),
+      answer: () => refusal("Invalid config after setting log.level"),
       shown: "Invalid config after setting log.level",
     },
     {
@@ -349,19 +358,12 @@ describe("a Daemon setting the daemon does not save", () => {
       shown: "The daemon did not answer.",
     },
   ])(
-    "a failed save shows $shown and the dialog keeps the typed value",
+    "a failed save shows $shown under the field, raises no toast and keeps the typed value",
     async ({ answer, shown }) => {
-      const row = settingsRow({
-        apply: "restart",
-        key: "gateway.label",
-        kind: "string",
-        running: "mac-1",
-        saved: "mac-1",
-      });
       const { user } = renderConsole({
         path: "/settings",
         routes: {
-          "/v1/settings": { body: settingsAnswer([row]) },
+          "/v1/settings": { body: settingsAnswer([labelRow]) },
           "PATCH /v1/settings": answer,
         },
       });
@@ -371,49 +373,50 @@ describe("a Daemon setting the daemon does not save", () => {
       await paste(user, within(dialog).getByRole("textbox"), "mac-2");
       await user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-      // why: an error toast is drawn once and announced once, so its words are on the page twice.
-      expect(await screen.findAllByText("Couldn't save gateway.label")).not.toHaveLength(0);
-      expect(screen.getAllByText(shown)).not.toHaveLength(0);
+      expect(await within(dialog).findByText(shown)).toBeVisible();
+      expect(screen.getAllByText(shown)).toHaveLength(1);
+      expect(screen.queryByText("Couldn't save gateway.label")).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
       expect(within(dialog).getByRole("textbox")).toHaveValue("mac-2");
       expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     },
   );
 
-  it("a Retry left from a refused save sends nothing while the dialog is open, and the dialog's own Save still sends", async () => {
-    const row = settingsRow({
-      apply: "restart",
-      key: "gateway.label",
-      kind: "string",
-      running: "mac-1",
-      saved: "mac-1",
-    });
+  it("the error leaves with Cancel, and a later successful save shows no error", async () => {
     let refuse = true;
     const { calls, user } = renderConsole({
       path: "/settings",
       routes: {
-        "/v1/settings": { body: settingsAnswer([row]) },
+        "/v1/settings": { body: settingsAnswer([labelRow]) },
         "PATCH /v1/settings": () =>
-          refuse
-            ? { body: { error: { code: "BAD_REQUEST", message: "locked" } }, status: 400 }
-            : { body: { ...settingsAnswer([row]), removed: [] } },
+          refuse ? refusal("locked") : { body: { ...settingsAnswer([labelRow]), removed: [] } },
       },
     });
+    const edit = async () => {
+      await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
+      const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
+      await paste(user, within(dialog).getByRole("textbox"), "mac-2");
+      return dialog;
+    };
 
-    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
-    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
-    await paste(user, within(dialog).getByRole("textbox"), "mac-2");
+    let dialog = await edit();
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    const retry = await within(
-      await screen.findByRole("region", { name: "Notifications" }),
-    ).findByText("Retry", { exact: true });
+    expect(await within(dialog).findByText("locked")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
+    expect(screen.queryByText("locked")).toBeNull();
+
+    dialog = await edit();
+    expect(within(dialog).queryByText("locked")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("locked")).toBeVisible();
 
     refuse = false;
-    fireEvent.click(retry);
-    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
-
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
-    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(2);
+    expect((await screen.findAllByText("Saved gateway.label")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("locked")).toBeNull();
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(3);
   });
 
   it.each([

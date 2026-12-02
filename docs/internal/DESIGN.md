@@ -316,7 +316,8 @@ cards under a title with no actions or subtitle:
   its value. **Edit** opens a dialog (title the key, a line saying whether
   the change applies now, a field by kind, **Cancel**, **Use default** on a
   key the file holds, **Save**); it closes only on a saved change, so a
-  refusal keeps what was typed. A program key has **Copy** of its `simlock
+  refusal keeps what was typed and shows its message under the field, with no
+  toast. A program key has **Copy** of its `simlock
   config set` command and no Edit, and so have a worker's four fleet keys.
   A key that can cut the console off (`http.host`, `http.port`,
   `http.proxyAuth`, `http.enabled` ending false) asks in a confirm over the

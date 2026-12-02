@@ -20,8 +20,14 @@ export interface SettingEdit {
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
 
+// why: a write that was not made may carry the line to show under the field.
+export type SettingResult =
+  | { readonly made: true }
+  | { readonly made: false; readonly error?: string };
+
 export interface Settling {
   readonly edit: SettingEdit;
+  readonly error?: string;
   readonly busy: boolean;
   readonly submit: (input: SettingInput) => void;
   readonly cancel: () => void;
@@ -29,11 +35,11 @@ export interface Settling {
 
 // why: `work` runs while the dialog stays open, its button disabled and worded busy, as the
 // confirmer's does; it answers whether the write was made, and only then does the dialog close, so a
-// refusal leaves what was typed where it was.
+// refusal leaves what was typed where it was and its message under the field.
 export interface Settler {
   readonly settle: (
     edit: SettingEdit,
-    work: (input: SettingInput) => Promise<boolean>,
+    work: (input: SettingInput) => Promise<SettingResult>,
   ) => Promise<void>;
   readonly subscribe: (listener: () => void) => () => void;
   readonly snapshot: () => Settling | undefined;
@@ -54,12 +60,18 @@ export function createSettler(): Settler {
           set(undefined);
           resolve();
         };
-        const open = (busy: boolean): Settling => ({ busy, cancel, edit, submit });
+        const open = (busy: boolean, error?: string): Settling => ({
+          busy,
+          cancel,
+          edit,
+          ...(error === undefined ? {} : { error }),
+          submit,
+        });
         const submit = (input: SettingInput) => {
           set(open(true));
-          void work(input).then((done) => {
-            if (done) cancel();
-            else set(open(false));
+          void work(input).then((result) => {
+            if (result.made) cancel();
+            else set(open(false, result.error));
           });
         };
         set(open(false));
@@ -168,7 +180,13 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
             onType={setTyped}
             busy={settling.busy}
           />
-          {tried && "error" in checked ? <p className="setting-error">{checked.error}</p> : null}
+          {tried && "error" in checked ? (
+            <p className="setting-error">{checked.error}</p>
+          ) : settling.error === undefined ? null : (
+            <p className="setting-error" role="alert">
+              {settling.error}
+            </p>
+          )}
           <div className="confirm-actions">
             <Button variant="secondary" disabled={settling.busy} onClick={settling.cancel}>
               Cancel

@@ -3,7 +3,14 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { ApiClient, Fetch } from "../data/api";
 import type { Preferences } from "../data/preferences";
 import type { Session } from "../data/session";
-import type { ConfirmSpec, EnrolInput, SettingEdit, SettingInput, ToastSpec } from "../ds";
+import type {
+  ConfirmSpec,
+  EnrolInput,
+  SettingEdit,
+  SettingInput,
+  SettingResult,
+  ToastSpec,
+} from "../ds";
 import type { ItemAction } from "../model/actions";
 
 interface ConsoleServices {
@@ -24,7 +31,7 @@ interface ConsoleServices {
   // dialog closes only then.
   readonly setting: (
     edit: SettingEdit,
-    submit: (input: SettingInput) => Promise<boolean>,
+    submit: (input: SettingInput) => Promise<SettingResult>,
   ) => Promise<void>;
 }
 
