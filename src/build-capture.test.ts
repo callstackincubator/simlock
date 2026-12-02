@@ -216,7 +216,8 @@ describe("scripts/build-capture.mjs", () => {
       const compiler = join(repo, "dist", "jail", "simlock-jail");
       const profile = join(repo, "dist", "jail", "profile.sb");
 
-      run("");
+      const noXcrun = run("");
+      expect(noXcrun.stdout + noXcrun.stderr).toMatch(/the simulator jail will be unavailable/iu);
       expect(existsSync(library)).toBe(false);
       expect(existsSync(compiler)).toBe(false);
       expect(existsSync(profile)).toBe(false);
@@ -247,6 +248,19 @@ describe("scripts/build-capture.mjs", () => {
       expect(intelSliceFailed.stdout + intelSliceFailed.stderr).toMatch(
         /the simulator jail's profile compiler will be unavailable/iu,
       );
+    },
+  );
+
+  it.skipIf(process.platform === "darwin")(
+    "builds no simulator jail and says nothing about Xcode when the host is not a Mac",
+    () => {
+      const repo = scratchRepo("the real server", sha256("the real server"));
+      const result = spawnSync(process.execPath, [join(repo, "scripts", "build-capture.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: fakeXcrun(repo) },
+      });
+      expect(existsSync(join(repo, "dist", "jail"))).toBe(false);
+      expect(result.stdout + result.stderr).not.toMatch(/xcode/iu);
     },
   );
 });
