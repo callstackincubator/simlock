@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,7 +34,13 @@ function scratch(): string {
       "esac",
     ].join("\n"),
   );
-  fake("real-xcodebuild", 'echo "xcodebuild $*" >> "$FAKE_LOG"');
+  fake(
+    "real-xcodebuild",
+    [
+      'echo "xcodebuild $*" >> "$FAKE_LOG"',
+      'echo "$SIMCTL_CHILD_SIMLOCK_JAIL_DIR" > "$FAKE_LOG.keys"',
+    ].join("\n"),
+  );
   const scripts = jailScripts({
     jailRoot: "/home/.simlock/jail",
     library: "/pkg/dist/jail/libsimlock-jail.dylib",
@@ -55,10 +61,16 @@ function run(
   script: "xcrun" | "xcodebuild",
   args: readonly string[],
   env: Record<string, string> = {},
-): { code: number | null; stderr: string; log: string[] } {
+): {
+  code: number | null;
+  stderr: string;
+  log: string[];
+  keysSeenByXcodebuild: string | undefined;
+} {
   const base = scratch();
   const log = join(base, "log");
   writeFileSync(log, "");
+  const keysFile = `${log}.keys`;
   const result = spawnSync(join(base, "bin", script), args, {
     encoding: "utf8",
     env: { FAKE_LOG: log, FAKE_STATE: "Shutdown", FAKE_UDID: udid, PATH: "/usr/bin:/bin", ...env },
@@ -67,6 +79,7 @@ function run(
     code: result.status,
     log: readFileSync(log, "utf8").split("\n").filter(Boolean),
     stderr: result.stderr,
+    keysSeenByXcodebuild: existsSync(keysFile) ? readFileSync(keysFile, "utf8").trim() : undefined,
   };
 }
 
@@ -197,5 +210,9 @@ describe("a sandboxed worker's xcrun and xcodebuild scripts (ADR 0103, I17)", ()
     expect(outcome.code).toBe(code);
     expect(outcome.log).toEqual(log);
     if (code !== 0) expect(outcome.stderr).toContain("boot broke");
+    // why: the real xcodebuild starts the test runner in the simulator and must not carry the jail's keys there.
+    expect(outcome.keysSeenByXcodebuild).toBe(
+      log.some((line) => line.startsWith("xcodebuild")) ? "" : undefined,
+    );
   });
 });

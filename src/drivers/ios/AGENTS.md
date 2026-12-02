@@ -26,6 +26,14 @@ Resolve and boot:
 - Volume (`ios.simulator.audio: false`): apps play at volume 0. A baseline source is not silenced.
 - Window (`ios.simulator.headless: false`): DeviceHub is opened in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing: Simulator.app is then opened, detached. It overrides clipboard isolation.
 
+Sandbox (ADR 0103, `ios.sandbox.enabled`; off, nothing here runs):
+
+- Only a lease boot (prepare, recovery, reboot before a grant) is sandboxed: it carries the jail's two `SIMCTL_CHILD_` keys and is checked after `bootstatus`. A seed's throwaway and a settle copy are not, and are never leased.
+- The driver refuses to start (`SandboxRejectedError`, `driver.sandbox-rejected`) on a Mac, macOS, Xcode or device set the sandbox was not checked on, so `default` is refused whatever `headless` says. Android starts.
+- A failed check shuts the simulator down and fails the boot. `listManaged` marks a running simulator `sandboxed: false` only when its check exits 1; a check that cannot run leaves it unmarked.
+- `destroy` lists the processes running from the device folder before the delete and kills those left after it: a copy of `launchd_sim` there keeps Apple's signature.
+- `xcrun` and `xcodebuild` scripts in `<home>/jail/bin` are rewritten at every start; agent-device's simulator daemon finds them first on `PATH` (`agentDeviceEnvironment`).
+
 Seeds (ADR 0061):
 
 - A simulator is a clone of its kind's seed. A seed is known by its `ios_source_data` row, never by name, and lives in the sources set: `sources` in the owned set, an owned root of its own under `default`. It is in no `listManaged` or `simlock simctl list`.

@@ -539,11 +539,9 @@ describe("LeaseHealthMonitor", () => {
     await flush();
 
     expect(harness.releaseCalls).toEqual([bare.lease.id]);
-    const failed = harness.eventBus
-      .replay()
-      .filter((event) => event.event === "device.recovery-failed");
-    expect(failed).toHaveLength(1);
-    expect(failed[0]).toMatchObject({
+    const events = healthEvents(harness.eventBus);
+    expect(events.map((event) => event.event)).toEqual(["device.recovery-failed"]);
+    expect(events[0]).toMatchObject({
       payload: { attempts: 0, deviceId: bare.device.id, reason: "unsandboxed" },
     });
     expect(makeReadyCalls(harness.driver)).toBe(0);
