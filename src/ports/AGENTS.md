@@ -46,6 +46,10 @@ Windows:
 
 - No directory guards a pipe. The default pipe ACL lets other accounts only read, and a client
   needs read and write.
+- A detached, file-logged child under `conhost.exe --headless` (every one but a batch file) never
+  gets `"ignore"` for stdin: conhost exits at once on the NUL device (#1920), so it gets
+  `HeadlessStdin`'s pipe pair. The pair opens after the process's first runner is built, so an
+  early `spawn` throws `HeadlessStdinError` with `pending` set: retry it.
 
 ## Adding an external API
 

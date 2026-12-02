@@ -132,6 +132,48 @@ describe("simlockDevices", () => {
     }
   });
 
+  it("refuses a bad url by its reason, without the username and password the url carries", () => {
+    const notHttp = "simlockDevices: url must be an http(s) URL of the simlock gateway or worker";
+    const endsInV1 = "simlockDevices: url must not end in /v1";
+    const cases: [url: unknown, reason: string][] = [
+      ["https://robot:hunter2@farm.example/v1", endsInV1],
+      ["https://robot:hunter2@farm.example/v1//", endsInV1],
+      ["https://hunter2@farm.example/v1", endsInV1],
+      ["https://robot:p@hunter2@farm.example/v1", endsInV1],
+      ["https:robot:hunter2@farm.example/v1", endsInV1],
+      ["https:\\\\robot:hunter2@farm.example/v1", endsInV1],
+      [" ht\ttps://robot:hunter2@farm.example/v1", endsInV1],
+      ["ftp://robot:hunter2@farm.example", notHttp],
+      ["robot:hunter2@farm.example", notHttp],
+      ["robot:p@hunter2@farm.example", notHttp],
+      ["hunter2@farm.example", notHttp],
+      ["https://robot:hunter2@farm.example:port", notHttp],
+      ["https://robot:p/hunter2@farm.example", notHttp],
+      ["https://robot:p\nhunter2@", notHttp],
+      [new URL("https://robot:hunter2@farm.example"), notHttp],
+    ];
+    const refusals = cases.map(([url]) => {
+      let message = "accepted";
+      try {
+        call({ url });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      return {
+        url,
+        reason: message.split(/[;,.] /u)[0],
+        printed: ["robot", "hunter2"].filter((secret) => message.includes(secret)),
+      };
+    });
+    expect(refusals).toEqual(cases.map(([url, reason]) => ({ url, reason, printed: [] })));
+    expect(() => call({ url: "ftp://robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "ftp://farm.example"`,
+    );
+    expect(() => call({ url: "robot:hunter2@farm.example" })).toThrow(
+      `${notHttp}; got "farm.example"`,
+    );
+  });
+
   it("picks the run id from `runId`, then `SIMLOCK_RUN` (empty is unset), then GitHub Actions' own run, else none, and refuses a `runId` or `SIMLOCK_RUN` outside the run id rule", () => {
     const actions = { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" };
     const accepted: [Record<string, unknown>, Record<string, string>, string | undefined][] = [
