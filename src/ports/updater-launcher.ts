@@ -14,6 +14,7 @@ interface LaunchBase {
   readonly logPath: string;
 }
 
+/** why: ADR 0042: install `to` over `from`, then start the role's daemon again, rolling back when it does not start. */
 export interface UpdateLaunch extends LaunchBase {
   readonly restart?: undefined;
   readonly from: string;
