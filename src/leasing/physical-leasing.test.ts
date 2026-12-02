@@ -32,7 +32,7 @@ const virtualRequest = {
   platform: "ios",
 } as const satisfies DeviceRequest;
 
-function config(leaseOverrides: object = {}): TestEngineConfig {
+function config(leaseOverrides: object = {}, warmPoolEnabled = false): TestEngineConfig {
   return {
     android: { virtualDevices: true },
     devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
@@ -71,7 +71,7 @@ function config(leaseOverrides: object = {}): TestEngineConfig {
       },
     },
     warmPool: {
-      enabled: false,
+      enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
       reserveRunning: { android: 0, ios: 0 },
@@ -89,6 +89,7 @@ function config(leaseOverrides: object = {}): TestEngineConfig {
 async function createHarness(
   options: {
     readonly reclaimEstimateMs?: number;
+    readonly warmPoolEnabled?: boolean;
     readonly lease?: { readonly maxPerRequester?: MaxPerRequester };
   } = {},
 ) {
@@ -112,7 +113,7 @@ async function createHarness(
   const engine = createTestEngine({
     ...wiring,
     clock,
-    config: config(options.lease),
+    config: config(options.lease, options.warmPoolEnabled),
     drivers: [driver],
     eventBus: bus,
     idGenerator: { generate: () => `request-${nextId++}` },
@@ -967,8 +968,8 @@ function holdDecisions(harness: Harness): () => Promise<void> {
 }
 
 describe("createLeasing: waking the queue", () => {
-  it("drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
-    const harness = await createHarness({ reclaimEstimateMs: 34_000 });
+  it("with the pool on drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
+    const harness = await createHarness({ reclaimEstimateMs: 34_000, warmPoolEnabled: true });
     await harness.engine.request(virtualRequest, asking("holder"));
     const holding = harness.registry.snapshot.devices[0];
     if (holding === undefined) throw new Error("no device");

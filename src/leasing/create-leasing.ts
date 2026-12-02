@@ -37,7 +37,9 @@ import { PhysicalDeviceWatcher } from "./physical-device-watcher.js";
 import { type LeaseRequestOptions, WaitQueue } from "./wait-queue.js";
 import { errorMessage } from "../shared/index.js";
 
-export type LeasingConfig = Pick<Config, "health" | "lease">;
+export type LeasingConfig = Pick<Config, "health" | "lease"> & {
+  readonly warmPool: Pick<Config["warmPool"], "enabled">;
+};
 
 export interface LeasingOptions {
   readonly clock: Clock;
@@ -156,6 +158,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
     store: registry,
   });
   const acquisition: LeaseAcquisitionCoordinator = new LeaseAcquisitionCoordinator({
+    warmPoolEnabled: options.config.warmPool.enabled,
     baselines: core.baselines,
     catalog: core.drivers,
     claims: core.claims,
