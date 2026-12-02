@@ -35,7 +35,8 @@ export interface ItemAction {
     | "force-update"
     | "remove-phone"
     | "enrol-phone"
-    | "save-setting";
+    | "save-setting"
+    | "restart-daemon";
   readonly itemKey: string;
   readonly label: string;
   readonly danger: boolean;
@@ -522,5 +523,29 @@ export function settingWrite(
     ...write,
     body: { [edit.key]: "useDefault" in input ? null : input.value },
     ...(confirm === undefined ? {} : { confirm }),
+  };
+}
+
+// why: ADR 0099 §6: a restart keeps the leases and fails the requests still waiting, which the
+// confirm says; the console reconnects by itself once the daemon is back.
+export function restartAction(): ItemAction {
+  return {
+    confirm: {
+      body: "Leases are kept. Lease requests still waiting fail and must be sent again.",
+      busy: "Restarting…",
+      confirm: "Restart daemon",
+      title: "Restart the daemon?",
+    },
+    danger: false,
+    failure: "Couldn't restart the daemon",
+    id: "restart-daemon",
+    itemKey: "daemon/restart",
+    label: "Restart daemon",
+    method: "POST",
+    path: "/v1/restart",
+    success: {
+      description: "The console reconnects when it is back.",
+      title: "Restarting the daemon",
+    },
   };
 }

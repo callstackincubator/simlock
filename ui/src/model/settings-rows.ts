@@ -1,7 +1,13 @@
 // why: the Daemon card's rows as the page draws them, built from `GET /v1/settings`; the daemon
 // owns what a key is, this only words it and decides what the operator may do with it.
 import type { SettingsRow } from "../../../src/contract/index";
-import type { ActionConfirm, ItemAction, SettingEditSpec, SettingInput } from "./actions";
+import {
+  type ActionConfirm,
+  type ItemAction,
+  restartAction,
+  type SettingEditSpec,
+  type SettingInput,
+} from "./actions";
 
 export interface SettingsAnswer {
   readonly rows: readonly SettingsRow[];
@@ -156,6 +162,9 @@ export interface SettingsView {
   readonly fileProblem?: string;
   // why: a waiting `http.*` change moves or stops the console, so the page says where it will be.
   readonly httpNote?: string;
+  // why: a restart is offered while a saved change waits for it, and not while the file does not
+  // load, for the daemon would stop and not come back.
+  readonly restart?: ItemAction;
 }
 
 export function settingsView(answer: SettingsAnswer): SettingsView {
@@ -170,6 +179,9 @@ export function settingsView(answer: SettingsAnswer): SettingsView {
               ? "After the restart, HTTP is off and this console stops."
               : `After the restart, the console is at ${answer.consoleUrl}.`,
         }
+      : {}),
+    ...(answer.fileProblem === undefined && answer.rows.some((row) => row.pending)
+      ? { restart: restartAction() }
       : {}),
     rows: settingRows(answer.rows),
   };

@@ -896,6 +896,7 @@ describe("Restart daemon", () => {
     const { events, user } = renderConsole({
       path: "/settings",
       routes: {
+        "/v1/healthz": { body: { ok: true } },
         "/v1/settings": () => ({
           body: settingsAnswer([
             restarted ? waiting({ pending: false, running: "debug", saved: "debug" }) : waiting(),

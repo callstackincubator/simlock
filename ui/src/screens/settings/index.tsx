@@ -13,6 +13,7 @@ import {
   type ConsoleSettings,
   useConsoleSettings,
   type SettingRowView,
+  type SettingsView,
   useCopySetCommand,
   useDaemonSettings,
 } from "../../state/settings";
@@ -35,6 +36,9 @@ export function SettingsScreen() {
       edit={(row) => {
         if (row.edit !== undefined) void run(row.edit);
       }}
+      restart={(view) => {
+        if (view.restart !== undefined) void run(view.restart);
+      }}
     />
   );
 }
@@ -44,12 +48,18 @@ export function SettingsBody(props: {
   readonly daemon: DaemonSettings;
   readonly copy: (key: string, value: string) => void;
   readonly edit: (row: SettingRowView) => void;
+  readonly restart: (view: SettingsView) => void;
 }) {
   return (
     <Page title="Settings">
       <div className="settings-stack">
         <ConsoleCard settings={props.console} />
-        <DaemonCard daemon={props.daemon} edit={props.edit} copy={props.copy} />
+        <DaemonCard
+          daemon={props.daemon}
+          edit={props.edit}
+          copy={props.copy}
+          restart={props.restart}
+        />
       </div>
     </Page>
   );
@@ -118,8 +128,9 @@ function DaemonCard(props: {
   readonly daemon: DaemonSettings;
   readonly edit: (row: SettingRowView) => void;
   readonly copy: (key: string, value: string) => void;
+  readonly restart: (view: SettingsView) => void;
 }) {
-  const { copy, daemon, edit } = props;
+  const { copy, daemon, edit, restart } = props;
   return (
     <Panel title="Daemon">
       <p className="muted settings-note">
@@ -138,6 +149,9 @@ function DaemonCard(props: {
               )}
               {view.httpNote === undefined ? null : (
                 <p className="muted settings-note">{view.httpNote}</p>
+              )}
+              {view.restart === undefined ? null : (
+                <Button onClick={() => restart(view)}>Restart daemon</Button>
               )}
               <SettingsTable rows={view.rows} edit={edit} copy={copy} />
             </>

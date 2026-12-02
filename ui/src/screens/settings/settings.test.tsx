@@ -18,6 +18,7 @@ function render(daemon: Parameters<typeof SettingsBody>[0]["daemon"]): string {
       daemon={daemon}
       copy={() => undefined}
       edit={() => undefined}
+      restart={() => undefined}
     />,
   );
 }
