@@ -494,6 +494,7 @@ describe("the Daemon card's rows", () => {
         default: undefined,
         key: "gateway.alerts.destinations",
         kind: "json",
+        pending: true,
         running: undefined,
         saved: undefined,
         secret: true,
@@ -508,6 +509,16 @@ describe("the Daemon card's rows", () => {
         running: "/usr/bin/admit",
         saved: "/usr/bin/admit",
       }),
+      settingsRow({
+        apply: "restart",
+        default: undefined,
+        key: "http.proxyAuth",
+        kind: "json",
+        running: undefined,
+        saved: undefined,
+        secret: true,
+        set: false,
+      }),
     ];
     renderConsole({
       path: "/settings",
@@ -516,7 +527,7 @@ describe("the Daemon card's rows", () => {
     await screen.findByRole("table");
 
     const table = within(screen.getByRole("table"));
-    for (const section of ["idle", "log", "gateway"]) {
+    for (const section of ["idle", "log", "gateway", "http"]) {
       expect(table.getByText(section, { selector: "td" })).toBeVisible();
     }
     const idle = within(line("idle.shutdownAfterMs"));
@@ -536,7 +547,8 @@ describe("the Daemon card's rows", () => {
     const secret = within(line("gateway.alerts.destinations"));
     expect(secret.getByText("Set")).toBeVisible();
     expect(secret.queryByText(/^Saved:/)).toBeNull();
-    expect(secret.getByText("On restart")).toBeVisible();
+    expect(secret.getByText("Restart pending")).toBeVisible();
+    expect(within(line("http.proxyAuth")).getByText("Not set")).toBeVisible();
 
     const program = within(line("gateway.admission.command"));
     expect(
@@ -583,7 +595,9 @@ describe("the Daemon card of a worker joined to a fleet", () => {
       path: "/settings",
       routes: {
         "/v1/settings": {
-          body: settingsAnswer([settingsRow()], { fileProblem: "Unexpected token } in JSON" }),
+          body: settingsAnswer([settingsRow({ pending: true, saved: 600_000 })], {
+            fileProblem: "Unexpected token } in JSON",
+          }),
         },
       },
     });
