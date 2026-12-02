@@ -145,19 +145,36 @@ function hasLinkAbove(links: ReadonlyMap<string, string>, name: string): boolean
   return false;
 }
 
-/** why: the names of the links, by their path in the folder, that lead out of it once every link is followed; dropping one can change where another leads, so it runs until none is left. */
+// why: APFS and NTFS read two spellings that differ in case or Unicode form as one name, so links are compared folded, as the machine unpacking them would find them.
+function folded(path: string): string {
+  return path.normalize("NFD").toLowerCase().normalize("NFD");
+}
+
+/** why: the names of the links, by their path in the folder, that lead out of it once every link is followed; dropping one can change where another leads, so it runs until none is left. Names are compared folded, and two links whose names fold alike are both refused, as one would hide the other. */
 function escapingLinks(links: ReadonlyMap<string, string>): string[] {
-  const live = new Map(links);
+  const live = new Map<string, string>();
+  const original = new Map<string, string>();
   const escaping: string[] = [];
+  for (const [name, target] of links) {
+    const key = folded(name);
+    const twin = original.get(key);
+    if (twin !== undefined) {
+      escaping.push(name);
+      if (live.delete(key)) escaping.push(twin);
+      continue;
+    }
+    original.set(key, name);
+    live.set(key, folded(target));
+  }
   for (;;) {
     const bad = [...live].filter(
       ([name, target]) =>
         hasLinkAbove(live, name) || !linkStaysInside(live, posix.dirname(name), target),
     );
     if (bad.length === 0) return escaping;
-    for (const [name] of bad) {
-      live.delete(name);
-      escaping.push(name);
+    for (const [key] of bad) {
+      live.delete(key);
+      escaping.push(original.get(key) ?? key);
     }
   }
 }

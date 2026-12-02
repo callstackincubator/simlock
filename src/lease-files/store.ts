@@ -349,7 +349,7 @@ export class LeaseFolders {
       const replacedByRename =
         kind === "file" &&
         held === name &&
-        (await filesystem.lstat(join(folder, held))).kind === "file";
+        (await filesystem.lstat(join(folder, held)).catch(() => undefined))?.kind === "file";
       if (!replacedByRename) await filesystem.rm(join(folder, held));
     }
   }

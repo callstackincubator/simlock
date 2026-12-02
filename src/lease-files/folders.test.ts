@@ -192,6 +192,21 @@ describe("a folder put to a lease's files", () => {
         ]),
         message: `a/victim ${linkOut}`,
       },
+      {
+        body: tarOf([
+          { linkname: "..", name: "x/B", type: "symlink" },
+          { linkname: "x/b/..", name: "A", type: "symlink" },
+          { linkname: ".", name: "a/victim", type: "symlink" },
+        ]),
+        message: `A ${linkOut}`,
+      },
+      {
+        body: tarOf([
+          { linkname: "é", name: "e\u0301", type: "symlink" },
+          { linkname: "../x", name: "\u00e9", type: "symlink" },
+        ]),
+        message: `e\u0301 ${linkOut}`,
+      },
       unsafe(
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",
@@ -329,6 +344,19 @@ describe("a folder put to a lease's files", () => {
     expect((await filesystem.readdir(await at())).sort()).toEqual(["A.TXT", "b.txt"]);
     expect(await filesystem.readFile(await at("A.TXT"))).toBe("new");
     expect(await filesystem.readFile(await at("b.txt"))).toBe("now a file");
+
+    // why: a DELETE between the listing and the clearing removes the entry, and the put still lands.
+    const lstat = filesystem.lstat.bind(filesystem);
+    let looks = 0;
+    vi.spyOn(filesystem, "lstat").mockImplementation(async (path) => {
+      // why: the first look is the listing's, the second is the clearing's.
+      looks += path.endsWith("/b.txt") ? 1 : 0;
+      if (looks === 2) await filesystem.rm(path);
+      return lstat(path);
+    });
+    const raced = await put("b.txt", "after the race", "file");
+    expect(raced.status).toBe(201);
+    expect(await filesystem.readFile(await at("b.txt"))).toBe("after the race");
   });
 
   it("is refused when the disk is low, when no byte arrives for 330 s, or when the lease ends during it, and nothing of it stays", async () => {
