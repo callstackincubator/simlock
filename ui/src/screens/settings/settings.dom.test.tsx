@@ -370,3 +370,42 @@ describe("a Daemon setting the daemon does not save", () => {
     expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
   });
 });
+
+describe("Use default", () => {
+  it("on an inFile row sends null and closes the dialog, and is absent on another", async () => {
+    const inFile = settingsRow({
+      default: 1_800_000,
+      inFile: true,
+      running: 60_000,
+      saved: 60_000,
+    });
+    const other = settingsRow({ key: "idle.deleteAfterMs", inFile: false });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([inFile, other]) },
+        "PATCH /v1/settings": {
+          body: {
+            ...settingsAnswer([{ ...inFile, inFile: false, running: 1_800_000 }, other]),
+            removed: [],
+          },
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit idle.deleteAfterMs" }));
+    const absent = await screen.findByRole("dialog", { name: "idle.deleteAfterMs" });
+    expect(within(absent).queryByRole("button", { name: "Use default" })).toBeNull();
+    await user.click(within(absent).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Edit idle.shutdownAfterMs" }));
+    const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
+    await user.click(within(dialog).getByRole("button", { name: "Use default" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
+      { "idle.shutdownAfterMs": null },
+    ]);
+  });
+});
