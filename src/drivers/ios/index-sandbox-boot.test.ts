@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeProcessTable, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { DriverCrashError } from "../../core/index.js";
+import {
+  FakeClock,
+  FakeProcessTable,
+  MemoryFilesystem,
+  ScriptedProcessRunner,
+} from "../../ports/index.js";
 import {
   baseProfile,
+  bootScript,
   catalogListed,
   checkCall,
   compileValues,
@@ -87,4 +94,86 @@ describe("a sandboxed worker's lease boot (ADR 0103 section 1)", () => {
     });
     expect(env("bootstatus")).toBeUndefined();
   });
+
+  const notSandboxed = "the sandbox did not take on";
+  const shutdown = simctl("shutdown", udid).args;
+
+  it.each([
+    [
+      "check exits 1",
+      { check: { code: 1, stderr: "simlock-jail: not sandboxed: 501\n" } },
+      `${notSandboxed} ${udid}: simlock-jail: not sandboxed: 501`,
+      true,
+      true,
+    ],
+    [
+      "the root is gone by the check",
+      { check: { code: 1, stderr: "simlock-jail: no process 500\n" } },
+      `${notSandboxed} ${udid}: simlock-jail: no process 500`,
+      true,
+      true,
+    ],
+    [
+      "no launchd_sim in the process table",
+      { lsof: "none", table: [] },
+      `${notSandboxed} ${udid}: no launchd_sim found`,
+      true,
+      true,
+    ],
+    [
+      "a launchd_sim whose program is another file",
+      { lsof: { ...done("p500\nftxt\nn/tmp/launchd_sim\n") }, check: { code: 0 } },
+      `${notSandboxed} ${udid}: no launchd_sim found`,
+      true,
+      true,
+    ],
+    [
+      "lsof fails for the candidate",
+      { lsof: done("", 1, "lsof: bad") },
+      `${notSandboxed} ${udid}: no launchd_sim found`,
+      true,
+      true,
+    ],
+    [
+      "simlock-jail past 10 s",
+      { check: { hangs: true } },
+      `${notSandboxed} ${udid}: simlock-jail did not answer in 10 s`,
+      true,
+      true,
+    ],
+    [
+      "compile exits 65",
+      { compile: done("", 65, "profile.sb:3: syntax error\nmore\n") },
+      `could not compile the sandbox for ${udid}: profile.sb:3: syntax error`,
+      false,
+      false,
+    ],
+  ] as const)(
+    "prepare, %s: the boot fails with its message, a simulator the sandbox did not take is shut down, and a failed compile boots nothing",
+    async (_case, stages, message, booted, shutDown) => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      if ("table" in stages) table.set(stages.table);
+      const clock = new FakeClock();
+      const runner = new ScriptedProcessRunner(bootScript(stages as never));
+      const driver = await startSandboxed(runner, { clock, processTable: table }, filesystem);
+
+      const ready = driver
+        .makeReady({ address: udid, deviceId: udid, driverData }, prepareFull)
+        .catch((error: unknown) => error);
+      if (_case === "simlock-jail past 10 s") {
+        for (let tick = 0; tick < 200; tick += 1) await Promise.resolve();
+        clock.advance(10_000);
+      }
+      const error = await ready;
+
+      expect(error).toBeInstanceOf(DriverCrashError);
+      expect((error as Error).message).toBe(message);
+      const argv = runner.calls.map((call) => call.args);
+      expect(argv.some((args) => args.includes("boot"))).toBe(booted);
+      expect(argv.some((args) => args.join(" ") === shutdown.join(" "))).toBe(shutDown);
+    },
+  );
 });

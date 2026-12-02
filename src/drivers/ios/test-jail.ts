@@ -7,6 +7,7 @@ import {
   ScriptedProcessRunner,
   type Filesystem,
   type ProcessResult,
+  type ScriptedProcessExpectation,
 } from "../../ports/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -163,4 +164,44 @@ export function checkCall(code = 0, stderr = "", ...pids: readonly number[]) {
     },
     result: done("", code, stderr),
   };
+}
+
+/** why: the calls of one sandboxed prepare boot up to where a case ends: the compile, the boot, then the root lookup and the check. */
+export function bootScript(
+  stages: {
+    readonly compile?: ProcessResult;
+    readonly lsof?: ProcessResult | "none";
+    readonly check?: { readonly code?: number; readonly stderr?: string; readonly hangs?: true };
+  } = {},
+) {
+  const { compile = done(), lsof, check = {} } = stages;
+  const calls: ScriptedProcessExpectation[] = [
+    ...platformCalls(),
+    { match: simctl("rename", udid, driverData.name) },
+    catalogListed(),
+    {
+      match: { command: "xcode-select", args: ["-p"] },
+      result: done(`${xcodeContents}/Developer\n`),
+    },
+    {
+      match: {
+        command: `${jailDirectory}/simlock-jail`,
+        args: ["compile", `${jailFolder}/profile.sb`, `${jailFolder}/profile`, ...compileValues()],
+      },
+      result: compile,
+    },
+  ];
+  if (compile.code !== 0) return calls;
+  calls.push(
+    { match: simctl("boot", udid) },
+    { match: simctl("bootstatus", udid, "-b") },
+    { match: simctl("listapps", udid) },
+  );
+  if (lsof === "none") return calls;
+  calls.push(lsof === undefined ? lsofCalls(500) : { ...lsofCalls(500), result: lsof });
+  calls.push({
+    ...checkCall(check.code ?? 0, check.stderr ?? ""),
+    ...(check.hangs === true ? { hangs: true } : {}),
+  });
+  return calls;
 }
