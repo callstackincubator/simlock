@@ -15,6 +15,7 @@ export interface SettingEdit {
   readonly kind: "boolean" | "number" | "string" | "enum" | "json";
   readonly values: readonly string[];
   readonly canDefault: boolean;
+  readonly secret: boolean;
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
@@ -183,7 +184,7 @@ export function SettingDialog({ settling }: { readonly settling: Settling }) {
             ) : null}
             <Button
               variant="primary"
-              disabled={settling.busy}
+              disabled={settling.busy || (edit.secret && typed.trim() === "")}
               onClick={() => {
                 setTried(true);
                 if ("value" in checked) settling.submit({ value: checked.value });

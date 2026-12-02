@@ -70,6 +70,7 @@ function editAction(row: SettingsRow): ItemAction {
     initial: initialOf(row),
     key: row.key,
     kind: row.kind,
+    secret: row.secret,
     title: row.key,
     values: row.values ?? [],
   };

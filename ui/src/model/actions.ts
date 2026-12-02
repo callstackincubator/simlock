@@ -71,6 +71,8 @@ export interface SettingEditSpec {
   readonly values: readonly string[];
   // why: a row the file holds can go back to the default; any other already is.
   readonly canDefault: boolean;
+  // why: a secret is never shown, so its field starts empty and an empty one is not a value to send.
+  readonly secret: boolean;
   readonly initial: string;
   readonly check: (typed: string) => { readonly value: unknown } | { readonly error: string };
 }
