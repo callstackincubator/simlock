@@ -327,7 +327,6 @@ export class Seeds {
     const settledUdid = cloned.stdout.trim();
     made.settledUdid = settledUdid;
     this.#sources.setUdid(settleId, settledUdid);
-    await this.#dropLaunchServicesDatabase(this.#sourcesSet, settledUdid);
     const lineage = [copy.toUpperCase(), ...quick.lineage];
     const files = await this.#recordFiles(settledUdid, lineage);
     const sizeBytes = await this.#sizeOf(settledUdid);
@@ -811,20 +810,6 @@ export class Seeds {
     } catch {
       // why: a size that cannot be counted leaves the seed `ready` with no size; `doctor` then leaves it out.
       return undefined;
-    }
-  }
-
-  /**
-   * why: `simctl clone` keeps the LaunchServices database, which records each app (system apps
-   * included) by its absolute path under the original device's folder; a copy then uses the
-   * original's data, or fails once that folder is gone. Dropped from every clone before its first
-   * boot, LaunchServices rebuilds it from the clone's own container folders (ADR 0061 §3).
-   */
-  async #dropLaunchServicesDatabase(setPath: string, udid: string): Promise<void> {
-    const folder = join(setPath, udid, "data", "var", "db", "lsd");
-    if (!(await this.#filesystem.exists(folder))) return;
-    for (const entry of await this.#filesystem.readdir(folder)) {
-      if (LAUNCH_SERVICES_DATABASE.test(entry)) await this.#filesystem.rm(join(folder, entry));
     }
   }
 

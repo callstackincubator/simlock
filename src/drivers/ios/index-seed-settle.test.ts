@@ -208,11 +208,14 @@ describe("IosSimctlDriver settleSeed", () => {
       const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
       await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
+      const databaseBytes = appDatabaseBytes(
+        Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1"),
+      );
       if (noDatabase !== true) {
         await plantBytes(
           filesystem,
           `${world.sourcesSet}/${settledUdid}/${csstore}`,
-          appDatabaseBytes(Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1")),
+          databaseBytes,
         );
       }
       await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
@@ -284,7 +287,7 @@ describe("IosSimctlDriver settleSeed", () => {
       await expect(settle, label).resolves.toEqual({
         reason,
         settledAfterMs,
-        sizeBytes: 5,
+        sizeBytes: 5 + (noDatabase === true ? 0 : databaseBytes.length),
         sourceId: "device-1",
       });
       expect(
