@@ -89,6 +89,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       ...scope,
       deviceKey: "device-key-1",
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
 
@@ -99,6 +100,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(plain)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
   });
@@ -114,6 +116,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(rig)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
   });
@@ -209,6 +212,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(expiring)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atRelease).toEqual([expiringBefore]);
@@ -222,6 +226,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(operator)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atOperatorRelease).toEqual([operatorBefore]);
@@ -240,6 +245,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
     expect(releasesReceived(lost)[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(atLostRelease).toEqual([lostBefore]);
@@ -281,6 +287,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       expect(releasesReceived(rig).at(-1)?.params).toEqual({
         ...scope,
         leaseId: hex(1),
+        session: `${leaseTenant(principals.one, 1)}:lease`,
         tenantId: leaseTenant(principals.one, 1),
       });
     },
@@ -392,6 +399,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       clientId: "client-1",
       leaseId: hex(1),
       runId: "run-1",
+      session: `${leaseTenant(principals.one, 1)}:lease`,
       tenantId: leaseTenant(principals.one, 1),
     });
     expect(byLease.get(hex(2))).toEqual({
@@ -399,6 +407,7 @@ describe("simlock ending a simlock lease ends the agent-device session first", (
       clientId: "client-2",
       leaseId: hex(2),
       runId: "run-2",
+      session: `${leaseTenant(principals.one, 2)}:lease`,
       tenantId: leaseTenant(principals.one, 2),
     });
   });
