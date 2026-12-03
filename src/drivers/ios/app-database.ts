@@ -4,7 +4,7 @@ import { DriverCrashError } from "../../core/index.js";
 import type { Filesystem, Logger } from "../../ports/index.js";
 import { readRange } from "./lineage-files.js";
 
-/** why: ADR 0104 §2, I1: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */
+/** why: ADR 0104 §2: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */
 const HEADER_BYTES = 100;
 const MAGIC = "bdsl";
 const CHECKSUM_OFFSET = 6;
@@ -21,7 +21,7 @@ interface Checksums {
   readonly stored: number;
 }
 
-/** why: the checksum rule of I1: the low 16 bits of the body's CRC, `0xE000` set when they are 0, 1 or 2; a file with another header is a format Simlock does not know. */
+/** why: the checksum rule (ADR 0104 §2): the low 16 bits of the body's CRC, `0xE000` set when they are 0, 1 or 2; a file with another header is a format Simlock does not know. */
 async function checksumsOf(filesystem: Filesystem, path: string): Promise<Checksums | undefined> {
   const { size } = await filesystem.stat(path);
   if (size < HEADER_BYTES) return undefined;
@@ -56,7 +56,7 @@ export async function writeAppDatabaseChecksum(
   await filesystem.writeAt(path, CHECKSUM_OFFSET, bytes);
 }
 
-/** why: the identity (`dev:ino`) of each app database in a simulator's folder, or undefined when the folder or a file cannot be read: a check that cannot look says nothing (B11). */
+/** why: the identity (`dev:ino`) of each app database in a simulator's folder, or undefined when the folder or a file cannot be read: a check that cannot look says nothing. */
 async function appDatabaseIdentities(
   filesystem: Filesystem,
   folder: string,
@@ -75,7 +75,7 @@ async function appDatabaseIdentities(
 }
 
 /**
- * why: B11: a kept database keeps its identity through the boot, and a rebuilt one does not,
+ * why: a kept database keeps its identity through the boot, and a rebuilt one does not,
  * so a runtime that refuses a kept database shows in the log, once, instead of in every lease's wait.
  */
 export class AppDatabaseWatch {

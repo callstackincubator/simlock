@@ -84,15 +84,15 @@ async function daemonLog(env: TestEnv): Promise<string> {
   return readFile(env.logPath, "utf8");
 }
 
-/** why: B11's line is the product's logged fallback when the simulator replaces a kept database at boot (about one cold boot in three on 2026-12-03, cause unknown), so the test prints it and never fails on it; B2's line is a real failure here. */
+/** why: the "simulator rebuilt the app database" line is the product's logged fallback when the simulator replaces a kept database at boot (about one cold boot in three on 2026-12-03, cause unknown), so the test prints it and never fails on it; the "is not kept" line is a real failure here. */
 async function expectNoNotKeptLine(env: TestEnv): Promise<void> {
   const log = await daemonLog(env);
   expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
   const rebuilt = REBUILT.exec(log)?.[0];
-  if (rebuilt !== undefined) console.log(`[ios-app-database] allowed: ${rebuilt} (B11)`);
+  if (rebuilt !== undefined) console.log(`[ios-app-database] allowed: ${rebuilt}`);
 }
 
-/** why: B11 logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon, and the first whose lease logged no B11 line is the kept side. */
+/** why: the "simulator rebuilt" line logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon, and the first whose lease logged no such line is the kept side. */
 async function keptSide(): Promise<{ env: TestEnv; keptStrings: Set<string> }> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     // why: a warm pool would grant a spare cloned before `breakChecksum`, so the "rebuilt" lease could be a second kept simulator.
@@ -139,7 +139,7 @@ async function seedDatabasePath(env: TestEnv): Promise<string> {
   }
 }
 
-/** why: the stored checksum at offset 6 is changed, so the rule no longer fits the file (B2, unknown format); the answer puts it back. */
+/** why: the stored checksum at offset 6 is changed, so the rule no longer fits the file (ADR 0104 §2: an unknown format); the answer puts it back. */
 async function breakChecksum(path: string): Promise<() => Promise<void>> {
   const original = await readFile(path);
   const broken = Buffer.from(original);

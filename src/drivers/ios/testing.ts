@@ -15,7 +15,7 @@ export interface PlantedSource {
   /** why: `null` is a source made before lineages were kept; absent is a lineage of no simulator. */
   readonly lineage?: readonly string[] | null;
   readonly savedWithoutLineage?: boolean;
-  /** why: `false` is a source saved before sources kept their app database (S1 null); absent is one saved by code that keeps it. */
+  /** why: `false` is a source saved before sources kept their app database (null in the row); absent is one saved by code that keeps it. */
   readonly keepsDatabase?: boolean;
   /** why: a seed saved after a copy of it settled (ADR 0090); absent is a quick seed. */
   readonly settled?: boolean;
