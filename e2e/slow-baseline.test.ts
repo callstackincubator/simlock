@@ -177,7 +177,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           );
           expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
           const grant = lease.json as { device: { address: string }; lease: { id: string } };
-          // why: a worker's `simlock adb` has no lease to aim at, and its adb server also lists the pool's spare emulator, so each call names the lease's serial.
+          // why: a worker's `simlock adb` has no lease to aim at, so each call names the lease's serial.
           const adbOn = (address: string, ...args: string[]) =>
             env.cli(["adb", "-s", address, ...args]);
           const written = await adbOn(
@@ -277,7 +277,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           expect(await fileText(second.address, "simlock-baseline.txt")).toBe("saved");
           expect(await fileText(second.address, "simlock-session.txt")).toBe("");
         } finally {
-          // why: the pool boots a spare emulator once a lease ends; teardown removes the home but kills no emulator, so one left running would join the next test's adb server.
+          // why: teardown removes the home but kills no emulator, so one left running would join the next test's adb server.
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })
             .catch(() => undefined);

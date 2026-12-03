@@ -198,6 +198,7 @@ export async function fakeWorkerContext<C>(name: string, config: C): Promise<Fak
         supportsEmulatorPort: () => false,
         connectEmulatorPort: () => Promise.reject(new Error("no device port in a fake context")),
       },
+      leaseUse: { hold: () => () => undefined, touch: () => undefined },
       inputs: {
         leaseInput: () =>
           Promise.resolve({

@@ -239,7 +239,7 @@ describe("Dispatcher: list.get requests and status.get waiting", () => {
         createdAt: firstAt + 5_000,
         id: expect.any(String),
         queuePosition: 2,
-        reason: "behind-earlier-request",
+        reason: "device-limit",
         requesterId: "agent-b",
         spec: IOS_REQUEST,
         stage: "queued",

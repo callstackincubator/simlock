@@ -21,9 +21,11 @@ import type { DaemonServer } from "./server.js";
 import { settleWithin } from "./test-relay-support.js";
 import {
   admin,
+  agent,
   daemons,
   definitions,
   directories,
+  ios,
   leaseAndRelease,
   prepare,
   servers,
@@ -353,5 +355,36 @@ describe("optional modules: beforeDeviceReclaim", () => {
     await vi.waitFor(() => expect(notes).toContain("driver destroy"));
 
     expect(notes).toEqual(["lease gone", "hook done", "driver destroy"]);
+  });
+});
+
+describe("optional modules: the lease use a worker module reports", () => {
+  it("reaches the lease's idle clock: a module's touch shows as lastUsedAt and its hold as inUse until it ends", async () => {
+    const alpha = fakeModule({ name: "alpha" });
+    const { clock, daemon } = await start({
+      modules: definitions(alpha),
+      on: ["alpha"],
+      overrides: { lease: { idleAfterMs: 600_000 } },
+    });
+    const grant = (await daemon.dispatch("lease.request", ios, agent)) as {
+      lease: { id: string };
+    };
+    const record = async () =>
+      (
+        (await daemon.dispatch("lease.get", { leaseId: grant.lease.id }, agent)) as {
+          lease: { inUse?: true; lastUsedAt?: number };
+        }
+      ).lease;
+    const { leaseUse } = alpha.contexts[0]!;
+    expect((await record()).lastUsedAt).toBeUndefined();
+
+    clock.advance(5_000);
+    leaseUse.touch(grant.lease.id);
+    expect((await record()).lastUsedAt).toBe(clock.now());
+
+    const end = leaseUse.hold(grant.lease.id);
+    expect((await record()).inUse).toBe(true);
+    end();
+    expect((await record()).inUse).toBeUndefined();
   });
 });

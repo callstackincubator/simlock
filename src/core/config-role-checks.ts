@@ -43,6 +43,25 @@ export function validateLeaseTtls(config: Config): void {
   }
 }
 
+/**
+ * why: ADR 0101 §1: the pool is off by default, so targets an operator wrote without `enabled`
+ * would silently stop filling; the one runtime signal is this warning, once per load.
+ */
+export function warnTargetsWithoutEnabled(
+  config: Config,
+  layers: readonly unknown[],
+  warn: Warn,
+): void {
+  const enabledSet = layers.some(
+    (layer) => asObject(asObject(layer)["warmPool"])["enabled"] !== undefined,
+  );
+  if (config.warmPool.targets.length > 0 && !enabledSet) {
+    warn(
+      "warmPool.targets is ignored: the warm pool is off by default and deprecated, and a later release removes it. Set warmPool.enabled to true to keep these targets until then.",
+    );
+  }
+}
+
 export function validateDeletedRetention(config: Config): void {
   if (config.devices.deletedRetentionMs < config.lease.requestRetentionMs) {
     throw invalidValue("devices.deletedRetentionMs", "at least lease.requestRetentionMs");

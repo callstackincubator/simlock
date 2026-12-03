@@ -140,6 +140,29 @@ describe("the Inbox view", () => {
     ).toBeVisible();
   });
 
+  it("shows a lease about to end idle under Heads-up, timed from its idle end", async () => {
+    const idle = ending("lease-idle", 3_600_000);
+    renderConsole({
+      path: "/inbox",
+      routes: {
+        "/v1/inbox": {
+          body: {
+            items: [
+              idle.condition === "ending"
+                ? { ...idle, lease: { ...idle.lease, idleDeadline: NOW + 45_000 } }
+                : idle,
+            ],
+          },
+        },
+      },
+    });
+
+    const headsUp = await screen.findByRole("region", { name: "Heads-up" });
+    expect(
+      within(headsUp).getByRole("link", { name: /tok_stub · dev_stub ends in 0:4\d/ }),
+    ).toBeVisible();
+  });
+
   it("reopens an item whose key holds a . at its address", async () => {
     const routes = {
       "/v1/inbox": { body: { items: [ending("wrk_a.lse_1", 4 * 60_000)] } },

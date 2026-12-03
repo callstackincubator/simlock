@@ -117,6 +117,7 @@ function config(options: EngineOptions): TestEngineConfig {
       maxRequestRecords: 10_000,
       maxPerRequester: 1,
       endWaitMs: END_WAIT_MS,
+      idleAfterMs: 0,
       ...options.lease,
     },
     capacity: {

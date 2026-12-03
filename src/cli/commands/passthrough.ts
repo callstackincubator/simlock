@@ -39,15 +39,22 @@ async function runPassthrough(
     await client.close();
     throw new Error("Tool passthrough is unavailable");
   }
-  let command;
+  // why: ADR 0094 §2: the daemon holds this requester's leases in use for as long as this connection stays open, so it closes only when the command has exited; with no agent session the requester is this process, which no later command shares, so none is sent.
+  const requesterId = environment.requesterIsProcess === true ? undefined : environment.requesterId;
   try {
-    command = await client.resolvePassthrough({ args: [...rest], tool });
-  } catch (error: unknown) {
-    throw await asUsageIfRefused(error);
+    const command = await client
+      .resolvePassthrough({
+        args: [...rest],
+        ...(requesterId === undefined ? {} : { requesterId }),
+        tool,
+      })
+      .catch(async (error: unknown) => {
+        throw await asUsageIfRefused(error);
+      });
+    return await run(command);
   } finally {
     await client.close();
   }
-  return run(command);
 }
 
 async function runRemotePassthrough(

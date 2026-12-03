@@ -286,7 +286,9 @@ describe("the core knows physical devices", () => {
 
   it("a warm target of one iPhone 15 Pro on 18.4 provisions a simulator; the target's report counts that simulator, not the physical record; its device.provisioned spec carries physical false", async () => {
     const target = { count: 1, model: PHYSICAL_MODEL, osVersion: PHYSICAL_OS, platform: "ios" };
-    const env = await startWith([READY], { config: { warmPool: { targets: [target] } } });
+    const env = await startWith([READY], {
+      config: { warmPool: { enabled: true, targets: [target] } },
+    });
 
     await waitFor(async () => (await named(env, "device.provisioned")).length > 0, {
       label: "the pool provisions a simulator",
@@ -314,7 +316,7 @@ describe("the core knows physical devices", () => {
     const env = await startWith([READY], {
       config: {
         limits: { ios: { maxDevices: 1, maxRunning: 8 } },
-        warmPool: { targets: [target] },
+        warmPool: { enabled: true, targets: [target] },
       },
     });
 
@@ -330,7 +332,7 @@ describe("the core knows physical devices", () => {
     const env = await startWith([READY], {
       config: {
         limits: { ios: { maxDevices: 8, maxRunning: 1 } },
-        warmPool: { targets: [target] },
+        warmPool: { enabled: true, targets: [target] },
       },
       simulators: [simulator],
     });

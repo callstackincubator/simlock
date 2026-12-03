@@ -1,6 +1,6 @@
 # 0051. Configured warm targets come first, and learning can be turned off
 
-- **Status:** Accepted
+- **Status:** Accepted; binds only a worker that turns the pool on, per 0101
 - **Date:** 2026-10-29
 - **Issue:** [PR #1009](https://github.com/callstackincubator/simlock/pull/1009)
 - **Narrows:** [ADR

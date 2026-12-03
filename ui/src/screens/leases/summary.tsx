@@ -88,6 +88,9 @@ export function LeaseSummaryPane({ summary }: { readonly summary: LeaseSummary }
                 {row.holderDisplay}
               </span>
               <span className="muted lease-list-sub">renewed {row.renewedAgo}</span>
+              {row.useLine === undefined ? null : (
+                <span className="muted lease-list-sub">{row.useLine}</span>
+              )}
               <span className="mono lease-held">{row.held}</span>
             </li>
           ))}

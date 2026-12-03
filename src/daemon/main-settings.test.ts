@@ -907,7 +907,7 @@ describe("settings.set on a worker", () => {
     await released.daemon.dispatch("cleanup.run", {}, operator);
     expect(stateOf(released, leasedThenReleased.id)).toBe("deleted");
 
-    const pooled = await createHarness({ liveSettings: true });
+    const pooled = await createHarness({ liveSettings: true, warmPool: { enabled: true } });
     const neverLeased = await seedReady(pooled);
     await pooled.engine.convergeRunningCapacity();
     const trigger = async () => {

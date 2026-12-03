@@ -15,6 +15,7 @@ export interface WorkerInputOptions {
   readonly name: string;
   readonly logger: Logger;
   readonly inputs: WorkerContext<unknown>["inputs"];
+  readonly leaseUse: WorkerContext<unknown>["leaseUse"];
   readonly registry: InputRegistry;
 }
 
@@ -36,6 +37,7 @@ export function createWorkerInput(options: WorkerInputOptions): WorkerInput {
   const link = createWorkerInputLink({
     clock: options.clock,
     inputs: options.inputs,
+    leaseUse: options.leaseUse,
     registry: options.registry,
   });
   return {
