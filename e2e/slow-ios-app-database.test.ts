@@ -79,7 +79,11 @@ async function expectNoNotKeptLine(env: TestEnv): Promise<void> {
 /** why: B11 logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon, and the first whose lease logged no B11 line is the kept side. */
 async function keptSide(): Promise<{ env: TestEnv; keptStrings: Set<string> }> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const env = await withDaemon({ driver: "real" });
+    // why: a warm pool would grant a spare cloned before `breakChecksum`, so the "rebuilt" lease could be a second kept simulator.
+    const env = await withDaemon({
+      configOverrides: { warmPool: { enabled: false } },
+      driver: "real",
+    });
     const kept = await lease(env);
     const keptStrings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
     await release(env, kept);
