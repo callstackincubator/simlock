@@ -23,7 +23,7 @@ export function leaseEndedByHost(): FrontReply {
   };
 }
 
-export const LEASE_IDLE_MESSAGE =
+const LEASE_IDLE_MESSAGE =
   "lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open";
 
 /** why: an idle end is told apart from the others (`leaseEndedByHost`) so the holder knows why it must lease again; the code, details and status are the same. */
