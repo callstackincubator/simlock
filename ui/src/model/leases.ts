@@ -157,25 +157,25 @@ function useFacts(
   readonly lastUsed?: string;
   readonly useLine?: string;
 } {
-  const { idleDeadline, inUse, lastUsedAt } = record;
-  const lastUsed =
-    inUse === true
-      ? "in use"
-      : lastUsedAt !== undefined
-        ? `used ${formatAgo(now - lastUsedAt)}`
-        : idleDeadline === undefined
-          ? undefined
-          : "never used";
+  const { idleDeadline } = record;
+  const lastUsed = lastUsedText(record, now);
   const idleLeft = idleDeadline === undefined ? undefined : formatCountdown(idleDeadline - now);
   const useLine = [lastUsed, idleLeft === undefined ? undefined : `idle end in ${idleLeft}`]
     .filter((part) => part !== undefined)
     .join(" · ");
   return {
     endsFirst: idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl",
-    ...(idleLeft === undefined ? {} : { idleLeft }),
-    ...(lastUsed === undefined ? {} : { lastUsed }),
-    ...(useLine === "" ? {} : { useLine }),
+    ...defined({ idleLeft, lastUsed, useLine: useLine === "" ? undefined : useLine }),
   };
+}
+
+function lastUsedText(
+  { idleDeadline, inUse, lastUsedAt }: Pick<LeaseRecord, "idleDeadline" | "inUse" | "lastUsedAt">,
+  now: number,
+): string | undefined {
+  if (inUse === true) return "in use";
+  if (lastUsedAt !== undefined) return `used ${formatAgo(now - lastUsedAt)}`;
+  return idleDeadline === undefined ? undefined : "never used";
 }
 
 export function leaseRows(input: {
