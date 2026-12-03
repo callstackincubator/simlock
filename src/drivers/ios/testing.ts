@@ -15,6 +15,8 @@ export interface PlantedSource {
   /** why: `null` is a source made before lineages were kept; absent is a lineage of no simulator. */
   readonly lineage?: readonly string[] | null;
   readonly savedWithoutLineage?: boolean;
+  /** why: `false` is a source saved before sources kept their app database (S1 null); absent is one saved by code that keeps it. */
+  readonly keepsDatabase?: boolean;
   /** why: a seed saved after a copy of it settled (ADR 0090); absent is a quick seed. */
   readonly settled?: boolean;
   /** why: the plain leases already copied from this seed (ADR 0090). */
@@ -69,6 +71,11 @@ function markUsed(database: SqliteDatabase, sourceId: string, source: PlantedSou
   database
     .prepare("UPDATE ios_source_data SET settled = ?, lease_count = ? WHERE source_id = ?")
     .run(source.settled === true ? 1 : 0, source.leases ?? 0, sourceId);
+  if (source.keepsDatabase === false) {
+    database
+      .prepare("UPDATE ios_source_data SET keeps_database = NULL WHERE source_id = ?")
+      .run(sourceId);
+  }
 }
 
 export function plantReadySeed(

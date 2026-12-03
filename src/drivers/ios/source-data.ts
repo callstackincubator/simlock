@@ -44,9 +44,11 @@ export const iosSourceDataOwner: SqliteSchemaOwner = {
     `ALTER TABLE ios_source_data ADD COLUMN lease_count INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE ios_source_data ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE ios_source_data ADD COLUMN settle_of TEXT;`,
+    // why: ADR 0104 §4: 1 on a source saved by code that keeps its app database, null on every row from before.
+    "ALTER TABLE ios_source_data ADD COLUMN keeps_database INTEGER;",
   ],
   name: "ios-source-data",
-  version: 5,
+  version: 6,
 };
 
 export interface NewSourceRow {

@@ -532,15 +532,48 @@ describe("IosSimctlDriver", () => {
       runtimeBuild: "23F79",
       remade: false,
     },
+    {
+      name: "it is settled and was saved before sources kept their app database",
+      keepsDatabase: false,
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      settled: true,
+      remade: true,
+    },
+    {
+      name: "it is settled and keeps its app database",
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      settled: true,
+      remade: false,
+    },
+    {
+      name: "it is quick and was saved before sources kept their app database",
+      keepsDatabase: false,
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: false,
+    },
+    {
+      name: "a baseline was saved before sources kept their app database",
+      baseline: true,
+      keepsDatabase: false,
+      seedBuild: "23F79",
+      runtimeBuild: "23F79",
+      remade: false,
+    },
   ] as readonly {
     name: string;
+    baseline?: true;
+    keepsDatabase?: false;
+    settled?: true;
     lineage?: readonly string[] | null;
     seedBuild: string | undefined;
     runtimeBuild: string | undefined;
     remade: boolean;
   }[])(
     "makes the seed again before copying it only when it is stale: $name -> remade $remade",
-    async ({ lineage, seedBuild, runtimeBuild, remade }) => {
+    async ({ baseline, keepsDatabase, lineage, seedBuild, runtimeBuild, remade, settled }) => {
       const staleUdid = "00000000-0000-0000-0000-0000000000bb";
       const catalog = JSON.parse(listFixture) as {
         runtimes: { buildversion?: string; identifier: string }[];
@@ -555,6 +588,15 @@ describe("IosSimctlDriver", () => {
       const cloneOf = (udid: string) => sourcesSimctl("clone", udid, driverData.name, deviceRoot);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) } },
+        // why: a named source reads the catalog again to check its runtime.
+        ...(baseline === true
+          ? [
+              {
+                match: listInvocation,
+                result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
+              },
+            ]
+          : []),
         ...(remade
           ? [
               { match: sourcesSimctl("shutdown", staleUdid) },
@@ -576,13 +618,19 @@ describe("IosSimctlDriver", () => {
         filesystem,
         await seededDatabase({
           udid: planted,
+          ...(baseline === true ? { kind: "baseline" as const } : {}),
+          ...(keepsDatabase === undefined ? {} : { keepsDatabase }),
+          ...(settled === undefined ? {} : { settled }),
           ...(lineage === undefined ? {} : { lineage }),
           ...(seedBuild === undefined ? {} : { runtimeBuild: seedBuild }),
         }),
       );
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
-      await driver.provision(spec);
+      await driver.provision(
+        spec,
+        baseline === true ? { source: `planted-${planted}-${driverData.runtimeId}` } : undefined,
+      );
 
       expect(runner.calls.map((call) => call.args[3]).filter((verb) => verb !== "list")).toEqual(
         remade
