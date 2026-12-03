@@ -164,7 +164,7 @@ agent-device open
 ## What to expect
 
 - **Each lease is its own.** Every lease has its own agent-device sessions, uploads and artifacts, so two runs on one token never share a session, even under the same session name. A call that names no lease, such as `session list`, sees the whole token's.
-- **Heartbeats renew the lease, but agent-device's commands are not yet use of the device.** A lease with no use for `lease.idleAfterMs` (30 minutes by default) ends as `idle`, however often agent-device renews it; input messages and tunnel bytes count, agent-device commands do not. Standalone `boot` checks the lease but does not renew it. The TTL is the one agent-device asks for, or the worker's default (15 minutes). An operator can cap it with `capabilities.agent-device.leaseTtlCapMs`.
+- **Heartbeats renew the lease, but only agent-device's commands count as use of the device.** A lease with no use for `lease.idleAfterMs` (30 minutes by default) ends as `idle`, however often agent-device renews it; every agent-device command counts, from a local CLI or through a gateway, and a command counts for as long as it runs. Input messages and tunnel bytes count too. Standalone `boot` checks the lease but does not renew it. The TTL is the one agent-device asks for, or the worker's default (15 minutes). An operator can cap it with `capabilities.agent-device.leaseTtlCapMs`.
 - **`close` gives the device back.** Simlock ends the lease and deletes the device; the next agent gets a new one.
 - **`install` sends the app from your machine.** agent-device uploads it. A path on the worker is refused.
 - **`devices` lists only your devices**, and nothing before `open`.
@@ -236,10 +236,16 @@ If that worker disconnects, nothing is released: requests answer `agent-device i
 
 ## When Simlock ends the lease
 
-If the lease ends any other way than your `close` (it expired, an operator released it, or the device was lost), a heartbeat or standalone `boot` answers:
+If the lease ends any other way than your `close` (it expired, an operator released it, it went idle, or the device was lost), a heartbeat or standalone `boot` answers:
 
 ```text
 lease ended by simlock; run disconnect, then open
+```
+
+If the lease ended because its device was not used for the worker's idle limit (`lease.idleAfterMs`), a command answers instead:
+
+```text
+lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open
 ```
 
 Run `agent-device disconnect`, then `open`. You get a new, clean device.

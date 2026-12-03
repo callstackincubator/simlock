@@ -494,7 +494,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Lease lse_plain: ci-job-42 since 100, last renewed 200\n");
   });
 
-  it("prints when a lease was last used, that it is in use, and when it ends idle, each only when the lease has it", async () => {
+  it("prints when a lease was last used, that it is in use, and when it ends idle, each only when the lease has it, in status, status --json and list --leases", async () => {
     const output = outputCapture();
     const lease = {
       deviceId: "dev_1",
@@ -533,6 +533,25 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
       "Lease lse_busy: ci-job-42 since 100, last renewed 200, last used 300, in use\n",
     );
     expect(output.stdout).toContain("Lease lse_off: ci-job-42 since 100, last renewed 200\n");
+
+    const asJson = outputCapture();
+    await runCli(
+      ["status", "--json"],
+      asJson.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+    expect(JSON.parse(asJson.stdout).leases).toEqual(status.leases);
+
+    const listed = outputCapture();
+    await runCli(
+      ["list", "--leases"],
+      listed.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({ list: () => Promise.resolve(status.leases as never) }),
+      }),
+    );
+    expect(JSON.parse(listed.stdout)).toEqual(status.leases);
   });
 
   it("prints each device's mode and whether it serves a request naming no mode", async () => {
