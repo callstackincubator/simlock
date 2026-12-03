@@ -29,7 +29,7 @@ import {
   type SourceRow,
 } from "./source-data.js";
 
-import { appDatabaseFits, writeAppDatabaseChecksum } from "./app-database.js";
+import { APP_DATABASE_FILE, appDatabaseFits, writeAppDatabaseChecksum } from "./app-database.js";
 import { recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
 
 import { type SimctlCatalog } from "./simctl-parse.js";
@@ -45,8 +45,6 @@ const STALE_MAKING_MS = 300_000;
 /** why: ADR 0090 §3: the cores a copy's whole tree may use over two minutes and still count as quiet, and how often the tree is read. */
 const IOS_IDLE_CORES = 0.15;
 const IDLE_POLL_MS = 2_000;
-
-const LAUNCH_SERVICES_DATABASE = /^com\.apple\.LaunchServices-.*\.csstore$/;
 
 type QuickSeed = SourceRow & {
   readonly lineage: readonly string[];
@@ -773,7 +771,7 @@ export class Seeds {
     if (!(await this.#filesystem.exists(folder))) return [];
     const kept: string[] = [];
     for (const entry of await this.#filesystem.readdir(folder)) {
-      if (!LAUNCH_SERVICES_DATABASE.test(entry)) continue;
+      if (!APP_DATABASE_FILE.test(entry)) continue;
       const path = join(folder, entry);
       const listed = recorded.some(
         (file) => file.kind === "file" && file.relativePath === `data/var/db/lsd/${entry}`,

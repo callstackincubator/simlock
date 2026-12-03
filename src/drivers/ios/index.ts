@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { AppDatabaseWatch } from "./app-database.js";
 import {
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -129,6 +130,7 @@ export class IosSimctlDriver implements Driver {
   readonly #catalog: SimulatorCatalog;
   readonly #components: RuntimeComponents;
   readonly #seeds: Seeds;
+  readonly #appDatabase: AppDatabaseWatch;
   readonly #deviceRoot: string;
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
@@ -193,6 +195,11 @@ export class IosSimctlDriver implements Driver {
       simlockHome: options.simlockHome,
     });
     this.#deviceRoot = deviceRoot;
+    this.#appDatabase = new AppDatabaseWatch({
+      deviceRoot,
+      filesystem: options.filesystem,
+      logger: options.logger,
+    });
     this.#rootOptions = rootOptions;
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
@@ -409,6 +416,8 @@ export class IosSimctlDriver implements Driver {
         ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except)
         : undefined;
 
+    const databases =
+      options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
     await this.#boot.bootAndWait(
       data.udid,
       device.deviceId,
@@ -416,6 +425,7 @@ export class IosSimctlDriver implements Driver {
       undefined,
       options.purpose === "prepare",
     );
+    await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
   }

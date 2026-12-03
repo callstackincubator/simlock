@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { DriverCrashError } from "../../core/index.js";
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem, Logger } from "../../ports/index.js";
 import { readRange } from "./lineage-files.js";
 
 /** why: ADR 0104 §1, I1: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */
@@ -11,6 +12,9 @@ const LENGTH_OFFSET = 12;
 const SEED = 0x6e797267;
 /** why: one piece of the body is read whole and fed to the CRC, so memory stays bounded at any size. */
 const PIECE_BYTES = 1_048_576;
+
+/** why: the file name of a simulator's app database (LaunchServices), shared by the copy and the boot check. */
+export const APP_DATABASE_FILE = /^com\.apple\.LaunchServices-.*\.csstore$/;
 
 interface Checksums {
   readonly computed: number;
@@ -50,4 +54,67 @@ export async function writeAppDatabaseChecksum(
   const bytes = Buffer.alloc(2);
   bytes.writeUInt16LE(sums.computed);
   await filesystem.writeAt(path, CHECKSUM_OFFSET, bytes);
+}
+
+/** why: the identity (`dev:ino`) of each app database in a simulator's folder, or undefined when the folder or a file cannot be read: a check that cannot look says nothing (ADR 0104 §5). */
+async function appDatabaseIdentities(
+  filesystem: Filesystem,
+  folder: string,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  try {
+    const found = new Map<string, string>();
+    for (const entry of await filesystem.readdir(folder)) {
+      if (APP_DATABASE_FILE.test(entry)) {
+        found.set(entry, (await filesystem.stat(join(folder, entry))).identity);
+      }
+    }
+    return found;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * why: ADR 0104 §5, B11: a kept database keeps its identity through the boot, and a rebuilt one does not,
+ * so a runtime that refuses a kept database shows in the log, once, instead of in every lease's wait.
+ */
+export class AppDatabaseWatch {
+  readonly #deviceRoot: string;
+  readonly #filesystem: Filesystem;
+  readonly #logger: Logger | undefined;
+  readonly #warned = new Set<string>();
+
+  constructor(options: {
+    readonly deviceRoot: string;
+    readonly filesystem: Filesystem;
+    readonly logger: Logger | undefined;
+  }) {
+    this.#deviceRoot = options.deviceRoot;
+    this.#filesystem = options.filesystem;
+    this.#logger = options.logger;
+  }
+
+  /** why: the identities before the boot; answers what `after` is given back. */
+  before(udid: string): Promise<ReadonlyMap<string, string> | undefined> {
+    return appDatabaseIdentities(this.#filesystem, this.#folder(udid));
+  }
+
+  async after(
+    udid: string,
+    runtimeId: string,
+    before: ReadonlyMap<string, string> | undefined,
+  ): Promise<void> {
+    if (before === undefined || before.size === 0 || this.#warned.has(runtimeId)) return;
+    const after = await appDatabaseIdentities(this.#filesystem, this.#folder(udid));
+    if (after === undefined) return;
+    if (![...before].some(([name, identity]) => after.get(name) !== identity)) return;
+    this.#warned.add(runtimeId);
+    this.#logger?.warn(
+      `the simulator rebuilt the app database of ${udid} (${runtimeId}); a boot on this runtime takes as long as before`,
+    );
+  }
+
+  #folder(udid: string): string {
+    return join(this.#deviceRoot, udid, "data", "var", "db", "lsd");
+  }
 }
