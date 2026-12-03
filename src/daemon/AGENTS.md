@@ -35,7 +35,7 @@ Connections:
 - `token.revoke` closes the token's open sessions (`closeSessionsForToken`, 4003) on a worker and a gateway; a session's principal is its token id. The leases go on.
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
 - A closed connection silences its pushes and ends a passthrough's hold (below); the request, the lease and a running command go on.
-- A `driver.passthrough` with a `requesterId` holds that requester's leases in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2); a closed connection releases the hold and nothing else.
+- A `driver.passthrough` with a `requesterId` holds that requester's leases under the connection's principal in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2); a closed connection releases the hold and nothing else.
 - `lease-lost` skips the connection that asked for that release.
 
 Settings (ADR 0099):
