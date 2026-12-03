@@ -1,0 +1,304 @@
+import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { createGunzip } from "node:zlib";
+import { describe, expect, it } from "vitest";
+
+import { withDaemon } from "./helpers/index.js";
+import type { TestEnv } from "./helpers/env.js";
+import { sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
+import { DEVICE_READY_MS } from "./helpers/wait.js";
+
+interface Grant {
+  readonly deviceSet: string | undefined;
+  readonly leaseId: string;
+  readonly udid: string;
+}
+
+const XCODE_OWN_SET = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
+const DATABASE_FILE = /^com\.apple\.LaunchServices-.*\.csstore$/;
+const NOT_KEPT = /app database of source \S+ is not kept \((.*?)\); its copies rebuild it at boot/;
+const REBUILT = /the simulator rebuilt the app database of/;
+const UDID_FORM = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/gi;
+
+async function lease(env: TestEnv, extra: readonly string[] = []): Promise<Grant> {
+  const granted = await env.cli(
+    ["lease", "--platform", "ios", "--agent-id", "app-database", "--detach", ...extra],
+    { timeout: DEVICE_READY_MS },
+  );
+  expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
+  const grant = granted.json as {
+    device: { driverDeviceId: string };
+    environment: Record<string, string>;
+    lease: { id: string };
+  };
+  return {
+    deviceSet: grant.environment.SIMLOCK_IOS_DEVICE_SET,
+    leaseId: grant.lease.id,
+    udid: grant.device.driverDeviceId,
+  };
+}
+
+async function release(env: TestEnv, grant: Grant): Promise<void> {
+  const released = await env.cli(["release", grant.leaseId]);
+  expect(released.code, `release failed: ${released.stderr}`).toBe(0);
+}
+
+/** why: ADR 0104: in every path `simctl listapps` prints under the device set's folder, the folder right after it is the lease's own UDID; a system app's bundle sits in the runtime's folder, outside the set, and is not matched. */
+async function expectOwnAppPaths(env: TestEnv, grant: Grant): Promise<void> {
+  const folder = grant.deviceSet ?? XCODE_OWN_SET;
+  const listed = await env.cli(["simctl", "listapps", grant.udid]);
+  expect(listed.code, `listapps failed: ${listed.stderr}`).toBe(0);
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = [...listed.stdout.matchAll(new RegExp(`${escaped}/([^/"\\s]+)`, "g"))].map(
+    (match) => (match[1] ?? "").toUpperCase(),
+  );
+  expect(named.length, "listapps prints no path under the device set").toBeGreaterThan(0);
+  expect(
+    named.filter((udid) => udid !== grant.udid.toUpperCase()),
+    "a path names a simulator that is not the lease's",
+  ).toEqual([]);
+}
+
+async function daemonLog(env: TestEnv): Promise<string> {
+  return readFile(env.logPath, "utf8");
+}
+
+async function expectNeitherLine(env: TestEnv): Promise<void> {
+  const log = await daemonLog(env);
+  expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
+  expect(REBUILT.exec(log)?.[0], "the log says the simulator rebuilt a database").toBeUndefined();
+}
+
+/** why: the ready seed's app database, the file a copy keeps or loses. */
+async function seedDatabasePath(env: TestEnv): Promise<string> {
+  const database = new DatabaseSync(join(env.home, "state.db"), { readOnly: true });
+  try {
+    database.exec("PRAGMA busy_timeout=5000");
+    const row = database
+      .prepare(
+        "SELECT set_path, udid FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' ORDER BY created_at DESC",
+      )
+      .get() as { set_path: string; udid: string } | undefined;
+    if (row === undefined) throw new Error("no ready seed in state.db");
+    const folder = join(row.set_path, row.udid, "data", "var", "db", "lsd");
+    const name = (await readdir(folder)).find((entry) => DATABASE_FILE.test(entry));
+    if (name === undefined) throw new Error(`the ready seed holds no app database in ${folder}`);
+    return join(folder, name);
+  } finally {
+    database.close();
+  }
+}
+
+/** why: the stored checksum at offset 6 is changed, so the rule no longer fits the file (B2, unknown format); the answer puts it back. */
+async function breakChecksum(path: string): Promise<() => Promise<void>> {
+  const original = await readFile(path);
+  const broken = Buffer.from(original);
+  broken[6] = (original[6] ?? 0) ^ 0xff;
+  expect(broken.readUInt16LE(6), "the changed checksum is still a valid one").toBeGreaterThan(2);
+  await writeFile(path, broken);
+  return async () => {
+    await writeFile(path, original);
+  };
+}
+
+function maskedString(text: string): string {
+  return text
+    .replace(UDID_FORM, "<udid>")
+    .replace(/x-csstore-vis-unit:[^\s<]*/g, "x-csstore-vis-unit:<address>");
+}
+
+/** why: ADR 0104: `lsdiagnose` prints a gzip stream; one string is the content of one `<string>` element, with each UDID and every record address masked. */
+async function lsdiagnoseStrings(deviceSet: string, udid: string): Promise<Set<string>> {
+  const scratch = await mkdtemp(join(tmpdir(), "ios-app-database-"));
+  try {
+    const dump = join(scratch, "lsdiagnose.gz");
+    const handle = await open(dump, "w");
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn("xcrun", ["simctl", "--set", deviceSet, "spawn", udid, "lsdiagnose"], {
+          stdio: ["ignore", handle.fd, "inherit"],
+        });
+        child.on("error", reject);
+        child.on("exit", (code) =>
+          code === 0 ? resolve() : reject(new Error(`lsdiagnose exited ${String(code)}`)),
+        );
+      });
+    } finally {
+      await handle.close();
+    }
+    const strings = new Set<string>();
+    const lines = createInterface({
+      crlfDelay: Infinity,
+      input: createReadStream(dump).pipe(createGunzip()),
+    });
+    for await (const line of lines) {
+      for (const match of line.matchAll(/<string>([^<]*)<\/string>/g)) {
+        strings.add(maskedString(match[1] ?? ""));
+      }
+    }
+    return strings;
+  } finally {
+    await rm(scratch, { force: true, recursive: true });
+  }
+}
+
+async function installedVersions(): Promise<string[]> {
+  const output = await new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const child = spawn("xcrun", ["simctl", "list", "runtimes", "-j"], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", reject);
+    child.on("exit", () => resolve(Buffer.concat(chunks).toString("utf8")));
+  });
+  const parsed = JSON.parse(output) as {
+    runtimes: { version: string; isAvailable: boolean; platform?: string }[];
+  };
+  return parsed.runtimes
+    .filter((runtime) => runtime.isAvailable && (runtime.platform ?? "iOS") === "iOS")
+    .map((runtime) => runtime.version)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+// why: this lane needs the real simctl toolchain on Xcode 27, hence darwin-only; it never installs a runtime.
+describe.skipIf(process.platform !== "darwin")(
+  "iOS app database kept at the copy's UDID (real simctl)",
+  { tags: ["slow", "ios"] },
+  () => {
+    it(
+      "a lease's simulator keeps an app database that names only its own UDID, and the daemon log says nothing about it",
+      { timeout: 1_200_000 },
+      async () => {
+        await sweepStaleDeviceSets();
+        const env = await withDaemon({ driver: "real" });
+
+        const grant = await lease(env);
+        await expectOwnAppPaths(env, grant);
+        await release(env, grant);
+        const second = await lease(env);
+        await expectOwnAppPaths(env, second);
+        await release(env, second);
+
+        await expectNeitherLine(env);
+      },
+    );
+
+    it(
+      "a worker in Xcode's own device set keeps the app database too",
+      { timeout: 1_200_000 },
+      async () => {
+        const env = await withDaemon({
+          configOverrides: {
+            drivers: { ios: { deviceSet: "default" } },
+            warmPool: { enabled: false },
+          },
+          driver: "real",
+        });
+
+        const first = await lease(env);
+        await release(env, first);
+        const grant = await lease(env);
+        await expectOwnAppPaths(env, grant);
+        await release(env, grant);
+
+        await expectNeitherLine(env);
+      },
+    );
+
+    it(
+      "an older installed iOS runtime keeps the app database too",
+      { timeout: 1_200_000 },
+      async (context) => {
+        const versions = await installedVersions();
+        const older = versions.at(-2);
+        if (older === undefined || versions.length < 2) context.skip();
+        await sweepStaleDeviceSets();
+        const env = await withDaemon({ driver: "real" });
+
+        const first = await lease(env, ["--os", older ?? ""]);
+        await release(env, first);
+        const grant = await lease(env, ["--os", older ?? ""]);
+        await expectOwnAppPaths(env, grant);
+        await release(env, grant);
+
+        await expectNeitherLine(env);
+      },
+    );
+
+    it(
+      "a seed whose stored checksum was changed gives copies that rebuild the database, the log says so, and the kept and the rebuilt simulator hold the same strings",
+      { timeout: 1_800_000 },
+      async () => {
+        await sweepStaleDeviceSets();
+        const env = await withDaemon({ driver: "real" });
+
+        const kept = await lease(env);
+        const keptStrings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
+        await release(env, kept);
+        await expectNeitherLine(env);
+
+        await breakChecksum(await seedDatabasePath(env));
+        const rebuilt = await lease(env);
+        const rebuiltStrings = await lsdiagnoseStrings(rebuilt.deviceSet ?? "", rebuilt.udid);
+        await release(env, rebuilt);
+
+        expect(NOT_KEPT.exec(await daemonLog(env))?.[1]).toBe("unknown format");
+        expect(
+          [...keptStrings].filter((text) => !rebuiltStrings.has(text)),
+          "strings only the kept simulator holds",
+        ).toEqual([]);
+        expect(
+          [...rebuiltStrings].filter((text) => !keptStrings.has(text)),
+          "strings only the rebuilt simulator holds",
+        ).toEqual([]);
+      },
+    );
+
+    it.each(["full", "slim"])(
+      "three leases with the database kept are granted sooner together than three with it deleted, in turn, for --mode %s",
+      { timeout: 3_600_000 },
+      async (mode) => {
+        await sweepStaleDeviceSets();
+        const env = await withDaemon({ driver: "real" });
+        const first = await lease(env, ["--mode", mode]);
+        await release(env, first);
+        const database = await seedDatabasePath(env);
+        const timed = async (): Promise<number> => {
+          const started = Date.now();
+          const grant = await lease(env, ["--mode", mode]);
+          const elapsed = Date.now() - started;
+          await release(env, grant);
+          return elapsed;
+        };
+
+        const keptMs: number[] = [];
+        const deletedMs: number[] = [];
+        for (let round = 0; round < 3; round += 1) {
+          keptMs.push(await timed());
+          const restore = await breakChecksum(database);
+          deletedMs.push(await timed());
+          await restore();
+        }
+
+        const seconds = (values: readonly number[]): string =>
+          values.map((value) => (value / 1_000).toFixed(1)).join(", ");
+        console.log(
+          `[ios-app-database] --mode ${mode}: kept ${seconds(keptMs)} s; deleted ${seconds(deletedMs)} s`,
+        );
+        const total = (values: readonly number[]): number =>
+          values.reduce((sum, value) => sum + value, 0);
+        // why: the two sides ran in turn on one host, so the load is shared; the claim is which side took longer together, which no clock bound can state.
+        const saved = total(deletedMs) - total(keptMs);
+        expect(saved, `kept ${seconds(keptMs)} s, deleted ${seconds(deletedMs)} s`).toBeGreaterThan(
+          0,
+        );
+      },
+    );
+  },
+);

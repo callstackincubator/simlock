@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -152,6 +152,10 @@ describe.skipIf(process.platform !== "darwin")(
         const files = await readdir(second.directory);
         expect(files).toContain("simlock-baseline.txt");
         expect(files).not.toContain("simlock-session.txt");
+        // why: ADR 0104: the baseline's copies keep its app database, so the daemon never logs that the baseline's database is not kept.
+        expect(await readFile(env.logPath, "utf8")).not.toMatch(
+          /app database of source .* is not kept/,
+        );
       },
     );
   },
