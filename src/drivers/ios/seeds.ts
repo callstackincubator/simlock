@@ -9,7 +9,14 @@ import {
   IdleWatch,
   ensureOwnedRoot,
 } from "../../core/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger, ProcessTable } from "../../ports/index.js";
+import type {
+  Clock,
+  Filesystem,
+  IdGenerator,
+  Logger,
+  ProcessResult,
+  ProcessTable,
+} from "../../ports/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
 import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
@@ -104,6 +111,7 @@ export class Seeds {
   readonly #sources: IosSourceTable;
   readonly #sourcesSet: string;
   readonly #sqliteOpener: SqliteOpener | undefined;
+  #fastCopy = true;
   #sourceMaker: string | undefined;
   #swept = false;
 
@@ -436,25 +444,19 @@ export class Seeds {
     onCloned?: (udid: string) => void,
   ): Promise<string> {
     const began = this.#clock.now();
-    const cloned = await this.#seedTurns.take(seed.udid, async () => {
-      const created = await this.#simctl.createSimulator(
-        ["create", name, seed.deviceTypeId, seed.runtimeId],
-        { seedUdid: seed.udid },
-      );
-      const printed = created.stdout.trim();
-      if (printed !== "") await this.#cloneData(seed, printed);
-      return {
-        result: created,
-        // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
-        files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
-      };
-    });
+    const cloned = await this.#seedTurns.take(seed.udid, async () => ({
+      result: await this.#copyOf(seed, name),
+      // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
+      files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
+    }));
     const udid = cloned.result.stdout.trim();
 
     if (udid === "") {
-      throw new DriverCrashError("simctl create returned no device UDID");
+      throw new DriverCrashError("simctl clone returned no device UDID");
     }
-    this.#logger?.debug(`copied ${udid} in ${this.#clock.now() - began} ms by fast copy`);
+    this.#logger?.debug(
+      `copied ${udid} in ${this.#clock.now() - began} ms by ${cloned.result.how}`,
+    );
     onCloned?.(udid);
 
     try {
@@ -469,6 +471,39 @@ export class Seeds {
       throw error;
     }
     return udid;
+  }
+
+  /** why: ADR 0104 §3: a copy is `simctl create` and one clone of the source's `data`; once that fails the daemon copies with `simctl clone` until it restarts. */
+  async #copyOf(
+    seed: ReadySeed,
+    name: string,
+  ): Promise<ProcessResult & { readonly how: "fast copy" | "simctl clone" }> {
+    if (this.#fastCopy) {
+      const created = await this.#simctl.createSimulator(
+        ["create", name, seed.deviceTypeId, seed.runtimeId],
+        { seedUdid: seed.udid },
+      );
+      const printed = created.stdout.trim();
+      // why: safety: the printed value is joined onto the device root and its `data` folder is removed, so one that is not a UDID is refused first.
+      if (!UDID_PATTERN.test(printed)) {
+        throw new DriverCrashError("simctl create returned no device UDID");
+      }
+      try {
+        await this.#cloneData(seed, printed);
+        return { ...created, how: "fast copy" };
+      } catch (error: unknown) {
+        this.#fastCopy = false;
+        this.#logger?.warn(
+          `fast copy failed (${errorMessage(error)}); copying with simctl clone until the daemon restarts`,
+        );
+        await this.#cleanUp(printed, "provision", () => this.#deleteIn(printed, undefined));
+      }
+    }
+    const cloned = await this.#simctl.createSimulator(
+      ["clone", seed.udid, name, this.#deviceRoot],
+      { seedUdid: seed.udid, source: this.#sourcesSet },
+    );
+    return { ...cloned, how: "simctl clone" };
   }
 
   /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's. */
