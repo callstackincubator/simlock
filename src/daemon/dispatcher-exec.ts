@@ -104,16 +104,22 @@ export class ExecHandlers {
       input.args,
       { hasTerminal: false, platform: record.spec.platform },
     );
-    return this.#runExec(
-      {
-        command,
-        files,
-        grant: { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform },
-        input,
-        processRunner,
-      },
-      session,
-    );
+    // why: ADR 0094 §2: from here the command is resolved and about to run, so it counts as use for as long as it runs; a refused one never gets here.
+    const endUse = this.options.leases.use.hold(lease.id);
+    try {
+      return await this.#runExec(
+        {
+          command,
+          files,
+          grant: { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform },
+          input,
+          processRunner,
+        },
+        session,
+      );
+    } finally {
+      endUse();
+    }
   };
 
   async #runExec(

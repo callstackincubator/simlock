@@ -5,6 +5,7 @@ import { stableError } from "../core/index.js";
 export type LeaseIdleHandler = (leaseId: string, isDue: () => boolean) => void | Promise<void>;
 
 interface IdleEntry {
+  holds: number;
   lastUsedAt: number;
   timer: TimerHandle | undefined;
 }
@@ -30,9 +31,33 @@ export class LeaseIdleClock {
   start(leaseId: string): void {
     if (this.#disposed) return;
     this.stop(leaseId);
-    const entry: IdleEntry = { lastUsedAt: this.clock.now(), timer: undefined };
+    const entry: IdleEntry = { holds: 0, lastUsedAt: this.clock.now(), timer: undefined };
     this.#entries.set(leaseId, entry);
     this.#arm(leaseId, entry);
+  }
+
+  /** why: a call that acts on the device restarts the clock (ADR 0094 §2); a lease that has ended is no use to record. */
+  touch(leaseId: string): void {
+    const entry = this.#entries.get(leaseId);
+    if (entry === undefined) return;
+    entry.lastUsedAt = this.clock.now();
+    this.#rearm(leaseId, entry);
+  }
+
+  /** why: a command counts for as long as it runs (ADR 0094 §2): the lease is in use until the returned function runs, then its clock restarts. */
+  hold(leaseId: string): () => void {
+    const entry = this.#entries.get(leaseId);
+    if (entry === undefined) return () => undefined;
+    entry.holds += 1;
+    this.#cancelTimer(entry);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      entry.holds -= 1;
+      entry.lastUsedAt = this.clock.now();
+      if (this.#entries.get(leaseId) === entry) this.#rearm(leaseId, entry);
+    };
   }
 
   /** why: ADR 0094 §5: nothing about use is stored, so a start gives every restored lease a full limit. */
@@ -43,7 +68,7 @@ export class LeaseIdleClock {
   stop(leaseId: string): void {
     const entry = this.#entries.get(leaseId);
     if (entry === undefined) return;
-    if (entry.timer !== undefined) this.clock.cancel(entry.timer);
+    this.#cancelTimer(entry);
     this.#entries.delete(leaseId);
   }
 
@@ -52,12 +77,23 @@ export class LeaseIdleClock {
     this.#disposed = true;
   }
 
+  #cancelTimer(entry: IdleEntry): void {
+    if (entry.timer !== undefined) this.clock.cancel(entry.timer);
+    entry.timer = undefined;
+  }
+
+  #rearm(leaseId: string, entry: IdleEntry): void {
+    this.#cancelTimer(entry);
+    this.#arm(leaseId, entry);
+  }
+
   #arm(leaseId: string, entry: IdleEntry): void {
-    if (this.idleAfterMs === 0) return;
+    if (this.idleAfterMs === 0 || entry.holds > 0) return;
     entry.timer = this.clock.setTimer(this.idleAfterMs, () => {
       entry.timer = undefined;
       const isDue = (): boolean =>
         this.#entries.get(leaseId) === entry &&
+        entry.holds === 0 &&
         entry.lastUsedAt + this.idleAfterMs <= this.clock.now();
       void Promise.resolve(this.onIdle(leaseId, isDue)).catch((error: unknown) => {
         this.#logger.error("lease idle end failed", {

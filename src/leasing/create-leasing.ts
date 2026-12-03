@@ -271,6 +271,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       },
     },
     requests,
+    use: idleClock,
     healthMonitor,
     physicalDeviceWatcher,
     request: async (
