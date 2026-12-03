@@ -46,6 +46,9 @@ import { type IosDriverData, iosDriverData } from "./simulator-data.js";
 import type { SqliteDatabase, SqliteOpener } from "../../ports/index.js";
 import { errorMessage } from "../../shared/index.js";
 
+/** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */
+const FAST_COPY_ATTEMPTS = 3;
+
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
 const STALE_MAKING_MS = 300_000;
 
@@ -506,13 +509,20 @@ export class Seeds {
     return { ...cloned, how: "simctl clone" };
   }
 
-  /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's. */
+  /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's; CoreSimulator can make that folder a moment after `create` returns and refuse the clone, so a refusal is tried again while the folder is there. */
   async #cloneData(seed: ReadySeed, udid: string): Promise<void> {
     const target = join(this.#deviceRoot, udid, "data");
-    await this.#filesystem.rm(target);
-    await this.#filesystem.cloneTree(join(this.#sourcesSet, seed.udid, "data"), target, {
-      timeoutMs: this.#createTimeoutMs,
-    });
+    for (let attempt = 1; ; attempt += 1) {
+      await this.#filesystem.rm(target);
+      try {
+        await this.#filesystem.cloneTree(join(this.#sourcesSet, seed.udid, "data"), target, {
+          timeoutMs: this.#createTimeoutMs,
+        });
+        return;
+      } catch (error: unknown) {
+        if (attempt === FAST_COPY_ATTEMPTS || !(await this.#filesystem.exists(target))) throw error;
+      }
+    }
   }
 
   /** why: a simulator in the sources set that no row names is a leftover of a crash; `doctor` reports it and only `--purge-orphans` deletes it. */
