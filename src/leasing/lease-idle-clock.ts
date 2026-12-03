@@ -57,12 +57,11 @@ export class LeaseIdleClock {
     };
   }
 
-  /** why: a call that acts on the device restarts the clock (ADR 0094 §2); a lease that has ended is no use to record. */
+  /** why: a call that acts on the device restarts the clock (ADR 0094 §2); the timer is not touched, it re-arms for the rest of the limit when it fires. */
   touch(leaseId: string): void {
     const entry = this.#entries.get(leaseId);
     if (entry === undefined) return;
     entry.lastUsedAt = this.clock.now();
-    this.#rearm(leaseId, entry);
   }
 
   /** why: a command counts for as long as it runs (ADR 0094 §2): the lease is in use until the returned function runs, then its clock restarts. */
@@ -77,7 +76,7 @@ export class LeaseIdleClock {
       released = true;
       entry.holds -= 1;
       entry.lastUsedAt = this.clock.now();
-      if (this.#entries.get(leaseId) === entry) this.#rearm(leaseId, entry);
+      if (this.#entries.get(leaseId) === entry) this.#arm(leaseId, entry);
     };
   }
 
@@ -107,26 +106,32 @@ export class LeaseIdleClock {
     entry.timer = undefined;
   }
 
-  #rearm(leaseId: string, entry: IdleEntry): void {
-    this.#cancelTimer(entry);
-    this.#arm(leaseId, entry);
-  }
-
+  /** why: the timer fires one limit after the last arming, so a use since then has moved the deadline: it arms again for the rest of the limit, and a lease whose end was refused or failed waits a full limit before the next try. */
   #arm(leaseId: string, entry: IdleEntry): void {
-    if (this.idleAfterMs === 0 || entry.holds > 0) return;
-    entry.timer = this.clock.setTimer(this.idleAfterMs, () => {
+    if (this.idleAfterMs === 0 || entry.holds > 0 || entry.timer !== undefined) return;
+    const remaining = this.#lastActivity(entry) + this.idleAfterMs - this.clock.now();
+    entry.timer = this.clock.setTimer(remaining > 0 ? remaining : this.idleAfterMs, () => {
       entry.timer = undefined;
+      if (this.#entries.get(leaseId) !== entry || entry.holds > 0) return;
+      if (this.#lastActivity(entry) + this.idleAfterMs > this.clock.now()) {
+        this.#arm(leaseId, entry);
+        return;
+      }
       const isDue = (): boolean =>
         this.#entries.get(leaseId) === entry &&
         entry.holds === 0 &&
         this.#lastActivity(entry) + this.idleAfterMs <= this.clock.now();
-      void Promise.resolve(this.onIdle(leaseId, isDue)).catch((error: unknown) => {
-        this.#logger.error("lease idle end failed", {
-          leaseId,
-          step: "idle",
-          error: stableError(error),
+      void Promise.resolve(this.onIdle(leaseId, isDue))
+        .catch((error: unknown) => {
+          this.#logger.error("lease idle end failed", {
+            leaseId,
+            step: "idle",
+            error: stableError(error),
+          });
+        })
+        .then(() => {
+          if (this.#entries.get(leaseId) === entry) this.#arm(leaseId, entry);
         });
-      });
     });
   }
 }

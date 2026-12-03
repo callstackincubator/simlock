@@ -17,7 +17,7 @@ async function after(harness: Harness, ms: number): Promise<void> {
 }
 
 describe("createLeasing idle leases", () => {
-  it("ends a renewed but unused lease as idle at the idle limit, and only then, even when the end waited for the decision lock while the device was used, and never after leasing is disposed", async () => {
+  it("ends a renewed but unused lease as idle at the idle limit, and only then, a use moving the deadline by a full limit, even when the end waited for the decision lock while the device was used, and never after leasing is disposed", async () => {
     const unused = await createHarness({ lease: { defaultTtlMs: 4_000, idleAfterMs: 1_800 } });
     const granted = await unused.engine.request(request, asking);
     await after(unused, 1_000);
@@ -33,6 +33,15 @@ describe("createLeasing idle leases", () => {
       ownerId: "agent-1",
       reason: "idle",
     });
+
+    const touched = await createHarness({ lease: { defaultTtlMs: 4_000_000, idleAfterMs: 1_800 } });
+    const used = await touched.engine.request(request, asking);
+    await after(touched, 1_000);
+    touched.engine.use.touch(used.lease.id);
+    await after(touched, 1_799);
+    expect(touched.registry.snapshot.leases).toHaveLength(1);
+    await after(touched, 1);
+    expect(endings(touched)).toEqual([["lease.released", "idle"]]);
 
     for (const use of ["touch", "hold"] as const) {
       const racing = await createHarness({
