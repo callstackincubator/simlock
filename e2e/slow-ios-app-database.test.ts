@@ -76,6 +76,23 @@ async function expectNoNotKeptLine(env: TestEnv): Promise<void> {
   if (rebuilt !== undefined) console.log(`[ios-app-database] allowed: ${rebuilt} (B11)`);
 }
 
+/** why: B11 logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon, and the first whose lease logged no B11 line is the kept side. */
+async function keptSide(): Promise<{ env: TestEnv; keptStrings: Set<string> }> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const env = await withDaemon({ driver: "real" });
+    const kept = await lease(env);
+    const keptStrings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
+    await release(env, kept);
+    const log = await daemonLog(env);
+    expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
+    if (!REBUILT.test(log)) return { env, keptStrings };
+    console.log(`[ios-app-database] attempt ${attempt}: the kept side rebuilt`);
+  }
+  throw new Error(
+    "none of three leases kept its app database, so there is no kept side to compare",
+  );
+}
+
 /** why: the ready seed's app database, the file a copy keeps or loses. */
 async function seedDatabasePath(env: TestEnv): Promise<string> {
   const database = new DatabaseSync(join(env.home, "state.db"), { readOnly: true });
@@ -239,26 +256,7 @@ describe.skipIf(process.platform !== "darwin")(
       { timeout: 1_800_000 },
       async () => {
         await sweepStaleDeviceSets();
-        // why: B11 logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon.
-        let env: TestEnv | undefined;
-        let keptStrings: Set<string> | undefined;
-        for (let attempt = 1; attempt <= 3 && keptStrings === undefined; attempt += 1) {
-          env = await withDaemon({ driver: "real" });
-          const kept = await lease(env);
-          const strings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
-          await release(env, kept);
-          const log = await daemonLog(env);
-          expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
-          if (REBUILT.test(log))
-            console.log(`[ios-app-database] attempt ${attempt}: the kept side rebuilt`);
-          else keptStrings = strings;
-        }
-        if (env === undefined || keptStrings === undefined) {
-          throw new Error(
-            "none of three leases kept its app database, so there is no kept side to compare",
-          );
-        }
-
+        const { env, keptStrings } = await keptSide();
         await breakChecksum(await seedDatabasePath(env));
         const rebuilt = await lease(env);
         const rebuiltStrings = await lsdiagnoseStrings(rebuilt.deviceSet ?? "", rebuilt.udid);
