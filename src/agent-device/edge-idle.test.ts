@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { advance, heartbeat, runningCommand } from "./test-edge.js";
-import { adminSession, command, granted, hex, setUp, type Rig } from "./test-support.js";
+import {
+  adminSession,
+  command,
+  envelopeOf,
+  granted,
+  hex,
+  setUp,
+  type Rig,
+} from "./test-support.js";
 
 const MINUTE = 60_000;
 const idleLimitMs = 30 * MINUTE;
@@ -36,5 +44,38 @@ describe("agent-device commands and the worker's idle clock", () => {
     await expect
       .poll(async () => (await leaseRecord(rig, 1)).idleDeadline)
       .toBe(rig.clock.now() + idleLimitMs);
+  });
+});
+
+const idleMessage =
+  "lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open";
+
+// why: the lease is renewed by heartbeats, which are not use, so only the idle clock can end it.
+async function idleOut(rig: Rig, n: number): Promise<void> {
+  await granted(rig, n, { ttlMs: idleLimitMs });
+  for (let minutes = 0; minutes < 31; minutes += 10) {
+    await advance(rig, 10 * MINUTE, MINUTE);
+    await heartbeat(rig, n);
+  }
+}
+
+describe("an agent-device command on a lease that ended", () => {
+  it("answers the idle message when the lease ended idle, and forwards nothing", async () => {
+    const rig = await setUp();
+    await idleOut(rig, 1);
+    const before = rig.fake.rpcRequests("agent_device.command").length;
+
+    const answer = await envelopeOf(await command(rig, "snapshot", 1));
+
+    expect(answer.result).toBeUndefined();
+    expect(answer.error).toMatchObject({
+      data: {
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_ENDED_BY_HOST" },
+        message: idleMessage,
+        retriable: false,
+      },
+    });
+    expect(rig.fake.rpcRequests("agent_device.command")).toHaveLength(before);
   });
 });
