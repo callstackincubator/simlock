@@ -4,8 +4,9 @@
 - **Date:** 2026-12-03
 - **Issue:** [#2070](https://github.com/callstackincubator/simlock/issues/2070) (request [#2040](https://github.com/callstackincubator/simlock/issues/2040))
 - **Narrows:** [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md)
-  §2 (an iOS copy is `simctl clone`, and every clone's LaunchServices
-  database is deleted before its first boot).
+  §1 (a copy is a cross-set `simctl clone` of the source) and §2 (an iOS
+  copy is `simctl clone`, and every clone's LaunchServices database is
+  deleted before its first boot).
   [ADR 0076](0076-an-ios-clone-names-only-its-own-folders-before-its-first-boot.md)
   §3 (the swap runs beside the LaunchServices drop).
   [ADR 0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md)
@@ -14,8 +15,8 @@
 
 ## Context
 
-A cold iOS lease takes 20 to 31 s (#2033), and with the warm pool off by
-default (ADR 0101) every iOS lease pays it. Two steps that Simlock chooses
+A cold iOS lease takes 20 to 31 s (#2033), and a lease that finds no ready
+warm simulator pays all of it. Two steps that Simlock chooses
 itself take most of that time. The runs are in the comments of #2070: one
 Mac, scripts that drive `simctl` as the driver does, iPhone 17 on iOS 27.2
 in a device set of Simlock's own and in Xcode's own set, and iPhone 16 on
@@ -104,7 +105,8 @@ copy is made with `simctl clone` as before. The daemon then uses
 `simctl clone` until it restarts.
 
 Saving a source (a seed from its throwaway, a settle, a baseline) still
-uses `simctl clone`: it is not on a lease's path.
+uses `simctl clone`. A lease whose kind has no seed, or a stale one, makes
+the seed first, so that make stays on the lease's path once per kind.
 
 ### 4. A settled seed saved before this is made again
 
@@ -144,7 +146,8 @@ fails a test, not a lease.
   boot of its own. It also needs a second mode behind a config key, and a
   UDID that repeats across leases. It measured no faster than this.
 - **Keep the warm pool for iOS.** It hides the cold time for one lease per
-  kind and costs a running simulator; ADR 0101 gives the reasons it goes.
+  kind and costs a running simulator, and a lease with no ready device still pays the
+cold time.
 - **A compiled helper for the clone.** One more binary to build, sign and
   ship for one system call that the system's perl can make.
 - **`cp -c -p -R` or `ditto --clone`.** They clone file by file: 7.5 to
