@@ -1,3 +1,4 @@
+import { isExpired } from "../../tokens.js";
 import type { AuthStrategyDefinition } from "../../strategy.js";
 
 const BEARER_PREFIX = "Bearer ";
@@ -24,6 +25,12 @@ export const tokenStrategy: AuthStrategyDefinition = {
       if (record === undefined) return { kind: "rejected", message: "Unknown bearer token" };
       // why: 403, not 401 -- the token is real and recognized, it just has no authority here (ADR 0005 §25).
       if (record.role === "worker") return { kind: "forbidden", message: WORKER_TOKEN_REFUSAL };
+      if (isExpired(record, deps.clock.now())) {
+        return {
+          kind: "rejected",
+          message: `Token ${record.id} expired at ${new Date(record.expiresAt as number).toISOString()}`,
+        };
+      }
 
       return {
         kind: "identified",
@@ -33,6 +40,7 @@ export const tokenStrategy: AuthStrategyDefinition = {
           role: record.role,
           via: "token",
           ambient: false,
+          ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
         },
       };
     },

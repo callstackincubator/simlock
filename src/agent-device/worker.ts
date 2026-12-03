@@ -3,6 +3,7 @@ import type { Identity } from "../auth/index.js";
 import type { Clock, Filesystem } from "../ports/index.js";
 import type { ModuleRegistryView, WorkerContext, WorkerModule } from "../modules/index.js";
 import type { AgentDeviceModuleConfig } from "./definition.js";
+import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";
 import { RoutedHostLink, type LinkStatus } from "./front/host-link.js";
 import { Renewals } from "./front/renewals.js";
@@ -13,6 +14,7 @@ import {
 } from "./host/agent-device-supervisor.js";
 import { agentDeviceFindings, isAbsentByDefault } from "./host/availability-findings.js";
 import { type AgentDeviceHealthProbe, NodeAgentDeviceHealthProbe } from "./host/health.js";
+import { AttachedLeases } from "./host/attached-lease.js";
 import { AgentDeviceHost } from "./host/host.js";
 import { AgentDeviceLeaseEnd, ReleaseScopeRecord } from "./host/lease-end.js";
 import { SupervisorAgentDeviceUpstream, type AgentDeviceUpstream } from "./host/upstream.js";
@@ -22,6 +24,7 @@ import {
   disposeAgentDeviceEdge,
   type AgentDeviceFrontParts,
 } from "./front/edge-parts.js";
+import { ATTACH_HEADER } from "./shared/paths.js";
 import { frontReplyFor, notAvailable } from "./shared/replies.js";
 
 interface AgentDeviceEdgeParts extends AgentDeviceFrontParts {
@@ -41,21 +44,28 @@ function createAgentDeviceEdgeParts(
 ): AgentDeviceEdgeParts {
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
+  const simulatorAttached = new AttachedLeases(upstream, clock, simulatorRecord);
+  const phoneAttached = new AttachedLeases(phoneUpstream, clock, phoneRecord);
   return {
+    attached: new AttachedMap(),
     leaseEnds: [
-      new AgentDeviceLeaseEnd(upstream, simulatorRecord, {
-        directory: `${home}/agent-device/sessions`,
-        filesystem,
-      }),
-      new AgentDeviceLeaseEnd(phoneUpstream, phoneRecord, {
-        directory: `${home}/agent-device-phones/sessions`,
-        filesystem,
-      }),
+      new AgentDeviceLeaseEnd(
+        upstream,
+        simulatorRecord,
+        { directory: `${home}/agent-device/sessions`, filesystem },
+        simulatorAttached,
+      ),
+      new AgentDeviceLeaseEnd(
+        phoneUpstream,
+        phoneRecord,
+        { directory: `${home}/agent-device-phones/sessions`, filesystem },
+        phoneAttached,
+      ),
     ],
     link: new RoutedHostLink(
       {
-        phones: new AgentDeviceHost(phoneUpstream, platforms, phoneRecord),
-        simulators: new AgentDeviceHost(upstream, platforms, simulatorRecord),
+        phones: new AgentDeviceHost(phoneUpstream, platforms, phoneRecord, phoneAttached),
+        simulators: new AgentDeviceHost(upstream, platforms, simulatorRecord, simulatorAttached),
       },
       registry,
     ),
@@ -69,21 +79,20 @@ function agentDeviceRelayTarget(
   parts: AgentDeviceEdgeParts,
 ): (request: Request, tenant: string, leaseId: string | undefined) => Promise<Response> {
   return async (request, tenant, leaseId) => {
-    const status = await parts.link.status(leaseId);
+    // why: a handed-over lease's call names the worker's lease in this header, and the daemon it runs on is the one that lease's device needs, not always the simulator daemon.
+    const relayed: Identity = {
+      principal: tenant,
+      name: tenant,
+      role: "agent",
+      via: "relay",
+      ambient: false,
+    };
+    const attached = request.headers.get(ATTACH_HEADER);
+    const status = await parts.link.status(attached ?? leaseId, relayed, attached !== null);
     if (status.state === "unavailable") {
       return frontReplyFor(request, notAvailable(status.reason, status.retriable));
     }
-    return parts.link.forward(
-      request,
-      {
-        principal: tenant,
-        name: tenant,
-        role: "agent",
-        via: "relay",
-        ambient: false,
-      },
-      leaseId,
-    );
+    return parts.link.forward(request, relayed, leaseId);
   };
 }
 
@@ -173,7 +182,8 @@ export function createWorkerWith(
           try {
             await Promise.all(parts.leaseEnds.map((end) => end.leaseEnded(ended, signal)));
           } finally {
-            parts.link.forget(ended.leaseId);
+            parts.link.forget(ended.leaseId, ended.grantedAt);
+            parts.attached.forget(ended.leaseId, ended.grantedAt);
           }
         },
         beforeDrain: async () => {

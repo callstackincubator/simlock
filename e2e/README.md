@@ -23,8 +23,8 @@ read for.
 
 The slow flows are tagged `slow` plus `ios`/`android`, so the fast lane excludes
 them with `--tags-filter='!slow'`. Each also gates itself at runtime on platform and SDK
-availability: with `describe.skipIf`, or, in `slow-warm-pool.test.ts`, with
-`context.skip(reason)` inside each test. Filter further with, for
+availability: with `describe.skipIf`, or, in `slow-warm-pool.test.ts` and
+`slow-ios-slim.test.ts`, with `context.skip(reason)` inside each test. Filter further with, for
 example, `pnpm exec vitest run --project e2e --tags-filter='ios && !android'`.
 
 The fast lane runs four files at once: each flow has its own `SIMLOCK_HOME`, so

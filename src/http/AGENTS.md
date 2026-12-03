@@ -8,7 +8,7 @@ Surface: [http-api.mdx](../../website/src/content/docs/docs/using-devices/http-a
 Dispatch:
 
 - Never a second dispatcher and never the unix socket: `deps.dispatch` is the daemon's own dispatcher, called in process. Role check, `authorize` and readiness parking run there.
-- No role or `authorize` check here. The exceptions: the cross-site check on a proxy-signed identity (`requireAuth`), the lease lookup of a module's lease route and of the lease file routes, and request ownership (`requireOwnRequest`): a stored request is read or cancelled by its owner or an operator, else 403.
+- No role or `authorize` check here. The exceptions: the cross-site check on a proxy-signed identity (`requireAuth`), the path gate for a handover identity (`requireAuth`), the lease lookup of a module's lease route and of the lease file routes, and request ownership (`requireOwnRequest`): a stored request is read or cancelled by its owner or an operator, else 403.
 - `app.ts` is a pure request → response function; the console lives in `server.ts`.
 - Never imports drivers or gateway. No lint rule holds this.
 - The listener starts right after the socket claim, before startup convergence. Early requests park in the dispatcher.
@@ -17,7 +17,7 @@ Auth and answers:
 
 - `requireAuth` runs on every route but `GET /v1/healthz`, mounts and module lease routes included. Who the caller is, is `src/auth`'s answer; a `worker` join token gets 403 on every route.
 - A proxy-signed (`ambient`) identity on any method but GET, HEAD or OPTIONS needs `Sec-Fetch-Site: same-origin` exactly, else 403 `FORBIDDEN`. So does a WebSocket upgrade. Tokens are exempt.
-- A subscription stream (a request's events, a lease's events, the event stream) opened by an identity with `expiresAt` (a proxy JWT) ends then, and so does a screen stream (`stream/service.ts`). The exec and component-install streams take no deadline: they end with their command.
+- A subscription stream (a request's events, a lease's events, the event stream) opened by an identity with `expiresAt` (a proxy JWT or an expiring token) ends then, and so does a screen stream (`stream/service.ts`). The exec and component-install streams take no deadline: they end with their command.
 - No secret or hash in a body: `token.list`'s output schema has neither. The secret is shown once, by `token.create`.
 - An error nothing recognizes answers `INTERNAL`, "Internal error", and is logged; its own message never leaves.
 - The ETag step buffers a body to hash it, so it runs only on a JSON answer under `/v1` that is not a mount's. A stream's or a mount's body is never read.

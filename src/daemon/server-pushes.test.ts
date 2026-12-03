@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock, ScriptedProcessRunner } from "../ports/index.js";
+import type { SessionConnection } from "../ports/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
   BlockingConnection,
@@ -498,6 +499,110 @@ describe("DaemonServer", () => {
       await client.close();
     },
   );
+
+  // why: ADR 0098 §3 through `DaemonServer`, where the grant time is read from the event or the registry and handed to the guard: the owner still gets every push while a handover session gets only its own lease's, at its own grant time.
+  it("sends a handover session lease-lost, device-unhealthy and device-recovered only of its own lease at its own grant time, and the owner every lease's", async () => {
+    const harness = await createHarness({ iosMaxDevices: 2 });
+    const owner = await createClient(harness.socketPath);
+    await hello(owner);
+    const grant = async (requesterId: string) => {
+      const granted = await owner.request("lease.request", {
+        model: "iPhone 16",
+        osVersion: "26.5",
+        platform: "ios",
+        requesterId,
+      });
+      const leaseId = leaseIdOf(granted);
+      const record = harness.registry.snapshot.leases.find((lease) => lease.id === leaseId);
+      return {
+        deviceId: record?.deviceId as string,
+        grantedAt: record?.grantedAt as number,
+        leaseId,
+      };
+    };
+    const own = await grant("own");
+    const other = await grant("other");
+    const handed = Object.assign(new BlockingConnection(), { closeWith: () => undefined });
+    harness.daemon.acceptSession(handed as SessionConnection, {
+      manageEventSubscription: () => undefined,
+      name: "handed",
+      principal: "test-process",
+      role: "agent",
+      scope: { grantedAt: own.grantedAt, handoverId: "hov_1", leaseId: own.leaseId },
+      via: "handover",
+    });
+    // why: the same lease id at a later grant time stands for a re-grant of that id; its session must stay deaf to the health pushes of the grant now held.
+    const stale = Object.assign(new BlockingConnection(), { closeWith: () => undefined });
+    harness.daemon.acceptSession(stale as SessionConnection, {
+      manageEventSubscription: () => undefined,
+      name: "stale",
+      principal: "test-process",
+      role: "agent",
+      scope: { grantedAt: own.grantedAt + 1, handoverId: "hov_2", leaseId: own.leaseId },
+      via: "handover",
+    });
+    const pushesOf = (frames: readonly { readonly push?: unknown }[]) =>
+      frames.filter((frame) => frame.push !== undefined).map((frame) => frame.push);
+    const lost = (lease: typeof own, grantedAt: number | undefined) =>
+      harness.eventBus.emit(
+        "lease.released",
+        {
+          deviceId: lease.deviceId,
+          ...(grantedAt === undefined ? {} : { grantedAt }),
+          leaseId: lease.leaseId,
+          ownerId: "test-process",
+          reason: "killed",
+        },
+        "test",
+      );
+    const health = (lease: typeof own) => {
+      harness.eventBus.emit(
+        "device.crash-detected",
+        { deviceId: lease.deviceId, leaseId: lease.leaseId, observed: "stopped", platform: "ios" },
+        "test",
+      );
+      harness.eventBus.emit(
+        "device.recovered",
+        {
+          attempts: 1,
+          deviceId: lease.deviceId,
+          duration: 1,
+          leaseId: lease.leaseId,
+          platform: "ios",
+        },
+        "test",
+      );
+    };
+
+    health(other);
+    lost(other, other.grantedAt);
+    lost(own, own.grantedAt + 1);
+    lost(own, undefined);
+    await flush();
+    await waitFor(
+      () => pushesOf(owner.frames()).filter((push) => push === "lease-lost").length === 3,
+    );
+    expect(pushesOf(handed.frames)).toEqual([]);
+
+    health(own);
+    lost(own, own.grantedAt);
+    await flush();
+    expect(pushesOf(handed.frames)).toEqual(["device-unhealthy", "device-recovered", "lease-lost"]);
+    expect(pushesOf(stale.frames)).toEqual(["lease-lost"]);
+    const healthPushes = () =>
+      pushesOf(owner.frames()).filter((push) => push !== "progress" && push !== "lease-lost");
+    // why: the owner's socket keeps order, so its fourth lease-lost proves every earlier push has arrived.
+    await waitFor(
+      () => pushesOf(owner.frames()).filter((push) => push === "lease-lost").length === 4,
+    );
+    expect(healthPushes()).toEqual([
+      "device-unhealthy",
+      "device-recovered",
+      "device-unhealthy",
+      "device-recovered",
+    ]);
+    await owner.close();
+  });
 
   it("pushes a device-unhealthy notification on device.crash-detected without releasing the lease", async () => {
     const harness = await createHarness();

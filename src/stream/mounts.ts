@@ -14,7 +14,7 @@ export interface StreamMount {
   handle(request: Request, identity: StreamIdentity): Promise<Response>;
 }
 
-// why: `expiresAt` is set only for an identity that signed in through a proxy; a token or the local socket has none.
+// why: `expiresAt` is set for an identity that signed in through a proxy and for a token made with an expiry; a token with none and the local socket have none.
 export interface StreamIdentity {
   readonly principal: string;
   readonly role: string;

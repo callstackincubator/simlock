@@ -56,7 +56,7 @@ export {
 } from "./service-manager.js";
 export { type LeaseSocket, type LeaseSocketAccept, MemoryLeaseSocket } from "./lease-socket.js";
 export type { SessionConnection, SessionOutcome } from "./session-socket.js";
-export { type Clock, FakeClock, SystemClock, type TimerHandle } from "./clock.js";
+export { type Clock, FakeClock, setTimerAt, SystemClock, type TimerHandle } from "./clock.js";
 /**
  * why: ADR 0005 §33's uplink port and its in-memory adapter. The WebSocket adapters are
  * deliberately *not* re-exported here: they live in `./uplink-websocket.js`, which imports `ws`

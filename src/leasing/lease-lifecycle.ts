@@ -179,6 +179,7 @@ export class LeaseLifecycle {
         "lease.expired",
         {
           deviceId: released.lease.deviceId,
+          grantedAt: released.lease.grantedAt,
           leaseId: released.lease.id,
           ownerId: released.lease.ownerId,
         },
@@ -189,6 +190,7 @@ export class LeaseLifecycle {
         "lease.released",
         {
           deviceId: released.lease.deviceId,
+          grantedAt: released.lease.grantedAt,
           leaseId: released.lease.id,
           ownerId: released.lease.ownerId,
           reason,

@@ -285,9 +285,7 @@ describe("startup ends every lease whose device is not running", () => {
   });
 
   it("a lease.request sent while the daemon is starting is answered with every voided lease's lease.released already in the event history, ahead of the grant the request gets", async () => {
-    const env = await withDaemon({
-      configOverrides: { lease: { defaultTtlMs: 120_000 }, warmPool: { enabled: true } },
-    });
+    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
     await prepare(env);
     const held = await lease(env, "ios");
     await script(env, "ios", [{ deviceId: held.driverDeviceId, runState: "stopped" }]);

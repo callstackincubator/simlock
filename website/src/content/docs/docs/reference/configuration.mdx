@@ -30,9 +30,11 @@ simlock config set lease.maxTtlMs 7200000
 Updated lease.maxTtlMs in /Users/alex/.simlock/config.json; takes effect on daemon restart.
 ```
 
+`GET /v1/settings` reads every key below with its running, saved and default value, and `PATCH /v1/settings` changes one or more; see [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http) and [Change settings over HTTP](/simlock/docs/worker/change-a-setting#change-settings-over-http).
+
 How to change a setting, with examples: [Change a setting](/simlock/docs/worker/change-a-setting). Add `--gateway` to work on the gateway's file: `simlock --gateway config set gateway.routing warm-then-free`.
 
-- **Changes take effect on the next daemon restart.** Run `simlock daemon stop`, then
+- **Changes take effect on the next daemon restart,** except `idle.shutdownAfterMs`, `idle.deleteAfterMs` and `diskPressure.freeBytesThreshold`, which apply as they are saved (`applied now.`). Run `simlock daemon stop`, then
   `simlock daemon start` (or `simlock --gateway daemon stop` and `simlock --gateway daemon start`).
 - `config set` parses the value as JSON when it can (`true`, `4`, `["iPhone 16"]`, an object) and
   stores it as a string otherwise.
@@ -233,8 +235,6 @@ The warm pool never downloads. A gateway never asks a worker to download for a l
 | `android.emulator.cores`           | positive integer                   | unset (the profile's own count)         | CPU cores of each new Android emulator. Only new devices get the count; existing devices keep theirs. Baselines made before the change are listed stale and refused for new leases. | Worker     |
 | `drivers.ios.deviceRoot`           | absolute path                      | `~/.simlock/devices/ios`         | Folder that holds Simlock's simulators. A relative path turns iOS off; `simlock doctor` says why.          | Worker     |
 | `drivers.ios.deviceSet`            | `simlock` or `default`             | `simlock`                        | Where iOS simulators live. `simlock` keeps them in `drivers.ios.deviceRoot`; `default` keeps them in Xcode's own device set, `~/Library/Developer/CoreSimulator/Devices`. Case-sensitive. Any other value, `default` together with `drivers.ios.deviceRoot`, `ios.simulator.headless: false` with `simlock`, or a switch with simulators left from the other setting turns iOS off; `simlock doctor` says why. See [iOS device sets](/simlock/docs/concepts/ios-device-sets). | Worker     |
-| `drivers.ios.screenCaptureCommand` | path                               | the program installed with Simlock | Program that captures a simulator's screen for streaming. Leave it unset unless you replace that program. | Worker     |
-| `drivers.ios.deviceCaptureCommand` | path                               | the program installed with Simlock | Program that captures a physical iPhone's screen for streaming. Leave it unset unless you replace that program. | Worker     |
 | `drivers.android.deviceRoot`       | absolute path                      | `~/.simlock/devices/android`     | Folder that holds Simlock's emulators. A relative path turns Android off; `simlock doctor` says why.       | Worker     |
 | `drivers.android.adbServerPort`    | TCP port number                    | `5038`                           | Port of the adb server Simlock runs for its emulators, kept apart from your own adb on `5037`. Not `5037`. If something else holds the port, Android does not start. | Worker     |
 | `exec.timeoutMs`                   | positive number                    | `600000` (10 min)                | How long one command run on a device through `simlock simctl` or `simlock adb` from a gateway or over HTTP may take before it is stopped with `EXEC_TIMEOUT`. | Worker     |

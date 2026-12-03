@@ -51,6 +51,7 @@ const EVENT_NAMES: Record<EventName, true> = {
   "device.stalled-transition-detected": true,
   "device.orphan-purged": true,
   "daemon.started": true,
+  "config.changed": true,
   "daemon.stopping": true,
   "daemon.update-failed": true,
   "daemon.update-started": true,

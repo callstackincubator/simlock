@@ -27,11 +27,10 @@ import {
   noRegistry,
   pollUntil,
   pollUntilListening,
-  runningDaemons,
   start,
   stopDaemons,
-  temporaryDirectories,
 } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);

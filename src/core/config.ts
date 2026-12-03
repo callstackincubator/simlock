@@ -43,6 +43,7 @@ export { configValidators } from "./config-validators.js";
 export { effectiveAllowDownload } from "./config-role-checks.js";
 export type {
   Config,
+  ConfigLayerOptions,
   ConfigOverrides,
   DaemonMode,
   DriverConfigEntry,
@@ -227,7 +228,7 @@ export function configFromLayers(
   return { config: deepFreeze(loaded), defaulted };
 }
 
-async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
+export async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
   if (!(await filesystem.exists(configPath))) {
     return {};
   }
@@ -254,7 +255,7 @@ function validateConfigLayer(
 
   for (const [key, child] of Object.entries(object)) {
     const childPath = path === "" ? key : `${path}.${key}`;
-    const validator = validators[key];
+    const validator = Object.hasOwn(validators, key) ? validators[key] : undefined;
 
     if (validator === undefined) {
       warn(`Unknown config key: "${childPath}"`);

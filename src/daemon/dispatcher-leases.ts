@@ -141,6 +141,25 @@ export class LeaseHandlers {
     }
   }
 
+  readonly leaseHandover: Handler<"lease.handover"> = async (input) => {
+    const lease = this.options.registry.snapshot.leases.find(
+      (candidate) => candidate.id === input.leaseId,
+    );
+    if (lease === undefined) throw new UnknownLeaseError(input.leaseId);
+    const handovers = this.options.handovers;
+    if (handovers === undefined)
+      throw new DispatchError("INTERNAL", "Handover store is unavailable");
+    const { record, secret } = await handovers.create({
+      leaseId: lease.id,
+      grantedAt: lease.grantedAt,
+      ownerId: lease.ownerId,
+    });
+    return {
+      secret,
+      handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
+    };
+  };
+
   readonly leaseRelease: Handler<"lease.release"> = async (input) => {
     await this.options.leases.release(input.leaseId, "explicit");
     return { leaseId: input.leaseId };

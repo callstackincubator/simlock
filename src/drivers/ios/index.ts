@@ -579,6 +579,7 @@ export class IosSimctlDriver implements Driver {
       ...(await this.#components.cacheAdvisories()),
       ...(await this.#catalog.slimAdvisories()),
       ...(await this.#simulatorAppAdvisories()),
+      ...this.#deviceHub.advisories(),
     ];
   }
 

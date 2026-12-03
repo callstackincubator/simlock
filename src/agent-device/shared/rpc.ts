@@ -121,6 +121,9 @@ export function leaseCallFields(params: Record<string, unknown>): LeaseCallField
   };
 }
 
+// why: the codes agent-device answers for a lease it no longer holds.
+export const LEASE_GONE = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
+
 export function commandLeaseId(params: unknown): string | undefined {
   const fields = record(params);
   const meta = record(fields?.["meta"]);
@@ -173,13 +176,19 @@ export function readReply(text: string, call?: CallClass): ReplyReading {
   return { kind: "unusable" };
 }
 
-const LEASE_GONE_REASONS = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
+// why: a release is over for the front when agent-device answers `released` true or false (restarted, or let its lease lapse) or says the lease is gone; any other reply says nothing of the lease, so it stays (S4, B12).
+export function releaseSettled(reading: ReplyReading): boolean {
+  if (reading.kind === "success") {
+    return typeof replyData(reading.result)?.["released"] === "boolean";
+  }
+  return leaseGoneReason(reading) !== undefined;
+}
 
 export function leaseGoneReason(reading: ReplyReading): string | undefined {
   return reading.kind === "error" &&
     reading.code === "UNAUTHORIZED" &&
     reading.reason !== undefined &&
-    LEASE_GONE_REASONS.has(reading.reason)
+    LEASE_GONE.has(reading.reason)
     ? reading.reason
     : undefined;
 }

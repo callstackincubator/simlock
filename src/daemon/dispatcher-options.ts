@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, TokenOperations } from "../auth/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import type {
@@ -36,6 +36,7 @@ import type {
 } from "../contract/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
+import type { Settings } from "./settings.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 export interface CapabilitySource {
@@ -105,6 +106,8 @@ export interface DispatcherOptions {
    * clear `DispatchError` when it is missing rather than crashing on `undefined.create(...)`.
    */
   readonly tokens?: TokenOperations;
+  // why: the store of handover credentials; absent in tests that make none.
+  readonly handovers?: HandoverOperations;
   // why: ADR 0081 §2: a revoked token's open sessions close at once; the daemon server holds them, and is built after the dispatcher.
   readonly closeSessionsForToken?: (tokenId: string) => void;
   readonly health: () => "starting" | "running" | "failed";
@@ -116,6 +119,8 @@ export interface DispatcherOptions {
   readonly version: string;
   readonly eventBus?: Pick<EventBus, "subscribe">;
   readonly update?: UpdateCoordinator;
+  // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
+  readonly settings?: Settings;
 }
 
 /**

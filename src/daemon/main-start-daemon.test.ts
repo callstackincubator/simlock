@@ -23,7 +23,8 @@ import {
 } from "../ports/index.js";
 import { productionServiceCheck } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import { start, stopDaemons, temporaryDirectories } from "./test-main.js";
+import { start, stopDaemons } from "./test-main.js";
+import { temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
 
