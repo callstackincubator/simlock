@@ -133,3 +133,4 @@ the status is stale.
 | [0097](0097-a-joined-worker-may-refuse-local-leases.md) | A joined worker may refuse local leases | Accepted; narrows 0005 requirement 12 and decision 9 |
 | [0098](0098-a-lease-owner-hands-one-lease-to-an-agent-with-a-credential-that-dies-with-it.md) | A lease owner hands one lease to an agent with a credential that dies with it | Accepted; narrows 0023 §2 and §4, 0026 §5, 0033 §2 and §4, 0070 §3, 0071 §4 and 0081 §2 |
 | [0099](0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md) | The daemon owns config.json while it runs, and the console edits settings through it | Accepted; extends 0037 §3; narrows 0003 §11 |
+| [0100](0100-a-lease-folder-holds-folders-and-simlock-copies-them-into-and-out-of-an-apps-container.md) | A lease's folder holds folders, and Simlock copies them into and out of an app's container | Accepted — not yet implemented; narrows 0067 §1 and §3 and 0081 §3 |
