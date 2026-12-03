@@ -6,6 +6,7 @@ import {
   holderName,
   holderOf,
   isExpiring,
+  leaseEndsAt,
   workerOfLease,
 } from "../../../src/contract/inbox";
 import { defined } from "./defined";
@@ -141,6 +142,34 @@ export interface LeaseRowView {
   readonly endsFirst: "idle" | "ttl";
 }
 
+// why: the list row and the lease drawer say the same things about use: when it last was, that it is
+// in use now, or that it never was; the idle countdown only while a limit is counting; and which of
+// the idle end and the TTL deadline comes first. A lease with no limit, and no use yet, says nothing.
+function useFacts(
+  record: Pick<LeaseRecord, "idleDeadline" | "inUse" | "lastUsedAt" | "ttlDeadline">,
+  deadline: number,
+  now: number,
+): {
+  readonly endsFirst: "idle" | "ttl";
+  readonly idleLeft?: string;
+  readonly lastUsed?: string;
+} {
+  const { idleDeadline, inUse, lastUsedAt } = record;
+  const lastUsed =
+    inUse === true
+      ? "in use"
+      : lastUsedAt !== undefined
+        ? formatAgo(now - lastUsedAt)
+        : idleDeadline === undefined
+          ? undefined
+          : "never";
+  return {
+    endsFirst: idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl",
+    ...(idleDeadline === undefined ? {} : { idleLeft: formatCountdown(idleDeadline - now) }),
+    ...(lastUsed === undefined ? {} : { lastUsed }),
+  };
+}
+
 export function leaseRows(input: {
   readonly leases: readonly LeaseRecord[];
   readonly tokens: readonly TokenRecord[];
@@ -156,8 +185,7 @@ export function leaseRows(input: {
     const owner = workerOfLease(lease, workers);
     const holder = holderName(lease.requesterId, tokens);
     return {
-      endsFirst: "ttl",
-      expiring: isExpiring(lease.ttlDeadline, now),
+      expiring: isExpiring(leaseEndsAt(lease), now),
       holder,
       holderDisplay: shortHolder(holder),
       holderKind: agentKind(lease.requesterId),
@@ -174,6 +202,7 @@ export function leaseRows(input: {
       listSub: [lease.label, sub].filter((part) => part !== undefined).join(" · "),
       sub,
       to: leasePath(lease.id),
+      ...useFacts(lease, lease.ttlDeadline, now),
       ...(lease.label === undefined ? {} : { label: lease.label }),
       ...(worker === undefined ? {} : { worker }),
       ...(device === undefined ? {} : { platform: device.spec.platform }),
@@ -266,8 +295,10 @@ export function leaseInspection(input: {
   const deadline = Date.parse(lease.expiresAt);
   return {
     device: leaseDevice(lease, device),
-    endsFirst: "ttl",
-    expiring: isExpiring(deadline, now),
+    expiring: isExpiring(
+      leaseEndsAt({ idleDeadline: record?.idleDeadline, ttlDeadline: deadline }),
+      now,
+    ),
     granted: clockTime(grantedAt),
     heldFor: formatDuration(now - grantedAt),
     id: lease.id,
@@ -317,11 +348,23 @@ function recordFacts(
   id: string,
 ): Pick<
   LeaseInspection,
-  "renewed" | "title" | "kind" | "percent" | "holder" | "label" | "ownerId" | "ttl" | "token"
+  | "renewed"
+  | "title"
+  | "kind"
+  | "percent"
+  | "holder"
+  | "label"
+  | "ownerId"
+  | "ttl"
+  | "token"
+  | "endsFirst"
+  | "idleLeft"
+  | "lastUsed"
 > {
-  if (record === undefined) return { kind: "unknown", renewed: "—", title: id };
+  if (record === undefined) return { endsFirst: "ttl", kind: "unknown", renewed: "—", title: id };
   const holder = holderOf(record.requesterId, tokens);
   return {
+    ...useFacts(record, deadline, now),
     holder,
     kind: agentKind(record.requesterId),
     ...(record.label === undefined ? {} : { label: record.label }),

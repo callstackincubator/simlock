@@ -220,7 +220,7 @@ describe("a lease's last use and idle countdown", () => {
         tokens: [],
         workers: [host()],
       });
-      expect(row?.expiring, `${name} expiring`).toBe(name === "used");
+      expect(row?.expiring, `${name} expiring`).toBe(name === "used" || name === "never used");
       for (const view of [row, inspected]) {
         expect(view, name).toMatchObject(shown);
         for (const field of ["idleLeft", "lastUsed"] as const) {
