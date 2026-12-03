@@ -39,6 +39,7 @@ import {
   seedUdid,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 const sourcesSet = sourcesSetPath;
@@ -193,7 +194,7 @@ async function plantSettleDatabases(
   );
   if (noDatabase) return databaseBytes;
   const copyBytes = appDatabaseBytes(Buffer.from(`/Devices/${lineageUdid}/data`, "latin1"));
-  await plantBytes(filesystem, `${world.devicesDir}/${copyUdid}/${csstore}`, copyBytes);
+  await plantBytes(filesystem, `${world.sourcesSet}/${seedUdid}/${csstore}`, copyBytes);
   await plantBytes(filesystem, `${world.sourcesSet}/${settledUdid}/${csstore}`, databaseBytes);
   return databaseBytes;
 }
@@ -223,6 +224,7 @@ describe("IosSimctlDriver settleSeed", () => {
       const filesystem = new MemoryFilesystem();
       if (!world.isDefault) await plantManagedDevice(filesystem);
       await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
+      await filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
       await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
       const databaseBytes = await plantSettleDatabases(filesystem, world, noDatabase === true);
@@ -233,7 +235,7 @@ describe("IosSimctlDriver settleSeed", () => {
       const databaseAtBoot: Promise<boolean>[] = [];
       const runner = new ScriptedProcessRunner([
         {
-          match: inSources("clone", seedUdid, "simlock-device-1", world.devicesDir),
+          match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
         ...(world.isDefault ? deviceHubDisable(copyUdid) : []),
@@ -381,11 +383,12 @@ describe("IosSimctlDriver settleSeed", () => {
     });
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
-    await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await plantLaunchServices(filesystem, `${sourcesSet}/${seedUdid}`);
     await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
     const clock = new FakeClock();
     const clockAtOldDelete: number[] = [];
-    const cloneSeed = sourcesSimctl("clone", seedUdid, "simlock-device-1", deviceRoot);
+    const cloneSeed = copyCreate();
     const runner = new ScriptedProcessRunner([
       { match: cloneSeed, result: { code: 0, stderr: "", stdout: `${copyUdid}\n` } },
       { match: simctl("boot", copyUdid) },
@@ -436,7 +439,7 @@ describe("IosSimctlDriver settleSeed", () => {
       udid: seedUdid,
     };
     const cloneCopy = {
-      match: sourcesSimctl("clone", seedUdid, "simlock-device-1", deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     };
     const booted = [
@@ -528,7 +531,7 @@ describe("IosSimctlDriver settleSeed", () => {
     class Stopped extends Error {}
     const failed = { code: 1, stderr: "busy", stdout: "" };
     const clonedCopy = {
-      match: sourcesSimctl("clone", seedUdid, "simlock-device-1", deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     };
     const booted = [

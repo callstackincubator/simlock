@@ -224,6 +224,7 @@ export class IosSimctlDriver implements Driver {
     this.#seeds = new Seeds({
       boot: this.#boot,
       clock: options.clock,
+      createTimeoutMs: options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS,
       slimBoot: this.#slimBoot,
       database: options.database,
       deviceHub: this.#deviceHub,

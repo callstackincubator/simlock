@@ -61,6 +61,8 @@ interface SavedSettle {
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
   readonly clock: Clock;
+  /** why: I2 waits as long as I4 does (`ios.simulator.createTimeoutMs`). */
+  readonly createTimeoutMs: number;
   readonly slimBoot: SlimBoot;
   readonly database: SqliteDatabase;
   readonly deviceHub: DeviceHubPreferences;
@@ -83,6 +85,7 @@ interface SeedsOptions {
 export class Seeds {
   readonly #boot: SimulatorBoot;
   readonly #clock: Clock;
+  readonly #createTimeoutMs: number;
   readonly #slimBoot: SlimBoot;
   readonly #deviceHub: DeviceHubPreferences;
   readonly #deviceRoot: string;
@@ -107,6 +110,7 @@ export class Seeds {
   constructor(options: SeedsOptions) {
     this.#boot = options.boot;
     this.#clock = options.clock;
+    this.#createTimeoutMs = options.createTimeoutMs;
     this.#slimBoot = options.slimBoot;
     this.#deviceHub = options.deviceHub;
     this.#deviceRoot = options.deviceRoot;
@@ -431,19 +435,26 @@ export class Seeds {
     name: string,
     onCloned?: (udid: string) => void,
   ): Promise<string> {
-    const cloned = await this.#seedTurns.take(seed.udid, async () => ({
-      result: await this.#simctl.createSimulator(["clone", seed.udid, name, this.#deviceRoot], {
-        seedUdid: seed.udid,
-        source: this.#sourcesSet,
-      }),
-      // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
-      files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
-    }));
+    const began = this.#clock.now();
+    const cloned = await this.#seedTurns.take(seed.udid, async () => {
+      const created = await this.#simctl.createSimulator(
+        ["create", name, seed.deviceTypeId, seed.runtimeId],
+        { seedUdid: seed.udid },
+      );
+      const printed = created.stdout.trim();
+      if (printed !== "") await this.#cloneData(seed, printed);
+      return {
+        result: created,
+        // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
+        files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
+      };
+    });
     const udid = cloned.result.stdout.trim();
 
     if (udid === "") {
-      throw new DriverCrashError("simctl clone returned no device UDID");
+      throw new DriverCrashError("simctl create returned no device UDID");
     }
+    this.#logger?.debug(`copied ${udid} in ${this.#clock.now() - began} ms by fast copy`);
     onCloned?.(udid);
 
     try {
@@ -458,6 +469,15 @@ export class Seeds {
       throw error;
     }
     return udid;
+  }
+
+  /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's. */
+  async #cloneData(seed: ReadySeed, udid: string): Promise<void> {
+    const target = join(this.#deviceRoot, udid, "data");
+    await this.#filesystem.rm(target);
+    await this.#filesystem.cloneTree(join(this.#sourcesSet, seed.udid, "data"), target, {
+      timeoutMs: this.#createTimeoutMs,
+    });
   }
 
   /** why: a simulator in the sources set that no row names is a leftover of a crash; `doctor` reports it and only `--purge-orphans` deletes it. */
@@ -506,9 +526,11 @@ export class Seeds {
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     return {
+      deviceTypeId: row.deviceTypeId,
       keepsDatabase: row.keepsDatabase,
       lineage: row.lineage,
       runtimeBuild: row.runtimeBuild,
+      runtimeId: row.runtimeId,
       settled: row.settled,
       sourceId: row.sourceId,
       udid: row.udid,
@@ -619,9 +641,11 @@ export class Seeds {
       const files = await this.#recordFiles(seedClone, lineage);
       this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), { files, lineage });
       return {
+        deviceTypeId: resolved.deviceType.identifier,
         keepsDatabase: true,
         lineage,
         runtimeBuild: resolved.runtime.build,
+        runtimeId: resolved.runtime.identifier,
         settled: false,
         sourceId,
         udid: seedClone,

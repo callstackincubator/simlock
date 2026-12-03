@@ -612,10 +612,12 @@ export class MemoryFilesystem implements Filesystem {
   }
 
   async cloneTree(
-    _from: string,
-    _to: string,
-    _options: { readonly timeoutMs: number },
-  ): Promise<void> {}
+    from: string,
+    to: string,
+    options: { readonly timeoutMs: number },
+  ): Promise<void> {
+    await this.copyTree(from, to, options);
+  }
 
   async readFileFrom(path: string, offset: number): Promise<string> {
     return Buffer.from(await this.readFile(path), "utf8")

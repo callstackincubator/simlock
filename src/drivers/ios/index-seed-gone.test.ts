@@ -8,10 +8,10 @@ import {
   plantSeedClone,
   seededDatabase,
   seedUdid,
-  sourcesSimctl,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 const goneUdid = "00000000-0000-0000-0000-0000000000cc";
@@ -25,8 +25,8 @@ describe("IosSimctlDriver: a seed whose simulator is gone", () => {
     if (sources === "present") await plantSeedClone(filesystem, sourcesSetPath, goneUdid);
     if (sources === "emptied") await filesystem.mkdirp(sourcesSetPath);
     const database = await seededDatabase({ udid: goneUdid });
-    const copy = (from: string, to: string) => ({
-      match: sourcesSimctl("clone", from, driverData.name, deviceRoot),
+    const copy = (to: string) => ({
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${to}\n` },
     });
     const [create, ...afterCreate] = throwawaySeedSteps();
@@ -50,8 +50,8 @@ describe("IosSimctlDriver: a seed whose simulator is gone", () => {
             ),
           ]
         : []),
-      copy(remade ? seedUdid : goneUdid, driverData.udid),
-      ...(provisions === 2 ? [copy(remade ? seedUdid : goneUdid, copyUdid)] : []),
+      copy(driverData.udid),
+      ...(provisions === 2 ? [copy(copyUdid)] : []),
     ]);
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const driver = await createDriver(
@@ -67,8 +67,12 @@ describe("IosSimctlDriver: a seed whose simulator is gone", () => {
     return { database, driver, runner };
   }
 
+  /** why: a copy is made with `simctl create` too (ADR 0104), so a seed's make is the create named `simlock-seed-...`. */
   const callsOf = (runner: ScriptedProcessRunner, verb: string) =>
-    runner.calls.filter((call) => call.args[3] === verb);
+    runner.calls.filter(
+      (call) =>
+        call.args[3] === verb && (verb !== "create" || call.args[4]?.startsWith("simlock-seed-")),
+    );
 
   it("provisions on a copy of a seed whose folder is present, and on a new seed when it was deleted by hand or its sources set is missing, once for two provisions at once, dropping the gone row without a simctl call", async () => {
     const present = await provisionWorld("present", 1);

@@ -26,6 +26,7 @@ import {
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -116,13 +117,13 @@ describe("IosSimctlDriver seed throwaway", () => {
         {
           ...step(inSet("clone", throwawayUdid, name, world.sourcesSet), `${seedUdid}\n`),
           onSpawn: () => {
-            void filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}`);
+            void filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
           },
         },
         step(inSet("delete", throwawayUdid)),
         ...hub(`Delete :DevicePreferences:${throwawayUdid}`),
         step(
-          simctlIn(world, world.sourcesSet, "clone", seedUdid, driverData.name, world.devicesDir),
+          inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
           `${copyUdid}\n`,
         ),
       ]);
@@ -162,7 +163,7 @@ describe("IosSimctlDriver seed throwaway", () => {
     const [create, boot, bootstatus, listapps, shutdown, clone, remove] = whole;
     const failed = { code: 1, stderr: "boom", stdout: "" };
     const copy = {
-      match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     };
     const failures = [

@@ -37,6 +37,7 @@ import {
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -68,8 +69,13 @@ describe("IosSimctlDriver", () => {
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
         match: simctl("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
-        onSpawn: () =>
-          void filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
+        onSpawn: () => {
+          void filesystem
+            .mkdirp(`${deviceRoot}/${copyUdid}/data`)
+            .then(() =>
+              filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
+            );
+        },
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
     ]);
@@ -81,14 +87,13 @@ describe("IosSimctlDriver", () => {
       logger,
     );
     await filesystem.writeFileAtomic(`${sourcesSetPath}/${seedUdid}/data/kept.txt`, "seed data");
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}`);
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copyUdid });
 
     expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
     expect(await filesystem.readFile(`${deviceRoot}/${copyUdid}/data/kept.txt`)).toBe("seed data");
     expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
-    expect(logger.debugs).toEqual([
+    expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
       expect.stringMatching(new RegExp(`^copied ${copyUdid} in \\d+ ms by fast copy$`)),
     ]);
   });
@@ -103,7 +108,7 @@ describe("IosSimctlDriver", () => {
       driverData.deviceTypeId,
       driverData.runtimeId,
     );
-    const cloneInvocation = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
+    const cloneInvocation = copyCreate();
     const [create, ...afterCreate] = throwawaySeedSteps();
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
@@ -158,12 +163,12 @@ describe("IosSimctlDriver", () => {
     expect(runner.calls.slice(9)).toEqual([{ ...cloneInvocation, options: {} }]);
   });
 
-  it("a clone that fails makes the provision throw and keeps the seed and its row", async () => {
+  it("a copy's simctl create that fails makes the provision throw and keeps the seed and its row", async () => {
     const database = await seededDatabase();
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 1, stderr: "No space left on device", stdout: "" },
       },
     ]);
@@ -176,7 +181,7 @@ describe("IosSimctlDriver", () => {
 
     expect(error).toBeInstanceOf(DriverCrashError);
     expect((error as Error).message).toContain("No space left on device");
-    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "clone"]);
+    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
     expect(database.prepare("SELECT udid, state FROM ios_source_data").all()).toEqual([
       { state: "ready", udid: seedUdid },
     ]);
@@ -184,7 +189,7 @@ describe("IosSimctlDriver", () => {
 
   it("two provisions at once make one seed, and the clones of one seed run one at a time", async () => {
     const copyUdid = "00000000-0000-0000-0000-000000000002";
-    const cloneInvocation = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
+    const cloneInvocation = copyCreate();
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
@@ -199,14 +204,18 @@ describe("IosSimctlDriver", () => {
     await plantSeedClone(filesystem);
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const clones = (): number =>
-      runner.calls.filter((call) => call.args[3] === "clone" && call.args[4] === seedUdid).length;
+      runner.calls.filter((call) => call.args[3] === "create" && call.args[4] === driverData.name)
+        .length;
 
     const first = driver.provision(spec);
     const second = driver.provision(spec);
     const firstSettled = first.catch((caught: unknown) => caught);
     await waitForCalls(runner, 10);
 
-    expect(runner.calls.filter((call) => call.args[3] === "create")).toHaveLength(1);
+    expect(
+      runner.calls.filter((call) => call.args[4] === "simlock-seed-device-1"),
+      "one seed is made",
+    ).toHaveLength(1);
     for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
     expect(clones()).toBe(1);
 
@@ -222,9 +231,7 @@ describe("IosSimctlDriver", () => {
       call: "a provision's clone",
       act: (driver: IosSimctlDriver) => driver.provision(spec),
       seeded: true,
-      steps: [
-        { hangs: true, match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot) },
-      ],
+      steps: [{ hangs: true, match: copyCreate() }],
     },
     {
       call: "a seed's create",
@@ -308,15 +315,7 @@ describe("IosSimctlDriver", () => {
       call: "a provision's clone under deviceSet default",
       act: (driver: IosSimctlDriver) => driver.provision(spec),
       deleteArgs: (udid: string) => ["simctl", "delete", udid],
-      hung: [
-        "simctl",
-        "--set",
-        unownedSourcesSet,
-        "clone",
-        seedUdid,
-        driverData.name,
-        join(coreSimulatorRoot, "Devices"),
-      ],
+      hung: ["simctl", "create", driverData.name, driverData.deviceTypeId, driverData.runtimeId],
       isDefault: true,
       seeded: true,
       steps: [],

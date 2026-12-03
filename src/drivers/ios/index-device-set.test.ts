@@ -95,9 +95,8 @@ describe("IosSimctlDriver device set", () => {
         },
         { args: ["delete", throwawayUdid], scoped: true },
         {
-          args: ["clone", seedUdid, driverData.name, devicesDir],
+          args: ["create", driverData.name, driverData.deviceTypeId, driverData.runtimeId],
           scoped: true,
-          sources: true,
           stdout: `${driverData.udid}\n`,
         },
         { args: ["rename", driverData.udid, driverData.name], scoped: true },
@@ -130,7 +129,14 @@ describe("IosSimctlDriver device set", () => {
             ...(step.args[0] === "clone" && step.args[1] === throwawayUdid
               ? {
                   onSpawn: () => {
-                    void filesystem.mkdirp(`${sourcesSet}/${seedUdid}`);
+                    void filesystem.mkdirp(`${sourcesSet}/${seedUdid}/data`);
+                  },
+                }
+              : {}),
+            ...(step.args[0] === "create" && step.args[1] === driverData.name
+              ? {
+                  onSpawn: () => {
+                    void filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
                   },
                 }
               : {}),
@@ -374,14 +380,25 @@ describe("IosSimctlDriver device set", () => {
         `${devicesDir}/${driverData.udid}/data/simlock-mark.json`,
         `${devicesDir}/${driverData.udid}/simlock-mark.json`,
       ];
-      const driverFor = async (steps: readonly (readonly [string[], string?])[]) => {
+      /** why: the copy's data container is cloned in whole, so a write of the erasable mark that cannot land is made to fail by the filesystem. */
+      class NoErasableWrite extends MemoryFilesystem {
+        override async writeFileAtomic(path: string, contents: string): Promise<void> {
+          if (path === marks[0])
+            throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+          await super.writeFileAtomic(path, contents);
+        }
+      }
+      const driverFor = async (
+        steps: readonly (readonly [string[], string?])[],
+        failErasable = false,
+      ) => {
         const runner = new ScriptedProcessRunner(
           steps.map(([args, stdout]) => ({
             match: { args, command: "xcrun" },
             ...(stdout === undefined ? {} : { result: { code: 0, stderr: "", stdout } }),
           })),
         );
-        const filesystem = new MemoryFilesystem();
+        const filesystem = failErasable ? new NoErasableWrite() : new MemoryFilesystem();
         if (scoped) await plantManagedDevice(filesystem);
         else await filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
         await plantSeedClone(filesystem, scoped ? sourcesSetPath : unownedSourcesSet);
@@ -400,15 +417,7 @@ describe("IosSimctlDriver device set", () => {
       };
       const created = [
         argv("list", "-j", "devicetypes", "runtimes"),
-        [
-          "simctl",
-          "--set",
-          scoped ? sourcesSetPath : unownedSourcesSet,
-          "clone",
-          seedUdid,
-          driverData.name,
-          devicesDir,
-        ],
+        argv("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
       ];
 
       const { driver, filesystem } = await driverFor([
@@ -422,12 +431,14 @@ describe("IosSimctlDriver device set", () => {
       }
 
       if (scoped) return;
-      const failing = await driverFor([
-        [created[0] ?? [], listFixture],
-        [created[1] ?? [], `${driverData.udid}\n`],
-        [argv("delete", driverData.udid)],
-      ]);
-      await failing.filesystem.rm(`${devicesDir}/${driverData.udid}/data`);
+      const failing = await driverFor(
+        [
+          [created[0] ?? [], listFixture],
+          [created[1] ?? [], `${driverData.udid}\n`],
+          [argv("delete", driverData.udid)],
+        ],
+        true,
+      );
       await failing.driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
       await expect(failing.driver.provision(spec)).rejects.toThrow();
       expect(failing.runner.calls.at(-1)).toEqual({
