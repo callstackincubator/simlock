@@ -210,13 +210,13 @@ describe.skipIf(process.platform !== "darwin")(
 
           await env.cli(["release", grant.lease.id]).catch(() => undefined);
         } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
+            .catch(() => undefined);
           await execFileAsync("osascript", [
             "-e",
             `tell application id "com.apple.dt.Devices" to quit`,
           ]).catch(() => undefined);
-          await env
-            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
-            .catch(() => undefined);
         }
       },
     );
@@ -268,8 +268,21 @@ describe.skipIf(process.platform !== "darwin")(
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
             .catch(() => undefined);
+          await execFileAsync("osascript", [
+            "-e",
+            `tell application id "com.apple.dt.Devices" to quit`,
+          ]).catch(() => undefined);
         }
       },
     );
+    // why: only a real DeviceHub, started by the cases' window step, can be left running; pgrep
+    // exits 1 when nothing matches, which execFile rejects, and that is the pass.
+    it("leaves DeviceHub not running when the file's cases are done", async () => {
+      const running = await execFileAsync("pgrep", ["-x", "DeviceHub"]).then(
+        ({ stdout }) => stdout.trim(),
+        () => "",
+      );
+      expect(running, "DeviceHub is still running").toBe("");
+    });
   },
 );
