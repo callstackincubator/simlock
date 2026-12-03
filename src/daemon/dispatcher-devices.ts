@@ -43,6 +43,7 @@ export class DeviceHandlers {
         if (isUnavailableInput(held.input)) throw new Error(held.input.unavailable);
         if (!this.#leaseIsActive(input.leaseId)) throw new UnknownLeaseError(input.leaseId);
         await held.input.send({ kind: "orientation", orientation: input.orientation });
+        this.options.leases.use.touch(input.leaseId);
       } finally {
         held.release();
       }

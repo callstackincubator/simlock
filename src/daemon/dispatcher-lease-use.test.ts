@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PassthroughRefusedError, UnknownLeaseError } from "../core/index.js";
 import { ScriptedProcessRunner } from "../ports/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
@@ -14,8 +15,9 @@ const inputs: ModuleInputs = {
 } as unknown as ModuleInputs;
 
 describe("Dispatcher: use of a lease's device", () => {
-  async function leased(runner: ScriptedProcessRunner) {
+  async function leased(runner: ScriptedProcessRunner, execTimeoutMs = 30_000) {
     const built = await buildDispatcher({
+      exec: { timeoutMs: execTimeoutMs },
       inputs,
       lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs: IDLE_LIMIT, maxTtlMs: 240 * MINUTE },
       passthroughTool: "simctl",
@@ -61,5 +63,35 @@ describe("Dispatcher: use of a lease's device", () => {
     expect(rotating.alive()).toBe(true);
     await rotating.advance(1);
     expect(rotating.alive()).toBe(false);
+
+    const running = await leased(
+      new ScriptedProcessRunner([{ hangs: true, match: command }]),
+      35 * MINUTE,
+    );
+    await running.advance(10 * MINUTE);
+    const pending = running.exec().catch((error: unknown) => error);
+    await running.advance(0);
+    await running.advance(30 * MINUTE);
+    expect(running.alive()).toBe(true);
+    await running.advance(5 * MINUTE);
+    await expect(pending).resolves.toMatchObject({ code: "EXEC_TIMEOUT" });
+    await running.advance(IDLE_LIMIT - 1);
+    expect(running.alive()).toBe(true);
+    await running.advance(1);
+    expect(running.alive()).toBe(false);
+
+    const refusing = await leased(runner);
+    await refusing.advance(20 * MINUTE);
+    await expect(refusing.exec(["delete", "x"])).rejects.toBeInstanceOf(PassthroughRefusedError);
+    await refusing.advance(10 * MINUTE);
+    expect(refusing.alive()).toBe(false);
+
+    await expect(
+      refusing.dispatcher.dispatch(
+        "device.exec",
+        { args: [], leaseId: "lease_none", tool: "simctl" },
+        agent,
+      ),
+    ).rejects.toBeInstanceOf(UnknownLeaseError);
   });
 });
