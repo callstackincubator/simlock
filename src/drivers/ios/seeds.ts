@@ -96,6 +96,7 @@ export class Seeds {
   readonly #logsRoot: string | undefined;
   readonly #marks: DeviceMarks;
   readonly #ownsDeviceSet: boolean;
+  readonly #notKept = new Set<string>();
   readonly #seedMakes = new Map<string, Promise<ReadySeed>>();
   readonly #seedTurns: SeedTurns;
   readonly #simctl: Simctl;
@@ -451,7 +452,7 @@ export class Seeds {
 
     try {
       await this.#marks.writeMark(udid);
-      const kept = await this.#keepAppDatabases(udid, cloned.files);
+      const kept = await this.#keepAppDatabases(seed.sourceId, udid, cloned.files);
       if (seed.lineage !== undefined) await this.#swapLineage(cloned.files, seed.lineage, udid);
       for (const path of kept) await writeAppDatabaseChecksum(this.#filesystem, path);
     } catch (error: unknown) {
@@ -756,7 +757,11 @@ export class Seeds {
    * it, so the simulator does not rebuild it at boot; any other is deleted before the first boot
    * (ADR 0061 §3). Answers the paths kept, whose checksum is written after the swap.
    */
-  async #keepAppDatabases(udid: string, recorded: readonly SourceFile[]): Promise<string[]> {
+  async #keepAppDatabases(
+    sourceId: string,
+    udid: string,
+    recorded: readonly SourceFile[],
+  ): Promise<string[]> {
     const folder = join(this.#deviceRoot, udid, "data", "var", "db", "lsd");
     if (!(await this.#filesystem.exists(folder))) return [];
     const kept: string[] = [];
@@ -766,10 +771,28 @@ export class Seeds {
       const listed = recorded.some(
         (file) => file.kind === "file" && file.relativePath === `data/var/db/lsd/${entry}`,
       );
-      if (listed && (await appDatabaseFits(this.#filesystem, path))) kept.push(path);
-      else await this.#filesystem.rm(path);
+      const reason = !listed
+        ? "not recorded by its source"
+        : (await appDatabaseFits(this.#filesystem, path))
+          ? undefined
+          : "unknown format";
+      if (reason === undefined) {
+        kept.push(path);
+        continue;
+      }
+      await this.#filesystem.rm(path);
+      this.#warnNotKept(sourceId, reason);
     }
     return kept;
+  }
+
+  /** why: ADR 0104 §1: one line per source per daemon run tells an operator its copies rebuild the database, not one per lease. */
+  #warnNotKept(sourceId: string, reason: string): void {
+    if (this.#notKept.has(sourceId)) return;
+    this.#notKept.add(sourceId);
+    this.#logger?.warn(
+      `app database of source ${sourceId} is not kept (${reason}); its copies rebuild it at boot`,
+    );
   }
 
   #recordFiles(udid: string, lineage: readonly string[]): ReturnType<typeof recordLineageFiles> {

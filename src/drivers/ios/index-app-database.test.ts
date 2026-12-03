@@ -220,9 +220,13 @@ describe("IosSimctlDriver copy keeps its app database", () => {
       const logger = new RecordingLogger();
       await plantManagedDevice(filesystem);
       const plant = async (): Promise<void> => {
-        if (attempt.bytes !== undefined) {
-          await plantBytes(filesystem, `${deviceRoot}/${copyUdid}/${csstore}`, attempt.bytes);
-        }
+        await plantBytes(
+          filesystem,
+          `${deviceRoot}/${copyUdid}/${csstore}`,
+          attempt.bytes ?? Buffer.alloc(0),
+        );
+        if (attempt.bytes === undefined)
+          await filesystem.rm(`${deviceRoot}/${copyUdid}/${csstore}`);
       };
       await plant();
       const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);

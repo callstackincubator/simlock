@@ -232,7 +232,6 @@ describe("IosSimctlDriver", () => {
       await filesystem.writeFileAtomic(overridesPath(seedUdid), overridesPlist({ "a.b": true }));
       await filesystem.writeFileAtomic(recordPath(seedUdid), '["a.b"]');
     }
-    await plantLaunchServices(filesystem, `${deviceRoot}/${driverData.udid}`);
     await plantSeedClone(filesystem);
     filesystem.failing = failing;
     const runner = new ScriptedProcessRunner([
@@ -260,10 +259,6 @@ describe("IosSimctlDriver", () => {
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: driverData.udid });
 
-    expect(
-      await launchServicesFiles(filesystem, `${deviceRoot}/${driverData.udid}`),
-      "a copy of a seed loses the LaunchServices database that names the seed's folder",
-    ).toEqual(["com.apple.LaunchServices.unregisteredtypes-501.db"]);
     const copied = failing === undefined && seedHas;
     expect(await filesystem.exists(overridesPath(driverData.udid))).toBe(copied);
     expect(await filesystem.exists(recordPath(driverData.udid))).toBe(copied);
