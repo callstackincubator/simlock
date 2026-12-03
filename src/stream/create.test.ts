@@ -764,7 +764,7 @@ describe("createWorkerStream", () => {
       ]);
     }
 
-    {
+    for (const reason of ["expired", "idle"] as const) {
       const { feeds, stream } = worker();
       const early = watch(await openOnRoute(stream, "device"));
       const feed = feeds[0]!;
@@ -772,15 +772,15 @@ describe("createWorkerStream", () => {
       feed.keyframe([1]);
       await flush();
       const waiting = watch(await openOnRoute(stream, "lease"));
-      await stream.leaseEnd.leaseEnded(lease("expired"), new AbortController().signal);
+      await stream.leaseEnd.leaseEnded(lease(reason), new AbortController().signal);
       await flush();
       for (const viewer of [early, waiting]) {
-        expect(viewer.frames.at(-1), "the lease ending while it waits").toBe(
-          'ended {"reason":"expired"}',
+        expect(viewer.frames.at(-1), `the lease ending while it waits, ${reason}`).toBe(
+          `ended {"reason":"${reason}"}`,
         );
         expect(viewer.ended).toBe(true);
       }
-      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", 'ended {"reason":"expired"}']);
+      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", `ended {"reason":"${reason}"}`]);
     }
 
     {

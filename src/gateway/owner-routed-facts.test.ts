@@ -27,6 +27,7 @@ describe("GatewayOwnerRoutedFacts", () => {
   it.each([
     ["lease.expired", {}, "expired"],
     ["lease.released", { reason: "killed" }, "killed"],
+    ["lease.released", { reason: "idle" }, "idle"],
   ] as const)(
     "routes a relayed lease-lost fact of %s to the true fleet owner, never to the other requester holding a lease on the same worker",
     (name, extra, reason) => {

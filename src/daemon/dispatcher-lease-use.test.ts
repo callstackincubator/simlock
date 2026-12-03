@@ -22,12 +22,17 @@ describe("Dispatcher: use of a lease's device", () => {
   async function leased(
     runner: ScriptedProcessRunner,
     execTimeoutMs = 30_000,
-    idleAfterMs = IDLE_LIMIT,
+    idleAfterMs: number | undefined = IDLE_LIMIT,
+    useConfigDefault = false,
   ) {
     const built = await buildDispatcher({
       exec: { timeoutMs: execTimeoutMs },
       inputs,
-      lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs, maxTtlMs: 240 * MINUTE },
+      lease: {
+        defaultTtlMs: 120 * MINUTE,
+        ...(useConfigDefault ? {} : { idleAfterMs }),
+        maxTtlMs: 240 * MINUTE,
+      },
       passthroughTool: "simctl",
       processRunner: runner,
     });
@@ -125,6 +130,15 @@ describe("Dispatcher: use of a lease's device", () => {
         agent,
       ),
     ).rejects.toBeInstanceOf(UnknownLeaseError);
+  });
+
+  it("ends an unused lease at the default idle limit when no lease.idleAfterMs is configured", async () => {
+    const { advance, alive } = await leased(new ScriptedProcessRunner([]), 30_000, undefined, true);
+
+    await advance(30 * MINUTE - 1);
+    expect(alive()).toBe(true);
+    await advance(1);
+    expect(alive()).toBe(false);
   });
 
   it("answers every lease record with when the device was last used, when the idle clock ends the lease, and whether a command holds it", async () => {
