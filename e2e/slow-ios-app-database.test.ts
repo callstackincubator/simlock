@@ -109,10 +109,11 @@ async function breakChecksum(path: string): Promise<() => Promise<void>> {
 function maskedString(text: string): string {
   return text
     .replace(UDID_FORM, "<udid>")
-    .replace(/x-csstore-vis-unit:[^\s<]*/g, "x-csstore-vis-unit:<address>");
+    .replace(/x-csstore-vis-unit:[^\s<]*/g, "x-csstore-vis-unit:<address>")
+    .replace(/^_CSbr\d+$/, "_CSbr<index>");
 }
 
-/** why: ADR 0104: `lsdiagnose` prints a gzip stream; one string is the content of one `<string>` element, with each UDID and every record address masked. */
+/** why: ADR 0104: `lsdiagnose` prints a gzip stream; one string is the content of one `<string>` element, with each UDID, every record address and every `_CSbr<n>` array index masked. */
 async function lsdiagnoseStrings(deviceSet: string, udid: string): Promise<Set<string>> {
   const scratch = await mkdtemp(join(tmpdir(), "ios-app-database-"));
   try {
@@ -265,7 +266,11 @@ describe.skipIf(process.platform !== "darwin")(
       { timeout: 3_600_000 },
       async (mode) => {
         await sweepStaleDeviceSets();
-        const env = await withDaemon({ driver: "real" });
+        // why: a warm pool boots the next copy before it is asked for, so a lease would be granted from a copy made under the other side's database; with the pool off every lease boots its own copy.
+        const env = await withDaemon({
+          configOverrides: { warmPool: { enabled: false } },
+          driver: "real",
+        });
         const first = await lease(env, ["--mode", mode]);
         await release(env, first);
         const database = await seedDatabasePath(env);
