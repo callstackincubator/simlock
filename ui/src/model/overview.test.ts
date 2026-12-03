@@ -158,11 +158,12 @@ describe("the overview", () => {
       spec: { platform: "ios" },
       stage: "queued",
     })) as unknown as WaitingRequest[];
-    const ends = (id: string, deadline: number) => ({
+    const ends = (id: string, deadline: number, idleDeadline?: number) => ({
       deviceId: "a",
       grantedAt: NOW - 60_000,
       id,
       idChosenByRequester: false,
+      ...(idleDeadline === undefined ? {} : { idleDeadline }),
       lastRenewedAt: NOW - 30_000,
       ownerId: "tok_1",
       requesterId: "release-bot",
@@ -171,8 +172,13 @@ describe("the overview", () => {
       workerId: "mini-1",
     });
 
-    const { ending, queue } = overviewOf({
-      leases: [ends("late", NOW + 250_000), ends("soon", NOW + 156_000), ends("far", NOW + 9e5)],
+    const { ending, queue, tiles } = overviewOf({
+      leases: [
+        ends("late", NOW + 250_000),
+        ends("soon", NOW + 156_000),
+        ends("far", NOW + 9e5),
+        ends("idle", NOW + 9e5, NOW + 100_000),
+      ],
       now: NOW,
       requests,
       workers: fleet,
@@ -186,12 +192,13 @@ describe("the overview", () => {
       ["#2", "codex:r2", "30 s", "/queue/r2"],
       ["#3", "codex:r3", "20 s", "/queue/r3"],
     ]);
-    expect(ending).toMatchObject({ meta: "2 under 5 min" });
+    expect(ending).toMatchObject({ meta: "3 under 5 min" });
+    expect(tiles.find((tile) => tile.label === "Ending soon")?.value).toBe("3");
     expect(
       "rows" in ending && ending.rows.map((row) => [row.holder, row.remaining, row.to]),
     ).toEqual([
+      ["release-bot", "1:40", "/leases/idle/"],
       ["release-bot", "2:36", "/leases/soon/"],
-      ["release-bot", "4:10", "/leases/late/"],
     ]);
   });
 
