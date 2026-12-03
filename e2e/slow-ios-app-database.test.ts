@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
+import { IOS } from "./helpers/agent-device-targets.js";
 import { waitFor, withDaemon } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 import { sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
@@ -62,6 +63,21 @@ async function expectOwnAppPaths(env: TestEnv, grant: Grant): Promise<void> {
     named.filter((udid) => udid !== grant.udid.toUpperCase()),
     "a path names a simulator that is not the lease's",
   ).toEqual([]);
+}
+
+/** why: ADR 0104 §3: the daemon logs, at debug level, how each copy was made; a lease made by the fast copy has its line and the daemon has no line that the fast copy failed. The time is printed for the pull request. */
+async function expectFastCopy(env: TestEnv, grant: Grant): Promise<void> {
+  const log = await daemonLog(env);
+  const line = new RegExp(`copied ${grant.udid} in (\\d+) ms by fast copy`, "i").exec(log);
+  expect(line?.[0], `the log has no fast copy line for ${grant.udid}`).toBeDefined();
+  expect(/fast copy failed \(/.exec(log)?.[0], "the log says the fast copy failed").toBeUndefined();
+  console.log(`[ios-app-database] ${line?.[0] ?? ""}`);
+}
+
+/** why: the lease's simulator takes an app install after a fast copy, as the baseline's does. */
+async function expectInstallWorks(env: TestEnv, grant: Grant): Promise<void> {
+  const installed = await env.cli(["simctl", "install", grant.udid, IOS.app]);
+  expect(installed.code, `install failed: ${installed.stderr}`).toBe(0);
 }
 
 async function daemonLog(env: TestEnv): Promise<string> {
@@ -206,10 +222,15 @@ describe.skipIf(process.platform !== "darwin")(
       { timeout: 1_200_000 },
       async () => {
         await sweepStaleDeviceSets();
-        const env = await withDaemon({ driver: "real" });
+        const env = await withDaemon({
+          configOverrides: { log: { level: "debug" } },
+          driver: "real",
+        });
 
         const grant = await lease(env);
         await expectOwnAppPaths(env, grant);
+        await expectFastCopy(env, grant);
+        await expectInstallWorks(env, grant);
         await release(env, grant);
         const second = await lease(env);
         await expectOwnAppPaths(env, second);
@@ -225,6 +246,7 @@ describe.skipIf(process.platform !== "darwin")(
       async () => {
         const env = await withDaemon({
           configOverrides: {
+            log: { level: "debug" },
             drivers: { ios: { deviceSet: "default" } },
             warmPool: { enabled: false },
           },
@@ -235,6 +257,7 @@ describe.skipIf(process.platform !== "darwin")(
         await release(env, first);
         const grant = await lease(env);
         await expectOwnAppPaths(env, grant);
+        await expectFastCopy(env, grant);
         await release(env, grant);
 
         await expectNoNotKeptLine(env);

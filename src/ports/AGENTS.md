@@ -14,6 +14,8 @@ Does: one interface per external API, each with a Node adapter and a fake.
   (`TcpProbe.send` knows nothing of adb).
 - Every wait an adapter makes is bounded (architecture rule 11). One is not: `copyTree`'s
   fallback that runs no child process, where `timeoutMs` bounds nothing.
+- `cloneTree` (ADR 0104) runs `/usr/bin/perl` for one `clonefileat` call, macOS only; elsewhere it
+  rejects. Its caller falls back to a slower copy, never to `copyTree`.
 - `ProcessRunner.run` requires `timeoutMs` on every call (`BoundedRunOptions`); there is no
   default. `spawn` takes none: its caller holds the handle and ends the child.
 
