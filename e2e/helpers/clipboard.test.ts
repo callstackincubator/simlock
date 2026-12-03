@@ -4,17 +4,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectClipboardIsolated } from "./clipboard.js";
 
 type Sync = "off" | "before device write" | "after device write";
+// why: on Xcode 27.2 DeviceHub did not forward a `simctl pbcopy` write to the Mac (#2080), so
+// "app copies only" forwards just a copy an app makes in the simulator, here `simctl launch … --copy <text>`.
+type DeviceSync = "off" | "app copies only" | "every device write";
 
 const clipboards = { device: "", host: "" };
 let hostToDevice: Sync = "off";
+let deviceToHost: DeviceSync = "off";
 
 let hostWrites = 0;
 
 // why: the first host write of "before device write" syncs at once, so the device write that follows
 // overwrites it; its later host writes sync after 1 s, a latency the host-again wait must outlast.
-function write(target: "device" | "host", value: string): void {
+function write(target: "device" | "host", value: string, byApp = false): void {
   clipboards[target] = value;
-  if (target !== "host" || hostToDevice === "off") return;
+  if (target === "device") {
+    if (deviceToHost === "every device write" || (deviceToHost === "app copies only" && byApp)) {
+      setTimeout(() => {
+        clipboards.host = value;
+      }, 500);
+    }
+    return;
+  }
+  if (hostToDevice === "off") return;
   hostWrites += 1;
   if (hostToDevice === "before device write" && hostWrites === 1) {
     clipboards.device = value;
@@ -34,6 +46,13 @@ vi.mock("node:child_process", () => ({
       error: null,
       result: { stderr: string; stdout: string },
     ) => void;
+    const argv = Array.isArray(args) ? (args as string[]) : [];
+    const copy = argv.indexOf("--copy");
+    if (argv[1] === "launch" && copy !== -1) write("device", argv[copy + 1] ?? "", true);
+    if (argv[1] === "launch" || argv[1] === "install") {
+      done(null, { stderr: "", stdout: "" });
+      return;
+    }
     const target = command === "pbpaste" ? "host" : "device";
     done(null, { stderr: "", stdout: clipboards[target] });
   },
@@ -51,10 +70,11 @@ vi.mock("node:child_process", () => ({
   },
 }));
 
-async function outcome(sync: Sync): Promise<string> {
+async function outcome(sync: Sync, deviceSync: DeviceSync = "off"): Promise<string> {
   clipboards.device = "";
   clipboards.host = "";
   hostToDevice = sync;
+  deviceToHost = deviceSync;
   hostWrites = 0;
   const result = expectClipboardIsolated("UDID").then(
     () => "passed",
@@ -83,5 +103,12 @@ describe("expectClipboardIsolated", () => {
       "host change did not reach device",
       "host change did not reach device",
     ]);
+  });
+
+  it("reports device-to-host sync at the first device check whether it forwards every device write or only an app's copy", async () => {
+    expect([
+      await outcome("off", "every device write"),
+      await outcome("off", "app copies only"),
+    ]).toEqual(["device clipboard did not reach host", "device clipboard did not reach host"]);
   });
 });
