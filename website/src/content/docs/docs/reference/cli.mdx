@@ -434,7 +434,7 @@ A lease that carries a run id (`simlock lease --run`) shows it on its line: `Lea
 
 A lease that carries a label (`simlock lease --label`) shows it after the run id: `Lease <id>: <requester> on <worker>, run <run id>, label <label> since …`. `--json` carries it as the lease's `label`.
 
-A lease line ends with the lease's use, after `last renewed <ms>`: `, last used <ms>` once the device has been used since the grant or the worker's start, `, in use` while a use runs, and `, idle end <ms>` when the idle limit is counting down. A lease nobody has used yet has `idle end` alone, and with `lease.idleAfterMs` at `0` the line has none of the three. The times are milliseconds since the epoch, like `since` and `last renewed`. `--json` and `simlock list --leases` carry them as `lastUsedAt`, `inUse` and `idleDeadline`.
+A lease line ends with the lease's use, after `last renewed <ms>`: `, last used <ms>` once the device has been used since the grant or the worker's start, `, in use` while a use runs, and `, idle end <ms>` when the idle limit is counting down. A lease nobody has used yet has `idle end` alone, and with `lease.idleAfterMs` at `0` the line has no `in use` and no `idle end`, only `last used` once the device has been used. The times are milliseconds since the epoch, like `since` and `last renewed`. `--json` and `simlock list --leases` carry them as `lastUsedAt`, `inUse` and `idleDeadline`.
 
 ```text
 simlock status [--json]
