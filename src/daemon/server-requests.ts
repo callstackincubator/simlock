@@ -222,6 +222,7 @@ export class ConnectionRequests {
   }
   #session(connection: Connection): DispatchSession {
     return {
+      connectionClosed: connection.closedSignal.signal,
       isGatewayUplink: connection.isGatewayUplink,
       manageEventSubscription: (subscribe) =>
         this.options.pushes.manageEventSubscription(connection, subscribe),

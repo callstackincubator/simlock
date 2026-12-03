@@ -17,6 +17,7 @@ function text(html: string): string {
 
 function row(overrides: Partial<LeaseRowView> = {}): LeaseRowView {
   return {
+    endsFirst: "ttl",
     expiring: false,
     holder: "ci-runner-3",
     holderDisplay: "ci-runner-3",
@@ -49,6 +50,7 @@ function inspection(overrides: Partial<LeaseInspection> = {}): LeaseInspection {
       mode: "slim",
       udid: "ABCD-1234",
     },
+    endsFirst: "ttl",
     expiring: false,
     granted: "11:58",
     heldFor: "1 min 30 s",
