@@ -193,6 +193,8 @@ export async function buildDispatcher(
     readonly passthroughTool?: string;
     readonly lease?: Partial<Config["lease"]>;
     readonly processRunner?: ProcessRunner;
+    /** why: the lease's device input `device.rotate` writes to. */
+    readonly inputs?: DispatcherOptions["inputs"];
     readonly leaseFiles?: DispatcherOptions["leaseFiles"];
     readonly exec?: Partial<Config["exec"]>;
     readonly passthroughContextSink?: unknown[];
@@ -431,6 +433,7 @@ export async function buildDispatcher(
     ...(overrides.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
     passthrough: resolvePassthroughOverride(engine, overrides.passthroughOverride),
     ...(overrides.processRunner === undefined ? {} : { processRunner: overrides.processRunner }),
+    ...(overrides.inputs === undefined ? {} : { inputs: overrides.inputs }),
     leaseFiles: overrides.leaseFiles ?? testLeaseFiles,
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
