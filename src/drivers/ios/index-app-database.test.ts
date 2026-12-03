@@ -9,7 +9,7 @@ import {
   plantBytes,
   readBytes,
 } from "./testing.js";
-import { deviceRoot, driverData, plantManagedDevice } from "./test-slim.js";
+import { deviceRoot, driverData, plantManagedDevice, simctl } from "./test-slim.js";
 import {
   RecordingLogger,
   createDriver,
@@ -245,6 +245,57 @@ describe("IosSimctlDriver copy keeps its app database", () => {
               `app database of source ${sourceId} is not kept (${attempt.reason}); its copies rebuild it at boot`,
             ],
       );
+    }
+  });
+
+  it("a copy whose app database checksum cannot be read or written is deleted with simctl delete and the provision throws that error", async () => {
+    class UnreadableDatabase extends MemoryFilesystem {
+      override async openFile(path: string): ReturnType<MemoryFilesystem["openFile"]> {
+        if (path.endsWith(".csstore")) throw new Error("input/output error");
+        return super.openFile(path);
+      }
+    }
+    class UnwritableChecksum extends MemoryFilesystem {
+      override async writeAt(path: string, offset: number, bytes: Uint8Array): Promise<void> {
+        if (path.endsWith(".csstore") && bytes.length === 2) throw new Error("disk full");
+        await super.writeAt(path, offset, bytes);
+      }
+    }
+    const cases = [
+      { name: "read", filesystem: new UnreadableDatabase(), error: "input/output error" },
+      { name: "write", filesystem: new UnwritableChecksum(), error: "disk full" },
+    ];
+    for (const attempt of cases) {
+      const database = await seededDatabase({
+        files: [{ kind: "file", relativePath: csstore }],
+        lineage: [lineageUdid],
+      });
+      const runner = new ScriptedProcessRunner([
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        {
+          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+        },
+        { match: simctl("delete", copyUdid) },
+      ]);
+      await plantManagedDevice(attempt.filesystem);
+      await plantBytes(
+        attempt.filesystem,
+        `${deviceRoot}/${copyUdid}/${csstore}`,
+        appDatabaseBytes(ascii(`/Devices/${lineageUdid}/`)),
+      );
+      const driver = await createDriver(runner, new FakeClock(), attempt.filesystem, database);
+
+      await expect(driver.provision(spec), attempt.name).rejects.toThrow(attempt.error);
+
+      expect(
+        runner.calls.map((call) => call.args.slice(3).join(" ")),
+        attempt.name,
+      ).toEqual([
+        "list -j devicetypes runtimes",
+        `clone ${seedUdid} ${driverData.name} ${deviceRoot}`,
+        `delete ${copyUdid}`,
+      ]);
     }
   });
 });
