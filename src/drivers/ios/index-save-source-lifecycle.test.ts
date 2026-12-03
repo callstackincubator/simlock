@@ -26,12 +26,10 @@ import {
   UNSCOPED_LEGACY_CALLS,
   createDriver,
   deviceListResponse,
-  launchServicesFiles,
   legacyUdid,
   listDevicesInvocation,
   listFixture,
   listInvocation,
-  plantLaunchServices,
   plantSeedClone,
   prepareFull,
   scopedRunners,
@@ -122,7 +120,6 @@ describe("IosSimctlDriver", () => {
       );
       await filesystem.mkdirp(`${sourcesSetPath}/${cloneUdid}/data`);
       await filesystem.writeFileAtomic(`${sourcesSetPath}/${cloneUdid}/data/state`, "12345");
-      await plantLaunchServices(filesystem, `${sourcesSetPath}/${cloneUdid}`);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
@@ -154,9 +151,6 @@ describe("IosSimctlDriver", () => {
       expect(await filesystem.readFile(overridesPath(cloneUdid))).toBe(
         overridesPlist({ "a.b": true }),
       );
-      expect(await launchServicesFiles(filesystem, `${sourcesSetPath}/${cloneUdid}`)).toEqual([
-        "com.apple.LaunchServices.unregisteredtypes-501.db",
-      ]);
       await expect(driver.listSources()).resolves.toEqual([
         {
           id: "device-1",
