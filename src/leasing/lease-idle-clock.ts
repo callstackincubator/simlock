@@ -106,17 +106,13 @@ export class LeaseIdleClock {
     entry.timer = undefined;
   }
 
-  /** why: the timer fires one limit after the last arming, so a use since then has moved the deadline: it arms again for the rest of the limit, and a lease whose end was refused or failed waits a full limit before the next try. */
+  /** why: the timer fires one limit after the last arming, so after every try (a use since then moved the deadline, the end was refused, or it failed) it arms again, for the rest of the limit or a full one. */
   #arm(leaseId: string, entry: IdleEntry): void {
     if (this.idleAfterMs === 0 || entry.holds > 0 || entry.timer !== undefined) return;
     const remaining = this.#lastActivity(entry) + this.idleAfterMs - this.clock.now();
     entry.timer = this.clock.setTimer(remaining > 0 ? remaining : this.idleAfterMs, () => {
       entry.timer = undefined;
       if (this.#entries.get(leaseId) !== entry || entry.holds > 0) return;
-      if (this.#lastActivity(entry) + this.idleAfterMs > this.clock.now()) {
-        this.#arm(leaseId, entry);
-        return;
-      }
       const isDue = (): boolean =>
         this.#entries.get(leaseId) === entry &&
         entry.holds === 0 &&
