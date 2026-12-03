@@ -1,9 +1,19 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { selectedDeviceFromPlist, selectedInDeviceHub } from "./devicehub-selection.js";
+import {
+  assertDeviceHubReadable,
+  selectedDeviceFromPlist,
+  selectedInDeviceHub,
+} from "./devicehub-selection.js";
+
+// why: chmod 000 only produces EACCES, and EPERM is the errno macOS 27 answers; the real readdir stays in place unless a test makes it reject.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readdir: vi.fn(actual.readdir) };
+});
 
 const UDID = "595102C9-3044-4770-95F8-C55C5B8501E2";
 
@@ -76,5 +86,11 @@ describe("selectedInDeviceHub", () => {
 
     await host({ exported: plistSelecting(UDID), container: "readable" });
     await expect(selectedInDeviceHub()).resolves.toBe(UDID);
+  });
+
+  it("refuses with EPERM, the errno macOS 27 answers, and names it; the check alone fails before any polling", async () => {
+    await host({ exported: EMPTY_EXPORT, container: "readable" });
+    vi.mocked(readdir).mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+    await expect(assertDeviceHubReadable()).rejects.toThrow(/answers EPERM/);
   });
 });

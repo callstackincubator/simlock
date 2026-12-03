@@ -23,9 +23,10 @@ export function selectedDeviceFromPlist(plist: string): string {
  * why: on macOS 27 cfprefsd refuses another app's container domain to the lane's processes and
  * `defaults export` still exits 0 with an empty dict, which reads as "nothing selected" and made the
  * slow lane wait 30 s for a selection it could never see (#2086); listing the container first turns
- * that refusal into an error naming the cause.
+ * that refusal into an error naming the cause. A caller that polls `selectedInDeviceHub` in `waitFor`
+ * calls this once first, because `waitFor` keeps polling through a throwing predicate.
  */
-async function assertReadable(): Promise<void> {
+export async function assertDeviceHubReadable(): Promise<void> {
   const preferences = join(
     homedir(),
     "Library/Containers/com.apple.dt.Devices/Data/Library/Preferences",
@@ -43,7 +44,7 @@ async function assertReadable(): Promise<void> {
 }
 
 export async function selectedInDeviceHub(): Promise<string> {
-  await assertReadable();
+  await assertDeviceHubReadable();
   const { stdout } = await execFileAsync("defaults", ["export", DEVICEHUB_DEFAULTS, "-"]);
   return selectedDeviceFromPlist(stdout);
 }

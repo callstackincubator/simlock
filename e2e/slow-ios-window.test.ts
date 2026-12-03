@@ -11,6 +11,7 @@ import {
   deviceStreamUrl,
   expectClipboardIsolated,
   readScreenFrames as readFrames,
+  assertDeviceHubReadable,
   selectedInDeviceHub,
   waitFor,
   withDaemon,
@@ -103,6 +104,7 @@ describe.skipIf(process.platform !== "darwin")(
           };
           udid = grant.device.driverDeviceId;
           if (path === "warm") expect(grant.device.id).toBe(warmId);
+          await assertDeviceHubReadable();
           // why: a warm pool refills after the grant, and the refill's boot selects its own simulator.
           await waitFor(
             async () => {
@@ -183,6 +185,7 @@ describe.skipIf(process.platform !== "darwin")(
             lease: { id: string };
           };
 
+          await assertDeviceHubReadable();
           await waitFor(async () => (await selectedInDeviceHub()) === grant.device.driverDeviceId, {
             interval: 1_000,
             label: "DeviceHub selected the leased simulator",
