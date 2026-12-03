@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
 import type { TokenOperations } from "../auth/index.js";
-import type { EndedLease, LeaseEndParticipant } from "../leasing/index.js";
+import type { EndedLease, LeaseEndParticipant, LeaseUse } from "../leasing/index.js";
 import type { HttpMount } from "../http/app.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type {
@@ -9,6 +9,7 @@ import type {
   ModuleDispatch,
   ModuleEndedLease,
   ModuleLeaseEndParticipant,
+  ModuleLeaseUse,
   ModuleMount,
   ModuleRelayTarget,
   ModuleTokens,
@@ -28,6 +29,8 @@ describe("the shapes src/modules declares by shape", () => {
     expectTypeOf<EndedLease>().toExtend<ModuleEndedLease>();
     expectTypeOf<ModuleLeaseEndParticipant>().toExtend<LeaseEndParticipant>();
     expectTypeOf<LeaseEndParticipant>().toExtend<ModuleLeaseEndParticipant>();
+    expectTypeOf<ModuleLeaseUse>().toExtend<LeaseUse>();
+    expectTypeOf<LeaseUse>().toExtend<ModuleLeaseUse>();
     expectTypeOf<ModuleDispatch>().toExtend<HttpDispatch>();
     expectTypeOf<HttpDispatch>().toExtend<ModuleDispatch>();
     expectTypeOf<ModuleMount>().toExtend<HttpMount>();

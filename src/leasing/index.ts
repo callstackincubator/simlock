@@ -15,6 +15,7 @@ export {
   type LeaseCommands,
   type LeaseEndParticipant,
   type LeaseUse,
+  type LeaseUseReader,
   type LeaseUseState,
   type QueueControl,
 } from "./lease-ports.js";
