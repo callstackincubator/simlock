@@ -22,6 +22,13 @@ const FOLDER_PART = /^[A-Za-z0-9._-]+$/;
 // why: agent-device writes each character of a tenant or `--session` name outside this set as `_` in its folder name, so the folder is found by the same rewrite, and no separator survives it.
 const UNSAFE_FOLDER_CHARACTER = /[^A-Za-z0-9._-]/g;
 
+// why: agent-device logs a lease call under the `session` it was sent, outside any tenant, so every lease call is sent this one and its folder is the lease's tenant's.
+const LEASE_SESSION = "lease";
+
+export function leaseCallSession(tenantId: string): string {
+  return `${tenantId}:${LEASE_SESSION}`;
+}
+
 interface Served {
   readonly tenantId: string;
   readonly sessions: Set<string>;
@@ -50,7 +57,7 @@ export class ReleaseScopeRecord {
     if (served === undefined) return [];
     return [
       ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
-      ...[leaseId, ...served.sessions].map((name) =>
+      ...[leaseId, LEASE_SESSION, ...served.sessions].map((name) =>
         `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
       ),
     ];
@@ -139,8 +146,8 @@ export function recordingFetch(
   record: ReleaseScopeRecord,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
-    const named = await nameCall(request);
-    const reply = upstream.fetch(request);
+    const { named, forwarded } = await nameCall(request);
+    const reply = upstream.fetch(forwarded);
     if (named?.tenantId !== undefined) {
       record.serve(named.leaseId, named.tenantId, named.session);
     }
@@ -157,23 +164,53 @@ interface NamedCall {
   readonly session: string | undefined;
 }
 
-async function nameCall(request: Request): Promise<NamedCall | undefined> {
+interface NamedRequest {
+  readonly named: NamedCall | undefined;
+  readonly forwarded: Request;
+}
+
+async function nameCall(request: Request): Promise<NamedRequest> {
+  const unnamed = { forwarded: request, named: undefined };
   if (request.method !== "POST" || !new URL(request.url).pathname.endsWith("/rpc")) {
-    return undefined;
+    return unnamed;
   }
   const read = await readRpcBody(request.clone());
-  if (read.kind !== "request") return undefined;
+  if (read.kind !== "request") return unnamed;
   const kind = classifyCall(read.method, read.params);
-  const leaseId = leaseIdOf(read.params["leaseId"]) ?? commandLeaseId(read.params);
-  if (leaseId === undefined) return undefined;
   const tenantId = read.params["tenantId"];
   const session = read.params["session"];
+  const isLeaseCall = kind === "allocate" || kind === "heartbeat" || kind === "release";
+  const forwarded =
+    isLeaseCall && typeof tenantId === "string"
+      ? withSession(request, read.body, read.params, leaseCallSession(tenantId))
+      : request;
+  const leaseId = leaseIdOf(read.params["leaseId"]) ?? commandLeaseId(read.params);
+  if (leaseId === undefined) return { forwarded, named: undefined };
   return {
-    kind,
-    leaseId,
-    session: kind === "command" && typeof session === "string" ? session : undefined,
-    tenantId: typeof tenantId === "string" ? tenantId : undefined,
+    forwarded,
+    named: {
+      kind,
+      leaseId,
+      session: kind === "command" && typeof session === "string" ? session : undefined,
+      tenantId: typeof tenantId === "string" ? tenantId : undefined,
+    },
   };
+}
+
+function withSession(
+  request: Request,
+  body: Record<string, unknown>,
+  params: Record<string, unknown>,
+  session: string,
+): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    body: JSON.stringify({ ...body, params: { ...params, session } }),
+    headers,
+    method: request.method,
+    signal: request.signal,
+  });
 }
 
 const ABORTED = Symbol("aborted");
@@ -270,7 +307,7 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
       text = await sendRpc(
         this.upstream,
         "agent_device.lease.release",
-        { ...scope, leaseId },
+        { ...scope, leaseId, session: leaseCallSession(scope.tenantId) },
         scope.tenantId,
         signal,
       );
