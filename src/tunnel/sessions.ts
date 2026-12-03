@@ -255,11 +255,6 @@ export function createTunnelSessions(options: {
       settle(conn, connection);
     }
 
-    // why: only a connection that acts on the device counts as use of the lease (a reverse's bytes belong to the caller's own tool).
-    function noteUse(connection: Connection): void {
-      if (connection.actsOnDevice) options.leaseUse.touch(leaseId);
-    }
-
     // why: a connection reads from its device stream only while the caller has granted window, so a slow reader stops its own connection and no other.
     async function pump(conn: number, connection: Connection): Promise<void> {
       const reader = connection.stream.readable.getReader();
@@ -275,7 +270,6 @@ export function createTunnelSessions(options: {
             return;
           }
           pending = step.value;
-          noteUse(connection);
         }
         const size = Math.min(pending.length, connection.window, TUNNEL_MAX_DATA_BYTES);
         socket.send(encodeTunnelFrame(TUNNEL_TAG.data, conn, pending.subarray(0, size)));
@@ -406,6 +400,7 @@ export function createTunnelSessions(options: {
         drop(conn, connection);
         return;
       }
+      // why: ADR 0094 §2: the caller's bytes are the use; what the device sends is not (a remote `adb logcat` would hold the lease forever).
       if (connection.actsOnDevice) options.leaseUse.touch(leaseId);
       connection.inbound += payload.length;
       const granted = new Uint8Array(4);

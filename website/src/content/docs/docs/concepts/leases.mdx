@@ -54,7 +54,7 @@ These count as use, and each one restarts the clock:
 
 - a command run through Simlock (`device.exec`, and a local `simlock simctl` or `simlock adb`), for as long as it runs;
 - a rotation, and input sent to the device;
-- the bytes of an `emulator` tunnel to an Android emulator's adb port.
+- the bytes you send through an `emulator` tunnel to an Android emulator's adb port (bytes the device sends back do not count).
 
 Renewing, reading status or lists, watching the screen stream, port tunnels and lease files do not count. A tool that drives the device without Simlock (`xcodebuild test`, Detox or Maestro run straight on the device's id) is not seen, so its lease ends at the limit while it works: raise the limit or set `0` on a worker that serves such tools.
 

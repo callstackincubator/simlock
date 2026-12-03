@@ -72,7 +72,7 @@ describe("a worker's tunnel socket with an emulator tunnel", () => {
 });
 
 describe("a worker's tunnel socket and the lease's idle clock", () => {
-  it("tells the worker a lease's device was used for the bytes of an emulator adb connection in either direction, and for no reverse's or forward tunnel's bytes, open socket or idle adb connection", async () => {
+  it("tells the worker a lease's device was used for the caller's bytes on an emulator adb connection, and for no byte the device sends, reverse's or forward tunnel's bytes, open socket or idle adb connection", async () => {
     const { deviceTcp, touched, worker } = await setup();
     deviceTcp.emulatorPortsListening.add("adb");
     deviceTcp.listening.add(5173);
@@ -103,7 +103,10 @@ describe("a worker's tunnel socket and the lease's idle clock", () => {
     await vi.waitFor(() => expect(adb.writtenText()).toBe("from the caller"));
     expect(touched).toEqual(["L-1"]);
     adb.send("from adb");
-    await vi.waitFor(() => expect(touched).toEqual(["L-1", "L-1"]));
+    await vi.waitFor(() =>
+      expect(frames(socket).at(-1)).toEqual({ body: "from adb", conn: 2, tag: 0x03 }),
+    );
+    expect(touched).toEqual(["L-1"]);
 
     const metro = deviceTcp.openFromDevice(5173);
     await vi.waitFor(() => expect(frames(socket).at(-1)?.tag).toBe(0x02));
@@ -113,7 +116,7 @@ describe("a worker's tunnel socket and the lease's idle clock", () => {
     await vi.waitFor(() =>
       expect(frames(socket).at(-1)).toEqual({ body: "from the app", conn: 1, tag: 0x03 }),
     );
-    expect(touched).toEqual(["L-1", "L-1"]);
+    expect(touched).toEqual(["L-1"]);
 
     socket.receive(frame(0x02, 4, JSON.stringify({ kind: "forward", devicePort: 9229 })));
     await vi.waitFor(() =>
@@ -126,7 +129,7 @@ describe("a worker's tunnel socket and the lease's idle clock", () => {
     await vi.waitFor(() =>
       expect(frames(socket).at(-1)).toEqual({ body: "from the device", conn: 4, tag: 0x03 }),
     );
-    expect(touched).toEqual(["L-1", "L-1"]);
+    expect(touched).toEqual(["L-1"]);
   });
 });
 
