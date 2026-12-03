@@ -29,8 +29,8 @@ interface InboxContext {
 
 const WAITING_TOO_LONG_MS = 60_000;
 
-// why: a lease with under 5 minutes left is about to end, so the list, the lease drawer, the Overview and the
-// Inbox warn by the same rule.
+// why: a lease with under 5 minutes left is about to end; the list, the lease drawer and the Overview warn by its
+// TTL deadline, the Inbox by the nearer of that and the idle end (`leaseEndsAt`).
 const EXPIRING_UNDER_MS = 5 * 60_000;
 
 export function isExpiring(deadline: number, now: number): boolean {

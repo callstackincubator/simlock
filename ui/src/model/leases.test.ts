@@ -224,7 +224,7 @@ describe("a lease's last use and idle countdown", () => {
     for (const { name, record, shown } of cases) {
       const [row] = leaseRows({ leases: [record], now: NOW, tokens: [], workers: [host()] });
       const inspected = leaseInspection({
-        lease: details(),
+        lease: details({ expiresAt: new Date(record.ttlDeadline).toISOString() }),
         now: NOW,
         record,
         tokens: [],
@@ -232,6 +232,7 @@ describe("a lease's last use and idle countdown", () => {
       });
       // why: the countdown and the warning are the TTL's; the idle end is only said in words.
       expect(row?.expiring, `${name} expiring`).toBe(false);
+      expect(inspected.expiring, `${name} drawer expiring`).toBe(false);
       for (const view of [row, inspected]) {
         expect(view, name).toMatchObject(shown);
         for (const field of ["idleLeft", "lastUsed", "useLine"] as const) {
