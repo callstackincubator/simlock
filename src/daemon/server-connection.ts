@@ -30,6 +30,8 @@ export interface Connection {
    */
   readonly progressDisposers: Set<() => void>;
   readonly relays: RelayConnection;
+  // why: ADR 0094 §2: aborted once when the connection closes, so a call that holds something for the caller's connection (a passthrough) lets go.
+  readonly closedSignal: AbortController;
   buffer: string;
   helloReceived: boolean;
   closed: boolean;
