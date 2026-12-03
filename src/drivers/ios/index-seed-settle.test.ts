@@ -10,7 +10,13 @@ import {
   type SqliteDatabase,
 } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
-import { plantReadySeed, plantSource, memorySourceDatabase } from "./testing.js";
+import {
+  appDatabaseBytes,
+  plantBytes,
+  plantReadySeed,
+  plantSource,
+  memorySourceDatabase,
+} from "./testing.js";
 import { IosSimctlDriver } from "./index.js";
 import {
   deviceHubDisable,
@@ -130,6 +136,8 @@ interface SettleCase {
   readonly settledAfterMs: number;
   /** why: every read of the process table fails, so nothing is ever observed. */
   readonly readsFail?: boolean;
+  /** why: the settle's copy holds no app database to keep (B5). */
+  readonly noDatabase?: boolean;
 }
 
 const quiet = () => 3;
@@ -167,6 +175,7 @@ const settleCases: readonly SettleCase[] = [
     name: "every process-table read fails: skipped, and the 900 s cap still ends the wait",
     reason: "cap",
     readsFail: true,
+    noDatabase: true,
     settledAfterMs: 900_000,
     world: simlockWorld,
   },
@@ -174,7 +183,15 @@ const settleCases: readonly SettleCase[] = [
 
 describe("IosSimctlDriver settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
-    for (const { name, world, copyCpu, reason, settledAfterMs, readsFail } of settleCases) {
+    for (const {
+      name,
+      world,
+      copyCpu,
+      reason,
+      settledAfterMs,
+      readsFail,
+      noDatabase,
+    } of settleCases) {
       const hub = (command: string) =>
         world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
       const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
@@ -187,9 +204,17 @@ describe("IosSimctlDriver settleSeed", () => {
       });
       const filesystem = new MemoryFilesystem();
       if (!world.isDefault) await plantManagedDevice(filesystem);
-      await plantLaunchServices(filesystem, `${world.devicesDir}/${copyUdid}`);
-      await plantLaunchServices(filesystem, `${world.sourcesSet}/${settledUdid}`);
+      await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
+      const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
+      await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
+      if (noDatabase !== true) {
+        await plantBytes(
+          filesystem,
+          `${world.sourcesSet}/${settledUdid}/${csstore}`,
+          appDatabaseBytes(Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1")),
+        );
+      }
       await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
       const rowsAtBoot: unknown[] = [];
       const rowsAtOldDelete: unknown[] = [];
@@ -316,17 +341,13 @@ describe("IosSimctlDriver settleSeed", () => {
         `${label}: the copy is marked before it boots`,
       ).toEqual([true]);
       expect(
-        await filesystem.exists(
-          `${world.devicesDir}/${copyUdid}/data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore`,
-        ),
-        `${label}: the copy's LaunchServices database was dropped before its boot`,
-      ).toBe(false);
+        await filesystem.exists(`${world.sourcesSet}/${settledUdid}/${csstore}`),
+        `${label}: the new seed keeps its app database when it has one`,
+      ).toBe(noDatabase !== true);
       expect(
-        await filesystem.exists(
-          `${world.sourcesSet}/${settledUdid}/data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore`,
-        ),
-        `${label}: the new seed's LaunchServices database was dropped`,
-      ).toBe(false);
+        database.prepare("SELECT relative_path, kind FROM ios_source_files").all(),
+        `${label}: the new seed records its app database`,
+      ).toEqual(noDatabase === true ? [] : [{ kind: "file", relative_path: csstore }]);
       expect(
         await filesystem.exists(`${logsRoot}/${copyUdid}`),
         `${label}: the copy's log folder is deleted`,
