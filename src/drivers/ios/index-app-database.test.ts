@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { SourceFile } from "./source-data.js";
 import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
 import {
   APP_DATABASE_HEADER_BYTES,
@@ -10,6 +11,7 @@ import {
 } from "./testing.js";
 import { deviceRoot, driverData, plantManagedDevice } from "./test-slim.js";
 import {
+  RecordingLogger,
   createDriver,
   listFixture,
   listInvocation,
@@ -129,6 +131,116 @@ describe("IosSimctlDriver copy keeps its app database", () => {
         attempt.name,
       ).toEqual(attempt.after);
       expect(bytes.readUInt16LE(6), attempt.name).toBe(appDatabaseChecksum(attempt.after));
+    }
+  });
+
+  it("a copy whose app database cannot be kept loses it before the boot, is still provisioned, and logs the source's reason once", async () => {
+    const body = ascii(`/Devices/${lineageUdid}/data`);
+    const valid = appDatabaseBytes(body);
+    const with4 = (bytes: Buffer, patch: (copy: Buffer) => void): Buffer => {
+      const copy = Buffer.from(bytes);
+      patch(copy);
+      return copy;
+    };
+    const listed: SourceFile[] = [{ kind: "file", relativePath: csstore }];
+    const unknown = "unknown format";
+    const cases: {
+      readonly name: string;
+      readonly bytes: Buffer | undefined;
+      readonly files: SourceFile[];
+      readonly reason: string | undefined;
+    }[] = [
+      {
+        name: "stored checksum is not the computed one",
+        bytes: appDatabaseBytes(body, { checksum: appDatabaseChecksum(body) ^ 1 }),
+        files: listed,
+        reason: unknown,
+      },
+      {
+        name: "not bdsl",
+        bytes: with4(valid, (copy) => copy.write("bdsx", 0, "latin1")),
+        files: listed,
+        reason: unknown,
+      },
+      {
+        name: "shorter than 100 bytes",
+        bytes: valid.subarray(0, 99),
+        files: listed,
+        reason: unknown,
+      },
+      {
+        name: "recorded length under 100",
+        bytes: appDatabaseBytes(body, { length: 99 }),
+        files: listed,
+        reason: unknown,
+      },
+      {
+        name: "recorded length over the file's size",
+        bytes: appDatabaseBytes(body, { length: valid.length + 1 }),
+        files: listed,
+        reason: unknown,
+      },
+      ...[0, 1, 2].map((stored) => ({
+        name: `stored checksum ${String(stored)}`,
+        bytes: appDatabaseBytes(body, { checksum: stored }),
+        files: listed,
+        reason: unknown,
+      })),
+      {
+        name: "not listed by its source",
+        bytes: valid,
+        files: [],
+        reason: "not recorded by its source",
+      },
+      {
+        name: "listed as unreadable",
+        bytes: valid,
+        files: [{ kind: "unreadable", relativePath: csstore }],
+        reason: "not recorded by its source",
+      },
+      { name: "no database file", bytes: undefined, files: listed, reason: undefined },
+    ];
+    for (const attempt of cases) {
+      const database = await seededDatabase({ files: attempt.files, lineage: [lineageUdid] });
+      const sourceId = database.prepare("SELECT source_id FROM ios_source_data").get()?.[
+        "source_id"
+      ] as string;
+      const runner = new ScriptedProcessRunner([
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        {
+          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+        },
+        {
+          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+        },
+      ]);
+      const filesystem = new MemoryFilesystem();
+      const logger = new RecordingLogger();
+      await plantManagedDevice(filesystem);
+      const plant = async (): Promise<void> => {
+        if (attempt.bytes !== undefined) {
+          await plantBytes(filesystem, `${deviceRoot}/${copyUdid}/${csstore}`, attempt.bytes);
+        }
+      };
+      await plant();
+      const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);
+
+      await driver.provision(spec);
+      await plant();
+      await driver.provision(spec);
+
+      expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/${csstore}`), attempt.name).toBe(
+        attempt.bytes !== undefined && attempt.reason === undefined,
+      );
+      expect(logger.warnings, attempt.name).toEqual(
+        attempt.reason === undefined
+          ? []
+          : [
+              `app database of source ${sourceId} is not kept (${attempt.reason}); its copies rebuild it at boot`,
+            ],
+      );
     }
   });
 });
