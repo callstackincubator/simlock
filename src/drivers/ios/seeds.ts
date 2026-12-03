@@ -508,8 +508,10 @@ export class Seeds {
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     return {
+      keepsDatabase: row.keepsDatabase,
       lineage: row.lineage,
       runtimeBuild: row.runtimeBuild,
+      settled: row.settled,
       sourceId: row.sourceId,
       udid: row.udid,
     };
@@ -618,7 +620,14 @@ export class Seeds {
       keepRow = false;
       const files = await this.#recordFiles(seedClone, lineage);
       this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), { files, lineage });
-      return { sourceId, udid: seedClone, runtimeBuild: resolved.runtime.build, lineage };
+      return {
+        keepsDatabase: true,
+        lineage,
+        runtimeBuild: resolved.runtime.build,
+        settled: false,
+        sourceId,
+        udid: seedClone,
+      };
     } catch (error: unknown) {
       keepRow = await this.#undoFailedMake(seedClone, throwaway, keepRow);
       if (!keepRow) this.#sources.deleteRow(sourceId);
@@ -836,6 +845,8 @@ export class Seeds {
 /** why: a seed built on a runtime whose build changed no longer matches it; with no build on either side only the runtime's presence is checked, and a provision always has the runtime. */
 function seedIsStale(seed: ReadySeed, resolved: ResolvedIosSpec): boolean {
   if (seed.lineage === undefined) return true;
+  // why: ADR 0104 §4: a settled seed saved before sources kept their app database holds none, so every copy of it would rebuild one at boot, for ever.
+  if (seed.settled && !seed.keepsDatabase) return true;
   const current = resolved.runtime.build;
   return seed.runtimeBuild !== undefined && current !== undefined && seed.runtimeBuild !== current;
 }
