@@ -137,7 +137,7 @@ interface SettleCase {
   readonly settledAfterMs: number;
   /** why: every read of the process table fails, so nothing is ever observed. */
   readonly readsFail?: boolean;
-  /** why: the settle's copy holds no app database to keep (B5). */
+  /** why: the settle's copy holds no app database to keep. */
   readonly noDatabase?: boolean;
 }
 

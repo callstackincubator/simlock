@@ -94,7 +94,7 @@ export interface ReadySeed {
   readonly runtimeBuild: string | undefined;
   readonly lineage: readonly string[] | undefined;
   readonly settled: boolean;
-  /** why: S1 (ADR 0104 §4): false on a source saved before sources kept their app database. */
+  /** why: ADR 0104 §4: false on a source saved before sources kept their app database. */
   readonly keepsDatabase: boolean;
 }
 
