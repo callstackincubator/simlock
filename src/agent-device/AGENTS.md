@@ -21,8 +21,9 @@ The two daemons:
 - The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
 - A pid from an earlier run's record is signalled only after its role's whole marker matches the end of its command line (`--simlock-home`, and `--simlock-role=phones` for the phone daemon), and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start to reap.
+- The supervisor never downloads agent-device.
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The phone daemon's also takes no simulator set and no driver lease key, and names the host's default adb server.
-- A platform that is off is hidden by a sentinel.
+- A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` (`shared/daemon-environment.ts`) keeps agent-device from booting or shutting down a device.
 - `RoutedHostLink` sends a physical allocate, and later calls forwarded for that lease, to the phone daemon, and everything else it forwards to the simulator daemon. It forgets a lease when it ends.
 - Each daemon has its own `ReleaseScopeRecord` and `AgentDeviceLeaseEnd`; for an ended lease only the one whose record holds its scope sends a release.
