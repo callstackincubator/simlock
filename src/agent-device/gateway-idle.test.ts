@@ -5,6 +5,8 @@ import {
   command,
   first,
   grantedOnGateway,
+  heartbeat,
+  envelopeOf,
   setUp,
   workerLeaseFor,
   type Member,
@@ -30,5 +32,33 @@ describe("agent-device commands relayed from a gateway and the worker's idle clo
     await command(rig, "snapshot", 1);
 
     expect(await idleDeadline(first(rig), 1)).toBe(rig.clock.now() + idleLimitMs);
+  });
+});
+
+const idleMessage =
+  "lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open";
+
+describe("a relayed agent-device command on a lease that ended idle", () => {
+  it("answers the idle message and forwards nothing", async () => {
+    const rig = await setUp({ workers: [{ label: "w1" }] });
+    await grantedOnGateway(rig, 1, { ttlMs: idleLimitMs });
+    for (let minutes = 0; minutes < 30; minutes += 10) {
+      await advance(rig, 10 * MINUTE);
+      await heartbeat(rig, 1);
+    }
+    const before = first(rig).fake.rpcRequests("agent_device.command").length;
+
+    const answer = await envelopeOf(await command(rig, "snapshot", 1));
+
+    expect(answer.result).toBeUndefined();
+    expect(answer.error).toMatchObject({
+      data: {
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_ENDED_BY_HOST" },
+        message: idleMessage,
+        retriable: false,
+      },
+    });
+    expect(first(rig).fake.rpcRequests("agent_device.command")).toHaveLength(before);
   });
 });
