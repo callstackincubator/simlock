@@ -565,7 +565,13 @@ export class McpSession {
     if (!this.#renewals.has(notice.leaseId)) return;
     this.#stopRenewal(notice.leaseId);
     if (this.#heldLeaseId === notice.leaseId) this.#heldLeaseId = undefined;
+    this.#rememberIdleEnd(notice);
     this.#announceLeaseLost(notice);
+  }
+
+  /** why: only this session's own lease ending idle is what its next tool says; a push for a lease it never held (a CLI `--detach` lease) is not. */
+  #rememberIdleEnd(notice: LeaseLostNotice): void {
+    if (notice.reason === "idle") this.#idleEndedLeaseId = notice.leaseId;
   }
 
   /**
@@ -576,7 +582,6 @@ export class McpSession {
   #announceLeaseLost(notice: LeaseLostNotice): void {
     if (this.#announcedLost.has(notice.leaseId)) return;
     this.#announcedLost.add(notice.leaseId);
-    if (notice.reason === "idle") this.#idleEndedLeaseId = notice.leaseId;
     // why: Capped: a long-lived session that loses many leases must not accumulate their ids
     // forever. A `Set` keeps insertion order, so this drops the oldest -- whose duplicate
     // push, if it were ever coming, arrived long ago.
@@ -749,8 +754,10 @@ export class McpSession {
         // why: Nothing left to renew for that lease: the daemon ended it (expiry, or a
         // force-release). A dead connection is not one of those any more -- ADR 0004 §3, which
         // is why the client no longer synthesizes a push for it.
+        const own = this.#renewals.has(push.leaseId) || this.#heldLeaseId === push.leaseId;
         this.#stopRenewal(push.leaseId);
         if (this.#heldLeaseId === push.leaseId) this.#heldLeaseId = undefined;
+        if (own) this.#rememberIdleEnd(push);
         this.#announceLeaseLost(push);
       }),
       client.onDeviceUnhealthy((push) => {

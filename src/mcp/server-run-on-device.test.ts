@@ -182,6 +182,9 @@ describe("MCP after a lease ends idle", () => {
       await call(mcpClient, "release_simulator", { leaseId: "lease-1" });
       for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
 
+      client.emitLeaseLost({ deviceId: "SIM-9", leaseId: "lease-detached", reason: "idle" });
+      for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
+
       await lease();
       client.emitLeaseLost({ deviceId: "SIM-1", leaseId: "lease-1", reason: "expired" });
       for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
