@@ -16,35 +16,38 @@ let deviceToHost: DeviceSync = "off";
 let hostWrites = 0;
 let deviceWrites = 0;
 
+const forwardsDeviceWrite: Record<DeviceSync, (byApp: boolean) => boolean> = {
+  off: () => false,
+  "app copies only": (byApp) => byApp,
+  "every device write": () => true,
+  "second app copy only": (byApp) => byApp && deviceWrites === 2,
+};
+
 // why: the first host write of "before device write" syncs at once, so the device write that follows
 // overwrites it; its later host writes sync after 1 s, a latency the host-again wait must outlast.
-function write(target: "device" | "host", value: string, byApp = false): void {
-  clipboards[target] = value;
-  if (target === "device") {
-    deviceWrites += 1;
-    if (
-      deviceToHost === "every device write" ||
-      (deviceToHost === "app copies only" && byApp) ||
-      (deviceToHost === "second app copy only" && byApp && deviceWrites === 2)
-    ) {
-      setTimeout(() => {
-        clipboards.host = value;
-      }, 500);
-    }
-    return;
-  }
-  if (hostToDevice === "off") return;
+function hostWriteSyncs(value: string): void {
   hostWrites += 1;
   if (hostToDevice === "before device write" && hostWrites === 1) {
     clipboards.device = value;
-  } else {
-    setTimeout(
-      () => {
-        clipboards.device = value;
-      },
-      hostToDevice === "before device write" ? 1_000 : 500,
-    );
+    return;
   }
+  const delay = hostToDevice === "before device write" ? 1_000 : 500;
+  setTimeout(() => {
+    clipboards.device = value;
+  }, delay);
+}
+
+function write(target: "device" | "host", value: string, byApp = false): void {
+  clipboards[target] = value;
+  if (target === "host") {
+    if (hostToDevice !== "off") hostWriteSyncs(value);
+    return;
+  }
+  deviceWrites += 1;
+  if (!forwardsDeviceWrite[deviceToHost](byApp)) return;
+  setTimeout(() => {
+    clipboards.host = value;
+  }, 500);
 }
 
 vi.mock("node:child_process", () => ({
