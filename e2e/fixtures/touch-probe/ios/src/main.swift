@@ -50,7 +50,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {
-    // A `--copy <text>` launch argument puts the text on the pasteboard, a copy made inside the simulator.
+    // why: the clipboard check needs a copy made inside the simulator, so a `--copy <text>` launch argument sets the pasteboard.
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let arguments = CommandLine.arguments
         if let flag = arguments.firstIndex(of: "--copy"), flag + 1 < arguments.count {
