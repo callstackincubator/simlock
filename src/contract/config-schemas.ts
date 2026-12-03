@@ -116,6 +116,7 @@ export const configSchema = z.object({
       z.object({ ios: z.number().optional(), android: z.number().optional() }),
     ]),
     endWaitMs: z.number(),
+    idleAfterMs: z.number(),
   }),
   exec: z.object({ timeoutMs: z.number() }),
   diskPressure: z.object({ freeBytesThreshold: z.number() }),

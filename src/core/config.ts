@@ -20,6 +20,7 @@ import {
   validateGatewayMembership,
   validateLeaseTtls,
   validateMetricsRetention,
+  warnTargetsWithoutEnabled,
   warnWorkerOnlyKeys,
 } from "./config-role-checks.js";
 import { configValidators } from "./config-validators.js";
@@ -221,6 +222,7 @@ export function configFromLayers(
     validateGatewayMembership(merged);
     // why: only a worker keeps device records, so only it reads `devices.deletedRetentionMs`.
     validateDeletedRetention(merged);
+    warnTargetsWithoutEnabled(merged, layers, warn);
     loaded = applyServedModesDefault(merged, layers);
   }
   return { config: deepFreeze(loaded), defaulted };

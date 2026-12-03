@@ -194,7 +194,7 @@ interface Lane {
   readonly targets: Record<Platform, Target>;
 }
 
-/** why: a real-driver daemon with the pool's default config, and what it reports of each platform's catalog. */
+/** why: a real-driver daemon with the default config, the pool off, and what it reports of each platform's catalog. */
 async function realDaemon(keepSeeds: boolean) {
   await sweepStaleDeviceSets();
   const env = await withDaemon({ driver: "real", keepSeeds });
@@ -230,9 +230,9 @@ async function warmDaemon(
     ios: targetFor(catalogOf("ios"), "ios"),
   };
   await writeWarmPool(env, {
+    enabled: options.enabled ?? true,
     maxConcurrentBoots: 2,
     targets: options.noTargets === true ? [] : [targets.ios, targets.android],
-    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
   });
   return { adbServerPort, deviceSet: iosDeviceSet(env.home), env, targets };
 }
@@ -827,7 +827,7 @@ describe(
           env = started.env;
           const target = targetFor(started.catalogOf("android"), "android");
           await step("write the target; the pool starts making the seed", 3 * MINUTE, () =>
-            writeWarmPool(started.env, { maxConcurrentBoots: 1, targets: [target] }),
+            writeWarmPool(started.env, { enabled: true, maxConcurrentBoots: 1, targets: [target] }),
           );
           const sources = join(started.env.home, "devices", "android", "sources");
           // why: the emulator's log is written as the seed's emulator is started, so it marks a make that is past its folder and into its first boot.

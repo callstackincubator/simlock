@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CleanupReaper, DriverCrashError } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver, testConfig } from "../core/testing.js";
 import { FakeClock, JsonLinesLogger, MemoryLogSink, MemoryFilesystem } from "../ports/index.js";
 import {
   gibibyte,
@@ -464,6 +464,32 @@ describe("createLeasing warm pool", () => {
       { deviceId: iosLease.device.id, initiator: "lease-end" },
       { deviceId: androidLease.device.id, initiator: "lease-end" },
     ]);
+  });
+});
+
+describe("createLeasing at the default warm pool setting", () => {
+  it("learns no kind from a lease granted and released with no warmPool config, and boots no device after it ends", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["26.5"],
+      clock: new FakeClock(1_000),
+      knownModels: [request.model],
+      platform: "ios",
+    });
+    const harness = await createHarness({
+      driver,
+      startPool: true,
+      warmPoolEnabled: testConfig().warmPool.enabled,
+    });
+    const granted = await harness.engine.request(request, { ownerId: "a", requesterId: "a" });
+    await harness.engine.release(granted.lease.id, "explicit");
+    await flush();
+    await harness.engine.core.passWarmPool();
+    await harness.engine.settle();
+
+    expect({
+      learned: harness.engine.figures().targets,
+      states: harness.registry.snapshot.devices.map((item) => item.state),
+    }).toEqual({ learned: [], states: ["deleted"] });
   });
 });
 

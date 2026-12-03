@@ -186,6 +186,7 @@ describe("Dispatcher: device mode on every surface", () => {
   it("status.get carries the warm pool's figures: the reserve, and a target the pass could not meet with its reason", async () => {
     const { dispatcher, engine } = await buildDispatcher({
       warmPool: {
+        enabled: true,
         reserveRunning: { android: 0, ios: 1 },
         targets: [{ count: 1, model: "iPhone 17", osVersion: "27.0", platform: "ios" }],
       },

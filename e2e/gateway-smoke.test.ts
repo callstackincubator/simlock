@@ -27,6 +27,8 @@ interface WorkerSpec {
   readonly label: string;
   readonly models: readonly string[];
   readonly limits?: Record<string, unknown>;
+  /** why: config a test needs on this worker beyond the join, such as the pool a warm grant waits for. */
+  readonly config?: Record<string, unknown>;
 }
 
 interface Fleet {
@@ -65,6 +67,7 @@ async function startFleet(specs: readonly WorkerSpec[], agentId: string): Promis
           url: `ws://127.0.0.1:${port}`,
         },
         ...(spec.limits === undefined ? {} : { limits: spec.limits }),
+        ...spec.config,
       },
       // why: Before the daemon starts, not after: the worker reports its catalog as its uplink
       // opens, and the gateway would otherwise only see these models on its 30s refresh.
@@ -370,7 +373,7 @@ describe("gateway smoke", () => {
   // second finds that device free and is granted inside its own `201`. All three lease objects count.
   it("returns workerId and worker on a gateway-granted lease, in POST /v1/lease-requests' 201 and in GET /v1/lease-requests/{id} (#253)", async () => {
     const { baseUrl, gateway } = await startFleet(
-      [{ label: "worker-a", models: ["Pixel 8"] }],
+      [{ config: { warmPool: { enabled: true } }, label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
     );
     const auth = await agentAuth(gateway);

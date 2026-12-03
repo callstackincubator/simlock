@@ -860,6 +860,20 @@ export class Seeds {
     return { address: "", deviceId, driverData };
   }
 
+  async #normalizeSeedTarget(folder: string, apiLevel: string): Promise<void> {
+    // why: SDK tools 12 can write target=android-0 for dotted APIs; the emulator gates HVF on this value (https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android-qemu2-glue/main.cpp#2677).
+    const majorApiLevel = /^(\d+)\.\d+$/.exec(apiLevel)?.[1];
+    if (majorApiLevel === undefined) {
+      return;
+    }
+    const iniPath = join(folder, `${SEED_AVD_NAME}.ini`);
+    const ini = await this.#filesystem.readFile(iniPath);
+    await this.#filesystem.writeFileAtomic(
+      iniPath,
+      ini.replace(/^target=.*$/m, `target=android-${majorApiLevel}`),
+    );
+  }
+
   /**
    * why: A seed is the source every Android device of one kind is copied from: made once, booted
    * twice (the second boot starts from a disk that was powered off cleanly), saved as one boot
@@ -916,6 +930,7 @@ export class Seeds {
           timeoutMs: AVDMANAGER_TIMEOUT_MS,
         },
       );
+      await this.#normalizeSeedTarget(folder, image.apiLevel);
       if (profile.kind === "properties") {
         await this.#avdConfig.applyHardwareProperties(avdFolder, profile.hardwareProperties);
       }

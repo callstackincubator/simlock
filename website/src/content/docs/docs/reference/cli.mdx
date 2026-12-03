@@ -156,7 +156,7 @@ On a slim iOS simulator the command also prints one `notice` line on stderr, aft
 Without `--detach`, the command renews the lease every third of its TTL and releases it on `SIGINT`, `SIGTERM`, or when the watched process exits. It exits:
 
 - 0 after it released the lease on request. The same signal or exit while the request still waits in the queue cancels the request and exits 0, with nothing printed on stdout.
-- 14 when the daemon ended the lease first (TTL expiry, an operator's `release`, or a device that could not be recovered). A `lease-lost` line on stderr says why.
+- 14 when the daemon ended the lease first (TTL expiry, no use for `lease.idleAfterMs`, an operator's `release`, or a device that could not be recovered). A `lease-lost` line on stderr says why.
 - 1 with `DAEMON_CONNECTION_LOST` when the connection to the daemon on this machine dropped. The lease is not released and stays yours until its deadline; the stderr line names it. With `--url` the command reconnects instead, as [Remote mode](#remote-mode) says.
 
 ### simlock lease renew
@@ -433,6 +433,8 @@ While an update runs, the line below `CLI:` reads `Updating to <version>: waitin
 A lease that carries a run id (`simlock lease --run`) shows it on its line: `Lease <id>: <requester> on <worker>, run <run id> since …`. `--json` carries it as the lease's `runId`.
 
 A lease that carries a label (`simlock lease --label`) shows it after the run id: `Lease <id>: <requester> on <worker>, run <run id>, label <label> since …`. `--json` carries it as the lease's `label`.
+
+A lease line ends with the lease's use, after `last renewed <ms>`: `, last used <ms>` once the device has been used since the grant or the worker's start, `, in use` while a use runs, and `, idle end <ms>` when the idle limit is counting down. A lease nobody has used yet has `idle end` alone, and with `lease.idleAfterMs` at `0` the line has no `in use` and no `idle end`, only `last used` once the device has been used. The times are milliseconds since the epoch, like `since` and `last renewed`. `--json` and `simlock list --leases` carry them as `lastUsedAt`, `inUse` and `idleDeadline`.
 
 ```text
 simlock status [--json]

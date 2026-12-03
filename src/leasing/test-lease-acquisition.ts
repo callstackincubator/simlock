@@ -202,6 +202,7 @@ export async function createHarness(
       timeoutMs: 1_200_000,
     });
   coordinator = new LeaseAcquisitionCoordinator({
+    warmPoolEnabled: true,
     baselines: options.baselines ?? { current: () => undefined },
     catalog:
       options.catalogReader === undefined

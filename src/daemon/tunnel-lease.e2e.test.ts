@@ -558,7 +558,11 @@ describe("a lease's tunnel socket", () => {
         await startDaemon({
           hostLoadProbe: null,
           directoryAccess: fakeDirectoryAccess(),
-          configOverrides: { http: { enabled: false } },
+          configOverrides: {
+            http: { enabled: false },
+            // why: the pool keeps the device warm after its lease ends, and the last start sweeps it idle.
+            warmPool: { enabled: true },
+          },
           dataDirectory: path,
           deviceDataTables: fakeDeviceDataTables,
           drivers: [

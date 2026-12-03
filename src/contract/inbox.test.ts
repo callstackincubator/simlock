@@ -204,4 +204,25 @@ describe("the inbox rules", () => {
       }).map((item) => item.condition === "ending" && item.lease.model),
     ).toEqual(["iPhone 16"]);
   });
+
+  it("lists a lease ending idle in under five minutes as ending, ordered by the nearer of its idle end and its TTL deadline", () => {
+    const worker_ = worker("wrk_solo", { devices: [device("dev_leased")] });
+    const leases = [
+      lease("lse_far", 3_600_000, { idleDeadline: NOW + 3_000_000 }),
+      lease("lse_idle", 3_600_000, { idleDeadline: NOW + 120_000 }),
+      lease("lse_ttl", 60_000, { idleDeadline: NOW + 3_000_000 }),
+      lease("lse_idle_edge", 3_600_000, { idleDeadline: NOW + 300_000 }),
+      lease("lse_running", 3_600_000),
+      lease("lse_idle_first", 3_600_000, { idleDeadline: NOW + 30_000 }),
+    ];
+
+    const items = inboxItems([worker_], { leases, now: NOW });
+
+    expect(items.map((item) => item.key)).toEqual([
+      "lease/lse_idle_first/ending",
+      "lease/lse_ttl/ending",
+      "lease/lse_idle/ending",
+    ]);
+    expect(items[0]).toMatchObject({ lease: { idleDeadline: NOW + 30_000 } });
+  });
 });
