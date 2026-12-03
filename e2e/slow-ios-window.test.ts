@@ -62,7 +62,7 @@ describe.skipIf(process.platform !== "darwin")(
             ios: { simulator: { headless: false } },
             warmPool:
               path === "warm"
-                ? { targets: [{ count: 1, model: "iPhone 16", platform: "ios" }] }
+                ? { enabled: true, targets: [{ count: 1, model: "iPhone 16", platform: "ios" }] }
                 : { enabled: false },
           },
           driver: "real",
