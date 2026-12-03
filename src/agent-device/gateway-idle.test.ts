@@ -8,7 +8,7 @@ import {
   heartbeat,
   envelopeOf,
   setUp,
-  untilRead,
+  untilRedialed,
   workerLeaseFor,
   type Member,
 } from "./test-gateway.js";
@@ -30,8 +30,8 @@ describe("agent-device commands relayed from a gateway and the worker's idle clo
     await grantedOnGateway(rig, 1, { ttlMs: idleLimitMs });
 
     await advance(rig, 20 * MINUTE, MINUTE);
-    // why: 20 minutes of fake time can cut the gateway's link to the worker on a slow runner, and a command sent before the link is read again is answered "try again" without reaching the worker, so it counts as no use.
-    await untilRead(rig, first(rig));
+    // why: 20 minutes of fake time can cut the gateway's link to the worker on a slow runner, and a command sent before the link is back is answered "try again" without reaching the worker, so it counts as no use.
+    await untilRedialed(rig, first(rig));
     // why: the command counts as use until its reply body is read; an unread body leaves the use open on a slow runner.
     const answer = await envelopeOf(await command(rig, "snapshot", 1));
 
