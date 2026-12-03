@@ -494,6 +494,47 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Lease lse_plain: ci-job-42 since 100, last renewed 200\n");
   });
 
+  it("prints when a lease was last used, that it is in use, and when it ends idle, each only when the lease has it", async () => {
+    const output = outputCapture();
+    const lease = {
+      deviceId: "dev_1",
+      grantedAt: 100,
+      idChosenByRequester: false,
+      lastRenewedAt: 200,
+      ownerId: "tok_1",
+      requesterId: "ci-job-42",
+      ttlDeadline: 900_000,
+      ttlMs: 900_000,
+    };
+    const status: StatusGetOutput = {
+      ...EMPTY_STATUS,
+      leases: [
+        { ...lease, id: "lse_used", lastUsedAt: 300, idleDeadline: 1_800_300 },
+        { ...lease, id: "lse_never", idleDeadline: 1_800_100 },
+        { ...lease, id: "lse_busy", lastUsedAt: 300, inUse: true },
+        { ...lease, id: "lse_off" },
+      ],
+    };
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    expect(output.stdout).toContain(
+      "Lease lse_used: ci-job-42 since 100, last renewed 200, last used 300, idle end 1800300\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_never: ci-job-42 since 100, last renewed 200, idle end 1800100\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_busy: ci-job-42 since 100, last renewed 200, last used 300, in use\n",
+    );
+    expect(output.stdout).toContain("Lease lse_off: ci-job-42 since 100, last renewed 200\n");
+  });
+
   it("prints each device's mode and whether it serves a request naming no mode", async () => {
     const output = outputCapture();
     const spec = {
