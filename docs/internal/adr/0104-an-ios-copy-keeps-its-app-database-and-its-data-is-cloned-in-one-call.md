@@ -17,17 +17,21 @@
 A cold iOS lease takes 20 to 31 s (#2033), and with the warm pool off by
 default (ADR 0101) every iOS lease pays it. Two steps that Simlock chooses
 itself take most of that time. The runs are in the comments of #2070: one
-Mac, iPhone 17 on iOS 27.2, scripts that drive `simctl` as the driver does.
+Mac, scripts that drive `simctl` as the driver does, iPhone 17 on iOS 27.2
+in a device set of Simlock's own and in Xcode's own set, and iPhone 16 on
+iOS 18.5 and 26.4.
 
-- **The copy.** `simctl clone` copies the seed file by file: 5 to 17 s.
+- **The copy.** `simctl clone` copies the seed file by file: 5 to 21 s.
   `clonefileat` on the seed's `data/` folder is one system call and took
   under 1 s on a folder of 29,657 entries.
 - **A rebuild at every boot.** The simulator's app database
   (`data/var/db/lsd/com.apple.LaunchServices-*.csstore`) stores each app's
   path, and the path holds the simulator's UDID. A copy has a new UDID, so
-  ADR 0061 §2 deletes the file and the simulator builds it again: after
-  `simctl bootstatus -b` returns, `simctl listapps` waits 10 to 23 s more.
-  A slim lease pays the same wait.
+  ADR 0061 §2 deletes the file and the simulator builds it again. That
+  adds 10 to 30 s to every boot: on iOS 27.2 in Simlock's own set as a
+  wait for `simctl listapps` after `simctl bootstatus -b` returned, on the
+  other runtimes and in Xcode's set inside `bootstatus` itself. A slim
+  lease pays the same.
 
 ADR 0076 already swaps the lineage's UDIDs for the copy's own in every
 other file that names them. The app database was left out because the
@@ -38,15 +42,17 @@ That checksum is the low 16 bits of a CRC-32 over the store's body. It was
 read from `CSStore2::Store::_Create` in Apple's CoreServicesStore
 framework, and it gives the stored value on databases of iOS 18.0, 18.5,
 26.4, 27.0 and 27.2. With the UDID swapped and the checksum written again,
-the simulator kept the database in 15 of 15 boots: `listapps` answered 0.4
-to 3.6 s after `bootstatus`. Compared with a rebuilt database of a copy of
-the same source, the kept one held the same apps, paths, URL schemes,
-types and extensions; only the positions of records in the file differed.
+the simulator kept the database in 23 of 23 boots, on iOS 18.5, 26.4 and
+27.2 and in both kinds of device set; from boot to `listapps` such a copy
+took 11 to 19 s where today's copy took 31 to 45 s in the same runs.
+Compared with a rebuilt database of a copy of the same source, the kept
+one held the same apps, paths, URL schemes, types and extensions; only the
+positions of records in the file differed.
 
 ```mermaid
 flowchart TD
   subgraph Before
-    A1["simctl clone the source<br/>5 to 17 s"] --> B1["delete the app database,<br/>swap UDIDs in the other files"] --> C1["boot"] --> D1["the simulator rebuilds<br/>the database: 10 to 23 s"] --> E1["ready"]
+    A1["simctl clone the source<br/>5 to 21 s"] --> B1["delete the app database,<br/>swap UDIDs in the other files"] --> C1["boot"] --> D1["the simulator rebuilds<br/>the database: 10 to 30 s"] --> E1["ready"]
   end
   subgraph After
     A2["simctl create, then clone<br/>the source's data in one call"] --> B2["swap UDIDs in every recorded file,<br/>the app database too;<br/>write its checksum"] --> C2["boot"] --> E2["ready"]
