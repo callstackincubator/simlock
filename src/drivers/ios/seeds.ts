@@ -758,9 +758,9 @@ export class Seeds {
   }
 
   /**
-   * why: ADR 0104 §1: a copy keeps the app database its source recorded when the checksum rule fits
-   * it, so the simulator does not rebuild it at boot; any other is deleted before the first boot
-   * (ADR 0061 §3). Answers the paths kept, whose checksum is written after the swap.
+   * why: ADR 0104 §2: a copy keeps the app database its source recorded when the checksum rule fits
+   * it, so the simulator does not rebuild it at boot; any other is deleted before the first boot.
+   * Answers the paths kept, whose checksum is written after the swap.
    */
   async #keepAppDatabases(
     sourceId: string,
@@ -791,7 +791,7 @@ export class Seeds {
     return kept;
   }
 
-  /** why: ADR 0104 §1: one line per source per daemon run tells an operator its copies rebuild the database, not one per lease. */
+  /** why: ADR 0104 §2: one line per source per daemon run tells an operator its copies rebuild the database, not one per lease. */
   #warnNotKept(sourceId: string, reason: string): void {
     if (this.#notKept.has(sourceId)) return;
     this.#notKept.add(sourceId);

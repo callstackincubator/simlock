@@ -4,7 +4,7 @@ import { DriverCrashError } from "../../core/index.js";
 import type { Filesystem, Logger } from "../../ports/index.js";
 import { readRange } from "./lineage-files.js";
 
-/** why: ADR 0104 §1, I1: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */
+/** why: ADR 0104 §2, I1: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */
 const HEADER_BYTES = 100;
 const MAGIC = "bdsl";
 const CHECKSUM_OFFSET = 6;
@@ -38,7 +38,7 @@ async function checksumsOf(filesystem: Filesystem, path: string): Promise<Checks
   return { computed: low <= 2 ? low | 0xe000 : low, stored: header.readUInt16LE(CHECKSUM_OFFSET) };
 }
 
-/** why: the rule fits an untouched file only when its stored checksum, which is never 0, 1 or 2 (no checksum), is the computed one (ADR 0104 §1). */
+/** why: the rule fits an untouched file only when its stored checksum, which is never 0, 1 or 2 (no checksum), is the computed one (ADR 0104 §2). */
 export async function appDatabaseFits(filesystem: Filesystem, path: string): Promise<boolean> {
   const sums = await checksumsOf(filesystem, path);
   return sums !== undefined && sums.stored > 2 && sums.stored === sums.computed;
@@ -56,7 +56,7 @@ export async function writeAppDatabaseChecksum(
   await filesystem.writeAt(path, CHECKSUM_OFFSET, bytes);
 }
 
-/** why: the identity (`dev:ino`) of each app database in a simulator's folder, or undefined when the folder or a file cannot be read: a check that cannot look says nothing (ADR 0104 §5). */
+/** why: the identity (`dev:ino`) of each app database in a simulator's folder, or undefined when the folder or a file cannot be read: a check that cannot look says nothing (B11). */
 async function appDatabaseIdentities(
   filesystem: Filesystem,
   folder: string,
@@ -75,7 +75,7 @@ async function appDatabaseIdentities(
 }
 
 /**
- * why: ADR 0104 §5, B11: a kept database keeps its identity through the boot, and a rebuilt one does not,
+ * why: B11: a kept database keeps its identity through the boot, and a rebuilt one does not,
  * so a runtime that refuses a kept database shows in the log, once, instead of in every lease's wait.
  */
 export class AppDatabaseWatch {

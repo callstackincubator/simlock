@@ -163,8 +163,8 @@ describe("IosSimctlDriver copy keeps its app database", () => {
         reason: unknown,
       },
       {
-        name: "shorter than 100 bytes",
-        bytes: valid.subarray(0, 99),
+        name: "shorter than its own header",
+        bytes: valid.subarray(0, 10),
         files: listed,
         reason: unknown,
       },
