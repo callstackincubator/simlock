@@ -218,7 +218,15 @@ describe("IosSimctlDriver", () => {
             udid: sourceUdid,
           })
         : await seededDatabase();
-      const filesystem = new MemoryFilesystem();
+      const clones: { from: string; to: string; timeoutMs: number }[] = [];
+      class RecordingClone extends MemoryFilesystem {
+        override async cloneTree(from: string, to: string, options: { timeoutMs: number }) {
+          clones.push({ from, to, timeoutMs: options.timeoutMs });
+          return super.cloneTree(from, to, options);
+        }
+      }
+      const filesystem = new RecordingClone();
+      const clock = new FakeClock(1_000);
       const logger = new RecordingLogger();
       const list = { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } };
       const runner = new ScriptedProcessRunner([
@@ -227,6 +235,7 @@ describe("IosSimctlDriver", () => {
         {
           match: simctl("create", driverData.name, kind.deviceTypeId, kind.runtimeId),
           onSpawn: () => {
+            clock.advance(250);
             void filesystem
               .mkdirp(`${deviceRoot}/${copyUdid}/data`)
               .then(() =>
@@ -236,7 +245,7 @@ describe("IosSimctlDriver", () => {
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
       ]);
-      const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);
+      const driver = await createDriver(runner, clock, filesystem, database, logger);
       const sourceData = `${sourcesSetPath}/${baseline ? sourceUdid : seedUdid}/data`;
       await filesystem.writeFileAtomic(`${sourceData}/kept.txt`, "source data");
 
@@ -254,8 +263,11 @@ describe("IosSimctlDriver", () => {
         "source data",
       );
       expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
+      expect(clones).toEqual([
+        { from: sourceData, to: `${deviceRoot}/${copyUdid}/data`, timeoutMs: 30_000 },
+      ]);
       expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
-        expect.stringMatching(new RegExp(`^copied ${copyUdid} in \\d+ ms by fast copy$`)),
+        `copied ${copyUdid} in 250 ms by fast copy`,
       ]);
     },
   );
