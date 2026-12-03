@@ -33,7 +33,7 @@ import {
 import { ATTACH_HEADER } from "./shared/paths.js";
 import { classifyCall, isRpcCall, readRpcBody } from "./shared/rpc.js";
 import { untilBodyEnds } from "./front/front.js";
-import { frontReplyFor, notAvailable } from "./shared/replies.js";
+import { frontReplyFor, leaseEndedIdle, notAvailable } from "./shared/replies.js";
 
 interface AgentDeviceEdgeParts extends AgentDeviceFrontParts {
   readonly leaseUse: ModuleLeaseUse;
@@ -106,7 +106,10 @@ function agentDeviceRelayTarget(
     if (status.state === "unavailable") {
       return frontReplyFor(request, notAvailable(status.reason, status.retriable));
     }
-    const endUse = await holdWhileCommand(parts.leaseUse, request, attached ?? leaseId);
+    const held = attached ?? leaseId;
+    const acts = held !== undefined && (await isCommandOnLease(request));
+    if (acts && parts.idleEnded.has(held)) return frontReplyFor(request, leaseEndedIdle());
+    const endUse = acts ? parts.leaseUse.hold(held) : () => undefined;
     let response: Response;
     try {
       response = await parts.link.forward(request, relayed, leaseId);
@@ -119,17 +122,10 @@ function agentDeviceRelayTarget(
 }
 
 // why: a relayed call is classified as the front classifies a local one, since the worker runs no front rules for it: only a command on a lease acts on the device.
-async function holdWhileCommand(
-  leaseUse: ModuleLeaseUse,
-  request: Request,
-  leaseId: string | undefined,
-): Promise<() => void> {
-  if (leaseId === undefined || !isRpcCall(request)) return () => undefined;
+async function isCommandOnLease(request: Request): Promise<boolean> {
+  if (!isRpcCall(request)) return false;
   const read = await readRpcBody(request.clone());
-  if (read.kind !== "request" || classifyCall(read.method, read.params) !== "command") {
-    return () => undefined;
-  }
-  return leaseUse.hold(leaseId);
+  return read.kind === "request" && classifyCall(read.method, read.params) === "command";
 }
 
 function agentDeviceCapabilitySource(
