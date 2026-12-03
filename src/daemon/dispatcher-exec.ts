@@ -45,12 +45,28 @@ export class ExecHandlers {
    * `errorCode` maps them to `PASSTHROUGH_REFUSED` / `UNKNOWN_PASSTHROUGH_TOOL` and
    * `DaemonServer#describeError` still gets the chance to append the driver's refusal summary.
    */
-  readonly driverPassthrough: Handler<"driver.passthrough"> = (input) => {
+  readonly driverPassthrough: Handler<"driver.passthrough"> = async (input, session) => {
     if (this.options.passthrough === undefined) {
       throw new DispatchError("INTERNAL", "Tool passthrough is unavailable");
     }
-    return this.options.passthrough.passthrough(input.tool, undefined, input.args);
+    const command = await this.options.passthrough.passthrough(input.tool, undefined, input.args);
+    // why: ADR 0094 §2: the caller runs the resolved command itself and keeps this connection open while it does, so the requester's leases count as in use until the connection closes; a refused command never gets here.
+    if (input.requesterId !== undefined && session.connectionClosed !== undefined) {
+      this.#holdUntilClosed(input.requesterId, session.connectionClosed);
+    }
+    return command;
   };
+
+  #holdUntilClosed(requesterId: string, closed: AbortSignal): void {
+    const ends = this.options.registry.snapshot.leases
+      .filter((lease) => lease.requesterId === requesterId)
+      .map((lease) => this.options.leases.use.hold(lease.id));
+    const endAll = () => {
+      for (const end of ends) end();
+    };
+    if (closed.aborted) endAll();
+    else closed.addEventListener("abort", endAll, { once: true });
+  }
 
   /**
    * why: ADR 0005 §19a: the same command `driver.passthrough` would have handed back, run here
