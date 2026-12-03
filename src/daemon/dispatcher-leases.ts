@@ -8,7 +8,7 @@ import {
 import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
 import { DispatchError, principalAsRequester } from "./dispatch.js";
 import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
-import { leasesFor } from "./dispatcher-device-views.js";
+import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
@@ -94,6 +94,7 @@ export class LeaseHandlers {
         const { device } = grant;
         return {
           ...grant,
+          lease: withUse(this.options, grant.lease),
           device: device.physical ? { ...device, class: device.spec.class } : device,
         };
       } catch (error: unknown) {
@@ -128,7 +129,7 @@ export class LeaseHandlers {
 
   readonly leaseRenew: Handler<"lease.renew"> = async (input) => {
     this.#requireTtlWithinCap(input.ttlMs);
-    return this.options.leases.renew(input.leaseId, input.ttlMs);
+    return withUse(this.options, await this.options.leases.renew(input.leaseId, input.ttlMs));
   };
 
   #requireTtlWithinCap(ttlMs: number | undefined): void {
@@ -185,7 +186,7 @@ export class LeaseHandlers {
     if (lease === undefined || (session.role !== "admin" && lease.ownerId !== session.principal)) {
       throw new UnknownLeaseError(input.leaseId);
     }
-    return { lease };
+    return { lease: withUse(this.options, lease) };
   };
 
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({

@@ -124,6 +124,7 @@ export function createTestEngine(options: TestEngineOptions): TestEngine {
     cleanup: core.cleanup,
     healthMonitor: leasing.healthMonitor as LeaseHealthMonitor,
     requests: leasing.requests,
+    use: leasing.use,
     request: (request, requestOptions) => leasing.request(request, requestOptions),
     hasRequest: (requesterId, idempotencyKey) => leasing.hasRequest(requesterId, idempotencyKey),
     release: (leaseId, reason) => leasing.release(leaseId, reason),

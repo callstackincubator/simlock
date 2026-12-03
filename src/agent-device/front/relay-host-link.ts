@@ -3,6 +3,7 @@ import type { Clock, TimerHandle } from "../../ports/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
 import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";
+import { isRpcCall } from "../shared/rpc.js";
 import { relayTenant } from "../shared/tenant.js";
 import {
   frontReplyFor,
@@ -84,10 +85,6 @@ const TARGET_OF_CLASS: Record<string, string> = { desktop: "desktop", tv: "tv" }
 const FORBIDDEN = 403;
 
 const UNREACHABLE: LinkStatus = { state: "unreachable" };
-
-function isRpcCall(request: Request): boolean {
-  return request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
-}
 
 // why: a lease's device is read from its worker's view, which is usable only while the worker is connected and its view was read since.
 function readable(facts: FleetLeaseFacts): AdoptableLease | undefined {
