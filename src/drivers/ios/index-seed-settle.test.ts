@@ -182,6 +182,22 @@ const settleCases: readonly SettleCase[] = [
   },
 ];
 
+/** why: the quick seed's clone brings its database, and the settled seed the copy was saved as holds one, unless the case has none. */
+async function plantSettleDatabases(
+  filesystem: MemoryFilesystem,
+  world: World,
+  noDatabase: boolean,
+): Promise<Buffer> {
+  const databaseBytes = appDatabaseBytes(
+    Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1"),
+  );
+  if (noDatabase) return databaseBytes;
+  const copyBytes = appDatabaseBytes(Buffer.from(`/Devices/${lineageUdid}/data`, "latin1"));
+  await plantBytes(filesystem, `${world.devicesDir}/${copyUdid}/${csstore}`, copyBytes);
+  await plantBytes(filesystem, `${world.sourcesSet}/${settledUdid}/${csstore}`, databaseBytes);
+  return databaseBytes;
+}
+
 describe("IosSimctlDriver settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
     for (const {
@@ -207,26 +223,9 @@ describe("IosSimctlDriver settleSeed", () => {
       const filesystem = new MemoryFilesystem();
       if (!world.isDefault) await plantManagedDevice(filesystem);
       await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
-      if (noDatabase !== true) {
-        // why: the clone of the quick seed brings its database, which the seed recorded and the checksum rule fits.
-        await plantBytes(
-          filesystem,
-          `${world.devicesDir}/${copyUdid}/${csstore}`,
-          appDatabaseBytes(Buffer.from(`/Devices/${lineageUdid}/data`, "latin1")),
-        );
-      }
       await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
-      const databaseBytes = appDatabaseBytes(
-        Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1"),
-      );
-      if (noDatabase !== true) {
-        await plantBytes(
-          filesystem,
-          `${world.sourcesSet}/${settledUdid}/${csstore}`,
-          databaseBytes,
-        );
-      }
+      const databaseBytes = await plantSettleDatabases(filesystem, world, noDatabase === true);
       await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
       const rowsAtBoot: unknown[] = [];
       const rowsAtOldDelete: unknown[] = [];
