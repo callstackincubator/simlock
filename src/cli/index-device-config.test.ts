@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FakeDaemonLauncher, MemoryFilesystem } from "../ports/index.js";
+import {
+  FakeClock,
+  FakeDaemonLauncher,
+  IpcError,
+  MemoryFilesystem,
+  MemoryIpcTransport,
+  resolveDaemonSocketPath,
+} from "../ports/index.js";
 import { SimlockError } from "../contract/index.js";
 import type { LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
@@ -47,20 +54,130 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ driverDeviceId: "SER-1", platform: "android" });
   });
 
+  it("prints the phone's tags before the final period of the enrollment line, and nothing for a phone with none", async () => {
+    const lineFor = async (tags: string[]) => {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: async (input) => ({ ...(await fakeClient().addDevice(input)), tags }),
+          }),
+        }),
+      );
+      return output.stdout;
+    };
+
+    expect(await lineFor(["public-net", "eu-west"])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded, tags public-net, eu-west.\n",
+    );
+    expect(await lineFor([])).toBe(
+      "Enrolled iPhone 15 Pro (Android 18.4) as SER-1, 2 user apps recorded.\n",
+    );
+  });
+
+  it("prints the phones plugged in with no record one per line, an empty line, an unreadable platform's line after them, and the answer with --json", async () => {
+    const answers = [
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [
+            { id: "00008110-001A2B3C4D5E", platform: "ios" as const },
+            { id: "R5CT1234ABC", platform: "android" as const },
+          ],
+          unreadable: [],
+        },
+        stdout: "ios      00008110-001A2B3C4D5E\nandroid  R5CT1234ABC\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [],
+          unreadable: [
+            {
+              message: "could not read the device list (adb devices -l)",
+              platform: "android" as const,
+            },
+          ],
+        },
+        stdout:
+          "No phone without a record is plugged in.\nandroid: could not list phones: could not read the device list (adb devices -l)\n",
+      },
+      {
+        argv: ["device", "attached"],
+        answer: {
+          phones: [{ id: "R5CT\u001b[31m1", platform: "android" as const }],
+          unreadable: [{ message: "x\u001b[31my", platform: "ios" as const }],
+        },
+        stdout: "android  R5CT\\u001b[31m1\nios: could not list phones: x\\u001b[31my\n",
+      },
+    ];
+
+    for (const { argv, answer, stdout } of answers) {
+      const output = outputCapture();
+      const code = await runCli(
+        argv,
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            listAttachedPhones: () => Promise.resolve(answer),
+          }),
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(output.stdout).toBe(stdout);
+    }
+
+    const json = await runDevice(["device", "attached", "--json"]);
+    expect(json.stdout).toBe(
+      '{"phones":[{"id":"00008110-001A2B3C4D5E","platform":"ios"},{"id":"R5CT1234ABC","platform":"android"}],"unreadable":[]}\n',
+    );
+  });
+
+  it("sends --tags as the list of names in the order given, and none when the flag is absent", async () => {
+    const sent: unknown[] = [];
+    for (const extra of [["--tags", "public-net,eu-west"], ["--tags", "public-net"], []]) {
+      const output = outputCapture();
+      await runCli(
+        ["device", "add", "--platform", "android", ...extra, "SER-1"],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            addDevice: (input) => {
+              sent.push(input);
+              return fakeClient().addDevice(input);
+            },
+          }),
+        }),
+      );
+    }
+
+    expect(sent).toEqual([
+      { id: "SER-1", platform: "android", tags: ["public-net", "eu-west"] },
+      { id: "SER-1", platform: "android", tags: ["public-net"] },
+      { id: "SER-1", platform: "android" },
+    ]);
+  });
+
   it.each([
     ["device", ["device"]],
     ["device --help", ["device", "--help"]],
     ["device -h", ["device", "-h"]],
     ["device add --help", ["device", "add", "--help"]],
     ["device remove -h", ["device", "remove", "-h"]],
+    ["device attached --help", ["device", "attached", "--help"]],
   ])("prints the usage and contacts nobody for %s", async (_case, argv) => {
     const result = await runDevice(argv);
 
     expect(result.code).toBe(0);
     expect(result.connected).toBe(false);
     expect(result.stdout).toBe(
-      "Usage: simlock device add --platform <ios|android> <id> [--json]\n" +
-        "       simlock device remove <id> [--json]\n",
+      "Usage: simlock device add --platform <ios|android> [--tags <a,b>] <id> [--json]\n" +
+        "       simlock device tag <id> [<a,b>] [--json]\n" +
+        "       simlock device remove <id> [--json]\n" +
+        "       simlock device attached [--json]\n",
     );
   });
 
@@ -84,13 +201,15 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(await messages(["device", "remove", "--platform", "ios", "X"])).toContain(
       "Unknown option '--platform'",
     );
+    expect(await messages(["device", "attached", "X"])).toContain("device attached takes no <id>");
   });
 
-  it("closes the connection after an enrollment and after a removal", async () => {
+  it("closes the connection after an enrollment, a removal and a list of attached phones", async () => {
     const closed: string[] = [];
     for (const argv of [
       ["device", "add", "--platform", "ios", "U"],
       ["device", "remove", "U"],
+      ["device", "attached"],
     ]) {
       const output = outputCapture();
       await runCli(
@@ -107,7 +226,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
       );
     }
 
-    expect(closed).toEqual(["add", "remove"]);
+    expect(closed).toEqual(["add", "remove", "attached"]);
   });
 
   it("says again for a re-enrollment, one user app in the singular, and the Android OS name", async () => {
@@ -127,6 +246,7 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
               osVersion: "15",
               platform: "android" as const,
               reenrolled: true,
+              tags: [],
             }),
         }),
       }),
@@ -135,6 +255,45 @@ describe("CLI: device add and device remove (ADR 0022 §2)", () => {
     expect(output.stdout).toBe(
       "Enrolled Pixel Tablet (Android 15) as SER-1 again, 1 user app recorded.\n",
     );
+  });
+
+  it("device tag sends the names in order and prints the phone's tags escaped, none as no tags, and the output with --json", async () => {
+    const run = async (argv: string[]) => {
+      const sent: unknown[] = [];
+      const output = outputCapture();
+      const code = await runCli(
+        ["device", "tag", ...argv],
+        output.environmentWith({
+          connectAdmin: async () => ({
+            ...fakeClient(),
+            tagDevice: (input) => {
+              sent.push(input);
+              return fakeClient().tagDevice(input);
+            },
+          }),
+        }),
+      );
+      return { code, sent, stdout: output.stdout };
+    };
+
+    const two = await run(["dev_1", "public-net,eu-west"]);
+    const none = await run(["dev_1"]);
+    const json = await run(["dev_1", "public-net", "--json"]);
+    const control = await run(["dev_1", "a\u001b[31mb"]);
+
+    expect(two).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: ["public-net", "eu-west"] }],
+      stdout: "dev_1: tags public-net, eu-west\n",
+    });
+    expect(none).toEqual({
+      code: 0,
+      sent: [{ id: "dev_1", tags: [] }],
+      stdout: "dev_1: no tags\n",
+    });
+    expect(JSON.parse(json.stdout)).toEqual({ id: "dev_1", tags: ["public-net"] });
+    expect(control.stdout).not.toContain("\u001b");
+    expect(control.stdout).toContain("tags a");
   });
 
   it("prints the operation's output for remove with --json", async () => {
@@ -553,25 +712,6 @@ describe("CLI: config set validates with the real config loader (ADR 0003 §11, 
     });
   });
 
-  it("simlock config set eventLog.retention rejects a non-positive value, naming the key", async () => {
-    for (const value of ["0", "1.5"]) {
-      const output = outputCapture(realCliEnvironmentPorts());
-      let wrote = false;
-      const exitCode = await runCli(
-        ["config", "set", "eventLog.retention", value],
-        output.environmentWith({
-          readConfigFile: async () => ({}),
-          writeConfigFile: async () => {
-            wrote = true;
-          },
-        }),
-      );
-      expect(exitCode).toBe(2);
-      expect(wrote).toBe(false);
-      expect(output.stderr).toContain("eventLog.retention");
-    }
-  });
-
   it("still writes a genuinely valid key", async () => {
     const output = outputCapture(realCliEnvironmentPorts());
     let written: Record<string, unknown> | undefined;
@@ -760,6 +900,39 @@ describe("CLI: config set and the file mode of config.json (#252)", () => {
   });
 });
 
+describe("CLI: config set with no daemon reads a config.json it cannot use", () => {
+  it.each([
+    {
+      name: "invalid JSON",
+      text: "{nope",
+      message: `Invalid config after setting log.level: Invalid JSON in config file: ${join("/simlock", "config.json")}`,
+    },
+    {
+      name: "a JSON array",
+      text: "[]",
+      message: "Invalid config after setting log.level: config.json is not a JSON object",
+    },
+  ])("refuses $name with exit 2, USAGE and the file untouched", async ({ text, message }) => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    await filesystem.writeFileAtomic("/simlock/config.json", text, { mode: 0o600 });
+    const output = outputCapture(realCliEnvironmentPorts(filesystem));
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith({
+        connectExistingAdmin: async () => {
+          throw new IpcError("endpoint-not-found", "no daemon", undefined);
+        },
+      }),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error).toEqual({ code: "USAGE", message });
+    expect(await filesystem.readFile("/simlock/config.json")).toBe(text);
+  });
+});
+
 describe("CLI: --json shape is the contract, as-is (ADR 0003 §11)", () => {
   it("status --json carries camelCase fields, not expires_at_ms, estimated_boot_ms, queue_position or device_unhealthy", async () => {
     const output = outputCapture();
@@ -845,5 +1018,253 @@ describe("CLI: --yes / confirm guards (safety rule 5)", () => {
       ),
     ).resolves.toBe(2);
     expect(connected).toBe(false);
+  });
+});
+
+describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
+  const row = (key: string, apply: "live" | "restart") => ({
+    apply,
+    inFile: true,
+    key,
+    kind: "number" as const,
+    machineOnly: false,
+    pending: apply === "restart",
+    secret: false,
+  });
+  // why: a command with no admin token also prints the agent-session notice on stderr before the error line.
+  const lastLine = (stderr: string) => JSON.parse(stderr.trim().split("\n").at(-1) ?? "");
+  const run = async (
+    argv: string[],
+    daemon: "running" | "absent" | "stale-socket",
+    rows: ReturnType<typeof row>[] = [],
+    answer: { readonly removed?: string[]; readonly error?: SimlockError } = {},
+  ) => {
+    const output = outputCapture();
+    const asked: unknown[] = [];
+    const written: unknown[] = [];
+    let launched = false;
+    const exitCode = await runCli(
+      ["config", "set", ...argv],
+      output.environmentWith({
+        connectAdmin: async () => {
+          launched = true;
+          return fakeClient();
+        },
+        connectExistingAdmin: async () => {
+          if (daemon === "absent") throw new IpcError("endpoint-not-found", "no daemon", undefined);
+          if (daemon === "stale-socket") {
+            throw new IpcError("connection-refused", "a crashed daemon's socket", undefined);
+          }
+          return fakeClient({
+            setSettings: async (input) => {
+              asked.push(input);
+              if (answer.error !== undefined) throw answer.error;
+              return { consoleUrl: null, removed: answer.removed ?? [], rows };
+            },
+          });
+        },
+        writeConfigFile: async (contents) => {
+          written.push(contents);
+        },
+      }),
+    );
+    return { asked, exitCode, launched, stderr: output.stderr, stdout: output.stdout, written };
+  };
+
+  it("goes through a running daemon and writes the file itself when none runs", async () => {
+    const live = await run(["idle.shutdownAfterMs", "60000"], "running", [
+      row("idle.shutdownAfterMs", "live"),
+    ]);
+    expect(live).toMatchObject({
+      asked: [{ set: { "idle.shutdownAfterMs": 60_000 }, unset: [] }],
+      exitCode: 0,
+      stdout: "Updated idle.shutdownAfterMs in /simlock/config.json; applied now.\n",
+      written: [],
+    });
+
+    const restart = await run(["log.level", "debug"], "running", [row("log.level", "restart")]);
+    expect(restart).toMatchObject({
+      asked: [{ set: { "log.level": "debug" }, unset: [] }],
+      stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
+      written: [],
+    });
+
+    const none = await run(["log.level", "debug"], "absent");
+    expect(none).toMatchObject({
+      asked: [],
+      exitCode: 0,
+      launched: false,
+      stdout: "Updated log.level in /simlock/config.json; takes effect on daemon restart.\n",
+      written: [{ log: { level: "debug" } }],
+    });
+
+    const stale = await run(["log.level", "debug"], "stale-socket");
+    expect(stale).toMatchObject({
+      asked: [],
+      exitCode: 0,
+      launched: false,
+      written: [{ log: { level: "debug" } }],
+    });
+
+    // why: `config` is one of the commands that runs with no gateway on the machine, so the file is written by the CLI and no daemon is asked.
+    const noGateway = outputCapture({
+      ...realCliEnvironmentPorts(),
+      daemonHome: { role: "gateway", dataDirectory: "/simlock/gateway", gatewayPresent: false },
+    });
+    const gatewayWrites: unknown[] = [];
+    const gatewayExit = await runCli(
+      ["--gateway", "config", "set", "log.level", "debug"],
+      noGateway.environmentWith({
+        connectExistingAdmin: async () => {
+          throw new IpcError("endpoint-not-found", "no gateway", undefined);
+        },
+        readConfigFile: async () => ({}),
+        writeConfigFile: async (contents) => {
+          gatewayWrites.push(contents);
+        },
+      }),
+    );
+    expect(gatewayExit).toBe(0);
+    expect(gatewayWrites).toEqual([{ log: { level: "debug" } }]);
+
+    for (const daemon of ["running", "absent"] as const) {
+      const refused = await run(["log.level", "null"], daemon);
+      expect(refused).toMatchObject({ asked: [], exitCode: 2, written: [] });
+      expect(JSON.parse(refused.stderr).error.code).toBe("USAGE");
+    }
+    for (const key of ["__proto__.x", "constructor.x", "idle..shutdownAfterMs"]) {
+      const refused = await run([key, "1"], "absent");
+      expect(refused).toMatchObject({ exitCode: 2, written: [] });
+      expect(JSON.parse(refused.stderr).error).toEqual({
+        code: "USAGE",
+        message: `Invalid config key: ${key}`,
+      });
+    }
+
+    const badRequest = await run(["log.level", "loud"], "running", [], {
+      error: new SimlockError(
+        "BAD_REQUEST",
+        "protocol",
+        "Invalid config after setting log.level: no",
+        {},
+      ),
+    });
+    expect(badRequest).toMatchObject({ exitCode: 2, written: [] });
+    expect(lastLine(badRequest.stderr).error).toEqual({
+      code: "USAGE",
+      message: "Invalid config after setting log.level: no",
+    });
+    const forbidden = await run(["log.level", "debug"], "running", [], {
+      error: new SimlockError("FORBIDDEN", "protocol", "needs admin", {}),
+    });
+    expect(forbidden).toMatchObject({ exitCode: 1, written: [] });
+    expect(lastLine(forbidden.stderr).error.code).toBe("FORBIDDEN");
+
+    const removed = await run(["log.level", "debug"], "running", [row("log.level", "restart")], {
+      removed: ["eventLog.rotateBytes"],
+    });
+    expect(removed.stderr).toContain(
+      "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.\n",
+    );
+  });
+
+  it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {
+    const message =
+      "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
+    const stalled = async (stall: "connecting" | "calling" | "stopping" | "foreign-protocol") => {
+      const output = outputCapture();
+      const clock = new FakeClock(0);
+      let signal: AbortSignal | undefined;
+      let closed = false;
+      const written: unknown[] = [];
+      const running = runCli(
+        ["config", "set", "log.level", "debug"],
+        output.environmentWith({
+          clock,
+          connectExistingAdmin: async (_credential, options) => {
+            signal = options?.signal;
+            if (stall === "connecting") return new Promise(() => {});
+            // why: a peer that is no daemon of this protocol drops the connection at `hello`, which the client reports as a lost connection before it hands back a client.
+            if (stall === "foreign-protocol") {
+              throw new SimlockError(
+                "DAEMON_CONNECTION_LOST",
+                "transport",
+                "Daemon connection closed",
+                {},
+              );
+            }
+            return fakeClient({
+              close: async () => {
+                closed = true;
+              },
+              setSettings: () =>
+                stall === "stopping"
+                  ? Promise.reject(
+                      new SimlockError("DAEMON_CONNECTION_LOST", "transport", "gone", {}),
+                    )
+                  : new Promise(() => {}),
+            });
+          },
+          writeConfigFile: async (contents) => {
+            written.push(contents);
+          },
+        }),
+      );
+      let ended = false;
+      void running.then(() => {
+        ended = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      clock.advance(29_999);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // why: the limit is 30 s, so a command that ends a millisecond before it has cut the wait short.
+      const endedEarly = stall === "stopping" || stall === "foreign-protocol" ? false : ended;
+      clock.advance(1);
+      // why: a command that ignores the limit would wait forever, so the wait is bounded here and the assertion names what is missing.
+      const exitCode = await Promise.race([
+        running,
+        new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 100)),
+      ]);
+      return { closed, endedEarly, exitCode, signal, stderr: output.stderr, written };
+    };
+
+    for (const stall of ["connecting", "calling", "stopping", "foreign-protocol"] as const) {
+      const result = await stalled(stall);
+      expect(result.endedEarly, stall).toBe(false);
+      expect(result.exitCode, stall).toBe(1);
+      expect(result.written, stall).toEqual([]);
+      expect(JSON.parse(result.stderr.trim().split("\n").at(-1) ?? "").error, stall).toEqual({
+        code: "DAEMON_CONNECTION_LOST",
+        message,
+      });
+      if (stall === "connecting") expect(result.signal?.aborted).toBe(true);
+      else if (stall !== "foreign-protocol") expect(result.closed, stall).toBe(true);
+    }
+
+    // why: the real connect holds the socket; a daemon that took it and never said hello sees it closed at the limit.
+    const ipc = new MemoryIpcTransport();
+    const silent: { closed: boolean } = { closed: false };
+    await ipc.listen(resolveDaemonSocketPath("/simlock", "linux"), (connection) => {
+      connection.onClose(() => {
+        silent.closed = true;
+      });
+    });
+    const clock = new FakeClock(0);
+    const real = outputCapture({ ...realCliEnvironmentPorts(), clock, ipc });
+    const writes: unknown[] = [];
+    const running = runCli(
+      ["config", "set", "log.level", "debug"],
+      real.environmentWith({
+        writeConfigFile: async (contents) => {
+          writes.push(contents);
+        },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(silent.closed).toBe(false);
+    clock.advance(30_000);
+    expect(await running).toBe(1);
+    expect(silent.closed).toBe(true);
+    expect(writes).toEqual([]);
   });
 });

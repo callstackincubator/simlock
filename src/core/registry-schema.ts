@@ -160,6 +160,10 @@ const REGISTRY_V10 = `
 ALTER TABLE lease_requests ADD COLUMN requires TEXT;
 `;
 
+const REGISTRY_V11 = `
+ALTER TABLE devices ADD COLUMN tags TEXT;
+`;
+
 export const registryOwner: SqliteSchemaOwner = {
   migrations: [
     REGISTRY_V1,
@@ -172,7 +176,8 @@ export const registryOwner: SqliteSchemaOwner = {
     REGISTRY_V8,
     REGISTRY_V9,
     REGISTRY_V10,
+    REGISTRY_V11,
   ],
   name: "registry",
-  version: 10,
+  version: 11,
 };

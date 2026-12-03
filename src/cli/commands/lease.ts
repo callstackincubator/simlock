@@ -37,6 +37,7 @@ const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   if (context.path[1] === "renew") return runRenew(argv, context);
+  if (context.path[1] === "handover") return runHandover(argv, context);
   return runLease(argv, context);
 }
 
@@ -530,6 +531,28 @@ async function runRenew(
         leaseId,
         ...(typeof values.ttl === "string" ? { ttlMs: parseDuration(values.ttl) } : {}),
       }),
+    );
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
+async function runHandover(
+  argv: readonly string[],
+  { environment, token }: CommandContext,
+): Promise<number> {
+  const values = commandArgs(argv, { help: { type: "boolean", short: "h" } });
+  if (values.help) {
+    environment.stdout.write("Usage: simlock lease handover <lease-id>\n");
+    return 0;
+  }
+  const leaseId = requiredPositional(values.positionals, "lease-id");
+  const client = await connectDaemonClient(environment, token);
+  try {
+    writeResult(
+      (value) => environment.stdout.write(value),
+      await client.handoverLease({ leaseId }),
     );
     return 0;
   } finally {

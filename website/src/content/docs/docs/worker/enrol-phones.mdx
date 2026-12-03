@@ -53,6 +53,19 @@ Enrol a device in one Simlock installation only. A second installation would uni
    adb devices -l
    ```
 
+   Or let Simlock list the phones plugged in that it has no record of:
+
+   ```sh
+   simlock device attached
+   ```
+
+   ```text
+   android  R5CT20ABCDE
+   ios      00008110-001A2B3C4D5E
+   ```
+
+   With none, it prints `No phone without a record is plugged in.` A platform whose tools fail or take over 8 seconds gets a line, `android: could not list phones: <message>`, and the other platform's phones are still listed. A phone you removed that is still plugged in is listed too. The list holds IDs only. A worker answers it; a gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`. The HTTP API has `GET /v1/attached-phones`.
+
 2. Enrol it, naming the platform:
 
    ```sh
@@ -79,15 +92,39 @@ Enrol a device in one Simlock installation only. A second installation would uni
 Device dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8: ready, physical phone
 ```
 
-- Simlock knows the device by the UDID or serial you typed. Use that ID with `device remove`.
+A phone with tags shows them after its kind, as `ready, physical phone, tags public-net, eu-west`.
+
+- Simlock knows the device by the UDID or serial you typed. Use that ID with `device remove` and `device tag`.
 - An Android OS version shows as its API level. Every Android device is listed as a phone; an iPad is a tablet.
 - `--json` prints the full result:
 
   ```json
-  {"id":"dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8","driverDeviceId":"00008110-001A2B3C4D5E","platform":"ios","model":"iPhone 15 Pro","osVersion":"18.4","class":"phone","appCount":12,"reenrolled":false}
+  {"id":"dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8","driverDeviceId":"00008110-001A2B3C4D5E","platform":"ios","model":"iPhone 15 Pro","osVersion":"18.4","class":"phone","appCount":12,"reenrolled":false,"tags":[]}
   ```
 
 How agents lease it: [Lease a real iPhone or Android phone](/simlock/docs/using-devices/lease-a-phone).
+
+## Tag a phone
+
+A tag is a name an agent can require with `--physical --requires`, such as `public-net` for a phone on a network that reaches the internet. Tag a phone when you enrol it, or later, with no restart:
+
+```sh
+simlock device add --platform android --tags public-net,eu-west R5CT20ABCDE
+simlock device tag R5CT20ABCDE public-net,eu-west
+simlock device tag R5CT20ABCDE
+```
+
+```text
+Enrolled Pixel 8 (Android 34) as R5CT20ABCDE, 23 user apps recorded, tags public-net, eu-west.
+dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8: tags public-net, eu-west
+dev_5b0e7c21-9d4a-4f3e-8a16-c2e47f09d3b8: no tags
+```
+
+- `device tag` replaces the tags; with no names it clears them. Enrolling a phone again keeps its tags unless `--tags` is given, and a phone a worker enrols by itself (`devices.autoEnroll`) has none.
+- Names follow the rules of a worker's `tags`: at most 8, each 1 to 32 lowercase letters, digits and hyphens that starts with a letter, none twice, none the name of an optional module. A bad list exits 2.
+- A lease already held keeps its phone. The new tags apply from the next grant.
+- `simlock status` and the console show a phone's tags. A lease with `--physical --requires public-net` gets only a fitting phone that holds the tag, or whose worker has it as a tag of its own. While every such phone is busy it waits; when only untagged phones fit, it fails `CAPABILITY_MISSING`.
+- A simulator's or emulator's tags are `ios.virtualTags` and `android.virtualTags` in the worker's configuration; `device tag` refuses their IDs.
 
 ## Enrol an Android phone over the network
 
@@ -198,6 +235,10 @@ Use `ios.virtualDevices` for iOS. From then on the worker never creates, boots o
 - Through a gateway, a lease without `--physical` skips this worker.
 
 **Check:** `simlock catalog` says virtual devices are off for the platform.
+
+## Enrol and remove from the console
+
+On a worker's [web console](/simlock/docs/reference/console), **Enrol phone…** (on the worker's page, its Fleet row and the search) lists the phones that `simlock device attached` lists, and enrols the one you pick with `device add`. **Another id** takes a platform and an id you type, for a phone the list misses. **Remove phone** (on a phone's row, its drawer and the search) runs `device remove` after a confirm. A gateway's console offers neither.
 
 ## Remove a device
 

@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,14 +19,8 @@ import {
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import {
-  STANDALONE_OFF,
-  connectRetrying,
-  runningDaemons,
-  startGateway,
-  stopDaemons,
-  temporaryDirectories,
-} from "./test-main.js";
+import { STANDALONE_OFF, connectRetrying, startGateway, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -47,6 +42,7 @@ async function startOnClock(overrides: Partial<StartDaemonOptions> = {}) {
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);
   const daemon = await startDaemon({
+    directoryAccess: fakeDirectoryAccess(),
     configOverrides: STANDALONE_OFF,
     deviceDataTables: fakeDeviceDataTables,
     clock,
@@ -94,6 +90,7 @@ describe("startDaemon host load", () => {
     const clock = new FakeClock(1_000);
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
+      directoryAccess: fakeDirectoryAccess(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -244,6 +241,7 @@ describe("startDaemon host load", () => {
       const clock = new FakeClock(1_000);
       await expect(
         startDaemon({
+          directoryAccess: fakeDirectoryAccess(),
           clock,
           configOverrides: STANDALONE_OFF,
           dataDirectory: directory,
@@ -278,6 +276,8 @@ describe("startDaemon in gateway mode host load", () => {
 
   const statusOf = async (daemon: DaemonServer) =>
     (await daemon.dispatch("status.get", {}, operator)) as Record<string, unknown>;
+  // why: three times the 5 s the Windows probe gives its page-file query.
+  const FIRST_REAL_READING_MS = 15_000;
 
   it("a gateway started with a probe answers status.get with the gateway machine's load from it", async () => {
     const probe = new FakeHostLoadProbe(COUNTERS);
@@ -296,6 +296,7 @@ describe("startDaemon in gateway mode host load", () => {
     // why: the gateway helper passes no probe by building none, and this test needs the daemon's own default.
     const { started: daemon } = await startOnFreePort((port) =>
       startDaemon({
+        directoryAccess: fakeDirectoryAccess(),
         clock,
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         role: "gateway",
@@ -308,12 +309,18 @@ describe("startDaemon in gateway mode host load", () => {
     );
     runningDaemons.push(daemon);
 
+    // why: the first reading comes when the probe's slowest part ends: on Windows a PowerShell
+    // start, which the probe gives 5 s and then leaves memory out. Disk is the part every host's
+    // probe reads without a child process, so it is there whatever the query did.
     await expect
       .poll(
-        async () => ((await statusOf(daemon)).load as { memory?: { totalBytes: number } })?.memory,
+        async () => ((await statusOf(daemon)).load as { disk?: { totalBytes: number } })?.disk,
+        {
+          timeout: FIRST_REAL_READING_MS,
+        },
       )
       .toMatchObject({ totalBytes: expect.any(Number) });
-  });
+  }, 30_000);
 
   it("a gateway that lost the start race leaves no host load timer pending", async () => {
     const first = await startGateway({ hostLoadProbe: null });
@@ -322,6 +329,7 @@ describe("startDaemon in gateway mode host load", () => {
       await expect(
         startOnFreePort((port) =>
           startDaemon({
+            directoryAccess: fakeDirectoryAccess(),
             clock,
             configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
             role: "gateway",

@@ -66,6 +66,8 @@ export interface ErrorDetailsMap {
   ADMISSION_FAILED: { readonly cause: string };
   NO_DRIVER: { readonly platform: Platform };
   CAPABILITY_MISSING: { readonly capabilities: readonly string[] };
+  /** why: ADR 0097: a joined worker with `gateway.localLeases: "deny"` refused a local `lease.request`; `gatewayUrl` is an address its caller can use instead. */
+  LOCAL_LEASES_DENIED: { readonly gatewayUrl: string };
   RELAY_TARGET_MISSING: { readonly target: string };
   RUNTIME_MISSING: {
     readonly platform: Platform;
@@ -245,6 +247,7 @@ const CODES_WITH_DECLARED_DETAILS_BY_CODE: Record<CodeWithDeclaredDetails, true>
   ADMISSION_FAILED: true,
   NO_DRIVER: true,
   CAPABILITY_MISSING: true,
+  LOCAL_LEASES_DENIED: true,
   RELAY_TARGET_MISSING: true,
   RUNTIME_MISSING: true,
   UNKNOWN_MODEL: true,
@@ -394,6 +397,13 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
     kind: "domain",
     cliExitCode: 12,
     httpStatus: 422,
+  },
+  // why: the operator's policy said no, as for `ADMISSION_DENIED`: 403 and exit 16.
+  LOCAL_LEASES_DENIED: {
+    code: "LOCAL_LEASES_DENIED",
+    kind: "domain",
+    cliExitCode: 16,
+    httpStatus: 403,
   },
   RELAY_TARGET_MISSING: {
     code: "RELAY_TARGET_MISSING",

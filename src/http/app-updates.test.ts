@@ -150,6 +150,48 @@ describe("POST /v1/update", () => {
   });
 });
 
+describe("POST /v1/restart", () => {
+  const post = (app: App, headers: Record<string, string> = operatorAuth) =>
+    Promise.resolve(app.request("/v1/restart", { headers, method: "POST" }));
+
+  it("answers 202 and dispatches daemon.restart, refuses an agent, and maps a refusal to its status", async () => {
+    const { app, dispatcher } = buildHarness();
+    // why: `daemon.restart`'s own role check runs through the contract's real pipeline; the route adds none.
+    dispatcher.handlers["daemon.restart"] = (input, session) =>
+      runDispatch("daemon.restart", input, session, {
+        handlers: { "daemon.restart": () => ({ restarting: true }) },
+      });
+
+    const started = await post(app);
+    expect(started.status).toBe(202);
+    expect(await started.json()).toEqual({ restarting: true });
+    expect(dispatcher.calls.map(({ operation, input }) => ({ operation, input }))).toEqual([
+      { operation: "daemon.restart", input: {} },
+    ]);
+
+    const asAgent = await post(app, agentAuth);
+    expect(asAgent.status).toBe(403);
+
+    const refusals = [];
+    for (const code of ["DAEMON_UPDATING", "BAD_REQUEST", "INTERNAL"] as const) {
+      dispatcher.handlers["daemon.restart"] = () => {
+        throw new DispatchError(code, "refused");
+      };
+      const refusal = await post(app);
+      refusals.push({
+        code,
+        status: refusal.status,
+        body: ((await refusal.json()) as { error: { code: string } }).error.code,
+      });
+    }
+    expect(refusals).toEqual([
+      { code: "DAEMON_UPDATING", status: 503, body: "DAEMON_UPDATING" },
+      { code: "BAD_REQUEST", status: 400, body: "BAD_REQUEST" },
+      { code: "INTERNAL", status: 500, body: "INTERNAL" },
+    ]);
+  });
+});
+
 describe("POST /v1/workers/{id}/update", () => {
   const answer = (overrides: Record<string, unknown> = {}) => ({
     started: false,

@@ -83,7 +83,8 @@ guess past one. Empty before the feature leaves feature:spec. -->
 then sees: a caller, a user at the CLI or the console, a stored record, an
 event. Ids B1, B2, and so on; an id is never reused. The seam is the
 highest existing entry point that can see it (a command, a route, a tool
-call, a module's index.ts), with the platform faked, never a real device.
+call, a module's index.ts), with the platform faked, never a real device,
+and the helper or test (path:line) that reaches each case's starting state.
 Cases are the inputs that differ in outcome; they become one table in one
 test. Every refusal, printed line and failure a caller can see in the
 tables below is a case of a row here. Task is `T1`, `T2` until the tasks
@@ -119,7 +120,8 @@ operation, a function or port, a route, a command and what it prints, an
 event, an error. Shape: the name, each field with its type, bounds and
 allowed characters, required or optional. Errors: each code with its
 message word for word, variable parts named; for a call that can hang,
-the time limit and when it starts counting. A contract shape change says
+the time limit and when it starts counting. A call to another tool cites
+the run its replies were captured from. A contract shape change says
 "bumps the protocol by one" in its row, never a version number; an event
 names its EVENTS.md entry. A new module or a second implementation names
 its factory, handle and registry here (architecture rules 18 to 20). Task
@@ -139,8 +141,9 @@ counts. Then every existing reader and writer of the state above, and
 every code path the feature changes behaviour of, found by searching for
 the state itself, not for names; ids X1, X2. What it does today, what
 happens once both act, in either order, and the row or task that handles
-it. A fact about another tool cites its source at the version
-toolchain.md names. `none` only after the search. -->
+it. A fact about another tool, the OS or a runtime cites the command that
+showed it and the line it printed, at the version toolchain.md names.
+`none` only after the search. -->
 
 Commit <sha>.
 
@@ -152,7 +155,7 @@ Searches: ...
 
 ## Tasks
 
-<!-- Written after the design is checked and approved. First a Mermaid
+<!-- Written after the design is checked and settled. First a Mermaid
 flowchart of the tasks in the order they depend on each other (none for a
 one-task feature). Then one entry per task, in that order:
 

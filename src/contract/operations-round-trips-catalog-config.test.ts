@@ -649,6 +649,15 @@ describe("operation input/output round trips", () => {
     }
   });
 
+  it("config.get: carries gateway.localLeases as allow or deny, and parses an older worker's answer that has none", () => {
+    const localLeases = OPERATIONS["config.get"].output.shape.gateway.shape.localLeases;
+
+    expect(localLeases.safeParse("allow")).toMatchObject({ success: true, data: "allow" });
+    expect(localLeases.safeParse("deny")).toMatchObject({ success: true, data: "deny" });
+    expect(localLeases.safeParse(undefined)).toMatchObject({ success: true, data: undefined });
+    expect(localLeases.safeParse("via-gateway").success).toBe(false);
+  });
+
   it("config.get: keeps both slim RAM sizes of the resource strategy when they are set", () => {
     const ramBudget = {
       androidBytesPerDevice: 4,

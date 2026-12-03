@@ -19,6 +19,8 @@ export interface LeaseRequestOptions {
   readonly noWait?: boolean;
   readonly allowDownload?: boolean;
   readonly requires?: readonly string[];
+  /** why: ADR 0092 §3, never stored: the names of `requires` the worker's own capabilities do not serve, which a physical request's phone must carry as tags. */
+  readonly deviceTags?: readonly string[];
   readonly onProgress?: (progress: LeaseProgress) => void;
   /** why: ADR 0004 §4: this lease's initial TTL, accepted on every request. Omitted means
    * `lease.defaultTtlMs`; the cap against `lease.maxTtlMs` is applied at the daemon boundary
@@ -44,6 +46,10 @@ export interface LeaseRequestOptions {
    */
   readonly fleetRequestId?: string;
   readonly onAdmitted?: (requestId: string, replayed: boolean) => void;
+  /**
+   * why: ADR 0097: the caller's refusal of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
+   */
+  readonly refuseNew?: () => Error;
 }
 
 export class QueueTimeoutError extends Error {

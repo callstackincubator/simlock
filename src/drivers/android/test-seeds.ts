@@ -110,6 +110,7 @@ export function createPart(
   const catalog = new Catalog({
     avdmanager: binaries.avdmanager,
     avdmanagerEnv: () => adbTools.env(),
+    clock,
     deviceProfileSources: options.deviceProfileSources,
     env,
     filesystem,
@@ -153,7 +154,7 @@ export function createPart(
     processRunner,
     systemImages,
   });
-  return { catalog, seeds };
+  return { catalog, emulator, seeds };
 }
 
 export const buildPart: BuildProvisioner = async (filesystem, processRunner, options) => {
@@ -181,6 +182,7 @@ export async function seedHarness(
     readonly bootTimeoutMs?: number;
     readonly clock?: FakeClock;
     readonly config?: string;
+    readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly filesystem?: MemoryFilesystem;
     readonly ids?: readonly string[];
     readonly logger?: Logger;
@@ -197,6 +199,7 @@ export async function seedHarness(
     ...(options.bootTimeoutMs === undefined ? {} : { bootTimeoutMs: options.bootTimeoutMs }),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     database,
+    ...(options.emulator === undefined ? {} : { emulator: options.emulator }),
     ids: options.ids ?? ["one", "two", "three"],
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });

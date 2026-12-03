@@ -184,8 +184,16 @@ export interface DriverCatalogEntry {
   readonly modelClasses: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
   readonly customModels?: readonly string[];
+  /** why: each listed model's stable machine id from its platform's tooling, keyed like `modelRuntimes`; a model with no id of its own has no entry. */
+  readonly modelDetails?: Readonly<Record<string, DriverModelDetail>>;
   /** why: ADR 0066 §5: the iOS driver names the categories it slims, so a gateway routes an `except` lease by them. */
   readonly slimCategories?: readonly string[];
+}
+
+export interface DriverModelDetail {
+  readonly id: string;
+  /** why: set only from the tooling's own data; absent when the tooling says nothing either way. */
+  readonly legacy?: boolean;
 }
 
 export interface DriverCatalogImage {
@@ -310,7 +318,13 @@ export interface Driver {
     receipt: ComponentReceipt,
     options: { readonly signal: AbortSignal },
   ): Promise<ComponentRemoval>;
-  provision(spec: VirtualSpec, options?: { readonly source?: string }): Promise<DriverDevice>;
+  /**
+   * why: `signal` asks the driver to give up a long provision and reject with `signal.reason`; a driver may ignore it (the warm pool's stop passes it).
+   */
+  provision(
+    spec: VirtualSpec,
+    options?: { readonly source?: string; readonly signal?: AbortSignal },
+  ): Promise<DriverDevice>;
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;

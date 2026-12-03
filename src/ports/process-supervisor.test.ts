@@ -1,11 +1,20 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   NodeProcessRunner,
   NodeProcessSupervisor,
   ScriptedProcessRunner,
   type ProcessResult,
+  type ProcessRunner,
 } from "./index.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 
 function nodeSupervisor(): NodeProcessSupervisor {
   return new NodeProcessSupervisor({
@@ -71,28 +80,30 @@ describe("NodeProcessSupervisor", () => {
     ["linux", true, false],
   ] as const)(
     "on %s, a signal with tree %s ends the process and what it started through PowerShell: %s",
-    (platform, tree, throughPowerShell) => {
+    async (platform, tree, throughPowerShell) => {
       const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+      // why: the third entry is a read of the wrapper that a fallback would answer with the
+      // same line, so a fallback after the script's exit 0 would signal and fail this case.
       const runner = new ScriptedProcessRunner(
         throughPowerShell
-          ? [
-              {
-                match: { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" },
-                result: { code: 0, stderr: "", stdout: "" },
-              },
-            ]
+          ? [1, 2, 3].map(() => ({
+              match: { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" },
+              result: { code: 0, stderr: "", stdout: "conhost.exe --headless adb\r\n" },
+            }))
           : [],
       );
 
       new NodeProcessSupervisor({ platform, processRunner: runner }).signal(4242, "SIGTERM", {
         tree,
       });
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(runner.calls.map((call) => call.command)).toEqual(
-        throughPowerShell ? ["powershell.exe"] : [],
+        throughPowerShell ? ["powershell.exe", "powershell.exe"] : [],
       );
       expect(kill).toHaveBeenCalledTimes(throughPowerShell ? 0 : 1);
-      const encoded = runner.calls[0]?.args.at(-1);
+      const encoded = runner.calls[1]?.args.at(-1);
       if (encoded !== undefined) {
         const script = Buffer.from(encoded, "base64").toString("utf16le");
         expect(script, "only processes that started after their parent are listed").toContain(
@@ -104,23 +115,62 @@ describe("NodeProcessSupervisor", () => {
     },
   );
 
+  const wrapperLine = "conhost.exe --headless adb";
+  const timedOut = { code: null, stderr: "", stdout: "", endedBy: "timeout" as const };
   it.each([
     {
-      name: "never finishes",
-      result: { code: null, stderr: "", stdout: "", endedBy: "timeout" as const },
+      name: "never finishes and the pid still shows the wrapper",
+      first: wrapperLine,
+      result: timedOut,
+      later: wrapperLine,
       signalled: true,
     },
     {
-      name: "exits because the wrapper is already gone",
-      result: { code: 1, stderr: "gone", stdout: "" },
+      name: "never finishes and the pid now shows another process",
+      first: wrapperLine,
+      result: timedOut,
+      later: "notepad.exe",
       signalled: false,
+    },
+    {
+      name: "never finishes and the pid shows nothing",
+      first: wrapperLine,
+      result: timedOut,
+      later: "",
+      signalled: false,
+    },
+    {
+      name: "never finishes and the pid showed nothing before either",
+      first: "",
+      result: timedOut,
+      later: "",
+      signalled: false,
+      calls: 2,
+    },
+    {
+      // why: the later read is scripted with the wrapper's line, so a fallback after this exit
+      // would read it and signal; the case proves none runs by the unread script.
+      name: "exits because the wrapper is already gone",
+      first: wrapperLine,
+      result: { code: 1, stderr: "gone", stdout: "" },
+      later: wrapperLine,
+      signalled: false,
+      calls: 2,
     },
   ])(
     "when the PowerShell call that ends its tree $name, the wrapper is signalled: $signalled",
-    async ({ result, signalled }) => {
+    async ({ first, result, later, signalled, ...rest }) => {
+      const calls = "calls" in rest ? rest.calls : 3;
       const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+      const anyPowerShell = { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" };
+      const read = (stdout: string) => ({
+        match: anyPowerShell,
+        result: { code: 0, stderr: "", stdout },
+      });
       const runner = new ScriptedProcessRunner([
-        { match: { args: [/.*/, /.*/, /.*/, /.*/], command: "powershell.exe" }, result },
+        read(`${first}\r\n`),
+        { match: anyPowerShell, result },
+        read(`${later}\r\n`),
       ]);
 
       new NodeProcessSupervisor({ platform: "win32", processRunner: runner }).signal(
@@ -129,8 +179,10 @@ describe("NodeProcessSupervisor", () => {
         { tree: true },
       );
 
-      await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+      await vi.waitFor(() => expect(runner.calls).toHaveLength(calls));
       await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(runner.calls).toHaveLength(calls);
       expect(kill).toHaveBeenCalledTimes(signalled ? 1 : 0);
     },
   );
@@ -142,6 +194,85 @@ describe("NodeProcessSupervisor", () => {
 
     expect(() => supervisor.signal(pid, "SIGTERM")).not.toThrow();
   });
+});
+
+/**
+ * why: `ScriptedProcessRunner` can answer `endedBy: "timeout"` for a call the real runner never
+ * times, so this is the supervisor over the real runner. Only the child is a fake: a PowerShell
+ * that never exits by itself, on a fake clock.
+ */
+describe("NodeProcessSupervisor, a Windows tree kill through the real process runner", () => {
+  const wrapper = 4242;
+  const powerShell = 777;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    { signal: "SIGTERM", now: "conhost.exe --headless adb", signalled: true },
+    { signal: "SIGKILL", now: "conhost.exe --headless adb", signalled: true },
+    { signal: "SIGTERM", now: "notepad.exe", signalled: false },
+  ] as const)(
+    "a $signal whose PowerShell hangs ends that PowerShell at 10 s and then signals the wrapper alone: $signalled when the pid now shows $now",
+    async ({ signal, now, signalled }) => {
+      const sent: string[] = [];
+      const child = Object.assign(new EventEmitter(), {
+        exitCode: null,
+        kill: (): true => end(),
+        pid: powerShell,
+        signalCode: null as NodeJS.Signals | null,
+        stderr: null,
+        stdin: null,
+        stdout: null,
+      });
+      const end = (): true => {
+        sent.push("PowerShell ended");
+        child.signalCode = "SIGTERM";
+        child.emit("exit", null, "SIGTERM");
+        child.emit("close", null, "SIGTERM");
+        return true;
+      };
+      vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
+      // why: the runner ends a child by its process group off Windows and by its handle on it.
+      vi.spyOn(process, "kill").mockImplementation((pid, sentSignal) => {
+        if (pid === -powerShell) return end();
+        sent.push(`${String(sentSignal)} to ${String(pid)}`);
+        return true;
+      });
+
+      // why: only the tree-kill run is the real runner's; the two command-line reads answer from a script, the wrapper's before the kill and the pid's after it.
+      const real = new NodeProcessRunner();
+      const reads = ["conhost.exe --headless adb", now];
+      const processRunner: ProcessRunner = {
+        run: (command, args, options) =>
+          args.includes("-Command")
+            ? Promise.resolve({ code: 0, stderr: "", stdout: `${reads.shift() ?? ""}\r\n` })
+            : real.run(command, args, options),
+        spawn: (command, args, options) => real.spawn(command, args, options),
+        spawnStreaming: (command, args, options) => real.spawnStreaming(command, args, options),
+      };
+
+      new NodeProcessSupervisor({ platform: "win32", processRunner }).signal(wrapper, signal, {
+        tree: true,
+      });
+
+      expect(vi.mocked(spawn).mock.lastCall?.[0]).toBe("powershell.exe");
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(sent).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toEqual(
+        signalled ? ["PowerShell ended", `${signal} to ${String(wrapper)}`] : ["PowerShell ended"],
+      );
+      // why: past the runner's own SIGKILL grace, nothing is sent twice.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent).toHaveLength(signalled ? 2 : 1);
+    },
+  );
 });
 
 const posixRead = ["-ww", "-o", "args=", "-p", "4242"];

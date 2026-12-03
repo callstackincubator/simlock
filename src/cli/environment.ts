@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { ConfigOverrides, DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
 import type {
   Clock,
   DaemonExit,
@@ -277,12 +277,6 @@ async function readAdminTokenFile(
   }
 }
 
-function requireObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("Daemon returned an invalid response");
-  return value as Record<string, unknown>;
-}
-
 /** why: the default parent watcher is the ports' Node adapter, and the barrel behind it loads
  * with every port the CLI never uses; this stands in until a command actually watches a parent,
  * which only `lease` (through `termination.ts`) ever does. */
@@ -389,11 +383,9 @@ export function buildCliEnvironment(
   const connect = async (
     connector: IpcConnector,
     resolveCredential: () => Promise<string | undefined>,
+    signal?: AbortSignal,
   ): Promise<SimlockAdminClient> => {
-    const [{ connectSimlockAdmin }, { resolveDaemonSocketPath }] = await Promise.all([
-      import("../admin/index.js"),
-      import("../ports/index.js"),
-    ]);
+    const { resolveDaemonSocketPath } = await import("../ports/index.js");
     // why: Resolved here rather than once during construction, because it can throw: a
     // `SIMLOCK_HOME` whose socket path exceeds the platform limit is a `SocketPathTooLongError`.
     // Every consumer of this path is behind a command already inside `runCli`'s own try, where
@@ -402,6 +394,12 @@ export function buildCliEnvironment(
     const connection = await connector.connect(
       resolveDaemonSocketPath(dataDirectory, ports.hostPlatform),
     );
+    // why: at the caller's limit the close starts without being awaited, so a daemon that took the connection and never said hello does not keep the process.
+    signal?.addEventListener("abort", () => void connection.close().catch(() => undefined), {
+      once: true,
+    });
+    // why: loaded once a daemon answered, so `config set` with no daemon running (an absent endpoint) loads no client.
+    const { connectSimlockAdmin } = await import("../admin/index.js");
     const credential = await resolveCredential();
     return connectSimlockAdmin({
       connection,
@@ -454,7 +452,9 @@ export function buildCliEnvironment(
     runTool: ports.runTool,
     filesystem,
     connectAdmin: (resolveCredential, options) => autoLaunch.connect(resolveCredential, options),
-    connectExistingAdmin: (resolveCredential) => connect(ipc, resolveCredential),
+    connectExistingAdmin: (resolveCredential, options) =>
+      connect(ipc, resolveCredential, options?.signal),
+    isDaemonAbsent: isUnavailable,
     daemonEndpointPresent: async () => {
       const { isEndpointAbsent, isPipeEndpoint, resolveDaemonSocketPath } =
         await import("../ports/index.js");
@@ -476,8 +476,8 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      if (!(await filesystem.exists(configPath))) return {};
-      return requireObject(JSON.parse(await filesystem.readFile(configPath)) as unknown);
+      const { readConfigFile } = await import("../core/index.js");
+      return readConfigFile(filesystem, configPath);
     },
     runPassthrough:
       ports.runPassthrough ??
@@ -512,23 +512,12 @@ export function buildCliEnvironment(
       });
     },
     validateConfig: async (merged) => {
-      const [{ loadConfig }, { MemoryFilesystem }] = await Promise.all([
-        import("../core/index.js"),
-        import("../ports/index.js"),
-      ]);
-      const unknownKeyWarnings: string[] = [];
-      await loadConfig({
-        configPath: "/config-set-validation.json",
-        filesystem: new MemoryFilesystem(),
+      const { checkConfigFile } = await import("../core/index.js");
+      checkConfigFile(merged, {
         ...(await configSections()),
-        overrides: merged as ConfigOverrides,
         role: daemonHome.role,
         systemStats,
-        warn: (message) => {
-          if (message.startsWith("Unknown config key:")) unknownKeyWarnings.push(message);
-        },
       });
-      if (unknownKeyWarnings.length > 0) throw new Error(unknownKeyWarnings.join("; "));
     },
     readLogFile: async () => readLogFile(filesystem, logPath),
     followLogFile: async () => {

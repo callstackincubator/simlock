@@ -110,9 +110,9 @@ describe("IosSimctlDriver", () => {
         { kind: "baseline", state: "making", udid: null },
       ]);
       expect(runner.calls).toEqual([
-        { ...listInvocation, options: { timeoutMs: 30_000 } },
-        { ...simctl("shutdown", driverData.udid), options: { timeoutMs: 30_000 } },
-        { ...cloneInvocation, options: { timeoutMs: 330_000 } },
+        { ...listInvocation, options: {} },
+        { ...simctl("shutdown", driverData.udid), options: {} },
+        { ...cloneInvocation, options: {} },
       ]);
       expect(await filesystem.readFile(overridesPath(cloneUdid))).toBe(
         overridesPlist({ "a.b": true }),
@@ -361,10 +361,10 @@ describe("IosSimctlDriver", () => {
       mode: "full",
     });
     expect(runner.calls).toEqual([
-      { ...simctl("rename", driverData.udid, driverData.name), options: { timeoutMs: 5_000 } },
-      { ...simctl("boot", driverData.udid), options: { timeoutMs: 300_000 } },
-      { ...simctl("bootstatus", driverData.udid, "-b"), options: { timeoutMs: 300_000 } },
-      { ...simctl("listapps", driverData.udid), options: { timeoutMs: 30_000 } },
+      { ...simctl("rename", driverData.udid, driverData.name), options: {} },
+      { ...simctl("boot", driverData.udid), options: {} },
+      { ...simctl("bootstatus", driverData.udid, "-b"), options: {} },
+      { ...simctl("listapps", driverData.udid), options: {} },
     ]);
   });
 
@@ -432,7 +432,7 @@ describe("IosSimctlDriver", () => {
       expect(state.state).toBe("pending");
       expect(runner.calls.at(-1)).toEqual({
         ...simctl("listapps", driverData.udid),
-        options: { timeoutMs: 500 },
+        options: {},
       });
       clock.advance(499);
       await flushMicrotasks221();

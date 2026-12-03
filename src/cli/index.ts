@@ -37,9 +37,12 @@ Commands:
   baseline list [--json]      List the baselines on this worker
   baseline remove <name> [--yes]
                               Delete a baseline nobody uses
-  device add --platform <ios|android> <id> [--json]
+  device add --platform <ios|android> [--tags <a,b>] <id> [--json]
                               Enrol a physical device plugged into this host
+  device tag <id> [<a,b>] [--json]
+                              Replace an enrolled phone's tags; no names clears them
   device remove <id> [--json] Forget an enrolled physical device; the device is untouched
+  device attached [--json]    List the phones plugged into this host that have no record
   rotate <orientation> [--lease <id>]
                               Turn the leased iOS simulator: portrait, portrait-upside-down,
                               landscape-left or landscape-right
@@ -261,6 +264,7 @@ const GATEWAY_EXEMPT_PATHS: readonly (readonly string[])[] = [
 const REMOTE_REFUSED_PATHS: readonly (readonly string[])[] = [
   ["daemon", "start"],
   ["daemon", "stop"],
+  ["daemon", "restart"],
   ["daemon", "status"],
   ["daemon", "logs"],
   ["daemon", "install"],

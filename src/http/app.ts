@@ -31,10 +31,13 @@ import {
   componentListRoute,
   componentRemoveRoute,
   configRoute,
+  settingsPatchRoute,
+  settingsRoute,
   eventsRoute,
   eventsStreamRoute,
   inboxRoute,
   tokenListRoute,
+  restartRoute,
   updateRoute,
   workerDrainRoute,
   workerListRoute,
@@ -52,9 +55,11 @@ import {
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
+  attachedPhonesRoute,
   catalogRoute,
   deviceAddRoute,
   deviceRemoveRoute,
+  deviceTagRoute,
   devicesReplySchema,
   devicesRoute,
   healthzRoute,
@@ -212,9 +217,24 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
   });
 
+  app.openapi({ ...attachedPhonesRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("device.attached", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
   app.openapi({ ...deviceAddRoute, middleware: [agentAuth] }, async (c) =>
     c.json(
       await deps.dispatch("device.add", c.req.valid("json"), buildHttpSession(c.get("identity"))),
+      200,
+    ),
+  );
+
+  app.openapi({ ...deviceTagRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(
+      await deps.dispatch(
+        "device.tag",
+        { id: c.req.valid("param").id, tags: c.req.valid("json").tags },
+        buildHttpSession(c.get("identity")),
+      ),
       200,
     ),
   );
@@ -263,6 +283,23 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     c.json(await deps.dispatch("config.get", {}, buildHttpSession(c.get("identity"))), 200),
   );
 
+  app.openapi({ ...settingsRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("settings.get", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
+  app.openapi({ ...settingsPatchRoute, middleware: [agentAuth] }, async (c) => {
+    const set: Record<string, unknown> = {};
+    const unset: string[] = [];
+    for (const [key, value] of Object.entries(c.req.valid("json"))) {
+      if (value === null) unset.push(key);
+      else set[key] = value;
+    }
+    return c.json(
+      await deps.dispatch("settings.set", { set, unset }, buildHttpSession(c.get("identity"))),
+      200,
+    );
+  });
+
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(
       "daemon.update",
@@ -271,6 +308,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
     return c.json(update, update.started ? 202 : 200);
   });
+
+  app.openapi({ ...restartRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("daemon.restart", {}, buildHttpSession(c.get("identity"))), 202),
+  );
 
   app.openapi({ ...workerUpdateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(

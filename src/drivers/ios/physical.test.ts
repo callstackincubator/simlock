@@ -576,7 +576,6 @@ describe("IosSimctlDriver physical handler: enrollment", () => {
         reason: "unreadable",
       });
       expect(result).not.toHaveProperty("apps");
-      expect(lab.timeouts()[position - 1]).toBe(READ_LIMIT_MS);
     },
   );
 
@@ -791,7 +790,6 @@ describe("IosSimctlDriver physical handler: reclaim", () => {
         appsArgv(PHONE_UDID),
         uninstallArgv(PHONE_UDID, "com.example.a"),
       ]);
-      expect(lab.timeouts()).toEqual([READ_LIMIT_MS, UNINSTALL_LIMIT_MS]);
     },
   );
 

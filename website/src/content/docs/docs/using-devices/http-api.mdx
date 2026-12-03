@@ -93,6 +93,8 @@ export SIMLOCK_TOKEN=slk_d2FybS1wb29sLWFnZW50LXRva2VuLWV4YW1wbGUtMDM
    - `notices` lists device problems since the last renew, such as `{"event":"device_unhealthy"}` and `{"event":"device_recovered","attempts":1}`.
    - Losing your connection does nothing to the lease. A lease nobody renews expires at `expiresAt`.
 
+   To give an agent this one lease without your token, `POST $SIMLOCK_URL/v1/leases/$LEASE/handovers` (or `simlock lease handover $LEASE`) answers 201 with `{"secret":"slk_…","handover":{"id","leaseId","createdAt"}}`. The secret is shown once. With it as `Authorization: Bearer`, the agent reaches `/v1/leases` (its lease only) and the paths under `/v1/leases/$LEASE`, plus `/v1/identity`, `/v1/session` and `/v1/agent-device/*`, where every call is held to that lease ([agent-device](/simlock/docs/using-devices/agent-device#open-a-handed-over-lease)). Every other path, another lease, `exec`, a new lease request and another handover answer 403 `FORBIDDEN`. It stops working at once when the lease ends or the owner's token is revoked or expires, with 401 `Unknown bearer token`. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent).
+
 4. **Run commands** with `exec` ([below](#run-a-command-on-the-device)).
 
 5. **Release the device:**
@@ -125,7 +127,7 @@ The body takes the same choices as `simlock lease` ([Lease a specific model or O
 | `leaseId` | Your own lease id. |
 | `runId` | The run id a CI job gives its leases, 1 to 128 letters, digits, `.`, `_` or `-`. The lease carries it as `runId`. |
 | `label` | A display-only name, 1 to 64 characters with no control character, such as `feature-x`. The lease carries it as `label`. |
-| `requires` | Up to 8 capability names the serving worker must have, each once: an optional module that is on, or a tag from the worker's `tags` configuration. No worker that has them: `CAPABILITY_MISSING`. With an `Idempotency-Key`, the same names in any order are the same request. |
+| `requires` | Up to 8 capability names the serving worker must have, each once: an optional module that is on, a tag from the worker's `tags` configuration, or, for a virtual device, a name in the worker's `virtualTags` for that platform, or, for a physical device, a tag of the enrolled phone that fits (`PUT /v1/devices/<id>/tags`). No worker that has them: `CAPABILITY_MISSING`. With an `Idempotency-Key`, the same names in any order are the same request. |
 | `metadata` | An object of text values for a gateway's admission command ([Rank or refuse requests](/simlock/docs/gateway/admission)). |
 
 ## Run a command on the device
@@ -168,7 +170,10 @@ Agents that must not see each other's work belong on separate workers.
 | `GET /v1/leases/<id>/events` | Server-Sent Events for `device_unhealthy`, `device_recovered` and `lease_lost`. The stream ends after `lease_lost`. |
 | `GET /v1/leases` | Your leases. |
 | `GET /v1/status` | Devices, capacity and queue. With an agent token, `leases` and `waiting` hold only your own. |
-| `GET /v1/catalog?platform=ios` | What you can ask for, as `simlock catalog --json` prints it. |
+| `GET /v1/catalog?platform=ios` | What you can ask for, as `simlock catalog --json` prints it. `platforms[].modelDetails` gives each model's stable `id` and, when the platform's tools say, whether it is `legacy` ([fields](/simlock/docs/reference/mcp-tools#list_devices)). |
+| `GET /v1/attached-phones` | The phones plugged into a worker that have no live record, as `simlock device attached --json` prints: `{"phones":[{"platform":"ios","id":"00008110-001A2B3C4D5E"}],"unreadable":[]}`. A platform that fails or takes over 8 seconds is under `unreadable` with its message. Admin only; a worker only, a gateway answers `501 UNSUPPORTED_IN_GATEWAY_MODE`. |
+| `POST /v1/devices` | Enrol a phone on a worker, as `simlock device add`. Admin only. The body takes `id`, `platform` and optional `tags`. |
+| `PUT /v1/devices/<id>/tags` | Replace an enrolled phone's tags, as `simlock device tag`: the body is `{"tags":["public-net"]}`, and `[]` clears them. Admin only; a worker only. A lease already held keeps its device; the new tags apply from the next grant. |
 | `GET /v1/identity` | Who the token is. |
 | `POST /v1/leases/<id>/rotate` | Turn an iPhone or iPad simulator ([Stream the screen and send input](/simlock/docs/using-devices/screen-and-input-api#rotate-without-a-socket)). |
 | `GET /v1/session` | A WebSocket that carries Simlock's daemon protocol, which the CLI and the Node client use with a farm URL. |
@@ -181,7 +186,7 @@ Each text message is one protocol line, and `hello` works as on the local socket
 | --- | --- |
 | `1009` | A message over 32 MiB. |
 | `1003` | A binary message. |
-| `4001` | A signed-in proxy identity's sign-in expired. |
+| `4001` | The sign-in of a proxy identity, or the token the session was opened with, expired. |
 | `4003` | `simlock token revoke` revoked the token. |
 
 A peer that stops answering pings is closed.
@@ -247,7 +252,7 @@ Errors come back as JSON with an HTTP status:
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
 | `400` | `BAD_REQUEST` | The body names both `device` and `class`, a `ttlMs` above the maximum, or both `stdin` and `stdinFile`. A body that is not JSON gets `Invalid JSON body`. | Fix the body. |
-| `401` | `UNAUTHENTICATED` | The token is missing or unknown. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | The token is missing, unknown or expired. | Check the `Authorization` header; an expired token needs a new one. |
 | `403` | `FORBIDDEN` | The lease or request belongs to another token, or the route needs an operator token. | Use your own lease. |
 | `404` | `UNKNOWN_LEASE` | The lease has ended or never existed. | Request a new one. |
 | `404` | `UNKNOWN_FILE` | A `stdinFile` that names no file. | Upload it first. |

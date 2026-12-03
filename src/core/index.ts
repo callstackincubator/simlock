@@ -5,6 +5,7 @@ export {
   type AlertEventName,
   type AlertFormatName,
   type Config,
+  type ConfigLayerOptions,
   type ConfigOverrides,
   type DaemonMode,
   driverConfig,
@@ -14,9 +15,27 @@ export {
   loadConfigWithDefaults,
   type MaxPerRequester,
   type ModuleConfigEntry,
+  configFromLayers,
+  readConfigFile,
   REDACTED_VALUE,
   redactConfig,
 } from "./config.js";
+export {
+  applyConfigChange,
+  checkChangeKeys,
+  checkConfigFile,
+  type ConfigChange,
+  createLiveSettings,
+  type LiveSettings,
+  isLiveChange,
+} from "./config-change.js";
+export {
+  isPlain,
+  PROGRAM_SETTING_KEYS,
+  SECRET_SETTING_KEYS,
+  settingsRows,
+  valueAt,
+} from "./settings-rows.js";
 export {
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet
   type DownloadPolicy,
@@ -181,6 +200,7 @@ export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
 export { Nuke } from "./nuke.js";
+export { unmetNames } from "./unmet-names.js";
 export { type NukeExecutor } from "./core-ports.js";
 export { registryOwner } from "./registry-schema.js";
 export {
@@ -229,6 +249,7 @@ export {
 } from "./physical-presence.js";
 export {
   type DriverCatalogImage,
+  type DriverModelDetail,
   type MissingPrerequisite,
   type ObservedMark,
   type PassthroughContext,
@@ -242,6 +263,7 @@ export {
   PhysicalEnrollment,
   PhysicalInspectionError,
   UnknownEnrolledDeviceError,
+  VirtualDeviceTagsError,
 } from "./physical-enrollment.js";
 export { PhysicalAutoEnrollment } from "./physical-auto-enrollment.js";
 export { DeviceProvisioner } from "./device-provisioner.js";

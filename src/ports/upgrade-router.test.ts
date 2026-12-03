@@ -4,6 +4,7 @@ import { connect, type AddressInfo, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
+import { FakeClock, type TimerHandle } from "./clock.js";
 import type { LeaseSocketAccept } from "./lease-socket.js";
 import { createUpgradeRouter } from "./upgrade-router.js";
 
@@ -110,5 +111,66 @@ describe("the upgrade router's lease socket", () => {
       process.removeAllListeners("uncaughtException");
       for (const listener of saved) process.on("uncaughtException", listener);
     }
+  });
+});
+
+// why: the session's keep-alive pings run on the same clock; its ticks are left out so advancing days reaches only the expiry, the one timer this test is about.
+class ExpiryOnlyClock extends FakeClock {
+  override setTimer(delayMs: number, callback: () => void): TimerHandle {
+    return delayMs === 15_000 ? ({} as TimerHandle) : super.setTimer(delayMs, callback);
+  }
+}
+
+describe("the upgrade router's session", () => {
+  it("closes a session with 4001 at its identity's expiresAt, and keeps one whose expiresAt is 30 days off open past the 2^31-1 ms timer limit", async () => {
+    const clock = new ExpiryOnlyClock(0);
+    const listening = createServer();
+    const month = 30 * 24 * 60 * 60_000;
+    let pending = 0;
+    const accepted: string[] = [];
+    createUpgradeRouter({
+      clock,
+      leaseSocket: () => Promise.reject(new Error("not a lease socket")),
+      session: () => {
+        pending += 1;
+        return Promise.resolve({
+          accept: () => {
+            accepted.push("session");
+          },
+          expiresAt: pending === 1 ? 60_000 : month,
+        });
+      },
+    }).attach(listening);
+    server = listening;
+    await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+    const { port } = listening.address() as AddressInfo;
+
+    const closes: { code: number; reason: string }[] = [];
+    const open = async (): Promise<WebSocket> => {
+      const client = new WebSocket(`ws://127.0.0.1:${String(port)}/v1/session`);
+      client.on("close", (code, reason) => closes.push({ code, reason: reason.toString() }));
+      await new Promise((resolve) => client.once("open", resolve));
+      return client;
+    };
+    const short = await open();
+    const long = await open();
+    expect(accepted).toHaveLength(2);
+
+    clock.advance(59_999);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closes).toEqual([]);
+    clock.advance(1);
+    await vi.waitFor(() => expect(closes).toEqual([{ code: 4001, reason: "identity expired" }]));
+    expect(short.readyState).toBe(WebSocket.CLOSED);
+
+    clock.advance(2 ** 31);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(long.readyState).toBe(WebSocket.OPEN);
+    clock.advance(month - 2 ** 31 - 60_000 - 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(long.readyState).toBe(WebSocket.OPEN);
+    clock.advance(1);
+    await vi.waitFor(() => expect(closes).toHaveLength(2));
+    expect(closes[1]).toEqual({ code: 4001, reason: "identity expired" });
   });
 });

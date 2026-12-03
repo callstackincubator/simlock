@@ -67,7 +67,12 @@ import {
 import { ADB_DEVICES_TIMEOUT_MS, AVDMANAGER_TIMEOUT_MS, AdbTools } from "./adb-tools.js";
 import { ANDROID_DEFAULT_MODELS, Catalog } from "./catalog.js";
 import { AdbServerSupervisor, AdbServerUnavailableError } from "./adb-server.js";
-import { ConsolePorts, portAllocatorFor, portsFromAdbDevices } from "./console-ports.js";
+import {
+  ConsolePorts,
+  consolePortsInUse,
+  portAllocatorFor,
+  portsFromAdbDevices,
+} from "./console-ports.js";
 import { AvdConfig } from "./avd-config.js";
 import { DeviceTable } from "./device-table.js";
 import { Ownership } from "./ownership.js";
@@ -189,6 +194,7 @@ export class AndroidDriver implements Driver {
   readonly #onDiagnostic: ((diagnostic: AndroidDriverDiagnostic) => void) | undefined;
   readonly #consolePorts: ConsolePorts;
   readonly #processRunner: ProcessRunner;
+  readonly #tcpProbe: TcpProbe;
   readonly #physical: AndroidPhysicalHandler;
   readonly #emulator: Emulator;
   readonly #rootOptions: EnsureOwnedRootOptions;
@@ -242,6 +248,7 @@ export class AndroidDriver implements Driver {
     this.#filesystem = options.filesystem;
     this.#onDiagnostic = options.onDiagnostic;
     this.#processRunner = options.processRunner;
+    this.#tcpProbe = options.tcpProbe;
     this.#physical = this.#physicalFor(options, sdk);
     this.#passthroughRules = new PassthroughRules({
       adb: sdk.adb,
@@ -301,6 +308,7 @@ export class AndroidDriver implements Driver {
     });
     this.#catalog = new Catalog({
       avdmanager: sdk.avdmanager,
+      clock: options.clock,
       avdmanagerEnv: () => this.#adbTools.env(),
       deviceProfileSources: options.deviceProfileSources,
       env: options.env,
@@ -572,7 +580,8 @@ export class AndroidDriver implements Driver {
    * why: an emulator that outlives the daemon starts its own adb `fork-server` on this port
    * once the server is gone, and the next daemon refuses that one as `occupied`; so the server
    * stays while an emulator is attached and the next daemon adopts it. An unreadable list
-   * counts as none: the server is reaped as it always was.
+   * counts as none: the server is reaped as it always was. An emulator adb still lists as offline
+   * after its process is gone has no console port open, so it is not one that outlives the daemon.
    */
   async #emulatorAttached(): Promise<boolean> {
     try {
@@ -580,7 +589,11 @@ export class AndroidDriver implements Driver {
         env: this.#adbTools.env(),
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
-      return result.code === 0 && portsFromAdbDevices(result.stdout).length > 0;
+      if (result.code !== 0) return false;
+      for (const port of portsFromAdbDevices(result.stdout)) {
+        if (await consolePortsInUse(this.#tcpProbe, port)) return true;
+      }
+      return false;
     } catch {
       return false;
     }
@@ -614,7 +627,7 @@ export class AndroidDriver implements Driver {
 
   async provision(
     spec: VirtualSpec,
-    options: { readonly source?: string } = {},
+    options: { readonly source?: string; readonly signal?: AbortSignal } = {},
   ): Promise<DriverDevice> {
     return this.#seeds.provision(spec, options);
   }

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { connect } from "node:net";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -19,6 +20,9 @@ const execFileAsync = promisify(execFile);
  *
  * Run only through `scripts/slow-e2e.sh e2e/slow-warm-pool.test.ts`, never in CI.
  */
+
+/** why: an emulator listens on its console port, the adb port above it and, a fixed 3000 above the console port, its gRPC port (`GRPC_PORT_OFFSET` in the driver). */
+const GRPC_PORT_OFFSET = 3000;
 
 /** why: The ABI an emulator runs natively on this host; an image of the other ABI is listed but cannot boot. */
 const HOST_ABI = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
@@ -107,8 +111,13 @@ function installedAndroidImages(): boolean {
   const root = join(ANDROID_SDK.root, "system-images");
   if (!existsSync(root)) return false;
   try {
-    return readdirSync(root).some((api) =>
-      readdirSync(join(root, api)).some((tag) => existsSync(join(root, api, tag, HOST_ABI))),
+    const dirs = (path: string) =>
+      readdirSync(path).filter(
+        // why: the driver follows links, so a folder counts by its target; a plain file or a dangling link does not.
+        (name) => statSync(join(path, name), { throwIfNoEntry: false })?.isDirectory() === true,
+      );
+    return dirs(root).some((api) =>
+      dirs(join(root, api)).some((tag) => existsSync(join(root, api, tag, HOST_ABI))),
     );
   } catch {
     return false;
@@ -125,8 +134,8 @@ async function missingPlatform(): Promise<string | undefined> {
   return undefined;
 }
 
-/** why: Simlock's emulators live on Simlock's own adb server, so that is the one to ask. */
-async function onlineEmulators(adbServerPort: number): Promise<string[]> {
+/** why: Simlock's emulators live on Simlock's own adb server, so that is the one to ask; `any` lists an emulator in whatever state adb shows it. */
+async function onlineEmulators(adbServerPort: number, any = false): Promise<string[]> {
   const { stdout } = await runSdkTool(
     requireAndroidSdk().adb,
     ["-P", String(adbServerPort), "devices"],
@@ -142,7 +151,7 @@ async function onlineEmulators(adbServerPort: number): Promise<string[]> {
     .split("\n")
     .slice(1)
     .map((line) => line.trim())
-    .filter((line) => line.endsWith("device"))
+    .filter((line) => (any ? line.startsWith("emulator-") : line.endsWith("device")))
     .map((line) => line.split(/\s+/)[0] as string);
 }
 
@@ -185,6 +194,23 @@ interface Lane {
   readonly targets: Record<Platform, Target>;
 }
 
+/** why: a real-driver daemon with the pool's default config, and what it reports of each platform's catalog. */
+async function realDaemon(keepSeeds: boolean) {
+  await sweepStaleDeviceSets();
+  const env = await withDaemon({ driver: "real", keepSeeds });
+  const adbServerPort = env.adbServerPort;
+  if (adbServerPort === undefined) throw new Error("the real-SDK lane must allocate an adb port");
+  const reported = await env.cli(["catalog", "--json"], { timeout: QUERY_TIMEOUT });
+  expect(reported.code, `catalog failed: ${reported.stderr}`).toBe(0);
+  const platforms = (reported.json as { platforms: CatalogPlatform[] }).platforms;
+  const catalogOf = (platform: Platform): CatalogPlatform => {
+    const found = platforms.find((entry) => entry.platform === platform);
+    if (found === undefined) throw new Error(`simlock catalog reported no ${platform} platform`);
+    return found;
+  };
+  return { adbServerPort, catalogOf, env };
+}
+
 /**
  * why: a real-driver daemon whose pool targets one device of the newest runtime of each platform; with
  * `enabled: false` the config is rewritten and the daemon restarted with the pool off, so no
@@ -198,18 +224,7 @@ async function warmDaemon(
     readonly noTargets?: boolean;
   } = {},
 ): Promise<Lane> {
-  await sweepStaleDeviceSets();
-  const env = await withDaemon({ driver: "real", keepSeeds: options.keepSeeds === true });
-  const adbServerPort = env.adbServerPort;
-  if (adbServerPort === undefined) throw new Error("the real-SDK lane must allocate an adb port");
-  const reported = await env.cli(["catalog", "--json"], { timeout: QUERY_TIMEOUT });
-  expect(reported.code, `catalog failed: ${reported.stderr}`).toBe(0);
-  const platforms = (reported.json as { platforms: CatalogPlatform[] }).platforms;
-  const catalogOf = (platform: Platform): CatalogPlatform => {
-    const found = platforms.find((entry) => entry.platform === platform);
-    if (found === undefined) throw new Error(`simlock catalog reported no ${platform} platform`);
-    return found;
-  };
+  const { adbServerPort, catalogOf, env } = await realDaemon(options.keepSeeds === true);
   const targets = {
     android: targetFor(catalogOf("android"), "android"),
     ios: targetFor(catalogOf("ios"), "ios"),
@@ -529,6 +544,18 @@ async function expectSecondBootsRunning(
   ).toBeGreaterThan(0);
 }
 
+/** why: a plain TCP connect, the same test the allocator's probe makes: a listener answers it, a free port refuses. */
+function listening(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
 async function nuke(env: TestEnv): Promise<void> {
   await env.cli(["nuke", "--yes"], { timeout: 5 * MINUTE }).catch(() => undefined);
 }
@@ -708,7 +735,7 @@ describe(
     );
 
     it(
-      "with no target, a released simulator and a released emulator are deleted and a new one of each is ready before the next lease, shut down with the pool off, and booted again from the record with it on",
+      "with no target, a released simulator and a released emulator are deleted and a new one of each is ready, shut down with the pool off, and booted again from the record with it on",
       { timeout: COLD_TEST_TIMEOUT },
       async (context) => {
         const missing = await missingPlatform();
@@ -781,6 +808,75 @@ describe(
           throw error;
         } finally {
           if (lane !== undefined) await nuke(lane.env);
+        }
+      },
+    );
+
+    it(
+      "a daemon stop while the warm pool's Android seed is booting ends with the emulator gone and no folder or adb server left, and a start after it readies the target's device",
+      { timeout: 25 * MINUTE },
+      async (context) => {
+        if (!installedAndroidImages()) {
+          context.skip(`Android is missing: no ${HOST_ABI} system image`);
+        }
+        let env: TestEnv | undefined;
+        try {
+          const started = await step("start a daemon with one Android target", 5 * MINUTE, () =>
+            realDaemon(false),
+          );
+          env = started.env;
+          const target = targetFor(started.catalogOf("android"), "android");
+          await step("write the target; the pool starts making the seed", 3 * MINUTE, () =>
+            writeWarmPool(started.env, { maxConcurrentBoots: 1, targets: [target] }),
+          );
+          const sources = join(started.env.home, "devices", "android", "sources");
+          // why: the emulator's log is written as the seed's emulator is started, so it marks a make that is past its folder and into its first boot.
+          await step("the seed's emulator is booting", 5 * MINUTE, () =>
+            waitFor(
+              () =>
+                existsSync(sources) &&
+                readdirSync(sources).some((seed) =>
+                  existsSync(join(sources, seed, "simlock.avd", "emulator.log")),
+                ),
+              { interval: 500, label: "the seed's emulator log", timeout: 5 * MINUTE },
+            ),
+          );
+
+          // why: the console port is the one this daemon's emulator got, so the check names it and never a port another emulator on the host may hold.
+          const emulatorPorts = await step("the emulator's ports", 2 * MINUTE, async () => {
+            let serials: string[] = [];
+            await waitFor(
+              async () => {
+                serials = await onlineEmulators(started.adbServerPort, true);
+                return serials.length > 0;
+              },
+              { interval: 500, label: "the seed's emulator in adb", timeout: 2 * MINUTE },
+            );
+            return serials.flatMap((serial) => {
+              const port = Number(serial.replace("emulator-", ""));
+              return [port, port + 1, port + GRPC_PORT_OFFSET];
+            });
+          });
+
+          const stopped = await step("daemon stop", 2 * MINUTE, () =>
+            started.env.cli(["daemon", "stop"], { timeout: 2 * MINUTE }),
+          );
+
+          expect(stopped.code, `daemon stop failed: ${stopped.stderr}`).toBe(0);
+          expect(readdirSync(sources), "sources/ holds no folder").toEqual([]);
+          for (const port of [...emulatorPorts, started.adbServerPort]) {
+            expect(await listening(port), `nothing listens on ${port}`).toBe(false);
+          }
+
+          await step("start again", 3 * MINUTE, () => started.env.startDaemon());
+          await step("the target's device is ready", READY_TIMEOUT, () =>
+            untilReadyReplacement(started.env, "android", ""),
+          );
+        } catch (error: unknown) {
+          if (env !== undefined) await diagnose(env);
+          throw error;
+        } finally {
+          if (env !== undefined) await nuke(env);
         }
       },
     );

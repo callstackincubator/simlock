@@ -10,6 +10,7 @@ Dispatch:
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
 - Handlers never see raw input and never check roles: `runDispatch` (`dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
+- On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.
 
 Start and stop:
@@ -36,10 +37,16 @@ Connections:
 - A closed connection only silences its pushes; the request, the lease and a running command go on.
 - `lease-lost` skips the connection that asked for that release.
 
+Settings (ADR 0099):
+
+- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time. It refuses a program key from every session whose `via` is not `socket`.
+- The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
+
 Update:
 
 - A gateway's update holds no leases, so it never waits.
 - `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
+- `daemon.restart` (ADR 0099 §6) is no update: it sets no `update`, emits no event and holds no leases, and a `daemon.update` that would start one while it runs answers `DAEMON_STOPPING`.
 - `DaemonServer.start` calls `readResultFile()` after convergence and before health is `running`, so a `running` daemon already shows the failure. `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it.
 
 Relays (worker side):

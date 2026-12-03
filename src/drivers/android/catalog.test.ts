@@ -9,16 +9,22 @@ import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
   customDeviceXml,
+  deviceDefinitionsJar,
   pixelDevices,
   processResult,
   twoPixelDevices,
   writeDevicesXml,
+  writeFileBytes,
 } from "./testing.js";
 
 const libraryModels = LIBRARY_PROFILES.map((profile) => profile.name);
 
 function libraryAliases(extra: Record<string, string[]>): Record<string, string[]> {
   return { ...Object.fromEntries(LIBRARY_PROFILES.map((p) => [p.name, [p.id]])), ...extra };
+}
+
+function libraryDetails(extra: Record<string, { id: string; legacy?: boolean }>) {
+  return { ...Object.fromEntries(LIBRARY_PROFILES.map((p) => [p.name, { id: p.id }])), ...extra };
 }
 
 function libraryClasses(extra: Record<string, string>): Record<string, string> {
@@ -114,6 +120,7 @@ describe("Catalog", () => {
       ],
       modelAliases: libraryAliases({ "Pixel 5": ["pixel_5"] }),
       modelClasses: libraryClasses({ "Pixel 5": "phone" }),
+      modelDetails: libraryDetails({ "Pixel 5": { id: "pixel_5" } }),
       modelRuntimes: libraryRuntimes(["34", "35"], {
         ...withoutNonPhoneImages,
         "Pixel 5": ["34", "35"],
@@ -163,6 +170,7 @@ describe("Catalog", () => {
       images: [],
       modelAliases: libraryAliases({ "Pixel 5": ["pixel_5"] }),
       modelClasses: libraryClasses({ "Pixel 5": "phone" }),
+      modelDetails: libraryDetails({ "Pixel 5": { id: "pixel_5" } }),
       modelRuntimes: libraryRuntimes([], { "Pixel 5": [] }),
       models: [...libraryModels, "Pixel 5"],
       runtimes: [],
@@ -273,6 +281,76 @@ describe("Catalog", () => {
     expect(catalog.customModels).toEqual(["My Tablet"]);
   });
 
+  describe("model details", () => {
+    const definitions = `${sdk}/cmdline-tools/latest/lib/sdklib`;
+    const device = (id: string, deprecated?: boolean) =>
+      `<d:device${deprecated === undefined ? "" : ` deprecated="${deprecated}"`}>` +
+      `<d:name>${id} name</d:name><d:id>${id}</d:id></d:device>`;
+    const userDevices =
+      twoPixelDevices + `---------\nid: 2 or "my_phone"\n    Name: My Phone\n    OEM : User\n`;
+
+    async function listedDetails(jars: Readonly<Record<string, Buffer>>) {
+      const filesystem = await androidFilesystem();
+      await writeDevicesXml(filesystem, customDeviceXml("My Tablet", 4096));
+      for (const [jar, bytes] of Object.entries(jars)) {
+        await writeFileBytes(filesystem, `${definitions}/${jar}`, bytes);
+      }
+      const runner = new ScriptedProcessRunner([
+        processResult(binaries.avdmanager, ["list", "device"], userDevices),
+      ]);
+      return (await createPart(filesystem, runner).listCatalog()).modelDetails;
+    }
+
+    it.each([
+      {
+        case: "deflated sdklib.core.jar",
+        jars: {
+          "sdklib.core.jar": deviceDefinitionsJar({
+            "devices.xml": device("pixel_9", false),
+            "nexus.xml": device("pixel_5", true),
+          }),
+        },
+      },
+      {
+        case: "stored tools.sdklib.jar when sdklib.core.jar is absent",
+        jars: {
+          "tools.sdklib.jar": deviceDefinitionsJar(
+            { "devices.xml": device("pixel_9"), "nexus.xml": device("pixel_5", true) },
+            ["devices.xml", "nexus.xml"],
+          ),
+        },
+      },
+    ])(
+      "takes legacy from the SDK definitions' deprecated attribute ($case), keeps a custom built-in's id with no legacy, and lists no devices.xml-only model",
+      async ({ jars }) => {
+        await expect(listedDetails(jars)).resolves.toStrictEqual(
+          libraryDetails({
+            "My Phone": { id: "my_phone" },
+            "Pixel 5": { id: "pixel_5", legacy: true },
+            "Pixel 9": { id: "pixel_9", legacy: false },
+          }),
+        );
+      },
+    );
+
+    it.each([
+      { case: "no jar", jars: {} },
+      { case: "a corrupt jar", jars: { "sdklib.core.jar": Buffer.from("not a zip archive") } },
+      {
+        case: "a jar with no device definitions",
+        jars: { "sdklib.core.jar": deviceDefinitionsJar({}) },
+      },
+    ])("keeps every id and omits legacy with $case", async ({ jars }) => {
+      await expect(listedDetails(jars)).resolves.toStrictEqual(
+        libraryDetails({
+          "My Phone": { id: "my_phone" },
+          "Pixel 5": { id: "pixel_5" },
+          "Pixel 9": { id: "pixel_9" },
+        }),
+      );
+    });
+  });
+
   it("lists the built-in models and no customModels field when devices.xml cannot be parsed", async () => {
     const filesystem = await androidFilesystem();
     await filesystem.mkdirp(`${home}/.android`);
@@ -359,6 +437,13 @@ describe("Catalog", () => {
     const filesystem = await androidFilesystem({ images: [["34", "google_apis", "arm64-v8a"]] });
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/.DS_Store`, "");
     await filesystem.writeFileAtomic(`${sdk}/system-images/android-34/google_apis/.DS_Store`, "");
+    // why: a dot folder that holds `source.properties` passes the image check, so only the
+    // dot-entry filter keeps it out.
+    await filesystem.mkdirp(`${sdk}/system-images/android-34/google_apis/.hidden`);
+    await filesystem.writeFileAtomic(
+      `${sdk}/system-images/android-34/google_apis/.hidden/source.properties`,
+      "Pkg.Revision=1\n",
+    );
     const runner = new ScriptedProcessRunner([
       processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
     ]);

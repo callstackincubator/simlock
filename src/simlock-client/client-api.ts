@@ -22,14 +22,18 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -57,6 +61,8 @@ import type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRequestInput,
   ListGetInput,
@@ -68,6 +74,9 @@ import type {
   RotateInput,
   RotateOutput,
   SimlockConfig,
+  SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -104,6 +113,7 @@ export interface SimlockClient {
   requestLease(input: LeaseRequestInput, options?: RequestLeaseOptions): Promise<LeaseGrant>;
   cancelLease(input?: LeaseCancelInput): Promise<LeaseCancelOutput>;
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord>;
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput>;
   releaseLease(input: LeaseReleaseInput): Promise<LeaseReleaseOutput>;
   releaseRunLeases(input: LeaseReleaseRunInput): Promise<LeaseReleaseRunOutput>;
   listLeases(): Promise<LeaseListOutput>;
@@ -155,11 +165,17 @@ export interface SimlockAdminClient extends SimlockClient {
   runNuke(input?: NukeRunInput): Promise<NukeReport>;
   forgetWarmKind(input: WarmForgetInput): Promise<WarmForgetOutput>;
   getConfig(input?: ConfigGetInput): Promise<SimlockConfig>;
+  /** why: ADR 0099 §2: every setting of the daemon, its secrets only as set or not. */
+  getSettings(): Promise<SimlockSettings>;
+  /** why: ADR 0099 §2: one write of one or more dotted keys; `unset` removes a key, so its default holds again. */
+  setSettings(input: SettingsSetInput): Promise<SettingsSetOutput>;
   /** why: ADR §6's frozen exception: accepted by the daemon at any protocol version it has ever
    * spoken, even before `hello`/role resolve. Exposed here rather than on the base client
    * purely as an API-surface choice matching the ADR's operation matrix (the daemon itself
    * does not gate this operation by role at all -- see the caveat in the PR report). */
   stopDaemon(): Promise<DaemonStopOutput>;
+  /** why: ADR 0099 §6: the daemon hands the restart to the updater, which stops it and starts it again with no install; the answer comes once the updater is launched. */
+  restartDaemon(): Promise<DaemonRestartOutput>;
   updateDaemon(input?: DaemonUpdateInput): Promise<DaemonUpdateOutput>;
   replayEvents(input?: EventsReplayInput): Promise<EventsReplayOutput>;
   usage(window: UsageGetInput): Promise<UsageGetOutput>;
@@ -213,7 +229,13 @@ export interface SimlockAdminClient extends SimlockClient {
 
   addDevice(input: DeviceAddInput): Promise<DeviceAddOutput>;
 
+  /** why: ADR 0095 §1: the phones plugged into this worker that Simlock has no live record of; a platform it could not read is under `unreadable`. */
+  listAttachedPhones(): Promise<DeviceAttachedOutput>;
+
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput>;
+
+  /** why: replaces a phone's tags (ADR 0092 §1); an empty list clears them. */
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput>;
 }
 
 export type OperationInput<Name extends OperationName> = z.infer<

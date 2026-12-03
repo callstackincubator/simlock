@@ -35,7 +35,12 @@ export const statusRoute = declareRoute({
   reply: OPERATIONS["status.get"].output,
 });
 
-const deviceAddBodySchema = z.object({ id: z.string(), platform: z.string() }).strict();
+// why: the names are checked by the operation's own schema, so the HTTP body takes its field as written there.
+const deviceTagsField = OPERATIONS["device.tag"].input.shape.tags;
+
+const deviceAddBodySchema = z
+  .object({ id: z.string(), platform: z.string(), tags: deviceTagsField.optional() })
+  .strict();
 
 export const deviceAddRoute = declareRoute({
   method: "post",
@@ -50,6 +55,18 @@ export const deviceAddRoute = declareRoute({
     422: ["DEVICE_NOT_ENROLLABLE", "NO_DRIVER"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
   },
+});
+
+export const attachedPhonesRoute = declareRoute({
+  method: "get",
+  path: "/v1/attached-phones",
+  tag: "Devices",
+  summary: "The phones plugged into this worker that Simlock has no record of",
+  role: "admin",
+  notes:
+    "A platform whose list fails or takes over 8 seconds is under `unreadable`, never an error.",
+  reply: OPERATIONS["device.attached"].output,
+  errors: { 501: ["UNSUPPORTED_IN_GATEWAY_MODE"] },
 });
 
 export const catalogRoute = declareRoute({
@@ -96,6 +113,25 @@ export const identityRoute = declareRoute({
   errorExtras: { 401: { fields: { signInUrl: z.string().optional() } } },
 });
 
+export const deviceTagRoute = declareRoute({
+  method: "put",
+  path: "/v1/devices/{id}/tags",
+  tag: "Devices",
+  summary: "Replace an enrolled phone's tags",
+  role: "admin",
+  notes:
+    "An empty list clears them. A lease already held keeps its device; the new tags apply from the next grant.",
+  request: {
+    params: z.object({ id: z.string() }),
+    json: z.object({ tags: deviceTagsField }).strict(),
+  },
+  reply: OPERATIONS["device.tag"].output,
+  errors: {
+    404: ["UNKNOWN_DEVICE"],
+    501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
+  },
+});
+
 export const deviceRemoveRoute = declareRoute({
   method: "delete",
   path: "/v1/devices/{id}",
@@ -129,7 +165,9 @@ export const DECLARED_ROUTES = [
   sessionRoute,
   statusRoute,
   catalogRoute,
+  attachedPhonesRoute,
   deviceAddRoute,
+  deviceTagRoute,
   deviceRemoveRoute,
   identityRoute,
   devicesRoute,

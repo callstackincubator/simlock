@@ -33,9 +33,13 @@ claims the PR makes false, including affected untouched documentation. Read
 manuals and flows for context, not as a request to repair unrelated debt.
 Unchanged lines can contain PR regressions; demonstrate the causal link.
 
-After fixes, inspect `previous..head`, verify prior resolutions and search
-for remaining instances of the confirmed defect classes. Expand only along
-affected contracts/dependencies. Existing unrelated defects are separate
+Every later check gets only the code changed since `previous`: its inputs
+hold `fix.patch` and no `diff.patch`, and neither the coordinator nor a lens
+builds the PR's whole diff, pastes it into a prompt or asks for it. Inspect
+those changes, verify prior resolutions, and explore only the neighbourhood
+the changes reach: surrounding code, callers, shared state, and other sites
+of a confirmed defect class there. The search of the whole diff for a class
+is round 1's and the fix run's. Existing unrelated defects are separate
 follow-up work. A newly discovered PR regression still blocks, including at
 the round cap; it cannot be dismissed merely for being late.
 
@@ -68,7 +72,11 @@ separate worktrees for probes; do not share findings until synthesis.
 ## Synthesis and convergence
 
 Assign stable PR-local IDs (R1, R2, ...) by defect class, affected contract
-and failure mechanism, not line number. Deduplicate across lenses before
+and failure mechanism, not line number. A site its fix missed keeps the
+finding's ID; a site of the same mechanism no check named before gets a new
+ID, and its Fix line ends `sibling of R<n>`: the fix run then makes the
+mechanism hold in one place instead of patching that site
+(`implement-fix.md`). Deduplicate across lenses before
 verification. Verify each distinct defect once with source evidence or a
 focused reproducer. A candidate in a safety class (data a user owns
 deleted or overwritten, files Simlock did not write touched, a credential
@@ -98,15 +106,20 @@ hunks, not the intended fix label, to choose follow-up. A lens whose input
 `fix.patch` does not touch does not run: claims needs a changed doc,
 comment, test title or printed string; code a changed code or test line.
 A fix-check whose every hunk is mechanical (a merge that keeps both sides
-unchanged, a timeout or retry constant, a doc line, a renamed symbol with
-no call changed) spawns no lens: the coordinator reads the exact diff,
-records `verified by: coordinator` with the hunks in the ledger, and
-reports. One semantic hunk among them sends only the lens that hunk
-reaches.
+unchanged, the number in a timeout, retry or protocol value, a comment or
+doc line) spawns no lens: the coordinator reads the exact diff, records
+`verified by: coordinator` with the hunks in the ledger, and reports. One
+semantic hunk among them sends only the lens that hunk reaches. Any other
+code or test line gets the code lens, however small, a rename and a test
+helper too; `report-guard.mjs` sends back a fix-check that ran none.
 
-There is one full round, one targeted round 2, and one final targeted
-fix-check. Count every invocation, including that fix-check. After the cap,
-any unresolved blocking finding or unchecked semantic fix parks the PR in
+There is one full round, one targeted round 2, and a targeted fix-check
+while one is owed. Count every invocation. The cap is two fix-checks on
+review findings, the second only with no Spec needs open. Past it, three
+more run while no finding but a claims one was also open at the check
+before, and two more again while every open finding is a claims one. `deliver-step.mjs`
+counts them; a restart after a park starts the count again. After that, any
+unresolved blocking finding or unchecked semantic fix parks the PR in
 draft with the ledger; a maintainer decides the next action. Pure mechanical
 edits may be verified by the coordinator without another lens invocation.
 No note starts a round unless evidence establishes a blocking defect. Notes go out once, after the last check.
@@ -116,6 +129,9 @@ with the missing scope/reason. Budget exhaustion is incomplete coverage,
 not a defect and not F0/pass. Stop, preserve findings and escalate the
 missing assessment. The coordinator and PR body also carry Assessment;
 no incomplete assessment may be marked ready or merged.
+An incomplete check runs once more: only the missing scope when a lens ran
+and the head has not moved, else whole (`deliver-step.mjs`). The second
+incomplete one parks.
 
 ## Measurement
 
@@ -127,19 +143,18 @@ transcripts. Unknown values print as unknown, never zero.
 
 The coordinator keeps one findings file per PR, `{"findings": [...]}`, one
 entry per canonical finding: `id`, `role`, `class` (the `[class]` the lens
-gave, a rule like `testing 2` or at most 8 words), `outcome`, `path`,
+gave, a rule like `testing 2` or at most 8 words), `outcome`, `path` as `path:line`,
 `round` (the check that raised it: `1`, `2` or `fix-check`), `fix` (the
 fix commit, once fixed) and `canonicalId` for a duplicate. Before the gate,
-post one PR comment headed `## Review ledger`: one line `Round <r>:
-<full commit>` per check in order, the output of `review-metrics.mjs --pr
-<M> --issue <N> --findings <file>`, then the findings file in a `json`
-code block. `node .agents/scripts/review-ledger.mjs <M> --issue <N>
---findings <file> --round <r>:<commit> [--round ...]` builds the comment in
-exactly this shape, posts it or updates the existing one, and then runs
-`pr-body-check.mjs <M>`; nobody writes the comment by hand. The round lines are what lets a check be frozen and replayed
-later (`replay-freeze.mjs`). The
-weekly `recurring-findings` routine reads these comments. Record escaped
-defects after merge. Do not call raised-minus-fixed a false-positive rate.
+`node .agents/scripts/review-ledger.mjs <M> --issue <N> --findings <file>
+--round <r>:<commit> [--round ...]` posts or updates the PR comment headed
+`## Review ledger` (one `Round` line per check in order, a fix-check's with
+its trigger; the output of `review-metrics.mjs`; the findings file) and
+runs `pr-body-check.mjs <M>`; nobody writes the comment by hand. The round
+lines are what lets a check be frozen and replayed later
+(`replay-freeze.mjs`). The weekly `recurring-findings` routine reads these
+comments. Record escaped defects after merge. Do not call
+raised-minus-fixed a false-positive rate.
 
 How a cheaper reviewer model is evaluated and promoted, the replay harness
 and the sources of this design: [REVIEW-EVALUATION.md](REVIEW-EVALUATION.md).

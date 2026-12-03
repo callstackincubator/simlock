@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -201,6 +202,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
     const started = await startDaemon({
       clock,
       hostLoadProbe: null,
+      directoryAccess: fakeDirectoryAccess(),
       configOverrides: {
         ...(options.agentDevice === "unset"
           ? {}
@@ -256,6 +258,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
       startDaemon({
         clock: workerClock,
         hostLoadProbe: null,
+        directoryAccess: fakeDirectoryAccess(),
         configOverrides: {
           capabilities: { "agent-device": { enabled: spec.capability !== "off" } },
           capacity: { config: { maxRunning: spec.maxRunning ?? 4 }, strategy: "fixed" },
@@ -478,14 +481,14 @@ export function release(
 
 export function heartbeat(
   target: { readonly origin: string },
-  n: number,
+  n: number | string,
   extra: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
   return rpc(
     target,
     "agent_device.lease.heartbeat",
-    { ...scope, leaseId: hex(n), ...extra },
+    { ...scope, leaseId: typeof n === "string" ? n : hex(n), ...extra },
     options,
   );
 }
@@ -493,7 +496,7 @@ export function heartbeat(
 export function command(
   target: { readonly origin: string },
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   options: Omit<SendOptions, "body"> = {},
   extra: Record<string, unknown> = {},
 ): Promise<Response> {
@@ -505,7 +508,12 @@ export function command(
       command: name,
       ...(n === undefined && meta === undefined
         ? {}
-        : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+        : {
+            meta: {
+              ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+              ...(meta as object),
+            },
+          }),
       ...rest,
     },
     options,
@@ -721,9 +729,24 @@ export function leaveOutOfNextListing(
   return { cut: () => cut };
 }
 
-export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
-  await rig.restart();
-  // why: the worker's redial delay doubles with each restart in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth restart can outrun.
+// why: the gateway closes the worker's socket as a network drop does; the worker redials only when its clock moves.
+export async function dropUplink(rig: Rig, member: Member): Promise<void> {
+  const view = await viewOf(rig, member.label);
+  expect(view?.id).toBeDefined();
+  await rig.uplinks.closeWorkerLink(view?.id as string);
+  await vi.waitFor(
+    async () => expect((await viewOf(rig, member.label))?.connection).toBe("disconnected"),
+    { timeout: 10_000 },
+  );
+}
+
+export async function untilConnected(rig: Rig, member: Member): Promise<void> {
+  await advance(rig, 2_000, 500);
+  await untilRead(rig, member);
+}
+
+// why: the worker's redial delay doubles with each drop in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth drop can outrun; a long clock jump drops the uplink as a missed ping does.
+export async function untilRedialed(rig: Rig, member: Member): Promise<void> {
   await vi.waitFor(
     async () => {
       const view = await viewOf(rig, member.label);
@@ -733,7 +756,33 @@ export async function restarted(rig: Rig, member: Member, leases: number): Promi
     { interval: 20, timeout: 30_000 },
   );
   await untilRead(rig, member);
+}
+
+export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
+  await rig.restart();
+  await untilRedialed(rig, member);
   await expect.poll(async () => (await fleetLeases(rig)).length).toBe(leases);
+}
+
+// why: a worker restart keeps the leases its state holds, and agent-device forgets its own.
+export async function restartedWorker(
+  rig: Rig,
+  original: Member,
+  leaseIds: readonly string[] = [hex(1)],
+): Promise<Member> {
+  const stopped = await original.daemon;
+  await stopped.stop("test");
+  runningDaemons.splice(runningDaemons.indexOf(stopped), 1);
+  await vi.waitFor(async () =>
+    expect((await viewOf(rig, original.label))?.connection).toBe("disconnected"),
+  );
+  original.fake.restart();
+  const member = await rig.addWorker(original.spec, original);
+  await untilRead(rig, member);
+  await expect
+    .poll(async () => (await fleetLeases(rig)).map((lease) => lease.id))
+    .toEqual(leaseIds);
+  return member;
 }
 
 export function commandsReceived(member: Member): number {

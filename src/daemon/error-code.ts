@@ -33,6 +33,7 @@ import {
   LeaseRequestForbiddenError,
   ModeUnavailableError,
   NoCapacityError,
+  PhysicalCapabilityMissingError,
   ProvisionFailedError,
   QueueTimeoutError,
   RequesterAlreadyLeasedError,
@@ -133,6 +134,9 @@ export function classifyError(error: unknown): SimlockErrorCode | undefined {
   }
   if (error instanceof ModeUnavailableError) {
     return "MODE_UNAVAILABLE";
+  }
+  if (error instanceof PhysicalCapabilityMissingError) {
+    return "CAPABILITY_MISSING";
   }
   if (error instanceof UnknownBaselineError) {
     return "UNKNOWN_BASELINE";

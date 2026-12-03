@@ -19,7 +19,11 @@ The console mostly shows. These are the changes it makes; each asks to confirm w
 | **Cancel request** | A waiting request, the search | The requester stops waiting and gets an error. |
 | **Drain**, **Undrain** | A worker's row and page, on a gateway | As `simlock worker drain` and `undrain`. A drain offers **Undo**. |
 | **Update…**, **Update now** | A worker's page and the search, on a gateway | Updates the worker. See [Update a worker](#update-a-worker). |
+| **Enrol phone…** | A worker's page, its Fleet row and the search, on a worker | Opens a list of the phones plugged in with no record, with **Another id** for a platform and id you type. **Enrol** sends it, as `simlock device add`. |
+| **Remove phone** | An enrolled phone that is not leased, in its Devices row, its drawer and the search, on a worker | Unenrols the phone after a confirm, as `simlock device remove`. Nothing on the phone changes. |
 | **Remove worker** | A disconnected worker, on a gateway | Forgets the worker, after you type its name. It can join again with a worker token. |
+
+A gateway's console offers neither phone action: a gateway refuses device changes, which belong to the worker the phone is plugged into. The list in **Enrol phone…** is the one `simlock device attached` prints, read again every 5 seconds while the dialog is open, the tab is shown and the connection is up. Enrolling can take up to two minutes. A refusal, such as a locked phone, shows in an error toast with **Retry**.
 
 Everything else (saving baselines, settings, tokens) is done on the command line.
 
@@ -101,7 +105,7 @@ The left card:
 
 The right card has two tabs:
 
-- **Devices**: every device with its model, runtime and state. A leased device shows its holder, the time left and when it was granted; a ready device when it booted. **Watch** opens its screen.
+- **Devices**: every device with its model, runtime and state; a phone with tags also lists them (set with `simlock device tag`). A leased device shows its holder, the time left and when it was granted; a ready device when it booted. **Watch** opens its screen.
 - **Warm pool**: whether the worker keeps devices warm, the running slots it holds back, and per target and learned kind its origin (`configured` or `learned`), how many it wants, how many are ready and booting. A target it cannot fill shows why, such as `runtime-missing`. Under it, **Installs in progress** lists runtimes and images downloading. See [Make leases start faster](/simlock/docs/worker/warm-pool).
 
 Under the tabs, **Events on this worker** lists its events, newest first; older ones load as you scroll.
@@ -193,7 +197,7 @@ The figures for a range, as `simlock stats` gives them: requests, grants, reject
 ## Settings
 
 - **Console**: your preferences in this browser: theme (**System**, **Light** or **Dark**), sidebar (**Expanded** or **Collapsed**; a phone's menu ignores it), the default range for **Overview** and **Activity**, rows per page, and holder ids **Short** (cut in the middle) or **Full**. A change applies at once and stays in this browser.
-- **Daemon**: the daemon's live configuration by section, secrets masked. Read-only: **Copy** next to a key copies its `simlock config set <key> <value>` command. It needs an admin token; with another, the card says your token can't read this daemon's settings, and an older daemon that can't report them is said so. On a gateway it shows the gateway's own configuration.
+- **Daemon**: the daemon's settings by section: each key with its value, its default and when a change applies (**Live** at once, **On restart**, or **Restart pending** once a saved change waits, with the saved value under the running one). A secret reads **Set** or **Not set** and is never shown. **Edit** opens a dialog for the key: a switch, a number, text, a choice or JSON, checked by the same rules as `simlock config set`; the daemon's message shows under the field when it refuses (no toast), and what you typed stays; **Save** is the retry. **Use default** removes the key from `config.json`. The two program keys (`gateway.admission.command`, `capabilities.agent-device.command`) have **Copy** of their `simlock config set` command instead of Edit, and a worker's four fleet keys (`gateway.url`, `gateway.token`, `gateway.headers`, `gateway.localLeases`) have no Edit. Changing `http.host`, `http.port`, `http.proxyAuth`, or turning `http.enabled` off asks first, because the console can move or stop; once the change waits, the page says where the console will be. **Restart daemon** shows while a saved change waits: it asks, keeps the leases, fails the lease requests still waiting, and the console reconnects when the daemon is back. It needs an admin token; with another, the card says your token can't read this daemon's settings, and an older daemon that can't report them is said so. Changes are written to `config.json` on the daemon's machine. On a gateway it shows the gateway's own configuration.
 
 ## On a gateway
 

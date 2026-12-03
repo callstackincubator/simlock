@@ -7,9 +7,12 @@ import {
   baselineSave,
   cleanupRun,
   configGet,
+  daemonRestart,
   daemonStop,
   daemonUpdate,
   doctorRun,
+  settingsGet,
+  settingsSet,
   eventsReplay,
   eventsSubscribe,
   eventsUnsubscribe,
@@ -28,7 +31,9 @@ import {
   componentList,
   componentRemove,
   deviceAdd,
+  deviceAttached,
   deviceRemove,
+  deviceTag,
   identityGet,
   inboxGet,
   relayCancel,
@@ -47,6 +52,7 @@ import {
   driverPassthrough,
   leaseCancel,
   leaseGet,
+  leaseHandover,
   leaseList,
   leaseRelease,
   leaseReleaseAll,
@@ -93,6 +99,8 @@ export {
   leaseRenew,
   leaseRelease,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  leaseHandover,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   driverPassthrough,
   LEASE_FILE_NAME_PATTERN,
   EXEC_STDIN_MAX_LENGTH,
@@ -127,6 +135,12 @@ export {
   baselineRemove,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   configGet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  settingsGet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  settingsSet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  daemonRestart,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   daemonStop,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
@@ -169,7 +183,11 @@ export {
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceAdd,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  deviceAttached,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   deviceRemove,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  deviceTag,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   relayRequest,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
@@ -229,6 +247,7 @@ export const OPERATIONS = {
   "lease.cancel": leaseCancel,
   "lease.renew": leaseRenew,
   "lease.release": leaseRelease,
+  "lease.handover": leaseHandover,
   "lease.list": leaseList,
   "lease.get": leaseGet,
   "driver.passthrough": driverPassthrough,
@@ -245,6 +264,9 @@ export const OPERATIONS = {
   "baseline.list": baselineList,
   "baseline.remove": baselineRemove,
   "config.get": configGet,
+  "settings.get": settingsGet,
+  "settings.set": settingsSet,
+  "daemon.restart": daemonRestart,
   "daemon.stop": daemonStop,
   "daemon.update": daemonUpdate,
   "events.replay": eventsReplay,
@@ -266,7 +288,9 @@ export const OPERATIONS = {
   "worker.install-component": workerInstallComponent,
   "component.remove": componentRemove,
   "device.add": deviceAdd,
+  "device.attached": deviceAttached,
   "device.remove": deviceRemove,
+  "device.tag": deviceTag,
   "relay.request": relayRequest,
   "relay.cancel": relayCancel,
   "alerts.test": alertsTest,

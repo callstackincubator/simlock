@@ -23,6 +23,7 @@ import { errorMessage } from "../shared/index.js";
 // `UNSUPPORTED_IN_WORKER_MODE` (ADR 0012).
 const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName>([
   "lease.renew",
+  "lease.handover",
   "lease.cancel",
   "lease.get",
   "lease.list",
@@ -45,6 +46,9 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "device.rotate",
   "relay.cancel",
   "config.get",
+  "daemon.restart",
+  "settings.get",
+  "settings.set",
   "identity.get",
   "token.create",
   "token.list",
@@ -58,7 +62,9 @@ const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName
   "component.list",
   "component.remove",
   "device.add",
+  "device.attached",
   "device.remove",
+  "device.tag",
 ]);
 
 interface ConnectionRequestsOptions {
@@ -227,6 +233,7 @@ export class ConnectionRequests {
         : {
             name: connection.session.name,
             via: connection.session.via,
+            ...(connection.session.scope === undefined ? {} : { scope: connection.session.scope }),
             ...(connection.session.signOutUrl === undefined
               ? {}
               : { signOutUrl: connection.session.signOutUrl }),

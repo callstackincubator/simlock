@@ -20,6 +20,7 @@ import type {
 } from "./types.js";
 import { errorMessage } from "../shared/index.js";
 
+// why: HTTP listens on `host` alone, so only a wildcard is rewritten to 127.0.0.1; any other host is named as it is.
 function profileOrigin(host: string, port: number): string {
   const reachable = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
   return `http://${reachable.includes(":") ? `[${reachable}]` : reachable}:${String(port)}`;
@@ -113,7 +114,14 @@ function targetsByName<T>(
 }
 
 // why: a module's lease route is `/v1/leases/:id/<name>`; these are the sub-routes the HTTP app registers itself, and a module may not take one.
-const CORE_LEASE_SUBROUTES: readonly string[] = ["exec", "files", "renew", "rotate"];
+const CORE_LEASE_SUBROUTES: readonly string[] = [
+  "events",
+  "exec",
+  "files",
+  "handovers",
+  "renew",
+  "rotate",
+];
 
 // why: doctor.run has no client time limit, so this bounds how long a slow module can hold a doctor run or the start's reconcile.
 const FINDINGS_DEADLINE_MS = 15_000;

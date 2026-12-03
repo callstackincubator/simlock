@@ -37,7 +37,7 @@ The cost is that every tool on the Mac sees every simulator:
 - `xcrun simctl shutdown all` stops every leased simulator. Simlock starts each one again under its lease, but its holder loses the apps it had running.
 - A leased simulator erased while it is stopped ends its lease.
 
-DeviceHub's Mac clipboard sync is off for every Simlock simulator in Xcode's set, so one agent's clipboard never reaches another's device. A lease is refused if Simlock cannot turn the sync off.
+DeviceHub's Mac clipboard sync is off for every Simlock simulator in Xcode's set, so one agent's clipboard never reaches another's device. If Simlock cannot turn the sync off, because the Mac refuses writes to DeviceHub's preferences, the boot goes on with a warning in the daemon log, `simlock doctor` warns `devicehub-clipboard-sync`, and the Mac clipboard may sync with the simulator. The warning clears after a boot that turns it off.
 
 Simulator.app has its own clipboard sync, which this setting does not reach. While Simulator.app is running, `simlock doctor` warns `simulator-app-clipboard-sync`, and clipboards may cross between simulators. Quit it, or turn off Simulator > Edit > Automatically Sync Pasteboard. With `ios.simulator.headless` set to `false` on a Mac without DeviceHub, Simlock opens Simulator.app itself, so that mode does not isolate clipboards.
 

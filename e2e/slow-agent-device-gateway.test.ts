@@ -20,6 +20,7 @@ import {
   cleanupAgents,
   failureText,
   freeLoopbackPort,
+  handOverLease,
   hasIosRuntime,
   listDevices,
   listLeases,
@@ -33,6 +34,7 @@ import {
   waitForFree,
   warmUp,
   withSharedDaemon,
+  withinBudget,
   type Agent,
   type SharedTestEnv,
   type Target,
@@ -206,6 +208,26 @@ function defineSuite(target: Target): void {
   );
 
   it(
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    { timeout: 900_000 },
+    async () => {
+      const { leaseId, secret } = await handOverLease(gateway, platform);
+      const a = await makeAgent(gateway, "handed", { token: { id: "handover", secret } });
+      ok(await open(a));
+      expect((await listLeases(gateway)).map((lease) => lease.id)).toEqual([leaseId]);
+      const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
+      onTestFinished(() => rm(dir, { force: true, recursive: true }));
+      const png = join(dir, "shot.png");
+      ok(await a.run(["screenshot", png]));
+      expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      ok(await a.run(["close"]));
+      expect(await listLeases(gateway)).toEqual([]);
+      const after = await a.run(["snapshot"]);
+      expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
+    },
+  );
+
+  it(
     "with capabilities.agent-device.enabled unset on the gateway, its /v1/agent-device/health answers 404 where it answered something else while enabled",
     { timeout: 600_000 },
     async () => {
@@ -239,8 +261,13 @@ function defineSuite(target: Target): void {
       );
       const a = await agent("a");
       const startedAt = Date.now();
-      const result = await a.run(["open", "--platform", platform], { timeout: 5_000 });
-      expect(Date.now() - startedAt, "open took longer than 5 s").toBeLessThan(5_000);
+      // why: the run's own limit is twice the bound, the most the budget grows to, so the budget is what judges the time.
+      const result = await a.run(["open", "--platform", platform], { timeout: 10_000 });
+      withinBudget(
+        "open through a gateway with no agent-device worker",
+        Date.now() - startedAt,
+        5_000,
+      );
       expect(result.code, "open was accepted").not.toBe(0);
       expect(failureText(result)).toContain(NO_WORKER);
       expect(await listLeases(gateway)).toEqual([]);

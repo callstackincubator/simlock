@@ -146,6 +146,17 @@ export function workerIdOf(event: ConsoleEvent): string | undefined {
   return typeof workerId === "string" ? workerId : undefined;
 }
 
+// why: the worker an event belongs to for display, filtering and links. A relayed event names it in
+// `workerId`; a gateway's own `lease.rejected` (reason `worker-failed`) names it in `worker`, never
+// `workerId`, which marks a relayed event (ADR 0014 §6). `request.granted` stays as it was, and a
+// relayed lease id is still matched through `workerIdOf` alone.
+export function eventWorkerId(event: ConsoleEvent): string | undefined {
+  return (
+    workerIdOf(event) ??
+    (event.event === "lease.rejected" ? textField(event.payload, "worker") : undefined)
+  );
+}
+
 // why: a payload that is not an object shows as one pair, `payload`, so an unknown shape is still
 // shown whole.
 export function payloadPairs(
@@ -191,6 +202,6 @@ export function eventsOfWorker(
   mode: "gateway" | "worker" | undefined,
 ): readonly ConsoleEvent[] {
   return events
-    .filter((event) => mode === "worker" || workerIdOf(event) === workerId)
+    .filter((event) => mode === "worker" || eventWorkerId(event) === workerId)
     .toSorted((a, b) => b.timestamp - a.timestamp || b.seq - a.seq);
 }

@@ -37,14 +37,18 @@ import type {
   ComponentRemoveInput,
   ComponentRemoveOutput,
   ConfigGetInput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
   DeviceAddInput,
   DeviceAddOutput,
+  DeviceAttachedOutput,
   DeviceRecoveredPush,
   DeviceRemoveInput,
   DeviceRemoveOutput,
+  DeviceTagInput,
+  DeviceTagOutput,
   DeviceUnhealthyPush,
   DoctorReport,
   DoctorRunInput,
@@ -72,6 +76,8 @@ import type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRequestInput,
   ListGetInput,
@@ -83,6 +89,9 @@ import type {
   RotateInput,
   RotateOutput,
   SimlockConfig,
+  SimlockSettings,
+  SettingsSetInput,
+  SettingsSetOutput,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -187,6 +196,10 @@ class SimlockClientImpl {
 
   releaseRunLeases(input: LeaseReleaseRunInput): Promise<LeaseReleaseRunOutput> {
     return this.#call("lease.release-run", this.#parseInput("lease.release-run", input));
+  }
+
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput> {
+    return this.#call("lease.handover", input);
   }
 
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord> {
@@ -294,8 +307,20 @@ class SimlockClientImpl {
     return this.#call("config.get", input);
   }
 
+  getSettings(): Promise<SimlockSettings> {
+    return this.#call("settings.get", {});
+  }
+
+  setSettings(input: SettingsSetInput): Promise<SettingsSetOutput> {
+    return this.#call("settings.set", input);
+  }
+
   stopDaemon(): Promise<DaemonStopOutput> {
     return this.#call("daemon.stop", {});
+  }
+
+  restartDaemon(): Promise<DaemonRestartOutput> {
+    return this.#call("daemon.restart", {});
   }
 
   updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
@@ -419,8 +444,16 @@ class SimlockClientImpl {
     return this.#call("device.add", input);
   }
 
+  listAttachedPhones(): Promise<DeviceAttachedOutput> {
+    return this.#call("device.attached", {});
+  }
+
   removeDevice(input: DeviceRemoveInput): Promise<DeviceRemoveOutput> {
     return this.#call("device.remove", input);
+  }
+
+  tagDevice(input: DeviceTagInput): Promise<DeviceTagOutput> {
+    return this.#call("device.tag", input);
   }
 
   #requestLeaseWithAbort(

@@ -92,7 +92,7 @@ The fields of `requestLease`'s input. The same choices as [`simlock lease`](/sim
 | `requesterId` | Lease under another requester id than the connection's principal. |
 | `idempotencyKey` | 1 to 200 characters. The same key again joins the request already made. |
 | `metadata` | An object of text values for a gateway's admission command. See [Rank or refuse requests](/simlock/docs/gateway/admission). |
-| `requires` | Up to 8 capability names the serving worker must have, each once: an optional module that is on, such as `stream`, or a tag from the worker's `tags` configuration. Sent with `idempotencyKey`, it is part of what makes a repeat the same request: the same names in any order get the first answer, and a different set is `IDEMPOTENCY_CONFLICT`. A request no worker can meet fails with `CAPABILITY_MISSING`. |
+| `requires` | Up to 8 capability names the serving worker must have, each once: an optional module that is on, such as `stream`, a tag from the worker's `tags` configuration, or, for a virtual device, a name in the worker's `virtualTags` for that platform. Sent with `idempotencyKey`, it is part of what makes a repeat the same request: the same names in any order get the first answer, and a different set is `IDEMPOTENCY_CONFLICT`. A request no worker can meet fails with `CAPABILITY_MISSING`. |
 
 ### Stop waiting
 
@@ -127,7 +127,10 @@ On `simlock/admin` only, with an admin session.
 | `runNuke({ deleteDevices?, platform? })` | `simlock nuke` | The nuke report. |
 | `forgetWarmKind({ platform, model, osVersion?, mode?, imageTag? })` | `simlock warm forget` | `{ forgotten: [{ platform, model, osVersion, mode, imageTag?, baseline? }] }`. A gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`. |
 | `getConfig({ showSecrets? })` | `simlock config` | The effective configuration. |
+| `getSettings()` | `GET /v1/settings` | `{ rows, fileProblem?, consoleUrl }`: one row per setting with its running, saved and default value and whether a change applies live or on restart. A secret row says only whether it is set. See [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http). |
+| `setSettings({ set, unset })` | `PATCH /v1/settings`, `simlock config set` | `{ rows, fileProblem?, consoleUrl, removed }`: `getSettings()`'s answer after the write, and the retired keys it dropped. `set` maps dotted keys to values, `unset` lists keys to remove; 1 to 50 keys in all. A key that names a program is refused with `FORBIDDEN` from any client but the daemon's local socket. See [Change settings over HTTP](/simlock/docs/worker/change-a-setting#change-settings-over-http). |
 | `stopDaemon()` | `simlock daemon stop` | `{ stopping: true }`. Works across protocol versions. |
+| `restartDaemon()` | `simlock daemon restart`, `POST /v1/restart` | `{ restarting: true }`, once the daemon has launched the updater, not once it is back. Refused with `DAEMON_UPDATING` while an update runs and `BAD_REQUEST` while `config.json` does not load. |
 | `updateDaemon({ version?, force?, query? })` | `simlock update` | See [Update the daemon](#update-the-daemon). |
 | `replayEvents({ sinceTs?, beforeId?, limit?, workerId? })` | `simlock events --since` | An array of events. `limit` is 1 to 500; `beforeId` and `limit` don't go with `sinceTs`. |
 | `subscribeEvents(listener)` | `simlock events --follow` | A function that unsubscribes. |
@@ -143,7 +146,9 @@ On `simlock/admin` only, with an admin session.
 | `saveBaseline({ leaseId, name, note? })` | `simlock baseline save` | `{ baseline, leaseId }`. `baseline` is `{ name, version, platform, model, osVersion, mode, imageTag?, note?, sizeBytes?, savedAt, staleReason? }`. |
 | `listBaselines()` | `simlock baseline list` | `{ baselines }`, the newest version of each. On a gateway each has its `workerId`. |
 | `removeBaseline({ name, workerId? })` | `simlock baseline remove` | `{ name, versions, deletedDevices }`. `workerId` is required on a gateway. |
-| `addDevice({ platform, id })` | `simlock device add` | `{ id, driverDeviceId, platform, model, osVersion, class, appCount, reenrolled }` |
+| `addDevice({ platform, id, tags? })` | `simlock device add` | `{ id, driverDeviceId, platform, model, osVersion, class, appCount, reenrolled, tags }` |
+| `tagDevice({ id, tags })` | `simlock device tag` | `{ id, tags }`. `tags` replaces the phone's tags; an empty list clears them. |
+| `listAttachedPhones()` | `simlock device attached` | `{ phones, unreadable }`: `phones` is `{ platform, id }` for each plugged-in phone with no live record; `unreadable` is `{ platform, message }` for each platform that could not be read. |
 | `removeDevice({ id })` | `simlock device remove` | `{ id, driverDeviceId }` |
 
 ### Update the daemon

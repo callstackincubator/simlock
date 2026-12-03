@@ -88,7 +88,7 @@ export function validateMetricsRetention(config: Config): void {
  * gateway has. Listed here rather than derived from `Config`'s shape because the *set* is the
  * decision -- adding a key to `Config` should not silently make it gateway-relevant.
  */
-const GATEWAY_CONFIG_KEYS: readonly string[] = [
+export const GATEWAY_CONFIG_KEYS: readonly string[] = [
   "http",
   "log",
   "lease",
@@ -100,7 +100,13 @@ const GATEWAY_CONFIG_KEYS: readonly string[] = [
   "update",
 ];
 
-const WORKER_ONLY_GATEWAY_KEYS: readonly string[] = ["url", "token", "label", "headers"];
+export const WORKER_ONLY_GATEWAY_KEYS: readonly string[] = [
+  "url",
+  "token",
+  "label",
+  "headers",
+  "localLeases",
+];
 
 /**
  * why: ADR 0005 §2: "worker-only keys in a gateway's config are ignored with a warning, as unknown
@@ -232,6 +238,12 @@ export function validateGatewayMembership(config: Config): void {
     throw invalidValue(
       "gateway.headers",
       "gateway.url to be set too, since gateway.headers is set",
+    );
+  }
+  if (url === undefined && config.gateway.localLeases === "deny") {
+    throw invalidValue(
+      "gateway.localLeases",
+      'gateway.url to be set too, since gateway.localLeases is "deny"',
     );
   }
   requireJoinedWorkerHttpOff(config);

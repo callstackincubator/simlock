@@ -23,6 +23,8 @@ export type LeaseRenewInput = OpInput<"lease.renew">;
 /** Also `lease.renew`'s output, and the element type of `lease.list`'s array -- one shape,
  * reused wherever the contract reuses `leaseRecordSchema`. */
 export type LeaseRecord = OpOutput<"lease.renew">;
+export type LeaseHandoverInput = OpInput<"lease.handover">;
+export type LeaseHandoverOutput = OpOutput<"lease.handover">;
 export type LeaseReleaseInput = OpInput<"lease.release">;
 export type LeaseReleaseOutput = OpOutput<"lease.release">;
 export type LeaseReleaseRunInput = OpInput<"lease.release-run">;
@@ -52,6 +54,10 @@ export type ConfigGetInput = OpInput<"config.get">;
 export type WarmForgetInput = OpInput<"warm.forget">;
 export type WarmForgetOutput = OpOutput<"warm.forget">;
 export type SimlockConfig = OpOutput<"config.get">;
+export type SimlockSettings = OpOutput<"settings.get">;
+export type SettingsSetInput = OpInput<"settings.set">;
+export type SettingsSetOutput = OpOutput<"settings.set">;
+export type DaemonRestartOutput = OpOutput<"daemon.restart">;
 export type DaemonStopOutput = OpOutput<"daemon.stop">;
 export type DaemonUpdateInput = OpInput<"daemon.update">;
 export type DaemonUpdateOutput = OpOutput<"daemon.update">;
@@ -104,8 +110,11 @@ export type BaselineRemoveInput = OpInput<"baseline.remove">;
 export type BaselineRemoveOutput = OpOutput<"baseline.remove">;
 export type DeviceAddInput = OpInput<"device.add">;
 export type DeviceAddOutput = OpOutput<"device.add">;
+export type DeviceAttachedOutput = OpOutput<"device.attached">;
 export type DeviceRemoveInput = OpInput<"device.remove">;
 export type DeviceRemoveOutput = OpOutput<"device.remove">;
+export type DeviceTagInput = OpInput<"device.tag">;
+export type DeviceTagOutput = OpOutput<"device.tag">;
 
 export type LeaseProgress = z.infer<typeof leaseProgressSchema>;
 export type EventPush = z.infer<(typeof PUSH_SCHEMAS)["event"]>;

@@ -131,6 +131,16 @@ describe("GatewayDispatcher", () => {
     expect(tokens.created).toEqual(["worker"]);
   });
 
+  it("token.create with expiresInMs answers the token with its expiresAt, as a worker does", async () => {
+    const { dispatcher } = harness();
+
+    await expect(
+      dispatcher.dispatch("token.create", { expiresInMs: 604_800_000, role: "agent" }, session()),
+    ).resolves.toMatchObject({ token: { expiresAt: 604_800_001, role: "agent" } });
+    const plain = await dispatcher.dispatch("token.create", { role: "agent" }, session());
+    expect(plain.token).not.toHaveProperty("expiresAt");
+  });
+
   it("closes the uplink a revoked token authorized, not merely the store entry (C-2)", async () => {
     const { closedUplinkTokens, dispatcher } = harness();
 
