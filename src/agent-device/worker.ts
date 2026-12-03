@@ -11,6 +11,7 @@ import type { AgentDeviceModuleConfig } from "./definition.js";
 import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";
 import { RoutedHostLink, type LinkStatus } from "./front/host-link.js";
+import { IdleEndedLeases } from "./front/idle-ended.js";
 import { Renewals } from "./front/renewals.js";
 import {
   AgentDeviceSupervisor,
@@ -36,6 +37,7 @@ import { frontReplyFor, notAvailable } from "./shared/replies.js";
 
 interface AgentDeviceEdgeParts extends AgentDeviceFrontParts {
   readonly leaseUse: ModuleLeaseUse;
+  readonly idleEnded: IdleEndedLeases;
   readonly link: RoutedHostLink;
   // why: one participant per daemon; for each ended lease only the one whose record holds its scope sends a release.
   readonly leaseEnds: readonly AgentDeviceLeaseEnd[];
@@ -50,6 +52,7 @@ function createAgentDeviceEdgeParts(
   filesystem: Filesystem,
   home: string,
   leaseUse: ModuleLeaseUse,
+  leaseMaxTtlMs: number,
 ): AgentDeviceEdgeParts {
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
@@ -78,6 +81,7 @@ function createAgentDeviceEdgeParts(
       },
       registry,
     ),
+    idleEnded: new IdleEndedLeases(clock, leaseMaxTtlMs),
     leaseUse,
     map: new FrontMap(clock),
     renewals: new Renewals(clock),
@@ -194,6 +198,7 @@ export function createWorkerWith(
       ctx.filesystem,
       ctx.dataDirectory,
       ctx.leaseUse,
+      ctx.daemonConfig.lease.maxTtlMs,
     );
     return {
       capability: agentDeviceCapabilitySource(parts, () =>
@@ -212,6 +217,7 @@ export function createWorkerWith(
           }
         },
         beforeDeviceReclaim: async (ended, signal) => {
+          if (ended.reason === "idle") parts.idleEnded.add(ended.leaseId);
           try {
             await Promise.all(parts.leaseEnds.map((end) => end.leaseEnded(ended, signal)));
           } finally {

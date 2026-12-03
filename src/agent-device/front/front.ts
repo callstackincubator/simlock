@@ -5,6 +5,7 @@ import {
   failure,
   frontReply,
   isUnreachableAnswer,
+  leaseEndedIdle,
   leaseNotOpen,
   notAvailable,
   refusal,
@@ -196,6 +197,9 @@ async function routeCall(
   if (kind === "release") return release(context, identity, read, forwarded);
   const leaseId = heldLease(context, kind, read);
   if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
+  if (context.idleEnded?.has(simlockIdOf(context, leaseId)) === true) {
+    return frontReply(leaseEndedIdle(), read);
+  }
   return runCommand(context, request, identity, read, leaseId);
 }
 

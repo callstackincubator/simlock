@@ -9,6 +9,7 @@ import { readReply, type CallClass, type ReplyReading } from "../shared/rpc.js";
 import type { AttachedMap, ScopedView } from "./attached-map.js";
 import type { FrontMap } from "./front-map.js";
 import type { HostLink } from "./host-link.js";
+import type { IdleEndedLeases } from "./idle-ended.js";
 import type { Renewals } from "./renewals.js";
 import { errorMessage } from "../../shared/index.js";
 
@@ -19,6 +20,8 @@ export interface FrontContext {
   readonly renewals: Renewals;
   // why: only a worker has one; a gateway holds no idle clock (ADR 0094 §3), so its front counts nothing.
   readonly leaseUse?: ModuleLeaseUse;
+  // why: only a worker knows its leases ended idle.
+  readonly idleEnded?: IdleEndedLeases;
   readonly link: HostLink;
   readonly map: FrontMap;
   readonly attached: AttachedMap;
