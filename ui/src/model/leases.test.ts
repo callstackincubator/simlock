@@ -192,17 +192,27 @@ describe("a lease's last use and idle countdown", () => {
       {
         name: "used",
         record: lease({ idleDeadline: NOW + 60_000, lastUsedAt: NOW - 45_000, ttlDeadline: far }),
-        shown: { endsFirst: "idle", idleLeft: "01:00", lastUsed: "45 s ago" },
+        shown: {
+          endsFirst: "idle",
+          idleLeft: "01:00",
+          lastUsed: "used 45 s ago",
+          useLine: "used 45 s ago · idle end in 01:00",
+        },
       },
       {
         name: "never used",
         record: lease({ idleDeadline: NOW + 200_000 }),
-        shown: { endsFirst: "ttl", idleLeft: "03:20", lastUsed: "never" },
+        shown: {
+          endsFirst: "ttl",
+          idleLeft: "03:20",
+          lastUsed: "never used",
+          useLine: "never used · idle end in 03:20",
+        },
       },
       {
         name: "in use",
         record: lease({ inUse: true, lastUsedAt: NOW - 1_000, ttlDeadline: far }),
-        shown: { endsFirst: "ttl", lastUsed: "in use" },
+        shown: { endsFirst: "ttl", lastUsed: "in use", useLine: "in use" },
       },
       {
         name: "limit off",
@@ -223,7 +233,7 @@ describe("a lease's last use and idle countdown", () => {
       expect(row?.expiring, `${name} expiring`).toBe(name === "used" || name === "never used");
       for (const view of [row, inspected]) {
         expect(view, name).toMatchObject(shown);
-        for (const field of ["idleLeft", "lastUsed"] as const) {
+        for (const field of ["idleLeft", "lastUsed", "useLine"] as const) {
           if (!(field in shown)) expect(view?.[field], `${name} ${field}`).toBeUndefined();
         }
       }

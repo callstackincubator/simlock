@@ -140,6 +140,8 @@ export interface LeaseRowView {
   readonly lastUsed?: string;
   readonly idleLeft?: string;
   readonly endsFirst: "idle" | "ttl";
+  // why: the two facts as one sentence part, so each screen draws one string.
+  readonly useLine?: string;
 }
 
 // why: the list row and the lease drawer say the same things about use: when it last was, that it is
@@ -153,20 +155,26 @@ function useFacts(
   readonly endsFirst: "idle" | "ttl";
   readonly idleLeft?: string;
   readonly lastUsed?: string;
+  readonly useLine?: string;
 } {
   const { idleDeadline, inUse, lastUsedAt } = record;
   const lastUsed =
     inUse === true
       ? "in use"
       : lastUsedAt !== undefined
-        ? formatAgo(now - lastUsedAt)
+        ? `used ${formatAgo(now - lastUsedAt)}`
         : idleDeadline === undefined
           ? undefined
-          : "never";
+          : "never used";
+  const idleLeft = idleDeadline === undefined ? undefined : formatCountdown(idleDeadline - now);
+  const useLine = [lastUsed, idleLeft === undefined ? undefined : `idle end in ${idleLeft}`]
+    .filter((part) => part !== undefined)
+    .join(" · ");
   return {
     endsFirst: idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl",
-    ...(idleDeadline === undefined ? {} : { idleLeft: formatCountdown(idleDeadline - now) }),
+    ...(idleLeft === undefined ? {} : { idleLeft }),
     ...(lastUsed === undefined ? {} : { lastUsed }),
+    ...(useLine === "" ? {} : { useLine }),
   };
 }
 
@@ -263,6 +271,7 @@ export interface LeaseInspection {
   readonly lastUsed?: string;
   readonly idleLeft?: string;
   readonly endsFirst: "idle" | "ttl";
+  readonly useLine?: string;
   readonly granted: string;
   readonly device: {
     readonly mode?: string;
@@ -360,6 +369,7 @@ function recordFacts(
   | "endsFirst"
   | "idleLeft"
   | "lastUsed"
+  | "useLine"
 > {
   if (record === undefined) return { endsFirst: "ttl", kind: "unknown", renewed: "—", title: id };
   const holder = holderOf(record.requesterId, tokens);
