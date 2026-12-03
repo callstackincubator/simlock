@@ -29,7 +29,8 @@ describe("agent-device commands relayed from a gateway and the worker's idle clo
     await grantedOnGateway(rig, 1, { ttlMs: idleLimitMs });
 
     await advance(rig, 20 * MINUTE, MINUTE);
-    await command(rig, "snapshot", 1);
+    // why: the command counts as use until its reply body is read; an unread body leaves the use open on a slow runner.
+    await envelopeOf(await command(rig, "snapshot", 1));
 
     expect(await idleDeadline(first(rig), 1)).toBe(rig.clock.now() + idleLimitMs);
   });
