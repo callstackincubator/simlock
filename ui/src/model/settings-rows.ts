@@ -8,6 +8,7 @@ import {
   type SettingEditSpec,
   type SettingInput,
 } from "./actions";
+import { configSections } from "./config-view";
 
 export interface SettingsAnswer {
   readonly rows: readonly SettingsRow[];
@@ -23,7 +24,7 @@ export interface SettingRowView {
   // why: the line under the key and the line under the value, worded as the page shows them.
   readonly default?: string;
   readonly saved?: string;
-  readonly when: "Live" | "On restart" | "Restart pending";
+  readonly when?: "Live" | "On restart" | "Restart pending";
   readonly edit?: ItemAction;
   // why: a program key is set on the daemon's machine, so it is copied as a command instead.
   readonly copyValue?: string;
@@ -157,13 +158,14 @@ function valueOf(row: SettingsRow): string {
   return show(row.running);
 }
 
-function whenOf(row: SettingsRow): SettingRowView["when"] {
+function whenOf(row: SettingsRow): NonNullable<SettingRowView["when"]> {
   if (row.pending) return "Restart pending";
   return row.apply === "live" ? "Live" : "On restart";
 }
 
 export interface SettingsView {
   readonly rows: readonly SettingRowView[];
+  readonly readOnly?: true;
   // why: the loader's own message, shown above the rows when `config.json` does not load.
   readonly fileProblem?: string;
   // why: a waiting `http.*` change moves or stops the console, so the page says where it will be.
@@ -171,6 +173,21 @@ export interface SettingsView {
   // why: a restart is offered while a saved change waits for it, and not while the file does not
   // load, for the daemon would stop and not come back.
   readonly restart?: ItemAction;
+}
+
+export function runningConfigView(config: Record<string, unknown>): SettingsView {
+  return {
+    readOnly: true,
+    rows: configSections(config).flatMap(({ name, entries }) =>
+      entries.map(({ key, value, masked }) => ({
+        id: key,
+        key,
+        section: name,
+        value,
+        ...(masked ? {} : { copyValue: value }),
+      })),
+    ),
+  };
 }
 
 export function settingsView(answer: SettingsAnswer): SettingsView {
