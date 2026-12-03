@@ -311,29 +311,45 @@ describe("IosSimctlDriver", () => {
     },
   );
 
-  it("a copy's simctl create that fails makes the provision throw and keeps the seed and its row", async () => {
-    const database = await seededDatabase();
-    const runner = new ScriptedProcessRunner([
-      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      {
-        match: copyCreate(),
-        result: { code: 1, stderr: "No space left on device", stdout: "" },
-      },
-    ]);
-    const filesystem = new MemoryFilesystem();
-    await plantManagedDevice(filesystem);
-    await plantSeedClone(filesystem);
-    const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+  it.each([
+    {
+      label: "exits non-zero",
+      result: { code: 1, stderr: "No space left on device", stdout: "" },
+      message: "No space left on device",
+    },
+    {
+      label: "prints no UDID",
+      result: { code: 0, stderr: "", stdout: "\n" },
+      message: "simctl create returned no device UDID",
+    },
+    {
+      label: "prints a path where a UDID belongs",
+      result: { code: 0, stderr: "", stdout: "../..\n" },
+      message: "simctl create returned no device UDID",
+    },
+  ])(
+    "a copy's simctl create that $label makes the provision throw and keeps the seed and its row",
+    async ({ result, message }) => {
+      const database = await seededDatabase();
+      const runner = new ScriptedProcessRunner([
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        { match: copyCreate(), result },
+      ]);
+      const filesystem = new MemoryFilesystem();
+      await plantManagedDevice(filesystem);
+      await plantSeedClone(filesystem);
+      const driver = await createDriver(runner, new FakeClock(), filesystem, database);
 
-    const error = await driver.provision(spec).catch((caught: unknown) => caught);
+      const error = await driver.provision(spec).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(DriverCrashError);
-    expect((error as Error).message).toContain("No space left on device");
-    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
-    expect(database.prepare("SELECT udid, state FROM ios_source_data").all()).toEqual([
-      { state: "ready", udid: seedUdid },
-    ]);
-  });
+      expect(error).toBeInstanceOf(DriverCrashError);
+      expect((error as Error).message).toContain(message);
+      expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
+      expect(database.prepare("SELECT udid, state FROM ios_source_data").all()).toEqual([
+        { state: "ready", udid: seedUdid },
+      ]);
+    },
+  );
 
   it("two provisions at once make one seed, and the clones of one seed run one at a time", async () => {
     const copyUdid = "00000000-0000-0000-0000-000000000002";
