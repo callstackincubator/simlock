@@ -43,11 +43,15 @@ export interface EventMap {
      * this up from by the time this event fires (`beginRelease` already removed it), so it
      * travels on the event instead. */
     readonly ownerId: string;
+    /** why: ADR 0098 §3: with the lease id it names this one lease, so a push never reaches a handover session of an earlier lease that held the same id. Optional: events stored before this field existed lack it. */
+    readonly grantedAt?: number;
   };
   "lease.expired": {
     readonly leaseId: string;
     readonly deviceId: string;
     readonly ownerId: string;
+    /** why: ADR 0098 §3: see `lease.released`. */
+    readonly grantedAt?: number;
   };
   "lease.rejected": {
     readonly requestId: string;
@@ -291,6 +295,11 @@ export interface EventMap {
     readonly name: string;
     readonly version: number;
     readonly reason: string;
+  };
+  "config.changed": {
+    readonly keys: readonly string[];
+    readonly applied: "live" | "restart";
+    readonly requesterId: string;
   };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };
   "daemon.stopping": { readonly reason: string };

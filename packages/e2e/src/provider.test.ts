@@ -542,20 +542,6 @@ describe("createProvider acquire installs", () => {
       expect(once.of("allocate")).toHaveLength(1);
       expect(once.of("install").map((call) => call.options["udid"])).toEqual([UDID, UDID]);
     }
-
-    const last = failing({ reason: "daemon_response_invalid" });
-    const always = farm({
-      install: () => {
-        throw last;
-      },
-    });
-    const failed = outcome(
-      provider(always.load).acquire(request({ appPath: "/p/Example.app" }).request),
-    );
-    await vi.advanceTimersByTimeAsync(45_000);
-    expect(always.of("install"), "three tries after backoffs of 15 s and 30 s").toHaveLength(3);
-    expect(await failed).toEqual({ ok: false, error: last });
-    expect(always.of("allocate")).toHaveLength(1);
   });
 
   it("releases a device whose install failed and leases one other, once, and does not swap for a cut install", async () => {
@@ -611,6 +597,7 @@ describe("createProvider acquire installs", () => {
     for (const cut of [
       failing({ reason: "daemon_transport_failure" }),
       failing({ reason: "NO_DEVICE_IN_TIME", retriable: true }),
+      failing({ reason: "daemon_response_invalid" }),
     ]) {
       const cutting = farm({
         install: () => {

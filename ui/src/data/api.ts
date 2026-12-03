@@ -26,7 +26,7 @@ export class ApiError extends Error {
 
 interface SendOptions {
   readonly fetch: Fetch;
-  readonly method?: "DELETE" | "POST";
+  readonly method?: "DELETE" | "PATCH" | "POST";
   readonly token?: string;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
@@ -103,7 +103,11 @@ export interface ApiClient {
   ): Promise<ApiResponse<ReadableStream<Uint8Array>>>;
   healthz(): Promise<ApiResponse<boolean>>;
   // why: the answer is the parsed JSON body, `undefined` when the daemon sent none.
-  write(method: "DELETE" | "POST", path: ApiPath, options?: WriteOptions): Promise<unknown>;
+  write(
+    method: "DELETE" | "PATCH" | "POST",
+    path: ApiPath,
+    options?: WriteOptions,
+  ): Promise<unknown>;
 }
 
 export interface WriteOptions {

@@ -12,13 +12,8 @@ import {
 } from "../ports/index.js";
 import { binaries } from "../drivers/android/testing.js";
 import { type StartDaemonOptions } from "./main.js";
-import {
-  start,
-  startGateway,
-  stopDaemons,
-  temporaryDirectories,
-  writeModule,
-} from "./test-main.js";
+import { start, startGateway, stopDaemons, writeModule } from "./test-main.js";
+import { temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
 

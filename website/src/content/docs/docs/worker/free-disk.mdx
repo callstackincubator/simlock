@@ -54,13 +54,11 @@ Cleanup still waits for the timers: it does not delete a device shut down for le
 
 ## Keep devices longer
 
-Raise the timers, then restart the daemon:
+Raise the timers. They and `diskPressure.freeBytesThreshold` apply as they are saved, so the daemon needs no restart:
 
 ```sh
 simlock config set idle.shutdownAfterMs 1800000
 simlock config set idle.deleteAfterMs 14400000
-simlock daemon stop
-simlock daemon start
 ```
 
 | Key | Meaning | Default |

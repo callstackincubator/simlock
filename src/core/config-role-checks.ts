@@ -88,7 +88,7 @@ export function validateMetricsRetention(config: Config): void {
  * gateway has. Listed here rather than derived from `Config`'s shape because the *set* is the
  * decision -- adding a key to `Config` should not silently make it gateway-relevant.
  */
-const GATEWAY_CONFIG_KEYS: readonly string[] = [
+export const GATEWAY_CONFIG_KEYS: readonly string[] = [
   "http",
   "log",
   "lease",
@@ -100,7 +100,7 @@ const GATEWAY_CONFIG_KEYS: readonly string[] = [
   "update",
 ];
 
-const WORKER_ONLY_GATEWAY_KEYS: readonly string[] = [
+export const WORKER_ONLY_GATEWAY_KEYS: readonly string[] = [
   "url",
   "token",
   "label",

@@ -72,6 +72,7 @@ describe("TokenStore", () => {
         role: "agent",
         label: "ci-runner",
         created_at: 1_000,
+        expires_at: null,
         worker_id: null,
       },
     ]);

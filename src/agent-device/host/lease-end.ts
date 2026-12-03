@@ -10,6 +10,7 @@ import {
   readRpcBody,
   replyData,
 } from "../shared/rpc.js";
+import type { AttachedLeases } from "./attached-lease.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 
 // why: the ids of ended leases are remembered so a late reply writes nothing; the cap keeps that memory bounded.
@@ -59,7 +60,6 @@ export class ReleaseScopeRecord {
     return this.#scopes.get(leaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   allocating(leaseId: string): Promise<ReleaseScope | undefined> | undefined {
     return this.#allocating.get(leaseId);
   }
@@ -210,26 +210,38 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     readonly upstream: AgentDeviceUpstream,
     readonly record: ReleaseScopeRecord,
     readonly folders: SessionFolders,
+    // why: a handed-over lease's agent-device lease is the attach's, so its end is the attach's too.
+    readonly attached?: AttachedLeases,
   ) {}
 
   async leaseEnded(ended: EndedLease, signal: AbortSignal): Promise<void> {
     const { leaseId } = ended;
     this.record.own(leaseId);
+    const attached = this.attached?.end(ended, signal);
     try {
       await this.#end(leaseId, signal);
     } finally {
       try {
-        await this.#removeFolders(leaseId);
+        await this.#removeFolders(leaseId, await attached);
       } finally {
         this.record.drop(leaseId);
       }
     }
   }
 
-  async #removeFolders(leaseId: string): Promise<void> {
+  // why: every folder of an attached lease starts with its tenant, and no folder of another lease does (X36); the owner's folders are named by the record.
+  async #removeFolders(leaseId: string, attachedTenant: string | undefined): Promise<void> {
     const { directory, filesystem } = this.folders;
+    const attached =
+      attachedTenant === undefined
+        ? []
+        : (await readNames(filesystem, directory)).filter((name) =>
+            name.startsWith(`${attachedTenant}_`),
+          );
     await Promise.all(
-      this.record.folderNames(leaseId).map((name) => filesystem.rm(`${directory}/${name}`)),
+      [...this.record.folderNames(leaseId), ...attached].map((name) =>
+        filesystem.rm(`${directory}/${name}`),
+      ),
     );
   }
 
@@ -253,32 +265,20 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
   }
 
   async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<void> {
-    const current = this.upstream.current();
-    if (current.state !== "running") return;
-    let text: string;
+    let text: string | undefined;
     try {
-      const response = await this.upstream.fetch(
-        new Request(`${current.baseUrl}/rpc`, {
-          body: JSON.stringify({
-            id: "simlock-lease-end",
-            jsonrpc: "2.0",
-            method: "agent_device.lease.release",
-            params: { ...scope, leaseId },
-          }),
-          headers: {
-            authorization: `Bearer ${current.token}`,
-            "content-type": "application/json",
-            "x-agent-device-tenant": scope.tenantId,
-          },
-          method: "POST",
-          signal,
-        }),
+      text = await sendRpc(
+        this.upstream,
+        "agent_device.lease.release",
+        { ...scope, leaseId },
+        scope.tenantId,
+        signal,
       );
-      text = await response.text();
     } catch (error) {
       if (signal.aborted) return;
       throw error;
     }
+    if (text === undefined) return;
     const reading = readReply(text);
     if (reading.kind === "success") return;
     throw new Error(
@@ -286,5 +286,40 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
         ? `agent-device refused the lease release: ${reading.code ?? "no code"}`
         : "agent-device did not answer the lease release",
     );
+  }
+}
+
+// why: a call simlock makes to agent-device itself, with the daemon's own token and the tenant of the lease it is about, bypassing the proxy.
+export async function sendRpc(
+  upstream: AgentDeviceUpstream,
+  method: string,
+  params: Record<string, unknown>,
+  tenant: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const current = upstream.current();
+  if (current.state !== "running") return undefined;
+  const response = await upstream.fetch(
+    new Request(`${current.baseUrl}/rpc`, {
+      body: JSON.stringify({ id: "simlock-lease-end", jsonrpc: "2.0", method, params }),
+      headers: {
+        authorization: `Bearer ${current.token}`,
+        "content-type": "application/json",
+        "x-agent-device-tenant": tenant,
+      },
+      method: "POST",
+      signal,
+    }),
+  );
+  return response.text();
+}
+
+// why: a `sessions` folder agent-device never made is nothing to remove, and any other failure to read it fails the end as a failure to remove does.
+async function readNames(filesystem: Filesystem, directory: string): Promise<string[]> {
+  try {
+    return await filesystem.readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }

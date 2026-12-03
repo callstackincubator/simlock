@@ -490,6 +490,47 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     });
   }, 30_000);
 
+  it("a gateway makes a handover credential for a lease on a worker, honours it over HTTP, and refuses it once the lease is released", async () => {
+    const gateway = await startGateway();
+    const { secret: token } = await gateway.dispatch(
+      "token.create",
+      { role: "worker", label: "worker-a" },
+      adminSession(),
+    );
+    await startWorker({ label: "worker-a", model: "Pixel-A", token, stdout: "" });
+    await vi.waitFor(async () => {
+      const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+      expect(workerServes(workers, "Pixel-A")).toBe(true);
+    });
+    const grant = await gateway.dispatch(
+      "lease.request",
+      { model: "Pixel-A", platform: "android", noWait: true },
+      agentSession(),
+    );
+    const { secret } = await gateway.dispatch(
+      "lease.handover",
+      { leaseId: grant.lease.id },
+      agentSession(),
+    );
+    const read = async () =>
+      fetch(`http://127.0.0.1:${String(gatewayPort)}/v1/leases/${grant.lease.id}`, {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+
+    // why: an open session keeps its scope past the lease's end, so each call of it is held to the live lease.
+    const held = agentSession({
+      scope: { grantedAt: grant.lease.grantedAt, handoverId: "hov_open", leaseId: grant.lease.id },
+      via: "handover",
+    });
+    const get = () => gateway.dispatch("lease.get", { leaseId: grant.lease.id }, held);
+    expect((await read()).status).toBe(200);
+    await expect(get()).resolves.toMatchObject({ lease: { id: grant.lease.id } });
+
+    await gateway.dispatch("lease.release", { leaseId: grant.lease.id }, agentSession());
+    await vi.waitFor(async () => expect((await read()).status).toBe(401));
+    await expect(get()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  }, 30_000);
+
   it("reports a worker running and grants a no-wait lease on it, when the worker's socket claim is slow", async () => {
     const gateway = await startGateway();
     const { secret } = await gateway.dispatch(

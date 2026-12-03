@@ -17,7 +17,12 @@ export const tokenFixture = {
   deps(): AuthDeps {
     return {
       config,
-      tokens: { verify: async (secret) => (secret === "slk_good" ? record : undefined) },
+      tokens: {
+        verify: async (secret) => (secret === "slk_good" ? record : undefined),
+        byId: async () => undefined,
+      },
+      handovers: { verify: async () => undefined, remove: async () => undefined },
+      liveLeases: { liveLease: () => ({ state: "unknown" }) },
       clock: new FakeClock(1_000),
       logger: new NoopLogger(),
       keySetFetcher: new FakeKeySetFetcher(),
