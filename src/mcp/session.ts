@@ -152,6 +152,8 @@ export class McpSession {
    * can run for minutes, so `runOnDevice`/`rotateDevice` stay off it -- see their own comments. */
   #mutations: Promise<void> = Promise.resolve();
   #heldLeaseId: string | undefined;
+  /** why: The lease this session last lost to the idle limit, so the next tool that needs a lease says why it has none; a new lease clears it. */
+  #idleEndedLeaseId: string | undefined;
   /**
    * why: ADR 0004 §2, the session's half of "held is a client policy" -- one renew timer per lease
    * this session obtained, keyed by lease id. Keyed rather than single because nothing here
@@ -204,6 +206,7 @@ export class McpSession {
         this.#throwIfClosed();
       }
       this.#heldLeaseId = grant.lease.id;
+      this.#idleEndedLeaseId = undefined;
       this.#startRenewal(grant.lease);
       const hint = await slimLeaseHint({ clock: this.#clock, client, grant, frontend: "mcp" });
       return hint === undefined ? grant : { ...grant, hint };
@@ -370,13 +373,23 @@ export class McpSession {
     this.#throwIfClosed();
     const leaseId = this.#heldLeaseId;
     if (leaseId === undefined) {
-      throw new McpSessionError(
-        "NO_LEASE",
-        "This MCP session holds no lease. Call lease_simulator first.",
-      );
+      throw this.#noLeaseError();
     }
     const client = await this.#clientForUse();
     return client.exec({ ...input, leaseId }, { onOutput });
+  }
+
+  #noLeaseError(): McpSessionError {
+    if (this.#idleEndedLeaseId !== undefined) {
+      return new McpSessionError(
+        "NO_LEASE",
+        `Lease ${this.#idleEndedLeaseId} ended: its device was not used for the worker's idle limit. Call lease_simulator to lease a device again.`,
+      );
+    }
+    return new McpSessionError(
+      "NO_LEASE",
+      "This MCP session holds no lease. Call lease_simulator first.",
+    );
   }
 
   // why: not on `#mutate`, like `runOnDevice`; the parse is first so a bad spelling never reaches the daemon.
@@ -386,10 +399,7 @@ export class McpSession {
     if (!parsed.ok) throw new McpSessionError("BAD_REQUEST", parsed.message);
     const leaseId = this.#heldLeaseId;
     if (leaseId === undefined) {
-      throw new McpSessionError(
-        "NO_LEASE",
-        "This MCP session holds no lease. Call lease_simulator first.",
-      );
+      throw this.#noLeaseError();
     }
     const client = await this.#clientForUse();
     return client.rotate(leaseId, parsed.orientation);
@@ -566,6 +576,7 @@ export class McpSession {
   #announceLeaseLost(notice: LeaseLostNotice): void {
     if (this.#announcedLost.has(notice.leaseId)) return;
     this.#announcedLost.add(notice.leaseId);
+    if (notice.reason === "idle") this.#idleEndedLeaseId = notice.leaseId;
     // why: Capped: a long-lived session that loses many leases must not accumulate their ids
     // forever. A `Set` keeps insertion order, so this drops the oldest -- whose duplicate
     // push, if it were ever coming, arrived long ago.
