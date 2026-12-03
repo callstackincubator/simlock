@@ -33,7 +33,7 @@ import {
   sweepWriteLeftovers,
   toDriverDevice,
 } from "../core/index.js";
-import { createLeasing } from "../leasing/index.js";
+import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
@@ -316,6 +316,8 @@ export async function composeWorker(
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
+  // why: the same delay for the use port: a module holds it from its creation, and a call before leasing exists acted on no lease.
+  let leaseUseOf: LeaseUse | undefined;
   const catalog = new DriverCatalog(drivers);
   const leaseInputs = createLeaseInputs({
     openInput: (platform, device, signal) => catalog.openInput(platform, device, signal),
@@ -355,6 +357,10 @@ export async function composeWorker(
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
       inputs: leaseInputs,
+      leaseUse: {
+        hold: (leaseId) => leaseUseOf?.hold(leaseId) ?? (() => undefined),
+        touch: (leaseId) => leaseUseOf?.touch(leaseId),
+      },
       screens: catalog,
       tcpProbe,
     },
@@ -401,6 +407,7 @@ export async function composeWorker(
     modelPreferences,
   });
   cancelPendingRequest = (requesterId) => leasing.cancelPending(requesterId);
+  leaseUseOf = leasing.use;
   // why: Core declared ports only leasing can implement; this is the one place they are handed over,
   // before any request is admitted (ADR 0018 §2).
   core.connect(leasing.corePorts);

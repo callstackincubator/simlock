@@ -6,6 +6,7 @@ export function createWorker(ctx: WorkerContext<InputModuleConfig>): WorkerModul
   const input = createWorkerInput({
     clock: ctx.clock,
     inputs: ctx.inputs,
+    leaseUse: ctx.leaseUse,
     logger: ctx.logger,
     name: ctx.name,
     registry: ctx.registry,

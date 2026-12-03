@@ -435,51 +435,60 @@ describe("CLI: lease pushes and exit codes (own logic, not the dispatcher's)", (
 });
 
 describe("CLI: holder renew and release (ADR 0004 §2)", () => {
-  it("stops renewing when the lease is lost, and still does not re-release it", async () => {
-    const clock = new FakeClock(0);
-    const output = outputCapture();
-    let leaseLostListener:
-      | ((push: { leaseId: string; deviceId: string; reason: string }) => void)
-      | undefined;
-    let renewed = 0;
-    let released = false;
-    const client = fakeClient({
-      onLeaseLost: (listener) => {
-        leaseLostListener = listener;
-        return () => {};
-      },
-      renewLease: (input) => {
-        renewed += 1;
-        return Promise.resolve({
-          deviceId: "dev_1",
-          grantedAt: 0,
-          id: input.leaseId,
-          ownerId: "test-requester",
-          requesterId: "test-requester",
-          lastRenewedAt: 0,
-          idChosenByRequester: false,
-          ttlMs: 60_000,
-          ttlDeadline: clock.now() + 60_000,
-        });
-      },
-      releaseLease: () => {
-        released = true;
-        return Promise.resolve({ leaseId: "lse_1" });
-      },
-    });
-    const runPromise = runCli(
-      ["lease", "--platform", "ios", "--device", "iPhone 17 Pro"],
-      output.environmentWith({ clock, connectAdmin: async () => client }),
-    );
-    await settle();
-    leaseLostListener?.({ deviceId: "dev_1", leaseId: "lse_1", reason: "ttl-backstop" });
+  it.each(["ttl-backstop", "idle"])(
+    "stops renewing when the lease is lost for reason %s, reports that reason, and still does not re-release it",
+    async (reason) => {
+      const clock = new FakeClock(0);
+      const output = outputCapture();
+      let leaseLostListener:
+        | ((push: { leaseId: string; deviceId: string; reason: string }) => void)
+        | undefined;
+      let renewed = 0;
+      let released = false;
+      const client = fakeClient({
+        onLeaseLost: (listener) => {
+          leaseLostListener = listener;
+          return () => {};
+        },
+        renewLease: (input) => {
+          renewed += 1;
+          return Promise.resolve({
+            deviceId: "dev_1",
+            grantedAt: 0,
+            id: input.leaseId,
+            ownerId: "test-requester",
+            requesterId: "test-requester",
+            lastRenewedAt: 0,
+            idChosenByRequester: false,
+            ttlMs: 60_000,
+            ttlDeadline: clock.now() + 60_000,
+          });
+        },
+        releaseLease: () => {
+          released = true;
+          return Promise.resolve({ leaseId: "lse_1" });
+        },
+      });
+      const runPromise = runCli(
+        ["lease", "--platform", "ios", "--device", "iPhone 17 Pro"],
+        output.environmentWith({ clock, connectAdmin: async () => client }),
+      );
+      await settle();
+      leaseLostListener?.({ deviceId: "dev_1", leaseId: "lse_1", reason });
 
-    expect(await runPromise).toBe(14);
-    expect(released).toBe(false);
-    expect(clock.pendingTimerCount).toBe(0);
-    clock.advance(600_000);
-    expect(renewed).toBe(0);
-  });
+      expect(await runPromise).toBe(14);
+      expect(
+        output.stderr
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as Record<string, unknown>),
+      ).toContainEqual({ push: "lease-lost", deviceId: "dev_1", leaseId: "lse_1", reason });
+      expect(released).toBe(false);
+      expect(clock.pendingTimerCount).toBe(0);
+      clock.advance(600_000);
+      expect(renewed).toBe(0);
+    },
+  );
 });
 
 describe("simlock list --requests", () => {

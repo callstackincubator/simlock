@@ -57,6 +57,7 @@ export type AcquisitionWorkflowOptions = Pick<
   | "queue"
   | "quarantine"
   | "registry"
+  | "warmPoolEnabled"
 > & {
   readonly admission: AcquisitionAdmission;
   readonly gates: AcquisitionGates;
@@ -382,8 +383,7 @@ export class AcquisitionWorkflow {
 
     if (this.refuseUnderHold(waiter)) return undefined;
     this.followBaseline(waiter);
-    const head = this.options.queue.head;
-    if (head !== undefined && head !== waiter) {
+    if (this.isBehindLine(waiter)) {
       const reason = "behind-earlier-request";
       return waiter.options.noWait ? { kind: "no-capacity", reason } : { kind: "wait", reason };
     }
@@ -396,6 +396,13 @@ export class AcquisitionWorkflow {
       classOf: waiter.classOf,
       rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
     });
+  }
+
+  /** why: with the pool on a request behind the head waits; a `noWait` request never overtakes a waiting one, pool or not, so a gateway's dispatch does not jump a worker's local line (ADR 0101 §3). */
+  isBehindLine(waiter: AcquisitionWaiter): boolean {
+    const head = this.options.queue.head;
+    if (head === undefined || head === waiter) return false;
+    return this.options.warmPoolEnabled || waiter.options.noWait === true;
   }
 
   /** why: a save between two decisions makes the baseline's newest version the one a waiting request gets (ADR 0061 §5), so each decision plans against the version current at that moment. */
@@ -714,10 +721,20 @@ export class AcquisitionWorkflow {
     this.#planAgain.add(waiter);
   }
 
+  /** why: with the pool on only the head of the virtual line plans; with it off every queued virtual request does, in line order, and `decisions.run` serves the drives in the order made (ADR 0101 §3). */
+  nextToPlan(): readonly AcquisitionWaiter[] {
+    if (this.options.warmPoolEnabled) {
+      const head = this.options.queue.head as AcquisitionWaiter | undefined;
+      return head !== undefined && head.state === "queued" ? [head] : [];
+    }
+    return (this.options.queue.pending() as readonly AcquisitionWaiter[]).filter(
+      (waiter) => lineOf(waiter.request) === "virtual" && waiter.state === "queued",
+    );
+  }
+
   wakeQueue(): void {
     void this.options.decisions.run(async () => {
-      const next = this.options.queue.head as AcquisitionWaiter | undefined;
-      if (next !== undefined && next.state === "queued") this.track(this.drive(next));
+      for (const next of this.nextToPlan()) this.track(this.drive(next));
       for (const waiter of this.options.queue.pending() as readonly AcquisitionWaiter[]) {
         if (lineOf(waiter.request) === "physical") {
           this.track(this.drive(waiter));

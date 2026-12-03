@@ -81,7 +81,7 @@ describe("loadConfig", () => {
       downloads: { policy: "on-request", acceptAndroidLicenses: false, timeoutMs: 1_200_000 },
       http: { enabled: true, host: "127.0.0.1", port: 4701 },
       warmPool: {
-        enabled: true,
+        enabled: false,
         learn: true,
         maxConcurrentBoots: 2,
         reserveRunning: { android: 0, ios: 0 },

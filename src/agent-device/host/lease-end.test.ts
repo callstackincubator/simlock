@@ -114,6 +114,7 @@ describe("the host's lease-end participant and recording wrapper", () => {
     expect(fake.rpcRequests("agent_device.lease.release")[0]?.params).toEqual({
       ...scope,
       leaseId: hex(1),
+      session: `${tenant}:lease`,
       tenantId: tenant,
     });
     expect(record.get(hex(1))).toBeUndefined();

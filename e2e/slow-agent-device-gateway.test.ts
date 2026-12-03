@@ -148,6 +148,7 @@ function defineSuite(target: Target): void {
         capacity: {
           config: { limits: { [platform]: { maxDevices: 1, maxRunning: 1 } } },
         },
+        warmPool: { enabled: true },
       },
     });
     sharedEnvs.add(worker);

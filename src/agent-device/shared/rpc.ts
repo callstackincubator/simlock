@@ -1,7 +1,12 @@
+import { FRONT_PREFIX } from "./paths.js";
 import { readReleaseScope } from "./release-scope.js";
 
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
 const LEASE_ID = /^[0-9a-f]{32}$/;
+
+export function isRpcCall(request: Request): boolean {
+  return request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
+}
 
 export function leaseIdOf(value: unknown): string | undefined {
   return typeof value === "string" && LEASE_ID.test(value) ? value : undefined;

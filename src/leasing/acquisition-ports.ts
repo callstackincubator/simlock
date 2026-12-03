@@ -52,6 +52,7 @@ export type AcquisitionQueue = Pick<
   | "markProcessing"
   | "notifyProgress"
   | "pending"
+  | "positionOf"
   | "physicalDepth"
   | "reject"
   | "resolve"
@@ -88,4 +89,6 @@ export interface LeaseAcquisitionCoordinatorOptions {
   readonly logger?: Logger;
   readonly requests: Pick<LeaseRequestBook<LeaseGrant>, "admit" | "holdsLeaseId" | "replay">;
   readonly maxPerRequester?: MaxPerRequester;
+  /** why: with the pool on only the head of the virtual line plans; with it off every waiting request does (ADR 0101 §3). */
+  readonly warmPoolEnabled: boolean;
 }

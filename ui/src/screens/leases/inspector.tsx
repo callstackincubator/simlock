@@ -98,6 +98,7 @@ function InspectorBody(props: {
             </div>
             <div className="muted lease-clock-note">
               {lease.ttl === undefined ? "" : `of ${lease.ttl} · `}renewed {lease.renewed}
+              {lease.useLine === undefined ? "" : ` · ${lease.useLine}`}
             </div>
           </div>
         </div>

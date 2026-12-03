@@ -196,6 +196,8 @@ export async function createHarness(
     readonly processRunner?: ProcessRunner;
     // why: the running config's `idle` and `diskPressure` are live holders and `settings.set` is wired over a memory file, as a worker's start does (ADR 0099 §3), so a test saves a live key and sees the engine and the reaper use it.
     readonly liveSettings?: boolean;
+    // why: the warm pool is off by default (ADR 0101), so a test that needs it turns it on here.
+    readonly warmPool?: Partial<Config["warmPool"]>;
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
@@ -240,7 +242,11 @@ export async function createHarness(
         ? {}
         : { slimmableOsVersions: options.slimmableOsVersions }),
     });
-  const baseConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const defaultConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const baseConfig: Config =
+    options.warmPool === undefined
+      ? defaultConfig
+      : { ...defaultConfig, warmPool: { ...defaultConfig.warmPool, ...options.warmPool } };
   const live = options.liveSettings === true ? createLiveSettings(baseConfig) : undefined;
   const settingsFilesystem = new MemoryFilesystem();
   if (live !== undefined) await settingsFilesystem.mkdirp("/cfg");

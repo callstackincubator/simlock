@@ -29,7 +29,7 @@ export function oneOf<Allowed extends string>(
 // why: an enum from a relayed payload is one of the known values or absent, so a hostile worker cannot mint platform keys.
 export const PLATFORMS = ["ios", "android"] as const;
 export const SOURCES = ["warm", "booted", "provisioned"] as const;
-export const END_REASONS = ["explicit", "killed", "device-lost", "expired"] as const;
+export const END_REASONS = ["explicit", "killed", "device-lost", "expired", "idle"] as const;
 
 interface Spec {
   readonly platform: string | undefined;

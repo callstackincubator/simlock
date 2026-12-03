@@ -24,7 +24,7 @@ const WAITS = ["no-wait", "wait", 50, 300, 1_500] as const;
 const ADVANCES = [1, 20, 60, 150, 400, 1_200, 6_000] as const;
 const TURNS = [0, 1, 2, 5] as const;
 const DRIVER_STEPS = ["provision", "makeReady", "shutdown", "destroy"] as const;
-/** why: Android has room for one device, so an Android request at the head of the line can hold back an iOS one behind it. */
+/** why: Android has room for one device, so a waiting Android request can be refused while an iOS one behind it fits. */
 const MAX_DEVICES = { android: 1, ios: 2 } as const;
 const LEASE_TTL_MS = 5_000;
 const LATENCY_MS = { destroy: 60, makeReady: 200, provision: 100, shutdown: 40 };

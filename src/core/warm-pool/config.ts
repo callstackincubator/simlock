@@ -45,7 +45,7 @@ export interface WarmPoolConfig {
 export function defaultWarmPoolConfig(systemStats: SystemStats): WarmPoolConfig {
   return {
     baselineLearnAfter: DEFAULT_BASELINE_LEARN_AFTER,
-    enabled: true,
+    enabled: false,
     learn: true,
     maxConcurrentBoots: Math.max(1, Math.floor(systemStats.cpuCount() / 4)),
     refillDelayMs: DEFAULT_REFILL_DELAY_MS,
