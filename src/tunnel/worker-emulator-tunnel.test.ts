@@ -72,10 +72,11 @@ describe("a worker's tunnel socket with an emulator tunnel", () => {
 });
 
 describe("a worker's tunnel socket and the lease's idle clock", () => {
-  it("tells the worker a lease's device was used for the bytes of an emulator adb connection in either direction, and for no reverse's bytes, open socket or idle adb connection", async () => {
+  it("tells the worker a lease's device was used for the bytes of an emulator adb connection in either direction, and for no reverse's or forward tunnel's bytes, open socket or idle adb connection", async () => {
     const { deviceTcp, touched, worker } = await setup();
     deviceTcp.emulatorPortsListening.add("adb");
     deviceTcp.listening.add(5173);
+    deviceTcp.listening.add(9229);
     const socket = await attach(worker);
     socket.receive(
       frame(
@@ -85,6 +86,7 @@ describe("a worker's tunnel socket and the lease's idle clock", () => {
           tunnels: [
             { kind: "emulator", emulatorPort: "adb" },
             { kind: "reverse", devicePort: 5173 },
+            { kind: "forward", devicePort: 9229 },
           ],
         }),
       ),
@@ -110,6 +112,19 @@ describe("a worker's tunnel socket and the lease's idle clock", () => {
     await vi.waitFor(() => expect(metro.writtenText()).toBe("to the app"));
     await vi.waitFor(() =>
       expect(frames(socket).at(-1)).toEqual({ body: "from the app", conn: 1, tag: 0x03 }),
+    );
+    expect(touched).toEqual(["L-1", "L-1"]);
+
+    socket.receive(frame(0x02, 4, JSON.stringify({ kind: "forward", devicePort: 9229 })));
+    await vi.waitFor(() =>
+      expect(deviceTcp.connections.some((open) => open.devicePort === 9229)).toBe(true),
+    );
+    const debugger9229 = deviceTcp.connections.find((open) => open.devicePort === 9229)!.peer;
+    socket.receive(frame(0x03, 4, "to the device"));
+    await vi.waitFor(() => expect(debugger9229.writtenText()).toBe("to the device"));
+    debugger9229.send("from the device");
+    await vi.waitFor(() =>
+      expect(frames(socket).at(-1)).toEqual({ body: "from the device", conn: 4, tag: 0x03 }),
     );
     expect(touched).toEqual(["L-1", "L-1"]);
   });

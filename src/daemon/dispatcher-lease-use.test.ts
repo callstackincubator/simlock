@@ -168,7 +168,7 @@ describe("Dispatcher: use of a lease's device", () => {
       expect(record).toMatchObject({ idleDeadline: null, inUse: false, lastUsedAt: null });
     }
   });
-  it("a local passthrough holds the requester's leases until the connection closes", async () => {
+  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed", async () => {
     const runner = new ScriptedProcessRunner([]);
     const built = await buildDispatcher({
       extraDrivers: [
@@ -241,6 +241,13 @@ describe("Dispatcher: use of a lease's device", () => {
     ).rejects.toBeInstanceOf(PassthroughRefusedError);
     await advance(IDLE_LIMIT);
     expect(aliveIds()).not.toContain(refused);
+
+    const closedFirst = await lease("agent-e", "ios");
+    const alreadyClosed = new AbortController();
+    alreadyClosed.abort();
+    await pass(alreadyClosed, { requesterId: "agent-e" });
+    await advance(IDLE_LIMIT);
+    expect(aliveIds()).not.toContain(closedFirst);
 
     await expect(pass(new AbortController(), { requesterId: "bad\u0001id" })).rejects.toMatchObject(
       { code: "BAD_REQUEST" },

@@ -68,7 +68,7 @@ Every lease record shows `lastUsedAt` (`null` until a first use), `idleDeadline`
 | Expired | Nobody renewed it before its deadline. |
 | Lost | An operator ran `simlock release --all` or `simlock nuke`, or the device stopped and could not be brought back, or a phone was unplugged for too long. |
 
-A held `simlock lease` reports the end on stderr as a `lease-lost` line and exits with code 14. Its `reason` is `expired`, `killed` (an operator ended it) or `device-lost`. Stop using the device and request a new lease.
+A held `simlock lease` reports the end on stderr as a `lease-lost` line and exits with code 14. Its `reason` is `expired`, `killed` (an operator ended it), `idle` (its device went unused) or `device-lost`. Stop using the device and request a new lease.
 
 ## What happens to the device afterwards
 

@@ -17,7 +17,7 @@ async function after(harness: Harness, ms: number): Promise<void> {
 }
 
 describe("createLeasing idle leases", () => {
-  it("ends a renewed but unused lease as idle at the idle limit, and only then", async () => {
+  it("ends a renewed but unused lease as idle at the idle limit, and only then, even when the end waited for the decision lock while the device was used, and never after leasing is disposed", async () => {
     const unused = await createHarness({ lease: { defaultTtlMs: 4_000, idleAfterMs: 1_800 } });
     const granted = await unused.engine.request(request, asking);
     await after(unused, 1_000);
@@ -33,6 +33,25 @@ describe("createLeasing idle leases", () => {
       ownerId: "agent-1",
       reason: "idle",
     });
+
+    for (const use of ["touch", "hold"] as const) {
+      const racing = await createHarness({
+        lease: { defaultTtlMs: 4_000_000, idleAfterMs: 1_800 },
+      });
+      const held = await racing.engine.request(request, asking);
+      let openLock = (): void => undefined;
+      const locked = racing.decisions.run(
+        () => new Promise<void>((resolve) => void (openLock = resolve)),
+      );
+      await after(racing, 1_800);
+      if (use === "touch") racing.engine.use.touch(held.lease.id);
+      else racing.engine.use.hold(held.lease.id);
+      openLock();
+      await locked;
+      await flush();
+      expect(racing.registry.snapshot.leases, use).toHaveLength(1);
+      expect(endings(racing), use).toEqual([]);
+    }
 
     const off = await createHarness({ lease: { defaultTtlMs: 10_000_000, idleAfterMs: 0 } });
     await off.engine.request(request, asking);
@@ -51,6 +70,13 @@ describe("createLeasing idle leases", () => {
     await released.engine.release(early.lease.id, "explicit");
     await after(released, 5_000);
     expect(endings(released)).toEqual([["lease.released", "explicit"]]);
+    expect(released.engine.use.read(early.lease.id)).toBeUndefined();
+
+    const disposed = await createHarness({ lease: { defaultTtlMs: 4_000, idleAfterMs: 1_800 } });
+    await disposed.engine.request(request, asking);
+    disposed.engine.dispose();
+    await after(disposed, 1_800);
+    expect(endings(disposed)).toEqual([]);
 
     const before = await createHarness({ lease: { defaultTtlMs: 4_000_000, idleAfterMs: 1_800 } });
     await before.engine.request(request, asking);
