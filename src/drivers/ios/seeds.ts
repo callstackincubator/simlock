@@ -29,6 +29,7 @@ import {
   type SourceRow,
 } from "./source-data.js";
 
+import { appDatabaseFits, writeAppDatabaseChecksum } from "./app-database.js";
 import { recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
 
 import { type SimctlCatalog } from "./simctl-parse.js";
@@ -46,7 +47,6 @@ const IOS_IDLE_CORES = 0.15;
 const IDLE_POLL_MS = 2_000;
 
 const LAUNCH_SERVICES_DATABASE = /^com\.apple\.LaunchServices-.*\.csstore$/;
-const LAUNCH_SERVICES_PATH = /^data\/var\/db\/lsd\/com\.apple\.LaunchServices-[^/]*\.csstore$/;
 
 type QuickSeed = SourceRow & {
   readonly lineage: readonly string[];
@@ -428,7 +428,7 @@ export class Seeds {
     };
   }
 
-  /** why: a provision and a settle copy a seed the same way: in the seed's turn, marked, with its LaunchServices database dropped and its lineage swapped to its own UDID before its first boot. */
+  /** why: a provision and a settle copy a seed the same way: in the seed's turn, marked, its app database kept or dropped and its lineage swapped to its own UDID before its first boot. */
   async #cloneCopy(
     seed: ReadySeed,
     name: string,
@@ -451,8 +451,9 @@ export class Seeds {
 
     try {
       await this.#marks.writeMark(udid);
-      await this.#dropLaunchServicesDatabase(this.#deviceRoot, udid);
+      const kept = await this.#keepAppDatabases(udid, cloned.files);
       if (seed.lineage !== undefined) await this.#swapLineage(cloned.files, seed.lineage, udid);
+      for (const path of kept) await writeAppDatabaseChecksum(this.#filesystem, path);
     } catch (error: unknown) {
       // why: a clone whose mark or database drop failed is not a device Simlock hands out, and
       // in Xcode's set an unmarked one would never be listed, reclaimed or deleted again.
@@ -741,16 +742,34 @@ export class Seeds {
     udid: string,
   ): Promise<void> {
     const started = this.#clock.now();
-    const counts = await swapCopyFiles(
-      this.#filesystem,
-      join(this.#deviceRoot, udid),
-      // why: the copy's LaunchServices database was dropped just before, so a seed that recorded one has nothing of it left to swap.
-      recorded.filter((file) => !LAUNCH_SERVICES_PATH.test(file.relativePath)),
-      { lineage, own: udid },
-    );
+    const counts = await swapCopyFiles(this.#filesystem, join(this.#deviceRoot, udid), recorded, {
+      lineage,
+      own: udid,
+    });
     this.#logger?.debug(
       `swapped ${String(counts.files)} files and ${String(counts.links)} links in ${String(this.#clock.now() - started)} ms for ${udid}; ${String(counts.unreadable)} unreadable, ${String(counts.missing)} missing`,
     );
+  }
+
+  /**
+   * why: ADR 0104 §1: a copy keeps the app database its source recorded when the checksum rule fits
+   * it, so the simulator does not rebuild it at boot; any other is deleted before the first boot
+   * (ADR 0061 §3). Answers the paths kept, whose checksum is written after the swap.
+   */
+  async #keepAppDatabases(udid: string, recorded: readonly SourceFile[]): Promise<string[]> {
+    const folder = join(this.#deviceRoot, udid, "data", "var", "db", "lsd");
+    if (!(await this.#filesystem.exists(folder))) return [];
+    const kept: string[] = [];
+    for (const entry of await this.#filesystem.readdir(folder)) {
+      if (!LAUNCH_SERVICES_DATABASE.test(entry)) continue;
+      const path = join(folder, entry);
+      const listed = recorded.some(
+        (file) => file.kind === "file" && file.relativePath === `data/var/db/lsd/${entry}`,
+      );
+      if (listed && (await appDatabaseFits(this.#filesystem, path))) kept.push(path);
+      else await this.#filesystem.rm(path);
+    }
+    return kept;
   }
 
   #recordFiles(udid: string, lineage: readonly string[]): ReturnType<typeof recordLineageFiles> {
