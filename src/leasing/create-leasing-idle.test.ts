@@ -67,5 +67,30 @@ describe("createLeasing idle leases", () => {
     await after(restarted, 1);
     expect(restarted.registry.snapshot.leases).toHaveLength(0);
     expect(endings(restarted)).toEqual([["lease.released", "idle"]]);
+
+    const physical = await createHarness({ lease: { defaultTtlMs: 4_000, idleAfterMs: 1_800 } });
+    const iPhone = await physical.registry.enrollPhysical({
+      apps: [],
+      class: "phone",
+      driverDeviceId: "00008110-PHONE",
+      model: "iPhone 15 Pro",
+      osVersion: "18.4",
+      platform: "ios",
+    });
+    physical.driver.setPhysicalPresence("00008110-PHONE", true);
+    await physical.engine.request(
+      { model: "iPhone 15 Pro", physical: true, platform: "ios" },
+      asking,
+    );
+    await after(physical, 1_799);
+    expect(physical.registry.snapshot.leases).toHaveLength(1);
+    await after(physical, 1);
+    expect(physical.registry.snapshot.leases).toHaveLength(0);
+    expect(endings(physical)).toEqual([["lease.released", "idle"]]);
+    expect(
+      physical.registry.snapshot.devices.find((device) => device.id === iPhone.id),
+    ).toMatchObject({
+      state: "ready",
+    });
   });
 });
