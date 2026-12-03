@@ -71,7 +71,7 @@ interface SavedSettle {
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
   readonly clock: Clock;
-  /** why: I2 waits as long as I4 does (`ios.simulator.createTimeoutMs`). */
+  /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
   readonly createTimeoutMs: number;
   readonly slimBoot: SlimBoot;
   readonly database: SqliteDatabase;

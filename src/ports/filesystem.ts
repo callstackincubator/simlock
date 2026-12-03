@@ -173,7 +173,7 @@ async function createDirectory(directory: string, mode: number): Promise<boolean
   }
 }
 
-/** why: I3 (ADR 0104): 462 is `SYS_clonefileat` in the macOS SDK's `sys/syscall.h` and -2 is `AT_FDCWD`; exit 0 only when it made `$ARGV[1]` a clone of `$ARGV[0]`; every refusal exits 1 with no text. */
+/** why: 462 is `SYS_clonefileat` in the macOS SDK's `sys/syscall.h` and -2 is `AT_FDCWD`; exit 0 only when it made `$ARGV[1]` a clone of `$ARGV[0]`; every refusal exits 1 with no text. */
 const CLONE_SCRIPT = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)";
 
 export interface NodeFilesystemOptions {

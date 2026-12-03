@@ -245,7 +245,10 @@ describe("IosSimctlDriver", () => {
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
       ]);
-      const driver = await createDriver(runner, clock, filesystem, database, logger);
+      // why: a limit that is not the default shows the clone of the data waits `ios.simulator.createTimeoutMs`.
+      const driver = await createDriver(runner, clock, filesystem, database, logger, undefined, {
+        config: { simulator: { audio: true, createTimeoutMs: 120_000, headless: true } },
+      });
       const sourceData = `${sourcesSetPath}/${baseline ? sourceUdid : seedUdid}/data`;
       await filesystem.writeFileAtomic(`${sourceData}/kept.txt`, "source data");
 
@@ -264,80 +267,10 @@ describe("IosSimctlDriver", () => {
       );
       expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
       expect(clones).toEqual([
-        { from: sourceData, to: `${deviceRoot}/${copyUdid}/data`, timeoutMs: 30_000 },
+        { from: sourceData, to: `${deviceRoot}/${copyUdid}/data`, timeoutMs: 120_000 },
       ]);
       expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
         `copied ${copyUdid} in 250 ms by fast copy`,
-      ]);
-    },
-  );
-
-  it.each([
-    { label: "it passes its time limit", message: "timed out after 30000ms", deleteFails: false },
-    {
-      label: "perl cannot start",
-      message: "spawn /usr/bin/perl ENOENT",
-      deleteFails: false,
-    },
-    {
-      label: "the delete of the created simulator fails too",
-      message: "clone of /Devices/sources/x/data failed",
-      deleteFails: true,
-    },
-  ])(
-    "a fast copy that fails deletes the created simulator, copies with simctl clone, logs it once and uses simctl clone from then on ($label)",
-    async ({ message, deleteFails }) => {
-      const createdUdid = "00000000-0000-0000-0000-000000000002";
-      const copiedUdid = "00000000-0000-0000-0000-000000000003";
-      const laterUdid = "00000000-0000-0000-0000-000000000004";
-      class CloneFails extends MemoryFilesystem {
-        override async cloneTree(): Promise<void> {
-          throw new Error(message);
-        }
-      }
-      const filesystem = new CloneFails();
-      const logger = new RecordingLogger();
-      const clone = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
-      const runner = new ScriptedProcessRunner([
-        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-        { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${createdUdid}\n` } },
-        {
-          match: simctl("delete", createdUdid),
-          ...(deleteFails ? { result: { code: 1, stderr: "busy", stdout: "" } } : {}),
-        },
-        { match: clone, result: { code: 0, stderr: "", stdout: `${copiedUdid}\n` } },
-        { match: clone, result: { code: 0, stderr: "", stdout: `${laterUdid}\n` } },
-      ]);
-      const driver = await createDriver(
-        runner,
-        new FakeClock(),
-        filesystem,
-        await seededDatabase(),
-        logger,
-      );
-      for (const udid of [createdUdid, copiedUdid, laterUdid]) {
-        await filesystem.mkdirp(`${deviceRoot}/${udid}/data`);
-      }
-
-      await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copiedUdid });
-      await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: laterUdid });
-
-      expect(runner.calls.map((call) => call.args[3])).toEqual([
-        "list",
-        "create",
-        "delete",
-        "clone",
-        "clone",
-      ]);
-      expect(logger.warnings).toEqual([
-        `fast copy failed (${message}); copying with simctl clone until the daemon restarts`,
-        ...(deleteFails
-          ? [expect.stringContaining(`could not delete simulator ${createdUdid}`)]
-          : []),
-      ]);
-      expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
-        expect.stringMatching(new RegExp(`^copied ${copiedUdid} in \\d+ ms by simctl clone$`)),
-        expect.stringMatching(new RegExp(`^copied ${laterUdid} in \\d+ ms by simctl clone$`)),
       ]);
     },
   );

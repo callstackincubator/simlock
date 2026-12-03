@@ -94,9 +94,9 @@ export interface ReadySeed {
   readonly runtimeBuild: string | undefined;
   readonly lineage: readonly string[] | undefined;
   readonly settled: boolean;
-  /** why: S1 (ADR 0104 §4): false on a source saved before sources kept their app database. */
+  /** why: false on a source saved before sources kept their app database. */
   readonly keepsDatabase: boolean;
-  /** why: B7: the copy is made with `simctl create` of the source's own device type and runtime, not the request's. */
+  /** why: the copy is made with `simctl create` of the source's own device type and runtime, not the request's. */
   readonly deviceTypeId: string;
   readonly runtimeId: string;
 }
