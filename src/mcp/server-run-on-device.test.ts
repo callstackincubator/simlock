@@ -131,6 +131,69 @@ describe("MCP run_on_device without a lease", () => {
   });
 });
 
+describe("MCP after a lease ends idle", () => {
+  it("shows last use and idle end in lease_status, and after reason idle the next tool that needs the lease says why, until a new lease", async () => {
+    const client = new FakeSimlockClient();
+    const grant = sampleGrant();
+    client.requestLeaseImpl = () => Promise.resolve(grant);
+    client.releaseLeaseImpl = (input) => Promise.resolve({ leaseId: input.leaseId });
+    client.execImpl = () => Promise.resolve({ exitCode: 0 });
+    client.rotateImpl = (leaseId, orientation) => Promise.resolve({ leaseId, orientation });
+    client.listLeasesImpl = () =>
+      Promise.resolve({
+        leases: [
+          {
+            ...grant.lease,
+            deviceId: grant.device.id,
+            idleDeadline: 2_000_000,
+            lastUsedAt: 1_000_000,
+          },
+        ],
+      });
+    const { mcpClient, close } = await connectedServer(client);
+    const noLease = {
+      code: "NO_LEASE",
+      message: "This MCP session holds no lease. Call lease_simulator first.",
+    };
+    const idle = {
+      code: "NO_LEASE",
+      message:
+        "Lease lease-1 ended: its device was not used for the worker's idle limit. Call lease_simulator to lease a device again.",
+    };
+    const tools = [
+      () => call(mcpClient, "run_on_device", { args: [], tool: "simctl" }),
+      () => call(mcpClient, "rotate_device", { orientation: "left" }),
+    ];
+    const lease = () =>
+      call(mcpClient, "lease_simulator", { model: "iPhone 17 Pro", platform: "ios" });
+    try {
+      await lease();
+      expect((await call(mcpClient, "lease_status", {})).structuredContent).toMatchObject({
+        held: true,
+        idleDeadline: 2_000_000,
+        lastUsedAt: 1_000_000,
+      });
+
+      client.emitLeaseLost({ deviceId: "SIM-1", leaseId: "lease-1", reason: "idle" });
+      for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(idle);
+
+      await lease();
+      for (const tool of tools) expect((await tool()).isError).not.toBe(true);
+      await call(mcpClient, "release_simulator", { leaseId: "lease-1" });
+      for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
+
+      client.emitLeaseLost({ deviceId: "SIM-9", leaseId: "lease-detached", reason: "idle" });
+      for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
+
+      await lease();
+      client.emitLeaseLost({ deviceId: "SIM-1", leaseId: "lease-1", reason: "expired" });
+      for (const tool of tools) expect(JSON.parse(text(await tool()))).toEqual(noLease);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe("MCP run_on_device daemon errors", () => {
   it("comes back as isError with the daemon's code and message", async () => {
     const client = new FakeSimlockClient();
