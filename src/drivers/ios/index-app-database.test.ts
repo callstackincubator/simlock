@@ -170,7 +170,11 @@ describe("IosSimctlDriver copy keeps its app database", () => {
       },
       {
         name: "recorded length under 100",
-        bytes: appDatabaseBytes(body, { length: 99 }),
+        // why: its checksum is the one an empty body gives, so only the length keeps the rule from fitting it.
+        bytes: appDatabaseBytes(body, {
+          checksum: appDatabaseChecksum(new Uint8Array()),
+          length: 99,
+        }),
         files: listed,
         reason: unknown,
       },
