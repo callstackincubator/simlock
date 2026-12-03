@@ -35,6 +35,11 @@ export class LeaseIdleClock {
     this.#arm(leaseId, entry);
   }
 
+  /** why: ADR 0094 §5: nothing about use is stored, so a start gives every restored lease a full limit. */
+  restore(leases: readonly { readonly id: string }[]): void {
+    for (const lease of leases) this.start(lease.id);
+  }
+
   stop(leaseId: string): void {
     const entry = this.#entries.get(leaseId);
     if (entry === undefined) return;

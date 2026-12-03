@@ -210,6 +210,7 @@ export class LeaseLifecycle {
    * prove a holder is dead, so a lease whose device is running is kept, and one whose deadline
    * passed while no daemon ran expires here. */
   restoreExpiryTimers(): Promise<void> {
+    this.options.idleClock?.restore(this.options.registry.snapshot.leases);
     return this.options.expiryScheduler.restore(this.options.registry.snapshot.leases);
   }
 }
