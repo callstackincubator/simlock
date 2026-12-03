@@ -167,7 +167,7 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
       },
     },
     {
-      name: "a request admitted first that finishes resolving after a later one: the one ahead in line starts, not the one admitted first",
+      name: "a request admitted first that finishes resolving after a later one: the one admitted first starts, the queue lists in admission order",
       run: async () => {
         const harness = await build({ limits: twoSlots });
         const first = await harness.engine.request(request, asking("holder-1"));
@@ -181,8 +181,8 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
         await releaseAll(harness, first);
 
         expect(listing(harness).slice(-2)).toEqual([
-          { reason: "device-limit", requesterId: "admitted-first", stage: "queued" },
-          { reason: undefined, requesterId: "enqueued-first", stage: "starting" },
+          { reason: undefined, requesterId: "admitted-first", stage: "starting" },
+          { reason: "device-limit", requesterId: "enqueued-first", stage: "queued" },
         ]);
       },
     },

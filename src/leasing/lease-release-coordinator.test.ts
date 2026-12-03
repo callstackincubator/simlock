@@ -113,6 +113,7 @@ describe("LeaseReleaseCoordinator", () => {
     ["explicit", "lease.released"],
     ["killed", "lease.released"],
     ["expired", "lease.expired"],
+    ["idle", "lease.released"],
   ] as const)("commits %s release attribution before warm reclaim", async (reason, event) => {
     const harness = await createHarness();
     const granted = await grant(harness);
@@ -122,6 +123,7 @@ describe("LeaseReleaseCoordinator", () => {
     });
 
     if (reason === "expired") await harness.coordinator.expire(granted.lease.id);
+    else if (reason === "idle") await harness.coordinator.releaseIdle(granted.lease.id, () => true);
     else await harness.coordinator.release(granted.lease.id, reason);
     await harness.coordinator.settleBackgroundReclaims();
 

@@ -47,13 +47,19 @@ export interface ModuleFinding {
   readonly advisory?: true;
 }
 
+// why: the one way a module tells the worker that a call acted on a leased device (ADR 0094 §2); a by-shape copy of leasing's `LeaseUse`.
+export interface ModuleLeaseUse {
+  touch(leaseId: string): void;
+  hold(leaseId: string): () => void;
+}
+
 export interface ModuleEndedLease {
   readonly leaseId: string;
   readonly ownerId: string;
   readonly deviceId: string;
   readonly platform: Platform;
   readonly grantedAt: number;
-  readonly reason: "explicit" | "killed" | "expired" | "device-lost";
+  readonly reason: "explicit" | "killed" | "expired" | "device-lost" | "idle";
 }
 
 export interface ModuleLeaseEndParticipant {
@@ -262,6 +268,7 @@ export interface WorkerContext<C> {
   readonly registry: ModuleRegistryView;
   readonly screens: ModuleScreens;
   readonly inputs: ModuleInputs;
+  readonly leaseUse: ModuleLeaseUse;
   readonly deviceTcp: ModuleDeviceTcp;
   cancelPending(requesterId: string): Promise<unknown>;
   readonly events: {

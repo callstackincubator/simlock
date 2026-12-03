@@ -128,6 +128,36 @@ describe("the device's streaming page", () => {
     expect(callsTo("GET", STREAM)).toHaveLength(1);
   });
 
+  it.each<{ name: string; over: Parameters<typeof lease>[0]; shown: string | undefined }>([
+    {
+      name: "used, the idle end nearer than the TTL",
+      over: { idleDeadline: NOW + 60_000, lastUsedAt: NOW - 45_000 },
+      shown: "used 45 s ago · idle end in 01:00, before the TTL",
+    },
+    {
+      name: "never used, the TTL nearer than the idle end",
+      over: { idleDeadline: NOW + 1_200_000 },
+      shown: "never used · idle end in 20:00",
+    },
+    { name: "in use", over: { inUse: true, lastUsedAt: NOW - 1_000 }, shown: "in use" },
+    { name: "limit off", over: {}, shown: undefined },
+  ])(
+    "the Holder card says when the device was last used and when the lease ends idle: $name",
+    async ({ over, shown }) => {
+      renderConsole({
+        mode: "worker",
+        path: PAGE,
+        routes: routes(host("leased", { leases: [lease(over)] })),
+      });
+
+      const holder = await screen.findByRole("region", { name: "Holder" });
+
+      expect(holder).toHaveTextContent("renewed 1 min ago");
+      if (shown === undefined) expect(holder).not.toHaveTextContent(/used|in use|idle end/);
+      else expect(holder).toHaveTextContent(shown);
+    },
+  );
+
   it("keeps its one stream while the tab is hidden, and closes it on a switch to another device and on sign-out", async () => {
     const SECOND = "/v1/stream/workers/wrk_1/devices/dev_2";
     const two = worker({

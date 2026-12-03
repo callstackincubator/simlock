@@ -5,6 +5,7 @@ import {
   failure,
   frontReply,
   isUnreachableAnswer,
+  leaseEndedIdle,
   leaseNotOpen,
   notAvailable,
   refusal,
@@ -25,7 +26,7 @@ import {
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
 import { attach, attachedEntry } from "./attach.js";
-import { relay, type FrontContext } from "./context.js";
+import { relay, simlockIdOf, type FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
@@ -196,6 +197,9 @@ async function routeCall(
   if (kind === "release") return release(context, identity, read, forwarded);
   const leaseId = heldLease(context, kind, read);
   if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
+  if (context.idleEnded?.has(simlockIdOf(context, leaseId)) === true) {
+    return frontReply(leaseEndedIdle(), read);
+  }
   return runCommand(context, request, identity, read, leaseId);
 }
 
@@ -206,7 +210,17 @@ async function runCommand(
   read: RpcRequest,
   leaseId: string,
 ): Promise<Response> {
-  const end = context.renewals.begin(context, leaseId, identity.principal, context.maxRunMs);
+  const endRenewals = context.renewals.begin(
+    context,
+    leaseId,
+    identity.principal,
+    context.maxRunMs,
+  );
+  const endUse = context.leaseUse?.hold(simlockIdOf(context, leaseId)) ?? (() => undefined);
+  const end = (): void => {
+    endRenewals();
+    endUse();
+  };
   request.signal.addEventListener("abort", end, { once: true });
   let response: Response;
   try {
@@ -224,7 +238,7 @@ async function runCommand(
 }
 
 // why: a command counts as running until its body has gone out, since the stream is what the CLI waits on.
-function untilBodyEnds(response: Response, end: () => void): Response {
+export function untilBodyEnds(response: Response, end: () => void): Response {
   if (response.body === null) {
     end();
     return response;

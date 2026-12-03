@@ -181,7 +181,7 @@ export const granted = (
 });
 export const released = (
   leaseId: string,
-  reason: "explicit" | "killed" | "device-lost" = "explicit",
+  reason: "explicit" | "killed" | "device-lost" | "idle" = "explicit",
 ) => ({
   deviceId: `dev-${leaseId}`,
   leaseId,
