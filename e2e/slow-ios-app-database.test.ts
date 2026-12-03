@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createGunzip } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { withDaemon } from "./helpers/index.js";
+import { waitFor, withDaemon } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 import { sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
 import { DEVICE_READY_MS } from "./helpers/wait.js";
@@ -91,6 +91,12 @@ async function keptSide(): Promise<{ env: TestEnv; keptStrings: Set<string> }> {
     expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
     if (!REBUILT.test(log)) return { env, keptStrings };
     console.log(`[ios-app-database] attempt ${attempt}: the kept side rebuilt`);
+    // why: one worker runs per user, so the next attempt's daemon starts only after this one is gone; `daemon stop` answers when the stop starts, so wait for its socket to go.
+    await env.cli(["daemon", "stop"]);
+    await waitFor(() => !existsSync(env.socketPath), {
+      label: "the rebuilt attempt's daemon stopped",
+      timeout: 60_000,
+    });
   }
   throw new Error(
     "none of three leases kept its app database, so there is no kept side to compare",
