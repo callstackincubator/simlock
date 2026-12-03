@@ -234,7 +234,7 @@ async function runCommand(
 }
 
 // why: a command counts as running until its body has gone out, since the stream is what the CLI waits on.
-function untilBodyEnds(response: Response, end: () => void): Response {
+export function untilBodyEnds(response: Response, end: () => void): Response {
   if (response.body === null) {
     end();
     return response;

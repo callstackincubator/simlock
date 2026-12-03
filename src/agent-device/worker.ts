@@ -30,9 +30,12 @@ import {
   type AgentDeviceFrontParts,
 } from "./front/edge-parts.js";
 import { ATTACH_HEADER } from "./shared/paths.js";
+import { classifyCall, isRpcCall, readRpcBody } from "./shared/rpc.js";
+import { untilBodyEnds } from "./front/front.js";
 import { frontReplyFor, notAvailable } from "./shared/replies.js";
 
 interface AgentDeviceEdgeParts extends AgentDeviceFrontParts {
+  readonly leaseUse: ModuleLeaseUse;
   readonly link: RoutedHostLink;
   // why: one participant per daemon; for each ended lease only the one whose record holds its scope sends a release.
   readonly leaseEnds: readonly AgentDeviceLeaseEnd[];
@@ -99,8 +102,30 @@ function agentDeviceRelayTarget(
     if (status.state === "unavailable") {
       return frontReplyFor(request, notAvailable(status.reason, status.retriable));
     }
-    return parts.link.forward(request, relayed, leaseId);
+    const endUse = await holdWhileCommand(parts.leaseUse, request, attached ?? leaseId);
+    let response: Response;
+    try {
+      response = await parts.link.forward(request, relayed, leaseId);
+    } catch (error) {
+      endUse();
+      throw error;
+    }
+    return untilBodyEnds(response, endUse);
   };
+}
+
+// why: a relayed call is classified as the front classifies a local one, since the worker runs no front rules for it: only a command on a lease acts on the device.
+async function holdWhileCommand(
+  leaseUse: ModuleLeaseUse,
+  request: Request,
+  leaseId: string | undefined,
+): Promise<() => void> {
+  if (leaseId === undefined || !isRpcCall(request)) return () => undefined;
+  const read = await readRpcBody(request.clone());
+  if (read.kind !== "request" || classifyCall(read.method, read.params) !== "command") {
+    return () => undefined;
+  }
+  return leaseUse.hold(leaseId);
 }
 
 function agentDeviceCapabilitySource(
