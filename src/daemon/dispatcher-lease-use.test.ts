@@ -15,11 +15,15 @@ const inputs: ModuleInputs = {
 } as unknown as ModuleInputs;
 
 describe("Dispatcher: use of a lease's device", () => {
-  async function leased(runner: ScriptedProcessRunner, execTimeoutMs = 30_000) {
+  async function leased(
+    runner: ScriptedProcessRunner,
+    execTimeoutMs = 30_000,
+    idleAfterMs = IDLE_LIMIT,
+  ) {
     const built = await buildDispatcher({
       exec: { timeoutMs: execTimeoutMs },
       inputs,
-      lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs: IDLE_LIMIT, maxTtlMs: 240 * MINUTE },
+      lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs, maxTtlMs: 240 * MINUTE },
       passthroughTool: "simctl",
       processRunner: runner,
     });
@@ -36,7 +40,31 @@ describe("Dispatcher: use of a lease's device", () => {
     };
     const exec = (args: readonly string[] = ["list", "devices"]) =>
       built.dispatcher.dispatch("device.exec", { args, leaseId, tool: "simctl" }, agent);
-    return { advance, alive, dispatcher: built.dispatcher, exec, leaseId };
+    const records = async () => {
+      const [get, list, listed, status, renewed] = await Promise.all([
+        built.dispatcher.dispatch("lease.get", { leaseId }, agent),
+        built.dispatcher.dispatch("lease.list", {}, agent),
+        built.dispatcher.dispatch("list.get", { kind: "leases" }, agent),
+        built.dispatcher.dispatch("status.get", {}, agent),
+        built.dispatcher.dispatch("lease.renew", { leaseId }, agent),
+      ]);
+      return [
+        (get as { lease: object }).lease,
+        (list as { leases: object[] }).leases[0],
+        (listed as object[])[0],
+        (status as { leases: object[] }).leases[0],
+        renewed,
+      ];
+    };
+    return {
+      advance,
+      alive,
+      dispatcher: built.dispatcher,
+      exec,
+      granted: (grant as { lease: object }).lease,
+      leaseId,
+      records,
+    };
   }
 
   it("device.exec and device.rotate restart the idle clock", async () => {
@@ -93,5 +121,48 @@ describe("Dispatcher: use of a lease's device", () => {
         agent,
       ),
     ).rejects.toBeInstanceOf(UnknownLeaseError);
+  });
+
+  it("answers every lease record with when the device was last used, when the idle clock ends the lease, and whether a command holds it", async () => {
+    const start = 1_000;
+    const runner = new ScriptedProcessRunner([
+      { match: command, result: { code: 0, stderr: "", stdout: "" } },
+    ]);
+    const { advance, exec, granted, records } = await leased(runner);
+
+    expect(granted).toMatchObject({
+      idleDeadline: start + IDLE_LIMIT,
+      inUse: false,
+      lastUsedAt: null,
+    });
+    await advance(10 * MINUTE);
+    for (const record of await records()) {
+      expect(record).toMatchObject({
+        idleDeadline: start + IDLE_LIMIT,
+        inUse: false,
+        lastUsedAt: null,
+      });
+    }
+
+    await exec();
+    for (const record of await records()) {
+      expect(record).toMatchObject({
+        idleDeadline: start + 10 * MINUTE + IDLE_LIMIT,
+        inUse: false,
+        lastUsedAt: start + 10 * MINUTE,
+      });
+    }
+
+    const running = await leased(new ScriptedProcessRunner([{ hangs: true, match: command }]));
+    void running.exec().catch(() => undefined);
+    await running.advance(0);
+    for (const record of await running.records()) {
+      expect(record).toMatchObject({ idleDeadline: null, inUse: true });
+    }
+
+    const off = await leased(runner, 30_000, 0);
+    for (const record of await off.records()) {
+      expect(record).toMatchObject({ idleDeadline: null, inUse: false, lastUsedAt: null });
+    }
   });
 });
