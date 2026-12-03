@@ -104,7 +104,14 @@ export const driverPassthrough = defineOperation({
   name: "driver.passthrough",
   role: "agent",
   effect: "read",
-  input: z.object({ args: z.array(z.string()), tool: z.string().min(1) }),
+  input: z.object({
+    // why: the daemon only resolves these into a command the caller runs itself; nothing here reads them into memory a bound would protect.
+    args: z.array(z.string()),
+    // why: ADR 0094 §2: the requester whose leases the command holds in use until the caller's connection closes.
+    requesterId: requesterIdSchema.optional(),
+    // why: an open string matched against the drivers' tool names, never stored.
+    tool: z.string().min(1),
+  }),
   output: passthroughCommandSchema,
 });
 

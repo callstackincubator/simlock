@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../core/testing.js";
 import { PassthroughRefusedError, UnknownLeaseError } from "../core/index.js";
 import { ScriptedProcessRunner } from "../ports/index.js";
 import type { ModuleInputs } from "../modules/index.js";
@@ -165,5 +167,83 @@ describe("Dispatcher: use of a lease's device", () => {
     for (const record of await off.records()) {
       expect(record).toMatchObject({ idleDeadline: null, inUse: false, lastUsedAt: null });
     }
+  });
+  it("a local passthrough holds the requester's leases until the connection closes", async () => {
+    const runner = new ScriptedProcessRunner([]);
+    const built = await buildDispatcher({
+      extraDrivers: [
+        new FakeDriver({
+          availableOsVersions: ["34"],
+          clock: new FakeClock(1_000),
+          platform: "android",
+        }),
+      ],
+      inputs,
+      lease: {
+        defaultTtlMs: 120 * MINUTE,
+        idleAfterMs: IDLE_LIMIT,
+        maxPerRequester: 2,
+        maxTtlMs: 240 * MINUTE,
+      },
+      passthroughTool: "simctl",
+      processRunner: runner,
+    });
+    const { dispatcher } = built;
+    const lease = async (requesterId: string, platform: "android" | "ios") => {
+      const granted = await dispatcher.dispatch(
+        "lease.request",
+        platform === "ios"
+          ? { model: "iPhone 17 Pro", osVersion: "26.5", platform, requesterId }
+          : { model: "Pixel 8", osVersion: "34", platform, requesterId },
+        agent,
+      );
+      return (granted as { lease: { id: string } }).lease.id;
+    };
+    const aliveIds = () => built.registry.snapshot.leases.map((held) => held.id);
+    const advance = async (ms: number) => {
+      built.clock.advance(ms);
+      await flush();
+    };
+    const pass = (
+      connection: AbortController,
+      input: { readonly args?: readonly string[]; readonly requesterId?: string },
+    ) =>
+      dispatcher.dispatch(
+        "driver.passthrough",
+        { args: ["list", "devices"], tool: "simctl", ...input },
+        { ...agent, connectionClosed: connection.signal },
+      );
+
+    const ios = await lease("agent-a", "ios");
+    const android = await lease("agent-a", "android");
+    await lease("agent-b", "ios");
+    const connection = new AbortController();
+    await pass(connection, { requesterId: "agent-a" });
+
+    await advance(45 * MINUTE);
+    expect(aliveIds()).toEqual([ios, android]);
+
+    connection.abort();
+    await advance(IDLE_LIMIT - 1);
+    expect(aliveIds()).toEqual([ios, android]);
+    await advance(1);
+    expect(aliveIds()).toEqual([]);
+
+    const unnamed = await lease("agent-c", "ios");
+    const unnamedConnection = new AbortController();
+    await pass(unnamedConnection, {});
+    await advance(IDLE_LIMIT);
+    expect(aliveIds()).not.toContain(unnamed);
+
+    const refused = await lease("agent-d", "ios");
+    await expect(
+      pass(new AbortController(), { args: ["delete", "x"], requesterId: "agent-d" }),
+    ).rejects.toBeInstanceOf(PassthroughRefusedError);
+    await advance(IDLE_LIMIT);
+    expect(aliveIds()).not.toContain(refused);
+
+    await expect(pass(new AbortController(), { requesterId: "bad\u0001id" })).rejects.toMatchObject(
+      { code: "BAD_REQUEST" },
+    );
   });
 });
