@@ -4,16 +4,17 @@ import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";
 import { requireFileName } from "./names.js";
 import { parseRange } from "./range.js";
-import type { LeaseFileView, LeaseFilesLease } from "./types.js";
+import type { LeaseFileView, LeaseFilesAction, LeaseFilesLease } from "./types.js";
 
 export async function handleRequest(
   store: LeaseFolders,
   request: Request,
   lease: Pick<LeaseFilesLease, "id">,
   name: string | undefined,
+  action: LeaseFilesAction,
 ): Promise<Response> {
   try {
-    return await serve(store, request, lease, name);
+    return await serve(store, request, lease, name, action);
   } catch (error: unknown) {
     // why: a caller that went away mid-upload cannot be answered, and is no fault of the daemon's.
     if (error instanceof BodyCutError) return new Response(null, { status: 499 });
@@ -31,6 +32,7 @@ async function serve(
   request: Request,
   lease: Pick<LeaseFilesLease, "id">,
   name: string | undefined,
+  action: LeaseFilesAction,
 ): Promise<Response> {
   const grant = store.findGrant(lease.id);
   if (grant === undefined) {
@@ -40,11 +42,18 @@ async function serve(
   }
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
+  if (action === "folder" && request.method !== "PUT") {
+    throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
+  }
   if (request.method === "PUT") {
     const body = request.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-    return Response.json(await store.put(grant, name, body, contentLengthOf(request)), {
-      status: 201,
-    });
+    const length = contentLengthOf(request);
+    return Response.json(
+      action === "folder"
+        ? await store.putFolder(grant, name, body, length)
+        : await store.put(grant, name, body, length),
+      { status: 201 },
+    );
   }
   if (request.method === "DELETE") {
     await store.remove(grant, name);

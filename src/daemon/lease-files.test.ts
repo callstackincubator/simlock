@@ -10,6 +10,7 @@ import {
   FakeClock,
   MemoryFilesystem,
   NodeFilesystem,
+  NodeTreeArchive,
   NoopLogger,
 } from "../ports/index.js";
 import { start } from "./test-main.js";
@@ -86,7 +87,7 @@ describe("the lease-files rig", () => {
     const answer = await r.put(id, "fixture.bin", "bytes");
 
     expect(answer.status).toBe(201);
-    expect(await answer.json()).toEqual({ name: "fixture.bin", size: 5 });
+    expect(await answer.json()).toEqual({ kind: "file", name: "fixture.bin", size: 5 });
   });
 });
 
@@ -229,6 +230,7 @@ class GatedFilesystem extends MemoryFilesystem {
 
 function leaseFilesOver(filesystem: GatedFilesystem) {
   return createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
     diskPressureThreshold: () => 0,

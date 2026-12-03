@@ -48,7 +48,7 @@ Commands:
                               landscape-left or landscape-right
   tunnel reverse <device-port>[:<caller-port>] [reverse ...] [--lease <id>] [--url <url>]
                               Reach this machine's ports from a leased Android device
-  files put <file> [--name <name>] [--lease <id>]
+  files put <file-or-folder> [--name <name>] [--lease <id>]
                               Upload a file to the lease's folder on its worker (needs --url)
   files get <name> [-o <file>] [--lease <id>]
                               Download a file from the lease's folder; stdout without -o
