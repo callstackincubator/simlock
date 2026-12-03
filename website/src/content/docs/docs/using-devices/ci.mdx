@@ -210,6 +210,8 @@ simlock lease --platform android --detach
 simlock adb shell getprop ro.build.version.release
 ```
 
+To give an agent you do not fully trust one device without your token, run `simlock lease handover <lease-id>` and pass the secret to it: it reaches that lease only, cannot run `exec`, and stops when the lease ends. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent).
+
 The same cleanup step frees what it leased. More: [Use an existing farm](/simlock/docs/getting-started/existing-farm).
 
 ## Other runners

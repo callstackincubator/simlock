@@ -11,7 +11,9 @@ import type { DispatcherOptions } from "./dispatcher-options.js";
 // why: an agent token must not learn other principals' leases or requester ids; admin sees all.
 export function leasesFor(options: DispatcherOptions, session: DispatchSession) {
   return options.registry.snapshot.leases.filter(
-    (lease) => session.role === "admin" || lease.ownerId === session.principal,
+    (lease) =>
+      (session.role === "admin" || lease.ownerId === session.principal) &&
+      (session.scope === undefined || lease.id === session.scope.leaseId),
   );
 }
 

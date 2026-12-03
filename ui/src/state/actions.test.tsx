@@ -26,6 +26,7 @@ describe("running an item's action", () => {
         api={api}
         confirm={(_spec, work) => work()}
         enrol={() => Promise.resolve()}
+        setting={() => Promise.resolve()}
         fetch={() => Promise.reject(new Error("unused"))}
         notify={() => undefined}
         preferences={{} as never}
@@ -89,6 +90,7 @@ describe("running Remove phone", () => {
         api={api}
         confirm={(_spec, work) => (options.confirmed ? work() : Promise.resolve())}
         enrol={() => Promise.resolve()}
+        setting={() => Promise.resolve()}
         fetch={() => Promise.reject(new Error("unused"))}
         notify={(toast) => toasts.push(toast)}
         preferences={{} as never}

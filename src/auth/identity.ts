@@ -6,4 +6,10 @@ export interface Identity {
   readonly expiresAt?: number;
   readonly ambient: boolean;
   readonly signOutUrl?: string;
+  // why: set only for a handover credential: the one lease it is held to.
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
 }

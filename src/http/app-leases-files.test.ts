@@ -29,7 +29,7 @@ async function filesRig(
       createLeaseFiles({
         clock,
         dataDirectory,
-        diskPressureThreshold: options.diskPressureThreshold ?? 0,
+        diskPressureThreshold: () => options.diskPressureThreshold ?? 0,
         filesystem: options.filesystem ?? new NodeFilesystem(),
         findGrant: (leaseId) =>
           leaseId === "lse_1" ? { grantedAt: 1_000, id: leaseId, platform: "ios" } : undefined,

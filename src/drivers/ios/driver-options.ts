@@ -77,22 +77,12 @@ export function createInputFor(
   return createIosDeviceInput({
     baseEnvironment: options.screenCapture.baseEnvironment,
     clock: options.clock,
-    command: configuredScreenCaptureCommand(options) ?? options.screenCapture.command,
+    command: options.screenCapture.command,
     ...(ownedRoot ? { deviceSet: deviceRoot } : {}),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     launcher: options.screenCapture.launcher,
     processRunner: options.processRunner,
   });
-}
-
-function configuredScreenCaptureCommand(options: IosSimctlDriverOptions): string | undefined {
-  const configured = options.driverConfig["screenCaptureCommand"];
-  return typeof configured === "string" && configured !== "" ? configured : undefined;
-}
-
-function configuredDeviceCaptureCommand(options: IosSimctlDriverOptions): string | undefined {
-  const configured = options.driverConfig["deviceCaptureCommand"];
-  return typeof configured === "string" && configured !== "" ? configured : undefined;
 }
 
 export function configuredDeviceSet(options: IosSimctlDriverOptions): "simlock" | "default" {
@@ -154,11 +144,11 @@ export function createScreenCaptureFor(
 ): ScreenCapture | undefined {
   const capture = options.screenCapture;
   if (capture === undefined) return undefined;
-  const deviceCommand = configuredDeviceCaptureCommand(options) ?? capture.deviceCommand;
+  const { deviceCommand } = capture;
   return createIosScreenCapture({
     baseEnvironment: capture.baseEnvironment,
     clock: options.clock,
-    command: configuredScreenCaptureCommand(options) ?? capture.command,
+    command: capture.command,
     ...(deviceCommand === undefined ? {} : { deviceCommand }),
     deviceOsVersion,
     ...(ownsDeviceSet ? { deviceSet: deviceRoot } : {}),

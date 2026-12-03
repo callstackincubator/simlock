@@ -6,11 +6,20 @@ export interface TokenRecord {
   readonly role: TokenRole;
   readonly label?: string;
   readonly createdAt: number;
+  readonly expiresAt?: number;
   readonly workerId?: string;
 }
 
+export function isExpired(record: TokenRecord, now: number): boolean {
+  return record.expiresAt !== undefined && now >= record.expiresAt;
+}
+
 export interface TokenOperations {
-  create(role: TokenRole, label?: string): Promise<{ record: TokenRecord; secret: string }>;
+  create(
+    role: TokenRole,
+    label?: string,
+    expiresInMs?: number,
+  ): Promise<{ record: TokenRecord; secret: string }>;
   list(): Promise<TokenRecord[]>;
   revoke(id: string): Promise<boolean>;
   verify(secret: string): Promise<TokenRecord | undefined>;

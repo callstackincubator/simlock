@@ -61,6 +61,24 @@ export const leaseRenew = defineOperation({
   authorize: ownsLease((input) => input.leaseId),
 });
 
+// why: the answer holds the secret, shown once; a handover credential refuses this call in the dispatcher's scope gate, so it cannot make another.
+export const leaseHandover = defineOperation({
+  name: "lease.handover",
+  role: "agent",
+  effect: "write",
+  input: z.object({ leaseId: z.string().min(1).max(256) }).strict(),
+  // why: the daemon's own answer, read by a client; no wire input.
+  output: z.object({
+    secret: z.string().max(256),
+    handover: z.object({
+      id: z.string().max(256),
+      leaseId: z.string().max(256),
+      createdAt: z.number(),
+    }),
+  }),
+  authorize: ownsLease((input) => input.leaseId),
+});
+
 export const leaseRelease = defineOperation({
   name: "lease.release",
   role: "agent",

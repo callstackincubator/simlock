@@ -31,11 +31,17 @@ import {
   type StatusMemoryPressure,
 } from "../contract/index.js";
 import { type ConnectionHost } from "./connection-host.js";
-import { type Auth, type SessionRoleResolver, type TokenOperations } from "../auth/index.js";
+import {
+  type Auth,
+  type HandoverOperations,
+  type SessionRoleResolver,
+  type TokenOperations,
+} from "../auth/index.js";
 import { Dispatcher, type ContractDispatcher, type DispatcherOptions } from "./dispatcher.js";
 import { type OwnerRoutedFacts } from "./owner-routed-facts.js";
 import { classifyError } from "./error-code.js";
 import { type RelayTargets, type TwoWayRelayTargets } from "./relay.js";
+import { type Settings } from "./settings.js";
 import { type UpdateCoordinator } from "./update-coordinator.js";
 
 /**
@@ -77,7 +83,9 @@ export interface DaemonServerEngineOptions {
   readonly registry: Registry;
   readonly stalls?: DispatcherOptions["stalls"];
   readonly tokens?: TokenOperations;
+  readonly handovers?: HandoverOperations;
   readonly update?: UpdateCoordinator;
+  readonly settings?: Settings;
 }
 
 export interface DaemonServerCommonOptions {
@@ -243,8 +251,10 @@ export function buildDispatcher(
     registry: options.registry,
     ...(options.stalls === undefined ? {} : { stalls: options.stalls }),
     ...(options.tokens === undefined ? {} : { tokens: options.tokens }),
+    ...(options.handovers === undefined ? {} : { handovers: options.handovers }),
     closeSessionsForToken: hooks.closeSessionsForToken,
     ...(options.update === undefined ? {} : { update: options.update }),
+    ...(options.settings === undefined ? {} : { settings: options.settings }),
     version: options.version,
   });
 }

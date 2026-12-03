@@ -52,6 +52,25 @@ process.exit(3);`,
     ]);
     await expect(updater.exited).resolves.toBe(3);
     await expect(readFile(logPath, "utf8")).resolves.toBe("earlier\nto the log\n");
+
+    const restarts = [];
+    for (const role of ["worker", "gateway"] as const) {
+      const restarted = await new NodeUpdaterLauncher().launch({
+        entry,
+        restart: true,
+        role,
+        pid: 4242,
+        simlockHome: "/home/.simlock",
+        logPath,
+      });
+      const restartLines: string[] = [];
+      for await (const line of restarted.lines) restartLines.push(line);
+      restarts.push((JSON.parse(restartLines[0] ?? "{}") as { argv: string[] }).argv);
+    }
+    expect(restarts).toEqual([
+      ["--restart", "--pid", "4242"],
+      ["--restart", "--pid", "4242", "--gateway"],
+    ]);
   });
 
   it("does not let the updater's stdout pipe keep this process alive, because the updater waits for this process to exit", async () => {

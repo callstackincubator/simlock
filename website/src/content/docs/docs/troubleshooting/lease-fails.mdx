@@ -114,7 +114,7 @@ If the CLI cannot read the admin credential, it says so on stderr and connects a
 
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
-| `401` | `UNAUTHENTICATED` | No token, or a token the daemon does not know. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | No token, a token the daemon does not know, or an expired one. | Check the `Authorization` header; an expired token needs a new one. |
 | `404` | `UNKNOWN_LEASE_REQUEST` | No such lease request, or it finished more than 10 minutes ago. | Send a new request. |
 | `409` | `REQUEST_NOT_CANCELLABLE` | The request can no longer be cancelled: device work has started, or it was granted. | Release the lease instead. |
 
