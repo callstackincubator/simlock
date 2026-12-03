@@ -8,7 +8,7 @@ Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
 - The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
-- Front map, renewals and release scopes live in memory only.
+- Front map, renewals, release scopes and the set of leases that ended idle live in memory only.
 
 On and off:
 
@@ -39,6 +39,7 @@ Front:
 - A release goes to agent-device first, then `lease.release`.
 - After a standalone worker restarts, the token's front-made leases are rebuilt into its map (`adoptable`), so a live lease keeps working.
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, never past `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
+- On a worker a command on a lease is use (ADR 0094 §2): it holds the lease in use until its reply body ends. A command on a lease that ended idle (the set, kept `lease.maxTtlMs` and at most 1024) answers the idle message and reaches nothing; an id that ended another way is forwarded. A gateway's front has no use port and counts nothing.
 - A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release of its own for a lease it ended.
 - A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
@@ -71,7 +72,7 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 2. The allocate's `lease.request` requires the `agent-device` capability, so the gateway places it on a worker where it is available.
 3. Calls forwarded to the lease's worker carry a tenant made from the gateway's instance id, the principal and the lease id (`relayTenant`); standalone `boot` is answered by the gateway front instead. A lease that is not the token's is refused 403. Without a lease only `GET /health` is relayed.
 4. Relayed calls drop the client's `x-agent-device-instance` and `x-agent-device-upstream-instance` pins: they name the `/health` daemon, not the lease's.
-5. On the worker, `agentDeviceRelayTarget` hands the call to `RoutedHostLink` and the host, with the tenant as the requester. No front rules run on the worker.
+5. On the worker, `agentDeviceRelayTarget` hands the call to `RoutedHostLink` and the host, with the tenant as the requester. No front rules run on the worker, except that a command on a lease is use and one on an idle-ended lease is answered.
 6. Worker unreachable: the call answers "try again"; a command so answered ends its renewal reference, releasing nothing.
 7. A lease the index dropped is still routed for `lease.maxTtlMs`. For `START_WINDOW_MS` after a gateway start an unknown lease is unreachable.
 8. After a gateway restart the front's map is empty: the token's `adoptable` leases are rebuilt into it before any rule reads it.
