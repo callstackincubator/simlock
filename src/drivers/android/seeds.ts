@@ -866,6 +866,20 @@ export class Seeds {
    * snapshot, and never booted again (ADR 0061 §1). Its row is written `making` before any
    * folder exists, so a crash leaves a row that names the folder to clean.
    */
+  async #normalizeSeedTarget(folder: string, apiLevel: string): Promise<void> {
+    // why: SDK tools 12 can write target=android-0 for dotted APIs; the emulator gates HVF on this value (https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android-qemu2-glue/main.cpp#2677).
+    const majorApiLevel = /^(\d+)\.\d+$/.exec(apiLevel)?.[1];
+    if (majorApiLevel === undefined) {
+      return;
+    }
+    const iniPath = join(folder, `${SEED_AVD_NAME}.ini`);
+    const ini = await this.#filesystem.readFile(iniPath);
+    await this.#filesystem.writeFileAtomic(
+      iniPath,
+      ini.replace(/^target=.*$/m, `target=android-${majorApiLevel}`),
+    );
+  }
+
   async #makeSeed(request: {
     readonly image: SystemImage;
     readonly packageName: string;
@@ -916,16 +930,7 @@ export class Seeds {
           timeoutMs: AVDMANAGER_TIMEOUT_MS,
         },
       );
-      // why: SDK tools 12 can write target=android-0 for dotted APIs; the emulator gates HVF on this value (https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android-qemu2-glue/main.cpp#2677).
-      const majorApiLevel = /^(\d+)\.\d+$/.exec(image.apiLevel)?.[1];
-      if (majorApiLevel !== undefined) {
-        const iniPath = join(folder, `${SEED_AVD_NAME}.ini`);
-        const ini = await this.#filesystem.readFile(iniPath);
-        await this.#filesystem.writeFileAtomic(
-          iniPath,
-          ini.replace(/^target=.*$/m, `target=android-${majorApiLevel}`),
-        );
-      }
+      await this.#normalizeSeedTarget(folder, image.apiLevel);
       if (profile.kind === "properties") {
         await this.#avdConfig.applyHardwareProperties(avdFolder, profile.hardwareProperties);
       }
