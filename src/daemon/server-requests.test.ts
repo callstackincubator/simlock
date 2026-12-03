@@ -5,6 +5,7 @@ import { FakeClock } from "../ports/index.js";
 import {
   createClient,
   createHarness,
+  flush,
   hello,
   leaseIdOf,
   passthroughFake,
@@ -134,6 +135,55 @@ describe("DaemonServer", () => {
       ok: true,
       payload: { args: ["simctl", "--set", "/root", "list", "devices"], command: "xcrun" },
     });
+  });
+
+  it("a socket connection that sent a passthrough with a requesterId holds that requester's leases until it closes", async () => {
+    const MINUTE = 60_000;
+    const clock = new FakeClock(1_000);
+    const driver = passthroughFake({
+      availableOsVersions: ["26.5"],
+      clock,
+      passthrough: (args) => ({ args: [...args], command: "xcrun", env: {} }),
+      passthroughTools: ["simctl"],
+      platform: "ios",
+    });
+    const harness = await createHarness({
+      clock,
+      driver,
+      lease: { defaultTtlMs: 120 * MINUTE, maxTtlMs: 240 * MINUTE },
+    });
+    const caller = await createClient(harness.socketPath);
+    await hello(caller);
+    const watcher = await createClient(harness.socketPath);
+    await hello(watcher);
+    const grant = await caller.request("lease.request", {
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+      requesterId: "agent-1",
+    });
+    const leaseId = leaseIdOf(grant);
+    const inUse = async () => {
+      const answer = await watcher.request("lease.get", { leaseId });
+      expect(answer.error).toBeUndefined();
+      return (answer.payload as { readonly lease: { readonly inUse: boolean } }).lease.inUse;
+    };
+
+    await caller.request("driver.passthrough", {
+      args: ["list"],
+      requesterId: "agent-1",
+      tool: "simctl",
+    });
+    clock.advance(45 * MINUTE);
+    await flush();
+    expect(harness.registry.snapshot.leases).toHaveLength(1);
+    await expect(inUse()).resolves.toBe(true);
+
+    await caller.close();
+    for (let attempt = 0; attempt < 200 && (await inUse()); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(inUse()).resolves.toBe(false);
   });
 
   it("gives a refused verb its own code, so the CLI can render it as a usage error", async () => {
