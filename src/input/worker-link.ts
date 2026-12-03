@@ -3,6 +3,7 @@ import {
   channelSocket,
   type ModuleEndedLease,
   type ModuleInputs,
+  type ModuleLeaseUse,
   type ModuleLeaseSocketHandler,
   type ModuleRelayTwoWayTarget,
   unknownLease,
@@ -20,6 +21,7 @@ export interface InputRegistry {
 export interface WorkerInputLinkOptions {
   readonly clock: Clock;
   readonly inputs: ModuleInputs;
+  readonly leaseUse: ModuleLeaseUse;
   readonly registry: InputRegistry;
 }
 
@@ -36,6 +38,7 @@ export function createWorkerInputLink(base: WorkerInputLinkOptions): {
     sessions: createInputSessions({
       clock: base.clock,
       inputs: base.inputs,
+      leaseUse: base.leaseUse,
       leaseExists: (leaseId) => base.registry.snapshot.leases.some((entry) => entry.id === leaseId),
     }),
   };
