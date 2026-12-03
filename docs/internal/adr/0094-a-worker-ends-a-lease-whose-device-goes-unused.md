@@ -44,9 +44,13 @@ flowchart LR
    emulator's adb port (a remote adb session) count; a command counts for
    as long as it runs. A local `simlock simctl` or `simlock adb` names no
    lease, so it holds every lease its requester holds in use until it
-   exits: the CLI keeps its daemon connection open while the command runs. Renewals, status and list reads,
-   watching the screen stream, port tunnels and lease files do not. Nothing counts as use without acting on
-   the device: there is no call that only resets the idle clock, so a
+   exits: the CLI keeps its daemon connection open while the command
+   runs, and the daemon counts that open connection as use. This narrows
+   ADR 0004 §3 (no per-connection lease state) for this one hold: a
+   connection's close still releases nothing, it only stops the hold.
+   Renewals, status and list reads, watching the screen stream, port
+   tunnels and lease files do not count. Nothing counts as use without
+   acting on the device: there is no call that only resets the idle clock, so a
    renew loop cannot become one.
 3. **The operator sets the limit on the worker, and it is on by default.**
    A lease request cannot change it. `0` turns it off. A gateway holds no
@@ -74,7 +78,8 @@ stateDiagram-v2
 ## Consequences
 
 - A forgotten lease frees its device at most one idle limit after its
-  last use, even while its holder renews.
+  last use, even while its holder renews, unless the daemon restarts in
+  between (it then gets a full limit again, below).
 - A tool that drives the device without simlock (`xcodebuild test`,
   Detox, Maestro run directly on the UDID) is not seen. Its lease ends at the limit
   while it works. The operator raises the limit or sets `0` for such a
