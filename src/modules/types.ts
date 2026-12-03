@@ -53,7 +53,7 @@ export interface ModuleEndedLease {
   readonly deviceId: string;
   readonly platform: Platform;
   readonly grantedAt: number;
-  readonly reason: "explicit" | "killed" | "expired" | "device-lost";
+  readonly reason: "explicit" | "killed" | "expired" | "device-lost" | "idle";
 }
 
 export interface ModuleLeaseEndParticipant {

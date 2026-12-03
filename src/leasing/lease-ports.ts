@@ -45,7 +45,7 @@ export interface EndedLease {
   readonly platform: Platform;
   // why: with the lease id it names the grant, so a file folder of an earlier lease with the same id is never touched.
   readonly grantedAt: number;
-  readonly reason: "explicit" | "killed" | "expired" | "device-lost";
+  readonly reason: "explicit" | "killed" | "expired" | "device-lost" | "idle";
 }
 
 export interface LeaseEndParticipant {
