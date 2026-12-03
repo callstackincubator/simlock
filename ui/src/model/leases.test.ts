@@ -196,17 +196,17 @@ describe("a lease's last use and idle countdown", () => {
           endsFirst: "idle",
           idleLeft: "01:00",
           lastUsed: "used 45 s ago",
-          useLine: "used 45 s ago · idle end in 01:00",
+          useLine: "used 45 s ago · idle end in 01:00, before the TTL",
         },
       },
       {
         name: "never used",
-        record: lease({ idleDeadline: NOW + 200_000 }),
+        record: lease({ idleDeadline: NOW + 1_200_000, ttlDeadline: NOW + 600_000 }),
         shown: {
           endsFirst: "ttl",
-          idleLeft: "03:20",
+          idleLeft: "20:00",
           lastUsed: "never used",
-          useLine: "never used · idle end in 03:20",
+          useLine: "never used · idle end in 20:00",
         },
       },
       {
@@ -230,7 +230,8 @@ describe("a lease's last use and idle countdown", () => {
         tokens: [],
         workers: [host()],
       });
-      expect(row?.expiring, `${name} expiring`).toBe(name === "used" || name === "never used");
+      // why: the countdown and the warning are the TTL's; the idle end is only said in words.
+      expect(row?.expiring, `${name} expiring`).toBe(false);
       for (const view of [row, inspected]) {
         expect(view, name).toMatchObject(shown);
         for (const field of ["idleLeft", "lastUsed", "useLine"] as const) {

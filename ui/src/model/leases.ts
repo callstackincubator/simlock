@@ -6,7 +6,6 @@ import {
   holderName,
   holderOf,
   isExpiring,
-  leaseEndsAt,
   workerOfLease,
 } from "../../../src/contract/inbox";
 import { defined } from "./defined";
@@ -160,11 +159,14 @@ function useFacts(
   const { idleDeadline } = record;
   const lastUsed = lastUsedText(record, now);
   const idleLeft = idleDeadline === undefined ? undefined : formatCountdown(idleDeadline - now);
-  const useLine = [lastUsed, idleLeft === undefined ? undefined : `idle end in ${idleLeft}`]
-    .filter((part) => part !== undefined)
-    .join(" · ");
+  const endsFirst = idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl";
+  const idlePart =
+    idleLeft === undefined
+      ? undefined
+      : `idle end in ${idleLeft}${endsFirst === "idle" ? ", before the TTL" : ""}`;
+  const useLine = [lastUsed, idlePart].filter((part) => part !== undefined).join(" · ");
   return {
-    endsFirst: idleDeadline !== undefined && idleDeadline < deadline ? "idle" : "ttl",
+    endsFirst,
     ...defined({ idleLeft, lastUsed, useLine: useLine === "" ? undefined : useLine }),
   };
 }
@@ -193,7 +195,7 @@ export function leaseRows(input: {
     const owner = workerOfLease(lease, workers);
     const holder = holderName(lease.requesterId, tokens);
     return {
-      expiring: isExpiring(leaseEndsAt(lease), now),
+      expiring: isExpiring(lease.ttlDeadline, now),
       holder,
       holderDisplay: shortHolder(holder),
       holderKind: agentKind(lease.requesterId),
@@ -304,10 +306,7 @@ export function leaseInspection(input: {
   const deadline = Date.parse(lease.expiresAt);
   return {
     device: leaseDevice(lease, device),
-    expiring: isExpiring(
-      leaseEndsAt({ idleDeadline: record?.idleDeadline, ttlDeadline: deadline }),
-      now,
-    ),
+    expiring: isExpiring(deadline, now),
     granted: clockTime(grantedAt),
     heldFor: formatDuration(now - grantedAt),
     id: lease.id,
