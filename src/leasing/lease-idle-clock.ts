@@ -1,12 +1,15 @@
 import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
 import { stableError } from "../core/index.js";
+import type { LeaseUseState } from "./lease-ports.js";
 
 /** why: `isDue` is read inside the decision lock, so a use that arrived while the end waited for it cancels the end. */
 export type LeaseIdleHandler = (leaseId: string, isDue: () => boolean) => void | Promise<void>;
 
 interface IdleEntry {
   holds: number;
-  lastUsedAt: number;
+  /** why: the clock's own start (the grant, or a daemon start), which counts as no use. */
+  startedAt: number;
+  lastUsedAt: number | null;
   timer: TimerHandle | undefined;
 }
 
@@ -31,9 +34,27 @@ export class LeaseIdleClock {
   start(leaseId: string): void {
     if (this.#disposed) return;
     this.stop(leaseId);
-    const entry: IdleEntry = { holds: 0, lastUsedAt: this.clock.now(), timer: undefined };
+    const entry: IdleEntry = {
+      holds: 0,
+      lastUsedAt: null,
+      startedAt: this.clock.now(),
+      timer: undefined,
+    };
     this.#entries.set(leaseId, entry);
     this.#arm(leaseId, entry);
+  }
+
+  read(leaseId: string): LeaseUseState | undefined {
+    const entry = this.#entries.get(leaseId);
+    if (entry === undefined) return undefined;
+    return {
+      idleDeadline:
+        this.idleAfterMs === 0 || entry.holds > 0
+          ? null
+          : this.#lastActivity(entry) + this.idleAfterMs,
+      inUse: entry.holds > 0,
+      lastUsedAt: entry.lastUsedAt,
+    };
   }
 
   /** why: a call that acts on the device restarts the clock (ADR 0094 §2); a lease that has ended is no use to record. */
@@ -77,6 +98,10 @@ export class LeaseIdleClock {
     this.#disposed = true;
   }
 
+  #lastActivity(entry: IdleEntry): number {
+    return entry.lastUsedAt ?? entry.startedAt;
+  }
+
   #cancelTimer(entry: IdleEntry): void {
     if (entry.timer !== undefined) this.clock.cancel(entry.timer);
     entry.timer = undefined;
@@ -94,7 +119,7 @@ export class LeaseIdleClock {
       const isDue = (): boolean =>
         this.#entries.get(leaseId) === entry &&
         entry.holds === 0 &&
-        entry.lastUsedAt + this.idleAfterMs <= this.clock.now();
+        this.#lastActivity(entry) + this.idleAfterMs <= this.clock.now();
       void Promise.resolve(this.onIdle(leaseId, isDue)).catch((error: unknown) => {
         this.#logger.error("lease idle end failed", {
           leaseId,

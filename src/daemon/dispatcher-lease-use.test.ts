@@ -8,6 +8,7 @@ const MINUTE = 60_000;
 const IDLE_LIMIT = 30 * MINUTE;
 const command = { args: ["--set", "/root", "list", "devices"], command: "simctl" };
 const agent = session({ principal: "tok_agent" });
+const operator = session({ principal: "tok_operator", role: "admin" });
 
 const inputs: ModuleInputs = {
   leaseInput: () =>
@@ -44,7 +45,7 @@ describe("Dispatcher: use of a lease's device", () => {
       const [get, list, listed, status, renewed] = await Promise.all([
         built.dispatcher.dispatch("lease.get", { leaseId }, agent),
         built.dispatcher.dispatch("lease.list", {}, agent),
-        built.dispatcher.dispatch("list.get", { kind: "leases" }, agent),
+        built.dispatcher.dispatch("list.get", { kind: "leases" }, operator),
         built.dispatcher.dispatch("status.get", {}, agent),
         built.dispatcher.dispatch("lease.renew", { leaseId }, agent),
       ]);

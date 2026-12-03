@@ -18,7 +18,15 @@ export interface RunRelease {
 }
 
 /** why: ADR 0094 §2: the one way a call that acts on a leased device tells leasing so; nothing else keeps a lease from going idle. */
+export interface LeaseUseState {
+  readonly lastUsedAt: number | null;
+  readonly idleDeadline: number | null;
+  readonly inUse: boolean;
+}
+
 export interface LeaseUse {
+  /** why: what a lease record shows (ADR 0094 §4); `undefined` for a lease the worker holds no clock for. */
+  read(leaseId: string): LeaseUseState | undefined;
   /** why: the call is over or instant: the idle clock restarts now. */
   touch(leaseId: string): void;
   /** why: a command that runs for a while: the lease is in use until the returned function is called. */
