@@ -8,6 +8,7 @@ import {
   leaseIdOf,
   readReply,
   readRpcBody,
+  type RpcRead,
   replyData,
 } from "../shared/rpc.js";
 import type { AttachedLeases } from "./attached-lease.js";
@@ -25,7 +26,7 @@ const UNSAFE_FOLDER_CHARACTER = /[^A-Za-z0-9._-]/g;
 // why: agent-device logs a lease call under the `session` it was sent, outside any tenant, so every lease call is sent this one and its folder is the lease's tenant's.
 const LEASE_SESSION = "lease";
 
-export function leaseCallSession(tenantId: string): string {
+function leaseCallSession(tenantId: string): string {
   return `${tenantId}:${LEASE_SESSION}`;
 }
 
@@ -178,12 +179,7 @@ async function nameCall(request: Request): Promise<NamedRequest> {
   if (read.kind !== "request") return unnamed;
   const kind = classifyCall(read.method, read.params);
   const tenantId = read.params["tenantId"];
-  const session = read.params["session"];
-  const isLeaseCall = kind === "allocate" || kind === "heartbeat" || kind === "release";
-  const forwarded =
-    isLeaseCall && typeof tenantId === "string"
-      ? withSession(request, read.body, read.params, leaseCallSession(tenantId))
-      : request;
+  const forwarded = leaseCallRequest(request, read, kind);
   const leaseId = leaseIdOf(read.params["leaseId"]) ?? commandLeaseId(read.params);
   if (leaseId === undefined) return { forwarded, named: undefined };
   return {
@@ -191,18 +187,26 @@ async function nameCall(request: Request): Promise<NamedRequest> {
     named: {
       kind,
       leaseId,
-      session: kind === "command" && typeof session === "string" ? session : undefined,
+      session: commandSession(kind, read.params["session"]),
       tenantId: typeof tenantId === "string" ? tenantId : undefined,
     },
   };
 }
 
-function withSession(
+function commandSession(kind: CallClass, session: unknown): string | undefined {
+  return kind === "command" && typeof session === "string" ? session : undefined;
+}
+
+function leaseCallRequest(
   request: Request,
-  body: Record<string, unknown>,
-  params: Record<string, unknown>,
-  session: string,
+  read: Extract<RpcRead, { kind: "request" }>,
+  kind: CallClass,
 ): Request {
+  const tenantId = read.params["tenantId"];
+  if (typeof tenantId !== "string") return request;
+  if (kind !== "allocate" && kind !== "heartbeat" && kind !== "release") return request;
+  const session = leaseCallSession(tenantId);
+  const { body, params } = read;
   const headers = new Headers(request.headers);
   headers.delete("content-length");
   return new Request(request.url, {
