@@ -37,6 +37,16 @@ export function isExpiring(deadline: number, now: number): boolean {
   return deadline - now < EXPIRING_UNDER_MS;
 }
 
+// why: a lease ends at the nearer of its TTL deadline and its idle end, which is absent when the idle limit is off or a use runs.
+export function leaseEndsAt(lease: {
+  readonly ttlDeadline: number;
+  readonly idleDeadline?: number | undefined;
+}): number {
+  return lease.idleDeadline === undefined
+    ? lease.ttlDeadline
+    : Math.min(lease.ttlDeadline, lease.idleDeadline);
+}
+
 const PLATFORM_NAMES: Readonly<Partial<Record<string, string>>> = {
   android: "Android",
   ios: "iOS",
@@ -159,8 +169,8 @@ function waitingItems(context: InboxContext): InboxItem[] {
 function endingItems(workers: readonly WorkerView[], context: InboxContext): InboxItem[] {
   const { now, tokens = [] } = context;
   return [...(context.leases ?? [])]
-    .sort((a, b) => a.ttlDeadline - b.ttlDeadline || (a.id < b.id ? -1 : 1))
-    .filter((lease) => isExpiring(lease.ttlDeadline, now))
+    .sort((a, b) => leaseEndsAt(a) - leaseEndsAt(b) || (a.id < b.id ? -1 : 1))
+    .filter((lease) => isExpiring(leaseEndsAt(lease), now))
     .map((lease) => ({
       condition: "ending",
       group: groupOf("ending"),
