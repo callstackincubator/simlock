@@ -727,9 +727,9 @@ export class AcquisitionWorkflow {
       const head = this.options.queue.head as AcquisitionWaiter | undefined;
       return head !== undefined && head.state === "queued" ? [head] : [];
     }
-    return (this.options.queue.pending() as readonly AcquisitionWaiter[])
-      .filter((waiter) => lineOf(waiter.request) === "virtual" && waiter.state === "queued")
-      .sort((a, b) => this.options.queue.positionOf(a) - this.options.queue.positionOf(b));
+    return (this.options.queue.pending() as readonly AcquisitionWaiter[]).filter(
+      (waiter) => lineOf(waiter.request) === "virtual" && waiter.state === "queued",
+    );
   }
 
   wakeQueue(): void {
