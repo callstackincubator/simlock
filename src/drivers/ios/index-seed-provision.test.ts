@@ -12,7 +12,7 @@ import {
 } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { memorySourceDatabase, plantSource } from "./testing.js";
 import {
   deviceRoot,
   sourcesSetPath,
@@ -61,43 +61,6 @@ afterEach(() => {
 });
 
 describe("IosSimctlDriver", () => {
-  it("provisions a copy with simctl create and one clone of the source's data, without simctl clone", async () => {
-    const copyUdid = "00000000-0000-0000-0000-000000000002";
-    const filesystem = new MemoryFilesystem();
-    const logger = new RecordingLogger();
-    const runner = new ScriptedProcessRunner([
-      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      {
-        match: simctl("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
-        onSpawn: () => {
-          void filesystem
-            .mkdirp(`${deviceRoot}/${copyUdid}/data`)
-            .then(() =>
-              filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
-            );
-        },
-        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
-      },
-    ]);
-    const driver = await createDriver(
-      runner,
-      new FakeClock(),
-      filesystem,
-      await seededDatabase(),
-      logger,
-    );
-    await filesystem.writeFileAtomic(`${sourcesSetPath}/${seedUdid}/data/kept.txt`, "seed data");
-
-    await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copyUdid });
-
-    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
-    expect(await filesystem.readFile(`${deviceRoot}/${copyUdid}/data/kept.txt`)).toBe("seed data");
-    expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
-    expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
-      expect.stringMatching(new RegExp(`^copied ${copyUdid} in \\d+ ms by fast copy$`)),
-    ]);
-  });
-
   it("provisions a copy of the kind's seed, making the seed first when there is none", async () => {
     const copyUdid = "00000000-0000-0000-0000-000000000002";
     const database = await memorySourceDatabase();
@@ -232,6 +195,187 @@ describe("IosSimctlDriver", () => {
       ]);
     },
   );
+
+  it.each([
+    { label: "a seed", baseline: false },
+    { label: "a baseline of another device type and runtime than the request's", baseline: true },
+  ])(
+    "provisions a copy with simctl create and one clone of the source's data, without simctl clone ($label)",
+    async ({ baseline }) => {
+      const copyUdid = "00000000-0000-0000-0000-000000000002";
+      const sourceUdid = "00000000-0000-0000-0000-0000000000bb";
+      const kind = baseline
+        ? {
+            deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro",
+            runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-4",
+          }
+        : { deviceTypeId: driverData.deviceTypeId, runtimeId: driverData.runtimeId };
+      const database = baseline
+        ? plantSource(await seededDatabase(), {
+            ...kind,
+            kind: "baseline",
+            lineage: ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"],
+            udid: sourceUdid,
+          })
+        : await seededDatabase();
+      const filesystem = new MemoryFilesystem();
+      const logger = new RecordingLogger();
+      const list = { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } };
+      const runner = new ScriptedProcessRunner([
+        ...(baseline ? [list] : []),
+        list,
+        {
+          match: simctl("create", driverData.name, kind.deviceTypeId, kind.runtimeId),
+          onSpawn: () => {
+            void filesystem
+              .mkdirp(`${deviceRoot}/${copyUdid}/data`)
+              .then(() =>
+                filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
+              );
+          },
+          result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+        },
+      ]);
+      const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);
+      const sourceData = `${sourcesSetPath}/${baseline ? sourceUdid : seedUdid}/data`;
+      await filesystem.writeFileAtomic(`${sourceData}/kept.txt`, "source data");
+
+      await expect(
+        driver.provision(
+          spec,
+          baseline ? { source: `planted-${sourceUdid}-${kind.runtimeId}` } : undefined,
+        ),
+      ).resolves.toMatchObject({ deviceId: copyUdid });
+
+      expect(runner.calls.map((call) => call.args[3])).toEqual(
+        baseline ? ["list", "list", "create"] : ["list", "create"],
+      );
+      expect(await filesystem.readFile(`${deviceRoot}/${copyUdid}/data/kept.txt`)).toBe(
+        "source data",
+      );
+      expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
+      expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
+        expect.stringMatching(new RegExp(`^copied ${copyUdid} in \\d+ ms by fast copy$`)),
+      ]);
+    },
+  );
+
+  it.each([
+    { label: "it passes its time limit", message: "timed out after 30000ms", deleteFails: false },
+    {
+      label: "perl cannot start",
+      message: "spawn /usr/bin/perl ENOENT",
+      deleteFails: false,
+    },
+    {
+      label: "the delete of the created simulator fails too",
+      message: "clone of /Devices/sources/x/data failed",
+      deleteFails: true,
+    },
+  ])(
+    "a fast copy that fails deletes the created simulator, copies with simctl clone, logs it once and uses simctl clone from then on ($label)",
+    async ({ message, deleteFails }) => {
+      const createdUdid = "00000000-0000-0000-0000-000000000002";
+      const copiedUdid = "00000000-0000-0000-0000-000000000003";
+      const laterUdid = "00000000-0000-0000-0000-000000000004";
+      class CloneFails extends MemoryFilesystem {
+        override async cloneTree(): Promise<void> {
+          throw new Error(message);
+        }
+      }
+      const filesystem = new CloneFails();
+      const logger = new RecordingLogger();
+      const clone = sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot);
+      const runner = new ScriptedProcessRunner([
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${createdUdid}\n` } },
+        {
+          match: simctl("delete", createdUdid),
+          ...(deleteFails ? { result: { code: 1, stderr: "busy", stdout: "" } } : {}),
+        },
+        { match: clone, result: { code: 0, stderr: "", stdout: `${copiedUdid}\n` } },
+        { match: clone, result: { code: 0, stderr: "", stdout: `${laterUdid}\n` } },
+      ]);
+      const driver = await createDriver(
+        runner,
+        new FakeClock(),
+        filesystem,
+        await seededDatabase(),
+        logger,
+      );
+      for (const udid of [createdUdid, copiedUdid, laterUdid]) {
+        await filesystem.mkdirp(`${deviceRoot}/${udid}/data`);
+      }
+
+      await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copiedUdid });
+      await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: laterUdid });
+
+      expect(runner.calls.map((call) => call.args[3])).toEqual([
+        "list",
+        "create",
+        "delete",
+        "clone",
+        "clone",
+      ]);
+      expect(logger.warnings).toEqual([
+        `fast copy failed (${message}); copying with simctl clone until the daemon restarts`,
+        ...(deleteFails
+          ? [expect.stringContaining(`could not delete simulator ${createdUdid}`)]
+          : []),
+      ]);
+      expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
+        expect.stringMatching(new RegExp(`^copied ${copiedUdid} in \\d+ ms by simctl clone$`)),
+        expect.stringMatching(new RegExp(`^copied ${laterUdid} in \\d+ ms by simctl clone$`)),
+      ]);
+    },
+  );
+
+  it("a seed is not deleted between the create of its copy and the end of the clone of its data", async () => {
+    const copyUdid = "00000000-0000-0000-0000-000000000002";
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    class SlowClone extends MemoryFilesystem {
+      override async cloneTree(from: string, to: string, options: { timeoutMs: number }) {
+        await held;
+        return super.cloneTree(from, to, options);
+      }
+    }
+    const filesystem = new SlowClone();
+    const runner = new ScriptedProcessRunner([
+      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+      { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${copyUdid}\n` } },
+      { match: sourcesSimctl("shutdown", seedUdid) },
+      { match: sourcesSimctl("delete", seedUdid) },
+    ]);
+    const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
+    const [listed] = await driver.listSources();
+
+    const provision = driver.provision(spec);
+    await waitForCalls(runner, 3);
+    const destroyed = driver.destroySource(listed?.id ?? "");
+    const destroy = promiseState(destroyed);
+    for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
+
+    expect(destroy.state).toBe("pending");
+    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "list", "create"]);
+
+    release();
+    await provision;
+    await destroyed;
+
+    expect(runner.calls.map((call) => call.args[3])).toEqual([
+      "list",
+      "list",
+      "create",
+      "shutdown",
+      "delete",
+    ]);
+  });
 
   it.each([
     {
