@@ -56,6 +56,7 @@ function config(options: HarnessOptions): TestEngineConfig {
       maxRequestRecords: 10_000,
       maxPerRequester: 1,
       endWaitMs: 600_000,
+      idleAfterMs: 0,
     },
     capacity: {
       strategy: "resource",

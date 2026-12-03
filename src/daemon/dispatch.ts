@@ -87,6 +87,8 @@ export interface DispatchSession {
   /** Called for each progress update while this specific `lease.request` call is in flight.
    * Ignored by every other operation. */
   readonly onProgress?: (progress: DispatchProgress) => void;
+  // why: ADR 0094 §2: aborts when the connection this call came in on closes; set by the socket transport only.
+  readonly connectionClosed?: AbortSignal;
   /** Called with the stored request's id once this `lease.request` is admitted, or once a repeat
    * of it finds the stored one (`replayed`) -- how the HTTP request resource learns the id it is
    * named by, and that a repeat already has a resource to answer with.

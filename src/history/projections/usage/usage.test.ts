@@ -26,6 +26,23 @@ afterEach(async () => {
 });
 
 describe("usage projection: request rows", () => {
+  it("lease.released with reason idle gives endReason idle, and a reason the projection does not know leaves endReason out", async () => {
+    const r = await rig();
+    r.emit("lease.requested", requested("R1"));
+    r.emit("lease.granted", granted("L1", "R1"));
+    r.at(T0 + 1_800_000);
+    r.emit("lease.released", released("L1", "idle"));
+    r.emit("lease.requested", requested("R2"));
+    r.emit("lease.granted", granted("L2", "R2"));
+    r.emit("lease.released", { ...released("L2"), reason: "from-a-newer-worker" } as never);
+
+    const rows = await rowsOf(r);
+
+    expect(row(rows, "R1")).toMatchObject({ endReason: "idle" });
+    expect(row(rows, "R2").endReason).toBeUndefined();
+    await r.history.stop();
+  });
+
   it("a request granted, held and released gives one row with requestedAt, grantedAt, source, leaseId, endedAt, heldMs and endReason explicit; an expired lease gives endReason expired", async () => {
     const r = await rig();
     r.emit("lease.requested", requested("R1"));

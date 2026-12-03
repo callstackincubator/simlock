@@ -126,6 +126,8 @@ export interface Config {
     readonly maxRequestRecords: number;
     readonly maxPerRequester: MaxPerRequester;
     readonly endWaitMs: number;
+    /** why: ADR 0094 §3: how long a lease's device may go unused before the worker ends the lease as `idle`; `0` turns it off. */
+    readonly idleAfterMs: number;
   };
   /**
    * why: ADR 0005 §19e. Platform-agnostic on purpose: it bounds the *daemon's* willingness to wait

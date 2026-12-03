@@ -538,6 +538,7 @@ export class DaemonServer {
     const connection: Connection = {
       buffer: "",
       closed: false,
+      closedSignal: new AbortController(),
       forcedRole,
       helloReceived: false,
       isGatewayUplink: link !== undefined,
@@ -716,6 +717,7 @@ export class DaemonServer {
       return;
     }
     connection.closed = true;
+    connection.closedSignal.abort();
     if (connection.helloReceived) {
       // why: ADR 0004 §3: closing a connection is not a lease event. Whatever this principal held
       // is still granted, still counting down its TTL, and still renewable by whatever
