@@ -276,12 +276,20 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
     // why: only a real DeviceHub, started by the cases' window step, can be left running; pgrep
-    // exits 1 when nothing matches, which execFile rejects, and that is the pass.
+    // exits 1 when nothing matches, which execFile rejects, and that is the pass. The quit is an
+    // AppleEvent the app answers before it exits, so the check polls for a few seconds.
     it("leaves DeviceHub not running when the file's cases are done", async () => {
-      const running = await execFileAsync("pgrep", ["-x", "DeviceHub"]).then(
-        ({ stdout }) => stdout.trim(),
-        () => "",
-      );
+      let running = "";
+      const readRunning = async (): Promise<string> =>
+        execFileAsync("pgrep", ["-x", "DeviceHub"]).then(
+          ({ stdout }) => stdout.trim(),
+          () => "",
+        );
+      await waitFor(async () => (running = await readRunning()) === "", {
+        interval: 500,
+        label: () => `DeviceHub still running as pid ${running}`,
+        timeout: 15_000,
+      });
       expect(running, "DeviceHub is still running").toBe("");
     });
   },
