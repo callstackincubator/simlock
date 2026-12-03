@@ -7,6 +7,7 @@ import type { ModuleInputs } from "../modules/index.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 const MINUTE = 60_000;
+const gibibyte = 1024 ** 3;
 const IDLE_LIMIT = 30 * MINUTE;
 const command = { args: ["--set", "/root", "list", "devices"], command: "simctl" };
 const agent = session({ principal: "tok_agent" });
@@ -168,9 +169,20 @@ describe("Dispatcher: use of a lease's device", () => {
       expect(record).toMatchObject({ idleDeadline: null, inUse: false, lastUsedAt: null });
     }
   });
-  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed", async () => {
+  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed, nor another principal's lease of the same requester id", async () => {
     const runner = new ScriptedProcessRunner([]);
     const built = await buildDispatcher({
+      capacity: {
+        config: {
+          limits: {
+            android: { maxDevices: 1, maxRunning: 1 },
+            ios: { maxDevices: 3, maxRunning: 3 },
+            maxRunning: 4,
+          },
+          ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
+        },
+        strategy: "resource",
+      },
       extraDrivers: [
         new FakeDriver({
           availableOsVersions: ["34"],
@@ -182,7 +194,7 @@ describe("Dispatcher: use of a lease's device", () => {
       lease: {
         defaultTtlMs: 120 * MINUTE,
         idleAfterMs: IDLE_LIMIT,
-        maxPerRequester: 2,
+        maxPerRequester: 3,
         maxTtlMs: 240 * MINUTE,
       },
       passthroughTool: "simctl",
@@ -217,11 +229,18 @@ describe("Dispatcher: use of a lease's device", () => {
     const ios = await lease("agent-a", "ios");
     const android = await lease("agent-a", "android");
     await lease("agent-b", "ios");
+    const otherOwner = await dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios", requesterId: "agent-a" },
+      operator,
+    );
+    const operators = (otherOwner as { lease: { id: string } }).lease.id;
     const connection = new AbortController();
     await pass(connection, { requesterId: "agent-a" });
 
     await advance(45 * MINUTE);
     expect(aliveIds()).toEqual([ios, android]);
+    expect(aliveIds()).not.toContain(operators);
 
     connection.abort();
     await advance(IDLE_LIMIT - 1);
