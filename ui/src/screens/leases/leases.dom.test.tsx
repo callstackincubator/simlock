@@ -300,9 +300,9 @@ describe("the leases page and a lease's use", () => {
             lastUsedAt: NOW - 1_000,
             requesterId: "agent-busy",
           }),
-          lease({ id: "lse_off", requesterId: "agent-off" }),
+          lease({ grantedAt: NOW - 60_000, id: "lse_off", requesterId: "agent-off" }),
         ]),
-        ...detailsOf(leaseDetails({ id: "lse_used" })),
+        ...detailsOf(leaseDetails({ id: "lse_used" }), leaseDetails({ id: "lse_off" })),
       },
     });
 
@@ -310,17 +310,22 @@ describe("the leases page and a lease's use", () => {
     const entry = (name: string) =>
       within(leaseSummary())
         .getAllByRole("listitem")
-        .find((item) => item.textContent?.includes(name));
+        .find((item) => item.textContent?.includes(name) && item.textContent.includes("renewed"));
     expect(entry("agent-used")).toHaveTextContent("used 45 s ago · idle end in 01:00");
     expect(entry("agent-never")).toHaveTextContent("never used · idle end in 03:20");
     expect(entry("agent-busy")).toHaveTextContent("in use");
     expect(entry("agent-busy")).not.toHaveTextContent("idle end");
-    expect(entry("agent-off")).not.toHaveTextContent(/used|in use|idle end/);
 
     await user.click(tableRow(/agent-used/));
 
     expect(await within(leasePane()).findByText("lse_used")).toBeVisible();
     expect(leasePane()).toHaveTextContent("used 45 s ago · idle end in 01:00");
+
+    await user.click(tableRow(/agent-off/));
+
+    expect(await within(leasePane()).findByText("lse_off")).toBeVisible();
+    expect(leasePane()).toHaveTextContent("renewed 1 min ago");
+    expect(leasePane()).not.toHaveTextContent(/used|in use|idle end/);
   });
 });
 
