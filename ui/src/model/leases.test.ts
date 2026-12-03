@@ -185,6 +185,52 @@ describe("the lease list rows", () => {
   });
 });
 
+describe("a lease's last use and idle countdown", () => {
+  it("shows when the lease was last used, that it is in use, or that it never was, with the idle countdown and which end comes first, on a list row and in the inspection", () => {
+    const far = NOW + 3_600_000;
+    const cases = [
+      {
+        name: "used",
+        record: lease({ idleDeadline: NOW + 60_000, lastUsedAt: NOW - 45_000, ttlDeadline: far }),
+        shown: { endsFirst: "idle", idleLeft: "01:00", lastUsed: "45 s ago" },
+      },
+      {
+        name: "never used",
+        record: lease({ idleDeadline: NOW + 200_000 }),
+        shown: { endsFirst: "ttl", idleLeft: "03:20", lastUsed: "never" },
+      },
+      {
+        name: "in use",
+        record: lease({ inUse: true, lastUsedAt: NOW - 1_000, ttlDeadline: far }),
+        shown: { endsFirst: "ttl", lastUsed: "in use" },
+      },
+      {
+        name: "limit off",
+        record: lease({ ttlDeadline: far }),
+        shown: { endsFirst: "ttl" },
+      },
+    ];
+
+    for (const { name, record, shown } of cases) {
+      const [row] = leaseRows({ leases: [record], now: NOW, tokens: [], workers: [host()] });
+      const inspected = leaseInspection({
+        lease: details(),
+        now: NOW,
+        record,
+        tokens: [],
+        workers: [host()],
+      });
+      expect(row?.expiring, `${name} expiring`).toBe(name === "used");
+      for (const view of [row, inspected]) {
+        expect(view, name).toMatchObject(shown);
+        for (const field of ["idleLeft", "lastUsed"] as const) {
+          if (!(field in shown)) expect(view?.[field], `${name} ${field}`).toBeUndefined();
+        }
+      }
+    }
+  });
+});
+
 describe("a lease's page path", () => {
   it("has no `.` in its last segment for a gateway lease id, and names the lease again", () => {
     const id = "3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c";

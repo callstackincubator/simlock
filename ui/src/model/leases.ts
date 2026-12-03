@@ -136,6 +136,9 @@ export interface LeaseRowView {
   readonly heldMs: number;
   readonly held: string;
   readonly renewedAgo: string;
+  readonly lastUsed?: string;
+  readonly idleLeft?: string;
+  readonly endsFirst: "idle" | "ttl";
 }
 
 export function leaseRows(input: {
@@ -153,6 +156,7 @@ export function leaseRows(input: {
     const owner = workerOfLease(lease, workers);
     const holder = holderName(lease.requesterId, tokens);
     return {
+      endsFirst: "ttl",
       expiring: isExpiring(lease.ttlDeadline, now),
       holder,
       holderDisplay: shortHolder(holder),
@@ -227,6 +231,9 @@ export interface LeaseInspection {
   readonly percent?: number;
   readonly heldFor: string;
   readonly renewed: string;
+  readonly lastUsed?: string;
+  readonly idleLeft?: string;
+  readonly endsFirst: "idle" | "ttl";
   readonly granted: string;
   readonly device: {
     readonly mode?: string;
@@ -259,6 +266,7 @@ export function leaseInspection(input: {
   const deadline = Date.parse(lease.expiresAt);
   return {
     device: leaseDevice(lease, device),
+    endsFirst: "ttl",
     expiring: isExpiring(deadline, now),
     granted: clockTime(grantedAt),
     heldFor: formatDuration(now - grantedAt),
