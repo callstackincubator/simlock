@@ -1,6 +1,7 @@
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
 import type { Identity } from "../../auth/index.js";
 import type { Clock, Logger } from "../../ports/index.js";
+import type { ModuleLeaseUse } from "../../modules/index.js";
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
 import { failure, frontReply, notAvailable } from "../shared/replies.js";
@@ -16,6 +17,8 @@ export interface FrontContext {
   // why: the longest a lease may live (`lease.maxTtlMs`); a running call stops counting as running after it.
   readonly maxRunMs: number;
   readonly renewals: Renewals;
+  // why: only a worker has one; a gateway holds no idle clock (ADR 0094 §3), so its front counts nothing.
+  readonly leaseUse?: ModuleLeaseUse;
   readonly link: HostLink;
   readonly map: FrontMap;
   readonly attached: AttachedMap;

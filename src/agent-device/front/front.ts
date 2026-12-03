@@ -25,7 +25,7 @@ import {
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
 import { attach, attachedEntry } from "./attach.js";
-import { relay, type FrontContext } from "./context.js";
+import { relay, simlockIdOf, type FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
 import { heartbeat } from "./heartbeat.js";
@@ -206,7 +206,17 @@ async function runCommand(
   read: RpcRequest,
   leaseId: string,
 ): Promise<Response> {
-  const end = context.renewals.begin(context, leaseId, identity.principal, context.maxRunMs);
+  const endRenewals = context.renewals.begin(
+    context,
+    leaseId,
+    identity.principal,
+    context.maxRunMs,
+  );
+  const endUse = context.leaseUse?.hold(simlockIdOf(context, leaseId)) ?? (() => undefined);
+  const end = (): void => {
+    endRenewals();
+    endUse();
+  };
   request.signal.addEventListener("abort", end, { once: true });
   let response: Response;
   try {

@@ -1,7 +1,12 @@
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type { Identity } from "../auth/index.js";
 import type { Clock, Filesystem } from "../ports/index.js";
-import type { ModuleRegistryView, WorkerContext, WorkerModule } from "../modules/index.js";
+import type {
+  ModuleLeaseUse,
+  ModuleRegistryView,
+  WorkerContext,
+  WorkerModule,
+} from "../modules/index.js";
 import type { AgentDeviceModuleConfig } from "./definition.js";
 import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";
@@ -41,6 +46,7 @@ function createAgentDeviceEdgeParts(
   registry: ModuleRegistryView,
   filesystem: Filesystem,
   home: string,
+  leaseUse: ModuleLeaseUse,
 ): AgentDeviceEdgeParts {
   const simulatorRecord = new ReleaseScopeRecord();
   const phoneRecord = new ReleaseScopeRecord();
@@ -69,6 +75,7 @@ function createAgentDeviceEdgeParts(
       },
       registry,
     ),
+    leaseUse,
     map: new FrontMap(clock),
     renewals: new Renewals(clock),
   };
@@ -161,6 +168,7 @@ export function createWorkerWith(
       ctx.registry,
       ctx.filesystem,
       ctx.dataDirectory,
+      ctx.leaseUse,
     );
     return {
       capability: agentDeviceCapabilitySource(parts, () =>
