@@ -3,11 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  assertDeviceHubReadable,
-  selectedDeviceFromPlist,
-  selectedInDeviceHub,
-} from "./devicehub-selection.js";
+import { selectedDeviceFromPlist, selectedInDeviceHub } from "./devicehub-selection.js";
 
 // why: chmod 000 only produces EACCES, and EPERM is the errno macOS 27 answers; the real readdir stays in place unless a test makes it reject.
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -75,22 +71,21 @@ describe("selectedInDeviceHub", () => {
     vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
   }
 
-  it("refuses a DeviceHub domain this process cannot read instead of reporting no selection, and still reports none or the UDID when it can", async () => {
+  it("refuses a DeviceHub domain this process cannot read, with EACCES or EPERM, instead of reporting no selection, and still reports none or the UDID when it can", async () => {
     await host({ exported: EMPTY_EXPORT, container: "refused" });
     await expect(selectedInDeviceHub()).rejects.toThrow(
       /cannot read DeviceHub's preferences.*Library\/Containers\/com\.apple\.dt\.Devices/,
     );
+
+    // why: macOS 27 answers EPERM where chmod 000 gives EACCES.
+    await host({ exported: EMPTY_EXPORT, container: "readable" });
+    vi.mocked(readdir).mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+    await expect(selectedInDeviceHub()).rejects.toThrow(/answers EPERM/);
 
     await host({ exported: EMPTY_EXPORT, container: "absent" });
     await expect(selectedInDeviceHub()).resolves.toBe("");
 
     await host({ exported: plistSelecting(UDID), container: "readable" });
     await expect(selectedInDeviceHub()).resolves.toBe(UDID);
-  });
-
-  it("refuses with EPERM, the errno macOS 27 answers, and names it; the check alone fails before any polling", async () => {
-    await host({ exported: EMPTY_EXPORT, container: "readable" });
-    vi.mocked(readdir).mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
-    await expect(assertDeviceHubReadable()).rejects.toThrow(/answers EPERM/);
   });
 });
