@@ -134,25 +134,20 @@ describe("Dispatcher: use of a lease's device", () => {
     ]);
     const { advance, exec, granted, records } = await leased(runner);
 
-    expect(granted).toMatchObject({
-      idleDeadline: start + IDLE_LIMIT,
-      inUse: false,
-      lastUsedAt: null,
-    });
+    const shown = (record: object | undefined) => {
+      const { idleDeadline, inUse, lastUsedAt } = record as Record<string, unknown>;
+      return { idleDeadline, inUse, lastUsedAt };
+    };
+    expect(shown(granted)).toEqual({ idleDeadline: start + IDLE_LIMIT });
     await advance(10 * MINUTE);
     for (const record of await records()) {
-      expect(record).toMatchObject({
-        idleDeadline: start + IDLE_LIMIT,
-        inUse: false,
-        lastUsedAt: null,
-      });
+      expect(shown(record)).toEqual({ idleDeadline: start + IDLE_LIMIT });
     }
 
     await exec();
     for (const record of await records()) {
-      expect(record).toMatchObject({
+      expect(shown(record)).toEqual({
         idleDeadline: start + 10 * MINUTE + IDLE_LIMIT,
-        inUse: false,
         lastUsedAt: start + 10 * MINUTE,
       });
     }
@@ -161,13 +156,26 @@ describe("Dispatcher: use of a lease's device", () => {
     void running.exec().catch(() => undefined);
     await running.advance(0);
     for (const record of await running.records()) {
-      expect(record).toMatchObject({ idleDeadline: null, inUse: true });
+      expect(shown(record)).toEqual({ inUse: true });
     }
 
-    const off = await leased(runner, 30_000, 0);
+    const off = await leased(
+      new ScriptedProcessRunner([{ match: command, result: { code: 0, stderr: "", stdout: "" } }]),
+      30_000,
+      0,
+    );
+    await off.exec();
     for (const record of await off.records()) {
-      expect(record).toMatchObject({ idleDeadline: null, inUse: false, lastUsedAt: null });
+      expect(shown(record)).toEqual({ lastUsedAt: start });
     }
+    const offRunning = await leased(
+      new ScriptedProcessRunner([{ hangs: true, match: command }]),
+      30_000,
+      0,
+    );
+    void offRunning.exec().catch(() => undefined);
+    await offRunning.advance(0);
+    for (const record of await offRunning.records()) expect(shown(record)).toEqual({});
   });
   it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed, nor another principal's lease of the same requester id", async () => {
     const runner = new ScriptedProcessRunner([]);

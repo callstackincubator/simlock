@@ -46,13 +46,12 @@ export const leaseRecordSchema = z.object({
   runId: z.string().max(128).optional(),
   label: z.string().max(64).optional(),
   worker: z.object({ id: z.string(), label: z.string().optional() }).optional(),
-  // why: optional in the shape because a grant stored before this field existed lacks them; every record the worker answers carries all three (ADR 0094 §4).
-  /** why: when a call last acted on the lease's device; `null` while none has since the grant or the daemon's start. */
-  lastUsedAt: z.number().nullable().optional(),
-  /** why: when the idle clock ends the lease; `null` while a command holds the device in use and when the worker's limit is off. */
-  idleDeadline: z.number().nullable().optional(),
-  /** why: a command that acts on the device is running now. */
-  inUse: z.boolean().optional(),
+  /** why: when a call last acted on the lease's device; absent while none has since the grant or the daemon's start (ADR 0094 §4). */
+  lastUsedAt: z.number().optional(),
+  /** why: when the idle clock ends the lease; absent while a command holds the device in use and when the worker's limit is off. */
+  idleDeadline: z.number().optional(),
+  /** why: a command that acts on the device is running now; absent when none is, and when the worker's limit is off. */
+  inUse: z.literal(true).optional(),
 });
 
 const leaseTimingSchema = z.object({

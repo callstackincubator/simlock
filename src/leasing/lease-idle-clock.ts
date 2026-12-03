@@ -47,13 +47,13 @@ export class LeaseIdleClock {
   read(leaseId: string): LeaseUseState | undefined {
     const entry = this.#entries.get(leaseId);
     if (entry === undefined) return undefined;
+    const limited = this.idleAfterMs !== 0;
     return {
-      idleDeadline:
-        this.idleAfterMs === 0 || entry.holds > 0
-          ? null
-          : this.#lastActivity(entry) + this.idleAfterMs,
-      inUse: entry.holds > 0,
-      lastUsedAt: entry.lastUsedAt,
+      ...(limited && entry.holds === 0
+        ? { idleDeadline: this.#lastActivity(entry) + this.idleAfterMs }
+        : {}),
+      ...(limited && entry.holds > 0 ? { inUse: true as const } : {}),
+      ...(entry.lastUsedAt === null ? {} : { lastUsedAt: entry.lastUsedAt }),
     };
   }
 

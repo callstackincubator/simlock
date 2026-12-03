@@ -166,7 +166,7 @@ describe("DaemonServer", () => {
     const inUse = async () => {
       const answer = await watcher.request("lease.get", { leaseId });
       expect(answer.error).toBeUndefined();
-      return (answer.payload as { readonly lease: { readonly inUse: boolean } }).lease.inUse;
+      return (answer.payload as { readonly lease: { readonly inUse?: true } }).lease.inUse === true;
     };
 
     await caller.request("driver.passthrough", {

@@ -33,7 +33,7 @@ describe("GatewayDispatcher", () => {
   it("shows a worker's idle fields on its lease through the gateway's lease.get, lease.list, list.get and status.get", async () => {
     const { dispatcher, workers } = harness();
     workers.connected("wrk_1", undefined, undefined);
-    const idle = { idleDeadline: 1_801_000, inUse: false, lastUsedAt: 1_000 };
+    const idle = { idleDeadline: 1_801_000, lastUsedAt: 1_000 };
     workers.refresh("wrk_1", {
       devices: [deviceFixture("dev_1", "leased")],
       leases: [{ ...leaseFixture("lease_1", "dev_1"), ...idle }],

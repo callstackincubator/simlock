@@ -27,11 +27,7 @@ export function withUse<Lease extends { readonly id: string }>(
 ): Lease & LeaseUseState {
   return {
     ...lease,
-    ...(options.leases.use.read(lease.id) ?? {
-      idleDeadline: null,
-      inUse: false,
-      lastUsedAt: null,
-    }),
+    ...options.leases.use.read(lease.id),
   };
 }
 

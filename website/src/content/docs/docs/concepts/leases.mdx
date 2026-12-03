@@ -58,7 +58,7 @@ These count as use, and each one restarts the clock:
 
 Renewing, reading status or lists, watching the screen stream, port tunnels and lease files do not count. A tool that drives the device without Simlock (`xcodebuild test`, Detox or Maestro run straight on the device's id) is not seen, so its lease ends at the limit while it works: raise the limit or set `0` on a worker that serves such tools.
 
-Every lease record shows `lastUsedAt` (`null` until a first use), `idleDeadline` (when the clock ends the lease, `null` while a command holds it or when the limit is off) and `inUse`. A daemon restart gives every lease a full limit again.
+A lease record shows `lastUsedAt` once a first use has happened, `idleDeadline` (when the clock ends the lease) unless a command holds the lease or the limit is off, and `inUse: true` while a command holds it and the limit is on. A field that does not apply is absent. A daemon restart gives every lease a full limit again.
 
 ## How a lease ends
 
