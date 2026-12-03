@@ -233,6 +233,84 @@ describe("IosSimctlDriver", () => {
     },
   );
 
+  it.each([
+    {
+      label: "data appears while the first clone runs: removed, one more clone",
+      refusals: 1,
+      appears: true,
+      clones: 2,
+      fallback: false,
+    },
+    {
+      label: "refused three times with data there each time: the fast copy fails",
+      refusals: 3,
+      appears: true,
+      clones: 3,
+      fallback: true,
+    },
+    {
+      label: "refused with data absent: the fast copy fails at once",
+      refusals: 1,
+      appears: false,
+      clones: 1,
+      fallback: true,
+    },
+  ])(
+    "a clone of the data that is refused is retried only while the new simulator's data folder is there, three calls at most ($label)",
+    async ({ refusals, appears, clones, fallback }) => {
+      const createdUdid = "00000000-0000-0000-0000-000000000002";
+      const copiedUdid = "00000000-0000-0000-0000-000000000003";
+      let calls = 0;
+      class RefusingClone extends MemoryFilesystem {
+        override async cloneTree(from: string, to: string, options: { timeoutMs: number }) {
+          calls += 1;
+          if (calls > refusals) return super.cloneTree(from, to, options);
+          if (appears) await this.mkdirp(to);
+          throw new Error(`clone of ${from} failed`);
+        }
+      }
+      const filesystem = new RefusingClone();
+      const logger = new RecordingLogger();
+      const runner = new ScriptedProcessRunner([
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${createdUdid}\n` } },
+        ...(fallback
+          ? [
+              { match: simctl("delete", createdUdid) },
+              {
+                match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+                result: { code: 0, stderr: "", stdout: `${copiedUdid}\n` },
+              },
+            ]
+          : []),
+      ]);
+      const driver = await createDriver(
+        runner,
+        new FakeClock(),
+        filesystem,
+        await seededDatabase(),
+        logger,
+      );
+      for (const udid of [createdUdid, copiedUdid]) {
+        await filesystem.mkdirp(`${deviceRoot}/${udid}/data`);
+      }
+      await filesystem.rm(`${deviceRoot}/${createdUdid}/data`);
+
+      await expect(driver.provision(spec)).resolves.toMatchObject({
+        deviceId: fallback ? copiedUdid : createdUdid,
+      });
+
+      expect(calls).toBe(clones);
+      expect(logger.warnings).toEqual(
+        fallback
+          ? [
+              `fast copy failed (clone of ${sourcesSetPath}/${seedUdid}/data failed); copying with simctl clone until the daemon restarts`,
+            ]
+          : [],
+      );
+    },
+  );
+
   it("a copy's simctl create that fails makes the provision throw and keeps the seed and its row", async () => {
     const database = await seededDatabase();
     const runner = new ScriptedProcessRunner([
