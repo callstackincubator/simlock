@@ -113,6 +113,11 @@ const IOS_DEFAULT_MODELS: Readonly<Partial<Record<DeviceClass, readonly string[]
 /** why: a rename is cosmetic, so a hung `simctl rename` must not hold a lease's boot for as long as other commands get. */
 const RENAME_TIMEOUT_MS = 5_000;
 
+/** why: `simctl create` and the clone of a copy's data wait the same `ios.simulator.createTimeoutMs`. */
+function createTimeoutOf(options: IosSimctlDriverOptions): number {
+  return options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS;
+}
+
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
   readonly rebootReadyBeforeGrant: boolean;
@@ -154,7 +159,7 @@ export class IosSimctlDriver implements Driver {
     this.#processRunner = options.processRunner;
     this.#simctl = new Simctl({
       clock: options.clock,
-      createTimeoutMs: options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS,
+      createTimeoutMs: createTimeoutOf(options),
       deviceRoot,
       logger: options.logger,
       ownsDeviceSet: rootOptions !== undefined,
@@ -224,7 +229,7 @@ export class IosSimctlDriver implements Driver {
     this.#seeds = new Seeds({
       boot: this.#boot,
       clock: options.clock,
-      createTimeoutMs: options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS,
+      createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
       database: options.database,
       deviceHub: this.#deviceHub,

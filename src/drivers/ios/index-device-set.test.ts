@@ -133,13 +133,6 @@ describe("IosSimctlDriver device set", () => {
                   },
                 }
               : {}),
-            ...(step.args[0] === "create" && step.args[1] === driverData.name
-              ? {
-                  onSpawn: () => {
-                    void filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
-                  },
-                }
-              : {}),
             ...(step.stdout === undefined
               ? {}
               : { result: { code: 0, stderr: "", stdout: step.stdout } }),
@@ -154,6 +147,7 @@ describe("IosSimctlDriver device set", () => {
       const filesystem = new MemoryFilesystem();
       await plantDevice(filesystem, devicesDir);
       await filesystem.mkdirp(`${devicesDir}/${throwawayUdid}/data`);
+      await filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
       if (scoped) await plantManagedDevice(filesystem);
       const driver = await IosSimctlDriver.create({
         database: await memorySourceDatabase(),
