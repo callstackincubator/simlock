@@ -721,7 +721,7 @@ describe("CLI: exit codes", () => {
         }),
       ),
     ).resolves.toBe(0);
-    expect(seen).toEqual([{ args: ["--help"], tool: "adb" }]);
+    expect(seen).toEqual([{ args: ["--help"], requesterId: "test-requester", tool: "adb" }]);
   });
 });
 
