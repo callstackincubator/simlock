@@ -83,6 +83,8 @@ From your client:
 
 A message is dropped, and the socket stays open, when it is not valid JSON, has an unknown tag, a position outside 0 to 1 or an unknown orientation, or is over 64 KiB. Up to 8 sockets can share one lease's input. A socket that does not answer a ping within 15 seconds is closed.
 
+A message the device takes counts as use of the lease and restarts its idle clock ([The idle limit](/simlock/docs/concepts/leases#the-idle-limit)). A dropped message, an open socket with no message, and the screen stream do not.
+
 ### On Android
 
 - **Taps and scrolls** land on the screen as it is now, in its current rotation. Right after a rotation, a tap may use the old size for up to 2 seconds; the socket then gets a new `0x82`.
@@ -120,6 +122,8 @@ curl -sS -X POST "$SIMLOCK_URL/v1/leases/$LEASE/rotate" \
 **Check:** the answer is `200`, which means the rotation was sent to the simulator.
 
 `orientation` is `portrait`, `portrait_upside_down`, `landscape_left` or `landscape_right`. Through a gateway, use the gateway's lease id. The same from the command line: `simlock rotate landscape-left` ([CLI reference](/simlock/docs/reference/cli#simlock-rotate)); from Node: `client.rotate(leaseId, orientation)`. A foldable iPhone Duo turns with `agent-device orientation` instead.
+
+A rotation counts as use of the lease, like input.
 
 ## When it fails
 
