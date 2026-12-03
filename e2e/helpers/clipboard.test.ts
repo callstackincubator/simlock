@@ -5,21 +5,28 @@ import { expectClipboardIsolated } from "./clipboard.js";
 
 type Sync = "off" | "before device write" | "after device write";
 // why: on Xcode 27.2 DeviceHub did not forward a `simctl pbcopy` write to the Mac (#2080), so
-// "app copies only" forwards just a copy an app makes in the simulator, here `simctl launch … --copy <text>`.
-type DeviceSync = "off" | "app copies only" | "every device write";
+// "app copies only" forwards just a copy an app makes in the simulator, here `simctl launch … --copy <text>`;
+// "second app copy only" forwards that only from the second device write on, which reaches the last check.
+type DeviceSync = "off" | "app copies only" | "every device write" | "second app copy only";
 
 const clipboards = { device: "", host: "" };
 let hostToDevice: Sync = "off";
 let deviceToHost: DeviceSync = "off";
 
 let hostWrites = 0;
+let deviceWrites = 0;
 
 // why: the first host write of "before device write" syncs at once, so the device write that follows
 // overwrites it; its later host writes sync after 1 s, a latency the host-again wait must outlast.
 function write(target: "device" | "host", value: string, byApp = false): void {
   clipboards[target] = value;
   if (target === "device") {
-    if (deviceToHost === "every device write" || (deviceToHost === "app copies only" && byApp)) {
+    deviceWrites += 1;
+    if (
+      deviceToHost === "every device write" ||
+      (deviceToHost === "app copies only" && byApp) ||
+      (deviceToHost === "second app copy only" && byApp && deviceWrites === 2)
+    ) {
       setTimeout(() => {
         clipboards.host = value;
       }, 500);
@@ -76,6 +83,7 @@ async function outcome(sync: Sync, deviceSync: DeviceSync = "off"): Promise<stri
   hostToDevice = sync;
   deviceToHost = deviceSync;
   hostWrites = 0;
+  deviceWrites = 0;
   const result = expectClipboardIsolated("UDID").then(
     () => "passed",
     (error: Error) => error.message.split(":")[0] ?? "",
@@ -110,5 +118,9 @@ describe("expectClipboardIsolated", () => {
       await outcome("off", "every device write"),
       await outcome("off", "app copies only"),
     ]).toEqual(["device clipboard did not reach host", "device clipboard did not reach host"]);
+  });
+
+  it("reports a second app copy that reaches the host at the last check", async () => {
+    expect(await outcome("off", "second app copy only")).toBe("device change did not reach host");
   });
 });
