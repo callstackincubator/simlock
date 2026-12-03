@@ -173,6 +173,9 @@ async function createDirectory(directory: string, mode: number): Promise<boolean
   }
 }
 
+/** why: I3 (ADR 0104): 462 is `SYS_clonefileat` in the macOS SDK's `sys/syscall.h` and -2 is `AT_FDCWD`; exit 0 only when it made `$ARGV[1]` a clone of `$ARGV[0]`; every refusal exits 1 with no text. */
+const CLONE_SCRIPT = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)";
+
 export interface NodeFilesystemOptions {
   readonly platform?: NodeJS.Platform;
   readonly processRunner?: ProcessRunner;
@@ -243,16 +246,38 @@ export class NodeFilesystem implements Filesystem {
   }
 
   async cloneTree(
-    _from: string,
-    _to: string,
-    _options: { readonly timeoutMs: number },
-  ): Promise<void> {}
+    from: string,
+    to: string,
+    options: { readonly timeoutMs: number },
+  ): Promise<void> {
+    if (this.#platform !== "darwin") {
+      throw new Error(`cloneTree is not supported on ${this.#platform}`);
+    }
+    // why: ADR 0104 §3: `clonefileat` is one system call and the system's perl can make it; Simlock ships no compiled helper.
+    await this.#runBounded(
+      "/usr/bin/perl",
+      ["-e", CLONE_SCRIPT, from, to],
+      options,
+      () => `clone of ${from} failed`,
+    );
+  }
 
   async #copyWithCp(
     args: readonly string[],
     options: { readonly timeoutMs: number },
   ): Promise<void> {
-    const handle = this.#processRunner.spawn("cp", args);
+    await this.#runBounded("cp", args, options, (stderr, code) => {
+      return stderr.trim() || `cp exited with code ${String(code)}`;
+    });
+  }
+
+  async #runBounded(
+    command: string,
+    args: readonly string[],
+    options: { readonly timeoutMs: number },
+    failure: (stderr: string, code: number | null) => string,
+  ): Promise<void> {
+    const handle = this.#processRunner.spawn(command, args);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -261,9 +286,7 @@ export class NodeFilesystem implements Filesystem {
     try {
       const result = await handle.wait();
       if (timedOut) throw new Error(`timed out after ${options.timeoutMs}ms`);
-      if (result.code !== 0) {
-        throw new Error(result.stderr.trim() || `cp exited with code ${String(result.code)}`);
-      }
+      if (result.code !== 0) throw new Error(failure(result.stderr, result.code));
     } finally {
       clearTimeout(timer);
     }
