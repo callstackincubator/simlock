@@ -580,19 +580,15 @@ describe("IosSimctlDriver", () => {
         }
       }
       const planted = staleUdid;
+      const baseline = plantedAs?.kind === "baseline";
       const throwaway = throwawaySeedSteps();
       const cloneOf = (udid: string) => sourcesSimctl("clone", udid, driverData.name, deviceRoot);
       const runner = new ScriptedProcessRunner([
-        { match: listInvocation, result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) } },
         // why: a named source reads the catalog again to check its runtime.
-        ...(plantedAs?.kind === "baseline"
-          ? [
-              {
-                match: listInvocation,
-                result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
-              },
-            ]
-          : []),
+        ...Array.from({ length: baseline ? 2 : 1 }, () => ({
+          match: listInvocation,
+          result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
+        })),
         ...(remade
           ? [
               { match: sourcesSimctl("shutdown", staleUdid) },
@@ -623,9 +619,7 @@ describe("IosSimctlDriver", () => {
 
       await driver.provision(
         spec,
-        plantedAs?.kind === "baseline"
-          ? { source: `planted-${planted}-${driverData.runtimeId}` }
-          : undefined,
+        baseline ? { source: `planted-${planted}-${driverData.runtimeId}` } : undefined,
       );
 
       expect(runner.calls.map((call) => call.args[3]).filter((verb) => verb !== "list")).toEqual(
