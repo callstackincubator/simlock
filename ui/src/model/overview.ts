@@ -1,7 +1,7 @@
 import { type InboxItem, inGroupOrder, inboxSubject, minutesAndSeconds } from "./inbox";
 import { platformSlots } from "./fleet";
 import { agentKind, shortHolder, type AgentKind } from "./holder";
-import { isExpiring, leaseEndsAt } from "../../../src/contract/inbox";
+import { isExpiring } from "../../../src/contract/inbox";
 import { type LeaseRecord, type LeaseRowView, leaseRows } from "./leases";
 import type { FiguresState } from "./figures";
 import { formatCount } from "./paging";
@@ -231,7 +231,7 @@ function waitP95Tile(figures: FiguresState, range: ConsoleRange): OverviewTile {
 }
 
 function endingTile(leases: readonly LeaseRecord[] | undefined, now: number): OverviewTile {
-  const ending = leases?.filter((lease) => isExpiring(leaseEndsAt(lease), now)).length;
+  const ending = leases?.filter((lease) => isExpiring(lease.ttlDeadline, now)).length;
   return {
     label: "Ending soon",
     to: "/leases",
@@ -286,8 +286,8 @@ function endingOf(
   now: number,
 ): EndingCard {
   const soon = leases
-    .filter((lease) => isExpiring(leaseEndsAt(lease), now))
-    .toSorted((a, b) => leaseEndsAt(a) - leaseEndsAt(b));
+    .filter((lease) => isExpiring(lease.ttlDeadline, now))
+    .toSorted((a, b) => a.ttlDeadline - b.ttlDeadline);
   const rows = soon.slice(0, ENDING_ROWS).flatMap((lease) =>
     leaseRows({ leases: [lease], now, tokens: [], workers }).map(
       (row: LeaseRowView): EndingRow => ({
@@ -296,7 +296,7 @@ function endingOf(
         key: row.key,
         kind: row.holderKind,
         percent: row.percent,
-        remaining: leaseEndsAt(lease) <= now ? "now" : minutesAndSeconds(leaseEndsAt(lease) - now),
+        remaining: lease.ttlDeadline <= now ? "now" : minutesAndSeconds(lease.ttlDeadline - now),
         sub: row.sub,
         to: row.to,
       }),
