@@ -255,6 +255,11 @@ export function createTunnelSessions(options: {
       settle(conn, connection);
     }
 
+    // why: only a connection that acts on the device counts as use of the lease (a reverse's bytes belong to the caller's own tool).
+    function noteUse(connection: Connection): void {
+      if (connection.actsOnDevice) options.leaseUse.touch(leaseId);
+    }
+
     // why: a connection reads from its device stream only while the caller has granted window, so a slow reader stops its own connection and no other.
     async function pump(conn: number, connection: Connection): Promise<void> {
       const reader = connection.stream.readable.getReader();
@@ -270,7 +275,7 @@ export function createTunnelSessions(options: {
             return;
           }
           pending = step.value;
-          if (connection.actsOnDevice) options.leaseUse.touch(leaseId);
+          noteUse(connection);
         }
         const size = Math.min(pending.length, connection.window, TUNNEL_MAX_DATA_BYTES);
         socket.send(encodeTunnelFrame(TUNNEL_TAG.data, conn, pending.subarray(0, size)));

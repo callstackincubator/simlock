@@ -271,7 +271,11 @@ export function createLeasing(options: LeasingOptions): Leasing {
       },
     },
     requests,
-    use: idleClock,
+    use: {
+      hold: (leaseId) => idleClock.hold(leaseId),
+      read: (leaseId) => idleClock.read(leaseId),
+      touch: (leaseId) => idleClock.touch(leaseId),
+    },
     healthMonitor,
     physicalDeviceWatcher,
     request: async (
