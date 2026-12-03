@@ -118,6 +118,11 @@ export interface Filesystem {
    * `timeoutMs` bounds the copy where the adapter runs a child process for it.
    */
   copyTree(from: string, to: string, options: { readonly timeoutMs: number }): Promise<void>;
+  /**
+   * why: ADR 0104 §3: `to` must not exist, its parent must, on `from`'s volume; it becomes a copy-on-write
+   * clone of the folder `from` made by one call. `timeoutMs` is required and bounds that call.
+   */
+  cloneTree(from: string, to: string, options: { readonly timeoutMs: number }): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   rm(path: string): Promise<void>;
   stat(path: string): Promise<FileStat>;
@@ -236,6 +241,12 @@ export class NodeFilesystem implements Filesystem {
       recursive: true,
     });
   }
+
+  async cloneTree(
+    _from: string,
+    _to: string,
+    _options: { readonly timeoutMs: number },
+  ): Promise<void> {}
 
   async #copyWithCp(
     args: readonly string[],
@@ -599,6 +610,12 @@ export class MemoryFilesystem implements Filesystem {
       );
     }
   }
+
+  async cloneTree(
+    _from: string,
+    _to: string,
+    _options: { readonly timeoutMs: number },
+  ): Promise<void> {}
 
   async readFileFrom(path: string, offset: number): Promise<string> {
     return Buffer.from(await this.readFile(path), "utf8")

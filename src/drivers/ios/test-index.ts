@@ -425,11 +425,11 @@ export function throwawaySeedSteps(
   ];
 }
 
-/** why: `simctl clone` made the seed's folder in the sources set, which the scripted runner cannot do, and a make walks it before the seed turns ready. */
+/** why: `simctl clone` made the seed's folder in the sources set, which the scripted runner cannot do, and a make walks it before the seed turns ready; its `data` folder is what a copy clones. */
 export async function plantSeedClone(
   filesystem: Filesystem,
   sourcesSet: string = sourcesSetPath,
   udid: string = seedUdid,
 ): Promise<void> {
-  await filesystem.mkdirp(`${sourcesSet}/${udid}`);
+  await filesystem.mkdirp(`${sourcesSet}/${udid}/data`);
 }

@@ -30,6 +30,7 @@ import {
   listInvocation,
   scopedRunners,
   plantSeedClone,
+  RecordingLogger,
   seedUdid,
   seededDatabase,
   sourcesSimctl,
@@ -59,6 +60,39 @@ afterEach(() => {
 });
 
 describe("IosSimctlDriver", () => {
+  it("provisions a copy with simctl create and one clone of the source's data, without simctl clone", async () => {
+    const copyUdid = "00000000-0000-0000-0000-000000000002";
+    const filesystem = new MemoryFilesystem();
+    const logger = new RecordingLogger();
+    const runner = new ScriptedProcessRunner([
+      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+      {
+        match: simctl("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
+        onSpawn: () =>
+          void filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
+        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+      },
+    ]);
+    const driver = await createDriver(
+      runner,
+      new FakeClock(),
+      filesystem,
+      await seededDatabase(),
+      logger,
+    );
+    await filesystem.writeFileAtomic(`${sourcesSetPath}/${seedUdid}/data/kept.txt`, "seed data");
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}`);
+
+    await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copyUdid });
+
+    expect(runner.calls.map((call) => call.args[3])).toEqual(["list", "create"]);
+    expect(await filesystem.readFile(`${deviceRoot}/${copyUdid}/data/kept.txt`)).toBe("seed data");
+    expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
+    expect(logger.debugs).toEqual([
+      expect.stringMatching(new RegExp(`^copied ${copyUdid} in \\d+ ms by fast copy$`)),
+    ]);
+  });
+
   it("provisions a copy of the kind's seed, making the seed first when there is none", async () => {
     const copyUdid = "00000000-0000-0000-0000-000000000002";
     const database = await memorySourceDatabase();
