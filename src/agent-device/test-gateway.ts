@@ -342,7 +342,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
       member.driver.setPhysicalPresence(phoneSerial, true);
     }
   }
-  for (const member of members) if (member.spec.direct !== true) await untilRead(rig, member);
+  for (const member of members) if (member.spec.direct !== true) await untilRead(rig, member, true);
   return rig;
 }
 
@@ -351,14 +351,14 @@ export async function viewOf(rig: Rig, label: string) {
   return workers.find((worker) => worker.label === label);
 }
 
-// why: a worker is usable for a gateway request only once its view carries capacity, capabilities and a catalog that has been read. A worker whose dial failed redials on the rig's fake clock, which only moves when this wait moves it; after about two seconds without a connection it does, as `untilRedialed` does, but never earlier, so a normal set-up leaves the clock alone.
-export async function untilRead(rig: Rig, member: Member): Promise<void> {
+// why: a worker is usable for a gateway request only once its view carries capacity, capabilities and a catalog that has been read. A worker whose dial failed redials on the rig's fake clock, which only moves when this wait moves it; set-up asks for that (`redial`) after about two seconds without a connection, as `untilRedialed` does. Every other caller leaves the clocks alone, so a test that gives a worker its own clock or a slow dial keeps its timing.
+export async function untilRead(rig: Rig, member: Member, redial = false): Promise<void> {
   let polls = 0;
   await vi.waitFor(
     async () => {
       const view = await viewOf(rig, member.label);
       polls += 1;
-      if (view?.connection !== "connected" && polls > 40) await advance(rig, 1_000, 500);
+      if (redial && view?.connection !== "connected" && polls > 40) await advance(rig, 1_000, 500);
       expect(view?.connection).toBe("connected");
       expect(view?.capacity).toBeDefined();
       expect(view?.capabilities).toBeDefined();
