@@ -10,7 +10,7 @@ export interface ProtocolRange {
 const protocolRangeSchema = z.object({ min: z.number().int(), max: z.number().int() });
 
 /** Widen only once a second version is kept alive side by side with the first; a bump that leaves no shim behind moves both ends. */
-export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: 105, max: 105 };
+export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: 116, max: 116 };
 
 const LEGACY_DAEMON_PROTOCOL_VERSION = 2;
 
@@ -80,6 +80,7 @@ export const helloReplySchema = z.object({
 
 /** The first path segment of every route the HTTP app registers itself; a module's name may not start with one. */
 export const CORE_ROUTE_SEGMENTS: readonly string[] = [
+  "attached-phones",
   "baselines",
   "catalog",
   "components",
@@ -91,7 +92,9 @@ export const CORE_ROUTE_SEGMENTS: readonly string[] = [
   "inbox",
   "lease-requests",
   "leases",
+  "restart",
   "session",
+  "settings",
   "stats",
   "status",
   "tokens",

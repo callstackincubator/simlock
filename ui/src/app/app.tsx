@@ -6,6 +6,8 @@ import type { Session } from "../data/session";
 import {
   ConfirmHost,
   createConfirmer,
+  createEnroller,
+  createSettler,
   createToaster,
   DesignProvider,
   NavigationProvider,
@@ -15,6 +17,8 @@ import { SignInEndedScreen, SignInScreen, SigningInScreen } from "../screens/sig
 import { LiveProvider } from "../state/live";
 import { navigate } from "../state/router";
 import { ConsoleProvider } from "../state/services";
+import { EnrolHost } from "./enrol-host";
+import { SettingHost } from "./setting-host";
 import { Shell } from "./shell";
 
 // why: a sign-out anywhere comes straight back here, which unmounts the live data and closes its
@@ -28,9 +32,17 @@ export function App(props: {
   const { session } = props;
   const [toaster] = useState(createToaster);
   const [confirmer] = useState(createConfirmer);
+  const [enroller] = useState(createEnroller);
+  const [settler] = useState(createSettler);
   const state = useSyncExternalStore(session.subscribe, session.state, session.state);
   return (
-    <ConsoleProvider {...props} notify={toaster.notify} confirm={confirmer.confirm}>
+    <ConsoleProvider
+      {...props}
+      notify={toaster.notify}
+      confirm={confirmer.confirm}
+      enrol={(_action, submit) => enroller.enrol(submit)}
+      setting={(edit, submit) => settler.settle(edit, submit)}
+    >
       <NavigationProvider navigate={navigate}>
         <DesignProvider>
           {state.kind === "checking" ? (
@@ -42,6 +54,8 @@ export function App(props: {
           ) : (
             <LiveProvider>
               <Shell />
+              <EnrolHost enroller={enroller} />
+              <SettingHost settler={settler} />
             </LiveProvider>
           )}
           <ToastHost toaster={toaster} />

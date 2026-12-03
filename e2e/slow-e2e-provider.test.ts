@@ -42,6 +42,7 @@ describe.skipIf(AGENT_DEVICE === undefined || !hasIosRuntime())(
             input: { enabled: true },
           },
           capacity: { config: { limits: { ios: { maxDevices: 1, maxRunning: 1 } } } },
+          warmPool: { enabled: true },
         },
       });
       const probe = await newAgentToken(env);
@@ -69,12 +70,33 @@ describe.skipIf(AGENT_DEVICE === undefined || !hasIosRuntime())(
         expect(model, "the catalog names a default phone model").toBeDefined();
 
         const lines: string[] = [];
+        let readBack: string | undefined;
         const provider = createProvider(
           checkOptions({
             url: `http://127.0.0.1:${String(env.httpPort)}`,
             token: token.secret,
             platform: "ios",
             device: model as string,
+            setup: async ({ exec }) => {
+              await exec([
+                "spawn",
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                "true",
+              ]);
+              readBack = (
+                await exec([
+                  "spawn",
+                  "defaults",
+                  "read",
+                  "com.apple.Accessibility",
+                  "ReduceMotionEnabled",
+                ])
+              ).stdout;
+            },
           }),
           loadAgentDeviceClient as unknown as Parameters<typeof createProvider>[1],
         );
@@ -93,6 +115,7 @@ describe.skipIf(AGENT_DEVICE === undefined || !hasIosRuntime())(
           log: (line) => lines.push(line),
         });
         expect(lease.installedApp).toBe(IOS.bundleId);
+        expect(readBack?.trim(), "setup wrote a setting and read it back through exec").toBe("1");
         expect((await listLeases(env)).map((row) => row.id)).toContain(lease.id);
 
         // why: the lease names a client id, a provider and a device key that the agent-device CLI has no flag for, so a runner drives it through the client with the scope the provider handed over, as the e2e package's consumers do.

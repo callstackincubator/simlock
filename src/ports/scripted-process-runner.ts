@@ -87,6 +87,7 @@ export class ScriptedProcessRunner implements ProcessRunner {
       this.#nextPid++,
       expectation,
       options.lineEnd ?? "newline",
+      options.signal,
     );
     this.handles.push(handle);
     return handle;
@@ -237,10 +238,18 @@ class ScriptedProcessHandle implements ProcessHandle {
     readonly pid: number,
     private readonly expectation: ScriptedProcessExpectation,
     lineEnd: LineEnd,
+    signal?: AbortSignal,
   ) {
     this.#result = new Promise<ProcessResult>((resolve) => {
       this.#resolve = resolve;
     });
+    if (signal !== undefined) {
+      // why: the real adapter ends a child whose `signal` aborts with `endedBy: "aborted"`, so a scripted call that hangs must end the same way.
+      const abort = (): void =>
+        this.#finish({ code: null, endedBy: "aborted", signal: "SIGKILL", stderr: "", stdout: "" });
+      if (signal.aborted) queueMicrotask(abort);
+      else signal.addEventListener("abort", abort, { once: true });
+    }
     if (expectation.chunks === undefined) {
       this.#writeLines(expectation.stdoutLines, this.stdout, lineEnd);
       this.#writeLines(expectation.stderrLines, this.stderr, lineEnd);

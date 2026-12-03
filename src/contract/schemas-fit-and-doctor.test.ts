@@ -95,6 +95,22 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
+  it("drops a modelDetails entry the schema refuses (an empty name, a name or id too long, an empty id) and keeps the rest", () => {
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      modelDetails: {
+        "": { id: "empty_name" },
+        ["x".repeat(257)]: { id: "too_long_name" },
+        "Long Id": { id: "x".repeat(257) },
+        "No Id": { id: "" },
+        "Pixel 8": { id: "pixel_8", legacy: false },
+      },
+    });
+
+    expect(fitted.modelDetails).toEqual({ "Pixel 8": { id: "pixel_8", legacy: false } });
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
   it("leaves an entry that already fits as it is", () => {
     const fits = entry(["My Tablet"]);
 

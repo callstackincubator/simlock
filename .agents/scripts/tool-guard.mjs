@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// PreToolUse hook (Bash, Agent): refuses three kinds of tool call the delivery rules forbid.
+// PreToolUse hook (Bash, Agent): refuses the tool calls the delivery rules forbid, repairs the
+// ones whose fix is known, and adds to an agent's prompt the text it would otherwise open.
 //
 //   check      a sub-agent runs a check from toolchain.md's "Checks agents never run" (`pnpm
 //              check`, `pnpm fallow`, ...) or a tool behind one, from any path. The commit hook,
@@ -9,43 +10,62 @@
 //              last cycle, whose code a later cycle wires in Fallow calls dead code).
 //   isolation  an `implementer`, `reviewer` or `hardware-verifier` is started with `isolation`.
 //              Every stage of a task works in the task's one worktree, one after another.
-//   waiting    a sub-agent runs a test runner without `timeout: 600000` on the Bash call (the
-//              default 120 s moves a two-minute run to the background), starts a background job
-//              (`run_in_background`, a trailing `&`), polls in a loop that sleeps, or runs a bare
-//              `cat > file` with no input (it reads stdin until the tool times out). Each of
-//              these turned into a stall: a backgrounded job holds the agent's report until the
-//              job ends or hits its 30-minute cap. The slow lane is exempt: `slow-e2e.sh` runs
-//              detached by design and its agents wait on `<log>.exit` (delivery rule 16).
+//   waiting    a sub-agent starts a background job (`run_in_background`, a trailing `&`), polls
+//              in a loop that sleeps, or runs a bare `cat > file` with no input (it reads stdin
+//              until the tool times out). Each of these turned into a stall: a backgrounded job
+//              holds the agent's report until the job ends or hits its 30-minute cap. The slow
+//              lane is exempt: `slow-e2e.sh` runs detached by design and its agents wait on
+//              `<log>.exit` (delivery rule 16).
 //
 //   prompt     a stage or lens agent (`implementer`, `reviewer`, `hardware-verifier`,
 //              `spec-reviewer`, `code-reviewer`, `claims-reviewer`) is started without the ledger
-//              tag as its prompt's first line (toolchain.md, "Review measurement"); an
+//              tag as its prompt's first line (toolchain.md, "Review measurement") and the prompt
+//              does not say what the tag holds (see repair); the refusal prints the line for that
+//              agent and stage. An
 //              `implementer` without a `mode:` line; a stage agent with a `model`; a `code-reviewer`
 //              off Opus on a diff that touches a strict area (REVIEW.md, "Routing"), outside a
 //              replay; or a sub-agent starts a helper that is not `run_in_background: false`.
-//   git        a sub-agent runs `git stash` (but `list` or `show`), `git rebase` (or `pull
-//              --rebase`), or a push that
-//              rewrites or deletes a remote branch (`+<ref>`, `:<ref>`, `--force`, `--delete`).
+//   git        any session pushes to `origin`'s `main`: by name, as `<src>:main`, with `--all`,
+//              or from a branch that tracks `origin/main` while `push.default` is `upstream`
+//              (git then sends `git push`, and `git push origin <branch>`, to `main`). A
+//              sub-agent runs `git stash` (but `list` or `show`), `git rebase` (or `pull
+//              --rebase`), or a push that rewrites or deletes a remote branch (`+<ref>`,
+//              `:<ref>`, `--force`, `--delete`).
+//   checkout   a `reviewer` or a lens moves the checkout its session works in, or changes files
+//              there, with git (`checkout`, `switch`, `restore`, `reset`, `clean`, `merge`,
+//              `pull`) or `gh pr checkout`; in a worktree of its own it may.
 //   gh         a sub-agent opens a PR without `--draft` (or a REST create without
 //              `draft=true`), opens one from a `-repro` branch, runs `gh pr ready`, or adds
-//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`, or removes
-//              `fast-track`; a
+//              `bug:ready`, `task:ready`, `refactor:ready` or `feature:planned`; a
 //              `bug-triager` or an `implementer` runs `fast-track.mjs` (delivery rule 17); any
 //              session assigns an issue by hand instead of through `claim.mjs`.
-//   body       any session posts a body or comment (`gh issue|pr comment|create|edit|close`,
-//              `gh api ... body=`) that `body-rules.mjs` rejects, or one the guard cannot read
-//              (built by `$(...)`, a backtick or a variable the call does not set once to a
-//              literal: use `--body-file`).
+//   shim       any session runs `gh` by a path, or writes with `gh` in a call that sets PATH,
+//              defines a `gh` function or alias, or runs `command -p`, `env -i`/`-u` or
+//              `hash -p`; a sub-agent names `SIMLOCK_GH_AGENT`. The `gh` first on PATH
+//              (`.agents/shims/gh`, put there by `session-env.sh`) checks a posted body, and a
+//              sub-agent's labels (`gh-labels.mjs`), on gh's real arguments when the call runs.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
 //              for anything but `status` (delivery rule 16).
 //
+//   repair     not a refusal: the guard makes the one known fix, returns the call as
+//              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
+//              `timeout: 600000` (the default 120 s moves a two-minute run to the background);
+//              its `tsc --noEmit` on a project `pnpm typecheck` compiles becomes `pnpm typecheck`.
+//              A stage or lens agent's prompt gets its ledger tag as the first line, in place
+//              of a wrong one, when the agent's type and the prompt's `mode:`, `round:`, `pr:`
+//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value. Every
+//              sub-agent call starts with `export SIMLOCK_GH_AGENT=<agent type>`, for the shim.
+//
 //   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
-//              open or its caller paste: an `implementer`'s mode brief under `brief:`, a
-//              `reviewer`'s `docs/internal/REVIEW.md` under `protocol:` (both from this checkout),
-//              and a lens's brief from `<inputs>/briefs/`, after `review-later-round.md` when the
-//              round is not 1. A prompt that already carries the text is left alone.
+//              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
+//              `reviewer`'s protocol under `protocol:`, from `<inputs>/review-protocol.md` when
+//              the prompt names `inputs:` (a replay) and this checkout's
+//              `docs/internal/REVIEW.md` otherwise; a lens's brief from `<inputs>/briefs/`, after
+//              `review-later-round.md` when the round is not 1; and the rule-file sections a
+//              role opens on almost every run (`RULE_TEXT`), read from the files at run time.
+//              A prompt that already carries the text is left alone.
 //
 // A refusal exits 2 with the reason on stderr, which the agent reads.
 import { execFileSync } from "node:child_process";
@@ -53,7 +73,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bodyDefects } from "./body-rules.mjs";
+import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -87,6 +107,25 @@ const STRICT_AREAS = [
   /^src\/core\/cleanup\//,
   /^src\/core\/(?:registry|serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|device-root|physical-enrollment|startup-converger)\.ts$/,
 ];
+// why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
+// implementer's stage is its mode, and a refactor is tagged as a build.
+const TAG_ROLES = {
+  implementer: "implementer",
+  reviewer: "reviewer",
+  "hardware-verifier": "hardware-verifier",
+  "spec-reviewer": "spec",
+  "code-reviewer": "code",
+  "claims-reviewer": "claims",
+};
+// why: a build, an audit or a hardware run belongs to no review round.
+const ROUNDLESS = new Set(["implementer", "hardware-verifier"]);
+const MODE_STAGES = {
+  build: "build",
+  audit: "audit",
+  fix: "fix",
+  "hardware-fix": "hardware-fix",
+  refactor: "build",
+};
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
 const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
@@ -97,6 +136,38 @@ const SLOW_LANE_SCRIPTS = new Set([
   "test:e2e:physical-manual",
 ]);
 const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const PUSH_VALUE_FLAGS = new Set(["--repo", "--receive-pack", "--exec", "-o", "--push-option"]);
+// why: the projects `pnpm typecheck` compiles (package.json); any other is not its to check.
+const TYPECHECK_PROJECTS = new Set([
+  ".",
+  "tsconfig.json",
+  "ui",
+  "ui/tsconfig.json",
+  "packages/e2e",
+  "packages/e2e/tsconfig.json",
+]);
+// why: every way a call may start `tsc` and still be rewritten; any other launcher or flag
+// (`--dir=<d>`, `-r`, `--prefix=<d>`) runs it somewhere `pnpm typecheck` does not.
+const TSC_LAUNCHERS = new Set([
+  "",
+  "pnpm",
+  "pnpm exec",
+  "npx",
+  "npx -y",
+  "npx --yes",
+  "npx --no-install",
+]);
+// why: only finds the text of a candidate run in the blanked command: at the start of a word, a
+// launcher from the list, the program as a whole word (any path, so a drive letter or `~` stays
+// in it), plain arguments, then the command's end or a redirect. `isTypecheck` decides.
+const TSC_RUN =
+  /(?<=^|[\s;&|()`])(?:pnpm(?:[ \t]+exec)?[ \t]+|npx(?:[ \t]+(?:-y|--yes|--no-install))?[ \t]+)?(?:[^\s;&|()<>`'"$\\]*\/)?tsc(?![^\s;&|()<>`])(?:[ \t]+[\w./=-]+(?![\w./=-]|[<>]))*(?=[ \t]*(?:$|[\n;&|)`]|\d*[<>]))/g;
+const TIMEOUT_NOTE =
+  "The tool guard set `timeout: 600000` on this Bash call: a test run under the default 120 s " +
+  "moves to the background.";
+const TYPECHECK_NOTE =
+  "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
+  'check agents run (toolchain.md, "Tests agents run").';
 const GH_API_VALUE_FLAGS = new Set([
   "-X",
   "--method",
@@ -159,13 +230,6 @@ const AGENT_RULES = [
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
       "it ends.",
   },
-  {
-    when: (c) => (STAGES.has(c.type) || LENSES.has(c.type)) && !LEDGER.test(firstLine(c.prompt)),
-    reason:
-      "Refused: the prompt's first line is the ledger tag (toolchain.md, \"Review " +
-      'measurement"): `ledger: pr=<M> issue=<N> stage=<stage> round=<r> role=<role> ' +
-      "lens=<lens>`, `-` for a key that does not apply yet. Start the agent again with it.",
-  },
 ];
 // why: a model that pastes a brief pays for it twice and paraphrases it; the hook adds the file's
 // own bytes to the prompt the agent receives, and the caller's context keeps the short one.
@@ -173,23 +237,120 @@ const PROMPT_TEXT = {
   implementer: briefText,
   reviewer: protocolText,
   "spec-reviewer": (prompt) => lensText(prompt, "review-spec.md"),
-  "code-reviewer": (prompt) => lensText(prompt, "review-code.md"),
+  "code-reviewer": (prompt) =>
+    lensText(prompt, "review-code.md") + ruleText(prompt, "code-reviewer"),
   "claims-reviewer": (prompt) => lensText(prompt, "review-claims.md"),
+  "hardware-verifier": (prompt) => ruleText(prompt, "hardware-verifier"),
+  "bug-triager": (prompt) => ruleText(prompt, "bug-triager"),
+};
+// why: the parts of the rule files a role opened on almost every run (transcripts 2026-11-06 to
+// 27): a `##` section by its heading, a numbered rule by its number.
+const RULE_TEXT = {
+  "code-reviewer": [["toolchain.md", "Tests agents run"]],
+  "hardware-verifier": [["toolchain.md", "Slow lane"]],
+  "bug-triager": [
+    ["toolchain.md", "Tests agents run"],
+    ["testing.md", 10],
+    ["delivery.md", 8],
+    ["delivery.md", 17],
+  ],
 };
 
 function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(ctx.prompt);
-  const text = PROMPT_TEXT[ctx.type]?.(ctx.prompt) ?? "";
-  if (text === "") return;
+  const tagged = taggedPrompt(ctx);
+  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
+  if (text === "" && tagged.note === undefined) return;
+  const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
+  answer({
+    updatedInput: { ...args, prompt },
+    ...(tagged.note !== undefined && { additionalContext: tagged.note }),
+  });
+}
+
+// why: a refused spawn costs the orchestrator a turn, and its second try was refused again in 19
+// of 44 cases (transcripts 2026-11-01 to 28); the prompt's own lines usually say what the tag holds.
+function taggedPrompt(ctx) {
+  const first = firstLine(ctx.prompt);
+  if (TAG_ROLES[ctx.type] === undefined || LEDGER.test(first)) return { prompt: ctx.prompt };
+  const tag = ledgerTag(ctx.type, ctx.prompt, first);
+  if (tag.missing.length > 0) {
+    refuse(
+      'Refused: the prompt\'s first line is the ledger tag (toolchain.md, "Review measurement"). ' +
+        `For this ${ctx.type} it is \`${tag.line}\`, with ${tag.missing.join(" and ")} filled ` +
+        "in. Start the agent again with that line first.",
+    );
+  }
+  const body = ctx.prompt.replace(/^\s+/, "");
+  const rest = TAG_LIKE.test(first) ? body.slice(first.length).replace(/^\n/, "") : body;
+  return {
+    prompt: `${tag.line}\n${rest}`,
+    note: `The tool guard set this prompt's first line to \`${tag.line}\`, the ledger tag for this ${ctx.type}; write that line yourself next time.`,
+  };
+}
+
+// why: a first line that tried to be the tag (`[ledger #48 implement]`, `ledger: ... stage=implement`)
+// is replaced; any other first line is the prompt's own and stays under the tag.
+const TAG_LIKE = /^\[?\s*(?:ledger|deliver|delivery)\b/i;
+
+// why: each part is its text in the tag and, when the prompt does not give its value, the name
+// the refusal asks for; the text then holds the placeholder toolchain.md shows.
+function ledgerTag(type, prompt, first) {
+  const said = tagReader(prompt, first);
+  const lens = type === "code-reviewer" ? said("lens", /behaviour|tests|both/) : undefined;
+  const parts = [
+    tagNumbers(said("pr", /\d+/), said("issue", /\d+/)),
+    tagPart(
+      "stage",
+      tagStage(type, prompt, first),
+      "<build|audit|fix|hardware-fix>",
+      "the stage (the prompt's `mode:`)",
+    ),
+    tagPart(
+      "round",
+      said("round", /1|2|fix-check/) ?? (ROUNDLESS.has(type) ? "-" : undefined),
+      "<1|2|fix-check>",
+      "the round",
+    ),
+    tagPart("role", TAG_ROLES[type]),
+    tagPart("lens", lens ?? "-"),
+  ];
+  return {
+    line: `ledger: ${parts.map((part) => part.text).join(" ")}`,
+    missing: parts.flatMap((part) => part.missing),
+  };
+}
+
+// why: a wrong tag's own `key=value` comes first, then the prompt's `key: value` line.
+function tagReader(prompt, first) {
+  const tag = TAG_LIKE.test(first) ? first : "";
+  return (key, value) =>
+    new RegExp(`\\b${key}=#?(${value.source})(?=\\s|$)`).exec(tag)?.[1] ??
+    new RegExp(`^${key}:\\s*[\`#]?(${value.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
+}
+
+function tagNumbers(pr, issue) {
+  if (pr === undefined && issue === undefined)
+    return { text: "pr=<M> issue=<N>", missing: ["the PR or the issue number"] };
+  return { text: `pr=${pr ?? "-"} issue=${issue ?? "-"}`, missing: [] };
+}
+
+function tagPart(key, value, placeholder, name) {
+  if (value === undefined) return { text: `${key}=${placeholder}`, missing: [name] };
+  return { text: `${key}=${value}`, missing: [] };
+}
+
+function tagStage(type, prompt, first) {
+  if (type === "implementer") return MODE_STAGES[/^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1]];
+  if (type === "hardware-verifier") return "hardware";
+  return /\bstage=replay\b/.test(first) || /^replay:\s*true\b/m.test(prompt) ? "replay" : "review";
+}
+
+function answer(output) {
   process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        updatedInput: { ...args, prompt: `${ctx.prompt.trimEnd()}\n${text}` },
-      },
-    }),
+    JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...output } }),
   );
 }
 
@@ -214,30 +375,76 @@ function briefText(prompt) {
   return carries(prompt, brief) ? "" : `brief:\n${brief}`;
 }
 
+// why: a prompt that names `inputs:` (a replay) is judged by the pinned base's protocol; a live
+// reviewer builds its inputs after this hook ran, so it gets this checkout's.
 function protocolText(prompt) {
-  const protocol = fs.readFileSync(path.join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
+  const protocol =
+    inputsFile(prompt, "review-protocol.md") ??
+    fs.readFileSync(path.join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
   return carries(prompt, protocol) ? "" : `protocol:\n${protocol}`;
+}
+
+// why: null when the prompt names no `inputs:` directory, or the guard cannot read the file.
+function inputsFile(prompt, ...name) {
+  const dir = /^inputs:\s*[`'"]?([^`'"\s]+)/m.exec(prompt)?.[1];
+  if (dir === undefined) return null;
+  try {
+    return fs.readFileSync(path.resolve(cwd, dir, ...name), "utf8");
+  } catch {
+    return null;
+  }
 }
 
 // why: a lens is judged by the pinned base's briefs, which the inputs directory holds; a
 // directory the guard cannot read leaves the prompt alone, and the lens reads the files itself.
 function lensText(prompt, name) {
-  const dir = /^inputs:\s*[`'"]?([^`'"\s]+)/m.exec(prompt)?.[1];
-  if (dir === undefined) return "";
   const round =
     /^round:\s*`?([\w-]+)/m.exec(prompt)?.[1] ?? /\bround=(\S+)/.exec(firstLine(prompt))?.[1];
   const names = round === "1" ? [name] : ["review-later-round.md", name];
   let text = "";
   for (const n of names) {
-    let brief;
-    try {
-      brief = fs.readFileSync(path.resolve(cwd, dir, "briefs", n), "utf8");
-    } catch {
-      return "";
-    }
+    const brief = inputsFile(prompt, "briefs", n);
+    if (brief === null) return "";
     if (!carries(prompt, brief)) text += `=== briefs/${n} ===\n${brief}\n`;
   }
   return text;
+}
+
+// why: a lens reads the pinned base's rule files (`<inputs>/rules/`), every other role this
+// checkout's; a file or a part the guard cannot find adds nothing, and the agent opens the file.
+function ruleText(prompt, role) {
+  let text = "";
+  for (const [file, part] of RULE_TEXT[role]) {
+    const rules = LENSES.has(role)
+      ? inputsFile(prompt, "rules", file)
+      : readOrNull(path.join(ROOT, "docs", "internal", "agent-rules", file));
+    const found = rules === null ? "" : rulePart(rules, part);
+    if (found === "" || carries(prompt, found)) continue;
+    const label = typeof part === "number" ? `rule ${part}` : `"${part}"`;
+    text += `=== ${file}, ${label}, in full ===\n${found}\n`;
+  }
+  return text;
+}
+
+function rulePart(rules, part) {
+  const lines = rules.split("\n");
+  const numbered = typeof part === "number";
+  const from = lines.findIndex((l) => (numbered ? l.startsWith(`${part}. `) : l === `## ${part}`));
+  if (from === -1) return "";
+  const ends = (l) => l.startsWith("## ") || (numbered && l.startsWith(`${part + 1}. `));
+  const length = lines.slice(from + 1).findIndex(ends);
+  return lines
+    .slice(from, length === -1 ? undefined : from + 1 + length)
+    .join("\n")
+    .trim();
+}
+
+function readOrNull(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 function strictAreaCheck(prompt) {
@@ -257,22 +464,174 @@ function strictAreaCheck(prompt) {
 
 // why: an `inputs:` directory the guard cannot read leaves the call alone.
 function inputsPatch(prompt) {
-  const dir = /^inputs:\s*[`'"]?([^`'"\s]+)/m.exec(prompt)?.[1];
-  if (dir === undefined) return "";
-  try {
-    return fs.readFileSync(path.resolve(cwd, dir, "diff.patch"), "utf8");
-  } catch {
-    return "";
-  }
+  return inputsFile(prompt, "fix.patch") ?? inputsFile(prompt, "diff.patch") ?? "";
 }
 
 function commandRules(raw) {
-  const state = { dir: cwd, written: new Map() };
-  for (const cmd of parseShell(raw)) {
+  const commands = parseShell(raw);
+  shimRules(raw, commands);
+  if (REVIEWERS.has(input.agent_type ?? "")) checkoutRules(commands);
+  const state = { dir: cwd };
+  for (const cmd of commands) {
     const { words, dynamic } = commandWords(cmd);
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
-      commandStep(state, cmd, words, dynamic);
+      commandStep(state, words, dynamic);
   }
+}
+
+// why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
+// could reach another `gh` in the same call as a write is refused. Defence in depth: the merge
+// gate's `pr-body-check.mjs` is the backstop for a body, PR #1944's author check for the hold.
+// why: every command the call runs, the script of a `bash|sh|zsh -c '...'` included: its words
+// come quoting removed and pieces joined, and a string stays one word, so `"PATH=x"` after
+// `export` is seen and a `grep 'export PATH'` pattern is not.
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+function allCommands(commands, depth = 0) {
+  return commands.flatMap((cmd) => {
+    const { words } = commandWords(cmd);
+    const at = words.indexOf("-c");
+    const nested =
+      depth < 3 && SHELLS.has(path.basename(words[0] ?? "")) && at !== -1 && words[at + 1]
+        ? allCommands(parseShell(words[at + 1]), depth + 1)
+        : [];
+    return [cmd, ...nested];
+  });
+}
+
+// why: a sub-agent's code the guard cannot read before it runs: `eval` or a file the same call
+// wrote and then sources, in a call that also writes with `gh` (helpers keep a test command in a
+// variable, or source an env file they wrote); a function named `gh`, in any call.
+function evasionRules(raw, commands, writes) {
+  const written = new Set();
+  for (const cmd of commands) {
+    const { words } = commandWords(cmd);
+    if (writes) evasionStep(path.basename(words[0] ?? ""), words, written);
+    noteWrites(cmd, words, written);
+  }
+  if (definesGh(raw)) {
+    refuse(
+      "Refused: this defines a function named `gh`, which would run in place of `.agents/shims/gh`, " +
+        "the `gh` that checks a body and a sub-agent's labels (delivery rules 12 and 17).",
+    );
+  }
+}
+
+// why: the files a command writes: its `>` and `>>` targets, and `tee`'s.
+function noteWrites(cmd, words, written) {
+  for (const r of cmd.redirects) if (r.op === ">" || r.op === ">>") written.add(r.target);
+  if (path.basename(words[0] ?? "") !== "tee") return;
+  for (const w of words.slice(1)) if (!w.startsWith("-")) written.add(w);
+}
+
+function evasionStep(name, words, written) {
+  if ((name === "source" || name === ".") && written.has(words[1])) {
+    refuse(
+      `Refused: this call writes \`${words[1]}\` and then sources it, so the guard cannot read ` +
+        "what runs. Run the commands themselves.",
+    );
+  }
+  if (name === "eval") {
+    refuse(
+      "Refused: `eval` runs text the guard cannot read before it runs. Run the command itself.",
+    );
+  }
+}
+
+// why: a definition starts a command (the call's start, after `;`, `&`, `|`, `(`, `{` or a line)
+// and names `gh` in any quoting, which zsh accepts (`"gh"() {`, `function 'gh' {`, `g\h ()`).
+// Strings and heredoc bodies are masked first, so a `function gh` grep looks for is data.
+function definesGh(raw) {
+  const masked = blanked(raw);
+  const re = /(?:^|[;&|({\n])\s*(?:function\s+([^\s;&|(){}]+)|([^\s;&|(){}=$]+)\s*\(\s*\))/g;
+  for (const m of masked.matchAll(re)) {
+    const name = m[1] ?? m[2];
+    const start = m.index + m[0].lastIndexOf(name);
+    if (unquotedWord(raw.slice(start, start + name.length)) === "gh") return true;
+  }
+  return false;
+}
+
+function unquotedWord(word) {
+  return word.replace(/\\(.)/g, "$1").replace(/["']/g, "");
+}
+
+function shimRules(raw, commands) {
+  const every = allCommands(commands);
+  const writes = every.some(writesWithGh);
+  if (subAgent) evasionRules(raw, every, writes);
+  if (!writes) return;
+  const found =
+    every.map(bypassIn).find(Boolean) ??
+    (definesGh(raw) ? "defines a function named `gh`" : undefined);
+  if (found === undefined) return;
+  refuse(
+    `Refused: this call ${found} and writes with \`gh\`, so the \`gh\` that runs may not be ` +
+      "`.agents/shims/gh`, which checks a body and a sub-agent's labels (delivery rules 12 and " +
+      "17). Run `gh` by its name, with the session's PATH, in a call that changes none of this.",
+  );
+}
+
+const DECLARERS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+const BYPASSES = [
+  [(c) => c.lead.some((w) => /^PATH\+?=/.test(w)), "sets PATH"],
+  [
+    (c) => DECLARERS.has(c.name) && c.words.slice(1).some((w) => /^PATH(?:\+?=|$)/.test(w)),
+    "sets PATH",
+  ],
+  [
+    (c) => c.name === "alias" && c.words.slice(1).some((w) => w.startsWith("gh=")),
+    "defines an alias named `gh`",
+  ],
+  [(c) => c.name === "hash" && /^-\w*p/.test(c.words[1] ?? ""), "runs `hash -p`"],
+  [(c) => c.name === "eval", "runs `eval`"],
+  [(c) => after(c.all, "command").some((w) => /^-\w*p/.test(w)), "runs `command -p`"],
+  [
+    (c) => after(c.all, "env").some((w) => /^(?:-\w*[iu]|--ignore-environment|--unset)/.test(w)),
+    "clears the environment with `env`",
+  ],
+];
+
+// why: what a command changes about which `gh` runs; a pure assignment counts as a lead word.
+function bypassIn(cmd) {
+  const { words } = commandWords(cmd);
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const c = { all: cmd.words, lead, words, name: path.basename(words[0] ?? "") };
+  return BYPASSES.find(([when]) => when(c))?.[1];
+}
+
+// why: the flags right after a wrapper (`command`, `env`), up to the program it starts.
+function after(all, wrapper) {
+  const at = all.findIndex((w) => path.basename(w) === wrapper);
+  if (at === -1) return [];
+  const end = all.findIndex((w, i) => i > at && !w.startsWith("-") && !/^\w+=/.test(w));
+  return all.slice(at + 1, end === -1 ? undefined : end);
+}
+
+// why: the `gh` of a command after any wrappers, flags and assignments, when it makes a call the
+// shim checks: a post or edit of an issue or PR (a body, a label flag), a `gh label` write, or an
+// api write that carries a body, labels, a GraphQL query or a payload. Cancelling a run is none.
+const GH_READS = new Set(["view", "list", "status", "diff", "checks", "checkout"]);
+function writesWithGh(cmd) {
+  const at = cmd.words.findIndex((w) => path.basename(w) === "gh");
+  if (at === -1) return false;
+  const gh = ghArgs(cmd.words.slice(at + 1));
+  if (gh.group === "issue" || gh.group === "pr" || gh.group === "label")
+    return !GH_READS.has(gh.verb);
+  return gh.group === "api" && apiSends(gh);
+}
+
+// why: with no method gh sends GET, or POST when the call has fields or a payload.
+function apiSends(gh) {
+  const input = ghFlagValues(gh, "--input").length > 0;
+  const fields = ghFlagValues(gh, "--field", "--raw-field");
+  const method =
+    ghFlagValues(gh, "--method").at(-1) ?? (input || fields.length > 0 ? "POST" : "GET");
+  if (method.toUpperCase() === "GET" && !input) return false;
+  return (
+    input ||
+    fields.some((f) => /^(?:body|labels(?:\[\])?|query)=/i.test(f)) ||
+    /(?:^|\/)(?:labels|graphql)(?:\/|$|\?)/i.test(gh.positionals[0] ?? "")
+  );
 }
 
 function changesDirectory(state, words, dynamic) {
@@ -281,11 +640,10 @@ function changesDirectory(state, words, dynamic) {
   return true;
 }
 
-function commandStep(state, cmd, words, dynamic) {
+function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
-  if (name === "cat" && cmd.stdin !== null) trackWrites(state, cmd);
-  if (name === "git" && subAgent) gitRules(words);
-  if (name === "gh") ghRules({ words, dynamic, cmd, ...state, group: words[1], verb: words[2] });
+  if (name === "git") gitRules(words, dynamic, state.dir);
+  if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
     refuse(
@@ -303,18 +661,18 @@ function runsScript(words, script) {
   return before.every((w, i) => (i === 0 && path.basename(w) === "node") || w.startsWith("-"));
 }
 
-// why: a body file written by a heredoc earlier in the same command is not on disk yet.
-function trackWrites(state, cmd) {
-  for (const r of cmd.redirects) {
-    if (r.op === ">" || r.op === ">>")
-      state.written.set(path.resolve(state.dir, r.target), cmd.stdin);
-  }
-}
-
 const STASH_READS = new Set(["list", "show"]);
 const GIT_RULES = [
   {
-    when: (g) => g.sub === "stash" && !STASH_READS.has(g.rest.find((w) => !w.startsWith("-"))),
+    when: (g) => g.sub === "push" && landsOnMain(g),
+    reason:
+      "Refused: this push lands on `main`. Nothing is pushed to `main`: a pull request lands " +
+      "there. Push the branch under its own name, `git push -u origin <branch>:<branch>` " +
+      "(the `:<branch>` matters while the branch tracks `origin/main`), and open a PR.",
+  },
+  {
+    when: (g) =>
+      subAgent && g.sub === "stash" && !STASH_READS.has(g.rest.find((w) => !w.startsWith("-"))),
     reason:
       "Refused: never `git stash` in a delivery stage: every worktree shares one stash list, so " +
       "a pop can take another agent's changes. Commit the work instead. `git stash list` and " +
@@ -322,15 +680,16 @@ const GIT_RULES = [
   },
   {
     when: (g) =>
-      g.sub === "rebase" ||
-      (g.sub === "pull" && g.rest.some((w) => /^(?:-r|--rebase(?!=false))/.test(w))),
+      subAgent &&
+      (g.sub === "rebase" ||
+        (g.sub === "pull" && g.rest.some((w) => /^(?:-r|--rebase(?!=false))/.test(w)))),
     reason:
       "Refused: never rebase in a delivery stage: a stack moves by merging forward " +
       "(`.agents/scripts/stack-sync.sh`), and a rebased branch needs a force push nobody may " +
       "make (delivery rule 15). Merge the base branch instead: `git merge origin/<base>`.",
   },
   {
-    when: (g) => g.sub === "push" && g.rest.some(rewritesRemote),
+    when: (g) => subAgent && g.sub === "push" && g.rest.some(rewritesRemote),
     reason:
       "Refused: this push rewrites or deletes a remote branch (`+<ref>`, `:<ref>`, `--force` or " +
       "`--delete`). Push fast-forwards only; when the push is rejected, merge the remote " +
@@ -338,11 +697,151 @@ const GIT_RULES = [
   },
 ];
 
-function gitRules(words) {
+function gitRules(words, dynamic, dir) {
   let at = 1;
-  while (at < words.length && words[at].startsWith("-"))
+  let inDir = dir;
+  while (at < words.length && words[at].startsWith("-")) {
+    if (words[at] === "-C" && words[at + 1] !== undefined)
+      inDir = path.resolve(inDir, words[at + 1]);
     at += GIT_VALUE_FLAGS.has(words[at]) ? 2 : 1;
-  refuseFirst(GIT_RULES, { sub: words[at], rest: words.slice(at + 1) });
+  }
+  refuseFirst(GIT_RULES, {
+    sub: words[at],
+    rest: words.slice(at + 1),
+    dynamic: dynamic.slice(at + 1),
+    dir: inDir,
+  });
+}
+
+// why: reviewers moved the checkout the orchestrator and the hooks run from (PR #2021 has the
+// count), and an earlier commit there brings back earlier hooks. This stops the habit, not every
+// way to do it: what it cannot follow (`bash -c`, an alias, a subshell, a failed `cd`, GIT_DIR
+// and its like) it reads as if it were not there. `known` says it knows the folder a command runs in: one it cannot read
+// (`cd "$W"`, `pushd`) ends that until a `cd` names an absolute one.
+const REVIEWERS = new Set(["reviewer", ...LENSES]);
+const MOVES = new Set(["checkout", "switch", "restore", "reset", "clean", "merge", "pull"]);
+
+function checkoutRules(commands) {
+  const state = { dir: cwd, known: true };
+  for (const cmd of commands) {
+    const { words, dynamic } = pastKeywords(cmd);
+    const name = path.basename(words[0] ?? "");
+    followFolder(state, name, words, dynamic);
+    const move = MOVERS[name]?.(words, dynamic, state);
+    if (move?.known && isSessionCheckout(move.dir)) refuse(checkoutReason(move.what));
+  }
+}
+
+function followFolder(state, name, words, dynamic) {
+  if (name === "pushd") state.known = false;
+  if (name !== "cd") return;
+  const at = words.findIndex((w, i) => i > 0 && !/^-(?:[LPe@]+|-)$/.test(w));
+  const named = at === -1 ? "~" : words[at];
+  Object.assign(state, stepInto(state, named, named === "-" || dynamic[at]));
+}
+
+const checkoutReason = (what) =>
+  `Refused: \`${what}\` here changes the checkout your session and its hooks run from. Read a ` +
+  "file at a commit with `git show <commit>:<path>`; to run or probe code, make a worktree of " +
+  "your own with `.agents/scripts/worktree.sh --detach <commit> --prepare` and work there.";
+
+// why: a keyword, a wrapper or an assignment may come before the command, in any order
+// (`then X=1 time git pull`).
+const KEYWORDS = new Set("if elif while until do then else { ! builtin".split(" "));
+function pastKeywords(cmd) {
+  const at = commandWords(cmd);
+  if (!KEYWORDS.has(at.words[0])) return at;
+  return pastKeywords({ words: at.words.slice(1), dynamic: at.dynamic.slice(1) });
+}
+
+const isAbsolute = (dir) => /^[~/]|^[A-Za-z]:/.test(dir);
+
+// why: what a command that moves a checkout is, and the folder it does it in.
+const MOVERS = {
+  gh: (words, _, state) =>
+    words.slice(1, 3).join(" ") === "pr checkout"
+      ? { ...state, what: "gh pr checkout" }
+      : undefined,
+  git(words, dynamic, state) {
+    const end = words.findIndex((w, i) => i > 0 && !w.startsWith("-") && !takesValue(words[i - 1]));
+    const what = words[end];
+    if (!MOVES.has(what)) return undefined;
+    const flags = words.slice(1, end);
+    return { ...folderOf(flags, dynamic.slice(1, end), state), what: `git ${what}` };
+  },
+};
+
+const takesValue = (word) => GIT_VALUE_FLAGS.has(word);
+
+// why: git steps into each `-C` in turn.
+function folderOf(flags, dynamic, state) {
+  let folder = state;
+  flags.forEach((flag, at) => {
+    if (flag === "-C") folder = stepInto(folder, flags[at + 1], dynamic[at + 1]);
+  });
+  return folder;
+}
+
+function stepInto({ dir, known }, named, unread) {
+  if (unread) return { dir, known: false };
+  return {
+    dir: path.resolve(dir, named.replace(/^~(?=\/|$)/, os.homedir())),
+    known: known || isAbsolute(named),
+  };
+}
+
+function isSessionCheckout(dir) {
+  const top = gitOutput(dir, ["rev-parse", "--show-toplevel"]);
+  return top !== "" && top === gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
+}
+
+function landsOnMain(g) {
+  const [remote, ...refspecs] = pushOperands(g);
+  if (remote !== undefined && !remote.dynamic && remote.text !== "origin") return false;
+  if (g.rest.some((w) => /^--(?:all|branches|mirror)$/.test(w))) return true;
+  const current = currentBranch(g.dir);
+  if (refspecs.length === 0) return plainPushToMain(g, current);
+  return refspecs.some((spec) => pushTarget(spec, current, g.dir) === "main");
+}
+
+function pushOperands(g) {
+  const operands = [];
+  for (let i = 0; i < g.rest.length; i++) {
+    if (PUSH_VALUE_FLAGS.has(g.rest[i])) i++;
+    else if (!g.rest[i].startsWith("-"))
+      operands.push({ text: g.rest[i].replace(/^\+/, ""), dynamic: g.dynamic[i] });
+  }
+  return operands;
+}
+
+// why: `--tags` with no refspec pushes tags only; a plain push goes to the branch's own remote.
+function plainPushToMain(g, current) {
+  if (g.rest.includes("--tags")) return false;
+  if (current === "main") return true;
+  return gitConfig(g.dir, `branch.${current}.remote`) === "origin" && tracksMain(g.dir, current);
+}
+
+// why: git sends a refspec with no `:<dst>` to the branch of the same name, but to the branch's
+// upstream when the source is a branch name and `push.default` is `upstream`; `HEAD` is never
+// mapped. A source the guard cannot read (`$b`) is taken for the current branch.
+function pushTarget(spec, current, dir) {
+  const colon = spec.text.indexOf(":");
+  if (colon !== -1) return spec.text.slice(colon + 1).replace(/^refs\/heads\//, "");
+  if (spec.text === "HEAD" || spec.text === "@") return current;
+  const branch = spec.dynamic ? current : spec.text.replace(/^refs\/heads\//, "");
+  return tracksMain(dir, branch) ? "main" : branch;
+}
+
+function tracksMain(dir, branch) {
+  return (
+    branch !== "" &&
+    gitConfig(dir, "push.default") === "upstream" &&
+    gitConfig(dir, `branch.${branch}.merge`) === "refs/heads/main"
+  );
+}
+
+function gitConfig(dir, key) {
+  return gitOutput(dir, ["config", "--get", key]);
 }
 
 function rewritesRemote(word) {
@@ -355,6 +854,12 @@ function rewritesRemote(word) {
 }
 
 const GH_RULES = [
+  {
+    when: (c) => c.words[0] !== "gh",
+    reason: (c) =>
+      `Refused: run \`gh\` by its name, not as \`${c.words[0]}\`: the \`gh\` first on PATH checks ` +
+      "a body before it is posted (delivery rule 12).",
+  },
   {
     when: (c) =>
       c.group === "issue" &&
@@ -371,12 +876,6 @@ const GH_RULES = [
       `Refused: agents never label their way into work (delivery rule 1): \`${workLabel(c)}\` is the ` +
       "maintainer's or the spec session's to set. Leave the label as it is and say in your " +
       "report what should change.",
-  },
-  {
-    when: (c) => subAgent && removesFastTrack(c),
-    reason:
-      "Refused: only the maintainer takes a bug off the fast track by removing `fast-track` " +
-      "(delivery rule 17). Leave the label and report why the PR is held.",
   },
   {
     when: (c) => subAgent && c.group === "pr" && c.verb === "ready",
@@ -404,33 +903,8 @@ const GH_RULES = [
   },
 ];
 
-function ghRules(c) {
-  refuseFirst(GH_RULES, c);
-  const body = postedBody(c);
-  const defects = body === null ? [] : bodyDefects(body);
-  if (defects.length > 0) {
-    const reason = defects.join(" ");
-    refuse(`Refused: ${reason[0].toLowerCase()}${reason.slice(1)} Fix the body and post again.`);
-  }
-}
-
 function workLabel(c) {
   return addedLabels(c.words, c.group, c.verb).find((l) => WORK_LABELS.has(l));
-}
-
-// why: without the label the exit check has nothing to check, so removing it is the bypass:
-// `--remove-label`, or a REST call that deletes the label or replaces the issue's labels.
-function removesFastTrack(c) {
-  if ((c.group === "issue" || c.group === "pr") && c.verb === "edit") {
-    return flagValues(c.words, ["--remove-label"])
-      .flatMap((v) => v.split(","))
-      .some((v) => v.trim() === "fast-track");
-  }
-  return (
-    c.group === "api" &&
-    c.words.some((w) => /\/issues\/\d+\/labels(?:\/fast-track)?$/.test(w)) &&
-    c.words.some((w) => /(?:^|=|^-X)(?:DELETE|PUT)$/i.test(w))
-  );
 }
 
 function prCreate(c) {
@@ -448,86 +922,6 @@ function restCreatesReadyPr(words) {
   const method = flagValues(words, ["-X", "--method"]).at(-1)?.toUpperCase();
   const post = (method ?? (fields.length > 0 ? "POST" : "GET")) === "POST";
   return post && !fields.some((f) => f.key === "draft" && f.value === "true");
-}
-
-const BODY_VERBS = ["comment", "create", "edit", "close"];
-const FIELD_FLAGS = ["-f", "-F", "--field", "--raw-field"];
-
-// why: a body is null when the command posts none; an unreadable one refuses here.
-function postedBody(c) {
-  if ((c.group === "issue" || c.group === "pr") && BODY_VERBS.includes(c.verb)) return issueBody(c);
-  if (c.group === "api") return apiBody(c);
-  return null;
-}
-
-function issueBody(c) {
-  const inline = c.verb === "close" ? ["--comment", "-c"] : ["--body", "-b"];
-  const files = c.verb === "close" ? [] : ["--body-file", "-F"];
-  for (let i = 3; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    if (inline.includes(flag)) return readable(c, valueAt, value ?? "");
-    if (files.includes(flag)) return bodyFile(c, readable(c, valueAt, value ?? ""));
-  }
-  return null;
-}
-
-function apiBody(c) {
-  for (let i = 2; i < c.words.length; i++) {
-    const [flag, value, valueAt] = splitFlag(c.words, i);
-    const input =
-      flag === "--input" && value !== undefined ? inputBody(c, value, valueAt) : undefined;
-    if (input !== undefined) return input;
-    if (FIELD_FLAGS.includes(flag) && (value ?? "").startsWith("body="))
-      return fieldBody(c, flag, value, valueAt);
-  }
-  return null;
-}
-
-// why: undefined goes on to the next word, null stops at a file that holds no JSON.
-function inputBody(c, value, valueAt) {
-  try {
-    const json = JSON.parse(bodyFile(c, readable(c, valueAt, value)));
-    return typeof json?.body === "string" ? json.body : undefined;
-  } catch {
-    return null;
-  }
-}
-
-function fieldBody(c, flag, value, valueAt) {
-  const text = readable(c, valueAt, value).slice("body=".length);
-  const file = (flag === "-F" || flag === "--field") && text.startsWith("@");
-  return file ? bodyFile(c, text.slice(1)) : text;
-}
-
-function readable(c, valueAt, value) {
-  if (c.dynamic[valueAt]) unreadable();
-  return value;
-}
-
-function unreadable() {
-  refuse(
-    "Refused: the guard cannot read a body built by `$(...)`, a backtick or a variable, so it " +
-      "cannot check its shape (delivery rule 12). Write the body to a file and pass " +
-      "`--body-file <file>` (`-F body=@<file>` for `gh api`). A variable reads fine when this " +
-      "call sets it once, to a literal path, in a command of its own before the use.",
-  );
-}
-
-function bodyFile(c, file) {
-  if (file === "-") {
-    if (c.cmd.stdin === null || c.cmd.stdinDynamic) unreadable();
-    return c.cmd.stdin;
-  }
-  const at = path.resolve(c.dir, file.replace(/^~(?=\/|$)/, os.homedir()));
-  if (c.written.has(at)) return c.written.get(at);
-  try {
-    return fs.readFileSync(at, "utf8");
-  } catch {
-    return refuse(
-      `Refused: \`${file}\` does not exist yet, so the guard cannot check the body. Write the ` +
-        "file first, then post it in its own command.",
-    );
-  }
 }
 
 const SLOW_LANE_RULES = [
@@ -645,8 +1039,12 @@ function flagValues(words, names, from = 1) {
 }
 
 function currentBranch(dir) {
+  return gitOutput(dir, ["branch", "--show-current"]);
+}
+
+function gitOutput(dir, gitArgs) {
   try {
-    return execFileSync("git", ["-C", dir, "branch", "--show-current"], {
+    return execFileSync("git", ["-C", dir, ...gitArgs], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -662,6 +1060,147 @@ function squash(text) {
 function refuse(reason) {
   process.stderr.write(`${reason}\n`);
   process.exit(2);
+}
+
+// why: a refusal costs the agent a turn, so a call with one known fix is changed, not refused;
+// the changed call still meets every rule below it.
+function stageCall(raw) {
+  if (HOOK_BYPASS.some((re) => re.test(code(raw)))) {
+    refuse(
+      "Refused: this skips the git hooks. They run the checks agents never run by hand. Only the " +
+        "build stage may skip Fallow, on a push before its last cycle: " +
+        "`LEFTHOOK_EXCLUDE=fallow git push ...`.",
+    );
+  }
+  const fixed = { ...args };
+  const notes = [];
+  const typecheck = asTypecheck(raw);
+  if (typecheck !== null) {
+    fixed.command = typecheck;
+    notes.push(TYPECHECK_NOTE);
+  }
+  const command = fixed.command ?? "";
+  const shell = code(command);
+  if (!/slow-e2e\.sh|\.exit\b/.test(command)) {
+    if (TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
+      fixed.timeout = 600000;
+      notes.push(TIMEOUT_NOTE);
+    }
+    waitingRules(command, shell);
+  }
+  const found = forbiddenCheck(shell);
+  if (found !== null) {
+    refuse(
+      `Refused: \`${found}\` is under "Checks agents never run" in toolchain.md. The commit ` +
+        "hook runs lint, the comment lint and typecheck; the push hook runs Fallow and the e2e " +
+        "typecheck; CI runs the rest. Their errors show in the commit or push output. Run only " +
+        'the commands under "Tests agents run"; for types that is `pnpm typecheck`.',
+    );
+  }
+  return { input: fixed, notes };
+}
+
+function waitingRules(raw, shell) {
+  if (args.run_in_background === true || BACKGROUND_JOB.test(shell)) {
+    refuse(
+      "Refused: nothing runs in the background in a delivery stage. A background job holds " +
+        "your report until it ends or hits its 30-minute cap, and polling it costs the turn. " +
+        "Run the command in the foreground with `timeout: 600000` on the Bash call.",
+    );
+  }
+  if (SLEEP_LOOP.test(shell)) {
+    refuse(
+      "Refused: no loop that sleeps. Nothing you started runs in the background, so there is " +
+        "nothing to wait for: run the command itself in the foreground with `timeout: 600000`.",
+    );
+  }
+  if (BARE_CAT.test(raw)) {
+    refuse(
+      "Refused: `cat > file` with no input reads stdin until the tool times out. Write the " +
+        "file with the Write tool, or give cat a heredoc (`cat > file <<'EOF'`).",
+    );
+  }
+}
+
+// why: the parser says which commands are a `tsc --noEmit` that `pnpm typecheck` replaces, in a
+// directory that has the script; the pattern finds their text. The rewrite stands only when the
+// rewritten call parses to the same commands with exactly those swapped, so a launcher the
+// pattern does not know, a string or a comment never yields a changed call.
+function asTypecheck(raw) {
+  const swaps = typecheckSwaps(parseShell(raw));
+  const spans = [...blanked(raw).matchAll(TSC_RUN)].filter((m) => isTypecheck(m[0].split(/\s+/)));
+  if (swaps === null || swaps.count === 0 || spans.length !== swaps.count) return null;
+  let out = raw;
+  for (const m of spans.reverse())
+    out = `${out.slice(0, m.index)}pnpm typecheck${out.slice(m.index + m[0].length)}`;
+  const seen = (commands) => JSON.stringify(commands.map((c) => [c.words, c.redirects, c.stdin]));
+  return seen(parseShell(out)) === seen(swaps.expected) ? out : null;
+}
+
+// why: null once a run to swap sits where no `typecheck` script is.
+function typecheckSwaps(commands) {
+  const state = { dir: cwd, followed: true };
+  const expected = [];
+  let count = 0;
+  for (const cmd of commands) {
+    const { words, dynamic } = commandWords(cmd);
+    const swap = swapsHere(state, words, dynamic);
+    if (swap && !hasTypecheck(state.dir)) return null;
+    count += swap ? 1 : 0;
+    const lead = cmd.words.slice(0, cmd.words.length - words.length);
+    expected.push({ ...cmd, words: swap ? [...lead, "pnpm", "typecheck"] : cmd.words });
+  }
+  return { count, expected };
+}
+
+// why: after a `cd` the guard cannot follow, the directory of every later run is unknown.
+function swapsHere(state, words, dynamic) {
+  if (path.basename(words[0] ?? "") === "cd") {
+    state.followed = changesDirectory(state, words, dynamic) && state.followed;
+    return false;
+  }
+  return state.followed && !dynamic.some(Boolean) && isTypecheck(words);
+}
+
+function isTypecheck(words) {
+  const at = words.findIndex((w) => path.basename(w) === "tsc");
+  if (at === -1 || !TSC_LAUNCHERS.has(words.slice(0, at).join(" "))) return false;
+  // why: a launcher takes the bare name; alone, the program is on PATH or in node_modules.
+  const program = at === 0 ? /^(?:(?:.*\/)?node_modules\/\.bin\/)?tsc$/ : /^tsc$/;
+  return program.test(words[at]) && checksTypes(words.slice(at + 1));
+}
+
+// why: `--noEmit`, and at most one `-p` with a project `pnpm typecheck` compiles.
+function checksTypes(rest) {
+  const flag = (w) => w === "-p" || w === "--project";
+  const known = (w) => TYPECHECK_PROJECTS.has(path.posix.join(w ?? "-", "."));
+  const project = (w, i) => (flag(w) ? known(rest[i + 1]) : i > 0 && flag(rest[i - 1]) && known(w));
+  return (
+    rest.includes("--noEmit") &&
+    rest.filter(flag).length <= 1 &&
+    rest.every((w, i) => w === "--noEmit" || project(w, i))
+  );
+}
+
+function hasTypecheck(dir) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    return typeof manifest.scripts?.typecheck === "string";
+  } catch {
+    return false;
+  }
+}
+
+// why: `code` without moving anything: a heredoc body and a quoted string keep their length, so
+// a match's index is its index in the command.
+function blanked(command) {
+  const fill = (text) => text.replace(/[^\n]/g, "_");
+  return command
+    .replace(
+      /(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?\n\s*\3)(?=\n|$)/g,
+      (_all, head, _quote, _word, body) => head + fill(body),
+    )
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, fill);
 }
 
 function code(command) {
@@ -737,54 +1276,54 @@ const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 
 if (tool === "Agent" || tool === "Task") agentRules();
 
-if (tool === "Bash" && subAgent) {
-  const shell = code(args.command ?? "");
-  if (HOOK_BYPASS.some((re) => re.test(shell))) {
-    refuse(
-      "Refused: this skips the git hooks. They run the checks agents never run by hand. Only the " +
-        "build stage may skip Fallow, on a push before its last cycle: " +
-        "`LEFTHOOK_EXCLUDE=fallow git push ...`.",
-    );
-  }
-  const raw = args.command ?? "";
-  const slowLane = /slow-e2e\.sh|\.exit\b/.test(raw);
-  if (!slowLane) {
-    if (TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
-      refuse(
-        "Refused: a test run needs `timeout: 600000` on this Bash call. The default 120 s " +
-          "moves a two-minute run to the background, and a background job holds your report " +
-          "until it ends. Run it again in the foreground with the timeout set.",
-      );
-    }
-    if (args.run_in_background === true || BACKGROUND_JOB.test(shell)) {
-      refuse(
-        "Refused: nothing runs in the background in a delivery stage. A background job holds " +
-          "your report until it ends or hits its 30-minute cap, and polling it costs the turn. " +
-          "Run the command in the foreground with `timeout: 600000` on the Bash call.",
-      );
-    }
-    if (SLEEP_LOOP.test(shell)) {
-      refuse(
-        "Refused: no loop that sleeps. Nothing you started runs in the background, so there is " +
-          "nothing to wait for: run the command itself in the foreground with `timeout: 600000`.",
-      );
-    }
-    if (BARE_CAT.test(raw)) {
-      refuse(
-        "Refused: `cat > file` with no input reads stdin until the tool times out. Write the " +
-          "file with the Write tool, or give cat a heredoc (`cat > file <<'EOF'`).",
-      );
-    }
-  }
-  const found = forbiddenCheck(shell);
-  if (found !== null) {
-    refuse(
-      `Refused: \`${found}\` is under "Checks agents never run" in toolchain.md. The commit ` +
-        "hook runs lint, the comment lint and typecheck; the push hook runs Fallow and the e2e " +
-        "typecheck; CI runs the rest. Their errors show in the commit or push output. Run only " +
-        'the commands under "Tests agents run"; for types that is `pnpm typecheck`.',
-    );
+if (tool === "Bash") {
+  const mark = subAgent ? agentMark() : null;
+  const call = subAgent ? stageCall(args.command ?? "") : { input: args, notes: [] };
+  commandRules(call.input.command ?? "");
+  if (subAgent) {
+    const marked = { ...call.input, command: `${mark}\n${call.input.command ?? ""}` };
+    answer({
+      updatedInput: marked,
+      ...(call.notes.length > 0 && { additionalContext: call.notes.join(" ") }),
+    });
+  } else if (call.notes.length > 0) {
+    answer({ updatedInput: call.input, additionalContext: call.notes.join(" ") });
   }
 }
-if (tool === "Bash") commandRules(args.command ?? "");
+
+// why: the gh shim cannot tell a sub-agent's shell from the main session's, so each sub-agent
+// call exports the mark first; a call that names it (to unset or change it) is refused.
+function agentMark() {
+  if (allCommands(parseShell(args.command ?? "")).some(touchesMark)) {
+    refuse(
+      "Refused: this names `SIMLOCK_GH_AGENT`, which marks a sub-agent's `gh` calls for the label " +
+        "rules (delivery rule 17). The tool guard sets it on every call; leave it alone.",
+    );
+  }
+  const type = String(input.agent_type ?? "agent").replace(/[^\w.-]/g, "_");
+  return `export SIMLOCK_GH_AGENT=${type}`;
+}
+
+// why: `env -u SIMLOCK_GH_AGENT`, `-uSIMLOCK_GH_AGENT` or `--unset=SIMLOCK_GH_AGENT`.
+function envUnsetsMark(all) {
+  const at = all.findIndex((w) => path.basename(w) === "env");
+  if (at === -1) return false;
+  return all.slice(at + 1).some((w, i, rest) => {
+    if (!w.includes("SIMLOCK_GH_AGENT")) return false;
+    return /^(?:-\w*u|--unset=)/.test(w) || /^(?:-\w*u|--unset)$/.test(rest[i - 1] ?? "");
+  });
+}
+
+// why: what can change the mark: an assignment to it, `unset`, a declaration or `env -u` naming
+// it, or an `unset` the guard cannot read; a grep pattern or a printed string that names it is no
+// such command.
+function touchesMark(cmd) {
+  const { words, dynamic } = commandWords(cmd);
+  const mark = (w) => /^SIMLOCK_GH_AGENT(?:\+?=|$)/.test(w);
+  const lead = words.length === 0 ? cmd.words : cmd.words.slice(0, cmd.words.length - words.length);
+  const name = path.basename(words[0] ?? "");
+  if (lead.some(mark) || envUnsetsMark(cmd.words)) return true;
+  if (name === "unset" && dynamic.some(Boolean)) return true;
+  return (name === "unset" || DECLARERS.has(name)) && words.slice(1).some(mark);
+}
 process.exit(0);

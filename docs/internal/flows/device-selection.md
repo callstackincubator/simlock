@@ -20,7 +20,7 @@ How one lease request becomes one concrete device, virtual or physical.
 | Android profile library (16) | `drivers/android/profiles/` | Static |
 | Android SDK profiles | `avdmanager list device`, kept in `AvdmanagerDeviceList` | Asked by each catalog, each resolve of a model the library lacks, each library provision (seed); run again only when the sdklib jar, the tools' `source.properties`, the user's devices.xml, an image's or add-on's devices.xml, or an `extras/<vendor>/<item>` extra's devices.xml or `source.properties` changed size or modified time, appeared or went, or an image was installed or removed; 30 s limit |
 | Android devices.xml | `$ANDROID_USER_HOME/devices.xml`, else `.android/devices.xml` | Each catalog; a resolve no earlier source answered |
-| Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` + `source.properties` | Each resolve, catalog, provision |
+| Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` holding a `package.xml` or a `source.properties` (a folder with neither, as an interrupted download leaves, is no image) | Each resolve, catalog, provision |
 | Android fit rule | `drivers/android/image-fit.ts` `fits` | With every image read |
 | iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog |
 | Existing devices | registry snapshot | Each plan |
@@ -86,6 +86,8 @@ same platform, same image tag, model equal or `classOf(model)` equal to the clas
 2. Unless `noWait`: one the warm pool is booting or creating under an ownerless claim (for a target or learned kind, a released device or a request queued behind) → wait.
 3. A `shutdown` device that serves → boot it.
 4. Else provision the spec, evict an idle device, wait, or `NO_CAPACITY`.
+
+Which waiting requests plan (ADR 0101 §3): with the warm pool off, every queued virtual request plans, oldest first in the order they were admitted, each against the capacity the earlier ones left, and a new request plans at once and joins the back only when refused. With the pool on, only the head of the virtual line plans. A `noWait` request is refused `behind-earlier-request` while a virtual request waits, either way. Every physical waiter plans.
 
 Existing devices are never re-checked against the Android fit rule: an older device serves a
 class or range request whenever its OS satisfies it.

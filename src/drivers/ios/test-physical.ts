@@ -259,10 +259,6 @@ export class Lab {
     });
   }
 
-  timeouts(): (number | undefined)[] {
-    return this.runner.calls.map((call) => call.options.timeoutMs);
-  }
-
   #read(argv: readonly string[], script: ReadScript): this {
     return this.add({
       match: {

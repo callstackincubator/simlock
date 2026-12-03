@@ -18,6 +18,7 @@ import {
   processResult,
   emulatorLaunchArgs,
   createDriver,
+  installedImage,
   copyPathExpectation,
 } from "./testing.js";
 import { avdPathExpectation } from "./test-index-lifecycle.js";
@@ -128,7 +129,8 @@ describe("AndroidDriver image fit", () => {
       ) => {
         await harness.driver.provision(harness.spec);
         if (alsoMake !== undefined) {
-          await harness.filesystem.mkdirp(
+          await installedImage(
+            harness.filesystem,
             `${sdk}/system-images/android-34/${alsoMake.imageTag}/arm64-v8a`,
           );
           await writeSeedFiles(harness.filesystem, alsoMake.home);

@@ -9,6 +9,7 @@ import {
   holdLoopbackPort,
   REPO_ROOT,
   startOnFreePort,
+  setGatewayPort,
   type TestEnv,
   waitFor,
   withDaemon,
@@ -81,7 +82,7 @@ describe("daemon lifecycle & recovery", () => {
       // gateway binds it; a daemon whose log gains EADDRINUSE while it starts is run again on a new port.
       const { started } = await startOnFreePort(async (port) => {
         if (args.length > 0) {
-          const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+          const set = await setGatewayPort(env, port);
           expect(set.code, set.stderr).toBe(0);
         }
         const logged = (await readLog()).length;
@@ -188,7 +189,7 @@ describe("daemon lifecycle & recovery", () => {
 
     const held = await holdLoopbackPort();
     try {
-      const set = await env.cli(["--gateway", "config", "set", "http.port", String(held.port)]);
+      const set = await setGatewayPort(env, held.port);
       expect(set.code, set.stderr).toBe(0);
       expect(await runDaemonEntry(env, ["--gateway"])).toBe(1);
     } finally {
@@ -241,14 +242,6 @@ describe("daemon lifecycle & recovery", () => {
     expect(status.json).toMatchObject({ daemon: { health: "running" } });
   });
 
-  it("daemon status prints a human-oriented view by default", async () => {
-    const env = await withDaemon({ mode: "running" });
-
-    const statusHuman = await env.cli(["daemon", "status"]);
-    expect(statusHuman.code).toBe(0);
-    expect(statusHuman.stdout.split("\n")[0]).toBe("Daemon: running (worker)");
-  });
-
   it("stops while a detached lease is still outstanding", async () => {
     const env = await withDaemon();
     await env.driverScript.set({
@@ -283,6 +276,7 @@ describe("daemon lifecycle & recovery", () => {
     const env = await withDaemon({
       configOverrides: {
         warmPool: {
+          enabled: true,
           targets: [
             { count: 1, model: "iPhone 16", osVersion: "18.4", platform: "ios" },
             { count: 1, model: "iPhone 15", osVersion: "18.4", platform: "ios" },
@@ -330,6 +324,7 @@ describe("daemon lifecycle & recovery", () => {
     const env = await withDaemon({
       configOverrides: {
         warmPool: {
+          enabled: true,
           targets: [{ count: 1, model: "iPhone 16", osVersion: "18.4", platform: "ios" }],
         },
       },

@@ -15,8 +15,10 @@
 //     The ledger's json block has no finding whose `outcome` is `open`, and the `## Review`
 //     section has the line `Assessment: complete` (rule 15). The ledger's `Round <r>: <sha>`
 //     lines are 40-hex SHAs with at most one round 1 and one round 2, round 1 first, each an
-//     ancestor of the head (a warning when this clone lacks a SHA); at most one comment is
-//     headed `## Review notes` (REVIEW.md, the cap);
+//     ancestor of the head (a warning when this clone lacks a SHA), a fix-check's line ending
+//     with its trigger or nothing; at most one comment is headed `## Review notes` (REVIEW.md,
+//     the cap). More than three Round lines is a warning that counts them by round and
+//     trigger, and so is an `extension:` line over `AUTOMATIC_EXTENSIONS`;
 //   - `## Assumptions` holds lines other than `none` or `- Assumption: <q> — <choice>` (coding
 //     rule 2);
 //   - the prose runs over 200 words: everything outside code blocks, checklist lines and the
@@ -37,7 +39,14 @@
 //     `Tests: <n> before, <m> after.` with m at least n, or a `Mutation:` line ending
 //     `0 alive.`;
 //   - a routine's branch changed what its routine may not: `chore/garden-comments-*` is
-//     `comments-only`, `chore/audit-tests-*` and `chore/harden-tests-*` are `tests-only`.
+//     `comments-only`, `chore/audit-tests-*` and `chore/harden-tests-*` are `tests-only`;
+//   - on a `bug/<n>` branch with a PR number, the last triage report (a comment with `## Root
+//     cause`) of bug <n> or of another bug the body closes says `Seen on: device` or `Seen on:
+//     tool output` (or `--seen-on <v>` says so), and the diff adds or changes no file under
+//     `e2e/slow-*` or a `fixtures/` or `recordings/` folder of `src/`, and the body has no
+//     `No hardware test: <reason>` line (testing rule 9).
+//
+// A PR that `dependabot[bot]` opened passes with one `skipped` line: its body is Dependabot's.
 //
 // The diff is read from this clone: a PR's base and head SHAs, or `--base <sha> --head <sha>`;
 // `--kind <kind>` gives the kind instead. A PR whose SHAs this clone lacks gets a warning in
@@ -52,6 +61,7 @@ import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
 
 const BUDGET = 200;
+const AUTOMATIC_EXTENSIONS = 4;
 const HERE = dirname(fileURLToPath(import.meta.url));
 // why: the check catches a line the PR never walked, not paraphrase; half the words is enough.
 const MATCH = 0.5;
@@ -65,6 +75,8 @@ const REVIEW_COUNTS =
 const ROUNDS = /^Rounds: \d+\. Tokens: (?:[\d.]+M|n\/a)\.\s*$/m;
 
 const DELIVERY_BRANCH = /^(bug|feature|refactor|task)\/(\d+)$/;
+const SEEN_ON = /^Seen on: (device|tool output|fakes)\b/m;
+const HARDWARE_TEST = /^e2e\/slow-|^src\/(?:.+\/)?(?:fixtures|recordings)\//;
 const REFACTOR_BRANCH = /^refactor\/\d+$/;
 const ROUTINES = [
   [/^chore\/garden-comments-/, "comments-only"],
@@ -79,6 +91,7 @@ let prNumber = null;
 let pull = null;
 let diffBase = option("--base", args);
 let diffHead = option("--head", args);
+let mergeBaseRead;
 const fileAt = args.indexOf("--body-file");
 if (fileAt !== -1) {
   body = readFileSync(args[fileAt + 1], "utf8");
@@ -93,6 +106,12 @@ if (fileAt !== -1) {
   // why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr view` uses; repo-scoped
   // REST works.
   pull = api(`pulls/${pr}`);
+  // why: rule 12 binds text an agent writes; Dependabot writes this body and rewrites it on
+  // every rebase, so no edit could make it pass.
+  if (pull.user?.login === "dependabot[bot]") {
+    console.log("pr-body: skipped: Dependabot wrote this body (delivery rule 12)");
+    process.exit(0);
+  }
   body = pull.body ?? "";
   branch = pull.head.ref;
   prNumber = pr;
@@ -218,6 +237,17 @@ function checkLedger(text) {
   const rounds = ledgerRounds(text);
   checkRoundOrder(rounds.map((r) => r.round).filter((r) => r !== "fix-check"));
   if (diffHead !== null) for (const r of rounds) checkAncestry(r);
+  if (rounds.length > 3) {
+    const names = rounds.map((r) => (r.round === "fix-check" ? (r.trigger ?? r.round) : r.round));
+    const counted = [...new Set(names)].map((n) => `${n} ${names.filter((x) => x === n).length}`);
+    warnings.push(`the ledger has ${rounds.length} checks: ${counted.join(", ")}`);
+  }
+  const extension = Number(/^extension: (\d+)\s*$/m.exec(text)?.[1] ?? 0);
+  if (extension > AUTOMATIC_EXTENSIONS) {
+    warnings.push(
+      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic, a maintainer or claims-only findings allow the rest (REVIEW.md, the cap)`,
+    );
+  }
 }
 
 function ledgerFindings(text) {
@@ -235,12 +265,17 @@ function ledgerFindings(text) {
 function ledgerRounds(text) {
   const rounds = [];
   for (const l of text.split("\n").filter((l) => l.startsWith("Round "))) {
-    const round = /^Round (1|2|fix-check): ([0-9a-f]{40})\s*$/.exec(l);
+    const round =
+      /^Round (?:(1|2): ([0-9a-f]{40})|(fix-check): ([0-9a-f]{40})(?: (ci|merge|review|hardware))?)\s*$/.exec(
+        l,
+      );
     if (round === null) {
       failures.push(
-        `a ledger line is not "Round <1|2|fix-check>: <full sha>": "${l.slice(0, 60)}"`,
+        `a ledger line is not "Round <1|2|fix-check>: <full sha>", a fix-check's with its trigger: "${l.slice(0, 60)}"`,
       );
-    } else rounds.push({ round: round[1], sha: round[2] });
+    } else {
+      rounds.push({ round: round[1] ?? round[3], sha: round[2] ?? round[4], trigger: round[5] });
+    }
   }
   return rounds;
 }
@@ -334,6 +369,47 @@ function checkDiff() {
   if (refactor) checkRefactor(counts);
   const kind = option("--kind", args) ?? kindFromGit();
   if (kind !== null) checkKind(kind, counts);
+  checkSeenOn();
+}
+
+function checkSeenOn() {
+  const flag = option("--seen-on", args);
+  const seen = (flag !== null ? [{ bug: "the bug", seen: flag }] : seenOnFromTriage()).filter(
+    (s) => s.seen === "device" || s.seen === "tool output",
+  );
+  if (seen.length === 0 || /^No hardware test: \S/m.test(prose)) return;
+  const said = seen.map((s) => `${s.bug} was seen on ${s.seen}`).join(", ");
+  const files = changedFiles();
+  if (files === null) {
+    warnings.push(`${said}; the diff is unread, so its hardware test is unchecked`);
+  } else if (!files.some((f) => HARDWARE_TEST.test(f))) {
+    failures.push(
+      `${said}: add a test under e2e/slow-*, a recorded fixture under a fixtures/ or recordings/ ` +
+        'folder of src/, or a line "No hardware test: <reason>" (testing rule 9)',
+    );
+  }
+}
+
+// why: a bundled PR (coding rule 3) closes other bugs too; each bug's last report wins, as a
+// later one supersedes the report above it.
+function seenOnFromTriage() {
+  const bug = /^bug\/(\d+)$/.exec(branch);
+  if (prNumber === null || bug === null) return [];
+  const bugs = [...new Set([Number(bug[1]), ...closes(prose)])];
+  return bugs.map((n) => {
+    const comments = apiOrNull(`issues/${n}/comments`, "-f", "per_page=100") ?? [];
+    const report = comments.filter((c) => /^## Root cause\s*$/m.test(c.body ?? "")).at(-1);
+    return { bug: `#${n}`, seen: SEEN_ON.exec((report?.body ?? "").replace(/\r/g, ""))?.[1] };
+  });
+}
+
+// why: a deleted fixture proves nothing, so deletions are left out.
+function changedFiles() {
+  const base = mergeBase();
+  if (base === null) return null;
+  return git(["diff", "--name-only", "--diff-filter=d", base, diffHead])
+    .split("\n")
+    .filter((f) => f !== "");
 }
 
 function checkRefactor(counts) {
@@ -355,6 +431,17 @@ function checkRefactor(counts) {
 
 // why: null when the diff cannot be read: no SHAs given, or this clone lacks them.
 function kindFromGit() {
+  const base = mergeBase();
+  if (base === null) return null;
+  return execFileSync(process.execPath, [join(HERE, "diff-kind.mjs"), base, diffHead], {
+    encoding: "utf8",
+  }).trim();
+}
+
+// why: read once, so a clone that lacks the SHAs warns once for every check of the diff.
+function mergeBase() {
+  if (mergeBaseRead !== undefined) return mergeBaseRead;
+  mergeBaseRead = null;
   if (diffBase === null || diffHead === null) return null;
   if (!hasCommit(diffBase) || !hasCommit(diffHead)) {
     warnings.push(
@@ -362,10 +449,8 @@ function kindFromGit() {
     );
     return null;
   }
-  const mergeBase = git(["merge-base", diffBase, diffHead]).trim();
-  return execFileSync(process.execPath, [join(HERE, "diff-kind.mjs"), mergeBase, diffHead], {
-    encoding: "utf8",
-  }).trim();
+  mergeBaseRead = git(["merge-base", diffBase, diffHead]).trim();
+  return mergeBaseRead;
 }
 
 function checkKind(kind, counts) {
@@ -428,9 +513,9 @@ function api(at, ...extra) {
 }
 
 // why: GitHub answers 404 for an issue with no parent and a PR in no stack.
-function apiOrNull(at) {
+function apiOrNull(at, ...extra) {
   try {
-    return api(at);
+    return api(at, ...extra);
   } catch {
     return null;
   }

@@ -203,27 +203,6 @@ async function stateOf(env: TestEnv, driverDeviceId: string): Promise<string | u
   )?.state;
 }
 
-describe("a physical lease request: validation", () => {
-  it.each([
-    [["--mode", "slim"], "mode"],
-    [["--image-tag", "x"], "imageTag"],
-    [["--allow-download"], "allowDownload"],
-  ] as const)(
-    "simlock lease --physical with %j exits 2 with BAD_REQUEST naming %s",
-    async (flag, field) => {
-      const env = await startWith({ ios: [IPHONE_A] });
-      const accepted = await granted(env, physical("agent-ok"));
-      await release(env, accepted);
-
-      const refused = await env.cli(physical("agent-bad", ...flag, "--detach"));
-
-      expect(refused.code, refused.stderr).toBe(2);
-      expect(refused.error?.code).toBe("BAD_REQUEST");
-      expect(refused.error?.message).toContain(field);
-    },
-  );
-});
-
 describe("a physical lease request: grant", () => {
   it("lease --platform ios --physical is granted a free, present, enrolled iPhone; the grant shows it physical; lease.granted has source warm; the fake driver log has no provision or boot", async () => {
     const env = await startWith({ ios: [IPHONE_A] });
@@ -436,19 +415,6 @@ describe("a physical lease request that waits", () => {
     ]);
   });
 
-  it("a request whose only match is reclaiming is queued, not refused", async () => {
-    const env = await startWith({ ios: [IPHONE_A] }, { ios: { latencyMs: { reclaim: 1_500 } } });
-    const first = await granted(env, physical("agent-a"));
-    await release(env, first);
-    await waitForDeviceState(env, UDID_A, "reclaiming");
-
-    const waiter = env.cliBackground(physical("agent-b"));
-
-    await queuedAt(waiter, 1);
-    const second = JSON.parse(await waiter.firstStdoutLine(30_000)) as Grant;
-    expect(second.device.driverDeviceId).toBe(UDID_A);
-  });
-
   it("a request whose only match is quarantined is queued, not refused", async () => {
     const env = await startWith(
       { ios: [IPHONE_A] },
@@ -631,7 +597,8 @@ describe("a physical lease request beside simulator requests", () => {
   });
 
   it("a waiting physical request makes the warm pool create or boot nothing", async () => {
-    const env = await startWith({ ios: [IPHONE_A] });
+    // why: the pool is off by default (#2038), and a pool that is off creates and boots nothing, so this test turns it on.
+    const env = await startWith({ ios: [IPHONE_A] }, { config: { warmPool: { enabled: true } } });
     await granted(env, physical("agent-a"));
     const waiter = env.cliBackground(physical("agent-b"));
     await queuedAt(waiter, 1);

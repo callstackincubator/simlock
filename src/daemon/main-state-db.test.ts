@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { queryState } from "./test-main-state.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -25,14 +26,8 @@ import {
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { productionDeviceDataTables, resolveDeviceDataTables } from "./driver-discovery.js";
-import {
-  STANDALONE_OFF,
-  runningDaemons,
-  start,
-  stopDaemons,
-  temporaryDirectories,
-  writeModule,
-} from "./test-main.js";
+import { STANDALONE_OFF, noRegistry, start, stopDaemons, writeModule } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -106,6 +101,8 @@ describe("startDaemon state.db", () => {
           deviceDataTables: fakeDeviceDataTables,
           drivers: [],
           hostLoadProbe: null,
+          directoryAccess: fakeDirectoryAccess(),
+          npm: noRegistry(),
           version: "1.2.3",
         } as StartDaemonOptions),
       );

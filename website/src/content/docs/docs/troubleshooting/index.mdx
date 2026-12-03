@@ -16,7 +16,7 @@ Find what you see, then follow the link. For any error code, [Errors and exit co
 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN` | [You already hold a lease](/simlock/docs/troubleshooting/lease-fails#you-already-hold-a-lease) |
 | `UNKNOWN_MODEL`, `RUNTIME_MISSING`, `MODE_UNAVAILABLE`, `NO_DRIVER` | [The machine cannot give you that device](/simlock/docs/troubleshooting/lease-fails#the-machine-cannot-give-you-that-device) |
 | A baseline lease fails: `UNKNOWN_BASELINE`, `BASELINE_STALE`, `BASELINE_MISMATCH` | [The machine cannot give you that device](/simlock/docs/troubleshooting/lease-fails#the-machine-cannot-give-you-that-device) |
-| `ADMISSION_DENIED`, `ADMISSION_FAILED` | [The gateway refused the request](/simlock/docs/troubleshooting/lease-fails#the-gateway-refused-the-request) |
+| `ADMISSION_DENIED`, `ADMISSION_FAILED`, `LOCAL_LEASES_DENIED` | [The gateway refused the request](/simlock/docs/troubleshooting/lease-fails#the-gateway-refused-the-request) |
 | `PROVISION_FAILED` | [The device does not start](/simlock/docs/troubleshooting/lease-fails#the-device-does-not-start) |
 | Exit 14, a `lease-lost` line, or `UNKNOWN_LEASE` | [You lost the lease](/simlock/docs/troubleshooting/lease-fails#you-lost-the-lease) |
 | `simlock adb` or `simlock simctl` refuses a command, or `EXEC_TIMEOUT` | [A command on the device fails](/simlock/docs/troubleshooting/lease-fails#a-command-on-the-device-fails) |

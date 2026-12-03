@@ -93,32 +93,37 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     }
 
     if (options?.tree === true && this.#options.platform === "win32") {
-      try {
-        // why: depth 2 is the wrapper, its program and the program's children (the emulator's
-        // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
-        const { command, args } = windowsKillCommand(pid, 2);
-        const killer = this.#options.processRunner.spawn(command, args, {
-          stdio: "ignore",
-          timeoutMs: TREE_KILL_TIMEOUT_MS,
+      // why: depth 2 is the wrapper, its program and the program's children (the emulator's
+      // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
+      const { command, args } = windowsKillCommand(pid, 2);
+      // why: the fallback runs up to `TREE_KILL_TIMEOUT_MS` later, when the pid may belong to another process, so the wrapper's command line is read now and the fallback signals only a pid that still shows the same one. An unreadable line sends nothing, as `commandLine` says.
+      const before = this.commandLine(pid);
+      // why: `run` bounds the helper, which `spawn` would not; the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before, if the pid is still the wrapper. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
+      const fallBack = () => {
+        void this.#signalWrapper(pid, signal, before).catch(() => {
+          // why: best effort, and nobody is waiting on this call any more.
         });
-        // why: the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
-        const fallBack = () => {
-          try {
-            this.#signalAlone(pid, signal);
-          } catch {
-            // why: best effort, and nobody is waiting on this call any more.
-          }
-        };
-        void killer.wait().then((result) => {
+      };
+      void this.#options.processRunner
+        .run(command, args, { stdio: "ignore", timeoutMs: TREE_KILL_TIMEOUT_MS })
+        .then((result) => {
           if (result.code === null || result.endedBy !== undefined) fallBack();
         }, fallBack);
-        return;
-      } catch {
-        // why: without PowerShell the wrapper alone is ended, as before.
-      }
+      return;
     }
 
     this.#signalAlone(pid, signal);
+  }
+
+  async #signalWrapper(
+    pid: number,
+    signal: NodeJS.Signals,
+    before: Promise<string | undefined>,
+  ): Promise<void> {
+    const wrapper = await before;
+    if (wrapper !== undefined && (await this.commandLine(pid)) === wrapper) {
+      this.#signalAlone(pid, signal);
+    }
   }
 
   #signalAlone(pid: number, signal: NodeJS.Signals): void {

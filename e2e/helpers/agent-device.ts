@@ -48,7 +48,11 @@ const made: MadeAgent[] = [];
 
 function agentDeviceEntry(): string {
   const entry = process.env.SIMLOCK_E2E_AGENT_DEVICE;
-  if (entry === undefined || entry === "") throw new Error("SIMLOCK_E2E_AGENT_DEVICE is not set");
+  if (entry === undefined || entry === "") {
+    throw new Error(
+      "SIMLOCK_E2E_AGENT_DEVICE is not set: run the test through scripts/slow-e2e.sh, which installs agent-device and sets it",
+    );
+  }
   return entry;
 }
 
@@ -105,6 +109,21 @@ export async function newAgentToken(env: SharedTestEnv): Promise<{ secret: strin
   if (created.code !== 0) throw new Error(`simlock token create failed: ${created.stderr}`);
   const body = created.json as { token: { id: string }; secret: string };
   return { secret: body.secret, id: body.token.id };
+}
+
+// why: an owner leases a device with the CLI and hands it over, so the agent holds only the secret, which is what a handed-over lease's agent-device tests start from.
+export async function handOverLease(
+  env: SharedTestEnv,
+  platform: "ios" | "android",
+): Promise<{ readonly leaseId: string; readonly secret: string }> {
+  const leased = await env.cli(["lease", "--platform", platform, "--detach"], { timeout: 330_000 });
+  if (leased.code !== 0) throw new Error(`simlock lease failed: ${leased.stderr}`);
+  const listed = await env.cli(["list", "--leases"], { timeout: 60_000 });
+  const [lease] = listed.json as { id: string }[];
+  if (lease === undefined) throw new Error(`simlock lease made no lease: ${leased.stdout}`);
+  const handed = await env.cli(["lease", "handover", lease.id], { timeout: 60_000 });
+  if (handed.code !== 0) throw new Error(`simlock lease handover failed: ${handed.stderr}`);
+  return { leaseId: lease.id, secret: (handed.json as { secret: string }).secret };
 }
 
 function parseResult(code: number | null, stdout: string, stderr: string): AgentDeviceResult {

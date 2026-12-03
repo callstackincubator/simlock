@@ -68,7 +68,8 @@ the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
 1. Create a `feature:spec` issue, or take up a `request:new` one: the spec
    session creates the feature from it and links the two. The request
    closes when the feature ships.
-2. Run `spec-session`. It explores first, then asks you, in rounds, the
+2. The hourly spec brief posts round 1 on a `request:new` issue; answer
+   it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
    user sees, each with a recommended answer and an `Explain` option. It
    takes the small ones itself and lists them. It never asks you a fact:
@@ -77,11 +78,11 @@ the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
 3. It posts the feature with its design: tables of the behaviours, the
    stored state, the interfaces between tasks and the existing code they
    meet. `spec-checker` agents check the tables against the code, and it
-   fixes what they find. It asks you only about findings that need a
-   decision.
-4. You approve once, from a short summary: the feature, each ADR, the
-   decisions it took itself, a table of the tasks with their rows and
-   Depends on. You can leave after this.
+   fixes what they find; then a new checker reads the whole design once
+   more. It asks you only about findings that need a decision.
+4. You approve once, from a short summary (the feature, each ADR, its own
+   decisions, the tasks with their rows and Depends on), only when an ADR
+   or a finding needs a decision. You can leave after this.
 5. It writes the tasks, which only name the design's rows, has them
    checked, and sets them `task:ready` and the feature `feature:planned`.
    It comes back to you only for a finding that needs a decision. Move a
@@ -135,8 +136,9 @@ What you will see:
   to ask.
 - **A parked issue with a `## Handoff` comment**: the run stops only for a
   contradiction with a rule or an accepted ADR, a blocking review finding
-  still open after the last round, a slow-lane check that could not run,
-  or a gate refusal. A handoff that names a blocker moves the issue to
+  whose fix did not hold or that is open after the last round, a review
+  incomplete twice, a build stuck twice, a slow-lane check that could not
+  run, or a gate refusal. A handoff that names a blocker moves the issue to
   `<kind>:blocked`.
 - **One `## Delivery run` comment** at the end: merged, parked, waiting,
   decided.
@@ -189,13 +191,13 @@ session, work `deliver` may start, and decisions delivery took that are
 still marked pending. `--save` records the list, and the next run marks
 what is new.
 
-Two scheduled tasks in T3 Code use it, so you do not have to ask. **Inbox**
-runs it every hour in one thread, labels reports that arrived with no
-label `bug:new` or `request:new`, and posts only when the list changed;
-reply there with the numbers to start, and it opens one thread per item.
-**Bug sweep** runs `deliver` every hour on the oldest unassigned
-`bug:ready` that carries `fast-track`, else on the oldest `bug:new` that
-has no triage report, one bug at a time.
+T3 Code tasks use it. **Inbox** (hourly) labels unlabelled reports `bug:new`
+or `request:new`, posts 08-16 on a change and at 08 the `--digest`; reply
+with numbers to start them. **Start ready work** runs `deliver` on each new
+`feature:planned`, `*:ready`, and **Start sweep** hourly on what it held,
+while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
+`deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
+oldest untriaged `bug:new`, one bug at a time.
 
 ## Watching the pipeline
 
@@ -207,7 +209,7 @@ weeks' rejected findings, to read when a review's confirmation rate drops. `deli
 <date>` prints the per-PR counters the process review judges delivery
 changes by (CI lines sent to fix runs, stack syncs, empty builds, fix runs
 that changed nothing, tests per Tests line), and `instruction-reads.mjs`
-how often each role opens each rule, brief and manual. Change one thing in
+how often each role opens each rule, brief and manual; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
 Weekly routines keep the suite and the reviews in shape: `harden-tests`,
@@ -221,6 +223,9 @@ the label it came from.
 
 `main` takes changes only through a PR whose Quality, Fallow and Console
 checks passed. It is a GitHub ruleset that binds agents and you alike.
+
+**Red main**, a T3 task on each failed push run of `main`, runs `red-main.mjs`: a rerun first, then a `bug:new` and, for one `fast-track` merge, a ready revert PR you merge.
+`gh variable set AGENTS_PAUSED --body "<why>"` stops every claim, fast track and merge; `gh variable delete AGENTS_PAUSED` resumes.
 
 A release is cut by hand from the Release workflow
 (`.github/workflows/release.yml`): Actions → Release → Run workflow on

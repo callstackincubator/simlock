@@ -13,7 +13,9 @@ export const canServe: FilterStage = {
     if (hasPlatform(worker, request) && !servesMode(worker, request)) {
       return { reason: "mode-unavailable" };
     }
-    if (physical ? physicalMatch(worker, request, "enrolled") : matchRequest(worker, request)) {
+    if (
+      physical ? physicalMatch(worker, request, "enrolled", true) : matchRequest(worker, request)
+    ) {
       return undefined;
     }
     if (!hasPlatform(worker, request)) return { reason: "no-driver" };

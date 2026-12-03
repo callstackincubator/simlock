@@ -67,7 +67,7 @@ describe("IosSimctlDriver", () => {
 
     await driver.listCatalog();
 
-    expect(runner.calls).toEqual([{ ...listInvocation, options: { timeoutMs: 30_000 } }]);
+    expect(runner.calls).toEqual([{ ...listInvocation, options: {} }]);
   });
 
   it("reports every device in its set, whatever the device is named", async () => {

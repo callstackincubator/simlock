@@ -61,6 +61,7 @@ export function config(
       maxRequestRecords: 10_000,
       maxPerRequester: 1,
       endWaitMs: 600_000,
+      idleAfterMs: 0,
       ...overrides,
     },
     capacity: {
@@ -227,7 +228,7 @@ export async function createHarness(
 }
 
 export async function seedReady(
-  harness: Awaited<ReturnType<typeof createHarness>>,
+  harness: Pick<Awaited<ReturnType<typeof createHarness>>, "driver" | "registry">,
   spec: VirtualSpec = { ...request, physical: false },
   mode: DeviceMode = "full",
   driver: FakeDriver = harness.driver,

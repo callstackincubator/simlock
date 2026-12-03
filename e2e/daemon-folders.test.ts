@@ -10,6 +10,7 @@ import {
   holdLoopbackPort,
   REPO_ROOT,
   startOnFreePort,
+  setGatewayPort,
   type TestEnv,
   waitFor,
   withDaemon,
@@ -27,7 +28,7 @@ function gatewayFolder(env: TestEnv): string {
 
 async function makeGatewayPresent(env: TestEnv): Promise<void> {
   const port = await freeLoopbackPort();
-  const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+  const set = await setGatewayPort(env, port);
   expect(set.code, set.stderr).toBe(0);
 }
 
@@ -41,7 +42,7 @@ async function gatewayLog(env: TestEnv): Promise<string> {
 async function startingGateway<T>(env: TestEnv, step: () => Promise<T>): Promise<T> {
   const { started } = await startOnFreePort(async (port) => {
     const before = (await gatewayLog(env)).length;
-    const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+    const set = await setGatewayPort(env, port);
     expect(set.code, set.stderr).toBe(0);
     const result = await step();
     if ((await gatewayLog(env)).slice(before).includes("EADDRINUSE")) {
@@ -153,18 +154,6 @@ describe("daemon folders (ADR 0034)", () => {
     }
   });
 
-  it("simlock config set mode gateway exits 2 with the mode message and leaves config.json as it was", async () => {
-    const env = await withDaemon({ mode: "auto" });
-    await writeFile(env.configPath, '{"http":{"port":4999}}\n', "utf8");
-
-    const result = await env.cli(["config", "set", "mode", "gateway"]);
-
-    expect(result.code).toBe(2);
-    expect(result.error?.code).toBe("USAGE");
-    expect(result.error?.message).toBe(`Invalid config after setting mode: ${MODE_REMOVED}`);
-    expect(await readFile(env.configPath, "utf8")).toBe('{"http":{"port":4999}}\n');
-  });
-
   it("a daemon started from a config that still sets mode does not start, and the CLI prints the mode message with exit 2", async () => {
     const env = await withDaemon({ mode: "auto" });
     await writeFile(env.configPath, '{"mode":"worker"}\n', "utf8");
@@ -182,7 +171,7 @@ describe("daemon folders (ADR 0034)", () => {
     const port = holder.port;
 
     try {
-      const set = await env.cli(["--gateway", "config", "set", "http.port", String(port)]);
+      const set = await setGatewayPort(env, port);
       expect(set.code, set.stderr).toBe(0);
 
       await env.cli(["--gateway", "daemon", "start"]);

@@ -494,6 +494,66 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Lease lse_plain: ci-job-42 since 100, last renewed 200\n");
   });
 
+  it("prints when a lease was last used, that it is in use, and when it ends idle, each only when the lease has it, in status, status --json and list --leases", async () => {
+    const output = outputCapture();
+    const lease = {
+      deviceId: "dev_1",
+      grantedAt: 100,
+      idChosenByRequester: false,
+      lastRenewedAt: 200,
+      ownerId: "tok_1",
+      requesterId: "ci-job-42",
+      ttlDeadline: 900_000,
+      ttlMs: 900_000,
+    };
+    const status: StatusGetOutput = {
+      ...EMPTY_STATUS,
+      leases: [
+        { ...lease, id: "lse_used", lastUsedAt: 300, idleDeadline: 1_800_300 },
+        { ...lease, id: "lse_never", idleDeadline: 1_800_100 },
+        { ...lease, id: "lse_busy", lastUsedAt: 300, inUse: true },
+        { ...lease, id: "lse_off" },
+      ],
+    };
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    expect(output.stdout).toContain(
+      "Lease lse_used: ci-job-42 since 100, last renewed 200, last used 300, idle end 1800300\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_never: ci-job-42 since 100, last renewed 200, idle end 1800100\n",
+    );
+    expect(output.stdout).toContain(
+      "Lease lse_busy: ci-job-42 since 100, last renewed 200, last used 300, in use\n",
+    );
+    expect(output.stdout).toContain("Lease lse_off: ci-job-42 since 100, last renewed 200\n");
+
+    const asJson = outputCapture();
+    await runCli(
+      ["status", "--json"],
+      asJson.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+    expect(JSON.parse(asJson.stdout).leases).toEqual(status.leases);
+
+    const listed = outputCapture();
+    await runCli(
+      ["list", "--leases"],
+      listed.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({ list: () => Promise.resolve(status.leases as never) }),
+      }),
+    );
+    expect(JSON.parse(listed.stdout)).toEqual(status.leases);
+  });
+
   it("prints each device's mode and whether it serves a request naming no mode", async () => {
     const output = outputCapture();
     const spec = {
@@ -765,6 +825,54 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     const lines = output.stdout.split("\n");
     expect(lines).toContain("Device dev_bare: absent, physical phone");
     expect(lines).toContain("Device dev_stray: ready, physical phone");
+  });
+
+  it("status appends ', tags a, b' to a physical device's line in the order held, escaped, and nothing for a phone with none or an emulator", async () => {
+    const physical = (id: string, tags?: string[], stalled?: true) => ({
+      class: "phone",
+      id,
+      physical: true,
+      servesDefaultMode: false,
+      spec: { model: "Pixel 8", osVersion: "15", physical: true, platform: "android" },
+      state: "ready",
+      ...(tags === undefined ? {} : { tags }),
+      ...(stalled === undefined ? {} : { stalled }),
+    });
+    const emulator = {
+      id: "dev_emu",
+      mode: "slim",
+      physical: false,
+      servesDefaultMode: true,
+      spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
+      state: "ready",
+    };
+    const status = {
+      ...EMPTY_STATUS,
+      devices: [
+        physical("dev_two", ["public-net", "eu-west"]),
+        physical("dev_none"),
+        physical("dev_ctl", ["a\u001b[31mb"]),
+        physical("dev_empty", []),
+        physical("dev_stalled", ["public-net"], true),
+        emulator,
+      ],
+    } as unknown as StatusGetOutput;
+    const output = outputCapture();
+
+    await runCli(
+      ["status"],
+      output.environmentWith({
+        connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+      }),
+    );
+
+    const lines = output.stdout.split("\n");
+    expect(lines).toContain("Device dev_two: ready, physical phone, tags public-net, eu-west");
+    expect(lines).toContain("Device dev_none: ready, physical phone");
+    expect(lines).toContain("Device dev_empty: ready, physical phone");
+    expect(lines).toContain("Device dev_stalled: ready, physical phone, tags public-net (stalled)");
+    expect(lines).toContain("Device dev_emu: ready, mode slim, serves default mode: yes");
+    expect(output.stdout).not.toContain("\u001b");
   });
 
   it("simlock status marks a stalled device", async () => {

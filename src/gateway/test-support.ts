@@ -135,9 +135,10 @@ export function physicalDeviceFixture(
     readonly model?: string;
     readonly osVersion?: string;
     readonly platform?: "ios" | "android";
+    readonly tags?: readonly string[];
   } = {},
 ) {
-  const { presence, class: deviceClass, model, osVersion, platform } = overrides;
+  const { presence, class: deviceClass, model, osVersion, platform, tags } = overrides;
   return {
     class: deviceClass ?? "phone",
     id,
@@ -151,6 +152,7 @@ export function physicalDeviceFixture(
     },
     state,
     ...(presence === undefined ? {} : { presence }),
+    ...(tags === undefined ? {} : { tags }),
   } as unknown as ReturnType<typeof deviceFixture>;
 }
 

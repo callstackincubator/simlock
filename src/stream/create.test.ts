@@ -7,9 +7,16 @@ import {
   ScreenNotSupportedError,
   ScreenUnavailableError,
 } from "../core/index.js";
-import { FakeClock, NoopLogger } from "../ports/index.js";
+import { FakeClock, NoopLogger, type TimerHandle } from "../ports/index.js";
 import { createGatewayStream, createWorkerStream } from "./create.js";
 import { ScriptedFeed, TestRegistry } from "./test-fixtures.js";
+
+// why: a real timer takes at most 2^31-1 ms and fires at once when asked for more, so a far deadline that is not waited for in steps ends the stream early.
+class NodeTimerClock extends FakeClock {
+  override setTimer(delayMs: number, callback: () => void): TimerHandle {
+    return super.setTimer(delayMs > 2 ** 31 - 1 ? 1 : delayMs, callback);
+  }
+}
 
 function worker(
   availability: readonly ScreenAvailability[] = [],
@@ -18,7 +25,7 @@ function worker(
   openGate: Promise<void> = Promise.resolve(),
   failWith?: Error,
 ) {
-  const clock = new FakeClock();
+  const clock = new NodeTimerClock();
   const registry = new TestRegistry(
     [
       { id: "dev_1", platform: "ios" },
@@ -166,6 +173,32 @@ async function endsWhileFramesArrive(
     if ((await settledWithin(next)) === true) return true;
   }
   return false;
+}
+
+// why: a timer holds at most 2^31-1 ms (about 24.8 days), so the clock walks to a far deadline in steps under the 30 s silence bound, each with a frame; the stream must still be open one millisecond before the deadline and end at it.
+async function endsJustAtDeadline(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  clock: FakeClock,
+  feed: { keyframe(): void },
+  deadline: number,
+): Promise<{ openBeforeDeadline: boolean; endedAtDeadline: boolean }> {
+  let done = false;
+  void (async () => {
+    while (!(await reader.read()).done) continue;
+    done = true;
+  })();
+  while (clock.now() + 29_000 < deadline - 1) {
+    clock.advance(29_000);
+    feed.keyframe();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  clock.advance(deadline - 1 - clock.now());
+  feed.keyframe();
+  await flush();
+  const openBeforeDeadline = !done;
+  clock.advance(1);
+  await flush();
+  return { endedAtDeadline: done, openBeforeDeadline };
 }
 
 describe("createWorkerStream", () => {
@@ -414,17 +447,27 @@ describe("createWorkerStream", () => {
     expect(relays.map((relay) => relay.workerId)).toEqual(["w1", "w_busy", "w_missing", "w_gone"]);
   });
 
-  it("ends a screen stream opened with an identity whose expiresAt is 1 minute ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time", async () => {
+  it("ends a screen stream opened with an identity whose expiresAt is 1 minute or 30 days ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time", async () => {
+    const month = 30 * 24 * 60 * 60_000;
     for (const route of ["device", "lease"] as const) {
-      for (const expires of [true, false]) {
-        const label = `${route} route, ${expires ? "with" : "without"} expiresAt`;
+      for (const expiresIn of [60_000, month, undefined]) {
+        const label = `${route} route, expiresAt ${String(expiresIn)} ms ahead`;
         const { clock, feeds, stream } = worker();
-        const served = await openOnRoute(stream, route, expires ? clock.now() + 60_000 : undefined);
+        const served = await openOnRoute(
+          stream,
+          route,
+          expiresIn === undefined ? undefined : clock.now() + expiresIn,
+        );
         const reader = served.body!.getReader();
         await reader.read();
         const ended = await endsWhileFramesArrive(reader, clock, feeds[0]!);
-        expect(ended, label).toBe(expires);
-        if (expires) expect(clock.now(), label).toBe(60_000);
+        expect(ended, label).toBe(expiresIn === 60_000);
+        if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
+        if (expiresIn === month) {
+          const walked = await endsJustAtDeadline(reader, clock, feeds[0]!, month);
+          expect(walked, label).toEqual({ endedAtDeadline: true, openBeforeDeadline: true });
+          expect(clock.now(), label).toBe(month);
+        }
       }
     }
   });
@@ -721,7 +764,7 @@ describe("createWorkerStream", () => {
       ]);
     }
 
-    {
+    for (const reason of ["expired", "idle"] as const) {
       const { feeds, stream } = worker();
       const early = watch(await openOnRoute(stream, "device"));
       const feed = feeds[0]!;
@@ -729,15 +772,15 @@ describe("createWorkerStream", () => {
       feed.keyframe([1]);
       await flush();
       const waiting = watch(await openOnRoute(stream, "lease"));
-      await stream.leaseEnd.leaseEnded(lease("expired"), new AbortController().signal);
+      await stream.leaseEnd.leaseEnded(lease(reason), new AbortController().signal);
       await flush();
       for (const viewer of [early, waiting]) {
-        expect(viewer.frames.at(-1), "the lease ending while it waits").toBe(
-          'ended {"reason":"expired"}',
+        expect(viewer.frames.at(-1), `the lease ending while it waits, ${reason}`).toBe(
+          `ended {"reason":"${reason}"}`,
         );
         expect(viewer.ended).toBe(true);
       }
-      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", 'ended {"reason":"expired"}']);
+      expect(waiting.frames).toEqual(["meta 330x720", "desc 7", `ended {"reason":"${reason}"}`]);
     }
 
     {

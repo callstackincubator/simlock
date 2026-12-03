@@ -10,6 +10,7 @@ import {
   Loaded,
   type LoadView,
   LogRow,
+  type MenuEntry,
   Meter,
   Page,
   Pill,
@@ -26,6 +27,7 @@ import {
   type InstallRow,
   useWorkerEvents,
   useWorkerPage,
+  useDeviceActions,
   useWorkerPageMenu,
   type WorkerEventsPage,
   type WarmRow,
@@ -295,6 +297,7 @@ function MainCard({
 
 function DevicesTab({ page }: { readonly page: WorkerPageView }) {
   const { overview } = page;
+  const actions = useDeviceActions(page.id);
   if (overview.incompatible) {
     return <p className="muted worker-note">No devices: the gateway cannot read this worker.</p>;
   }
@@ -307,7 +310,7 @@ function DevicesTab({ page }: { readonly page: WorkerPageView }) {
   }
   const devices = overview.devices ?? [];
   if (devices.length === 0) return <p className="muted worker-note">No devices.</p>;
-  return <DeviceTable devices={devices} watchTo={page.streamTo} />;
+  return <DeviceTable devices={devices} watchTo={page.streamTo} actions={actions} />;
 }
 
 function holderOf(device: DeviceRow) {
@@ -324,6 +327,7 @@ function holderOf(device: DeviceRow) {
 }
 
 function DeviceTable(props: {
+  readonly actions: (device: DeviceRow) => readonly MenuEntry[];
   readonly devices: readonly DeviceRow[];
   readonly watchTo: (deviceId: string) => string;
 }) {
@@ -338,6 +342,11 @@ function DeviceTable(props: {
           <span className="mono cell-line" title={`${device.platform} ${device.runtime}`}>
             {device.platform} {device.runtime}
           </span>
+          {device.tags === undefined ? null : (
+            <span className="mono cell-line" title={device.tags}>
+              {device.tags}
+            </span>
+          )}
         </>
       ),
       className: "device-name-cell",
@@ -428,6 +437,7 @@ function DeviceTable(props: {
                   onSelect: () => navigate?.(device.lease?.to ?? device.to),
                 },
               ]),
+          ...props.actions(device),
         ],
         label: (device) => `Actions for ${device.model}`,
       }}

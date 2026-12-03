@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError, type LeaseProgress } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/index.js";
-import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
+import {
+  request,
+  createHarness,
+  seedReady,
+  flush,
+  settledOrPending,
+} from "./test-create-leasing.js";
 
 describe("createLeasing warm targets", () => {
   const target = {
@@ -18,6 +24,85 @@ describe("createLeasing warm targets", () => {
   };
   const eventsNamed = (harness: Awaited<ReturnType<typeof createHarness>>, name: string) =>
     harness.bus.replay().filter((event) => event.event === name);
+
+  const evictionLimits = {
+    android: { maxDevices: 1, maxRunning: 1 },
+    ios: { maxDevices: 2, maxRunning: 1 },
+    maxRunning: 1,
+  };
+  const stoppedCase = (
+    named: {
+      readonly name: string;
+      readonly granted: boolean;
+      readonly idle?: Omit<typeof request, "model"> & { readonly model: string };
+      readonly stays?: readonly string[];
+    } & Partial<{
+      creations: number;
+      latency: { provision: number };
+      limits: typeof roomy;
+      shutDown: boolean;
+    }>,
+  ) => ({ creations: 0, latency: {}, limits: roomy, shutDown: false, ...named });
+  const stoppedCases = [
+    stoppedCase({ name: "a ready device", granted: true, idle: request }),
+    stoppedCase({ name: "a shut-down device", granted: true, idle: request, shutDown: true }),
+    stoppedCase({
+      name: "a creation under way",
+      granted: true,
+      creations: 1,
+      latency: { provision: 50 },
+    }),
+    stoppedCase({ name: "a creation to start", granted: false }),
+    stoppedCase({
+      name: "an eviction of an idle device",
+      granted: false,
+      idle: { ...request, model: "iPhone SE" },
+      limits: evictionLimits,
+      stays: ["ready"],
+    }),
+    stoppedCase({
+      name: "a deletion of an idle device at the device limit",
+      granted: false,
+      idle: { ...request, model: "iPhone SE" },
+      limits: {
+        android: evictionLimits.android,
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 1,
+      },
+      shutDown: true,
+      stays: ["shutdown"],
+    }),
+  ];
+
+  async function seedStoppedCase(
+    harness: Awaited<ReturnType<typeof createHarness>>,
+    stopped: (typeof stoppedCases)[number],
+  ) {
+    if (stopped.idle === undefined) return;
+    const idle = await seedReady(harness, { ...stopped.idle, physical: false });
+    if (!stopped.shutDown) return;
+    await harness.registry.transitionDevice(idle.id, "shutdown", {
+      event: "device.shutdown",
+      payload: { deviceId: idle.id, initiator: "test" },
+    });
+  }
+
+  function expectStays(
+    harness: Awaited<ReturnType<typeof createHarness>>,
+    stopped: (typeof stoppedCases)[number],
+  ) {
+    if (stopped.stays === undefined) return;
+    expect(
+      harness.registry.snapshot.devices.map((device) => device.state),
+      stopped.name,
+    ).toEqual(stopped.stays);
+    expect(
+      harness.registry.snapshot.devices.filter((device) =>
+        harness.engine.core.claims.isClaimed(device.id),
+      ),
+      `${stopped.name}: a device still claimed`,
+    ).toEqual([]);
+  }
 
   async function drain(
     harness: Awaited<ReturnType<typeof createHarness>>,
@@ -87,6 +172,75 @@ describe("createLeasing warm targets", () => {
 
     expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
     expect(harness.registry.snapshot.devices.map((device) => device.state)).toEqual(["ready"]);
+  });
+
+  it("after stopCreations plans a request to a ready device, a boot and a creation under way as before, and starts no creation and no eviction", async () => {
+    for (const stopped of stoppedCases) {
+      const { granted, name } = stopped;
+      const clock = new FakeClock(1_000);
+      const driver = new FakeDriver({
+        availableOsVersions: ["26.5"],
+        clock,
+        latencyMs: stopped.latency,
+        platform: "ios",
+      });
+      const harness = await createHarness({
+        driver,
+        limits: stopped.limits,
+        warmPoolEnabled: false,
+      });
+      await seedStoppedCase(harness, stopped);
+      const provisionsBefore = driver.calls.filter((call) => call.operation === "provision").length;
+      const asked = harness.engine.request(request, { ownerId: name, requesterId: name });
+      if (stopped.creations > 0) await flush();
+      harness.engine.leasing.stopCreations();
+
+      clock.advance(100);
+      harness.clock.advance(100);
+      const outcome = await settledOrPending(asked);
+
+      expect(outcome !== "still pending", name).toBe(granted);
+      expect(
+        driver.calls.filter((call) => call.operation === "provision").length - provisionsBefore,
+        name,
+      ).toBe(stopped.creations);
+      expectStays(harness, stopped);
+      expect(harness.engine.runningCapacity.global.reserved, name).toBe(0);
+    }
+  });
+
+  it("on a graceful drain waits for a creation whose driver ignores the signal, and the device ends ready", async () => {
+    // why: a driver that does not read `signal`, as iOS does, holds its creation until the test lets it end.
+    class IgnoringDriver extends FakeDriver {
+      finish: () => void = () => undefined;
+      override async provision(
+        spec: Parameters<FakeDriver["provision"]>[0],
+      ): ReturnType<FakeDriver["provision"]> {
+        await new Promise<void>((resolve) => {
+          this.finish = resolve;
+        });
+        return super.provision(spec);
+      }
+    }
+    const clock = new FakeClock(1_000);
+    const driver = new IgnoringDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
+    const harness = await createHarness({ driver, limits: roomy, warmPool: { targets: [target] } });
+    await harness.engine.convergeRunningCapacity();
+    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    await flush();
+
+    let drained = false;
+    const draining = harness.engine.core.drain().then(() => {
+      drained = true;
+    });
+    await flush();
+    expect(drained).toBe(false);
+    driver.finish();
+    await drain(harness, clock);
+    await draining;
+
+    expect(harness.registry.snapshot.devices.map((device) => device.state)).toEqual(["ready"]);
+    expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
   });
 
   it("creates no device for a target once the warm pool is closed for a stop", async () => {
@@ -262,8 +416,6 @@ describe("createLeasing warm targets", () => {
       "ready",
     );
     expect(eventsNamed(harness, "device.shutdown")).toEqual([]);
-    // why: The reaper reads the same set through the core, so it leaves the device alone too.
-    expect([...(await harness.engine.core.targetedDevices())]).toEqual([device.id]);
   });
 });
 

@@ -9,7 +9,12 @@ import type { RelayConnection } from "./relay.js";
 // why: what a session connection (ADR 0081) takes from its token's identity beyond the role and principal the connection holds: `identity.get` says them.
 export interface SessionIdentity {
   readonly name: string;
-  readonly via: "token" | "proxy";
+  readonly via: "token" | "proxy" | "handover";
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly signOutUrl?: string;
   readonly close: (code: number, reason: string) => void;
 }
@@ -25,6 +30,8 @@ export interface Connection {
    */
   readonly progressDisposers: Set<() => void>;
   readonly relays: RelayConnection;
+  // why: ADR 0094 §2: aborted once when the connection closes, so a call that holds something for the caller's connection (a passthrough) lets go.
+  readonly closedSignal: AbortController;
   buffer: string;
   helloReceived: boolean;
   closed: boolean;

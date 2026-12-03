@@ -38,7 +38,7 @@ export interface FleetForwardingOptions {
 }
 
 // why: the same window as the agent-device front's `START_WINDOW_MS`: long enough for every worker to dial back in and report.
-const REBUILD_WINDOW_MS = 60_000;
+export const REBUILD_WINDOW_MS = 60_000;
 
 export class FleetForwarding {
   readonly #startedAt: number;

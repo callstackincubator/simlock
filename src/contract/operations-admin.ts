@@ -9,6 +9,11 @@ import { defineOperation, type Effect } from "./operation-definition.js";
 import { refuseBadOsVersion } from "./operations-lease-request.js";
 import { type Role } from "./roles.js";
 import {
+  settingsAnswerSchema,
+  settingsSetInputSchema,
+  settingsSetOutputSchema,
+} from "./settings-schemas.js";
+import {
   baselineEntrySchema,
   baselineNameSchema,
   baselineNoteSchema,
@@ -174,12 +179,36 @@ export const configGet = defineOperation({
   output: configSchema,
 });
 
+export const settingsGet = defineOperation({
+  name: "settings.get",
+  role: "admin",
+  effect: "read",
+  input: z.object({}),
+  output: settingsAnswerSchema,
+});
+
+export const settingsSet = defineOperation({
+  name: "settings.set",
+  role: "admin",
+  effect: "write",
+  input: settingsSetInputSchema,
+  output: settingsSetOutputSchema,
+});
+
 export const daemonStop = defineOperation({
   name: "daemon.stop",
   role: "admin",
   effect: "write",
   input: z.object({}),
   output: z.object({ stopping: z.literal(true) }),
+});
+
+export const daemonRestart = defineOperation({
+  name: "daemon.restart",
+  role: "admin",
+  effect: "write",
+  input: z.object({}),
+  output: z.object({ restarting: z.literal(true) }),
 });
 
 // why: `DaemonServer` dispatches it on a connection whose protocol range does not overlap (like `daemon.stop`), so its input and answer never change shape.
@@ -255,11 +284,31 @@ export const eventsUnsubscribe = defineOperation({
 // `src/cli/commands/token.ts`, and no CLI code reads the token store itself. The declarations live
 // here because the `OPERATIONS` map every dispatcher validates against is built from this file.
 
+const TOKEN_EXPIRY_MIN_MS = 60_000;
+const TOKEN_EXPIRY_MAX_MS = 3650 * 86_400_000;
+const TOKEN_EXPIRY_RANGE_MESSAGE = "expiresInMs must be between 1 minute and 3650 days";
+
 export const tokenCreate = defineOperation({
   name: "token.create",
   role: "admin",
   effect: "write",
-  input: z.object({ role: tokenRoleSchema, label: z.string().optional() }),
+  input: z
+    .object({
+      role: tokenRoleSchema,
+      // why: an admin-only note the operator types, stored and listed as given; no gateway parses it.
+      label: z.string().optional(),
+      expiresInMs: z.number().int().optional(),
+    })
+    // why: an object-level refinement has no path, so the refusal reads as the spec words it, with no field name before it.
+    .refine(
+      (input) =>
+        input.expiresInMs === undefined ||
+        (input.expiresInMs >= TOKEN_EXPIRY_MIN_MS && input.expiresInMs <= TOKEN_EXPIRY_MAX_MS),
+      { message: TOKEN_EXPIRY_RANGE_MESSAGE },
+    )
+    .refine((input) => input.role !== "worker" || input.expiresInMs === undefined, {
+      message: "A worker join token cannot expire",
+    }),
   output: z.object({ secret: z.string(), token: tokenRecordSchema }),
 });
 

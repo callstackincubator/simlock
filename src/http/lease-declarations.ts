@@ -139,6 +139,23 @@ export const leaseRenewRoute = declareRoute({
   errors: { 404: ["UNKNOWN_LEASE"] },
 });
 
+export const leaseHandoverRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/handovers",
+  tag: "Leases",
+  summary: "Hand a lease to an agent with a credential of its own",
+  role: "agent",
+  notes:
+    "The secret is shown once. It reaches this one lease, refuses exec, and ends with the lease and with its owner's token.",
+  status: 201,
+  request: { params: leaseParamsSchema },
+  reply: z.object({
+    secret: z.string(),
+    handover: z.object({ id: z.string(), leaseId: z.string(), createdAt: z.number() }),
+  }),
+  errors: { 403: ["FORBIDDEN"], 404: ["UNKNOWN_LEASE"] },
+});
+
 // why: `stdin` and `requesterId` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
 const execBodySchema = z
   .object({
@@ -467,6 +484,7 @@ export const LEASE_ROUTES = [
   leaseListRoute,
   leaseGetRoute,
   leaseRenewRoute,
+  leaseHandoverRoute,
   leaseExecRoute,
   leaseRotateRoute,
   leaseFilePutRoute,

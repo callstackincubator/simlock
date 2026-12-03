@@ -10,7 +10,7 @@ import {
   statusDeviceSchema,
 } from "./device-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
-import { CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
+import { capabilityNameSchema, CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
 
 const runningCapacityEntrySchema = z.object({
   running: z.number(),
@@ -156,6 +156,9 @@ const CATALOG_IMAGES_MAX = 1024;
 const CATALOG_CUSTOM_MODELS_MAX = CATALOG_ALIASED_MODELS_MAX;
 
 const CATALOG_SLIM_CATEGORIES_MAX = 32;
+const CATALOG_VIRTUAL_TAGS_MAX = 8;
+
+export { capabilityNameSchema } from "./schema-parts.js";
 
 /**
  * why: the list bounds above, for a producer that merges lists the schema checked one by one: a
@@ -168,6 +171,13 @@ export const CATALOG_LIST_LIMITS = {
   images: CATALOG_IMAGES_MAX,
   slimCategories: CATALOG_SLIM_CATEGORIES_MAX,
 } as const;
+
+const catalogModelDetailSchema = z.object({
+  id: z.string().min(1).max(CATALOG_NAME_MAX),
+  legacy: z.boolean().optional(),
+  /** why: iOS only: the modes that serve this model, absent when both do, like the entry's own `modes` (ADR 0082 §4). */
+  modes: z.array(deviceModeSchema).min(1).max(2).optional(),
+});
 
 const catalogImageSchema = z.object({
   runtime: z.string().max(CATALOG_IMAGE_FIELD_MAX),
@@ -292,6 +302,18 @@ export const platformCatalogSchema = z.object({
   images: z.array(catalogImageSchema).max(CATALOG_IMAGES_MAX).optional(),
   customModels: z.array(z.string().max(CATALOG_NAME_MAX)).max(CATALOG_CUSTOM_MODELS_MAX).optional(),
   /**
+   * why: additive: a stable machine id per model, keyed by the same name as `modelRuntimes`, so a
+   * client merges one device across providers without parsing display names. iOS sends the simctl
+   * device type identifier, Android the hardware profile id. `legacy` comes only from the tooling's
+   * own data and is absent when it says nothing. A model with no id of its own has no entry.
+   */
+  modelDetails: z
+    .record(z.string().min(1).max(CATALOG_NAME_MAX), catalogModelDetailSchema)
+    .refine((details) => Object.keys(details).length <= CATALOG_ALIASED_MODELS_MAX, {
+      message: `modelDetails lists more than ${CATALOG_ALIASED_MODELS_MAX} models`,
+    })
+    .optional(),
+  /**
    * why: ADR 0005 §21: on a gateway, `models`/`runtimes` are the *union* over the fleet, and these
    * two maps say which workers each entry came from (`{"iPhone 16": ["wrk_a", "wrk_b"]}`).
    * Additive and gateway-only: a worker's own catalog needs no attribution, and a renderer
@@ -311,21 +333,26 @@ export const platformCatalogSchema = z.object({
   defaultImageTag: imageTagSchema.optional(),
   /** why: ADR 0084 §3: `false` says this worker serves only enrolled physical devices of the platform; absent means it makes virtual devices. */
   virtualDevices: z.literal(false).optional(),
+  /** why: ADR 0092 §2: the tags every virtual device of this platform on the worker carries; sent only when there are some, so a worker from before it means none. */
+  virtualTags: z.array(capabilityNameSchema).max(CATALOG_VIRTUAL_TAGS_MAX).optional(),
 });
 
 /**
- * why: brings a catalog entry a daemon built from its own machine within `customModels`' bounds,
+ * why: brings a catalog entry a daemon built from its own machine within `customModels`' and `modelDetails`' bounds,
  * so a custom profile name the platform's tools never checked cannot fail the whole `catalog.get`
  * answer. Lives beside the schema so the bounds are written once.
  */
 export function fitPlatformCatalog<
   Entry extends {
     readonly customModels?: readonly string[];
+    readonly modelDetails?: Readonly<
+      Record<string, { readonly id: string; readonly legacy?: boolean }>
+    >;
     readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
     readonly classDefaults?: Readonly<Partial<Record<DeviceClass, string>>>;
   },
 >(entry: Entry): Entry {
-  const { classDefaults, customModels, modelClasses, ...rest } = entry;
+  const { classDefaults, customModels, modelClasses, modelDetails, ...rest } = entry;
   const fitting = (customModels ?? [])
     .filter((model) => model.length <= CATALOG_NAME_MAX)
     .slice(0, CATALOG_CUSTOM_MODELS_MAX);
@@ -346,9 +373,22 @@ export function fitPlatformCatalog<
           ),
         }),
     ...(fitting.length === 0 ? {} : { customModels: fitting }),
+    ...(modelDetails === undefined
+      ? {}
+      : {
+          modelDetails: Object.fromEntries(
+            Object.entries(modelDetails)
+              .filter(
+                ([model, detail]) =>
+                  model.length > 0 &&
+                  model.length <= CATALOG_NAME_MAX &&
+                  catalogModelDetailSchema.safeParse(detail).success,
+              )
+              .slice(0, CATALOG_ALIASED_MODELS_MAX),
+          ),
+        }),
   } as unknown as Entry;
 }
-export const capabilityNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 const protocolRangeShapeSchema = z.object({ min: z.number().int(), max: z.number().int() });
 

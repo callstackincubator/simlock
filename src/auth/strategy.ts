@@ -2,7 +2,9 @@ import type { z } from "zod";
 
 import type { OPERATIONS } from "../contract/index.js";
 import type { Clock, KeySetFetcher, Logger } from "../ports/index.js";
+import type { HandoverRecord } from "./handover-store.js";
 import type { Identity } from "./identity.js";
+import type { LiveLeases } from "./live-leases.js";
 import type { TokenRecord } from "./tokens.js";
 
 export type AuthConfig = z.infer<(typeof OPERATIONS)["config.get"]["output"]>["http"];
@@ -24,7 +26,15 @@ export interface AuthStrategy {
 
 export interface AuthDeps {
   readonly config: AuthConfig;
-  readonly tokens: { verify(secret: string): Promise<TokenRecord | undefined> };
+  readonly tokens: {
+    verify(secret: string): Promise<TokenRecord | undefined>;
+    byId(id: string): Promise<TokenRecord | undefined>;
+  };
+  readonly handovers: {
+    verify(secret: string): Promise<HandoverRecord | undefined>;
+    remove(id: string): Promise<void>;
+  };
+  readonly liveLeases: LiveLeases;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly keySetFetcher: KeySetFetcher;

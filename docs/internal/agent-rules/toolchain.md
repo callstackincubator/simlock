@@ -3,6 +3,7 @@
 This project's commands and project-only checks. Agents and skills name no
 command of their own: they take every command from here. `implementer.md`
 copies "Tests agents run"; change both together (a repo test compares them).
+A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
 
@@ -22,8 +23,8 @@ copies "Tests agents run"; change both together (a repo test compares them).
 `src/contract/`, and only the spec files it changed or whose page it
 changes; CI runs the whole lane. A page's behaviour is a DOM test, which
 `pnpm test:changed` runs; this lane holds what needs a real daemon or
-browser engine. Always with a spec file, in the foreground, with
-`timeout: 600000` on the Bash call (the tool guard refuses otherwise).
+browser engine. Always with a spec file, in the foreground; the tool guard
+sets `timeout: 600000` on a sub-agent's test run.
 
 (2) Only when the diff touches `website/`, `src/http/`, `src/contract/`,
 `src/modules/` or a module's `definition.ts`.
@@ -73,12 +74,12 @@ refactor's `--touched-by` run, below), the whole
 e2e suite, the console lane in every browser (`pnpm test:console`), `tsc`,
 `oxlint`, `depcruise`, `oxfmt`, `fallow`, `stryker`, `.agents/scripts/comment-lint.mjs`
 (outside the `garden-comments` routine), `.agents/scripts/test-lint.mjs`. A PreToolUse hook
-(`.agents/scripts/tool-guard.mjs`) refuses them in every sub-agent; keep its
-list and this one the same.
+(`.agents/scripts/tool-guard.mjs`) refuses them in every sub-agent, but runs `tsc --noEmit`
+on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and this one the same.
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
@@ -157,13 +158,13 @@ it ready and runs `deliver` on it, whose gate ends it instead. Every other routi
 only what it changes:
 
 1. `reviewer` with the PR number, round 1, started as the `review` skill
-   starts it. Fix each Fix line yourself,
-   within the routine's kind of edit, then the check its `Rerun` names:
-   `reviewer` with that round, `previous <Commit>` and the complete
-   resolution ledger. `Rerun: none` with findings open: leave the PR in
-   draft and report them.
+   starts it. Fix each Fix line yourself, within the routine's kind of
+   edit, then the check its `Rerun` names: `reviewer` with that round,
+   `previous <Commit>` and the complete resolution ledger. `Rerun: none`
+   with findings open: leave the PR in draft and report them.
 2. Add the `## Review` section as the `deliver` skill's step 4 shapes it,
-   `skipped` for each review the diff's kind left out.
+   `skipped` for each review the diff's kind left out, a fix-check passed
+   to `review-ledger.mjs` as `--round fix-check:review:<Commit>`.
 3. `gh pr ready <M>`, then `.agents/scripts/merge-pr.sh <M>`. Anything but
    a merge: leave the PR open and report.
 
@@ -229,8 +230,9 @@ Tests that start real simulators or emulators. Run them only through
   is deleted (`SIMLOCK_E2E_LOG_DIR`); a flow in the lane's reused home
   (`keepSeeds`, see `e2e/README.md`) gets `simlock-lane-home-<6 hex digits>/`.
 - Exit 75: another run holds the lock; the script prints the holder.
-- Exit 69: the machine is unfit (low disk, another tool at the
-  wrong version or not built); the script prints why.
+- Exit 69: the machine is unfit (low disk, a Simlock worker outside the
+  lane holding the machine, or the pinned agent-device not installed);
+  the script prints why.
 - Vitest arguments pass through: `-t "<title>"` runs one test, `--bail=1`
   ends the run at the first failure.
 - It first stops what earlier runs left behind. By hand: `scripts/slow-e2e.sh
@@ -239,12 +241,15 @@ Tests that start real simulators or emulators. Run them only through
 - `scripts/slow-e2e.sh check`: the checks a run starts with, without a
   run. Exit 69 with why when the machine is unfit. While a lane runs it
   stops nothing and checks only free disk and the other tools.
+- `scripts/slow-e2e.sh check --fix`: the same, and installs the agent-device
+  version `package.json` pins. With `--dry-run` it only lists what it would do.
 - `scripts/slow-e2e.sh status`: the running test, the counts so far, how
   long the log has been quiet, and each failure. `scripts/slow-e2e.sh stop`
   ends the running lane and what it started.
+- `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
-  root (untracked): `SIMLOCK_E2E_AGENT_DEVICE=<path>` and any other
-  variable below. The script reads it; nobody passes them by hand.
+  root (untracked): the variables below. The script reads it; nobody
+  passes them by hand.
 
 The machine can run a line only if:
 
@@ -254,9 +259,9 @@ The machine can run a line only if:
 | Android    | `command -v emulator adb` finds both                       |
 | iOS window | the iOS check; `mdfind "kMDItemCFBundleIdentifier == 'com.apple.dt.Devices'"` prints a path; `stat -f %Su /dev/console` is not `root` (someone is logged in); `pgrep -x DeviceHub` finds nothing (the test starts DeviceHub itself with `-shutdownStartedDevicesOnQuit NO` and quits it at the end). Run `scripts/slow-e2e.sh e2e/slow-ios-window.test.ts` |
 | Physical iOS | `uname -s` is `Darwin`; `SIMLOCK_PHYSICAL_IOS` is the UDID of an iPhone on USB (trusted, Developer Mode on, unlocked, Auto-Lock Never); `SIMLOCK_PHYSICAL_IOS_APP` is a `.app` signed for it. `/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" /Library/Developer/PrivateFrameworks/CoreDevice.framework/Resources/Info.plist` prints a version whose major is 642 or later (streaming a phone needs the CoreDevice of Xcode 27 or later; the framework is machine-wide and does not follow `xcode-select`). DeviceHub and Xcode are not running during the lane. The stream cases need the iPhone on iOS 27 or later; an older iPhone runs the refusal case instead. Run `scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts` |
-| iOS foldable | the iOS check; `xcrun simctl list runtimes` lists iOS 27.1 or later and `xcrun simctl list devicetypes` lists `iPhone Duo`; `SIMLOCK_E2E_AGENT_DEVICE` names the agent-device the lane pins (agent-device through simlock row); `command -v ffmpeg` finds it. Run `scripts/slow-e2e.sh e2e/slow-ios-foldable.test.ts` |
-| iOS simulator input | the iOS check; `xcrun simctl list runtimes` lists an iOS 27 or later runtime; `uname -m` is `arm64`; `SIMLOCK_E2E_AGENT_DEVICE` names the agent-device the lane pins (agent-device through simlock row). Run `scripts/slow-e2e.sh e2e/slow-ios-input.test.ts` |
-| agent-device through simlock | `node -v` is 22.12.0 or later (agent-device's own minimum); the iOS check and `uname -m` is `arm64` (the fixture app is arm64 only), or the Android check; `SIMLOCK_E2E_AGENT_DEVICE` (in `.slow-lane.env`) is the absolute path of `bin/agent-device.mjs` in an install of the agent-device version `package.json` pins for `@agent-device/proxy` (`npm install -g agent-device@<version>`, or a checkout at tag `v<version>` built with `pnpm install && pnpm build && pnpm build:android`, the last building the Android snapshot helper); room for two devices: `node -p "os.totalmem() / 2**30"` prints at least 7 for iOS or 12 for Android (simlock's 4 GiB OS reserve plus two of its default 1.5 GiB iOS or 4 GiB Android per-device budgets). Run `scripts/slow-e2e.sh e2e/slow-agent-device.test.ts` or `scripts/slow-e2e.sh e2e/slow-agent-device-gateway.test.ts` |
+| iOS foldable | the iOS check; `xcrun simctl list runtimes` lists iOS 27.1 or later and `xcrun simctl list devicetypes` lists `iPhone Duo`; `scripts/slow-e2e.sh check --fix` passes; `command -v ffmpeg` finds it. Run `scripts/slow-e2e.sh e2e/slow-ios-foldable.test.ts` |
+| iOS simulator input | the iOS check; `xcrun simctl list runtimes` lists an iOS 27 or later runtime; `uname -m` is `arm64`; `scripts/slow-e2e.sh check --fix` passes. Run `scripts/slow-e2e.sh e2e/slow-ios-input.test.ts` |
+| agent-device through simlock | `node -v` is 22.12.0 or later (agent-device's own minimum); the iOS check and `uname -m` is `arm64` (the fixture app is arm64 only), or the Android check; `scripts/slow-e2e.sh check --fix` passes (it installs the agent-device version `package.json` pins for `@agent-device/proxy`); room for two devices: `node -p "os.totalmem() / 2**30"` prints at least 7 for iOS or 12 for Android (simlock's 4 GiB OS reserve plus two of its default 1.5 GiB iOS or 4 GiB Android per-device budgets). Run `scripts/slow-e2e.sh e2e/slow-agent-device.test.ts` or `scripts/slow-e2e.sh e2e/slow-agent-device-gateway.test.ts` |
 | Physical Android | `command -v adb` finds it; `adb devices -l` lists `$SIMLOCK_PHYSICAL_ANDROID` on a USB transport (a `usb:` field) in state `device`; `SIMLOCK_PHYSICAL_ANDROID_APK` names an APK; `SIMLOCK_PHYSICAL_ANDROID_NETWORK` beside it names an address `adb devices -l` lists in state `device` with no `usb:` field, for the network case. Run `scripts/slow-e2e.sh --physical e2e/slow-android-physical.test.ts` |
 | agent-device with a physical phone | the agent-device through simlock checks above (the Android or iOS one), and the Physical Android checks with `SIMLOCK_PHYSICAL_ANDROID`, or the Physical iOS checks with `SIMLOCK_PHYSICAL_IOS`; for iOS also `SIMLOCK_E2E_IOS_TEAM_ID` and `SIMLOCK_E2E_IOS_BUNDLE_ID` (in `.slow-lane.env`); set `SIMLOCK_E2E_IOS_PROVISIONING_PROFILE` and `SIMLOCK_E2E_IOS_SIGNING_IDENTITY` only for manual signing, which an Xcode-managed profile fails. Run `scripts/slow-e2e.sh --physical e2e/slow-agent-device-physical.test.ts` |
 | Physical Android, a person at the phone | the Physical Android checks above, and `SIMLOCK_PHYSICAL_PERSON` is `1`. Run `scripts/slow-e2e.sh --physical-manual e2e/slow-android-physical-manual.test.ts` |
@@ -280,7 +285,7 @@ the tool's docs alone.
 
 | Tool | Version | Read it |
 | ---- | ------- | ------- |
-| agent-device | the version `package.json` pins for `@agent-device/proxy` (tag `v<version>`) | `git -C <checkout> show v<version>:<path>` in a clone of `callstack/agent-device` (on a machine that runs the slow lane, the one `.slow-lane.env` names). No clone: `gh api 'repos/callstack/agent-device/contents/<path>?ref=v<version>' -H 'Accept: application/vnd.github.raw'`. The proxy as simlock bundles it: `node_modules/@agent-device/proxy/dist` |
+| agent-device | the version `package.json` pins for `@agent-device/proxy` (tag `v<version>`) | `git -C <checkout> show v<version>:<path>` in a clone of `callstack/agent-device`. No clone: `gh api 'repos/callstack/agent-device/contents/<path>?ref=v<version>' -H 'Accept: application/vnd.github.raw'`. The proxy as simlock bundles it: `node_modules/@agent-device/proxy/dist` |
 | Android SDK tools, Xcode tools | the installed ones | run them: `<tool> --help`, or the command itself |
 | simlock's own CLI | `main` | `pnpm build`, then `node dist/cli/main.js <command> --help` or the command itself |
 | systemd (Linux service units) | tag `v255` (Ubuntu 24.04 LTS); CI's fast lane runs on Linux (`ubuntu-24.04`), the slow lane does not | `gh api 'repos/systemd/systemd/contents/<path>?ref=v255' -H 'Accept: application/vnd.github.raw'` |
@@ -328,3 +333,7 @@ what goes in the findings file and where the result is posted. With
 starts with a rule and its number back as that rule plus `detail`; the
 script's header says what it refuses. Runs tagged `stage=replay` (a frozen snapshot reviewed
 again by `review-replay.sh`) are left out unless `--replay` is given.
+`node .agents/scripts/delivery-metrics.mjs [--end <iso>] [--days 14] [--prs <n,n>] [--json]`
+prints cost, time and autonomy per merged PR, the orchestrator included; its header lists every
+option. Run it weekly: it keeps the sleep record the wall times need.
+`node .agents/scripts/deliver-step.mjs` writes this line on every stage prompt it prints.

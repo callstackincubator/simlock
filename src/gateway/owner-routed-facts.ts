@@ -42,12 +42,14 @@ export type OwnerRoutedFact =
       readonly deviceId: string;
       readonly reason: string;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     }
   | {
       readonly type: "device-unhealthy";
       readonly leaseId: string;
       readonly deviceId: string;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     }
   | {
       readonly type: "device-recovered";
@@ -55,6 +57,7 @@ export type OwnerRoutedFact =
       readonly deviceId: string;
       readonly attempts: number;
       readonly ownerId: string;
+      readonly grantedAt?: number;
     };
 
 export interface OwnerRoutedFacts {
@@ -85,6 +88,7 @@ export class GatewayOwnerRoutedFacts implements OwnerRoutedFacts {
         if (entry === undefined) return;
         this.#emit({
           deviceId: relayed.deviceId,
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           reason: "expired",
@@ -99,6 +103,7 @@ export class GatewayOwnerRoutedFacts implements OwnerRoutedFacts {
         if (entry === undefined) return;
         this.#emit({
           deviceId: relayed.deviceId,
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           reason: relayed.reason,
@@ -111,6 +116,7 @@ export class GatewayOwnerRoutedFacts implements OwnerRoutedFacts {
         if (entry === undefined) return;
         this.#emit({
           deviceId: relayed.deviceId,
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           type: "device-unhealthy",
@@ -125,6 +131,7 @@ export class GatewayOwnerRoutedFacts implements OwnerRoutedFacts {
         this.#emit({
           attempts: relayed.attempts,
           deviceId: relayed.deviceId,
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           type: "device-recovered",

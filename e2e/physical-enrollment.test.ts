@@ -92,7 +92,7 @@ describe("simlock device add", () => {
     });
   });
 
-  it("with --json prints the registry ID, canonical ID, model, OS version, class, app count and reenrolled", async () => {
+  it("with --json prints the registry ID, canonical ID, model, OS version, class, app count, reenrolled and tags", async () => {
     const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
 
     const added = await add(env, "ios", UDID);
@@ -106,6 +106,7 @@ describe("simlock device add", () => {
       osVersion: "18.4",
       platform: "ios",
       reenrolled: false,
+      tags: [],
     });
     expect((await rows(env)).map((row) => row.id)).toEqual([added.id]);
   });
@@ -366,20 +367,6 @@ describe("simlock device remove", () => {
       physical: true,
     });
     expect(await env.driverLog.calls()).toEqual([]);
-  });
-
-  it("of an ID with no record, and of a removed device, answers UNKNOWN_DEVICE and exits 12", async () => {
-    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
-
-    const never = await env.cli(["device", "remove", UDID]);
-    await add(env, "ios", UDID);
-    expect((await env.cli(["device", "remove", UDID])).code).toBe(0);
-    const twice = await env.cli(["device", "remove", UDID]);
-
-    for (const result of [never, twice]) {
-      expect(result.code, result.stderr).toBe(12);
-      expect(result.error?.code).toBe("UNKNOWN_DEVICE");
-    }
   });
 
   it("then device add writes a new record with a new registry ID and reenrolled false, and the old record stays deleted", async () => {

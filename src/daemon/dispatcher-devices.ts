@@ -4,8 +4,8 @@ import {
   isUnavailableInput,
   toDriverDevice,
   UnknownEnrolledDeviceError,
+  VirtualDeviceTagsError,
   UnknownLeaseError,
-  type PhysicalEnrollment,
 } from "../core/index.js";
 import { DispatchError } from "./dispatch.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -43,6 +43,7 @@ export class DeviceHandlers {
         if (isUnavailableInput(held.input)) throw new Error(held.input.unavailable);
         if (!this.#leaseIsActive(input.leaseId)) throw new UnknownLeaseError(input.leaseId);
         await held.input.send({ kind: "orientation", orientation: input.orientation });
+        this.options.leases.use.touch(input.leaseId);
       } finally {
         held.release();
       }
@@ -53,9 +54,28 @@ export class DeviceHandlers {
     return { leaseId: input.leaseId, orientation: input.orientation };
   };
 
+  /** why: ADR 0091 §1: a tag that names a module would hide that module's real state; the contract cannot know the modules. The worker's own tags are among the capability sources and name no module (config refuses it), so they are left out. */
+  #refuseModuleTags(tags: readonly string[]): void {
+    const module = tags.find(
+      (name) =>
+        !this.options.config.tags.includes(name) &&
+        this.options.capabilitySources?.some((source) => source.name === name),
+    );
+    if (module !== undefined) {
+      throw new DispatchError(
+        "BAD_REQUEST",
+        `tags: no module name, "${module}" names an optional module`,
+      );
+    }
+  }
+
   readonly deviceAdd: Handler<"device.add"> = async (input) => {
+    this.#refuseModuleTags(input.tags ?? []);
     try {
-      const { device, reenrolled } = await this.#requireEnrollment().add(input.platform, input.id);
+      const { device, reenrolled } = await this.#requireEnrollment().add(input.platform, input.id, {
+        initiator: "operator",
+        ...(input.tags === undefined ? {} : { tags: input.tags }),
+      });
       return {
         appCount: device.enrolledApps.length,
         class: device.spec.class,
@@ -65,10 +85,25 @@ export class DeviceHandlers {
         osVersion: device.spec.osVersion,
         platform: device.spec.platform,
         reenrolled,
+        tags: [...(device.tags ?? [])],
       };
     } catch (error: unknown) {
       throw describeEnrollmentError(error);
     }
+  };
+
+  readonly deviceTag: Handler<"device.tag"> = async (input) => {
+    this.#refuseModuleTags(input.tags);
+    try {
+      const device = await this.#requireEnrollment().setTags(input.id, input.tags);
+      return { id: device.id, tags: [...(device.tags ?? [])] };
+    } catch (error: unknown) {
+      throw describeEnrollmentError(error);
+    }
+  };
+
+  readonly deviceAttached: Handler<"device.attached"> = async () => {
+    return await this.#requireEnrollment().attached();
   };
 
   readonly deviceRemove: Handler<"device.remove"> = async (input) => {
@@ -80,7 +115,7 @@ export class DeviceHandlers {
     }
   };
 
-  #requireEnrollment(): Pick<PhysicalEnrollment, "add" | "remove"> {
+  #requireEnrollment(): NonNullable<DispatcherOptions["enrollment"]> {
     if (this.options.enrollment === undefined) {
       throw new DispatchError("INTERNAL", "Device enrollment is unavailable");
     }
@@ -102,6 +137,9 @@ export function describeEnrollmentError(error: unknown): unknown {
       id: error.id,
       reason: error.reason,
     });
+  }
+  if (error instanceof VirtualDeviceTagsError) {
+    return new DispatchError("BAD_REQUEST", error.message);
   }
   if (error instanceof UnknownEnrolledDeviceError) {
     return new DispatchError("UNKNOWN_DEVICE", error.message, { id: error.id });

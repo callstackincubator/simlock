@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
+import { registryLiveLeases } from "./live-leases.js";
 import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
@@ -32,7 +33,7 @@ import {
   sweepWriteLeftovers,
   toDriverDevice,
 } from "../core/index.js";
-import { createLeasing } from "../leasing/index.js";
+import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
@@ -59,6 +60,7 @@ import {
   type ProcessSupervisor,
   type TcpProbe,
   type UplinkConnector,
+  type UpdaterLauncher,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
@@ -67,6 +69,7 @@ import {
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
+import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -92,6 +95,12 @@ export interface WorkerOptions {
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly serviceCheck?: ServiceCheck;
+  /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
+  readonly updater?: {
+    readonly launcher: UpdaterLauncher;
+    readonly otherRoleRunning: () => Promise<boolean>;
+    readonly packageRoot: string;
+  };
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -116,6 +125,7 @@ export interface SharedParts {
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
   readonly role: "worker";
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
@@ -156,6 +166,7 @@ export async function composeWorker(
     processRunner,
     processSupervisor,
     role,
+    settings,
     socketPath,
     state,
     systemStats,
@@ -179,6 +190,7 @@ export async function composeWorker(
     },
     state,
   });
+  await auth.bindLiveLeases(registryLiveLeases(registry));
   // why: Before discovery, because every root a driver validates is checked against it, and it
   // is written exactly once per home and never regenerated (ADR 0001, decision 2).
   const instanceId = await loadInstanceId({
@@ -304,6 +316,8 @@ export async function composeWorker(
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
+  // why: the same delay for the use port: a module holds it from its creation, and a call before leasing exists acted on no lease.
+  let leaseUseOf: LeaseUse | undefined;
   const catalog = new DriverCatalog(drivers);
   const leaseInputs = createLeaseInputs({
     openInput: (platform, device, signal) => catalog.openInput(platform, device, signal),
@@ -343,6 +357,10 @@ export async function composeWorker(
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
       inputs: leaseInputs,
+      leaseUse: {
+        hold: (leaseId) => leaseUseOf?.hold(leaseId) ?? (() => undefined),
+        touch: (leaseId) => leaseUseOf?.touch(leaseId),
+      },
       screens: catalog,
       tcpProbe,
     },
@@ -354,7 +372,7 @@ export async function composeWorker(
   const leaseFiles = createLeaseFiles({
     clock,
     dataDirectory,
-    diskPressureThreshold: config.diskPressure.freeBytesThreshold,
+    diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
     filesystem,
     findGrant: (leaseId) => {
       const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
@@ -389,6 +407,7 @@ export async function composeWorker(
     modelPreferences,
   });
   cancelPendingRequest = (requesterId) => leasing.cancelPending(requesterId);
+  leaseUseOf = leasing.use;
   // why: Core declared ports only leasing can implement; this is the one place they are handed over,
   // before any request is admitted (ADR 0018 §2).
   core.connect(leasing.corePorts);
@@ -527,6 +546,7 @@ export async function composeWorker(
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
     config: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
     doctor: core.doctor,
+    settings,
     driverRejections: rejections,
     defaultRequesterId:
       options.defaultRequesterId ?? process.env.SIMLOCK_AGENT_ID ?? String(process.pid),
@@ -593,6 +613,7 @@ export async function composeWorker(
     resolveRole: { resolve: (hello) => auth.resolveHelloRole(hello) },
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
+    handovers: auth.handovers,
     update: createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
@@ -602,9 +623,11 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),
+      ...options.updater,
       leasing,
       registry,
     }),
@@ -614,6 +637,8 @@ export async function composeWorker(
       stopping = true;
       await leasing.settle();
       await core.autoEnrollment.settle();
+      // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
+      leasing.stopCreations();
       await core.drain();
       // why: after the reclaims settled, so a device that just came back ready is shut down too; before `dispose`, which stops adb.
       await core.shutdownIdle();
@@ -689,7 +714,7 @@ export async function composeWorker(
       // `events.subscribe` does park on startup readiness, so the refresh that follows the
       // subscribe reads `running` instead of keeping `starting`. A daemon that fails its
       // claim never reaches this line, so its uplink is never dialled. Nothing awaits the
-      // uplink: a worker whose gateway is down must still come up and serve its local agents
+      // uplink: a worker whose gateway is down must still come up and serve its local agents (or refuse new leases, under `gateway.localLeases: "deny"`)
       // (`GatewayUplink` retries on its own backoff). The dial waits for the first host load reading,
       // because the gateway reads `status.get` once on connect and next on its 30 s beat, so a dial that beats the first host load reading leaves the worker without a Load for that long.
       if (gatewayUplink !== undefined) {

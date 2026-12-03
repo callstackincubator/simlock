@@ -39,7 +39,9 @@ describe("readLogFile", () => {
   it("propagates the read failure when neither file exists", async () => {
     const filesystem = new MemoryFilesystem();
 
-    await expect(readLogFile(filesystem, "/simlock/daemon.log")).rejects.toThrow();
+    await expect(readLogFile(filesystem, "/simlock/daemon.log")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 });
 
@@ -596,38 +598,55 @@ describe("CLI: exit codes", () => {
   it.each([
     ["simctl", ["install", "booted", "./MyApp.app"]],
     ["adb", ["shell", "input", "tap", "100", "200"]],
-  ])("asks the daemon to scope a %s passthrough and runs it locally", async (tool, args) => {
-    const output = outputCapture();
-    const resolved = {
-      args: ["-P", "5038", ...args],
-      command: "/sdk/adb",
-      env: { ANDROID_ADB_SERVER_PORT: "5038" },
-    };
-    const seen: unknown[] = [];
-    const ran: unknown[] = [];
-
-    await expect(
-      runCli(
-        [tool, ...args],
-        output.environmentWith({
-          connectAdmin: async () =>
-            fakeClient({
-              resolvePassthrough: (input) => {
-                seen.push(input);
-                return Promise.resolve(resolved);
+  ])(
+    "asks the daemon to scope a %s passthrough with its requester, runs it locally and keeps the daemon connection until the command exits",
+    async (tool, args) => {
+      const resolved = {
+        args: ["-P", "5038", ...args],
+        command: "/sdk/adb",
+        env: { ANDROID_ADB_SERVER_PORT: "5038" },
+      };
+      const run = async (requesterIsProcess: boolean) => {
+        const output = outputCapture();
+        const seen: unknown[] = [];
+        const ran: unknown[] = [];
+        const order: string[] = [];
+        await expect(
+          runCli(
+            [tool, ...args],
+            output.environmentWith({
+              connectAdmin: async () =>
+                fakeClient({
+                  close: () => {
+                    order.push("close");
+                    return Promise.resolve();
+                  },
+                  resolvePassthrough: (input) => {
+                    seen.push(input);
+                    order.push("resolve");
+                    return Promise.resolve(resolved);
+                  },
+                }),
+              requesterIsProcess,
+              runPassthrough: async (command) => {
+                ran.push(command);
+                order.push("run");
+                return 0;
               },
             }),
-          runPassthrough: async (command) => {
-            ran.push(command);
-            return 0;
-          },
-        }),
-      ),
-    ).resolves.toBe(0);
-    expect(seen).toEqual([{ args, tool }]);
-    expect(ran).toEqual([resolved]);
-    expect(output.stdout).toBe("");
-  });
+          ),
+        ).resolves.toBe(0);
+        expect(ran).toEqual([resolved]);
+        expect(output.stdout).toBe("");
+        expect(order).toEqual(["resolve", "run", "close"]);
+        return seen;
+      };
+
+      await expect(run(false)).resolves.toEqual([{ args, requesterId: "test-requester", tool }]);
+      // why: with no agent session the requester is this process, which no later command shares, so none is sent.
+      await expect(run(true)).resolves.toEqual([{ args, tool }]);
+    },
+  );
 
   it("propagates the passthrough's own exit code rather than reporting success", async () => {
     const output = outputCapture();
@@ -702,7 +721,7 @@ describe("CLI: exit codes", () => {
         }),
       ),
     ).resolves.toBe(0);
-    expect(seen).toEqual([{ args: ["--help"], tool: "adb" }]);
+    expect(seen).toEqual([{ args: ["--help"], requesterId: "test-requester", tool: "adb" }]);
   });
 });
 

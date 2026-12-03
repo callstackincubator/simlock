@@ -546,6 +546,10 @@ describe("a stream's last frame", () => {
         frames: [frame(TAG.alive, []), frame(TAG.ended, { reason: "device-lost" })],
         shown: "The device was lost.",
       },
+      {
+        frames: [frame(TAG.ended, { reason: "idle" })],
+        shown: "The lease ended: its device was not used for the worker's idle limit.",
+      },
       { frames: [frame(TAG.ended, "not json")], shown: undefined },
     ];
     for (const { frames, shown } of cases) {

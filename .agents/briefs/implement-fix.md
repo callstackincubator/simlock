@@ -25,6 +25,12 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
      before you commit; a fact you cannot point to stays out. Told to edit
      tests, comments and docs only: a finding that needs any other change
      goes under `open` instead;
+   - a line ending `sibling of R<n>` with a behavior impact: patching sites
+     one by one has already missed one. List every site of the mechanism in
+     the code the diff touches and what it calls, then make the mechanism
+     hold in one place they all go through (one function, a wrapper, a
+     type), or delete the code that needs it. The spec rules out both:
+     `open`, as `spec needs: <what it would have to allow>`;
    - a line ending in `(record as Assumption: ...)`: also add that
      assumption to the PR body;
    - a slow-lane Evidence line is a failing test: fix the code, not the
@@ -40,8 +46,8 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
      of the files the resolution touched, commit the merge and push. Never
      rebase, never force-push, never touch another branch: the orchestrator
      carries the merge up the stack with `stack-sync.sh`.
-     Every test command runs in the foreground with `timeout: 600000` set on
-     the Bash call, and nothing is left running: no `run_in_background`, no
+     Every test command runs in the foreground, and nothing is left running:
+     no `run_in_background`, no
      trailing `&`, no loop that sleeps, no bare `cat > file`. The tool guard
      refuses each; a background job would hold your report until it ends or
      hits its 30-minute cap, which stalls the whole delivery.

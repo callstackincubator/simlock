@@ -18,6 +18,9 @@ import type { WarmPoolConfig } from "./warm-pool/index.js";
  */
 export const ROUTING_POLICIES = ["warm-then-free"] as const;
 
+/** why: the values of `gateway.localLeases` (ADR 0097). */
+export const LOCAL_LEASES_POLICIES = ["allow", "deny"] as const;
+
 /** why: The literal union `ROUTING_POLICIES` names -- `Config["gateway"]["routing"]`'s type, so it
  * agrees with the contract's own `z.enum(["warm-then-free"])` (also re-declared, never
  * imported) instead of widening to a bare `string` the boundary between the two would otherwise
@@ -123,6 +126,8 @@ export interface Config {
     readonly maxRequestRecords: number;
     readonly maxPerRequester: MaxPerRequester;
     readonly endWaitMs: number;
+    /** why: ADR 0094 §3: how long a lease's device may go unused before the worker ends the lease as `idle`; `0` turns it off. */
+    readonly idleAfterMs: number;
   };
   /**
    * why: ADR 0005 §19e. Platform-agnostic on purpose: it bounds the *daemon's* willingness to wait
@@ -171,6 +176,8 @@ export interface Config {
     readonly defaultModels: DefaultModels;
     /** why: the iOS device modes this worker serves (ADR 0082 §1); a request or target of another mode is refused. */
     readonly modes: readonly DeviceMode[];
+    /** why: ADR 0092 §2: tags every simulator of this worker carries, which a lease's `requires` may name. */
+    readonly virtualTags: readonly string[];
     /** why: false makes this worker serve only enrolled physical iOS devices (ADR 0084 §1). */
     readonly virtualDevices: boolean;
   } & DriverConfigSection;
@@ -178,6 +185,8 @@ export interface Config {
     /** why: the image tag an Android lease that names none gets where an image of it fits (ADR 0078 §1). */
     readonly defaultImageTag?: string;
     readonly defaultModels: DefaultModels;
+    /** why: ADR 0092 §2: tags every emulator of this worker carries, which a lease's `requires` may name. */
+    readonly virtualTags: readonly string[];
     /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1). */
     readonly virtualDevices: boolean;
   } & DriverConfigSection;
@@ -205,6 +214,11 @@ export interface Config {
      * unless it is asked with `showSecrets: true` -- it goes through `redactConfig`. */
     readonly token?: string;
     readonly label?: string;
+    /**
+     * why: ADR 0097: `deny` makes a joined worker start leases only for its gateway; a local
+     * request is refused with `LOCAL_LEASES_DENIED`. Worker-only, and `deny` needs `gateway.url`.
+     */
+    readonly localLeases: (typeof LOCAL_LEASES_POLICIES)[number];
     readonly headers?: Readonly<Record<string, string>>;
     /**
      * why: How long a gateway keeps a disconnected worker's view before forgetting it (§6).

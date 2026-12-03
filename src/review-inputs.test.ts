@@ -119,7 +119,7 @@ function inputs(
   const out = stdout.trim().split("\n").at(-1) ?? "";
   const read = (name: string) =>
     existsSync(join(out, name)) ? readFileSync(join(out, name), "utf8") : null;
-  return { read };
+  return { read, out };
 }
 
 const FEATURE = {
@@ -235,7 +235,124 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("previous")).toBe(`${previous}\n`);
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
-    expect(result.read("diff.patch")).toContain("fix.test.ts");
-    expect(result.read("diff.patch")).not.toContain("a.test.ts");
+    expect(result.read("diff.patch")).toBeNull();
+    const first = inputs(BUG, [], undefined, "stack-base");
+    expect(first.read("diff.patch")).toContain("fix.test.ts");
+    expect(first.read("diff.patch")).not.toContain("a.test.ts");
+    expect(first.read("fix.patch")).toBeNull();
+  });
+
+  it("gives a later check only the PR's own changes since previous, through a merge of the base and its conflict", () => {
+    const write = (path: string, text: string) => {
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), text);
+    };
+    const commit = (subject: string) => {
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "-m", subject);
+      return execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    };
+    git(work, "checkout", "-q", "-b", "moving", "main");
+    write("src/shared.ts", "start\n");
+    write("src/old.ts", "const oldThing = 1;\n");
+    write("docs/old.md", "Calls oldThing.\n");
+    write("src/fixed.ts", "const fixedThing = 1;\n");
+    write("docs/fixed.md", "Calls fixedThing.\n");
+    write("src/base.ts", "const baseThing = 1;\n");
+    write("docs/base.md", "Calls baseThing.\n");
+    commit("chore: shared");
+    git(work, "checkout", "-q", "-b", "later");
+    write("src/old.ts", "gone\n");
+    write("src/reviewed.ts", "export const reviewedThing = 1;\n");
+    write("src/early.test.ts", "assert early\n");
+    write("src/shared.ts", "from the pr\n");
+    commit("test: red");
+    write("src/reviewed.ts", "no declaration now; see reviewedThing\n");
+    write("src/early.test.ts", "assert before review\n");
+    const previous = commit("feat: reviewed");
+    git(work, "checkout", "-q", "moving");
+    write("src/from-base.ts", "base code\n");
+    write("src/base.ts", "gone\n");
+    write("src/shared.ts", "from the base\n");
+    commit("feat: base moves");
+    git(work, "checkout", "-q", "later");
+    expect(() => git(work, "merge", "-q", "moving")).toThrow();
+    write("src/shared.ts", "resolved by hand\n");
+    commit("chore: merge");
+    write("src/fix.ts", "the fix\n");
+    write("src/fixed.ts", "gone\n");
+    write("src/early.test.ts", "assert after review\n");
+    const head = commit("fix: R1");
+    git(work, "push", "-q", "-f", "origin", "moving", `${head}:refs/pull/7/head`);
+
+    const retiring = { ...BUG, body: "The bug.\n\n### Retired words\n\n- `declaration`: gone\n" };
+    const result = inputs(retiring, [], previous, "moving");
+    const whole = inputs(retiring, [], undefined, "moving");
+    git(work, "checkout", "-q", "bug/12");
+    git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
+
+    const patch = result.read("fix.patch") ?? "";
+    expect(patch).toContain("+the fix");
+    expect(patch).toContain("+resolved by hand");
+    expect(patch).not.toContain("reviewed.ts");
+    expect(patch).not.toContain("from-base.ts");
+    expect(whole.read("diff.patch")).toContain("reviewed.ts");
+    expect(result.read("diff.patch")).toBeNull();
+    expect(whole.read("tests-after-red.patch")).toContain("+assert before review");
+    expect(result.read("tests-after-red.patch")).not.toContain("+assert before review");
+    expect(result.read("tests-after-red.patch")).toContain("+assert after review");
+    expect(whole.read("stale-refs.txt")).toContain("src/reviewed.ts");
+    expect(whole.read("stale-refs.txt")).toContain("docs/old.md");
+    expect(result.read("stale-refs.txt")).not.toContain("src/reviewed.ts");
+    expect(result.read("stale-refs.txt")).not.toContain("docs/old.md");
+    expect(result.read("stale-refs.txt")).toContain("docs/fixed.md");
+    expect(result.read("stale-refs.txt")).not.toContain("docs/base.md");
+  });
+
+  it("refuses a previous commit that shares no history with the base, so it cannot be merged with it", () => {
+    git(work, "checkout", "-q", "--orphan", "rootless", "bug/12");
+    git(work, "commit", "-q", "-m", "chore: no parent");
+    const previous = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: work,
+      encoding: "utf8",
+    }).trim();
+    git(work, "checkout", "-q", "-b", "joined", "bug/12");
+    git(work, "merge", "-q", "--allow-unrelated-histories", "--no-edit", "rootless");
+    git(work, "push", "-q", "-f", "origin", "joined:refs/pull/7/head");
+    git(work, "checkout", "-q", "bug/12");
+    try {
+      expect(() => inputs(BUG, [], previous)).toThrow(/cannot be merged with the base/);
+    } finally {
+      git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
+    }
+  });
+
+  it("copies the findings file the check of the previous commit left in its inputs, and no other", () => {
+    const revParse = () =>
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    const commit = (name: string) => {
+      writeFileSync(join(work, "src", `${name}.ts`), `${name}\n`);
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "-m", `fix: ${name}`);
+      git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
+      return revParse();
+    };
+    const first = commit("round-one");
+    const roundOne = inputs(BUG, []);
+    writeFileSync(join(roundOne.out, "findings.json"), '{"findings": [{"id": "R1"}]}');
+    const other = inputs(BUG, []);
+    writeFileSync(join(other.out, "commit"), "0".repeat(40));
+    writeFileSync(join(other.out, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    const second = commit("round-two");
+
+    const later = inputs(BUG, [], first);
+
+    expect(later.read("commit")).toBe(`${second}\n`);
+    expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
+    const beforeFirst = execFileSync("git", ["rev-parse", `${first}^`], {
+      cwd: work,
+      encoding: "utf8",
+    }).trim();
+    expect(inputs(BUG, [], beforeFirst).read("findings.json")).toBeNull();
   });
 });

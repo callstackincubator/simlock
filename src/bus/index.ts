@@ -1,6 +1,8 @@
 import { type Clock, CryptoIdGenerator, type IdGenerator } from "../ports/index.js";
 import { byTimeThenSeq } from "./order.js";
 
+export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;
+
 export interface CapacityFiguresPayload {
   readonly running: number;
   readonly maxRunning: number;
@@ -35,17 +37,21 @@ export interface EventMap {
   "lease.released": {
     readonly leaseId: string;
     readonly deviceId: string;
-    readonly reason: "explicit" | "killed" | "device-lost";
+    readonly reason: "explicit" | "killed" | "device-lost" | "idle";
     /** why: ADR 0003 §8: the released lease's owner, so a `lease-lost` push can be routed to every
      * live connection whose principal owns it -- the registry no longer has the lease to look
      * this up from by the time this event fires (`beginRelease` already removed it), so it
      * travels on the event instead. */
     readonly ownerId: string;
+    /** why: ADR 0098 §3: with the lease id it names this one lease, so a push never reaches a handover session of an earlier lease that held the same id. Optional: events stored before this field existed lack it. */
+    readonly grantedAt?: number;
   };
   "lease.expired": {
     readonly leaseId: string;
     readonly deviceId: string;
     readonly ownerId: string;
+    /** why: ADR 0098 §3: see `lease.released`. */
+    readonly grantedAt?: number;
   };
   "lease.rejected": {
     readonly requestId: string;
@@ -68,6 +74,7 @@ export interface EventMap {
       | "daemon-restarted"
       | "worker-failed";
     readonly code?: string;
+    readonly message?: string;
     /** why: On `worker-failed`: the worker the request failed on. Named `worker`, never `workerId`,
      * because `payload.workerId` marks a relayed event (ADR 0014 §6). */
     readonly worker?: string;
@@ -82,6 +89,7 @@ export interface EventMap {
     readonly requester: string;
     readonly requestSpec: unknown;
     readonly reason: EventMap["lease.rejected"]["reason"];
+    readonly message?: string;
   };
   "request.granted": {
     readonly requestId: string;
@@ -198,6 +206,12 @@ export interface EventMap {
     readonly appCount: number;
     readonly reenrolled: boolean;
     readonly initiator: "operator" | "auto";
+    readonly tags: readonly string[];
+  };
+  "device.tags-changed": {
+    readonly deviceId: string;
+    readonly platform: string;
+    readonly tags: readonly string[];
   };
   "device.slimmed": {
     readonly deviceId: string;
@@ -281,6 +295,11 @@ export interface EventMap {
     readonly name: string;
     readonly version: number;
     readonly reason: string;
+  };
+  "config.changed": {
+    readonly keys: readonly string[];
+    readonly applied: "live" | "restart";
+    readonly requesterId: string;
   };
   "daemon.started": { readonly version: string; readonly configSnapshot: unknown };
   "daemon.stopping": { readonly reason: string };

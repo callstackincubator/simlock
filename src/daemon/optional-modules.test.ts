@@ -1,5 +1,7 @@
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../core/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "../agent-device/testing.js";
 import { fakeModule } from "../modules/testing.js";
 import type { DaemonServer } from "./server.js";
@@ -133,25 +135,254 @@ describe("optional modules: worker tags", () => {
       expect(await capabilities(daemon)).toEqual(expected);
     }
   });
+});
 
-  it("a lease whose requires names a tag is granted, and one naming a name no source has, or a module that is off, is CAPABILITY_MISSING naming only the missing names", async () => {
+describe("optional modules: virtual tags", () => {
+  it("a lease whose requires names a worker tag or a virtual tag of its platform is granted, and one the worker's tags and the platform's do not hold is CAPABILITY_MISSING naming only the missing names", async () => {
+    const cases: readonly {
+      readonly name: string;
+      readonly overrides: Record<string, unknown>;
+      readonly request: Record<string, unknown>;
+      readonly missing?: string;
+    }[] = [
+      {
+        name: "the name is a worker tag",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "the name is a worker tag no source has",
+        missing: "vpn-eu",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["vpn-eu"] },
+      },
+      {
+        name: "a worker tag and a module that is off",
+        missing: "stream",
+        overrides: { tags: ["bank-network"] },
+        request: { requires: ["bank-network", "stream"] },
+      },
+      {
+        name: "the name is in the platform's virtual tags",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "only the other platform is tagged",
+        missing: "bank-network",
+        overrides: { android: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network"] },
+      },
+      {
+        name: "one name is a module that is off",
+        missing: "stream",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: { requires: ["bank-network", "stream"] },
+      },
+      {
+        name: "one name is a worker tag and one a virtual tag",
+        overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
+        request: { requires: ["eu-west", "bank-network"] },
+      },
+      {
+        name: "an Android request, only iOS is tagged",
+        missing: "bank-network",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: {
+          model: "Pixel 8",
+          osVersion: "36",
+          platform: "android",
+          requires: ["bank-network"],
+        },
+      },
+      {
+        name: "an Android request, Android is tagged",
+        overrides: { android: { virtualTags: ["bank-network"] } },
+        request: {
+          model: "Pixel 8",
+          osVersion: "36",
+          platform: "android",
+          requires: ["bank-network"],
+        },
+      },
+      {
+        name: "no requires",
+        overrides: { ios: { virtualTags: ["bank-network"] } },
+        request: {},
+      },
+    ];
+
+    for (const { missing, name, overrides, request } of cases) {
+      const android = request.platform === "android";
+      const { daemon } = await start({
+        modules: definitions(fakeModule({ name: "stream" })),
+        overrides,
+        ...(android
+          ? {
+              extra: {
+                drivers: [
+                  new FakeDriver({
+                    availableOsVersions: ["36"],
+                    clock: new FakeClock(1_000),
+                    platform: "android",
+                  }),
+                ],
+              },
+            }
+          : {}),
+      });
+      const lease = daemon.dispatch("lease.request", { ...ios, ...request }, agent);
+
+      if (missing === undefined) {
+        const grant = (await lease) as { lease: { id: string } };
+        await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
+      } else {
+        await expect(lease, name).rejects.toMatchObject({
+          code: "CAPABILITY_MISSING",
+          message: `This worker cannot serve ${missing}`,
+        });
+      }
+    }
+  });
+});
+
+describe("optional modules: device tags", () => {
+  it("a physical lease whose requires names tags of a phone is granted only a phone that holds them, a name nobody holds is CAPABILITY_MISSING, and a request waiting for a tag is granted once device tag adds it, as is its replay under the same idempotency key, and a replay of the refused request is CAPABILITY_MISSING too, and status.get and list.get list each phone's tags", async () => {
+    const clock = new FakeClock(1_000);
+    const phone = { apps: [], class: "phone", model: "iPhone 15 Pro", osVersion: "18.4" } as const;
+    const driver = new FakeDriver({
+      clock,
+      physicalDevices: [
+        { ...phone, ids: ["UDID-PLAIN"] },
+        { ...phone, ids: ["UDID-TAGGED"] },
+      ],
+      platform: "ios",
+    });
+    driver.setPhysicalPresence("UDID-PLAIN", true);
+    driver.setPhysicalPresence("UDID-TAGGED", true);
     const { daemon } = await start({
+      extra: { drivers: [driver] },
       modules: definitions(fakeModule({ name: "stream" })),
-      overrides: { tags: ["bank-network"] },
+      overrides: { ios: { virtualTags: ["bank-network"] }, tags: ["eu-west"] },
     });
-    const request = (requires: readonly string[]) =>
-      daemon.dispatch("lease.request", { ...ios, requires: [...requires] }, agent);
+    const plain = (await daemon.dispatch(
+      "device.add",
+      { id: "UDID-PLAIN", platform: "ios" },
+      admin,
+    )) as { id: string };
+    await daemon.dispatch(
+      "device.add",
+      { id: "UDID-TAGGED", platform: "ios", tags: ["public-net"] },
+      admin,
+    );
+    const physical = { model: "iPhone 15 Pro", physical: true, platform: "ios" } as const;
 
-    const grant = (await request(["bank-network"])) as { lease: { id: string } };
-    await daemon.dispatch("lease.release", { leaseId: grant.lease.id }, agent);
+    const first = (await daemon.dispatch(
+      "lease.request",
+      { ...physical, requesterId: "first", requires: ["public-net", "eu-west"] },
+      agent,
+    )) as { device: { driverDeviceId: string } };
+    const missing = daemon
+      .dispatch(
+        "lease.request",
+        {
+          ...physical,
+          idempotencyKey: "missing-retry",
+          requesterId: "missing",
+          requires: ["bank-network", "stream"],
+        },
+        agent,
+      )
+      .catch((error: unknown) => error);
+    const waiting = daemon.dispatch(
+      "lease.request",
+      { ...physical, idempotencyKey: "retry", requesterId: "waiting", requires: ["public-net"] },
+      agent,
+    ) as Promise<{ device: { driverDeviceId: string } }>;
+    const early = await Promise.race([
+      waiting,
+      new Promise((resolve) => setTimeout(() => resolve("waiting"), 25)),
+    ]);
+    const replayed = daemon.dispatch(
+      "lease.request",
+      { ...physical, idempotencyKey: "retry", requesterId: "waiting", requires: ["public-net"] },
+      agent,
+    ) as Promise<{ device: { driverDeviceId: string } }>;
+    await daemon.dispatch("device.tag", { id: plain.id, tags: ["public-net"] }, admin);
 
-    await expect(request(["vpn-eu"])).rejects.toMatchObject({
+    expect(first.device.driverDeviceId).toBe("UDID-TAGGED");
+    expect(await missing).toMatchObject({
       code: "CAPABILITY_MISSING",
-      message: "This worker cannot serve vpn-eu",
+      details: { capabilities: ["bank-network", "stream"] },
+      message: "This worker cannot serve bank-network, stream",
     });
-    await expect(request(["bank-network", "stream"])).rejects.toMatchObject({
+    expect(
+      await daemon
+        .dispatch(
+          "lease.request",
+          {
+            ...physical,
+            idempotencyKey: "missing-retry",
+            requesterId: "missing",
+            requires: ["bank-network", "stream"],
+          },
+          agent,
+        )
+        .catch((error: unknown) => error),
+    ).toMatchObject({
       code: "CAPABILITY_MISSING",
-      message: "This worker cannot serve stream",
+      message: "This worker cannot serve bank-network, stream",
+    });
+    expect(early).toBe("waiting");
+    expect((await waiting).device.driverDeviceId).toBe("UDID-PLAIN");
+    expect((await replayed).device.driverDeviceId).toBe("UDID-PLAIN");
+    const status = (await daemon.dispatch("status.get", {}, admin)) as {
+      devices: { driverDeviceId?: string; tags?: string[] }[];
+    };
+    expect(status.devices.map((device) => [device.driverDeviceId, device.tags])).toEqual([
+      ["UDID-PLAIN", ["public-net"]],
+      ["UDID-TAGGED", ["public-net"]],
+    ]);
+    const listed = (await daemon.dispatch("list.get", { kind: "devices" }, admin)) as {
+      driverDeviceId?: string;
+      tags?: string[];
+    }[];
+    expect(listed.map((device) => [device.driverDeviceId, device.tags])).toEqual([
+      ["UDID-PLAIN", ["public-net"]],
+      ["UDID-TAGGED", ["public-net"]],
+    ]);
+  });
+
+  it("device add --tags and device tag take the worker's own tag names and refuse a module name", async () => {
+    const driver = new FakeDriver({
+      clock: new FakeClock(1_000),
+      physicalDevices: [
+        { apps: [], class: "phone", ids: ["UDID-A"], model: "iPhone 15 Pro", osVersion: "18.4" },
+      ],
+      platform: "ios",
+    });
+    driver.setPhysicalPresence("UDID-A", true);
+    const { daemon } = await start({
+      extra: { drivers: [driver] },
+      modules: definitions(fakeModule({ name: "stream" })),
+      overrides: { tags: ["eu-west"] },
+    });
+
+    const added = await daemon.dispatch(
+      "device.add",
+      { id: "UDID-A", platform: "ios", tags: ["eu-west"] },
+      admin,
+    );
+    const tagged = await daemon.dispatch("device.tag", { id: "UDID-A", tags: ["eu-west"] }, admin);
+    const refusal = await daemon
+      .dispatch("device.tag", { id: "UDID-A", tags: ["stream"] }, admin)
+      .catch((error: unknown) => error);
+
+    expect(added).toMatchObject({ tags: ["eu-west"] });
+    expect(tagged).toMatchObject({ tags: ["eu-west"] });
+    expect(refusal).toMatchObject({
+      code: "BAD_REQUEST",
+      message: 'tags: no module name, "stream" names an optional module',
     });
   });
 });
@@ -186,8 +417,8 @@ describe("optional modules: HTTP routes", () => {
     );
   });
 
-  it("a module named like a core lease sub-route (renew, exec, rotate, files) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
-    for (const name of ["renew", "exec", "rotate", "files"]) {
+  it("a module named like a core lease sub-route (renew, exec, rotate, files, events, handovers) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
+    for (const name of ["renew", "exec", "rotate", "files", "events", "handovers"]) {
       await expect(start({ modules: definitions(fakeModule({ name })) })).rejects.toThrow(name);
     }
 
@@ -196,9 +427,9 @@ describe("optional modules: HTTP routes", () => {
       modules: definitions(fakeModule({ name: "alpha" })),
       on: ["alpha"],
     });
-    expect(
-      (await start({ modules: definitions(fakeModule({ name: "stream" })) })).daemon,
-    ).toBeDefined();
+    for (const name of ["stat", "stream"]) {
+      expect((await start({ modules: definitions(fakeModule({ name })) })).daemon).toBeDefined();
+    }
     const { secret } = await daemon.dispatch(
       "token.create",
       { label: "o", role: "operator" },

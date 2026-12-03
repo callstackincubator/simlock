@@ -450,6 +450,7 @@ describe("operation input/output round trips", () => {
         maxRequestRecords: 1,
         maxPerRequester: 1,
         endWaitMs: 600_000,
+        idleAfterMs: 1_800_000,
       },
       exec: { timeoutMs: 1 },
       diskPressure: { freeBytesThreshold: 1 },
@@ -550,6 +551,7 @@ describe("operation input/output round trips", () => {
         maxRequestRecords: 1,
         maxPerRequester: 1,
         endWaitMs: 600_000,
+        idleAfterMs: 1_800_000,
       },
       exec: { timeoutMs: 1 },
       drivers: {},
@@ -647,6 +649,15 @@ describe("operation input/output round trips", () => {
       expect(parse(refused).ios.success).toBe(false);
       expect(parse(refused).android.success).toBe(false);
     }
+  });
+
+  it("config.get: carries gateway.localLeases as allow or deny, and parses an older worker's answer that has none", () => {
+    const localLeases = OPERATIONS["config.get"].output.shape.gateway.shape.localLeases;
+
+    expect(localLeases.safeParse("allow")).toMatchObject({ success: true, data: "allow" });
+    expect(localLeases.safeParse("deny")).toMatchObject({ success: true, data: "deny" });
+    expect(localLeases.safeParse(undefined)).toMatchObject({ success: true, data: undefined });
+    expect(localLeases.safeParse("via-gateway").success).toBe(false);
   });
 
   it("config.get: keeps both slim RAM sizes of the resource strategy when they are set", () => {

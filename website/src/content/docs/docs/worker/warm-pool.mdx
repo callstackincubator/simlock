@@ -9,7 +9,7 @@ import { Steps } from '@astrojs/starlight/components';
 
 **Result:** the devices your agents lease are already booted when they ask, so a lease starts without waiting for a boot.
 
-The warm pool is on by default and learns from your leases with no setup. What it keeps ready and what it never does: [Warm pool](/simlock/docs/concepts/warm-pool).
+The warm pool is off by default and deprecated: a later release removes it. Until then, set `warmPool.enabled` to `true` and it learns from your leases with no further setup. What it keeps ready and what it never does: [Warm pool](/simlock/docs/concepts/warm-pool).
 
 ## Before you start
 
@@ -21,11 +21,12 @@ The warm pool is on by default and learns from your leases with no setup. What i
 
 <Steps>
 
-1. Add targets to `config.json`:
+1. Turn the warm pool on and add targets to `config.json`. Targets are ignored unless `enabled` is `true`:
 
    ```json title="~/.simlock/config.json"
    {
      "warmPool": {
+       "enabled": true,
        "targets": [
          { "platform": "ios", "model": "iPhone 16", "osVersion": "26.0", "count": 2 },
          { "platform": "android", "model": "Pixel 8", "count": 1 }
@@ -59,7 +60,7 @@ Any other key stops the daemon from starting.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `warmPool.enabled` | `false` keeps nothing booted. | `true` |
+| `warmPool.enabled` | `true` turns the warm pool on; it is deprecated, and a later release removes it. `false` keeps nothing booted. | `false` |
 | `warmPool.learn` | `false` keeps only your targets warm. Simlock still records leases, so turning it back on starts from the last 24 hours. | `true` |
 | `warmPool.baselineLearnAfter` | Leases of one baseline within 24 hours that make the warm pool learn it. | `3` |
 | `warmPool.reserveRunning.ios`, `.android` | Running slots idle warm devices may not fill, so a lease for another kind never waits for a shutdown. Leases can still use them. | `0` |

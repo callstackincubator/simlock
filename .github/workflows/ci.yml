@@ -11,9 +11,11 @@ permissions: {}
 env:
   COREPACK_ENABLE_PROJECT_SPEC: "0"
 
+# why: each push to main keeps its own run, so the next push never cancels a run that would have
+# shown main red (red-main.mjs reads it); a pull request's new push still cancels its last run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # why: `pnpm check` runs these one after another in ~5 min; split, the slowest part (one e2e
@@ -48,6 +50,8 @@ jobs:
 
   unit:
     name: Unit tests
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -67,6 +71,9 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Unit tests
         run: pnpm run test:unit
+      - name: Driver tests held to the recorded tool output
+        if: ${{ needs.changes.outputs.drivers != 'false' }}
+        run: pnpm run test:recording-diff
 
   # why: the Windows paths are otherwise tested only by passing `platform: "win32"` on Linux;
   # bash is Git Bash, which the repository's tooling needs on Windows (ADR 0087 section 6).
@@ -96,7 +103,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Enable Corepack
@@ -214,6 +221,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       console: ${{ steps.filter.outputs.console }}
+      drivers: ${{ steps.filter.outputs.drivers }}
       windows: ${{ steps.filter.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +236,7 @@ jobs:
             echo "console=true" >>"$GITHUB_OUTPUT"
             echo "browsers=all" >>"$GITHUB_OUTPUT"
             echo "windows=true" >>"$GITHUB_OUTPUT"
+            echo "drivers=true" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           # The daemon and the CLI the console fixtures start reach almost all of src/, so any
@@ -253,6 +262,8 @@ jobs:
           else
             echo "windows=false" >>"$GITHUB_OUTPUT"
           fi
+          if printf '%s\n' "$changed" | grep -q '^src/drivers/'; then drivers=true; else drivers=false; fi
+          echo "drivers=$drivers" >>"$GITHUB_OUTPUT"
 
   console-lane:
     name: Console (${{ matrix.shard }}/2)

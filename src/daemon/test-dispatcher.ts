@@ -39,7 +39,7 @@ import {
   NoopLogger,
   type ProcessRunner,
 } from "../ports/index.js";
-import { createAuth, tokensOwner } from "../auth/index.js";
+import { createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import type { DispatcherOptions, DispatchSession } from "./dispatcher.js";
 import { Dispatcher } from "./dispatcher.js";
@@ -122,8 +122,11 @@ function fakePassthroughOptions(
   return options;
 }
 
-function withGatewayLabel(config: Config, label: string | undefined): Config {
-  return label === undefined ? config : { ...config, gateway: { ...config.gateway, label } };
+function withGateway(
+  config: Config,
+  gateway: Partial<Pick<Config["gateway"], "label" | "localLeases" | "url">>,
+): Config {
+  return { ...config, gateway: { ...config.gateway, ...gateway } };
 }
 
 function withVirtualDevices(
@@ -190,6 +193,8 @@ export async function buildDispatcher(
     readonly passthroughTool?: string;
     readonly lease?: Partial<Config["lease"]>;
     readonly processRunner?: ProcessRunner;
+    /** why: the lease's device input `device.rotate` writes to. */
+    readonly inputs?: DispatcherOptions["inputs"];
     readonly leaseFiles?: DispatcherOptions["leaseFiles"];
     readonly exec?: Partial<Config["exec"]>;
     readonly passthroughContextSink?: unknown[];
@@ -214,6 +219,8 @@ export async function buildDispatcher(
     readonly iosModes?: readonly ("slim" | "full")[];
     /** why: the `android.defaultImageTag` `config.get` reports. */
     readonly androidDefaultImageTag?: string;
+    /** why: the `<platform>.virtualTags` `catalog.get` reports (ADR 0092 §2). */
+    readonly virtualTags?: Readonly<Partial<Record<"ios" | "android", readonly string[]>>>;
     /** why: a platform a test turns `<platform>.virtualDevices` off for (ADR 0084). */
     readonly virtualDevices?: Readonly<Partial<Record<"ios" | "android", boolean>>>;
     /** why: the two boot deadlines `config.get` reports. */
@@ -226,6 +233,8 @@ export async function buildDispatcher(
     >;
     readonly health?: "starting" | "running" | "failed";
     readonly gatewayLabel?: string;
+    /** why: a joined worker's `gateway.url` and `gateway.localLeases`, for a test of a worker that denies local leases. */
+    readonly gatewayJoin?: { readonly url: string; readonly localLeases?: "allow" | "deny" };
     readonly http?: Config["http"];
     readonly claims?: { isClaimed(deviceId: string): boolean };
     readonly otherStallDrivers?: readonly FakeDriver[];
@@ -273,14 +282,17 @@ export async function buildDispatcher(
       ? new FakeDriver(driverOptions)
       : new SeedingDriver(driverOptions, overrides.seedVerbs);
   const baseConfig = withHttp(
-    withGatewayLabel(
+    withGateway(
       testConfig(
         overrides.downloadsPolicy,
         overrides.lease ?? {},
         overrides.exec ?? {},
         overrides.capacity,
       ),
-      overrides.gatewayLabel,
+      {
+        ...(overrides.gatewayLabel === undefined ? {} : { label: overrides.gatewayLabel }),
+        ...overrides.gatewayJoin,
+      },
     ),
     overrides.http,
   );
@@ -288,6 +300,7 @@ export async function buildDispatcher(
   const ios: Config["ios"] = {
     ...baseConfig.ios,
     ...(modes === undefined ? {} : { modes }),
+    ...(overrides.virtualTags?.ios === undefined ? {} : { virtualTags: overrides.virtualTags.ios }),
     ...(overrides.iosDefaultMode === undefined
       ? modes?.length === 1
         ? { defaultMode: modes[0]! }
@@ -300,10 +313,19 @@ export async function buildDispatcher(
   const config: Config = withVirtualDevices(
     {
       ...baseConfig,
-      ...(overrides.androidDefaultImageTag === undefined
+      ...(overrides.androidDefaultImageTag === undefined &&
+      overrides.virtualTags?.android === undefined
         ? {}
         : {
-            android: { ...baseConfig.android, defaultImageTag: overrides.androidDefaultImageTag },
+            android: {
+              ...baseConfig.android,
+              ...(overrides.androidDefaultImageTag === undefined
+                ? {}
+                : { defaultImageTag: overrides.androidDefaultImageTag }),
+              ...(overrides.virtualTags?.android === undefined
+                ? {}
+                : { virtualTags: overrides.virtualTags.android }),
+            },
           }),
       warmPool: { ...baseConfig.warmPool, ...overrides.warmPool },
       ...(overrides.diskPressureThreshold === undefined
@@ -369,11 +391,11 @@ export async function buildDispatcher(
     quarantine: engine.core.quarantine,
     registry,
   });
-  const { tokens } = createAuth({
+  const { handovers, tokens } = createAuth({
     clock,
     config: { enabled: false, host: "127.0.0.1", port: 4700 },
     dataDirectory: "/",
-    database: (await openMemoryStateDatabase([tokensOwner])).database,
+    database: (await openMemoryStateDatabase([tokensOwner, handoversOwner])).database,
     filesystem,
     idGenerator: sequence(),
     keySetFetcher: new FakeKeySetFetcher(),
@@ -411,6 +433,7 @@ export async function buildDispatcher(
     ...(overrides.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
     passthrough: resolvePassthroughOverride(engine, overrides.passthroughOverride),
     ...(overrides.processRunner === undefined ? {} : { processRunner: overrides.processRunner }),
+    ...(overrides.inputs === undefined ? {} : { inputs: overrides.inputs }),
     leaseFiles: overrides.leaseFiles ?? testLeaseFiles,
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
@@ -418,7 +441,7 @@ export async function buildDispatcher(
     reaper,
     registry,
     stalls: stallOptions(engine, driver, overrides),
-    ...(overrides.withoutTokens === true ? {} : { tokens }),
+    ...(overrides.withoutTokens === true ? {} : { handovers, tokens }),
     version: "1.2.3",
   });
   return {
@@ -436,6 +459,7 @@ export async function buildDispatcher(
       pressureStep = step;
     },
     state,
+    handovers,
     tokens,
   };
 }

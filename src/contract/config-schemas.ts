@@ -116,6 +116,7 @@ export const configSchema = z.object({
       z.object({ ios: z.number().optional(), android: z.number().optional() }),
     ]),
     endWaitMs: z.number(),
+    idleAfterMs: z.number(),
   }),
   exec: z.object({ timeoutMs: z.number() }),
   diskPressure: z.object({ freeBytesThreshold: z.number() }),
@@ -159,15 +160,24 @@ export const configSchema = z.object({
       defaultModels: defaultModelsSchema,
       // why: optional, since a worker from before ADR 0082 sends none and serves both.
       modes: z.array(deviceModeSchema).min(1).max(2).optional(),
+      // why: optional, since a worker from before ADR 0092 sends none.
+      virtualTags: z.array(capabilityNameSchema).optional(),
     })
     .catchall(z.unknown()),
   android: z
-    .object({ defaultImageTag: imageTagSchema.optional(), defaultModels: defaultModelsSchema })
+    .object({
+      defaultImageTag: imageTagSchema.optional(),
+      defaultModels: defaultModelsSchema,
+      // why: optional, since a worker from before ADR 0092 sends none.
+      virtualTags: z.array(capabilityNameSchema).optional(),
+    })
     .catchall(z.unknown()),
   gateway: z.object({
     url: z.string().optional(),
     token: z.string().optional(),
     label: z.string().optional(),
+    // why: optional, since a worker from before ADR 0097 sends none.
+    localLeases: z.enum(["allow", "deny"]).optional(),
     // why: names and values carry the load bounds through `.max()`; the 16-entry cap is the refinement, which the wire-bound lint does not see as a bound.
     headers: z
       .record(z.string().max(100), z.string().max(4096))
@@ -222,6 +232,7 @@ export const tokenRecordSchema = z.object({
   role: tokenRoleSchema,
   label: z.string().optional(),
   createdAt: z.number(),
+  expiresAt: z.number().int().optional(),
   // why: the uplink cuts a claimed worker id to 128 characters before the token is pinned to it.
   workerId: z.string().max(128).optional(),
 });

@@ -19,7 +19,7 @@ Simlock's adb server:
 - It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so emulators that outlived the last daemon reattach.
 - `drivers.android.adbServerPort` is never 5037.
 - The server is reaped by pid, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`. An unreadable one kills nothing.
-- `dispose` leaves the server and its record when `adb devices` still lists an emulator, for the next daemon to adopt: an emulator whose server is gone starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
+- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: an emulator whose server is gone starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
 - A server that cannot start is `AdbServerUnavailableError`: Android is skipped with `driver.adb-server-rejected`. No SDK is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):
@@ -53,6 +53,7 @@ Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model. A devices.xml name the library shadows is advisory `device-profile-hidden`.
 - The sdkmanager catalog is never read.
+- Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
 - Existing devices are not re-checked for fit.
 - A component is an API level. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`: licence consent is never implied by download permission.
 

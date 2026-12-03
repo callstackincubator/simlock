@@ -316,7 +316,9 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["shell", "getprop"], tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["shell", "getprop"], requesterId: "test-requester", tool: "adb" },
+      ]);
       expect(ran).toHaveLength(1);
     });
 
@@ -534,7 +536,7 @@ describe("CLI: exit codes", () => {
             }),
           ),
         ).resolves.toBe(0);
-        expect(seen).toEqual([{ args, tool: "adb" }]);
+        expect(seen).toEqual([{ args, requesterId: "test-requester", tool: "adb" }]);
       }
     });
 

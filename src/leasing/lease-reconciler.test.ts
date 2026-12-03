@@ -191,6 +191,7 @@ describe("LeaseReconciler", () => {
     const events = harness.eventBus.replay();
     expect(events.find((entry) => entry.event === "lease.released")?.payload).toEqual({
       deviceId: lease.deviceId,
+      grantedAt: lease.grantedAt,
       leaseId: lease.id,
       ownerId: lease.ownerId,
       reason: "device-lost",

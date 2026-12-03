@@ -1,3 +1,4 @@
+import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -163,6 +164,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const launch = (port: number) =>
     startDaemon({
       clock,
+      directoryAccess: fakeDirectoryAccess(),
       hostLoadProbe: null,
       configOverrides: {
         ...(options.enabled === "unset"
@@ -180,7 +182,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
         capacity: { config: { maxRunning: options.maxRunning ?? 4 }, strategy: "fixed" },
         ...(options.downloads === undefined ? {} : { downloads: { policy: options.downloads } }),
         http: { enabled: true, host: "127.0.0.1", port },
-        warmPool: { refillDelayMs: 0 },
+        warmPool: { enabled: true, refillDelayMs: 0 },
         lease: {
           defaultTtlMs,
           maxTtlMs,
@@ -416,7 +418,7 @@ export function refusal(message: string, code = "INVALID_ARGS") {
 export function runCommand(
   rig: Rig,
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   fields: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
@@ -424,7 +426,12 @@ export function runCommand(
   return command(rig, name, undefined, options, {
     ...(n === undefined && meta === undefined
       ? {}
-      : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+      : {
+          meta: {
+            ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+            ...(meta as object),
+          },
+        }),
     ...rest,
   });
 }
@@ -448,9 +455,12 @@ export async function refused(
   rig: Rig,
   send: () => Promise<Response>,
   message: string,
+  status?: number,
 ): Promise<void> {
   const before = rig.fake.requests.length;
-  const answer = await envelopeOf(await send());
+  const response = await send();
+  if (status !== undefined) expect(response.status).toBe(status);
+  const answer = await envelopeOf(response);
   expect(answer.error).toMatchObject(refusal(message));
   expect(answer.result).toBeUndefined();
   // why: a refusal can follow the front's one read of a leased device's name from agent-device's device list; no command reaches it.
