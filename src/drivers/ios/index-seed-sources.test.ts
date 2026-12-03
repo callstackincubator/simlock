@@ -64,6 +64,45 @@ interface Catalog {
   runtimes: { buildversion?: string; identifier: string }[];
 }
 
+/** why: the calls a provision over a planted seed makes: the catalog (twice for a named source), the stale seed's delete and a new make when `remade`, and the clone of whichever seed is copied. */
+function staleSeedScript(options: {
+  readonly baseline: boolean;
+  readonly remade: boolean;
+  readonly runtimeBuild: string | undefined;
+  readonly staleUdid: string;
+}) {
+  const catalog = JSON.parse(listFixture) as {
+    runtimes: { buildversion?: string; identifier: string }[];
+  };
+  for (const entry of catalog.runtimes) {
+    if (entry.identifier === driverData.runtimeId && options.runtimeBuild !== undefined) {
+      entry.buildversion = options.runtimeBuild;
+    }
+  }
+  const remake = [
+    { match: sourcesSimctl("shutdown", options.staleUdid) },
+    { match: sourcesSimctl("delete", options.staleUdid) },
+    ...throwawaySeedSteps(),
+  ];
+  return [
+    // why: a named source reads the catalog again to check its runtime.
+    ...Array.from({ length: options.baseline ? 2 : 1 }, () => ({
+      match: listInvocation,
+      result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
+    })),
+    ...(options.remade ? remake : []),
+    {
+      match: sourcesSimctl(
+        "clone",
+        options.remade ? seedUdid : options.staleUdid,
+        driverData.name,
+        deviceRoot,
+      ),
+      result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
+    },
+  ];
+}
+
 describe("IosSimctlDriver", () => {
   it("a create command still silent after the second limit is killed and logged with the name it was asked to create", async () => {
     const runner = new ScriptedProcessRunner([
@@ -571,36 +610,10 @@ describe("IosSimctlDriver", () => {
     "makes the seed again before copying it only when it is stale: $name -> remade $remade",
     async ({ lineage, planted: plantedAs, seedBuild, runtimeBuild, remade }) => {
       const staleUdid = "00000000-0000-0000-0000-0000000000bb";
-      const catalog = JSON.parse(listFixture) as {
-        runtimes: { buildversion?: string; identifier: string }[];
-      };
-      for (const entry of catalog.runtimes) {
-        if (entry.identifier === driverData.runtimeId && runtimeBuild !== undefined) {
-          entry.buildversion = runtimeBuild;
-        }
-      }
-      const planted = staleUdid;
       const baseline = plantedAs?.kind === "baseline";
-      const throwaway = throwawaySeedSteps();
-      const cloneOf = (udid: string) => sourcesSimctl("clone", udid, driverData.name, deviceRoot);
-      const runner = new ScriptedProcessRunner([
-        // why: a named source reads the catalog again to check its runtime.
-        ...Array.from({ length: baseline ? 2 : 1 }, () => ({
-          match: listInvocation,
-          result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
-        })),
-        ...(remade
-          ? [
-              { match: sourcesSimctl("shutdown", staleUdid) },
-              { match: sourcesSimctl("delete", staleUdid) },
-              ...throwaway,
-            ]
-          : []),
-        {
-          match: cloneOf(remade ? seedUdid : staleUdid),
-          result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
-        },
-      ]);
+      const runner = new ScriptedProcessRunner(
+        staleSeedScript({ baseline, remade, runtimeBuild, staleUdid }),
+      );
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
@@ -609,7 +622,7 @@ describe("IosSimctlDriver", () => {
         new FakeClock(),
         filesystem,
         await seededDatabase({
-          udid: planted,
+          udid: staleUdid,
           ...plantedAs,
           ...(lineage === undefined ? {} : { lineage }),
           ...(seedBuild === undefined ? {} : { runtimeBuild: seedBuild }),
@@ -619,7 +632,7 @@ describe("IosSimctlDriver", () => {
 
       await driver.provision(
         spec,
-        baseline ? { source: `planted-${planted}-${driverData.runtimeId}` } : undefined,
+        baseline ? { source: `planted-${staleUdid}-${driverData.runtimeId}` } : undefined,
       );
 
       expect(runner.calls.map((call) => call.args[3]).filter((verb) => verb !== "list")).toEqual(
