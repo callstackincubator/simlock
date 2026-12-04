@@ -50,7 +50,7 @@ interface MadeSeed {
   readonly logger: RecordingLogger;
 }
 
-/** why: the make runs on a fake clock moved 250 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
+/** why: the make runs on a fake clock moved 50 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
 async function drive(
   state: MadeSeed["state"],
   clock: FakeClock,
@@ -58,18 +58,18 @@ async function drive(
   at: Readonly<Record<number, readonly Plant[]>>,
 ): Promise<void> {
   for (const plant of at[0] ?? []) await apply(filesystem, plant);
-  for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
+  for (let step = 0; step < 500 && state.state === "pending"; step += 1) {
     // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
     for (let turn = 0; turn < 20; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (state.state !== "pending") break;
-    for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
-    clock.advance(250);
+    for (const plant of at[clock.now() + 50] ?? []) await apply(filesystem, plant);
+    clock.advance(50);
   }
 }
 
-/** why: a seed made as a lease or `simlock seed` makes it, on a fake clock moved 250 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
+/** why: a seed made as a lease or `simlock seed` makes it, on a fake clock moved 50 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
 async function makeSeed(
   at: Readonly<Record<number, readonly Plant[]>>,
   plantAtShutdown: readonly Plant[] = [],
@@ -160,6 +160,11 @@ describe("IosSimctlDriver seed make, language settings", () => {
         name: "the file is there without the key (one that only starts like it), then with it",
         at: { 0: ["bare"], 250: ["similar"], 500: ["key"] },
         shutdownAt: 500,
+      },
+      {
+        name: "the key appears at 700 ms, between two reads, and is seen at the next read, 750",
+        at: { 700: ["key"] },
+        shutdownAt: 750,
       },
       {
         name: "the file is empty, then holds the key",

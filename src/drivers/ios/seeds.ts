@@ -744,7 +744,7 @@ export class Seeds {
     return replacesGaveUp ? 2 : 0;
   }
 
-  /** why: ADR 0090 §1: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database; the wait ends at the key or at the limit, so a boot that never saves it costs a make a bounded time. */
+  /** why: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database; the wait ends at the key or at the limit, so a boot that never saves it costs a make a bounded time. */
   async #waitForLanguageSettings(udid: string): Promise<boolean> {
     const began = this.#clock.now();
     for (;;) {
@@ -981,7 +981,7 @@ function seedIsStale(seed: ReadySeed, resolved: ResolvedIosSpec): boolean {
   if (seed.lineage === undefined) return true;
   // why: ADR 0104 §4: a settled seed saved before sources kept their app database holds none, so every copy of it would rebuild one at boot, for ever.
   if (seed.settled && !seed.keepsDatabase) return true;
-  // why: a quick seed whose make gave up on the language settings has copies that redo the first boot's language step; it is made again once (S6 = 2 is never).
+  // why: a quick seed whose make gave up on the language settings has copies that redo the first boot's language step; it is made again once: a make that gave up a second time stores 2, and a seed with 2 is never made again.
   if (!seed.settled && seed.languageSettings === 0) return true;
   const current = resolved.runtime.build;
   return seed.runtimeBuild !== undefined && current !== undefined && seed.runtimeBuild !== current;

@@ -125,7 +125,7 @@ async function expectLanguageSettingsSaved(env: TestEnv): Promise<void> {
   expect(holding.length, "simulators in the sources set whose settings hold the key").toBe(1);
 }
 
-/** why: a seed that gave up on the language settings is made again by the next lease of its kind (B14), so a test that changes the seed's database leases once more first. */
+/** why: a seed that gave up on the language settings is made again by the next lease of its kind, so a test that changes the seed's database leases once more first. */
 async function leaseAgainWhenSeedGaveUp(env: TestEnv): Promise<void> {
   if (!GAVE_UP.test(await daemonLog(env))) return;
   const again = await lease(env);
@@ -374,6 +374,8 @@ describe.skipIf(process.platform !== "darwin")(
           deletedMs.push(await timed());
           await restore();
         }
+
+        expectNoUnexplainedRebuild(await daemonLog(env));
 
         const seconds = (values: readonly number[]): string =>
           values.map((value) => (value / 1_000).toFixed(1)).join(", ");
