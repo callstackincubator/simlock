@@ -37,7 +37,7 @@ import {
 } from "./source-data.js";
 
 import { APP_DATABASE_FILE, appDatabaseFits, writeAppDatabaseChecksum } from "./app-database.js";
-import { recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
+import { readRange, recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
 
 import { type SimctlCatalog } from "./simctl-parse.js";
 
@@ -48,6 +48,15 @@ import { errorMessage } from "../../shared/index.js";
 
 /** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */
 const FAST_COPY_ATTEMPTS = 3;
+
+/** why: the file the first boot's language step rewrites, and the key that step adds; its bytes hold the key once the step is saved. */
+const LANGUAGE_SETTINGS_FILE = [
+  "data",
+  "Library",
+  "Preferences",
+  ".GlobalPreferences.plist",
+] as const;
+const LANGUAGE_SETTINGS_KEY = "AppleLanguagesSchemaVersion";
 
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
 const STALE_MAKING_MS = 300_000;
@@ -670,6 +679,7 @@ export class Seeds {
         await this.#deviceHub.disablePasteboardSync(throwaway);
       }
       await this.#bootThrowaway(throwaway, sourceId);
+      const languageSettings = (await this.#hasLanguageSettings(throwaway)) ? 1 : 0;
       await this.#simctl.shutdown(throwaway);
       const cloned = await this.#simctl.createSimulator(
         ["clone", throwaway, `simlock-seed-${sourceId}`, this.#sourcesSet],
@@ -684,7 +694,11 @@ export class Seeds {
       await this.#deleteThrowaway(done, false);
       keepRow = false;
       const files = await this.#recordFiles(seedClone, lineage);
-      this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), { files, lineage });
+      this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), {
+        files,
+        languageSettings,
+        lineage,
+      });
       return {
         deviceTypeId: resolved.deviceType.identifier,
         keepsDatabase: true,
@@ -699,6 +713,18 @@ export class Seeds {
       keepRow = await this.#undoFailedMake(seedClone, throwaway, keepRow);
       if (!keepRow) this.#sources.deleteRow(sourceId);
       throw error;
+    }
+  }
+
+  /** why: a missing file, an empty one and a failed read all mean the first boot's language step has not saved its key yet. */
+  async #hasLanguageSettings(udid: string): Promise<boolean> {
+    const path = join(this.#deviceRoot, udid, ...LANGUAGE_SETTINGS_FILE);
+    try {
+      const { size } = await this.#filesystem.stat(path);
+      if (size === 0) return false;
+      return (await readRange(this.#filesystem, path, 0, size - 1)).includes(LANGUAGE_SETTINGS_KEY);
+    } catch {
+      return false;
     }
   }
 

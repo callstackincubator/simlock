@@ -113,6 +113,8 @@ export interface SourceRecord {
   readonly lineage: readonly string[] | undefined;
   readonly files: readonly SourceFile[];
   readonly savedWithoutLineage?: boolean;
+  /** why: what a quick seed's make saw of its first boot's language settings; left out on a settled seed and a baseline. */
+  readonly languageSettings?: 0 | 1 | 2;
 }
 
 /** why: the one place that reads or writes `ios_source_data`; nothing outside the iOS driver does (ADR 0036 §2). */
@@ -174,13 +176,14 @@ export class IosSourceTable {
   #writeReady(sourceId: string, sizeBytes: number | undefined, record: SourceRecord): void {
     this.#database
       .prepare(
-        `UPDATE ios_source_data SET state = 'ready', size_bytes = ?, lineage = ?, saved_without_lineage = ?, keeps_database = 1
+        `UPDATE ios_source_data SET state = 'ready', size_bytes = ?, lineage = ?, saved_without_lineage = ?, keeps_database = 1, language_settings = ?
          WHERE source_id = ?`,
       )
       .run(
         sizeBytes ?? null,
         record.lineage === undefined ? null : JSON.stringify(record.lineage),
         record.savedWithoutLineage === true ? 1 : 0,
+        record.languageSettings ?? null,
         sourceId,
       );
     const insert = this.#database.prepare(
