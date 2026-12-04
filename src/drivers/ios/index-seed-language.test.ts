@@ -35,6 +35,56 @@ async function apply(filesystem: UnreadableSettings, plant: Plant): Promise<void
   else await plantLanguageSettings(filesystem, { contents: plant === "bare" ? "bplist00" : "" });
 }
 
+interface MadeSeed {
+  readonly state: { readonly state: "pending" | "fulfilled" | "rejected" };
+  readonly shutdownTimes: readonly number[];
+  readonly clock: FakeClock;
+  readonly database: Awaited<ReturnType<typeof memorySourceDatabase>>;
+  readonly logger: RecordingLogger;
+}
+
+/** why: the make runs on a fake clock moved 250 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
+async function makeSeed(
+  at: Readonly<Record<number, readonly Plant[]>>,
+  plantAtShutdown: readonly Plant[] = [],
+): Promise<MadeSeed> {
+  const database = await memorySourceDatabase();
+  const clock = new FakeClock();
+  const filesystem = new UnreadableSettings();
+  const shutdownTimes: number[] = [];
+  const runner = new ScriptedProcessRunner([
+    listed,
+    ...throwawaySeedSteps().map((step) =>
+      step.match.args.at(-2) === "shutdown"
+        ? {
+            ...step,
+            onSpawn: async () => {
+              shutdownTimes.push(clock.now());
+              for (const plant of plantAtShutdown) await apply(filesystem, plant);
+            },
+          }
+        : step,
+    ),
+  ]);
+  await plantManagedDevice(filesystem);
+  await plantSeedClone(filesystem);
+  const logger = new RecordingLogger();
+  const driver = await createDriver(runner, clock, filesystem, database, logger);
+
+  const state = promiseState(driver.ensureSeed?.(spec) as Promise<unknown>);
+  for (const plant of at[0] ?? []) await apply(filesystem, plant);
+  for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
+    // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (state.state !== "pending") break;
+    for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
+    clock.advance(250);
+  }
+  return { clock, database, logger, shutdownTimes, state };
+}
+
 describe("IosSimctlDriver seed make, language settings", () => {
   it("a seed's make reads the first boot's language settings every 250 ms until they hold the key, then shuts the throwaway down and turns the row ready with 1 and nothing logged", async () => {
     const cases: readonly {
@@ -65,47 +115,44 @@ describe("IosSimctlDriver seed make, language settings", () => {
       },
     ];
     for (const { name, at, shutdownAt } of cases) {
-      const database = await memorySourceDatabase();
-      const clock = new FakeClock();
-      const shutdownTimes: number[] = [];
-      const runner = new ScriptedProcessRunner([
-        listed,
-        ...throwawaySeedSteps().map((step) =>
-          step.match.args.at(-2) === "shutdown"
-            ? { ...step, onSpawn: () => void shutdownTimes.push(clock.now()) }
-            : step,
-        ),
-      ]);
-      const filesystem = new UnreadableSettings();
-      await plantManagedDevice(filesystem);
-      await plantSeedClone(filesystem);
-      const logger = new RecordingLogger();
-      const driver = await createDriver(runner, clock, filesystem, database, logger);
+      const made = await makeSeed(at);
 
-      const make = driver.ensureSeed?.(spec);
-      const state = promiseState(make as Promise<unknown>);
-      // why: what a time plants is in place before the clock reaches it, so the read at that time sees it.
-      for (const plant of at[0] ?? []) await apply(filesystem, plant);
-      for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
-        // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
-        for (let turn = 0; turn < 20; turn += 1) {
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-        if (state.state !== "pending") break;
-        for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
-        clock.advance(250);
-      }
-
-      expect(state.state, `${name}: the make ended`).toBe("fulfilled");
-      expect(shutdownTimes, `${name}: shutdown followed the read that saw the key`).toEqual([
+      expect(made.state.state, `${name}: the make ended`).toBe("fulfilled");
+      expect(made.shutdownTimes, `${name}: shutdown followed the read that saw the key`).toEqual([
         shutdownAt,
       ]);
-      expect(clock.pendingTimerCount, `${name}: no timer is left`).toBe(0);
+      expect(made.clock.pendingTimerCount, `${name}: no timer is left`).toBe(0);
       expect(
-        database.prepare("SELECT state, language_settings FROM ios_source_data").all(),
+        made.database.prepare("SELECT state, language_settings FROM ios_source_data").all(),
         name,
       ).toEqual([{ language_settings: 1, state: "ready" }]);
-      expect(logger.warnings, name).toEqual([]);
+      expect(made.logger.warnings, name).toEqual([]);
+    }
+  });
+
+  it("a seed's make that finds no key in the first boot's language settings 20,000 ms after its first read shuts the throwaway down, turns the row ready with 0 and logs one warn line", async () => {
+    const cases: readonly {
+      readonly name: string;
+      readonly at: Readonly<Record<number, readonly Plant[]>>;
+      readonly atShutdown?: readonly Plant[];
+    }[] = [
+      { name: "the file never appears", at: {} },
+      { name: "the file is there without the key the whole time", at: { 0: ["bare"] } },
+      { name: "every read throws", at: { 0: ["key", "unreadable"] } },
+      { name: "the key appears only after the 20,000 ms", at: {}, atShutdown: ["key"] },
+    ];
+    for (const { name, at, atShutdown } of cases) {
+      const made = await makeSeed(at, atShutdown);
+
+      expect(made.state.state, `${name}: the make ended`).toBe("fulfilled");
+      expect(made.shutdownTimes, `${name}: shutdown followed the last read`).toEqual([20_000]);
+      expect(
+        made.database.prepare("SELECT state, language_settings FROM ios_source_data").all(),
+        name,
+      ).toEqual([{ language_settings: 0, state: "ready" }]);
+      expect(made.logger.warnings, name).toEqual([
+        "the first boot of seed device-1 did not save its language settings in 20000 ms; its copies boot slower, and the next lease of its kind makes the seed again",
+      ]);
     }
   });
 });
