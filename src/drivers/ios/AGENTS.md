@@ -28,11 +28,12 @@ Resolve and boot:
 
 Seeds (ADR 0061):
 
-- A simulator is a copy of its kind's seed (ADR 0104): `simctl create`, then `cloneTree` (the system's perl) of the seed's `data` over its own. A failed clone deletes the new simulator, warns once and uses `simctl clone` until the daemon restarts. A seed is known by its `ios_source_data` row, never by name, and lives in the sources set (`sources` in the owned set, a root of its own under `default`), listed nowhere else.
+- A simulator is a copy of its kind's seed (ADR 0104): `simctl create`, then `cloneTree` of the seed's `data` over its own. A failed clone deletes the new simulator, warns once and uses `simctl clone` until the daemon restarts. A seed is known by its `ios_source_data` row, never by name, and lives in the sources set (`sources` in the owned set, a root of its own under `default`).
 - A seed is made from a throwaway (ADR 0076): `simlock-seed-<id>` is booted once, shut down, cloned unbooted into the sources set, then deleted with its log folder; a folder that cannot be deleted is logged, a throwaway that cannot fails the make.
 - A source records its lineage and, in `ios_source_files`, the files and links naming it. A copy keeps its source's lineage and, before its first boot, has those files and links swapped to its own UDID; a failed step deletes it. No lineage: a seed is remade, a baseline stale, and so is a settled seed saved before ADR 0104.
 - App database (ADR 0104): a copy keeps the app database its source recorded and rewrites its checksum after the swap; any other is deleted, one warn per source. A prepare boot warns once per runtime if it rebuilt one.
 - Two provisions of a kind make one seed; copies of a seed and its deletion take turns.
+- A make waits up to 20 s for `AppleLanguagesSchemaVersion` in the throwaway's `.GlobalPreferences.plist`; a quick seed saved without it is made again once.
 - A settle (ADR 0090) swaps a ready quick seed for its idle copy; a simulator it cannot delete keeps a `making` row for the next start's sweep.
 - A `clone` or `create` waits `ios.simulator.createTimeoutMs`. At the limit it fails but `simctl` runs on: the UDID it later prints is deleted, the seed's deletion waits for it, and 5 silent minutes more kills and logs it.
 - A `making` row of another process is swept at the first `listSources`, with its throwaway; one of this process, once older than any make takes, at the next make of its kind; never a settle's.
@@ -60,7 +61,7 @@ Tunnels (`device-tcp.ts`):
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
 - **A screen stream can freeze after a reboot under its lease:** reopen the Screen tab.
 - **An iPhone's rotation has not run on hardware**; a Duo's panel switch is.
-- **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording leaves it on the panel picked at open; a tap between a fold and the new size lands on the old one.
-- **A capture killed by SIGKILL cannot stop its CoreDevice stream**, nor can a stop while `startMediaStream` runs past its limit.
+- **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording leaves it on the panel picked at open.
+- **A capture killed by SIGKILL cannot stop its CoreDevice stream**.
 - **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
 - **Untested on an iPhone:** DeviceHub or Xcode showing the same device during a stream; the holder's `devicectl` commands during one; `stop()` ending it.
