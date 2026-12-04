@@ -46,9 +46,11 @@ export const iosSourceDataOwner: SqliteSchemaOwner = {
      ALTER TABLE ios_source_data ADD COLUMN settle_of TEXT;`,
     // why: ADR 0104 §4: 1 on a source saved by code that keeps its app database, null on every row from before.
     "ALTER TABLE ios_source_data ADD COLUMN keeps_database INTEGER;",
+    // why: on a quick seed, 1 when its make saw the first boot's language settings, 0 when it gave up, 2 when it gave up in a make that replaced a seed with 0; null on every other row.
+    "ALTER TABLE ios_source_data ADD COLUMN language_settings INTEGER;",
   ],
   name: "ios-source-data",
-  version: 6,
+  version: 7,
 };
 
 export interface NewSourceRow {
