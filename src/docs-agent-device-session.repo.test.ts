@@ -26,11 +26,11 @@ type Connect = { page: string; command: string; sessionNamed: boolean };
  * unless the session is named, by `--session` or by `AGENT_DEVICE_SESSION`. A reader may start at
  * any `##` section, so a name set in an earlier section does not count.
  */
-const connectsIn = (page: string): Connect[] => {
+const connectsIn = (page: string, text: string): Connect[] => {
   const found: Connect[] = [];
   let inFence = false;
   let sessionSet = false;
-  for (const line of readFileSync(join(REPO_ROOT, page), "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       continue;
@@ -47,7 +47,9 @@ const connectsIn = (page: string): Connect[] => {
   return found;
 };
 
-const connects = endUserDocs.flatMap(connectsIn);
+const connects = endUserDocs.flatMap((page) =>
+  connectsIn(page, readFileSync(join(REPO_ROOT, page), "utf8")),
+);
 
 describe("agent-device connect in the end-user docs", () => {
   it("names its session first, by --session or by AGENT_DEVICE_SESSION set earlier in its section", () => {
@@ -62,5 +64,27 @@ describe("agent-device connect in the end-user docs", () => {
     expect(
       connects.filter((c) => !c.sessionNamed).map(({ page, command }) => ({ page, command })),
     ).toEqual([]);
+  });
+
+  it("does not count a session named in an earlier section", () => {
+    // why: a reader may start at any `##` section, so the scan resets at each heading.
+    const page = "fixture.md";
+    const earlier = "export AGENT_DEVICE_SESSION=a";
+    const connect = "agent-device connect proxy --daemon-base-url u";
+    const text = [
+      "## One",
+      "```sh",
+      earlier,
+      connect,
+      "```",
+      "## Two",
+      "```sh",
+      connect,
+      "```",
+    ].join("\n");
+    expect(connectsIn(page, text)).toEqual([
+      { page, command: connect, sessionNamed: true },
+      { page, command: connect, sessionNamed: false },
+    ]);
   });
 });
