@@ -366,6 +366,58 @@ describe("IosSimctlDriver device set", () => {
     }
   });
 
+  it("under ios.simulator.headless false, device-set-changed for Simlock's own set tells the operator to set ios.simulator.headless to true as well as deviceSet back to simlock", async () => {
+    const ownRoot = simlockDeviceRoot;
+    const udidOf = (n: number) => `00000000-0000-0000-0000-00000000000${String(n)}`;
+    const [first, second, third] = [udidOf(1), udidOf(2), udidOf(3)];
+    const cases: readonly [string, (fs: MemoryFilesystem) => Promise<void>, string][] = [
+      [
+        "a device in Simlock's set",
+        async (fs) => {
+          await fs.mkdirp(join(ownRoot, first));
+          await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
+        },
+        `1 simulator(s) (${first})`,
+      ],
+      [
+        "only seeds in the sources set Simlock's own set held",
+        async (fs) => {
+          await fs.mkdirp(join(ownRoot, "sources", second));
+          await fs.mkdirp(join(ownRoot, "sources", third));
+          await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
+        },
+        `2 simulator(s) (${second}, ${third})`,
+      ],
+    ];
+
+    for (const [name, plant, held] of cases) {
+      const filesystem = new MemoryFilesystem();
+      await plant(filesystem);
+      const failure = await IosSimctlDriver.create({
+        config: { simulator: { audio: true, createTimeoutMs: 30_000, headless: false } },
+        database: await memorySourceDatabase(),
+        clock: new FakeClock(),
+        coreSimulatorRoot,
+        driverConfig: { deviceSet: "default" },
+        filesystem,
+        idGenerator: { generate: () => "device-1" },
+        instanceId,
+        processRunner: new ScriptedProcessRunner([]),
+        simlockHome: "/home/.simlock",
+      })
+        .then(() => undefined)
+        .catch((error: unknown) => error);
+
+      expect(failure, name).toBeInstanceOf(OwnedRootError);
+      expect(failure, name).toMatchObject({
+        message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds ${held}. Set drivers.ios.deviceSet back to simlock and ios.simulator.headless to true, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
+        path: ownRoot,
+        platform: "ios",
+        reason: "device-set-changed",
+      });
+    }
+  });
+
   it.each([
     ["simlock", { deviceRoot, deviceSet: "simlock" }, deviceRoot],
     ["default", { deviceSet: "default" }, join(coreSimulatorRoot, "Devices")],
