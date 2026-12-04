@@ -23,7 +23,7 @@ describe("website pages send each credential where the product reads it (#2117)"
   it("using-devices/agent-device: the handed-over lease's connect takes the secret from AGENT_DEVICE_DAEMON_AUTH_TOKEN, and no command on the page passes --daemon-auth-token", () => {
     const text = page("using-devices/agent-device.mdx");
     const handover = section(text, "Open a handed-over lease");
-    const envToken = handover.search(/AGENT_DEVICE_DAEMON_AUTH_TOKEN=<secret>/);
+    const envToken = handover.search(/^export AGENT_DEVICE_DAEMON_AUTH_TOKEN=<secret>/m);
     const connect = handover.indexOf("agent-device connect proxy");
 
     expect({
