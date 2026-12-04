@@ -88,7 +88,11 @@ export interface SourceRow {
   readonly lineage: readonly string[] | undefined;
   readonly savedWithoutLineage: boolean;
   readonly keepsDatabase: boolean;
+  readonly languageSettings: LanguageSettings | undefined;
 }
+
+/** why: what a quick seed's make saw of its first boot's language settings: 1 the key, 0 gave up, 2 gave up in a make that replaced a seed with 0. */
+export type LanguageSettings = 0 | 1 | 2;
 
 export interface ReadySeed {
   readonly sourceId: string;
@@ -98,6 +102,7 @@ export interface ReadySeed {
   readonly settled: boolean;
   /** why: false on a source saved before sources kept their app database. */
   readonly keepsDatabase: boolean;
+  readonly languageSettings: LanguageSettings | undefined;
   /** why: the copy is made with `simctl create` of the source's own device type and runtime, not the request's. */
   readonly deviceTypeId: string;
   readonly runtimeId: string;
@@ -114,7 +119,7 @@ export interface SourceRecord {
   readonly files: readonly SourceFile[];
   readonly savedWithoutLineage?: boolean;
   /** why: what a quick seed's make saw of its first boot's language settings; left out on a settled seed and a baseline. */
-  readonly languageSettings?: 0 | 1 | 2;
+  readonly languageSettings?: LanguageSettings;
 }
 
 /** why: the one place that reads or writes `ios_source_data`; nothing outside the iOS driver does (ADR 0036 §2). */
@@ -234,7 +239,7 @@ export class IosSourceTable {
   findReadySeed(specKey: string): ReadySeed | undefined {
     const row = this.#database
       .prepare(
-        "SELECT source_id, udid, runtime_build, lineage, settled, keeps_database, device_type_id, runtime_id FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
+        "SELECT source_id, udid, runtime_build, lineage, settled, keeps_database, language_settings, device_type_id, runtime_id FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
       )
       .get(specKey);
     if (row === undefined) return undefined;
@@ -245,6 +250,7 @@ export class IosSourceTable {
       lineage: parseLineage(row["lineage"]),
       settled: row["settled"] === 1,
       keepsDatabase: row["keeps_database"] === 1,
+      languageSettings: parseLanguageSettings(row["language_settings"]),
       deviceTypeId: row["device_type_id"] as string,
       runtimeId: row["runtime_id"] as string,
     };
@@ -299,7 +305,7 @@ export class IosSourceTable {
     return this.#database
       .prepare(
         `SELECT source_id, kind, spec_key, settled, lease_count, udid, throwaway_udid, device_type_id, runtime_id, runtime_build, model, os_version,
-           state, maker, size_bytes, lineage, saved_without_lineage, keeps_database FROM ios_source_data ${where}`,
+           state, maker, size_bytes, lineage, saved_without_lineage, keeps_database, language_settings FROM ios_source_data ${where}`,
       )
       .all(...parameters)
       .map((row) => ({
@@ -321,8 +327,13 @@ export class IosSourceTable {
         lineage: parseLineage(row["lineage"]),
         savedWithoutLineage: row["saved_without_lineage"] === 1,
         keepsDatabase: row["keeps_database"] === 1,
+        languageSettings: parseLanguageSettings(row["language_settings"]),
       }));
   }
+}
+
+function parseLanguageSettings(value: unknown): LanguageSettings | undefined {
+  return value === 0 || value === 1 || value === 2 ? value : undefined;
 }
 
 function parseLineage(value: unknown): readonly string[] | undefined {

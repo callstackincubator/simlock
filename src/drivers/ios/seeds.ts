@@ -30,6 +30,7 @@ import { UDID_PATTERN } from "./device-set-leftovers.js";
 
 import {
   IosSourceTable,
+  type LanguageSettings,
   type ReadySeed,
   type SourceFile,
   type SourceRecord,
@@ -584,6 +585,7 @@ export class Seeds {
     return {
       deviceTypeId: row.deviceTypeId,
       keepsDatabase: row.keepsDatabase,
+      languageSettings: row.languageSettings,
       lineage: row.lineage,
       runtimeBuild: row.runtimeBuild,
       runtimeId: row.runtimeId,
@@ -611,14 +613,16 @@ export class Seeds {
 
   async #findOrMakeSeed(resolved: ResolvedIosSpec, specKey: string): Promise<ReadySeed> {
     const seed = this.#sources.findReadySeed(specKey);
+    let replacesGaveUp = false;
     if (seed !== undefined && !(await this.#folderGone(seed.udid))) {
       if (!seedIsStale(seed, resolved)) return seed;
+      replacesGaveUp = seed.languageSettings === 0;
       await this.#destroySeed(seed);
     } else if (seed !== undefined) {
       // why: safety rule 1: a seed whose simulator is gone has nothing left to delete, so its row goes and no `simctl` call is made.
       this.#sources.deleteRow(seed.sourceId);
     }
-    return this.#makeSeed(resolved, specKey);
+    return this.#makeSeed(resolved, specKey, replacesGaveUp);
   }
 
   async #bootThrowaway(throwaway: string, sourceId: string): Promise<void> {
@@ -631,7 +635,11 @@ export class Seeds {
     }
   }
 
-  async #makeSeed(resolved: ResolvedIosSpec, specKey: string): Promise<ReadySeed> {
+  async #makeSeed(
+    resolved: ResolvedIosSpec,
+    specKey: string,
+    replacesGaveUp: boolean,
+  ): Promise<ReadySeed> {
     // why: a `making` row of this process older than the longest a make can take belongs to a make that never ended.
     for (const row of this.#sources.makingRowsOfKindBefore(
       this.#maker(),
@@ -682,10 +690,11 @@ export class Seeds {
       }
       await this.#bootThrowaway(throwaway, sourceId);
       const saved = await this.#waitForLanguageSettings(throwaway);
-      const languageSettings = saved ? 1 : 0;
+      const languageSettings: LanguageSettings = saved ? 1 : replacesGaveUp ? 2 : 0;
       if (!saved) {
+        // why: a seed made again for this reason is the last one, so its line does not promise another make.
         this.#logger?.warn(
-          `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower, and the next lease of its kind makes the seed again`,
+          `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower${replacesGaveUp ? "" : ", and the next lease of its kind makes the seed again"}`,
         );
       }
       await this.#simctl.shutdown(throwaway);
@@ -710,6 +719,7 @@ export class Seeds {
       return {
         deviceTypeId: resolved.deviceType.identifier,
         keepsDatabase: true,
+        languageSettings,
         lineage,
         runtimeBuild: resolved.runtime.build,
         runtimeId: resolved.runtime.identifier,
@@ -961,6 +971,8 @@ function seedIsStale(seed: ReadySeed, resolved: ResolvedIosSpec): boolean {
   if (seed.lineage === undefined) return true;
   // why: ADR 0104 §4: a settled seed saved before sources kept their app database holds none, so every copy of it would rebuild one at boot, for ever.
   if (seed.settled && !seed.keepsDatabase) return true;
+  // why: a quick seed whose make gave up on the language settings has copies that redo the first boot's language step; it is made again once (S6 = 2 is never).
+  if (!seed.settled && seed.languageSettings === 0) return true;
   const current = resolved.runtime.build;
   return seed.runtimeBuild !== undefined && current !== undefined && seed.runtimeBuild !== current;
 }

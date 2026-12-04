@@ -250,6 +250,7 @@ describe("IosSimctlDriver seed make, language settings", () => {
       ]);
       const filesystem = new UnreadableSettings();
       await plantManagedDevice(filesystem);
+      await plantSeedClone(filesystem);
       const logger = new RecordingLogger();
       const driver = await createDriver(runner, clock, filesystem, database, logger);
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
@@ -258,7 +259,10 @@ describe("IosSimctlDriver seed make, language settings", () => {
       const state = promiseState(provision);
       await drive(state, clock, filesystem, key === true ? { 0: ["key"] } : {});
 
-      expect(state.state, `${name}: the provision ended`).toBe("fulfilled");
+      expect(
+        state.state === "rejected" ? await provision.catch(String) : state.state,
+        `${name}: the provision ended`,
+      ).toBe("fulfilled");
       const device = await provision;
       expect(
         (device.driverData as { lineage?: readonly string[] }).lineage,
