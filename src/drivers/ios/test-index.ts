@@ -105,7 +105,14 @@ export async function seededDatabase(
   seed: Partial<
     Pick<
       PlantedSource,
-      "files" | "keepsDatabase" | "kind" | "lineage" | "runtimeBuild" | "settled" | "udid"
+      | "files"
+      | "keepsDatabase"
+      | "kind"
+      | "languageSettings"
+      | "lineage"
+      | "runtimeBuild"
+      | "settled"
+      | "udid"
     >
   > = {},
 ): Promise<SqliteDatabase> {
@@ -428,6 +435,25 @@ export function throwawaySeedSteps(
     },
     { match: simctl("delete", throwawayUdid) },
   ];
+}
+
+/** why: the file the first boot's language step writes, with the key a make waits for; a test that wants it without the key passes other `contents`. */
+export async function plantLanguageSettings(
+  filesystem: Filesystem,
+  options: { readonly contents?: string; readonly udid?: string; readonly root?: string } = {},
+): Promise<void> {
+  const folder = join(
+    options.root ?? deviceRoot,
+    options.udid ?? throwawayUdid,
+    "data",
+    "Library",
+    "Preferences",
+  );
+  await filesystem.mkdirp(folder);
+  await filesystem.writeFileAtomic(
+    join(folder, ".GlobalPreferences.plist"),
+    options.contents ?? "bplist00\u0000AppleLanguagesSchemaVersion\u0000",
+  );
 }
 
 /** why: `simctl clone` made the seed's folder in the sources set, which the scripted runner cannot do, and a make walks it before the seed turns ready; its `data` folder is what a copy clones. */

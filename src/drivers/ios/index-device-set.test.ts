@@ -29,6 +29,7 @@ import {
 import {
   PHYSICAL_DEVICE,
   listFixture,
+  plantLanguageSettings,
   plantSeedClone,
   prepareFull,
   seedUdid,
@@ -147,6 +148,7 @@ describe("IosSimctlDriver device set", () => {
       const filesystem = new MemoryFilesystem();
       await plantDevice(filesystem, devicesDir);
       await filesystem.mkdirp(join(devicesDir, throwawayUdid, "data"));
+      await plantLanguageSettings(filesystem, { root: devicesDir });
       await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
       if (scoped) await plantManagedDevice(filesystem);
       const driver = await IosSimctlDriver.create({

@@ -7,6 +7,7 @@ import {
   createDriver,
   listFixture,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   spec,
@@ -96,6 +97,7 @@ describe("IosSimctlDriver seed lease count", () => {
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       const sources = await database();
       const driver = await createDriver(runner, new FakeClock(), filesystem, sources);
+      await plantLanguageSettings(filesystem);
 
       if (!("leased" in rest)) {
         const leased = driver.provision(spec, provision);

@@ -5,6 +5,7 @@ import {
   createDriver,
   listFixture,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seededDatabase,
   seedUdid,
@@ -64,6 +65,7 @@ describe("IosSimctlDriver: a seed whose simulator is gone", () => {
       {},
       false,
     );
+    await plantLanguageSettings(filesystem);
     return { database, driver, runner };
   }
 

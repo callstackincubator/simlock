@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { createGunzip } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { IOS } from "./helpers/agent-device-targets.js";
-import { waitFor, withDaemon } from "./helpers/index.js";
+import { withDaemon } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 import { sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
 import { DEVICE_READY_MS } from "./helpers/wait.js";
@@ -24,6 +24,8 @@ const XCODE_OWN_SET = join(homedir(), "Library", "Developer", "CoreSimulator", "
 const DATABASE_FILE = /^com\.apple\.LaunchServices-.*\.csstore$/;
 const NOT_KEPT = /app database of source \S+ is not kept \((.*?)\); its copies rebuild it at boot/;
 const REBUILT = /the simulator rebuilt the app database of/;
+const GAVE_UP = /did not save its language settings in 20000 ms/;
+const LANGUAGE_KEY = "AppleLanguagesSchemaVersion";
 const UDID_FORM = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/gi;
 
 async function lease(env: TestEnv, extra: readonly string[] = []): Promise<Grant> {
@@ -84,39 +86,73 @@ async function daemonLog(env: TestEnv): Promise<string> {
   return readFile(env.logPath, "utf8");
 }
 
-/** why: the "simulator rebuilt the app database" line is the product's logged fallback when the simulator replaces a kept database at boot (about one cold boot in three on 2026-12-03, cause unknown), so the test prints it and never fails on it; the "is not kept" line is a real failure here. */
+/** why: the seed's make waits up to 20 s for the first boot's language settings and, when they do not come, logs it; only then may a copy of the seed rebuild its database (ADR 0104), so a rebuilt line without that log line is a failure. */
+function expectNoUnexplainedRebuild(log: string): void {
+  const rebuilt = REBUILT.exec(log)?.[0];
+  if (rebuilt === undefined) return;
+  expect(
+    GAVE_UP.test(log),
+    `the simulator rebuilt an app database and the log holds no line that the seed's first boot did not save its language settings: ${rebuilt}`,
+  ).toBe(true);
+  console.log(`[ios-app-database] allowed: ${rebuilt}`);
+}
+
+/** why: a seed is saved only once its first boot's language settings are on disk, so one simulator in the sources set holds the key, or the log says the make gave up. */
+async function expectLanguageSettingsSaved(env: TestEnv): Promise<void> {
+  if (GAVE_UP.test(await daemonLog(env))) return;
+  const database = new DatabaseSync(join(env.home, "state.db"), { readOnly: true });
+  let sets: string[];
+  try {
+    database.exec("PRAGMA busy_timeout=5000");
+    sets = (
+      database
+        .prepare("SELECT DISTINCT set_path FROM ios_source_data WHERE kind = 'seed'")
+        .all() as {
+        set_path: string;
+      }[]
+    ).map((row) => row.set_path);
+  } finally {
+    database.close();
+  }
+  const holding: string[] = [];
+  for (const set of sets) {
+    for (const entry of await readdir(set)) {
+      const file = join(set, entry, "data", "Library", "Preferences", ".GlobalPreferences.plist");
+      const bytes = await readFile(file).catch(() => undefined);
+      if (bytes?.includes(LANGUAGE_KEY) === true) holding.push(entry);
+    }
+  }
+  expect(holding.length, "simulators in the sources set whose settings hold the key").toBe(1);
+}
+
+/** why: a seed that gave up on the language settings is made again by the next lease of its kind, so a test that changes the seed's database leases once more first. */
+async function leaseAgainWhenSeedGaveUp(env: TestEnv): Promise<void> {
+  if (!GAVE_UP.test(await daemonLog(env))) return;
+  const again = await lease(env);
+  await release(env, again);
+}
+
 async function expectNoNotKeptLine(env: TestEnv): Promise<void> {
   const log = await daemonLog(env);
   expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
-  const rebuilt = REBUILT.exec(log)?.[0];
-  if (rebuilt !== undefined) console.log(`[ios-app-database] allowed: ${rebuilt}`);
+  expectNoUnexplainedRebuild(log);
+  await expectLanguageSettingsSaved(env);
 }
 
-/** why: the "simulator rebuilt" line logs once per runtime in a daemon run, so only a daemon's first lease shows whether its boot kept the database; each of up to three attempts has a fresh daemon, and the first whose lease logged no such line is the kept side. */
+/** why: a daemon's first lease is the one whose boot shows whether the copy kept the database, and its make is the one that saves the seed; the kept side leases once. */
 async function keptSide(): Promise<{ env: TestEnv; keptStrings: Set<string> }> {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    // why: a warm pool would grant a spare cloned before `breakChecksum`, so the "rebuilt" lease could be a second kept simulator.
-    const env = await withDaemon({
-      configOverrides: { warmPool: { enabled: false } },
-      driver: "real",
-    });
-    const kept = await lease(env);
-    const keptStrings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
-    await release(env, kept);
-    const log = await daemonLog(env);
-    expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
-    if (!REBUILT.test(log)) return { env, keptStrings };
-    console.log(`[ios-app-database] attempt ${attempt}: the kept side rebuilt`);
-    // why: one worker runs per user, so the next attempt's daemon starts only after this one is gone; `daemon stop` answers when the stop starts, so wait for its socket to go.
-    await env.cli(["daemon", "stop"]);
-    await waitFor(() => !existsSync(env.socketPath), {
-      label: "the rebuilt attempt's daemon stopped",
-      timeout: 60_000,
-    });
-  }
-  throw new Error(
-    "none of three leases kept its app database, so there is no kept side to compare",
-  );
+  // why: a warm pool would grant a spare cloned before `breakChecksum`, so the "rebuilt" lease could be a second kept simulator.
+  const env = await withDaemon({
+    configOverrides: { warmPool: { enabled: false } },
+    driver: "real",
+  });
+  const kept = await lease(env);
+  const keptStrings = await lsdiagnoseStrings(kept.deviceSet ?? "", kept.udid);
+  await release(env, kept);
+  const log = await daemonLog(env);
+  expect(NOT_KEPT.exec(log)?.[0], "the log says a database is not kept").toBeUndefined();
+  expectNoUnexplainedRebuild(log);
+  return { env, keptStrings };
 }
 
 /** why: the ready seed's app database, the file a copy keeps or loses. */
@@ -290,6 +326,7 @@ describe.skipIf(process.platform !== "darwin")(
       async () => {
         await sweepStaleDeviceSets();
         const { env, keptStrings } = await keptSide();
+        await leaseAgainWhenSeedGaveUp(env);
         await breakChecksum(await seedDatabasePath(env));
         const rebuilt = await lease(env);
         const rebuiltStrings = await lsdiagnoseStrings(rebuilt.deviceSet ?? "", rebuilt.udid);
@@ -319,6 +356,7 @@ describe.skipIf(process.platform !== "darwin")(
         });
         const first = await lease(env, ["--mode", mode]);
         await release(env, first);
+        await leaseAgainWhenSeedGaveUp(env);
         const database = await seedDatabasePath(env);
         const timed = async (): Promise<number> => {
           const started = Date.now();
@@ -336,6 +374,8 @@ describe.skipIf(process.platform !== "darwin")(
           deletedMs.push(await timed());
           await restore();
         }
+
+        expectNoUnexplainedRebuild(await daemonLog(env));
 
         const seconds = (values: readonly number[]): string =>
           values.map((value) => (value / 1_000).toFixed(1)).join(", ");

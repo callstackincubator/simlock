@@ -30,6 +30,7 @@ import {
   listInvocation,
   plantLaunchServices,
   scopedRunners,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   seededDatabase,
@@ -406,6 +407,7 @@ describe("IosSimctlDriver", () => {
       await plantSeedClone(filesystem);
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       const driver = await createDriver(runner, new FakeClock(now), filesystem, database);
+      await plantLanguageSettings(filesystem);
 
       await driver.provision(spec);
 
@@ -478,7 +480,9 @@ describe("IosSimctlDriver", () => {
         ...tail.map((op) => ({ match: simctl(op, throwawayUdid) })),
       ]);
       const clock = new FakeClock();
-      const driver = await createDriver(runner, clock, undefined, database);
+      const filesystem = new MemoryFilesystem();
+      const driver = await createDriver(runner, clock, filesystem, database);
+      await plantLanguageSettings(filesystem);
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
       const provisioned = driver.provision(spec);
@@ -637,6 +641,7 @@ describe("IosSimctlDriver", () => {
           ...(seedBuild === undefined ? {} : { runtimeBuild: seedBuild }),
         }),
       );
+      await plantLanguageSettings(filesystem);
       await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
       await driver.provision(

@@ -7,6 +7,7 @@ import {
   listFixture,
   listInvocation,
   logsRoot,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
@@ -113,6 +114,7 @@ describe("IosSimctlDriver settle leftovers", () => {
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const clock = new FakeClock(360_000);
     const driver = await createDriver(runner, clock, filesystem, database);
+    await plantLanguageSettings(filesystem);
 
     await expect(
       driver.provision(spec),

@@ -1,6 +1,11 @@
 import { crc32 } from "node:zlib";
 import { NodeSqliteOpener, type MemoryFilesystem, type SqliteDatabase } from "../../ports/index.js";
-import { iosSourceDataOwner, IosSourceTable, type SourceFile } from "./source-data.js";
+import {
+  iosSourceDataOwner,
+  IosSourceTable,
+  type SourceFile,
+  type SourceRecord,
+} from "./source-data.js";
 
 export async function memorySourceDatabase(): Promise<SqliteDatabase> {
   const database = await new NodeSqliteOpener().open(":memory:", { readOnly: false });
@@ -19,6 +24,8 @@ export interface PlantedSource {
   readonly keepsDatabase?: boolean;
   /** why: a seed saved after a copy of it settled (ADR 0090); absent is a quick seed. */
   readonly settled?: boolean;
+  /** why: what the seed's make saw of its first boot's language settings; absent is a row with no such state (null). */
+  readonly languageSettings?: 0 | 1 | 2;
   /** why: the plain leases already copied from this seed (ADR 0090). */
   readonly leases?: number;
   /** why: the row of a settle, or of the quick seed it retired, names the other seed (ADR 0090). */
@@ -57,14 +64,19 @@ export function plantSource(database: SqliteDatabase, source: PlantedSource): Sq
   if (source.udid !== undefined) table.setUdid(sourceId, source.udid);
   if (source.throwawayUdid !== undefined) table.setThrowaway(sourceId, source.throwawayUdid);
   if (source.state !== "making") {
-    table.markReady(sourceId, source.sizeBytes, {
-      files: source.files ?? [],
-      lineage: source.lineage === null ? undefined : (source.lineage ?? []),
-      savedWithoutLineage: source.savedWithoutLineage ?? false,
-    });
+    table.markReady(sourceId, source.sizeBytes, recordOf(source));
   }
   markUsed(database, sourceId, source);
   return database;
+}
+
+function recordOf(source: PlantedSource): SourceRecord {
+  return {
+    files: source.files ?? [],
+    lineage: source.lineage === null ? undefined : (source.lineage ?? []),
+    savedWithoutLineage: source.savedWithoutLineage ?? false,
+    ...(source.languageSettings === undefined ? {} : { languageSettings: source.languageSettings }),
+  };
 }
 
 function markUsed(database: SqliteDatabase, sourceId: string, source: PlantedSource): void {
