@@ -63,15 +63,18 @@ off. A full device runs every service. So a suite can send one `needs` list
 on every lease, whatever mode or worker it lands on. This is where `needs`
 differs from `except`, which refuses all of those cases.
 
-### 3. A needed service is written on and must read back on
+### 3. A needed service is written on, and one the worker turns off must read back on
 
 On a slim boot the services of every needed feature are written `false`
 (running), after the worker's categories, `exclude` and `include` are
-applied: a need wins over `exclude`, as a kept category does. The readback
-treats them as ADR 0066 §2 treats a kept category's services. A failed
-write, a readback that cannot run, or a needed service read back disabled
-fails the boot, and ADR 0066 §3's one retry applies. The lease asked for the
-service, so it must not get a device that may have it off.
+applied: a need wins over `exclude`, as a kept category does.
+
+A need whose service the worker's own list would turn off is treated as ADR
+0066 §2 treats a kept category's services: a failed write, a readback that
+cannot run, or the service read back disabled fails the boot, and ADR 0066
+§3's one retry applies. The lease asked for the service, so it must not get
+a device that may have it off. A met need adds no such check: its boot is
+judged as a plain slim boot is, as §2 and §4 already take it without one.
 
 ### 4. A ready device is booted again only when the need changes it
 
