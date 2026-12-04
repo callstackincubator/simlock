@@ -21,6 +21,7 @@ import {
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -101,7 +102,7 @@ async function provisionNewSeed(options: {
     { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
     ...throwawaySeedSteps(),
     {
-      match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     },
     ...[sourcesSimctl("shutdown", seedUdid), sourcesSimctl("delete", seedUdid)].map((match) => ({

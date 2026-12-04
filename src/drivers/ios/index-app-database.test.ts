@@ -9,7 +9,7 @@ import {
   plantBytes,
   readBytes,
 } from "./testing.js";
-import { deviceRoot, driverData, plantManagedDevice, simctl } from "./test-slim.js";
+import { deviceRoot, driverData, plantManagedDevice, simctl, sourcesSetPath } from "./test-slim.js";
 import {
   RecordingLogger,
   createDriver,
@@ -18,8 +18,8 @@ import {
   scopedRunners,
   seedUdid,
   seededDatabase,
-  sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -47,13 +47,14 @@ async function provisionWithDatabase(options: {
   const runner = new ScriptedProcessRunner([
     { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
     {
-      match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     },
   ]);
   const filesystem = new MemoryFilesystem();
   await plantManagedDevice(filesystem);
-  await plantBytes(filesystem, `${deviceRoot}/${copyUdid}/${csstore}`, options.stored);
+  await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+  await plantBytes(filesystem, `${sourcesSetPath}/${seedUdid}/${csstore}`, options.stored);
   const driver = await createDriver(runner, new FakeClock(), filesystem, database);
 
   await driver.provision(spec);
@@ -212,25 +213,27 @@ describe("IosSimctlDriver copy keeps its app database", () => {
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
-          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          match: copyCreate(),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
         {
-          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          match: copyCreate(),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
       ]);
       const filesystem = new MemoryFilesystem();
       const logger = new RecordingLogger();
       await plantManagedDevice(filesystem);
+      await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       const plant = async (): Promise<void> => {
+        await filesystem.rm(`${sourcesSetPath}/${seedUdid}/${csstore}`);
         await plantBytes(
           filesystem,
-          `${deviceRoot}/${copyUdid}/${csstore}`,
+          `${sourcesSetPath}/${seedUdid}/${csstore}`,
           attempt.bytes ?? Buffer.alloc(0),
         );
         if (attempt.bytes === undefined)
-          await filesystem.rm(`${deviceRoot}/${copyUdid}/${csstore}`);
+          await filesystem.rm(`${sourcesSetPath}/${seedUdid}/${csstore}`);
       };
       await plant();
       const driver = await createDriver(runner, new FakeClock(), filesystem, database, logger);
@@ -277,15 +280,16 @@ describe("IosSimctlDriver copy keeps its app database", () => {
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
-          match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+          match: copyCreate(),
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
         },
         { match: simctl("delete", copyUdid) },
       ]);
       await plantManagedDevice(attempt.filesystem);
+      await attempt.filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       await plantBytes(
         attempt.filesystem,
-        `${deviceRoot}/${copyUdid}/${csstore}`,
+        `${sourcesSetPath}/${seedUdid}/${csstore}`,
         appDatabaseBytes(ascii(`/Devices/${lineageUdid}/`)),
       );
       const driver = await createDriver(runner, new FakeClock(), attempt.filesystem, database);
@@ -297,7 +301,7 @@ describe("IosSimctlDriver copy keeps its app database", () => {
         attempt.name,
       ).toEqual([
         "list -j devicetypes runtimes",
-        `clone ${seedUdid} ${driverData.name} ${deviceRoot}`,
+        `create ${driverData.name} ${driverData.deviceTypeId} ${driverData.runtimeId}`,
         `delete ${copyUdid}`,
       ]);
     }

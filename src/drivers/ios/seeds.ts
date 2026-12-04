@@ -9,7 +9,14 @@ import {
   IdleWatch,
   ensureOwnedRoot,
 } from "../../core/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger, ProcessTable } from "../../ports/index.js";
+import type {
+  Clock,
+  Filesystem,
+  IdGenerator,
+  Logger,
+  ProcessResult,
+  ProcessTable,
+} from "../../ports/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
 import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
@@ -39,6 +46,9 @@ import { type IosDriverData, iosDriverData } from "./simulator-data.js";
 import type { SqliteDatabase, SqliteOpener } from "../../ports/index.js";
 import { errorMessage } from "../../shared/index.js";
 
+/** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */
+const FAST_COPY_ATTEMPTS = 3;
+
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
 const STALE_MAKING_MS = 300_000;
 
@@ -61,6 +71,8 @@ interface SavedSettle {
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
   readonly clock: Clock;
+  /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
+  readonly createTimeoutMs: number;
   readonly slimBoot: SlimBoot;
   readonly database: SqliteDatabase;
   readonly deviceHub: DeviceHubPreferences;
@@ -83,6 +95,7 @@ interface SeedsOptions {
 export class Seeds {
   readonly #boot: SimulatorBoot;
   readonly #clock: Clock;
+  readonly #createTimeoutMs: number;
   readonly #slimBoot: SlimBoot;
   readonly #deviceHub: DeviceHubPreferences;
   readonly #deviceRoot: string;
@@ -101,12 +114,14 @@ export class Seeds {
   readonly #sources: IosSourceTable;
   readonly #sourcesSet: string;
   readonly #sqliteOpener: SqliteOpener | undefined;
+  #fastCopy = true;
   #sourceMaker: string | undefined;
   #swept = false;
 
   constructor(options: SeedsOptions) {
     this.#boot = options.boot;
     this.#clock = options.clock;
+    this.#createTimeoutMs = options.createTimeoutMs;
     this.#slimBoot = options.slimBoot;
     this.#deviceHub = options.deviceHub;
     this.#deviceRoot = options.deviceRoot;
@@ -431,11 +446,9 @@ export class Seeds {
     name: string,
     onCloned?: (udid: string) => void,
   ): Promise<string> {
+    const began = this.#clock.now();
     const cloned = await this.#seedTurns.take(seed.udid, async () => ({
-      result: await this.#simctl.createSimulator(["clone", seed.udid, name, this.#deviceRoot], {
-        seedUdid: seed.udid,
-        source: this.#sourcesSet,
-      }),
+      result: await this.#copyOf(seed, name),
       // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
       files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
     }));
@@ -444,6 +457,9 @@ export class Seeds {
     if (udid === "") {
       throw new DriverCrashError("simctl clone returned no device UDID");
     }
+    this.#logger?.debug(
+      `copied ${udid} in ${this.#clock.now() - began} ms by ${cloned.result.how}`,
+    );
     onCloned?.(udid);
 
     try {
@@ -458,6 +474,55 @@ export class Seeds {
       throw error;
     }
     return udid;
+  }
+
+  /** why: ADR 0104 §3: a copy is `simctl create` and one clone of the source's `data`; once that fails the daemon copies with `simctl clone` until it restarts. */
+  async #copyOf(
+    seed: ReadySeed,
+    name: string,
+  ): Promise<ProcessResult & { readonly how: "fast copy" | "simctl clone" }> {
+    if (this.#fastCopy) {
+      const created = await this.#simctl.createSimulator(
+        ["create", name, seed.deviceTypeId, seed.runtimeId],
+        { seedUdid: seed.udid },
+      );
+      const printed = created.stdout.trim();
+      // why: safety: the printed value is joined onto the device root and its `data` folder is removed, so one that is not a UDID is refused first.
+      if (!UDID_PATTERN.test(printed)) {
+        throw new DriverCrashError("simctl create returned no device UDID");
+      }
+      try {
+        await this.#cloneData(seed, printed);
+        return { ...created, how: "fast copy" };
+      } catch (error: unknown) {
+        this.#fastCopy = false;
+        this.#logger?.warn(
+          `fast copy failed (${errorMessage(error)}); copying with simctl clone until the daemon restarts`,
+        );
+        await this.#cleanUp(printed, "provision", () => this.#deleteIn(printed, undefined));
+      }
+    }
+    const cloned = await this.#simctl.createSimulator(
+      ["clone", seed.udid, name, this.#deviceRoot],
+      { seedUdid: seed.udid, source: this.#sourcesSet },
+    );
+    return { ...cloned, how: "simctl clone" };
+  }
+
+  /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's; CoreSimulator can make that folder a moment after `create` returns and refuse the clone, so a refusal is tried again while the folder is there. */
+  async #cloneData(seed: ReadySeed, udid: string): Promise<void> {
+    const target = join(this.#deviceRoot, udid, "data");
+    for (let attempt = 1; ; attempt += 1) {
+      await this.#filesystem.rm(target);
+      try {
+        await this.#filesystem.cloneTree(join(this.#sourcesSet, seed.udid, "data"), target, {
+          timeoutMs: this.#createTimeoutMs,
+        });
+        return;
+      } catch (error: unknown) {
+        if (attempt === FAST_COPY_ATTEMPTS || !(await this.#filesystem.exists(target))) throw error;
+      }
+    }
   }
 
   /** why: a simulator in the sources set that no row names is a leftover of a crash; `doctor` reports it and only `--purge-orphans` deletes it. */
@@ -506,9 +571,11 @@ export class Seeds {
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     return {
+      deviceTypeId: row.deviceTypeId,
       keepsDatabase: row.keepsDatabase,
       lineage: row.lineage,
       runtimeBuild: row.runtimeBuild,
+      runtimeId: row.runtimeId,
       settled: row.settled,
       sourceId: row.sourceId,
       udid: row.udid,
@@ -619,9 +686,11 @@ export class Seeds {
       const files = await this.#recordFiles(seedClone, lineage);
       this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), { files, lineage });
       return {
+        deviceTypeId: resolved.deviceType.identifier,
         keepsDatabase: true,
         lineage,
         runtimeBuild: resolved.runtime.build,
+        runtimeId: resolved.runtime.identifier,
         settled: false,
         sourceId,
         udid: seedClone,

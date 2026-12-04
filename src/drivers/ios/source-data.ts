@@ -94,8 +94,11 @@ export interface ReadySeed {
   readonly runtimeBuild: string | undefined;
   readonly lineage: readonly string[] | undefined;
   readonly settled: boolean;
-  /** why: ADR 0104 §4: false on a source saved before sources kept their app database. */
+  /** why: false on a source saved before sources kept their app database. */
   readonly keepsDatabase: boolean;
+  /** why: the copy is made with `simctl create` of the source's own device type and runtime, not the request's. */
+  readonly deviceTypeId: string;
+  readonly runtimeId: string;
 }
 
 export interface SourceFile {
@@ -226,7 +229,7 @@ export class IosSourceTable {
   findReadySeed(specKey: string): ReadySeed | undefined {
     const row = this.#database
       .prepare(
-        "SELECT source_id, udid, runtime_build, lineage, settled, keeps_database FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
+        "SELECT source_id, udid, runtime_build, lineage, settled, keeps_database, device_type_id, runtime_id FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
       )
       .get(specKey);
     if (row === undefined) return undefined;
@@ -237,6 +240,8 @@ export class IosSourceTable {
       lineage: parseLineage(row["lineage"]),
       settled: row["settled"] === 1,
       keepsDatabase: row["keeps_database"] === 1,
+      deviceTypeId: row["device_type_id"] as string,
+      runtimeId: row["runtime_id"] as string,
     };
   }
 

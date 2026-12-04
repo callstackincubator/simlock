@@ -31,6 +31,7 @@ import {
   seededDatabase,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -194,7 +195,7 @@ describe("IosSimctlDriver listComponents()", () => {
       const runtimeDelete = simctl("runtime", "delete", live.id);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-        { hangs: true, match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot) },
+        { hangs: true, match: copyCreate() },
         imagesListed([live]),
         defaultSetListed({}),
         { match: sourcesSimctl("shutdown", seedUdid) },

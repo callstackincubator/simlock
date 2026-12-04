@@ -1,6 +1,6 @@
 # 0104. An iOS copy keeps its app database, and its data is cloned in one call
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Issue:** [#2070](https://github.com/callstackincubator/simlock/issues/2070) (request [#2040](https://github.com/callstackincubator/simlock/issues/2040))
 - **Narrows:** [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md)

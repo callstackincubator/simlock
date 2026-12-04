@@ -6,6 +6,7 @@ import {
   type Filesystem,
   MemoryFilesystem,
   NodeFilesystem,
+  type ProcessRunner,
   ScriptedProcessRunner,
 } from "./index.js";
 
@@ -570,6 +571,94 @@ describe("Filesystem.copyTree", () => {
       const kill = vi.spyOn(runner.handles[0] as { kill(): void }, "kill");
 
       await vi.advanceTimersByTimeAsync(599_999);
+      expect(kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(kill).toHaveBeenCalledTimes(1);
+
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Filesystem.cloneTree", () => {
+  const perl = "/usr/bin/perl";
+  const script = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)";
+  const runnerFor = (code: number) =>
+    new ScriptedProcessRunner([
+      {
+        match: { args: ["-e", script, "/from", "/to"], command: perl },
+        result: { code, stderr: "", stdout: "" },
+      },
+    ]);
+
+  it("clones a folder to a path that does not exist with one call of the system's perl on macOS, rejects with its own message for a refusal, a time limit, another platform and a perl that cannot start, and copies in memory", async () => {
+    const worked = runnerFor(0);
+    await new NodeFilesystem({ platform: "darwin", processRunner: worked }).cloneTree(
+      "/from",
+      "/to",
+      { timeoutMs: 30_000 },
+    );
+    expect(worked.calls).toEqual([
+      { args: ["-e", script, "/from", "/to"], command: perl, options: {} },
+    ]);
+
+    await expect(
+      new NodeFilesystem({ platform: "darwin", processRunner: runnerFor(1) }).cloneTree(
+        "/from",
+        "/to",
+        { timeoutMs: 30_000 },
+      ),
+    ).rejects.toThrow(new Error("clone of /from failed"));
+
+    const elsewhere = runnerFor(0);
+    await expect(
+      new NodeFilesystem({ platform: "linux", processRunner: elsewhere }).cloneTree(
+        "/from",
+        "/to",
+        { timeoutMs: 30_000 },
+      ),
+    ).rejects.toThrow(new Error("cloneTree is not supported on linux"));
+    expect(elsewhere.calls).toEqual([]);
+
+    const missing: ProcessRunner = {
+      ...runnerFor(0),
+      spawn: () => {
+        throw new Error("spawn /usr/bin/perl ENOENT");
+      },
+    } as unknown as ProcessRunner;
+    await expect(
+      new NodeFilesystem({ platform: "darwin", processRunner: missing }).cloneTree("/from", "/to", {
+        timeoutMs: 30_000,
+      }),
+    ).rejects.toThrow(new Error("spawn /usr/bin/perl ENOENT"));
+
+    const memory = new MemoryFilesystem();
+    await memory.mkdirp("/from/nested");
+    await memory.writeFileAtomic("/from/nested/disk.img", "image");
+    await memory.cloneTree("/from", "/to", { timeoutMs: 30_000 });
+    await expect(memory.readFile("/to/nested/disk.img")).resolves.toBe("image");
+    await expect(memory.cloneTree("/from", "/to", { timeoutMs: 30_000 })).rejects.toThrow(
+      "File already exists: /to",
+    );
+  });
+
+  it("kills perl at timeoutMs and rejects with how long it waited", async () => {
+    vi.useFakeTimers();
+    try {
+      const runner = new ScriptedProcessRunner([
+        { hangs: true, match: { args: ["-e", script, "/from", "/to"], command: perl } },
+      ]);
+      const cloning = new NodeFilesystem({ platform: "darwin", processRunner: runner }).cloneTree(
+        "/from",
+        "/to",
+        { timeoutMs: 30_000 },
+      );
+      const rejected = expect(cloning).rejects.toThrow(new Error("timed out after 30000ms"));
+      const kill = vi.spyOn(runner.handles[0] as { kill(): void }, "kill");
+
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(kill).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(kill).toHaveBeenCalledTimes(1);

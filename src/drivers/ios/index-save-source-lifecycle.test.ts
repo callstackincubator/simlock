@@ -37,6 +37,7 @@ import {
   seededDatabase,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -268,7 +269,7 @@ describe("IosSimctlDriver", () => {
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
     ]);
@@ -315,7 +316,7 @@ describe("IosSimctlDriver", () => {
         result: { code: 0, stderr: "", stdout: listFixture },
       },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
       {
@@ -346,7 +347,7 @@ describe("IosSimctlDriver", () => {
         result: { code: 0, stderr: "", stdout: listFixture },
       },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 1, stderr: "Invalid runtime", stdout: "" },
       },
     ]);

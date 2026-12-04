@@ -12,6 +12,7 @@ import {
   sourcesSimctl,
   spec,
   throwawaySeedSteps,
+  copyCreate,
 } from "./test-index.js";
 
 const lineage = ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"];
@@ -102,7 +103,7 @@ describe("IosSimctlDriver settle leftovers", () => {
       listed,
       ...throwawaySeedSteps(),
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
     ]);

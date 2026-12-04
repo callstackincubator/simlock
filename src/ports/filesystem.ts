@@ -118,6 +118,11 @@ export interface Filesystem {
    * `timeoutMs` bounds the copy where the adapter runs a child process for it.
    */
   copyTree(from: string, to: string, options: { readonly timeoutMs: number }): Promise<void>;
+  /**
+   * why: ADR 0104 §3: `to` must not exist, its parent must, on `from`'s volume; it becomes a copy-on-write
+   * clone of the folder `from` made by one call. `timeoutMs` is required and bounds that call.
+   */
+  cloneTree(from: string, to: string, options: { readonly timeoutMs: number }): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   rm(path: string): Promise<void>;
   stat(path: string): Promise<FileStat>;
@@ -167,6 +172,9 @@ async function createDirectory(directory: string, mode: number): Promise<boolean
     throw error;
   }
 }
+
+/** why: 462 is `SYS_clonefileat` in the macOS SDK's `sys/syscall.h` and -2 is `AT_FDCWD`; exit 0 only when it made `$ARGV[1]` a clone of `$ARGV[0]`; every refusal exits 1 with no text. */
+const CLONE_SCRIPT = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)";
 
 export interface NodeFilesystemOptions {
   readonly platform?: NodeJS.Platform;
@@ -237,11 +245,39 @@ export class NodeFilesystem implements Filesystem {
     });
   }
 
+  async cloneTree(
+    from: string,
+    to: string,
+    options: { readonly timeoutMs: number },
+  ): Promise<void> {
+    if (this.#platform !== "darwin") {
+      throw new Error(`cloneTree is not supported on ${this.#platform}`);
+    }
+    // why: ADR 0104 §3: `clonefileat` is one system call and the system's perl can make it; Simlock ships no compiled helper.
+    await this.#runBounded(
+      "/usr/bin/perl",
+      ["-e", CLONE_SCRIPT, from, to],
+      options,
+      () => `clone of ${from} failed`,
+    );
+  }
+
   async #copyWithCp(
     args: readonly string[],
     options: { readonly timeoutMs: number },
   ): Promise<void> {
-    const handle = this.#processRunner.spawn("cp", args);
+    await this.#runBounded("cp", args, options, (stderr, code) => {
+      return stderr.trim() || `cp exited with code ${String(code)}`;
+    });
+  }
+
+  async #runBounded(
+    command: string,
+    args: readonly string[],
+    options: { readonly timeoutMs: number },
+    failure: (stderr: string, code: number | null) => string,
+  ): Promise<void> {
+    const handle = this.#processRunner.spawn(command, args);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -250,9 +286,7 @@ export class NodeFilesystem implements Filesystem {
     try {
       const result = await handle.wait();
       if (timedOut) throw new Error(`timed out after ${options.timeoutMs}ms`);
-      if (result.code !== 0) {
-        throw new Error(result.stderr.trim() || `cp exited with code ${String(result.code)}`);
-      }
+      if (result.code !== 0) throw new Error(failure(result.stderr, result.code));
     } finally {
       clearTimeout(timer);
     }
@@ -598,6 +632,14 @@ export class MemoryFilesystem implements Filesystem {
         },
       );
     }
+  }
+
+  async cloneTree(
+    from: string,
+    to: string,
+    options: { readonly timeoutMs: number },
+  ): Promise<void> {
+    await this.copyTree(from, to, options);
   }
 
   async readFileFrom(path: string, offset: number): Promise<string> {

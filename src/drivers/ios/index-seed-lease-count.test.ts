@@ -9,9 +9,9 @@ import {
   listInvocation,
   plantSeedClone,
   seedUdid,
-  sourcesSimctl,
   spec,
   throwawaySeedSteps,
+  copyCreate,
 } from "./test-index.js";
 
 const copyUdid = "00000000-0000-0000-0000-000000000002";
@@ -25,8 +25,8 @@ const quick = {
 const seedId = `planted-${seedUdid}-${driverData.runtimeId}`;
 const baselineId = `planted-${baselineUdid}-${driverData.runtimeId}`;
 const listed = { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } };
-const copySeed = (from: string) => ({
-  match: sourcesSimctl("clone", from, driverData.name, deviceRoot),
+const copySeed = () => ({
+  match: copyCreate(),
   result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
 });
 
@@ -40,7 +40,7 @@ describe("IosSimctlDriver seed lease count", () => {
       {
         name: "a plain provision",
         database: async () => plantSource(await memorySourceDatabase(), quick),
-        script: [listed, copySeed(seedUdid), listed],
+        script: [listed, copySeed(), listed],
         provision: undefined,
         expected: [seedEntry({ leases: 1, settled: false })],
       },
@@ -52,7 +52,7 @@ describe("IosSimctlDriver seed lease count", () => {
             kind: "baseline",
             udid: baselineUdid,
           }),
-        script: [listed, listed, copySeed(baselineUdid), listed],
+        script: [listed, listed, copySeed(), listed],
         provision: { source: baselineId },
         baselineCount: 0,
         expected: [
@@ -65,7 +65,7 @@ describe("IosSimctlDriver seed lease count", () => {
         database: async () => plantSource(await memorySourceDatabase(), quick),
         script: [
           listed,
-          { ...copySeed(seedUdid), result: { code: 1, stderr: "clone failed", stdout: "" } },
+          { ...copySeed(), result: { code: 1, stderr: "clone failed", stdout: "" } },
           listed,
         ],
         provision: undefined,
@@ -83,7 +83,7 @@ describe("IosSimctlDriver seed lease count", () => {
       {
         name: "the first lease of a new kind",
         database: async () => memorySourceDatabase(),
-        script: [listed, ...throwawaySeedSteps(), copySeed(seedUdid), listed],
+        script: [listed, ...throwawaySeedSteps(), copySeed(), listed],
         provision: undefined,
         expected: [{ ...seedEntry({ leases: 1, settled: false }), id: "device-1", sizeBytes: 0 }],
       },

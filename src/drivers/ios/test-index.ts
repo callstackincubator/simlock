@@ -95,6 +95,11 @@ export function sourcesSimctl(...args: readonly string[]): {
   return { args: ["simctl", "--set", sourcesSetPath, ...args], command: "xcrun" };
 }
 
+/** why: the `simctl create` that makes a copy (ADR 0104 §3): the source's own device type and runtime, in the device root. */
+export function copyCreate(): { readonly command: string; readonly args: string[] } {
+  return simctl("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId);
+}
+
 /** why: A database that already holds the seed of the kind `spec` names, so a test of the copy step starts at the clone. */
 export async function seededDatabase(
   seed: Partial<
@@ -425,11 +430,11 @@ export function throwawaySeedSteps(
   ];
 }
 
-/** why: `simctl clone` made the seed's folder in the sources set, which the scripted runner cannot do, and a make walks it before the seed turns ready. */
+/** why: `simctl clone` made the seed's folder in the sources set, which the scripted runner cannot do, and a make walks it before the seed turns ready; its `data` folder is what a copy clones. */
 export async function plantSeedClone(
   filesystem: Filesystem,
   sourcesSet: string = sourcesSetPath,
   udid: string = seedUdid,
 ): Promise<void> {
-  await filesystem.mkdirp(`${sourcesSet}/${udid}`);
+  await filesystem.mkdirp(`${sourcesSet}/${udid}/data`);
 }
