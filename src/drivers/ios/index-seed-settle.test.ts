@@ -647,6 +647,85 @@ describe("IosSimctlDriver settleSeed", () => {
       expect(rows(), `${name}: the sweep leaves the ready seeds`).toEqual(remaining);
     }
   });
+
+  it("after a settle, the kind's next ensureSeed answers the settled seed, found under the kind's whole key, and makes no new seed", async () => {
+    const inSet = (...args: string[]) => simctlIn(simlockWorld, undefined, ...args);
+    const inSources = (...args: string[]) => simctlIn(simlockWorld, sourcesSet, ...args);
+    const database = plantReadySeed(await memorySourceDatabase(), {
+      deviceTypeId: driverData.deviceTypeId,
+      lineage: [lineageUdid],
+      runtimeId: driverData.runtimeId,
+      udid: seedUdid,
+    });
+    const filesystem = new MemoryFilesystem();
+    await plantManagedDevice(filesystem);
+    await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
+    await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
+    await filesystem.writeFileAtomic(`${sourcesSet}/${settledUdid}/data/state`, "12345");
+    const settleSteps = [
+      {
+        match: inSources("clone", seedUdid, "simlock-device-1", deviceRoot),
+        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+      },
+      { match: inSet("boot", copyUdid) },
+      { match: inSet("bootstatus", copyUdid, "-b") },
+      { match: inSet("listapps", copyUdid) },
+      { match: inSet("shutdown", copyUdid) },
+      {
+        match: inSet("clone", copyUdid, "simlock-seed-device-1", sourcesSet),
+        result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
+      },
+      { match: inSources("shutdown", seedUdid) },
+      { match: inSources("delete", seedUdid) },
+      { match: inSet("delete", copyUdid) },
+    ];
+    const runner = new ScriptedProcessRunner([
+      ...settleSteps,
+      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+    ]);
+    const clock = new FakeClock();
+    const table = new FakeProcessTable();
+    const driver = await IosSimctlDriver.create({
+      clock,
+      database,
+      driverConfig: simlockWorld.config,
+      filesystem,
+      idGenerator: { generate: () => "device-1" },
+      instanceId,
+      logsRoot,
+      processRunner: runner,
+      processTable: table,
+      simlockHome,
+    });
+    const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
+    await runToEnd(settle as Promise<unknown>, clock, table, () => [
+      launchd(simlockWorld, 100, copyUdid),
+      { command: "backboardd", cpuSeconds: 3, pid: 101, ppid: 100 },
+    ]);
+    await expect(settle).resolves.toMatchObject({ reason: "idle", sourceId: "device-1" });
+
+    const wholeKey =
+      "com.apple.CoreSimulator.SimDeviceType.iPhone-16\u0000com.apple.CoreSimulator.SimRuntime.iOS-26-5";
+    expect(`${driverData.deviceTypeId}\u0000${driverData.runtimeId}`, "the fixture's kind").toBe(
+      wholeKey,
+    );
+    expect(
+      database
+        .prepare(
+          "SELECT source_id, settled FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
+        )
+        .all(wholeKey),
+      "the settled seed's row is stored under the kind's whole key, device type and runtime",
+    ).toEqual([{ settled: 1, source_id: "device-1" }]);
+    await expect(
+      driver.ensureSeed?.(spec),
+      "the kind's next ensureSeed answers the settled seed",
+    ).resolves.toEqual({ leases: 0, settled: true, sizeBytes: 5, sourceId: "device-1" });
+    expect(
+      runner.calls.slice(settleSteps.length).map((call) => call.args.join(" ")),
+      "after the settle only the catalog read ran: no new seed was made",
+    ).toEqual([listInvocation.args.join(" ")]);
+  });
 });
 
 interface Context {
