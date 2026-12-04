@@ -20,6 +20,7 @@ import {
   logsRoot,
   scopedRunners,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
@@ -130,6 +131,7 @@ describe("IosSimctlDriver seed throwaway", () => {
       scopedRunners.push(runner);
       if (!world.isDefault) await plantManagedDevice(filesystem);
       await filesystem.mkdirp(`${world.devicesDir}/${throwawayUdid}/data`);
+      await plantLanguageSettings(filesystem, { root: world.devicesDir });
       await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
       await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({
@@ -264,6 +266,7 @@ describe("IosSimctlDriver seed throwaway", () => {
       scopedRunners.push(runner);
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
+      await plantLanguageSettings(filesystem);
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       if (failure.absent !== true) await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({

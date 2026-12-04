@@ -6,6 +6,7 @@ import {
   createDriver,
   listFixture,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
@@ -68,6 +69,7 @@ describe("IosSimctlDriver ensureSeed", () => {
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
       const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+      await plantLanguageSettings(filesystem);
 
       const answers = await Promise.all(
         Array.from({ length: calls }, () => driver.ensureSeed?.(spec)),

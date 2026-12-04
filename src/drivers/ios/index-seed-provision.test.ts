@@ -29,6 +29,7 @@ import {
   listFixture,
   listInvocation,
   scopedRunners,
+  plantLanguageSettings,
   plantSeedClone,
   RecordingLogger,
   seedUdid,
@@ -92,6 +93,7 @@ describe("IosSimctlDriver", () => {
     const driver = await createDriver(runner, new FakeClock(), filesystem, database);
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
+    await plantLanguageSettings(filesystem);
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
 
     await expect(driver.provision(spec)).resolves.toEqual({
@@ -455,6 +457,7 @@ describe("IosSimctlDriver", () => {
     const driver = await createDriver(runner, clock, filesystem);
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
+    await plantLanguageSettings(filesystem);
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const clones = (): number =>
       runner.calls.filter((call) => call.args[3] === "create" && call.args[4] === driverData.name)

@@ -15,6 +15,7 @@ import {
   listFixture,
   listInvocation,
   logsRoot,
+  plantLanguageSettings,
   scopedRunners,
   seedUdid,
   sourcesSimctl,
@@ -88,6 +89,7 @@ async function provisionNewSeed(options: {
   await plantManagedDevice(filesystem);
   await filesystem.mkdirp(join(logsRoot, throwawayUdid));
   await options.plant(filesystem);
+  await plantLanguageSettings(filesystem);
   // why: `simctl clone` gives the copy what the seed holds, and the scripted runner cannot.
   await filesystem.mkdirp(seedFolder);
   await filesystem.copyTree(seedFolder, `${deviceRoot}/${copyUdid}`, { timeoutMs: 1 });

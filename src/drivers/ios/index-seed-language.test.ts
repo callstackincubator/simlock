@@ -84,11 +84,16 @@ describe("IosSimctlDriver seed make, language settings", () => {
 
       const make = driver.ensureSeed?.(spec);
       const state = promiseState(make as Promise<unknown>);
+      // why: what a time plants is in place before the clock reaches it, so the read at that time sees it.
+      for (const plant of at[0] ?? []) await apply(filesystem, plant);
       for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
-        const now = clock.now();
-        for (const plant of at[now] ?? []) await apply(filesystem, plant);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        if (state.state === "pending") clock.advance(250);
+        // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
+        for (let turn = 0; turn < 20; turn += 1) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        if (state.state !== "pending") break;
+        for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
+        clock.advance(250);
       }
 
       expect(state.state, `${name}: the make ended`).toBe("fulfilled");

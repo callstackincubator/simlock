@@ -56,6 +56,7 @@ const LANGUAGE_SETTINGS_FILE = [
   "Preferences",
   ".GlobalPreferences.plist",
 ] as const;
+const LANGUAGE_POLL_MS = 250;
 const LANGUAGE_SETTINGS_KEY = "AppleLanguagesSchemaVersion";
 
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
@@ -679,7 +680,8 @@ export class Seeds {
         await this.#deviceHub.disablePasteboardSync(throwaway);
       }
       await this.#bootThrowaway(throwaway, sourceId);
-      const languageSettings = (await this.#hasLanguageSettings(throwaway)) ? 1 : 0;
+      await this.#waitForLanguageSettings(throwaway);
+      const languageSettings = 1;
       await this.#simctl.shutdown(throwaway);
       const cloned = await this.#simctl.createSimulator(
         ["clone", throwaway, `simlock-seed-${sourceId}`, this.#sourcesSet],
@@ -713,6 +715,15 @@ export class Seeds {
       keepRow = await this.#undoFailedMake(seedClone, throwaway, keepRow);
       if (!keepRow) this.#sources.deleteRow(sourceId);
       throw error;
+    }
+  }
+
+  /** why: ADR 0090 §1: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database. */
+  async #waitForLanguageSettings(udid: string): Promise<void> {
+    while (!(await this.#hasLanguageSettings(udid))) {
+      await new Promise<void>((resolve) => {
+        this.#clock.setTimer(LANGUAGE_POLL_MS, resolve);
+      });
     }
   }
 
