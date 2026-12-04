@@ -700,12 +700,14 @@ describe("IosSimctlDriver settleSeed", () => {
     });
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
+    await filesystem.mkdirp(`${sourcesSet}/${seedUdid}/data`);
+    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
     await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
     await filesystem.writeFileAtomic(`${sourcesSet}/${settledUdid}/data/state`, "12345");
     const settleSteps = [
       {
-        match: inSources("clone", seedUdid, "simlock-device-1", deviceRoot),
+        match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
       { match: inSet("boot", copyUdid) },
@@ -761,7 +763,7 @@ describe("IosSimctlDriver settleSeed", () => {
     await expect(
       driver.ensureSeed?.(spec),
       "the kind's next ensureSeed answers the settled seed",
-    ).resolves.toEqual({ leases: 0, settled: true, sizeBytes: 5, sourceId: "device-1" });
+    ).resolves.toEqual({ leases: 0, settled: true, sizeBytes: 6, sourceId: "device-1" });
     expect(
       runner.calls.slice(settleSteps.length).map((call) => call.args.join(" ")),
       "after the settle only the catalog read ran: no new seed was made",

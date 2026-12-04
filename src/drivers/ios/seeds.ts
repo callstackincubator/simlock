@@ -265,7 +265,7 @@ export class Seeds {
       settleOf: quick.sourceId,
       setPath: this.#sourcesSet,
       sourceId: settleId,
-      specKey: quick.specKey,
+      specKey: kindKey(quick.deviceTypeId, quick.runtimeId),
     });
     const made: { copy?: string; settledUdid?: string } = {};
     let saved: SavedSettle;
@@ -1027,5 +1027,10 @@ function catalogStaleReason(row: SourceRow, catalog: SimctlCatalog): string | un
 }
 
 function seedSpecKey(resolved: ResolvedIosSpec): string {
-  return `${resolved.deviceType.identifier}\u0000${resolved.runtime.identifier}`;
+  return kindKey(resolved.deviceType.identifier, resolved.runtime.identifier);
+}
+
+// why: SQLite hands a stored key back cut at its NUL, so a row's key is built from its ids, never copied from a row read.
+function kindKey(deviceTypeId: string, runtimeId: string): string {
+  return `${deviceTypeId}\u0000${runtimeId}`;
 }
