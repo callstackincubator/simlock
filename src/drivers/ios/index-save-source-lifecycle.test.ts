@@ -3,7 +3,7 @@ import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
 import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { appDatabaseBytes, memorySourceDatabase, plantBytes } from "./testing.js";
 import {
   deviceRoot,
   sourcesSetPath,
@@ -26,12 +26,10 @@ import {
   UNSCOPED_LEGACY_CALLS,
   createDriver,
   deviceListResponse,
-  launchServicesFiles,
   legacyUdid,
   listDevicesInvocation,
   listFixture,
   listInvocation,
-  plantLaunchServices,
   plantSeedClone,
   prepareFull,
   scopedRunners,
@@ -73,6 +71,43 @@ describe("IosSimctlDriver", () => {
     } as const;
     const cloneInvocation = simctl("clone", driverData.udid, baselineName, sourcesSetPath);
 
+    it("keeps the app database of the baseline's simulator and records it when it holds a lineage UDID, and saves a baseline whose simulator has none", async () => {
+      const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
+      const body = Buffer.from(`/Devices/${driverData.udid.toUpperCase()}/data`, "latin1");
+      const cases = [
+        { name: "a database", bytes: appDatabaseBytes(body), kept: true },
+        { name: "no database", bytes: undefined, kept: false },
+      ];
+      for (const attempt of cases) {
+        const database = await memorySourceDatabase();
+        const filesystem = new MemoryFilesystem();
+        await plantManagedDevice(filesystem);
+        await filesystem.mkdirp(`${sourcesSetPath}/${cloneUdid}/data`);
+        if (attempt.bytes !== undefined) {
+          await plantBytes(filesystem, `${sourcesSetPath}/${cloneUdid}/${csstore}`, attempt.bytes);
+        }
+        const runner = new ScriptedProcessRunner([
+          { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+          { match: simctl("shutdown", driverData.udid) },
+          { match: cloneInvocation, result: { code: 0, stderr: "", stdout: `${cloneUdid}\n` } },
+        ]);
+        const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+
+        await expect(driver.saveSource(device), attempt.name).resolves.toMatchObject({
+          sourceId: "device-1",
+        });
+
+        expect(
+          await filesystem.exists(`${sourcesSetPath}/${cloneUdid}/${csstore}`),
+          attempt.name,
+        ).toBe(attempt.kept);
+        expect(
+          database.prepare("SELECT relative_path, kind FROM ios_source_files").all(),
+          attempt.name,
+        ).toEqual(attempt.kept ? [{ kind: "file", relative_path: csstore }] : []);
+      }
+    });
+
     it("keeps a shut-down copy of the device in the sources set as a ready baseline source with its disabled.plist, and a failing clone keeps no row", async () => {
       const database = await memorySourceDatabase();
       const rowsAtShutdown: unknown[] = [];
@@ -85,7 +120,6 @@ describe("IosSimctlDriver", () => {
       );
       await filesystem.mkdirp(`${sourcesSetPath}/${cloneUdid}/data`);
       await filesystem.writeFileAtomic(`${sourcesSetPath}/${cloneUdid}/data/state`, "12345");
-      await plantLaunchServices(filesystem, `${sourcesSetPath}/${cloneUdid}`);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
@@ -117,9 +151,6 @@ describe("IosSimctlDriver", () => {
       expect(await filesystem.readFile(overridesPath(cloneUdid))).toBe(
         overridesPlist({ "a.b": true }),
       );
-      expect(await launchServicesFiles(filesystem, `${sourcesSetPath}/${cloneUdid}`)).toEqual([
-        "com.apple.LaunchServices.unregisteredtypes-501.db",
-      ]);
       await expect(driver.listSources()).resolves.toEqual([
         {
           id: "device-1",
@@ -232,7 +263,6 @@ describe("IosSimctlDriver", () => {
       await filesystem.writeFileAtomic(overridesPath(seedUdid), overridesPlist({ "a.b": true }));
       await filesystem.writeFileAtomic(recordPath(seedUdid), '["a.b"]');
     }
-    await plantLaunchServices(filesystem, `${deviceRoot}/${driverData.udid}`);
     await plantSeedClone(filesystem);
     filesystem.failing = failing;
     const runner = new ScriptedProcessRunner([
@@ -260,10 +290,6 @@ describe("IosSimctlDriver", () => {
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: driverData.udid });
 
-    expect(
-      await launchServicesFiles(filesystem, `${deviceRoot}/${driverData.udid}`),
-      "a copy of a seed loses the LaunchServices database that names the seed's folder",
-    ).toEqual(["com.apple.LaunchServices.unregisteredtypes-501.db"]);
     const copied = failing === undefined && seedHas;
     expect(await filesystem.exists(overridesPath(driverData.udid))).toBe(copied);
     expect(await filesystem.exists(recordPath(driverData.udid))).toBe(copied);

@@ -44,9 +44,11 @@ export const iosSourceDataOwner: SqliteSchemaOwner = {
     `ALTER TABLE ios_source_data ADD COLUMN lease_count INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE ios_source_data ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE ios_source_data ADD COLUMN settle_of TEXT;`,
+    // why: ADR 0104 §4: 1 on a source saved by code that keeps its app database, null on every row from before.
+    "ALTER TABLE ios_source_data ADD COLUMN keeps_database INTEGER;",
   ],
   name: "ios-source-data",
-  version: 5,
+  version: 6,
 };
 
 export interface NewSourceRow {
@@ -83,6 +85,7 @@ export interface SourceRow {
   readonly sizeBytes: number | undefined;
   readonly lineage: readonly string[] | undefined;
   readonly savedWithoutLineage: boolean;
+  readonly keepsDatabase: boolean;
 }
 
 export interface ReadySeed {
@@ -90,6 +93,9 @@ export interface ReadySeed {
   readonly udid: string;
   readonly runtimeBuild: string | undefined;
   readonly lineage: readonly string[] | undefined;
+  readonly settled: boolean;
+  /** why: ADR 0104 §4: false on a source saved before sources kept their app database. */
+  readonly keepsDatabase: boolean;
 }
 
 export interface SourceFile {
@@ -163,7 +169,7 @@ export class IosSourceTable {
   #writeReady(sourceId: string, sizeBytes: number | undefined, record: SourceRecord): void {
     this.#database
       .prepare(
-        `UPDATE ios_source_data SET state = 'ready', size_bytes = ?, lineage = ?, saved_without_lineage = ?
+        `UPDATE ios_source_data SET state = 'ready', size_bytes = ?, lineage = ?, saved_without_lineage = ?, keeps_database = 1
          WHERE source_id = ?`,
       )
       .run(
@@ -220,7 +226,7 @@ export class IosSourceTable {
   findReadySeed(specKey: string): ReadySeed | undefined {
     const row = this.#database
       .prepare(
-        "SELECT source_id, udid, runtime_build, lineage FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
+        "SELECT source_id, udid, runtime_build, lineage, settled, keeps_database FROM ios_source_data WHERE kind = 'seed' AND state = 'ready' AND spec_key = ?",
       )
       .get(specKey);
     if (row === undefined) return undefined;
@@ -229,6 +235,8 @@ export class IosSourceTable {
       udid: row["udid"] as string,
       runtimeBuild: (row["runtime_build"] as string | null) ?? undefined,
       lineage: parseLineage(row["lineage"]),
+      settled: row["settled"] === 1,
+      keepsDatabase: row["keeps_database"] === 1,
     };
   }
 
@@ -281,7 +289,7 @@ export class IosSourceTable {
     return this.#database
       .prepare(
         `SELECT source_id, kind, spec_key, settled, lease_count, udid, throwaway_udid, device_type_id, runtime_id, runtime_build, model, os_version,
-           state, maker, size_bytes, lineage, saved_without_lineage FROM ios_source_data ${where}`,
+           state, maker, size_bytes, lineage, saved_without_lineage, keeps_database FROM ios_source_data ${where}`,
       )
       .all(...parameters)
       .map((row) => ({
@@ -302,6 +310,7 @@ export class IosSourceTable {
         sizeBytes: (row["size_bytes"] as number | null) ?? undefined,
         lineage: parseLineage(row["lineage"]),
         savedWithoutLineage: row["saved_without_lineage"] === 1,
+        keepsDatabase: row["keeps_database"] === 1,
       }));
   }
 }

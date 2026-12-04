@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { NodeSqliteOpener, type MemoryFilesystem, type SqliteDatabase } from "../../ports/index.js";
 import { iosSourceDataOwner, IosSourceTable, type SourceFile } from "./source-data.js";
 
@@ -14,6 +15,8 @@ export interface PlantedSource {
   /** why: `null` is a source made before lineages were kept; absent is a lineage of no simulator. */
   readonly lineage?: readonly string[] | null;
   readonly savedWithoutLineage?: boolean;
+  /** why: `false` is a source saved before sources kept their app database (null in the row); absent is one saved by code that keeps it. */
+  readonly keepsDatabase?: boolean;
   /** why: a seed saved after a copy of it settled (ADR 0090); absent is a quick seed. */
   readonly settled?: boolean;
   /** why: the plain leases already copied from this seed (ADR 0090). */
@@ -68,6 +71,11 @@ function markUsed(database: SqliteDatabase, sourceId: string, source: PlantedSou
   database
     .prepare("UPDATE ios_source_data SET settled = ?, lease_count = ? WHERE source_id = ?")
     .run(source.settled === true ? 1 : 0, source.leases ?? 0, sourceId);
+  if (source.keepsDatabase === false) {
+    database
+      .prepare("UPDATE ios_source_data SET keeps_database = NULL WHERE source_id = ?")
+      .run(sourceId);
+  }
 }
 
 export function plantReadySeed(
@@ -106,4 +114,35 @@ export async function readBytes(filesystem: MemoryFilesystem, path: string): Pro
   }
   await file.close();
   return Buffer.concat(chunks);
+}
+
+/** why: Apple's app database header and checksum rule (ADR 0104 §2), written once more here so a test checks the driver against an oracle and not against itself. */
+export const APP_DATABASE_HEADER_BYTES = 100;
+
+/** why: the checksum the rule gives for a body: the low 16 bits of the CRC, stored with `0xE000` set when they are 0, 1 or 2. */
+export function appDatabaseChecksum(body: Uint8Array): number {
+  const low = appDatabaseCrcLow(body);
+  return low <= 2 ? low | 0xe000 : low;
+}
+
+export function appDatabaseCrcLow(body: Uint8Array): number {
+  return crc32(body, 0x6e797267) & 0xffff;
+}
+
+/** why: a database file as the simulator writes it: `bdsl`, its checksum at 6, its length at 12; `checksum` and `length` override what a test makes wrong. */
+export function appDatabaseBytes(
+  body: Uint8Array,
+  options: {
+    readonly checksum?: number;
+    readonly length?: number;
+    readonly trailing?: number;
+  } = {},
+): Buffer {
+  const length = APP_DATABASE_HEADER_BYTES + body.length;
+  const bytes = Buffer.alloc(length + (options.trailing ?? 0));
+  bytes.write("bdsl", 0, "latin1");
+  bytes.writeUInt16LE(options.checksum ?? appDatabaseChecksum(body), 6);
+  bytes.writeUInt32LE(options.length ?? length, 12);
+  Buffer.from(body).copy(bytes, APP_DATABASE_HEADER_BYTES);
+  return bytes;
 }

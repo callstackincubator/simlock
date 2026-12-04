@@ -10,7 +10,13 @@ import {
   type SqliteDatabase,
 } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
-import { plantReadySeed, plantSource, memorySourceDatabase } from "./testing.js";
+import {
+  appDatabaseBytes,
+  plantBytes,
+  plantReadySeed,
+  plantSource,
+  memorySourceDatabase,
+} from "./testing.js";
 import { IosSimctlDriver } from "./index.js";
 import {
   deviceHubDisable,
@@ -42,6 +48,7 @@ const lineageUdid = "AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB";
 const copyUdid = "00000000-0000-0000-0000-0000000000cc";
 const settledUdid = "00000000-0000-0000-0000-0000000000dd";
 const otherUdid = "00000000-0000-0000-0000-0000000000ee";
+const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
 const quickSourceId = `planted-${seedUdid}-${driverData.runtimeId}`;
 
 /** why: a launchd_sim as `ps` prints it: the program, then the bootstrap file inside the simulator's own folder, spelled as the driver's `join` spells it so the Windows runner matches it too. */
@@ -130,6 +137,8 @@ interface SettleCase {
   readonly settledAfterMs: number;
   /** why: every read of the process table fails, so nothing is ever observed. */
   readonly readsFail?: boolean;
+  /** why: the settle's copy holds no app database to keep. */
+  readonly noDatabase?: boolean;
 }
 
 const quiet = () => 3;
@@ -167,33 +176,61 @@ const settleCases: readonly SettleCase[] = [
     name: "every process-table read fails: skipped, and the 900 s cap still ends the wait",
     reason: "cap",
     readsFail: true,
+    noDatabase: true,
     settledAfterMs: 900_000,
     world: simlockWorld,
   },
 ];
 
+/** why: the quick seed's clone brings its database, and the settled seed the copy was saved as holds one, unless the case has none. */
+async function plantSettleDatabases(
+  filesystem: MemoryFilesystem,
+  world: World,
+  noDatabase: boolean,
+): Promise<Buffer> {
+  const databaseBytes = appDatabaseBytes(
+    Buffer.from(`/Devices/${copyUdid.toUpperCase()}/data`, "latin1"),
+  );
+  if (noDatabase) return databaseBytes;
+  const copyBytes = appDatabaseBytes(Buffer.from(`/Devices/${lineageUdid}/data`, "latin1"));
+  await plantBytes(filesystem, `${world.devicesDir}/${copyUdid}/${csstore}`, copyBytes);
+  await plantBytes(filesystem, `${world.sourcesSet}/${settledUdid}/${csstore}`, databaseBytes);
+  return databaseBytes;
+}
+
 describe("IosSimctlDriver settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
-    for (const { name, world, copyCpu, reason, settledAfterMs, readsFail } of settleCases) {
+    for (const {
+      name,
+      world,
+      copyCpu,
+      reason,
+      settledAfterMs,
+      readsFail,
+      noDatabase,
+    } of settleCases) {
       const hub = (command: string) =>
         world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
       const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
       const inSources = (...args: string[]) => simctlIn(world, world.sourcesSet, ...args);
       const database = plantReadySeed(await memorySourceDatabase(), {
         deviceTypeId: driverData.deviceTypeId,
+        files: noDatabase === true ? [] : [{ kind: "file", relativePath: csstore }],
         lineage: [lineageUdid],
         runtimeId: driverData.runtimeId,
         udid: seedUdid,
       });
       const filesystem = new MemoryFilesystem();
       if (!world.isDefault) await plantManagedDevice(filesystem);
-      await plantLaunchServices(filesystem, `${world.devicesDir}/${copyUdid}`);
-      await plantLaunchServices(filesystem, `${world.sourcesSet}/${settledUdid}`);
+      await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
+      await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
       await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
+      const databaseBytes = await plantSettleDatabases(filesystem, world, noDatabase === true);
       await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
       const rowsAtBoot: unknown[] = [];
       const rowsAtOldDelete: unknown[] = [];
       const markedAtBoot: Promise<boolean>[] = [];
+      const databaseAtBoot: Promise<boolean>[] = [];
       const runner = new ScriptedProcessRunner([
         {
           match: inSources("clone", seedUdid, "simlock-device-1", world.devicesDir),
@@ -207,6 +244,7 @@ describe("IosSimctlDriver settleSeed", () => {
             markedAtBoot.push(
               filesystem.exists(`${world.devicesDir}/${copyUdid}/simlock-mark.json`),
             );
+            databaseAtBoot.push(filesystem.exists(`${world.devicesDir}/${copyUdid}/${csstore}`));
           },
         },
         { match: inSet("bootstatus", copyUdid, "-b") },
@@ -259,7 +297,7 @@ describe("IosSimctlDriver settleSeed", () => {
       await expect(settle, label).resolves.toEqual({
         reason,
         settledAfterMs,
-        sizeBytes: 5,
+        sizeBytes: 5 + (noDatabase === true ? 0 : databaseBytes.length),
         sourceId: "device-1",
       });
       expect(
@@ -316,17 +354,17 @@ describe("IosSimctlDriver settleSeed", () => {
         `${label}: the copy is marked before it boots`,
       ).toEqual([true]);
       expect(
-        await filesystem.exists(
-          `${world.devicesDir}/${copyUdid}/data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore`,
-        ),
-        `${label}: the copy's LaunchServices database was dropped before its boot`,
-      ).toBe(false);
+        await Promise.all(databaseAtBoot),
+        `${label}: the copy boots with the database its seed recorded, when it has one`,
+      ).toEqual([noDatabase !== true]);
       expect(
-        await filesystem.exists(
-          `${world.sourcesSet}/${settledUdid}/data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore`,
-        ),
-        `${label}: the new seed's LaunchServices database was dropped`,
-      ).toBe(false);
+        await filesystem.exists(`${world.sourcesSet}/${settledUdid}/${csstore}`),
+        `${label}: the new seed keeps its app database when it has one`,
+      ).toBe(noDatabase !== true);
+      expect(
+        database.prepare("SELECT relative_path, kind FROM ios_source_files").all(),
+        `${label}: the new seed records its app database`,
+      ).toEqual(noDatabase === true ? [] : [{ kind: "file", relative_path: csstore }]);
       expect(
         await filesystem.exists(`${logsRoot}/${copyUdid}`),
         `${label}: the copy's log folder is deleted`,
@@ -584,7 +622,7 @@ describe("IosSimctlDriver settleSeed", () => {
       });
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
-      await plantLaunchServices(filesystem, `${deviceRoot}/${copyUdid}`);
+      await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       await plantLaunchServices(filesystem, `${sourcesSet}/${settledUdid}`);
       const runner = new ScriptedProcessRunner(script);
       const clock = new FakeClock();

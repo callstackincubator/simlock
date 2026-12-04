@@ -201,7 +201,7 @@ async function eachWindow(
   return false;
 }
 
-async function readRange(
+export async function readRange(
   filesystem: Filesystem,
   path: string,
   start: number,

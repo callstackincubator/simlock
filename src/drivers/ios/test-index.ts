@@ -97,7 +97,12 @@ export function sourcesSimctl(...args: readonly string[]): {
 
 /** why: A database that already holds the seed of the kind `spec` names, so a test of the copy step starts at the clone. */
 export async function seededDatabase(
-  seed: Partial<Pick<PlantedSource, "files" | "lineage" | "runtimeBuild" | "udid">> = {},
+  seed: Partial<
+    Pick<
+      PlantedSource,
+      "files" | "keepsDatabase" | "kind" | "lineage" | "runtimeBuild" | "settled" | "udid"
+    >
+  > = {},
 ): Promise<SqliteDatabase> {
   return plantReadySeed(await memorySourceDatabase(), {
     deviceTypeId: driverData.deviceTypeId,
