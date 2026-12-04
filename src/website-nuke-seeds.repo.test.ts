@@ -19,7 +19,10 @@ describe("the website's nuke reset sections", () => {
     const freeDisk = read("worker/free-disk.mdx");
     const cleanup = paragraph(read("concepts/cleanup.mdx"), "`simlock nuke` is the reset");
     const places = {
-      "free-disk: --delete-devices paragraph": paragraph(freeDisk, "With `--delete-devices`"),
+      "free-disk: --delete-devices paragraph": sentence(
+        paragraph(freeDisk, "With `--delete-devices`"),
+        "With `--delete-devices`",
+      ),
       "free-disk: danger aside": paragraph(
         freeDisk,
         '<Aside type="danger" title="Nuke ends every lease',
