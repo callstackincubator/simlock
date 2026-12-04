@@ -99,6 +99,47 @@ async function makeSeed(
   return { clock, database, logger, shutdownTimes, state };
 }
 
+const staleUdid = "00000000-0000-0000-0000-0000000000cc";
+const plantedLineage = ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"];
+const plantedId = `planted-${staleUdid}-${driverData.runtimeId}`;
+
+/** why: one provision of the kind over a planted source, driven on a fake clock; `remade` scripts the stale seed's deletion and a new make before the copy. */
+async function provisionOver(options: {
+  readonly planted: Parameters<typeof seededDatabase>[0];
+  readonly key: boolean | undefined;
+  readonly remade: boolean;
+}) {
+  const baseline = options.planted?.kind === "baseline";
+  const database = await seededDatabase({
+    lineage: plantedLineage,
+    udid: staleUdid,
+    ...options.planted,
+  });
+  const clock = new FakeClock();
+  const runner = new ScriptedProcessRunner([
+    ...Array.from({ length: baseline ? 2 : 1 }, () => listed),
+    ...(options.remade
+      ? [
+          { match: sourcesSimctl("shutdown", staleUdid) },
+          { match: sourcesSimctl("delete", staleUdid) },
+          ...throwawaySeedSteps(),
+        ]
+      : []),
+    { match: copyCreate(), result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` } },
+  ]);
+  const filesystem = new UnreadableSettings();
+  await plantManagedDevice(filesystem);
+  await plantSeedClone(filesystem);
+  const logger = new RecordingLogger();
+  const driver = await createDriver(runner, clock, filesystem, database, logger);
+  await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
+
+  const device = driver.provision(spec, baseline ? { source: plantedId } : undefined);
+  const state = promiseState(device);
+  await drive(state, clock, filesystem, options.key === true ? { 0: ["key"] } : {});
+  return { database, device, logger, state };
+}
+
 describe("IosSimctlDriver seed make, language settings", () => {
   it("a seed's make reads the first boot's language settings every 250 ms until they hold the key, then shuts the throwaway down and turns the row ready with 1 and nothing logged", async () => {
     const cases: readonly {
@@ -171,10 +212,7 @@ describe("IosSimctlDriver seed make, language settings", () => {
   });
 
   it("a provision of a kind whose ready quick seed has 0 makes the seed again as a first make does, saving 1 or 2, and copies a seed with 2, 1 or null, a settled one and a baseline", async () => {
-    const staleUdid = "00000000-0000-0000-0000-0000000000cc";
-    const lineage = ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"];
     const remadeLineage = [throwawayUdid.toUpperCase()];
-    const plantedId = `planted-${staleUdid}-${driverData.runtimeId}`;
     const slower =
       "the first boot of seed device-1 did not save its language settings in 20000 ms; its copies boot slower";
     const cases: readonly {
@@ -231,43 +269,16 @@ describe("IosSimctlDriver seed make, language settings", () => {
       },
     ];
     for (const { name, planted, key, remade, rows, warnings } of cases) {
-      const baseline = planted?.kind === "baseline";
-      const database = await seededDatabase({ lineage, udid: staleUdid, ...planted });
-      const clock = new FakeClock();
-      const runner = new ScriptedProcessRunner([
-        ...Array.from({ length: baseline ? 2 : 1 }, () => listed),
-        ...(remade
-          ? [
-              { match: sourcesSimctl("shutdown", staleUdid) },
-              { match: sourcesSimctl("delete", staleUdid) },
-              ...throwawaySeedSteps(),
-            ]
-          : []),
-        {
-          match: copyCreate(),
-          result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
-        },
-      ]);
-      const filesystem = new UnreadableSettings();
-      await plantManagedDevice(filesystem);
-      await plantSeedClone(filesystem);
-      const logger = new RecordingLogger();
-      const driver = await createDriver(runner, clock, filesystem, database, logger);
-      await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
-
-      const provision = driver.provision(spec, baseline ? { source: plantedId } : undefined);
-      const state = promiseState(provision);
-      await drive(state, clock, filesystem, key === true ? { 0: ["key"] } : {});
+      const { database, device, logger, state } = await provisionOver({ key, planted, remade });
 
       expect(
-        state.state === "rejected" ? await provision.catch(String) : state.state,
+        state.state === "rejected" ? await device.catch(String) : state.state,
         `${name}: the provision ended`,
       ).toBe("fulfilled");
-      const device = await provision;
       expect(
-        (device.driverData as { lineage?: readonly string[] }).lineage,
+        ((await device).driverData as { lineage?: readonly string[] }).lineage,
         `${name}: the copy is of the ${remade ? "new" : "planted"} source`,
-      ).toEqual(remade ? remadeLineage : lineage);
+      ).toEqual(remade ? remadeLineage : plantedLineage);
       expect(
         database.prepare("SELECT source_id, kind, language_settings FROM ios_source_data").all(),
         name,

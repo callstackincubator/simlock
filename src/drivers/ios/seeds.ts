@@ -689,14 +689,11 @@ export class Seeds {
         await this.#deviceHub.disablePasteboardSync(throwaway);
       }
       await this.#bootThrowaway(throwaway, sourceId);
-      const saved = await this.#waitForLanguageSettings(throwaway);
-      const languageSettings: LanguageSettings = saved ? 1 : replacesGaveUp ? 2 : 0;
-      if (!saved) {
-        // why: a seed made again for this reason is the last one, so its line does not promise another make.
-        this.#logger?.warn(
-          `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower${replacesGaveUp ? "" : ", and the next lease of its kind makes the seed again"}`,
-        );
-      }
+      const languageSettings = await this.#saveLanguageSettings(
+        throwaway,
+        sourceId,
+        replacesGaveUp,
+      );
       await this.#simctl.shutdown(throwaway);
       const cloned = await this.#simctl.createSimulator(
         ["clone", throwaway, `simlock-seed-${sourceId}`, this.#sourcesSet],
@@ -732,6 +729,19 @@ export class Seeds {
       if (!keepRow) this.#sources.deleteRow(sourceId);
       throw error;
     }
+  }
+
+  /** why: what the make records of the first boot's language settings; a give-up is logged, and one in a make that replaced a seed that had given up is the last, so its line does not promise another make. */
+  async #saveLanguageSettings(
+    throwaway: string,
+    sourceId: string,
+    replacesGaveUp: boolean,
+  ): Promise<LanguageSettings> {
+    if (await this.#waitForLanguageSettings(throwaway)) return 1;
+    this.#logger?.warn(
+      `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower${replacesGaveUp ? "" : ", and the next lease of its kind makes the seed again"}`,
+    );
+    return replacesGaveUp ? 2 : 0;
   }
 
   /** why: ADR 0090 §1: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database; the wait ends at the key or at the limit, so a boot that never saves it costs a make a bounded time. */
