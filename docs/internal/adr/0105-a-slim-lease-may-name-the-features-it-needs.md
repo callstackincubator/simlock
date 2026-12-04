@@ -1,6 +1,6 @@
 # 0105. A slim lease may name the features it needs
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-04
 - **Issue:** [#2100](https://github.com/callstackincubator/simlock/issues/2100) (request [#1688](https://github.com/callstackincubator/simlock/issues/1688)). The names, messages, bounds and cases are in the feature's design tables.
 - **Narrows:** [ADR 0066](0066-a-slim-lease-may-keep-named-categories-running.md)
