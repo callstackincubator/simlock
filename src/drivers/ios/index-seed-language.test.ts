@@ -30,13 +30,16 @@ class UnreadableSettings extends MemoryFilesystem {
   }
 }
 
-type Plant = "key" | "bare" | "empty" | "unreadable" | "readable";
+type Plant = "key" | "bare" | "similar" | "empty" | "unreadable" | "readable";
 
 async function apply(filesystem: UnreadableSettings, plant: Plant): Promise<void> {
   if (plant === "unreadable") filesystem.unreadable = true;
   else if (plant === "readable") filesystem.unreadable = false;
   else if (plant === "key") await plantLanguageSettings(filesystem);
-  else await plantLanguageSettings(filesystem, { contents: plant === "bare" ? "bplist00" : "" });
+  else {
+    const contents = { bare: "bplist00", empty: "", similar: "bplist00\u0000AppleLanguages\u0000" };
+    await plantLanguageSettings(filesystem, { contents: contents[plant] });
+  }
 }
 
 interface MadeSeed {
@@ -154,8 +157,8 @@ describe("IosSimctlDriver seed make, language settings", () => {
         shutdownAt: 750,
       },
       {
-        name: "the file is there without the key, then with it",
-        at: { 0: ["bare"], 500: ["key"] },
+        name: "the file is there without the key (one that only starts like it), then with it",
+        at: { 0: ["bare"], 250: ["similar"], 500: ["key"] },
         shutdownAt: 500,
       },
       {
