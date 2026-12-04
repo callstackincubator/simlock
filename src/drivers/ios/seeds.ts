@@ -57,6 +57,7 @@ const LANGUAGE_SETTINGS_FILE = [
   ".GlobalPreferences.plist",
 ] as const;
 const LANGUAGE_POLL_MS = 250;
+const LANGUAGE_WAIT_MS = 20_000;
 const LANGUAGE_SETTINGS_KEY = "AppleLanguagesSchemaVersion";
 
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
@@ -680,8 +681,13 @@ export class Seeds {
         await this.#deviceHub.disablePasteboardSync(throwaway);
       }
       await this.#bootThrowaway(throwaway, sourceId);
-      await this.#waitForLanguageSettings(throwaway);
-      const languageSettings = 1;
+      const saved = await this.#waitForLanguageSettings(throwaway);
+      const languageSettings = saved ? 1 : 0;
+      if (!saved) {
+        this.#logger?.warn(
+          `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower, and the next lease of its kind makes the seed again`,
+        );
+      }
       await this.#simctl.shutdown(throwaway);
       const cloned = await this.#simctl.createSimulator(
         ["clone", throwaway, `simlock-seed-${sourceId}`, this.#sourcesSet],
@@ -718,11 +724,15 @@ export class Seeds {
     }
   }
 
-  /** why: ADR 0090 §1: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database. */
-  async #waitForLanguageSettings(udid: string): Promise<void> {
-    while (!(await this.#hasLanguageSettings(udid))) {
+  /** why: ADR 0090 §1: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database; the wait ends at the key or at the limit, so a boot that never saves it costs a make a bounded time. */
+  async #waitForLanguageSettings(udid: string): Promise<boolean> {
+    const began = this.#clock.now();
+    for (;;) {
+      if (await this.#hasLanguageSettings(udid)) return true;
+      const left = LANGUAGE_WAIT_MS - (this.#clock.now() - began);
+      if (left <= 0) return false;
       await new Promise<void>((resolve) => {
-        this.#clock.setTimer(LANGUAGE_POLL_MS, resolve);
+        this.#clock.setTimer(Math.min(LANGUAGE_POLL_MS, left), resolve);
       });
     }
   }
