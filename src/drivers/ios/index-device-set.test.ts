@@ -61,7 +61,7 @@ describe("IosSimctlDriver device set", () => {
   }
 
   async function plantDevice(filesystem: Filesystem, devicesDir: string): Promise<void> {
-    await filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
+    await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
   }
 
   it.each([
@@ -130,7 +130,7 @@ describe("IosSimctlDriver device set", () => {
             ...(step.args[0] === "clone" && step.args[1] === throwawayUdid
               ? {
                   onSpawn: () => {
-                    void filesystem.mkdirp(`${sourcesSet}/${seedUdid}/data`);
+                    void filesystem.mkdirp(join(sourcesSet, seedUdid, "data"));
                   },
                 }
               : {}),
@@ -147,9 +147,9 @@ describe("IosSimctlDriver device set", () => {
       );
       const filesystem = new MemoryFilesystem();
       await plantDevice(filesystem, devicesDir);
-      await filesystem.mkdirp(`${devicesDir}/${throwawayUdid}/data`);
+      await filesystem.mkdirp(join(devicesDir, throwawayUdid, "data"));
       await plantLanguageSettings(filesystem, { root: devicesDir });
-      await filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
+      await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
       if (scoped) await plantManagedDevice(filesystem);
       const driver = await IosSimctlDriver.create({
         database: await memorySourceDatabase(),
@@ -169,7 +169,7 @@ describe("IosSimctlDriver device set", () => {
         driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" }),
       ).resolves.toBeDefined();
       await driver.provision(spec);
-      await expect(filesystem.exists(`${sourcesSet}/${OWNED_ROOT_MARKER_FILE}`)).resolves.toBe(
+      await expect(filesystem.exists(join(sourcesSet, OWNED_ROOT_MARKER_FILE))).resolves.toBe(
         !scoped,
       );
       await driver.makeReady(device, prepareFull);
@@ -231,9 +231,8 @@ describe("IosSimctlDriver device set", () => {
   it("an operator who switches with leftovers gets device-set-changed, and an unreadable folder gets unreadable", async () => {
     const ownRoot = simlockDeviceRoot;
     const xcodeDevices = join(coreSimulatorRoot, "Devices");
-    const [first, second, third] = [1, 2, 3].map(
-      (n) => `00000000-0000-0000-0000-00000000000${String(n)}`,
-    );
+    const udidOf = (n: number) => `00000000-0000-0000-0000-00000000000${String(n)}`;
+    const [first, second, third] = [udidOf(1), udidOf(2), udidOf(3)];
     const mark = (owner: string) => JSON.stringify({ instanceId: owner, token: "t", udid: "u" });
     const steps: readonly [
       string,
@@ -245,9 +244,9 @@ describe("IosSimctlDriver device set", () => {
         "default with two devices in Simlock's set",
         { deviceSet: "default" },
         async (fs) => {
-          await fs.mkdirp(`${ownRoot}/${second}`);
-          await fs.mkdirp(`${ownRoot}/${first}`);
-          await fs.writeFileAtomic(`${ownRoot}/${OWNED_ROOT_MARKER_FILE}`, "{}");
+          await fs.mkdirp(join(ownRoot, second));
+          await fs.mkdirp(join(ownRoot, first));
+          await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
           message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${second}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
@@ -259,9 +258,9 @@ describe("IosSimctlDriver device set", () => {
         "default with a seed in the sources set Simlock's own set held",
         { deviceSet: "default" },
         async (fs) => {
-          await fs.mkdirp(`${ownRoot}/sources/${third}`);
-          await fs.mkdirp(`${ownRoot}/${first}`);
-          await fs.writeFileAtomic(`${ownRoot}/${OWNED_ROOT_MARKER_FILE}`, "{}");
+          await fs.mkdirp(join(ownRoot, "sources", third));
+          await fs.mkdirp(join(ownRoot, first));
+          await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
           message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${third}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
@@ -286,7 +285,7 @@ describe("IosSimctlDriver device set", () => {
         { deviceSet: "default" },
         async (fs) => {
           await fs.mkdirp(ownRoot);
-          await fs.writeFileAtomic(`${ownRoot}/${OWNED_ROOT_MARKER_FILE}`, "{}");
+          await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         undefined,
       ],
@@ -295,8 +294,11 @@ describe("IosSimctlDriver device set", () => {
         "simlock with a device of this instance in Xcode's set",
         { deviceSet: "simlock" },
         async (fs) => {
-          await fs.mkdirp(`${xcodeDevices}/${third}`);
-          await fs.writeFileAtomic(`${xcodeDevices}/${third}/simlock-mark.json`, mark(instanceId));
+          await fs.mkdirp(join(xcodeDevices, third));
+          await fs.writeFileAtomic(
+            join(xcodeDevices, third, "simlock-mark.json"),
+            mark(instanceId),
+          );
         },
         {
           message: `Refusing the ios device set: Xcode's device set still holds 1 of this Simlock's simulator(s) (${third}). Set drivers.ios.deviceSet back to default, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl delete <udid>\`.`,
@@ -308,11 +310,11 @@ describe("IosSimctlDriver device set", () => {
         "simlock with only unmarked, other-instance and corrupt devices in Xcode's set",
         { deviceSet: "simlock" },
         async (fs) => {
-          await fs.mkdirp(`${xcodeDevices}/${first}`);
-          await fs.mkdirp(`${xcodeDevices}/${second}`);
-          await fs.writeFileAtomic(`${xcodeDevices}/${second}/simlock-mark.json`, mark("other"));
-          await fs.mkdirp(`${xcodeDevices}/${third}`);
-          await fs.writeFileAtomic(`${xcodeDevices}/${third}/simlock-mark.json`, "{broken");
+          await fs.mkdirp(join(xcodeDevices, first));
+          await fs.mkdirp(join(xcodeDevices, second));
+          await fs.writeFileAtomic(join(xcodeDevices, second, "simlock-mark.json"), mark("other"));
+          await fs.mkdirp(join(xcodeDevices, third));
+          await fs.writeFileAtomic(join(xcodeDevices, third, "simlock-mark.json"), "{broken");
         },
         undefined,
       ],
@@ -373,8 +375,8 @@ describe("IosSimctlDriver device set", () => {
       const scoped = setting === "simlock";
       const argv = (...args: string[]) => (scoped ? simctlArgs(...args) : ["simctl", ...args]);
       const marks = [
-        `${devicesDir}/${driverData.udid}/data/simlock-mark.json`,
-        `${devicesDir}/${driverData.udid}/simlock-mark.json`,
+        join(devicesDir, driverData.udid, "data", "simlock-mark.json"),
+        join(devicesDir, driverData.udid, "simlock-mark.json"),
       ];
       /** why: the copy's data container is cloned in whole, so a write of the erasable mark that cannot land is made to fail by the filesystem. */
       class NoErasableWrite extends MemoryFilesystem {
@@ -396,7 +398,7 @@ describe("IosSimctlDriver device set", () => {
         );
         const filesystem = failErasable ? new NoErasableWrite() : new MemoryFilesystem();
         if (scoped) await plantManagedDevice(filesystem);
-        else await filesystem.mkdirp(`${devicesDir}/${driverData.udid}/data`);
+        else await filesystem.mkdirp(join(devicesDir, driverData.udid, "data"));
         await plantSeedClone(filesystem, scoped ? sourcesSetPath : unownedSourcesSet);
         const driver = await IosSimctlDriver.create({
           database: await seededDatabase(),
@@ -460,16 +462,16 @@ describe("IosSimctlDriver device set", () => {
       { durable: undefined, erasable: undefined, listed: false, name: "simlock-1" },
     ];
     for (const [index, entry] of cases.entries()) {
-      await filesystem.mkdirp(`${devicesDir}/${udid(index)}/data`);
+      await filesystem.mkdirp(join(devicesDir, udid(index), "data"));
       if (entry.durable !== undefined) {
         await filesystem.writeFileAtomic(
-          `${devicesDir}/${udid(index)}/simlock-mark.json`,
+          join(devicesDir, udid(index), "simlock-mark.json"),
           entry.durable,
         );
       }
       if (entry.erasable !== undefined) {
         await filesystem.writeFileAtomic(
-          `${devicesDir}/${udid(index)}/data/simlock-mark.json`,
+          join(devicesDir, udid(index), "data", "simlock-mark.json"),
           entry.erasable,
         );
       }
@@ -483,7 +485,7 @@ describe("IosSimctlDriver device set", () => {
           stdout: JSON.stringify({
             devices: {
               "com.apple.CoreSimulator.SimRuntime.iOS-26-5": cases.map((entry, index) => ({
-                dataPath: `${devicesDir}/${udid(index)}/data`,
+                dataPath: join(devicesDir, udid(index), "data"),
                 name: entry.name,
                 state: "Shutdown",
                 udid: udid(index),
@@ -533,11 +535,11 @@ describe("IosSimctlDriver device set", () => {
       const filesystem = new MemoryFilesystem();
       const marked = [instanceId, undefined, "other"] as const;
       for (const [index, udid] of udids.entries()) {
-        await filesystem.mkdirp(`${devicesDir}/${udid}`);
+        await filesystem.mkdirp(join(devicesDir, udid));
         const owner = marked[index];
         if (owner !== undefined) {
           await filesystem.writeFileAtomic(
-            `${devicesDir}/${udid}/simlock-mark.json`,
+            join(devicesDir, udid, "simlock-mark.json"),
             JSON.stringify({ instanceId: owner, token: "t" }),
           );
         }

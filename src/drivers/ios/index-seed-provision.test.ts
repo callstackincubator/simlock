@@ -94,7 +94,7 @@ describe("IosSimctlDriver", () => {
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
     await plantLanguageSettings(filesystem);
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await filesystem.mkdirp(join(deviceRoot, copyUdid, "data"));
 
     await expect(driver.provision(spec)).resolves.toEqual({
       address: driverData.udid,
@@ -172,7 +172,7 @@ describe("IosSimctlDriver", () => {
         logger,
       );
       for (const udid of [createdUdid, copiedUdid, laterUdid]) {
-        await filesystem.mkdirp(`${deviceRoot}/${udid}/data`);
+        await filesystem.mkdirp(join(deviceRoot, udid, "data"));
       }
 
       await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: copiedUdid });
@@ -239,9 +239,12 @@ describe("IosSimctlDriver", () => {
           onSpawn: () => {
             clock.advance(250);
             void filesystem
-              .mkdirp(`${deviceRoot}/${copyUdid}/data`)
+              .mkdirp(join(deviceRoot, copyUdid, "data"))
               .then(() =>
-                filesystem.writeFileAtomic(`${deviceRoot}/${copyUdid}/data/fresh.txt`, "fresh"),
+                filesystem.writeFileAtomic(
+                  join(deviceRoot, copyUdid, "data", "fresh.txt"),
+                  "fresh",
+                ),
               );
           },
           result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
@@ -251,7 +254,7 @@ describe("IosSimctlDriver", () => {
       const driver = await createDriver(runner, clock, filesystem, database, logger, undefined, {
         config: { simulator: { audio: true, createTimeoutMs: 120_000, headless: true } },
       });
-      const sourceData = `${sourcesSetPath}/${baseline ? sourceUdid : seedUdid}/data`;
+      const sourceData = join(sourcesSetPath, baseline ? sourceUdid : seedUdid, "data");
       await filesystem.writeFileAtomic(`${sourceData}/kept.txt`, "source data");
 
       await expect(
@@ -264,12 +267,12 @@ describe("IosSimctlDriver", () => {
       expect(runner.calls.map((call) => call.args[3])).toEqual(
         baseline ? ["list", "list", "create"] : ["list", "create"],
       );
-      expect(await filesystem.readFile(`${deviceRoot}/${copyUdid}/data/kept.txt`)).toBe(
+      expect(await filesystem.readFile(join(deviceRoot, copyUdid, "data", "kept.txt"))).toBe(
         "source data",
       );
-      expect(await filesystem.exists(`${deviceRoot}/${copyUdid}/data/fresh.txt`)).toBe(false);
+      expect(await filesystem.exists(join(deviceRoot, copyUdid, "data", "fresh.txt"))).toBe(false);
       expect(clones).toEqual([
-        { from: sourceData, to: `${deviceRoot}/${copyUdid}/data`, timeoutMs: 120_000 },
+        { from: sourceData, to: join(deviceRoot, copyUdid, "data"), timeoutMs: 120_000 },
       ]);
       expect(logger.debugs.filter((line) => line.startsWith("copied "))).toEqual([
         `copied ${copyUdid} in 250 ms by fast copy`,
@@ -298,7 +301,7 @@ describe("IosSimctlDriver", () => {
       { match: sourcesSimctl("delete", seedUdid) },
     ]);
     const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await filesystem.mkdirp(join(deviceRoot, copyUdid, "data"));
     await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
     const [listed] = await driver.listSources();
 
@@ -383,9 +386,9 @@ describe("IosSimctlDriver", () => {
         logger,
       );
       for (const udid of [createdUdid, copiedUdid]) {
-        await filesystem.mkdirp(`${deviceRoot}/${udid}/data`);
+        await filesystem.mkdirp(join(deviceRoot, udid, "data"));
       }
-      await filesystem.rm(`${deviceRoot}/${createdUdid}/data`);
+      await filesystem.rm(join(deviceRoot, createdUdid, "data"));
 
       await expect(driver.provision(spec)).resolves.toMatchObject({
         deviceId: fallback ? copiedUdid : createdUdid,
@@ -395,7 +398,7 @@ describe("IosSimctlDriver", () => {
       expect(logger.warnings).toEqual(
         fallback
           ? [
-              `fast copy failed (clone of ${sourcesSetPath}/${seedUdid}/data failed); copying with simctl clone until the daemon restarts`,
+              `fast copy failed (clone of ${join(sourcesSetPath, seedUdid, "data")} failed); copying with simctl clone until the daemon restarts`,
             ]
           : [],
       );
@@ -458,7 +461,7 @@ describe("IosSimctlDriver", () => {
     await plantManagedDevice(filesystem);
     await plantSeedClone(filesystem);
     await plantLanguageSettings(filesystem);
-    await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
+    await filesystem.mkdirp(join(deviceRoot, copyUdid, "data"));
     const clones = (): number =>
       runner.calls.filter((call) => call.args[3] === "create" && call.args[4] === driverData.name)
         .length;
@@ -670,7 +673,7 @@ describe("IosSimctlDriver", () => {
       await vi.waitFor(() => expect(answer).toBeDefined());
       clock.advance(30_000);
       const failure = await call;
-      await filesystem.mkdirp(`${devicesDir}/${lateUdid}/data`);
+      await filesystem.mkdirp(join(devicesDir, lateUdid, "data"));
       answer?.({ code: 0, stderr: "", stdout: `${lateUdid}\n` });
       for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
 

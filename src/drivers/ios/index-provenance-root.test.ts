@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
 import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../../core/index.js";
 import { ScriptedProcessRunner, MemoryFilesystem, FakeClock } from "../../ports/index.js";
@@ -35,9 +35,9 @@ const listDevicesFixture = readFileSync(
   "utf8",
 );
 
-const durableMarkPath = `${deviceRoot}/${driverData.udid}/simlock-mark.json`;
+const durableMarkPath = join(deviceRoot, driverData.udid, "simlock-mark.json");
 
-const erasableMarkPath = `${dataPath}/simlock-mark.json`;
+const erasableMarkPath = join(dataPath, "simlock-mark.json");
 
 /**
  * why: The one global invariant, asserted over everything every test in this file recorded
@@ -129,7 +129,7 @@ describe("IosSimctlDriver", () => {
       },
     ]);
     const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
-    await filesystem.mkdirp(`${deviceRoot}/${driverData.udid}/data`);
+    await filesystem.mkdirp(join(deviceRoot, driverData.udid, "data"));
     await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
     await expect(driver.provision(spec)).rejects.toThrow(
@@ -244,7 +244,7 @@ describe("IosSimctlDriver", () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(deviceRoot);
     await filesystem.writeFileAtomic(
-      `${deviceRoot}/${OWNED_ROOT_MARKER_FILE}`,
+      join(deviceRoot, OWNED_ROOT_MARKER_FILE),
       JSON.stringify({
         instanceId: "someone-else",
         owner: "simlock",
