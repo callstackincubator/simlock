@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { memorySourceDatabase } from "./testing.js";
-import { plantManagedDevice } from "./test-slim.js";
+import { driverData, plantManagedDevice } from "./test-slim.js";
 import {
   RecordingLogger,
+  copyCreate,
   createDriver,
   listFixture,
   listInvocation,
   plantLanguageSettings,
   plantSeedClone,
+  seededDatabase,
+  sourcesSimctl,
   spec,
   throwawaySeedSteps,
+  throwawayUdid,
 } from "./test-index.js";
 
 const listed = { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } };
@@ -44,6 +48,25 @@ interface MadeSeed {
 }
 
 /** why: the make runs on a fake clock moved 250 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
+async function drive(
+  state: MadeSeed["state"],
+  clock: FakeClock,
+  filesystem: UnreadableSettings,
+  at: Readonly<Record<number, readonly Plant[]>>,
+): Promise<void> {
+  for (const plant of at[0] ?? []) await apply(filesystem, plant);
+  for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
+    // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (state.state !== "pending") break;
+    for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
+    clock.advance(250);
+  }
+}
+
+/** why: a seed made as a lease or `simlock seed` makes it, on a fake clock moved 250 ms at a time; what a time plants is in place before the clock reaches it, so the read at that time sees it. */
 async function makeSeed(
   at: Readonly<Record<number, readonly Plant[]>>,
   plantAtShutdown: readonly Plant[] = [],
@@ -72,16 +95,7 @@ async function makeSeed(
   const driver = await createDriver(runner, clock, filesystem, database, logger);
 
   const state = promiseState(driver.ensureSeed?.(spec) as Promise<unknown>);
-  for (const plant of at[0] ?? []) await apply(filesystem, plant);
-  for (let step = 0; step < 100 && state.state === "pending"; step += 1) {
-    // why: the make's steps and its read run on the event loop, so each turn of time lets them all settle before the clock moves.
-    for (let turn = 0; turn < 20; turn += 1) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-    if (state.state !== "pending") break;
-    for (const plant of at[clock.now() + 250] ?? []) await apply(filesystem, plant);
-    clock.advance(250);
-  }
+  await drive(state, clock, filesystem, at);
   return { clock, database, logger, shutdownTimes, state };
 }
 
@@ -153,6 +167,108 @@ describe("IosSimctlDriver seed make, language settings", () => {
       expect(made.logger.warnings, name).toEqual([
         "the first boot of seed device-1 did not save its language settings in 20000 ms; its copies boot slower, and the next lease of its kind makes the seed again",
       ]);
+    }
+  });
+
+  it("a provision of a kind whose ready quick seed has 0 makes the seed again as a first make does, saving 1 or 2, and copies a seed with 2, 1 or null, a settled one and a baseline", async () => {
+    const staleUdid = "00000000-0000-0000-0000-0000000000cc";
+    const lineage = ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"];
+    const remadeLineage = [throwawayUdid.toUpperCase()];
+    const plantedId = `planted-${staleUdid}-${driverData.runtimeId}`;
+    const slower =
+      "the first boot of seed device-1 did not save its language settings in 20000 ms; its copies boot slower";
+    const cases: readonly {
+      readonly name: string;
+      readonly planted: Parameters<typeof seededDatabase>[0];
+      readonly key?: boolean;
+      readonly remade: boolean;
+      readonly rows: readonly Record<string, unknown>[];
+      readonly warnings?: readonly string[];
+    }[] = [
+      {
+        name: "quick, 0, the new make finds the key",
+        planted: { languageSettings: 0 },
+        key: true,
+        remade: true,
+        rows: [{ kind: "seed", language_settings: 1, source_id: "device-1" }],
+      },
+      {
+        name: "quick, 0, the new make does not",
+        planted: { languageSettings: 0 },
+        remade: true,
+        rows: [{ kind: "seed", language_settings: 2, source_id: "device-1" }],
+        warnings: [slower],
+      },
+      {
+        name: "quick, 2",
+        planted: { languageSettings: 2 },
+        remade: false,
+        rows: [{ kind: "seed", language_settings: 2, source_id: plantedId }],
+      },
+      {
+        name: "quick, 1",
+        planted: { languageSettings: 1 },
+        remade: false,
+        rows: [{ kind: "seed", language_settings: 1, source_id: plantedId }],
+      },
+      {
+        name: "quick, null",
+        planted: {},
+        remade: false,
+        rows: [{ kind: "seed", language_settings: null, source_id: plantedId }],
+      },
+      {
+        name: "settled, null",
+        planted: { settled: true },
+        remade: false,
+        rows: [{ kind: "seed", language_settings: null, source_id: plantedId }],
+      },
+      {
+        name: "a baseline, null",
+        planted: { kind: "baseline" },
+        remade: false,
+        rows: [{ kind: "baseline", language_settings: null, source_id: plantedId }],
+      },
+    ];
+    for (const { name, planted, key, remade, rows, warnings } of cases) {
+      const baseline = planted?.kind === "baseline";
+      const database = await seededDatabase({ lineage, udid: staleUdid, ...planted });
+      const clock = new FakeClock();
+      const runner = new ScriptedProcessRunner([
+        ...Array.from({ length: baseline ? 2 : 1 }, () => listed),
+        ...(remade
+          ? [
+              { match: sourcesSimctl("shutdown", staleUdid) },
+              { match: sourcesSimctl("delete", staleUdid) },
+              ...throwawaySeedSteps(),
+            ]
+          : []),
+        {
+          match: copyCreate(),
+          result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
+        },
+      ]);
+      const filesystem = new UnreadableSettings();
+      await plantManagedDevice(filesystem);
+      const logger = new RecordingLogger();
+      const driver = await createDriver(runner, clock, filesystem, database, logger);
+      await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
+
+      const provision = driver.provision(spec, baseline ? { source: plantedId } : undefined);
+      const state = promiseState(provision);
+      await drive(state, clock, filesystem, key === true ? { 0: ["key"] } : {});
+
+      expect(state.state, `${name}: the provision ended`).toBe("fulfilled");
+      const device = await provision;
+      expect(
+        (device.driverData as { lineage?: readonly string[] }).lineage,
+        `${name}: the copy is of the ${remade ? "new" : "planted"} source`,
+      ).toEqual(remade ? remadeLineage : lineage);
+      expect(
+        database.prepare("SELECT source_id, kind, language_settings FROM ios_source_data").all(),
+        name,
+      ).toEqual(rows);
+      expect(logger.warnings, name).toEqual(warnings ?? []);
     }
   });
 });

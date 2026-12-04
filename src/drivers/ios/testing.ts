@@ -19,6 +19,8 @@ export interface PlantedSource {
   readonly keepsDatabase?: boolean;
   /** why: a seed saved after a copy of it settled (ADR 0090); absent is a quick seed. */
   readonly settled?: boolean;
+  /** why: what the seed's make saw of its first boot's language settings; absent is a row with no such state (null). */
+  readonly languageSettings?: 0 | 1 | 2;
   /** why: the plain leases already copied from this seed (ADR 0090). */
   readonly leases?: number;
   /** why: the row of a settle, or of the quick seed it retired, names the other seed (ADR 0090). */
@@ -61,6 +63,9 @@ export function plantSource(database: SqliteDatabase, source: PlantedSource): Sq
       files: source.files ?? [],
       lineage: source.lineage === null ? undefined : (source.lineage ?? []),
       savedWithoutLineage: source.savedWithoutLineage ?? false,
+      ...(source.languageSettings === undefined
+        ? {}
+        : { languageSettings: source.languageSettings }),
     });
   }
   markUsed(database, sourceId, source);

@@ -105,7 +105,14 @@ export async function seededDatabase(
   seed: Partial<
     Pick<
       PlantedSource,
-      "files" | "keepsDatabase" | "kind" | "lineage" | "runtimeBuild" | "settled" | "udid"
+      | "files"
+      | "keepsDatabase"
+      | "kind"
+      | "languageSettings"
+      | "lineage"
+      | "runtimeBuild"
+      | "settled"
+      | "udid"
     >
   > = {},
 ): Promise<SqliteDatabase> {
