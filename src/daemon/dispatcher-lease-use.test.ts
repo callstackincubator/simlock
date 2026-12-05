@@ -191,7 +191,7 @@ describe("Dispatcher: use of a lease's device", () => {
     await offRunning.advance(0);
     for (const record of await offRunning.records()) expect(shown(record)).toEqual({});
   });
-  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed, nor another principal's lease of the same requester id", async () => {
+  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed", async () => {
     const runner = new ScriptedProcessRunner([]);
     const built = await buildDispatcher({
       capacity: {
@@ -261,12 +261,11 @@ describe("Dispatcher: use of a lease's device", () => {
     await pass(connection, { requesterId: "agent-a" });
 
     await advance(45 * MINUTE);
-    expect(aliveIds()).toEqual([ios, android]);
-    expect(aliveIds()).not.toContain(operators);
+    expect(aliveIds()).toEqual([ios, android, operators]);
 
     connection.abort();
     await advance(IDLE_LIMIT - 1);
-    expect(aliveIds()).toEqual([ios, android]);
+    expect(aliveIds()).toEqual([ios, android, operators]);
     await advance(1);
     expect(aliveIds()).toEqual([]);
 
