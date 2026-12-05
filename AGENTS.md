@@ -51,6 +51,7 @@ what it names.
 | Review protocol                   | [REVIEW.md](docs/internal/REVIEW.md)                                             |
 | Business events                   | [EVENTS.md](docs/internal/EVENTS.md) (with rationale)                            |
 | Post-v1 ideas (not unless asked)  | [IDEAS.md](docs/internal/IDEAS.md)                                               |
+| Facts earlier sessions wrote down | `.agents/memory/` (a hook lists them when a session starts)                      |
 | Agents and briefs                 | `.claude/agents/`, briefs in `.agents/briefs/`                                   |
 
 ## Docs

@@ -7,6 +7,8 @@
 //                    `docs/internal/agent-rules/always-in-scope.md`, read from that checkout
 //   skills           one line per skill that holds the steps for the path (`skillsFor` in
 //                    skill-paths.mjs), the first time the agent edits such a path
+//   notes            the text of each note under `.agents/memory/` of that checkout whose `paths`
+//                    match the file (`notesFor` in notes.mjs)
 //
 // A file in no checkout (a scratchpad, a temporary directory) sends nothing: the checkout is the
 // nearest folder above the file that holds the always-in-scope rule file. The agents that change
@@ -15,13 +17,19 @@
 // implementer run opened the file in the five weeks before this hook, by design. The line names
 // the skill's file too, for an agent that has no Skill tool.
 //
+// Claude Code moves a hook's text over 10,000 characters to a file and shows only a preview, so
+// one call's text stays under LIMIT: a note that does not fit comes with the agent's next edit of
+// a matching file.
+//
 // State lives in $TMPDIR/claude-edits-<session>[-<agent>].json.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { notesFor } from "./notes.mjs";
 import { skillsFor } from "./skill-paths.mjs";
 
+const LIMIT = 9_500;
 const RULES = "docs/internal/agent-rules/always-in-scope.md";
 const NO_SEND_AGENTS = new Set([
   "reviewer",
@@ -55,7 +63,7 @@ const key = [input.session_id, input.agent_id]
   .join("-")
   .replace(/[^\w-]/g, "_");
 const stateFile = path.join(os.tmpdir(), `claude-edits-${key}.json`);
-let state = { rules: false, skills: [] };
+let state = { rules: false, skills: [], notes: [] };
 try {
   state = { ...state, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
 } catch {}
@@ -75,6 +83,17 @@ if (!state.rules && !RULES_IN_DEFINITION.has(input.agent_type)) {
     `${RULES}, what any change includes without being asked:\n\n` +
       fs.readFileSync(path.join(root, RULES), "utf8"),
   );
+}
+let used = pieces.join("\n\n").length;
+for (const note of notesFor(root, relative)) {
+  if (state.notes.includes(note.slug)) continue;
+  const piece =
+    `Note ${note.file} (${note.fields.date}), which an earlier session left for this path:\n\n` +
+    note.body.trim();
+  if (used + piece.length > LIMIT) continue;
+  used += piece.length;
+  state.notes.push(note.slug);
+  pieces.push(piece);
 }
 if (pieces.length === 0) process.exit(0);
 fs.writeFileSync(stateFile, JSON.stringify(state));
