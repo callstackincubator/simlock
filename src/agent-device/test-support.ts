@@ -77,6 +77,7 @@ export interface SetUpOptions {
   readonly drivers?: (clock: FakeClock) => FakeDriver[];
   readonly enabled?: boolean | "unset";
   readonly endWaitMs?: number;
+  readonly idleAfterMs?: number;
   readonly gatewayMode?: boolean;
   readonly maxRunning?: number;
   readonly slowStart?: boolean;
@@ -187,6 +188,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
           defaultTtlMs,
           maxTtlMs,
           ...(options.endWaitMs === undefined ? {} : { endWaitMs: options.endWaitMs }),
+          ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
         },
       },
       ...(options.gatewayMode === true ? { role: "gateway" as const } : {}),

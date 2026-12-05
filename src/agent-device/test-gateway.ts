@@ -139,6 +139,7 @@ export interface SetUpOptions {
   readonly leaseTtlCapMs?: number;
   readonly maxTtlMs?: number;
   readonly defaultTtlMs?: number;
+  readonly idleAfterMs?: number;
   readonly workers?: readonly WorkerSpec[];
 }
 
@@ -272,7 +273,11 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
                 },
               }
             : { http: { enabled: true, host: "127.0.0.1", port: directPort } }),
-          lease: { defaultTtlMs, maxTtlMs: workerMaxTtlMs },
+          lease: {
+            defaultTtlMs,
+            maxTtlMs: workerMaxTtlMs,
+            ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
+          },
         },
         dataDirectory: workerDirectory,
         deviceDataTables: fakeDeviceDataTables,
