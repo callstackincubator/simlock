@@ -261,8 +261,15 @@ describe("CLI: commands in remote mode", () => {
     ]);
 
     const noId = { SIMLOCK_TOKEN: "slk_t", SIMLOCK_URL: URL };
+    // why: the idle limit is on (an idleDeadline), yet a remote lease's passthrough holds it by lease id, so only the requester notice prints.
     const unnamedRequester = await remote(["lease", "--platform", "ios", "--detach"], {
       env: noId,
+      answers: {
+        "lease.request": () => ({
+          ...detachedGrant,
+          lease: { ...detachedGrant.lease, idleDeadline: 1_800_000 },
+        }),
+      },
     });
     const notices = unnamedRequester.output.stderr.split("\n").filter((line) => line !== "");
     expect(notices).toEqual([
