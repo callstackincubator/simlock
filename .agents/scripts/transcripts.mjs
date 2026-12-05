@@ -77,16 +77,10 @@ export function runOf(file) {
   };
 }
 
-// why: one API message is written as several records with the same id; its blocks count once.
+// why: one API message is written as several records with the same id, and since November 2026
+// each record holds one block of it, so a message's first record is not the whole message.
 function assistantBlocks(records) {
-  const seen = new Set();
-  const blocks = [];
-  for (const r of records) {
-    if (r.type !== "assistant" || !r.message?.id || seen.has(r.message.id)) continue;
-    seen.add(r.message.id);
-    blocks.push(...(r.message.content ?? []));
-  }
-  return blocks;
+  return records.filter((r) => r.type === "assistant").flatMap((r) => r.message?.content ?? []);
 }
 
 // why: a tool result that quotes a command record is a `tool_result` block, which is not read.
