@@ -5,9 +5,9 @@ agents.
 
 ## Every change
 
-- Before the first edit, read
-  [always-in-scope.md](docs/internal/agent-rules/always-in-scope.md): what
-  any change includes without being asked. The other files under
+- [always-in-scope.md](docs/internal/agent-rules/always-in-scope.md) is
+  what any change includes without being asked. A hook sends it with your
+  first edit; read it then if none did. The other files under
   [docs/internal/agent-rules/](docs/internal/agent-rules/) bind every
   change too, but open one only when your task's instructions, a brief or
   a finding name it.

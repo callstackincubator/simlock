@@ -209,7 +209,7 @@ weeks' rejected findings, to read when a review's confirmation rate drops. `deli
 <date>` prints the per-PR counters the process review judges delivery
 changes by (CI lines sent to fix runs, stack syncs, empty builds, fix runs
 that changed nothing, tests per Tests line), and `instruction-reads.mjs`
-how often each role opens each rule, brief and manual; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
+how often each role opens each rule, brief and manual, loads each skill, and edits a skill's paths without it; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
 Weekly routines keep the suite and the reviews in shape: `harden-tests`,

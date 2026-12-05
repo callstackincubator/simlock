@@ -107,4 +107,7 @@ grounds for rejecting a change even if the prose reads well.
     that module's manual, and the skill names the section. A skill copies
     no rule in full and no value (rule 8). No doc lists the skills: the
     harness shows an agent each one's description, and a second list
-    would only drift from it. `src/skills.repo.test.ts` holds the shape.
+    would only drift from it. `.agents/skills` is a link to the same
+    folder, for a harness that reads skills there. For the paths in
+    `.agents/scripts/skill-paths.mjs`, a hook names the skill to an agent
+    that edits one. `src/skills.repo.test.ts` holds the shape.
