@@ -11,8 +11,10 @@ const EVENT_FILES =
 // why: an ADR is in SURFACE_PATHS because a person reads it, not because a user meets it.
 const SURFACE = SURFACE_PATHS.filter(([what]) => what !== "an ADR").map(([, pattern]) => pattern);
 
+const TEST = /\.(?:test|spec)\.tsx?$/;
+
 const SKILL_PATHS = [
-  ["write-tests", "a test file", (p) => /\.(?:test|spec)\.tsx?$/.test(p)],
+  ["write-tests", "a test file", (p) => TEST.test(p)],
   ["run-slow-lane", "a slow-lane test", (p) => /^e2e\/slow-[^/]*\.test\.ts$/.test(p)],
   ["add-event", "part of the event catalog", (p) => EVENT_FILES.test(p)],
   [
@@ -20,6 +22,27 @@ const SKILL_PATHS = [
     "a public surface file",
     (p) => !EVENT_FILES.test(p) && SURFACE.some((pattern) => pattern.test(p)),
   ],
+  [
+    "console-design",
+    "part of the console's look",
+    (p) =>
+      p === "docs/internal/DESIGN.md" ||
+      (/^ui\/src\/(?:ds|screens)\/.+\.(?:css|tsx)$/.test(p) && !TEST.test(p)),
+  ],
+  [
+    "brand-visuals",
+    "a brand visual",
+    (p) =>
+      p === "docs/internal/BRAND.md" ||
+      p === "website/og/og.html" ||
+      /^website\/src\/(?!content\/)/.test(p),
+  ],
+  [
+    "vendor-third-party-code",
+    "third-party code this repository carries",
+    (p) => p === "docs/internal/VENDORED-CODE.md" || p.startsWith("vendor/"),
+  ],
+  ["write-adr", "an architecture decision record", (p) => /^docs\/internal\/adr\/.+\.md$/.test(p)],
 ];
 
 export function skillsFor(path) {
