@@ -33,7 +33,7 @@ The **grant** names the lease id, the deadline, the device, and the environment 
 
 ## Time to live and renewing
 
-Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, unless someone renews it first. Renewing keeps a lease alive only while its device is used: the worker also ends a lease whose device goes unused (see [The idle limit](#the-idle-limit)).
+Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, unless someone renews it first. Renewing keeps a lease alive. If the operator sets `lease.idleAfterMs`, the worker also ends a lease whose device goes unused for that long (see [The idle limit](#the-idle-limit)).
 
 | | Default | Key |
 | --- | --- | --- |
