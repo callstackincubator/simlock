@@ -26,11 +26,12 @@ const quoted = (text: string) =>
     type: "user",
     message: { content: [{ type: "tool_result", content: [{ type: "text", text }] }] },
   });
-const called = (name: string, input: Record<string, unknown>) =>
+const block = (name: string, input: Record<string, unknown>, id: string) =>
   JSON.stringify({
     type: "assistant",
-    message: { id: `m${nextId++}`, content: [{ type: "tool_use", name, input }] },
+    message: { id: "one-message", content: [{ type: "tool_use", id, name, input }] },
   });
+const called = (name: string, input: Record<string, unknown>) => block(name, input, `t${nextId++}`);
 const command = (name: string) => `<command-name>${name}</command-name>`;
 
 function reads(transcripts: Record<string, string[]>, ...args: string[]): string {
@@ -130,6 +131,22 @@ describe("instruction-reads.mjs", () => {
       ),
     );
     expect(out).toContain("| add-event | 1/1 | 0 | 0 |");
+  });
+
+  it("counts every tool call of an API message that is written as one record per block", () => {
+    const out = reads({
+      "a/s1.jsonl": [
+        said(TAG),
+        block("Bash", { command: "cat docs/internal/agent-rules/testing.md" }, "t-a"),
+        block("Bash", { command: "cat docs/internal/agent-rules/coding.md" }, "t-b"),
+        block("Edit", { file_path: `${CWD}/src/a.test.ts` }, "t-c"),
+        block("Skill", { skill: "write-tests" }, "t-d"),
+      ],
+    });
+
+    expect(out).toContain("| docs/internal/agent-rules/coding.md | 1/1 |");
+    expect(out).toContain("| docs/internal/agent-rules/testing.md | 1/1 |");
+    expect(out).toContain("| write-tests | 1/1 | 1 | 0 |");
   });
 
   it("says so when no run matches", () => {
