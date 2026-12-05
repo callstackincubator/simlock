@@ -36,6 +36,20 @@ describe("the tests agents run", () => {
     expect(testsAgentsRun(".claude/skills/write-tests/SKILL.md")).toBe(rules);
   });
 
+  it("are the commands the root guide names, and it names no other", () => {
+    const rules = testsAgentsRun("docs/internal/agent-rules/toolchain.md");
+    const bullet = /^- Run only the tests[\s\S]*?(?=^- |^## )/m.exec(read("AGENTS.md"))?.[0] ?? "";
+
+    const named = [...bullet.replace(/\s+/g, " ").matchAll(/`(pnpm [^`]+)`/g)].map(
+      (m) => m[1] ?? "",
+    );
+
+    expect(named).toEqual(["pnpm exec vitest run --project unit <files>", "pnpm typecheck"]);
+    expect(
+      named.filter((command) => !rules.includes(`\`${command.replace("<files>", "<file>")}\``)),
+    ).toEqual([]);
+  });
+
   it.each(["implementer", "bug-triager"])(
     "reach the %s through the write-tests skill its definition loads at start",
     (agent) => {

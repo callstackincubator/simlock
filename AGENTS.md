@@ -14,9 +14,13 @@ agents.
 - Touching `src/` or `ui/`: read the `AGENTS.md` of every module directory
   on the path (a hook sends each one the first time a call names a file
   there). A change that makes a manual false fixes it.
-- Of the project's tests and checks, run only those under "Tests agents
-  run" in [toolchain.md](docs/internal/agent-rules/toolchain.md). The
-  hooks and CI run every other one.
+- Run only the tests under "Tests agents run" in
+  [toolchain.md](docs/internal/agent-rules/toolchain.md). The usual ones:
+  the test files of what you changed, with
+  `pnpm exec vitest run --project unit <files>`, and `pnpm typecheck`.
+  Never run lint, the formatter, Fallow, the dependency rules, `tsc` or
+  the whole suite by hand: the commit hook, the push hook and CI run
+  them. When you may not commit, they stay unrun; say so.
 - Accepted ADRs under [docs/internal/adr/](docs/internal/adr/) bind; one
   marked _Accepted — not yet implemented_ is the target: build toward it,
   and never "fix" docs that describe it (ADRs 0004, 0005) back to today's
