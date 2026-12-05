@@ -247,7 +247,7 @@ describe("CLI: admin credential resolution (ADR 0003 §5)", () => {
     expect(grant.role).toBe("admin");
     // why: Provisioning progress pushes are expected noise on stderr; the agent-fallback notice is
     // the thing that must be absent.
-    expect(output.stderr).not.toContain("notice");
+    expect(output.stderr).not.toContain("admin credential unavailable");
   });
 
   it("daemon start reports the config error and launches nothing when config.json is invalid", async () => {
