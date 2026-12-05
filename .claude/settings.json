@@ -1,4 +1,5 @@
 {
+  "autoMemoryEnabled": false,
   "skillListingBudgetFraction": 0.03,
   "permissions": {
     "allow": [
@@ -152,6 +153,10 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/checkout-age.mjs"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/notes.mjs"
           }
         ]
       }

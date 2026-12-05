@@ -42,6 +42,7 @@ const SKILL_PATHS = [
     "third-party code this repository carries",
     (p) => p === "docs/internal/VENDORED-CODE.md" || p.startsWith("vendor/"),
   ],
+  ["remember", "a note for later sessions", (p) => /^\.agents\/memory\/.+\.md$/.test(p)],
   ["write-adr", "an architecture decision record", (p) => /^docs\/internal\/adr\/.+\.md$/.test(p)],
 ];
 

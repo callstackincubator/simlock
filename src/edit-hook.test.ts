@@ -17,6 +17,14 @@ function checkout(): string {
   return root;
 }
 
+function note(repo: string, name: string, paths: string, body: string): void {
+  mkdirSync(join(repo, ".agents/memory"), { recursive: true });
+  writeFileSync(
+    join(repo, ".agents/memory", `${name}.md`),
+    `---\nname: ${name}\ndescription: About ${name}.\ndate: 2026-12-05\n${paths}---\n\n${body}\n`,
+  );
+}
+
 function state(): string {
   return mkdtempSync(join(tmpdir(), "edit-hook-"));
 }
@@ -90,6 +98,7 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/VENDORED-CODE.md", ["vendor-third-party-code"]],
     ["docs/internal/adr/0001-a.md", ["write-adr"]],
     ["docs/internal/adr/README.md", ["write-adr"]],
+    [".agents/memory/a-fact.md", ["remember"]],
     ["src/core/lease.ts", []],
   ])("names for %s the skills %j, with where to read each", (file, skills) => {
     const dir = state();
@@ -115,6 +124,41 @@ describe("edit-hook.mjs", () => {
     expect(skillsNamed(edit(dir, repo, "src/b.test.ts", { agent_id: "a1" }))).toEqual([
       "write-tests",
     ]);
+  });
+
+  it("sends a note with the first edit of a file its paths match, once, and never a note that has no paths", () => {
+    const dir = state();
+    const repo = checkout();
+    note(repo, "boot", "paths: src/drivers/**, e2e/slow-*.test.ts, **/NOTICE.md\n", "BOOT FACT");
+    note(repo, "listed", "", "LISTED FACT");
+    edit(dir, repo, "README.md");
+
+    expect(edit(dir, repo, "src/drivers/README.md")).toBe(
+      "Note .agents/memory/boot.md (2026-12-05), which an earlier session left for this path:\n\nBOOT FACT",
+    );
+    expect(edit(dir, repo, "src/drivers/ios/boot.ts")).toBe("");
+    expect(edit(dir, repo, "src/driver-registry/index.ts")).toBe("");
+    expect(edit(dir, repo, "e2e/slow-a/b.test.ts", { agent_id: "a0" })).not.toContain("BOOT FACT");
+    expect(edit(dir, repo, "NOTICE.md", { agent_id: "a2" })).toContain("BOOT FACT");
+    expect(edit(dir, repo, "vendor/x/NOTICE.md", { agent_id: "a3" })).toContain("BOOT FACT");
+    expect(edit(dir, repo, "e2e/slow-a.test.ts", { agent_id: "a1" })).toContain("BOOT FACT");
+  });
+
+  it("keeps one call under the size the harness shows whole: a note that does not fit comes with the next matching edit", () => {
+    const dir = state();
+    const repo = checkout();
+    note(repo, "a", "paths: docs/**\n", `A ${"x".repeat(5_000)}`);
+    note(repo, "b", "paths: docs/*.md\n", `B ${"y".repeat(5_000)}`);
+
+    const first = edit(dir, repo, "docs/one.md");
+    const second = edit(dir, repo, "docs/two.md");
+
+    expect(first).toContain("1. THE RULES");
+    expect(first).toContain("A xxx");
+    expect(first).not.toContain("B yyy");
+    expect(first.length).toBeLessThan(10_000);
+    expect(second).toMatch(/^Note \.agents\/memory\/b\.md .*\n\nB yyy/);
+    expect(edit(dir, repo, "docs/three.md")).toBe("");
   });
 
   it.each([
@@ -146,6 +190,7 @@ describe("edit-hook.mjs", () => {
       "website/og/og.html",
       "vendor/README.md",
       "docs/internal/adr/README.md",
+      ".agents/memory/a-fact.md",
     ];
 
     const named = paths.flatMap((file) => skillsNamed(edit(dir, REPO_ROOT, file)));
@@ -159,6 +204,7 @@ describe("edit-hook.mjs", () => {
       "brand-visuals",
       "vendor-third-party-code",
       "write-adr",
+      "remember",
     ]);
     expect(
       named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
