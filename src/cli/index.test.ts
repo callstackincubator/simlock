@@ -576,7 +576,11 @@ describe("CLI: exit codes", () => {
   it("a local lease taken under a process requester with the idle limit on prints a notice that a local simctl or adb will not count as use", async () => {
     const lease = async (
       args: readonly string[],
-      options: { readonly requesterIsProcess: boolean; readonly idleDeadline?: number },
+      options: {
+        readonly requesterIsProcess: boolean;
+        readonly idleDeadline?: number;
+        readonly gateway?: true;
+      },
     ) => {
       const output = outputCapture();
       const grant: LeaseGrant = {
@@ -588,6 +592,15 @@ describe("CLI: exit codes", () => {
         output.environmentWith({
           connectAdmin: async () => fakeClient({ requestLease: () => Promise.resolve(grant) }),
           requesterIsProcess: options.requesterIsProcess,
+          ...(options.gateway === undefined
+            ? {}
+            : {
+                daemonHome: {
+                  role: "gateway",
+                  dataDirectory: "/simlock/gateway",
+                  gatewayPresent: true,
+                } as const,
+              }),
         }),
       );
       return output.stderr.split("\n").filter((line) => line.includes("SIMLOCK_AGENT_ID"));
@@ -600,6 +613,9 @@ describe("CLI: exit codes", () => {
       }),
     ]);
     expect(await lease([], { requesterIsProcess: true })).toEqual([]);
+    expect(
+      await lease([], { idleDeadline: 1_800_000, requesterIsProcess: true, gateway: true }),
+    ).toEqual([]);
     expect(await lease([], { idleDeadline: 1_800_000, requesterIsProcess: false })).toEqual([]);
     expect(
       await lease(["--agent-id", "x"], { idleDeadline: 1_800_000, requesterIsProcess: true }),

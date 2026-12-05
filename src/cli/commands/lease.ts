@@ -395,9 +395,10 @@ async function runLease(
     ourLeaseId = grant.lease.id;
     ourLeaseDeadline = grant.lease.ttlDeadline;
     if (!detached) heldLeaseId = grant.lease.id;
-    // why: a local passthrough sends no requester when it is this process (nothing later shares it), so it holds no lease of this requester; a granted idleDeadline means the idle limit is on.
+    // why: a local passthrough sends no requester when it is this process (nothing later shares it), so it holds no lease of this requester; a granted idleDeadline means the idle limit is on. Through a gateway `simctl` is `device.exec`, which holds by lease id, so only a worker needs the notice.
     if (
       environment.remote === undefined &&
+      environment.daemonHome.role === "worker" &&
       values["agent-id"] === undefined &&
       environment.requesterIsProcess === true &&
       grant.lease.idleDeadline !== undefined
