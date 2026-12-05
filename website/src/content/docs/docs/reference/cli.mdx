@@ -87,7 +87,7 @@ A few commands differ in remote mode:
 
 - `simlock simctl` and `simlock adb` always run on the lease's worker, as `device.exec`, also when the farm is a standalone worker. A path in their arguments names a file on the worker; [`simlock files put`](#simlock-files) uploads one.
 - Without `--lease`, `simctl`, `adb` and `rotate` use the one lease whose requester is this command's requester: `SIMLOCK_AGENT_ID`, else the agent session's id, else this process. Another requester's lease on the same token is never picked. With no such lease, or with several, the command is a usage error.
-- `simlock lease` whose requester is this process prints one notice saying that later commands need `SIMLOCK_AGENT_ID` or `--lease`.
+- `simlock lease` whose requester is this process prints one notice saying that later commands need `SIMLOCK_AGENT_ID` or `--lease`. On a worker with the idle limit on, it prints a second one: a local `simctl` or `adb` does not count as use of that lease; set `SIMLOCK_AGENT_ID` or pass `--agent-id` for it to count.
 - `events --since` replays the farm's history; it never reads this machine's `history.db`.
 - `baseline list` and `baseline remove` follow the farm's mode, a worker or a gateway, not this machine's folder.
 

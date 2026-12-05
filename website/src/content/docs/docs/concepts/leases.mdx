@@ -52,7 +52,7 @@ A worker also ends a lease whose device has not been used for `lease.idleAfterMs
 
 These count as use, and each one restarts the clock:
 
-- a command run through Simlock (`device.exec`, and a local `simlock simctl` or `simlock adb`), for as long as it runs;
+- a command run through Simlock (`device.exec`, and a local `simlock simctl` or `simlock adb`), for as long as it runs. A local command counts for every lease of its requester: `SIMLOCK_AGENT_ID`, else the agent session's id. A lease taken with no session id and no `SIMLOCK_AGENT_ID` or `--agent-id` has this process as requester, which no later command shares, so a local `simctl` or `adb` does not count as use of it, and `simlock lease` prints a notice saying so;
 - a rotation, and input sent to the device;
 - the bytes you send through an `emulator` tunnel to an Android emulator's adb port (bytes the device sends back do not count).
 

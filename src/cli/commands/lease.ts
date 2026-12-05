@@ -395,6 +395,17 @@ async function runLease(
     ourLeaseId = grant.lease.id;
     ourLeaseDeadline = grant.lease.ttlDeadline;
     if (!detached) heldLeaseId = grant.lease.id;
+    // why: a local passthrough sends no requester when it is this process (nothing later shares it), so it holds no lease of this requester; a granted idleDeadline means the idle limit is on.
+    if (
+      environment.remote === undefined &&
+      values["agent-id"] === undefined &&
+      environment.requesterIsProcess === true &&
+      grant.lease.idleDeadline !== undefined
+    ) {
+      environment.stderr.write(
+        `${JSON.stringify({ notice: "no SIMLOCK_AGENT_ID or agent session: a local simlock simctl or simlock adb will not count as use of this lease, and the idle limit ends it when nothing else uses it; set SIMLOCK_AGENT_ID, or pass --agent-id, for it to count" })}\n`,
+      );
+    }
     const result = { ...grant, role: client.role };
     if (values["export-env"] === true) writeExportEnv(environment, result);
     else writeResult((value) => environment.stdout.write(value), result);
