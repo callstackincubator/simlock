@@ -150,7 +150,7 @@ describe("DaemonServer", () => {
     const harness = await createHarness({
       clock,
       driver,
-      lease: { defaultTtlMs: 120 * MINUTE, maxTtlMs: 240 * MINUTE },
+      lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs: 30 * MINUTE, maxTtlMs: 240 * MINUTE },
     });
     const caller = await createClient(harness.socketPath);
     await hello(caller);

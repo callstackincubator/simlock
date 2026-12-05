@@ -36,7 +36,7 @@ Ending a lease:
 
 - Every ending goes through `LeaseReleaseCoordinator`: one commit puts the device in `reclaiming`.
 - A closed connection ends no lease.
-- A lease with no use for `lease.idleAfterMs` ends `idle`, renewed or not (ADR 0094).
+- With `lease.idleAfterMs` set, a lease with no use for that long ends `idle`, renewed or not (ADR 0094).
 - Lease-end participants run after that commit, outside the lock, with an `AbortSignal` bounded by `lease.endWaitMs`. Reclaim waits for them.
 - Reclaim deletes a virtual device whatever `lease.identity` says (ADR 0061 §2), and quarantines on failure.
 - A leased physical device read not present for `health.stableObservations` reads ends its lease as `device-lost`, with no reclaim.

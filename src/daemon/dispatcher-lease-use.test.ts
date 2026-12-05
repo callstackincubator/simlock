@@ -132,13 +132,17 @@ describe("Dispatcher: use of a lease's device", () => {
     ).rejects.toBeInstanceOf(UnknownLeaseError);
   });
 
-  it("ends an unused lease at the default idle limit when no lease.idleAfterMs is configured", async () => {
-    const { advance, alive } = await leased(new ScriptedProcessRunner([]), 30_000, undefined, true);
+  it("grants a lease with no idleDeadline and never ends it unused when no lease.idleAfterMs is configured", async () => {
+    const { advance, alive, granted } = await leased(
+      new ScriptedProcessRunner([]),
+      30_000,
+      undefined,
+      true,
+    );
 
-    await advance(30 * MINUTE - 1);
+    expect(granted).not.toHaveProperty("idleDeadline");
+    await advance(60 * MINUTE);
     expect(alive()).toBe(true);
-    await advance(1);
-    expect(alive()).toBe(false);
   });
 
   it("answers every lease record with when the device was last used, when the idle clock ends the lease, and whether a command holds it", async () => {

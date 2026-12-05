@@ -2,6 +2,9 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-27
+- **Amended:** 2026-12-05, by the maintainer's decision (#2127): the idle
+  limit is off by default; the operator opts in with `lease.idleAfterMs`
+  (§3, Consequences, Alternatives).
 - **Feature:** #1899 (request #1553). The key, its default and bounds,
   what counts as use, the end reason, the messages and the record fields
   are in the feature's design tables.
@@ -52,8 +55,9 @@ flowchart LR
    tunnels and lease files do not count. Nothing counts as use without
    acting on the device: there is no call that only resets the idle clock, so a
    renew loop cannot become one.
-3. **The operator sets the limit on the worker, and it is on by default.**
-   A lease request cannot change it. `0` turns it off. A gateway holds no
+3. **The operator sets the limit on the worker, and it is off by default.**
+   The operator turns it on with `lease.idleAfterMs`. A lease request
+   cannot change it. `0` is off, and stays accepted. A gateway holds no
    idle clock: it forwards use to the owning worker as it does today, and
    a lease ends only on the worker's fact (ADR 0005, gateway leases).
 4. **An idle ending is a lease end like any other.** It goes through the
@@ -77,14 +81,14 @@ stateDiagram-v2
 
 ## Consequences
 
-- A forgotten lease frees its device at most one idle limit after its
-  last use, even while its holder renews, unless the daemon restarts in
+- With the limit on, a forgotten lease frees its device at most one idle
+  limit after its last use, even while its holder renews, unless the daemon restarts in
   between (it then gets a full limit again, below).
 - A tool that drives the device without simlock (`xcodebuild test`,
   Detox, Maestro run directly on the UDID) is not seen. Its lease ends at the limit
   while it works. The operator raises the limit or sets `0` for such a
-  worker. Because the limit is on by default, the website's leases page
-  says so.
+  worker. Because the limit is off by default, the website's leases page
+  says the operator turns it on.
 - A long test run started through simlock is safe: it counts until it
   ends. A person who only watches the screen is not.
 - A daemon restart gives every lease a full idle limit again.
@@ -93,9 +97,10 @@ stateDiagram-v2
 
 ## Alternatives considered
 
-- **Off by default.** Changes nothing for anyone, but the forgotten lease
-  is the common case on a worker shared by agents, and few operators
-  would find the key. Rejected by the maintainer.
+- **On by default (30 minutes), the first decision.** The forgotten
+  lease is the common case on a worker shared by agents, and few
+  operators would find the key. Replaced on 2026-12-05 (see Amended): a limit
+  nobody asked for ends leases of tools simlock cannot see.
 - **A request may set its own idle limit.** Adds a field to
   `lease.request`, a flag and an MCP field, and lets an agent opt out of
   the operator's policy. Rejected: the operator owns capacity.

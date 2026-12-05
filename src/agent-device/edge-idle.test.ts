@@ -25,7 +25,7 @@ async function leaseRecord(rig: Rig, n: number): Promise<{ idleDeadline?: number
 
 describe("agent-device commands and the worker's idle clock", () => {
   it("an agent-device command restarts the idle clock and holds it while it runs; a heartbeat does neither", async () => {
-    const rig = await setUp();
+    const rig = await setUp({ idleAfterMs: idleLimitMs });
     await granted(rig, 1, { ttlMs: idleLimitMs });
     const granted1 = rig.clock.now();
 
@@ -86,7 +86,7 @@ describe("an agent-device command on a lease that ended", () => {
   ] as const)(
     "after an end of $ending, the lease's command is answered by $answers",
     async ({ ending, answers }) => {
-      const rig = await setUp();
+      const rig = await setUp({ idleAfterMs: idleLimitMs });
       await endLease(rig, 1, ending);
       const before = rig.fake.rpcRequests("agent_device.command").length;
 

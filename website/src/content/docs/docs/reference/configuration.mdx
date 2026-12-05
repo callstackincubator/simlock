@@ -71,7 +71,7 @@ ignores it, so you can copy one file between a worker and a gateway.
 | `lease.endedIdRetentionMs`              | positive number                        | `86400000` (24 h)  | How long a lease ID a caller chose is refused with `LEASE_ENDED` after its lease ended, counted from the end. A worker keeps its own leases' IDs, a gateway those its workers reported. A gateway forgets an end it never saw. | Both       |
 | `lease.maxRequestRecords`  | positive integer                       | `10000`            | Most lease-request records kept. Over it, the oldest finished record is dropped; a waiting request never is.                                                        | Both       |
 | `lease.endWaitMs`          | positive number, at most `2147483647`  | `600000` (10 min)  | How long the clean-up after a lease waits for add-ons (such as agent-device) to finish with the device. Stopping the daemon and `simlock nuke` do not wait.             | Worker     |
-| `lease.idleAfterMs`        | `0`, or `60000` to `2147483647`        | `1800000` (30 min) | How long a lease's device may go unused before the worker ends the lease with reason `idle`, whatever its holder renews. `0` turns the limit off. See [Leases](/docs/concepts/leases/). | Worker     |
+| `lease.idleAfterMs`        | `0`, or `60000` to `2147483647`        | `0` (off)          | How long a lease's device may go unused before the worker ends the lease with reason `idle`, whatever its holder renews. `0` leaves the limit off. See [Leases](/docs/concepts/leases/). | Worker     |
 
 On a fleet lease the gateway's `lease.defaultTtlMs` and `lease.maxTtlMs` decide the length, and the
 worker's own cap still applies. Keep the gateway's `lease.maxTtlMs` at or below every worker's; the

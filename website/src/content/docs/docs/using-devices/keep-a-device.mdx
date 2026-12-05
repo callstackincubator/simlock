@@ -14,7 +14,7 @@ What a lease is, its TTL, and when Simlock ends one: [Leases](/simlock/docs/conc
 
 ## Before you start
 
-- Renewing keeps a lease alive only while its device is used: a lease whose device goes unused for 30 minutes ends with reason `idle`, even while it renews ([the idle limit](/simlock/docs/concepts/leases)). Closing a connection or killing a process releases nothing, except a held `simlock lease` command (below).
+- Renewing keeps a lease alive. On a worker whose operator set `lease.idleAfterMs`, a lease whose device goes unused for that long ends with reason `idle`, even while it renews ([the idle limit](/simlock/docs/concepts/leases#the-idle-limit)). Closing a connection or killing a process releases nothing, except a held `simlock lease` command (below).
 - The default TTL is 15 minutes, and the longest you can ask for is 4 hours. An operator changes them with `lease.defaultTtlMs` and `lease.maxTtlMs`.
 
 ## Pick how to hold the lease

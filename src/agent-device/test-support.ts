@@ -77,6 +77,7 @@ export interface SetUpOptions {
   readonly drivers?: (clock: FakeClock) => FakeDriver[];
   readonly enabled?: boolean | "unset";
   readonly endWaitMs?: number;
+  readonly idleAfterMs?: number;
   readonly gatewayMode?: boolean;
   readonly maxRunning?: number;
   readonly slowStart?: boolean;
@@ -144,6 +145,17 @@ export function taggedAndroidDriver(clock: FakeClock): FakeDriver {
   });
 }
 
+/** why: only the timings a test names reach the config, so the rest keep their defaults (the idle limit is off unless set). */
+function leaseTimings(options: Pick<SetUpOptions, "endWaitMs" | "idleAfterMs">): {
+  endWaitMs?: number;
+  idleAfterMs?: number;
+} {
+  return {
+    ...(options.endWaitMs === undefined ? {} : { endWaitMs: options.endWaitMs }),
+    ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
+  };
+}
+
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const directory = await mkdtemp(join(tmpdir(), "simlock-agent-device-edge-"));
   temporaryDirectories.push(directory);
@@ -186,7 +198,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
         lease: {
           defaultTtlMs,
           maxTtlMs,
-          ...(options.endWaitMs === undefined ? {} : { endWaitMs: options.endWaitMs }),
+          ...leaseTimings(options),
         },
       },
       ...(options.gatewayMode === true ? { role: "gateway" as const } : {}),
