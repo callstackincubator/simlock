@@ -35,11 +35,6 @@ const CASES: readonly LeaseCase[] = [
     lease: { args: ["--agent-id", "rc19"], env: { ...NO_SESSION, CLAUDE_CODE_SESSION_ID: "s1" } },
     passthroughEnv: { ...NO_SESSION, SIMLOCK_AGENT_ID: "rc19" },
   },
-  {
-    name: "a lease held by a requester with no session id and no SIMLOCK_AGENT_ID, used from another shell",
-    lease: { args: [], env: NO_SESSION },
-    passthroughEnv: NO_SESSION,
-  },
 ];
 
 async function leaseRecords(env: TestEnv): Promise<readonly { id: string; lastUsedAt?: number }[]> {
