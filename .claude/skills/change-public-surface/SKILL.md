@@ -86,14 +86,24 @@ code cannot say.
 
 ## 6. Run
 
-- The test files of the surfaces touched, and `pnpm typecheck`.
+Run these, and no other check:
+
+- The test files of what you changed and of each surface that publishes
+  it (step 4), by their paths in one call:
+  `pnpm exec vitest run --project unit <files>`. Not `pnpm test:changed`:
+  a contract or config file is imported by most of the code, so it runs
+  most of the suite, which is CI's to run.
+- `pnpm typecheck`.
 - When the diff touches `website/`, `src/http/`, `src/contract/`,
   `src/modules/` or a module's `definition.ts`: the website build and its
-  HTTP API check.
-- When a console page's look changes: the console screenshots, and open
-  the pictures the change touched.
+  HTTP API check. The command is the row of that name under "Tests agents
+  run" in `docs/internal/agent-rules/toolchain.md`.
+- When a console page's look changes: the console screenshots, from the
+  same table, and open the pictures the change touched.
 
-The commands are the rows of "Tests agents run" in the `write-tests`
-skill. The push hook then runs `.agents/scripts/docs-surface-check.mjs`
-and `.agents/scripts/protocol-bump-check.mjs`; each prints what it found
-missing.
+Lint, the formatter and Fallow belong to the commit and push hooks, never
+to you ("Checks agents never run" in the same file). The push hook also
+runs `.agents/scripts/docs-surface-check.mjs` and
+`.agents/scripts/protocol-bump-check.mjs`, and each prints what it found
+missing. When you may not commit or push, those checks stay unrun; say so
+in your report rather than running them by hand.
