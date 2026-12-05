@@ -65,9 +65,11 @@ outline <dir> --items exports`, and the Modules table of
    break and the code does not show; a module with no such rule keeps the
    one line. The same sentence is the module's row in the Modules table:
    change both together.
-7. **Fallow.** A file nothing imports statically (an entry point, a
-   dynamically loaded module) and a dependency nothing imports each get
-   their entry in `.fallowrc.json`.
+7. **Fallow.** A module that its own test imports needs no entry. Only a
+   file nothing imports at all, not even a test (an entry point, a module
+   loaded by path), and a dependency nothing imports, get an entry in
+   `.fallowrc.json`. Do not run Fallow to find out: the push hook runs it
+   and prints the entry it wants.
 8. **Tests through the surface**: the `write-tests` skill.
 
 ## 3. A port
@@ -134,6 +136,13 @@ strategy" in `src/auth/AGENTS.md`), `src/alerts/formats/`,
 
 ## 7. Run
 
-The new module's test files, `pnpm exec vitest run --project unit
-src/docs-manuals.repo.test.ts`, and `pnpm typecheck`. The commit hook runs
-lint, which holds the import rules; its errors show in the commit output.
+Run these, and no other check:
+
+- the new module's tests: `pnpm exec vitest run --project unit src/<name>`;
+- `pnpm exec vitest run --project unit src/docs-manuals.repo.test.ts`;
+- `pnpm typecheck`.
+
+Lint, the formatter, Fallow and the dependency rules belong to the commit
+and push hooks, never to you (`toolchain.md`, "Checks agents never run"):
+their errors show in the commit or push output. When you may not commit,
+they stay unrun; say so in your report rather than running them by hand.
