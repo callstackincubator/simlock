@@ -257,10 +257,11 @@ See [adr/README.md](adr/README.md).
 
 ## Moving the agent kit to another project
 
-The agents, skills, briefs, scripts, `delivery.md`, `testing.md`, the
-templates and the issue-state workflow and labels hold no fact about this
-project. To move them, copy those, then write the new project's
-`toolchain.md`, `always-in-scope.md` and its own rules, rewrite
+The agents, the skills that run the pipeline and the routines, the briefs,
+the scripts, `delivery.md`, `testing.md`, the templates and the issue-state
+workflow and labels hold no fact about this project. To move them, copy
+those, then write the new project's `toolchain.md`, `always-in-scope.md`,
+its own rules and its own task skills (documentation rule 11), rewrite
 `worktree.sh` and `ensure-pnpm.sh` for its package manager, and change
 `tool-guard.mjs`'s list of checks and `surface-paths.mjs`'s `SURFACE_PATHS`.
 

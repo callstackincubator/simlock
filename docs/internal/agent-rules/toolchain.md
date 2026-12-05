@@ -1,9 +1,10 @@
 # Agent rules: toolchain
 
 This project's commands and project-only checks. Agents and skills name no
-command of their own: they take every command from here. `implementer.md`
-and the `write-tests` skill copy "Tests agents run"; change all three
-together (`src/implementer-commands.repo.test.ts` compares them).
+command of their own: they take every command from here. The
+`write-tests` skill copies "Tests agents run", and the implementer and the
+bug triager start with that skill loaded; change the copy with the section
+(`src/tests-agents-run.repo.test.ts` holds both).
 A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
