@@ -44,11 +44,30 @@ export function taggedRuns(root = projectsRoot()) {
     .filter(({ tag }) => tag !== null);
 }
 
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+const SLASH_COMMAND = /<command-name>\/?([\w:-]+)<\/command-name>/g;
+
+// why: a run loads a skill in three ways: the Skill tool, a `/name` a person typed, and an agent
+// definition's `skills:` list, which the harness writes as the same command record. Other slash
+// commands share that record, so `skills` holds their names too and the caller keeps the skills.
 export function runOf(file) {
   const records = readFileSync(file, "utf8").split("\n").map(parsed).filter(Boolean);
   const first = records.find((r) => r.type === "user");
   const blocks = assistantBlocks(records);
+  const calls = blocks.filter((b) => b.type === "tool_use");
   return {
+    cwd: records.map((r) => r.cwd).find((c) => typeof c === "string") ?? null,
+    edited: calls
+      .filter((b) => EDIT_TOOLS.has(b.name))
+      .map((b) => b.input?.file_path ?? b.input?.notebook_path)
+      .filter((p) => typeof p === "string"),
+    skills: [
+      ...calls.filter((b) => b.name === "Skill").map((b) => String(b.input?.skill ?? "")),
+      ...records
+        .filter((r) => r.type === "user")
+        .flatMap((r) => userTexts(r))
+        .flatMap((text) => [...text.matchAll(SLASH_COMMAND)].map((m) => m[1])),
+    ],
     prompt: first ? promptOf(first) : "",
     toolInputs: blocks
       .filter((b) => b.type === "tool_use")
@@ -68,6 +87,15 @@ function assistantBlocks(records) {
     blocks.push(...(r.message.content ?? []));
   }
   return blocks;
+}
+
+// why: a tool result that quotes a command record is a `tool_result` block, which is not read.
+function userTexts(rec) {
+  const content = rec.message?.content;
+  if (typeof content === "string") return [content];
+  return Array.isArray(content)
+    ? content.filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text)
+    : [];
 }
 
 export function promptOf(rec) {
