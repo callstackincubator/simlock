@@ -178,15 +178,33 @@ describe("edit-hook.mjs", () => {
     "spec-checker",
     "spec-explorer",
     "hardware-verifier",
-  ])("sends a %s nothing, and an implementer the rules and the skill", (agent) => {
+  ])("sends a %s nothing, and any other sub-agent the rules and the skill", (agent) => {
     const dir = state();
     const repo = checkout();
 
     expect(edit(dir, repo, "src/a.test.ts", { agent_id: "a1", agent_type: agent })).toBe("");
-    const said = edit(dir, repo, "src/a.test.ts", { agent_id: "a2", agent_type: "implementer" });
+    const said = edit(dir, repo, "src/a.test.ts", {
+      agent_id: "a2",
+      agent_type: "general-purpose",
+    });
     expect(said).toContain("1. THE RULES");
     expect(skillsNamed(said)).toEqual(["write-tests"]);
   });
+
+  it.each(["implementer", "bug-triager"])(
+    "sends a %s, whose definition holds the rules in short, the skill line and never the rules",
+    (agent) => {
+      const dir = state();
+      const repo = checkout();
+      const who = { agent_id: "a1", agent_type: agent };
+
+      const said = edit(dir, repo, "src/a.test.ts", who);
+
+      expect(skillsNamed(said)).toEqual(["write-tests"]);
+      expect(said).not.toContain("THE RULES");
+      expect(edit(dir, repo, "README.md", who)).toBe("");
+    },
+  );
 
   it("names only skills this repository has", () => {
     const dir = state();
