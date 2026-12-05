@@ -90,9 +90,11 @@ Run these, and no other check:
 
 - The test files of what you changed and of each surface that publishes
   it (step 4), by their paths in one call:
-  `pnpm exec vitest run --project unit <files>`. Not `pnpm test:changed`:
-  a contract or config file is imported by most of the code, so it runs
-  most of the suite, which is CI's to run.
+  `pnpm exec vitest run --project unit <files>`.
+- `pnpm test:changed`, once, when the change is complete: it runs the
+  tests of every module that imports what you changed, and a caller's
+  test may pin what you changed. On a contract or config file that is
+  most of the suite and takes minutes; run it in the foreground and wait.
 - `pnpm typecheck`.
 - When the diff touches `website/`, `src/http/`, `src/contract/`,
   `src/modules/` or a module's `definition.ts`: the website build and its

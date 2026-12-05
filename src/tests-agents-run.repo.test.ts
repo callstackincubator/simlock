@@ -44,7 +44,11 @@ describe("the tests agents run", () => {
       (m) => m[1] ?? "",
     );
 
-    expect(named).toEqual(["pnpm exec vitest run --project unit <files>", "pnpm typecheck"]);
+    expect(named).toEqual([
+      "pnpm exec vitest run --project unit <files>",
+      "pnpm typecheck",
+      "pnpm test:changed",
+    ]);
     expect(
       named.filter((command) => !rules.includes(`\`${command.replace("<files>", "<file>")}\``)),
     ).toEqual([]);

@@ -18,6 +18,10 @@ agents.
   [toolchain.md](docs/internal/agent-rules/toolchain.md). The usual ones:
   the test files of what you changed, with
   `pnpm exec vitest run --project unit <files>`, and `pnpm typecheck`.
+  When the change alters how code that other modules import behaves, also
+  `pnpm test:changed`, once, when the change is complete: a caller's test
+  may pin the old behaviour. On a widely imported file it runs most of
+  the suite and takes minutes; wait for it.
   Never run lint, the formatter, Fallow, the dependency rules, `tsc` or
   the whole suite by hand: the commit hook, the push hook and CI run
   them. When you may not commit, they stay unrun; say so.
