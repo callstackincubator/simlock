@@ -96,3 +96,15 @@ grounds for rejecting a change even if the prose reads well.
     ask whether a check could hold the rule instead. Once a check holds
     it, the prose is one line that names the check, not a description of
     what the check does.
+11. **The steps of a task are a skill.** What an agent does for a task it
+    can name before it starts (add an event, write a test, run the slow
+    lane) lives in `.claude/skills/<name>/SKILL.md`: the steps in the
+    order the agent acts, each citing the rule that binds it by file and
+    number. Its `description` says what the skill does and when to load
+    it, because the description is all an agent sees before it loads the
+    skill. A rule file says what must hold and a manual what a change in
+    its module must not break; steps that stay inside one module stay in
+    that module's manual, and the skill names the section. A skill copies
+    no rule in full and no value (rule 8). No doc lists the skills: the
+    harness shows an agent each one's description, and a second list
+    would only drift from it. `src/skills.repo.test.ts` holds the shape.

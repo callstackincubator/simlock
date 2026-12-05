@@ -18,11 +18,14 @@ function testsAgentsRun(file: string): string {
     .trim();
 }
 
-describe("the implementer's copy of the tests agents run", () => {
-  it("says what toolchain.md says, table padding aside", () => {
-    const rules = testsAgentsRun("docs/internal/agent-rules/toolchain.md");
+describe("a copy of the tests agents run", () => {
+  it.each([".claude/agents/implementer.md", ".claude/skills/write-tests/SKILL.md"])(
+    "%s says what toolchain.md says, table padding aside",
+    (copy) => {
+      const rules = testsAgentsRun("docs/internal/agent-rules/toolchain.md");
 
-    expect(rules).toContain("`pnpm test:changed`");
-    expect(testsAgentsRun(".claude/agents/implementer.md")).toBe(rules);
-  });
+      expect(rules).toContain("`pnpm test:changed`");
+      expect(testsAgentsRun(copy)).toBe(rules);
+    },
+  );
 });

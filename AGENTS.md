@@ -3,27 +3,32 @@
 Simlock leases iOS simulators and Android emulators to parallel coding
 agents.
 
-## Who reads what
+## Every change
 
-One hop: a role's files are listed here and in its agent file, and nothing
-a role must obey on every run sits a link further away. The rules under
-[docs/internal/agent-rules/](docs/internal/agent-rules/) bind every change;
-a brief names the rules its mode opens before acting, and the rest are the
-reference a finding cites.
+- Before the first edit, read
+  [always-in-scope.md](docs/internal/agent-rules/always-in-scope.md): what
+  any change includes without being asked. The other files under
+  [docs/internal/agent-rules/](docs/internal/agent-rules/) bind every
+  change too, but open one only when your task's instructions, a brief or
+  a finding name it.
+- Touching `src/` or `ui/`: read the `AGENTS.md` of every module directory
+  on the path (a hook sends each one the first time a call names a file
+  there). A change that makes a manual false fixes it.
+- Of the project's tests and checks, run only those under "Tests agents
+  run" in [toolchain.md](docs/internal/agent-rules/toolchain.md). The
+  hooks and CI run every other one.
+- Accepted ADRs under [docs/internal/adr/](docs/internal/adr/) bind; one
+  marked _Accepted — not yet implemented_ is the target: build toward it,
+  and never "fix" docs that describe it (ADRs 0004, 0005) back to today's
+  code.
 
-| Role                            | Reads on every run                                                                                                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Orchestrator (`deliver`)        | its skill; [delivery.md](docs/internal/agent-rules/delivery.md) rules 1, 2, 3, 9, 14, 15, 16, 17, 18                                                                |
-| Implementer (build, audit, fix) | `implementer.md` (its checklist is inline); the mode brief, added to its prompt by a hook; the rules the brief names; the manual of every module on its path        |
-| Reviewer (coordinator)          | `reviewer.md`; [REVIEW.md](docs/internal/REVIEW.md), added to its prompt by a hook                                                                                  |
-| Spec, code and claims lenses    | the brief, added to the prompt from the pinned inputs                                                                                                               |
-| Spec writer (`spec-session`)    | its skill and the stage file it names; [templates/](docs/internal/templates/)                                                                                       |
-| Everyone touching `src/`        | the `AGENTS.md` of every module directory on the path (a hook sends each one the first time a call names a file there); a change that makes a manual false fixes it |
+## Pipeline roles
 
-Commands come from [toolchain.md](docs/internal/agent-rules/toolchain.md).
-Accepted ADRs under [docs/internal/adr/](docs/internal/adr/) bind; one
-marked _Accepted — not yet implemented_ is the target: build toward it, and
-never "fix" docs that describe it (ADRs 0004, 0005) back to today's code.
+Each pipeline role (orchestrator, implementer, reviewer and its lenses,
+spec writer) takes its files from its own definition and from the hook
+that adds its brief or the review protocol to its prompt.
+One hop: nothing a role must obey on every run sits a link further away,
+and a session in none of those roles opens none of those files.
 
 ## Code search
 
@@ -33,7 +38,10 @@ a helper, list what the modules already export. Outline a file before
 reading it in full. Commands and traps: [toolchain.md, Code
 search](docs/internal/agent-rules/toolchain.md#code-search).
 
-## Where to look
+## Reference
+
+Nothing here is required reading. Open a row only when the task is about
+what it names.
 
 | Need                              | Read                                                                             |
 | --------------------------------- | -------------------------------------------------------------------------------- |
@@ -47,16 +55,12 @@ search](docs/internal/agent-rules/toolchain.md#code-search).
 | Website and brand visuals         | [BRAND.md](docs/internal/BRAND.md)                                               |
 | Third-party code                  | [VENDORED-CODE.md](docs/internal/VENDORED-CODE.md)                               |
 | Post-v1 ideas (not unless asked)  | [IDEAS.md](docs/internal/IDEAS.md)                                               |
-| Skills and agents                 | `.claude/skills/`, `.claude/agents/`, briefs in `.agents/briefs/`                |
+| Agents and briefs                 | `.claude/agents/`, briefs in `.agents/briefs/`                                   |
 
 ## Docs
 
 Which doc goes where: [documentation.md](docs/internal/agent-rules/documentation.md).
-
 End-user docs live only on the website, in
 [website/src/content/docs/](website/src/content/docs/) (sidebar in
-`website/astro.config.mjs`). A change to the public surface (CLI, config,
-HTTP API, MCP tools, client exports, events, console) updates the pages
-that describe it in the same change (documentation rule 9).
-
-Maintainer/agent docs live under [docs/internal/](docs/internal/) (table above).
+`website/astro.config.mjs`). Maintainer and agent docs live under
+[docs/internal/](docs/internal/) (table above).

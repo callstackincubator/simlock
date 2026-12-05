@@ -1,0 +1,134 @@
+---
+name: add-module-or-driver
+description: Add a new component to simlock's source — a module directory under `src/`, a port for an external API, a platform driver, an optional module an operator turns on under `capabilities`, or an extension point with a registry — with its surface, its dependency direction, its manual and its place in the architecture map. Use when a change creates a directory under `src/`, grows a module's `index.ts`, needs `fs`, a child process, a clock, the network or a new package, adds a second implementation of something, or when the user says "add a module", "add a port", "add a driver", "make this pluggable" or "extract this into its own module".
+---
+
+# Add a module, a port, a driver or an extension point
+
+Every component here is entered through one file and depends in one
+direction, and lint and repo tests fail a change that breaks either. The
+steps below are the order that keeps those checks green; each names the
+rule behind it, in `docs/internal/agent-rules/architecture.md` unless
+another file is named. Open a rule in full when a step does not settle
+your case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/architecture.md`.
+
+## 1. Which one is it?
+
+| You need                                                        | It is              | Go to     |
+| --------------------------------------------------------------- | ------------------ | --------- |
+| `fs`, a child process, a clock, a timer, the network, a package | a port             | 3         |
+| A distinct functionality with its own state or rules            | a module           | 2         |
+| Something a daemon runs only when an operator turns it on       | an optional module | 2, then 4 |
+| A new platform's devices                                        | a driver           | 5         |
+| A second implementation of a policy, a strategy or a format     | an extension point | 6         |
+
+One implementation and none named in an accepted ADR or the spec: write a
+plain module and no interface. An interface with one implementation is a
+guess the second one usually proves wrong (rule 19).
+
+Before writing a helper or a module, list what exists: `pnpm exec ast-grep
+outline <dir> --items exports`, and the Modules table of
+`docs/internal/ARCHITECTURE.md`.
+
+## 2. A module
+
+1. **A directory with an `index.ts`.** That makes it a component: nothing
+   outside imports a file inside it, and its fakes and test wiring go in
+   `testing.ts` (rule 14).
+2. **The index exports a factory and types.** The factory takes the
+   module's dependencies and returns a handle holding what a host plugs
+   in; it never exports the classes it is built from. The test: the
+   composition root imports only the factory and those types (rule 18).
+   A module that imports nothing and that no host wires exports its pure
+   functions directly.
+3. **Dependencies point from the optional to the required.** Nothing the
+   lease transaction needs imports, calls or holds a port to something
+   optional. When the required side must call the new module, the required
+   side declares the interface and exports it; the new module implements
+   it (rule 15). Two components never import each other, directly or
+   through a third.
+4. **A boundary the module must keep is held by lint.** What it must
+   never import, or what must never import it, is a rule in
+   `.dependency-cruiser.mjs` with its row in the Dependencies table of
+   `docs/internal/ARCHITECTURE.md`, as the existing modules have. The
+   lists of known violations and known cycles only shrink.
+5. **A tunable decision is a pure function**, with the executor that acts
+   on it beside it (rule 16).
+6. **Its manual.** `src/<module>/AGENTS.md` from
+   `docs/internal/templates/manual.md`: a `Does:` line, then only what a
+   change must not break and the code does not show. Beside it a
+   `CLAUDE.md` holding the one line `@AGENTS.md`. Then a row in the
+   Modules table of `docs/internal/ARCHITECTURE.md` that links the manual.
+   `src/docs-manuals.repo.test.ts` fails without any of the three.
+7. **Fallow.** A file nothing imports statically (an entry point, a
+   dynamically loaded module) and a dependency nothing imports each get
+   their entry in `.fallowrc.json`.
+8. **Tests through the surface**: the `write-tests` skill.
+
+## 3. A port
+
+Application code never imports `fs` or `child_process`, and never calls
+`Date.now()` or `setTimeout`: lint and a repo test fail it. Follow "Adding an external
+API" in `src/ports/AGENTS.md`: the interface, the Node adapter and the
+fake in one file, every wait bounded (rule 11), the adapter built once in
+the composition root. Callers take the interface, and their tests pass the
+fake (rule 9).
+
+## 4. An optional module
+
+A module under step 2, plus the contract in `src/modules/AGENTS.md`:
+
+- It is on only under `capabilities.<name>.enabled`. Off, nothing of it is
+  loaded.
+- Its definition file is light: it loads no module code, because the CLI
+  reads the registry only for each module's config
+  (`src/module-registry/AGENTS.md`). The module's index re-exports the
+  definition, and the registry gains one entry.
+- Core, leasing, drivers, the gateway and the contract import nothing from
+  it.
+- Its config keys, routes and capability are public surface: the
+  `change-public-surface` skill.
+
+## 5. A driver
+
+A new driver changes no file of the core. If it needs a core edit, the
+`Driver` interface has leaked: fix the interface, never special-case the
+core (rules 1 to 3).
+
+- `src/drivers/AGENTS.md` lists what the core may assume of a driver and
+  what every driver keeps: the owned root, every command scoped to it,
+  data that stays opaque to the core.
+- A driver imports only core, ports and `shared`. Its facts reach the bus
+  through constructor callbacks.
+- Its settings are keys in its definition file, and it adds its entry to
+  the registry: `src/driver-registry/AGENTS.md`.
+- No platform concept (a UDID, an AVD, an adb serial) appears outside its
+  directory, in code or in config (rule 2).
+
+## 6. An extension point
+
+Every extension point has the same shape (rule 20). The host that owns it
+declares:
+
+- a definition type, `<Thing>Definition`: `name`, its config schema and
+  defaults, and `create`;
+- one registry keyed by name, with the config and wire enums of names
+  derived from it, or checked against it by a test where a boundary
+  forbids the import;
+- one directory per implementation, entered through its `index.ts`;
+- one conformance suite that every registered implementation runs.
+
+The host never names an implementation: no `kind === "<name>"`, no union
+of implementation names. The test: a new implementation changes no file
+of the host (rule 21).
+
+Copy the nearest precedent rather than inventing a shape:
+`src/core/capacity/strategies/`, `src/auth/strategies/` ("Adding a
+strategy" in `src/auth/AGENTS.md`), `src/alerts/formats/`,
+`src/history/projections/`.
+
+## 7. Run
+
+The new module's test files, `pnpm exec vitest run --project unit
+src/docs-manuals.repo.test.ts`, and `pnpm typecheck`. The commit hook runs
+lint, which holds the import rules; its errors show in the commit output.
