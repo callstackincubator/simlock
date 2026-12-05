@@ -81,8 +81,8 @@ stateDiagram-v2
 
 ## Consequences
 
-- A forgotten lease frees its device at most one idle limit after its
-  last use, even while its holder renews, unless the daemon restarts in
+- With the limit on, a forgotten lease frees its device at most one idle
+  limit after its last use, even while its holder renews, unless the daemon restarts in
   between (it then gets a full limit again, below).
 - A tool that drives the device without simlock (`xcodebuild test`,
   Detox, Maestro run directly on the UDID) is not seen. Its lease ends at the limit
@@ -99,7 +99,7 @@ stateDiagram-v2
 
 - **On by default (30 minutes), the first decision.** The forgotten
   lease is the common case on a worker shared by agents, and few
-  operators would find the key. Replaced on 2026-12-05 (below): a limit
+  operators would find the key. Replaced on 2026-12-05 (see Amended): a limit
   nobody asked for ends leases of tools simlock cannot see.
 - **A request may set its own idle limit.** Adds a field to
   `lease.request`, a flag and an MCP field, and lets an agent opt out of
