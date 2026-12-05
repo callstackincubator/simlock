@@ -7,8 +7,9 @@ import { describe, expect, it } from "vitest";
 
 const DOCS = join(dirname(fileURLToPath(import.meta.url)), "..", "website/src/content/docs/docs");
 
-// why: agent-device is a peer of @agent-device/proxy, so it resolves from the proxy's own folder,
-// not from the repo root. The page quotes the client's wording; the installed client is the proof.
+// why: the repo pins only @agent-device/proxy (package.json:79), so agent-device is not in the root
+// node_modules; it resolves from the proxy's real path, where pnpm hoists it into
+// node_modules/.pnpm/node_modules. The page quotes the client's wording; the installed client is the proof.
 function installedClient(): string {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const proxy = realpathSync(join(root, "node_modules/@agent-device/proxy/package.json"));
