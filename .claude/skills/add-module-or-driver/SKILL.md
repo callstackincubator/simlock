@@ -32,9 +32,15 @@ outline <dir> --items exports`, and the Modules table of
 
 ## 2. A module
 
-1. **A directory with an `index.ts`.** That makes it a component: nothing
-   outside imports a file inside it, and its fakes and test wiring go in
-   `testing.ts` (rule 14).
+1. **Create its files with one command.**
+   `node .agents/scripts/new-module.mjs <name> "<what the module does>"`
+   writes `src/<name>/index.ts`, the manual with its `Does:` line, the
+   `CLAUDE.md` beside it and the module's row in the Modules table of
+   `docs/internal/ARCHITECTURE.md`. `src/docs-manuals.repo.test.ts` fails
+   without any of them. The command makes a directory directly under
+   `src/` and refuses a name that exists. The directory with its
+   `index.ts` is a component: nothing outside imports a file inside it,
+   and its fakes and test wiring go in `testing.ts` (rule 14).
 2. **The index exports a factory and types.** The factory takes the
    module's dependencies and returns a handle holding what a host plugs
    in; it never exports the classes it is built from. The test: the
@@ -54,12 +60,11 @@ outline <dir> --items exports`, and the Modules table of
    lists of known violations and known cycles only shrink.
 5. **A tunable decision is a pure function**, with the executor that acts
    on it beside it (rule 16).
-6. **Its manual.** `src/<module>/AGENTS.md` from
-   `docs/internal/templates/manual.md`: a `Does:` line, then only what a
-   change must not break and the code does not show. Beside it a
-   `CLAUDE.md` holding the one line `@AGENTS.md`. Then a row in the
-   Modules table of `docs/internal/ARCHITECTURE.md` that links the manual.
-   `src/docs-manuals.repo.test.ts` fails without any of the three.
+6. **Its manual.** The command wrote the `Does:` line. Add, in the shape
+   of `docs/internal/templates/manual.md`, only what a change must not
+   break and the code does not show; a module with no such rule keeps the
+   one line. The same sentence is the module's row in the Modules table:
+   change both together.
 7. **Fallow.** A file nothing imports statically (an entry point, a
    dynamically loaded module) and a dependency nothing imports each get
    their entry in `.fallowrc.json`.

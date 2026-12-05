@@ -99,6 +99,15 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/adr/0001-a.md", ["write-adr"]],
     ["docs/internal/adr/README.md", ["write-adr"]],
     [".agents/memory/a-fact.md", ["remember"]],
+    [".claude/skills/add-event/SKILL.md", ["change-agent-kit"]],
+    [".claude/agents/reviewer.md", ["change-agent-kit"]],
+    [".claude/settings.json", ["change-agent-kit"]],
+    [".agents/briefs/review-code.md", ["change-agent-kit"]],
+    [".agents/scripts/claim.mjs", ["change-agent-kit"]],
+    ["docs/internal/agent-rules/testing.md", ["change-agent-kit"]],
+    ["docs/internal/REVIEW.md", ["change-agent-kit"]],
+    [".github/labels.json", ["change-agent-kit"]],
+    [".github/workflows/ci.yml", []],
     ["src/core/lease.ts", []],
   ])("names for %s the skills %j, with where to read each", (file, skills) => {
     const dir = state();
@@ -191,6 +200,7 @@ describe("edit-hook.mjs", () => {
       "vendor/README.md",
       "docs/internal/adr/README.md",
       ".agents/memory/a-fact.md",
+      ".claude/settings.json",
     ];
 
     const named = paths.flatMap((file) => skillsNamed(edit(dir, REPO_ROOT, file)));
@@ -205,6 +215,7 @@ describe("edit-hook.mjs", () => {
       "vendor-third-party-code",
       "write-adr",
       "remember",
+      "change-agent-kit",
     ]);
     expect(
       named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
