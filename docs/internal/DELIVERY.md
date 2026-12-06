@@ -209,11 +209,12 @@ weeks' rejected findings, to read when a review's confirmation rate drops. `deli
 <date>` prints the per-PR counters the process review judges delivery
 changes by (CI lines sent to fix runs, stack syncs, empty builds, fix runs
 that changed nothing, tests per Tests line), and `instruction-reads.mjs`
-how often each role opens each rule, brief and manual; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
+how often each role opens each rule, brief and manual, loads each skill, and edits a skill's paths without it; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
-Weekly routines keep the suite and the reviews in shape: `harden-tests`,
-`audit-tests`, `garden-comments` and `refactor`
+Weekly routines keep the suite, the reviews and the notes in shape:
+`harden-tests`, `audit-tests`, `garden-comments`, `garden-notes` and
+`refactor`
 ([toolchain.md](agent-rules/toolchain.md) "Routines"). `check-upstream`
 reads every `upstream` issue's `## Waiting on upstream` links each week
 and comments when they are fixed in a release; you move the issue back to
@@ -257,10 +258,11 @@ See [adr/README.md](adr/README.md).
 
 ## Moving the agent kit to another project
 
-The agents, skills, briefs, scripts, `delivery.md`, `testing.md`, the
-templates and the issue-state workflow and labels hold no fact about this
-project. To move them, copy those, then write the new project's
-`toolchain.md`, `always-in-scope.md` and its own rules, rewrite
+The agents, the skills that run the pipeline and the routines, the briefs,
+the scripts, `delivery.md`, `testing.md`, the templates and the issue-state
+workflow and labels hold no fact about this project. To move them, copy
+those, then write the new project's `toolchain.md`, `always-in-scope.md`,
+its own rules and its own task skills (documentation rule 11), rewrite
 `worktree.sh` and `ensure-pnpm.sh` for its package manager, and change
 `tool-guard.mjs`'s list of checks and `surface-paths.mjs`'s `SURFACE_PATHS`.
 

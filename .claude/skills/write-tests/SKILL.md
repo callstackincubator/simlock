@@ -1,0 +1,144 @@
+---
+name: write-tests
+description: Write, change or review a test in this repository — decide whether a new test is needed, pick its seam and lane, make the title a claim the body proves, watch it fail, and run it with the right command. Use when adding or editing any `*.test.ts`, `*.dom.test.tsx`, `*.timing.test.ts`, `*.pin.test.ts` or `e2e/` test file, when a change adds behaviour a caller can see, when a test flakes, or when the user says "add a test", "cover this", "test this" or "why is this test flaky".
+---
+
+# Write a test
+
+A test here is a claim about behaviour that outlives its author, and a cost
+every later change pays. So the suite holds the fewest tests that prove the
+behaviour, and a green test that cannot fail is the defect reviews find
+most often. The rules are `docs/internal/agent-rules/testing.md`; the
+review judges every test by them. The steps below are their short form, in
+the order you act. Open a rule in full when a step does not settle your
+case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/testing.md`.
+
+## 1. Is a new test needed?
+
+- Name what it protects: a behaviour a caller, a user, a stored record or
+  an event can see, error paths and fallbacks included (rule 3). A change
+  that only wires, re-exports, delegates or changes a type gets none.
+- Search for the test that already proves the claim, or the behaviour next
+  to it, and extend that one with a case, a row or an assertion. Write a
+  new test only when none does (rule 7).
+- A property every instance shares (every event, every error body, every
+  command) is one test over every instance, never one per instance (rule
+  8). A log line is tested only when the user docs describe it.
+- A defect a review found in a PR is proved by extending the neighbouring
+  test. A bug that reached `main` keeps its reproduction as its regression
+  test (rule 9).
+
+## 2. Pick the level and the seam
+
+Prove the claim once, at the cheapest level that can prove it, and at no
+second level (rule 7). `vitest.config.ts` holds the projects.
+
+| The claim                                                        | Level                                | File                                                    |
+| ---------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
+| Branches, errors, ordering, safety rules                         | the module's surface, ports faked    | `*.test.ts` beside the code                             |
+| What a console page does                                         | the whole `App` in a DOM             | `ui/**/*.dom.test.tsx`                                  |
+| Modules are wired together; a wire format; what a command prints | end to end, the platform faked       | `e2e/*.test.ts`                                         |
+| What an external tool prints, and how it is read                 | that tool's real output, recorded    | a unit test over the fixture                            |
+| A bound on real time                                             | the timing project                   | `*.timing.test.ts`                                      |
+| It works on a real device                                        | only where nothing cheaper proves it | `e2e/slow-*.test.ts`, through the `run-slow-lane` skill |
+
+The seam is the highest one that can see the behaviour: a command, a
+route, a tool call, or the module's `index.ts` (rules 3 and 6). A test of
+an internal file earns its place only for pure logic with many cases, an
+ordering the surface cannot force, or a part of a decomposed module, and
+says which in a `why:` comment above its `describe`. In the strict areas
+(`toolchain.md`, "Project checks") every path has a test, whether anyone
+can see the difference or not.
+
+The module's manual (`src/<module>/AGENTS.md`, `ui/AGENTS.md`) says how its
+tests are built: the fakes, the helpers, what stays in another lane.
+
+## 3. Write it
+
+- The title is the claim, and the body proves every clause of it. Cases
+  that differ only in data are one table in one test (rule 1).
+- A test that an input is refused starts from an input that is accepted,
+  asserts that, then changes one thing (rule 2).
+- Assert on what the module does to a port, never on the exact sequence of
+  calls unless the order is the claim. Internal state is proved by what
+  happens next: "the slot is freed" is "a later request at the limit is
+  granted" (rule 6).
+- Never assert an exact count of things the test does not own: pending
+  timers, calls, events (rule 2).
+- Never assert a deadline, a duration, a throughput or a frame time
+  without a fake clock. A bound on real time goes in a `*.timing.test.ts`
+  file or the slow lane; it is how most flaky tests here were written
+  (rule 5).
+- A test that enforces a boundary or an invariant looks everywhere the
+  rule covers, not only where this change touched (rule 4).
+- The claim goes in the title, never in a comment. A comment starts with
+  `why:` or the commit hook rejects it (architecture rule 17).
+
+Then read rule 10, "The usual ways an assertion cannot fail", and check
+the test against each entry: `sed -n '/^10\. /,$p'
+docs/internal/agent-rules/testing.md`.
+
+## 4. Watch it fail, then run it
+
+Break the code the test covers, run its file, and watch it fail on a named
+assertion: not on a typo, a thrown stub or a timeout. Restore the code. A
+test that still passes is wired to nothing (rule 2).
+
+When the code you changed is imported by other modules, run
+`pnpm test:changed` once the change is complete: a caller's test may pin
+the behaviour you changed, and it is this change's to bring up to date.
+
+## Tests agents run
+
+| What                                                | Command                                                                                            |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Unit tests that import what the branch changed      | `pnpm test:changed`                                                                                |
+| One unit test file                                  | `pnpm exec vitest run --project unit <file>`                                                       |
+| Types across the project, before a commit           | `pnpm typecheck`                                                                                   |
+| One console DOM test file (`*.dom.test.tsx`)        | `pnpm exec vitest run --project ui-dom <file>`                                                     |
+| One timing file (`*.timing.test.ts`)                | `pnpm exec vitest run --project timing <file>`                                                     |
+| Fast e2e files (builds first)                       | `pnpm test:e2e <files>`                                                                            |
+| Console specs the diff touched, Chromium only (1)   | `pnpm test:console --project=chromium <spec files>`                                                |
+| Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`                                                                         |
+| Website build and its HTTP API check (2)            | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+
+(1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
+`src/contract/`, and only the spec files it changed or whose page it
+changes; CI runs the whole lane. A page's behaviour is a DOM test, which
+`pnpm test:changed` runs; this lane holds what needs a real daemon or
+browser engine. Always with a spec file, in the foreground; the tool guard
+sets `timeout: 600000` on a sub-agent's test run.
+
+(2) Only when the diff touches `website/`, `src/http/`, `src/contract/`,
+`src/modules/` or a module's `definition.ts`.
+
+(3) Writes `docs/internal/console-redesign/current/*.png` from the fixture
+pages; it compares nothing. Open the pictures the change touched.
+
+## Never
+
+- Never run a check under "Checks agents never run" in `toolchain.md`
+  (`pnpm check`, `pnpm test`, `pnpm lint`, ...), nor the tool behind one.
+  The commit hook, the push hook and CI run them, and their errors show in
+  the commit or push output.
+- Never run vitest on an `e2e/slow-*` file. The slow lane runs only through
+  its script: the `run-slow-lane` skill.
+- Never skip, disable or quarantine a test to get to green, and never
+  weaken an assertion to make it pass.
+
+## A flaky or failing test you did not touch
+
+"Probably unrelated" and "it passed when I re-ran it" are guesses (rule 5).
+
+1. An open issue labelled `flaky-test` names the test by file and title:
+   link the issue in the PR and go on.
+2. None does: check out the base commit and run the same test. It fails
+   there too: it is not yours to fix in this change; open a `bug:new`
+   issue with the `flaky-test` label. It passes there: the failure is
+   yours.
+
+## A pin
+
+A `*.pin.test.ts` file records what code does today so a refactor can show
+it changed nothing, and the refactor's PR deletes it before merge. Only
+rule 2 binds a pin (delivery rule 18).

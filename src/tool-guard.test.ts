@@ -726,6 +726,7 @@ describe("tool-guard.mjs", () => {
 
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("runs only through `scripts/slow-e2e.sh");
+    expect(result.stderr).toContain("The `run-slow-lane` skill holds the steps.");
   });
 
   it("refuses fast-track.mjs to the agents whose report or fix it checks, and lets the others run it", () => {
@@ -950,9 +951,9 @@ describe("tool-guard.mjs", () => {
   );
 
   it("refuses the slow lane's pnpm scripts in a sub-agent, and slow-e2e.sh outside its two agents", () => {
-    expect(bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr).toContain(
-      "runs only through `scripts/slow-e2e.sh",
-    );
+    const script = bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr;
+    expect(script).toContain("runs only through `scripts/slow-e2e.sh");
+    expect(script).toContain("(the `run-slow-lane` skill holds the steps)");
     expect(bash("scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "bug-triager").stderr).toContain(
       "only the hardware verifier and the implementer run the slow lane",
     );
