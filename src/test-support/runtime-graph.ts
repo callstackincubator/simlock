@@ -38,7 +38,7 @@ function loadTypescript(): TypescriptApi {
   return createRequire(join(cruiser, "package.json"))("typescript") as TypescriptApi;
 }
 
-export type Edge = { to: string; kind: "import" | "reexport" | "dynamic" };
+export type Edge = { to: string; kind: "import" | "reexport" | "dynamic"; names: string[] };
 
 export type GraphFile = {
   path: string;
@@ -104,10 +104,10 @@ function readFile(
     if (isExported) values.push(...declaredNames(statement, ts));
     const to = target(statement.moduleSpecifier);
     if (statement.kind === SyntaxKind["ImportDeclaration"] && to !== undefined) {
-      edges.push({ to, kind: "import" });
+      edges.push({ to, kind: "import", names: [] });
     }
     if (statement.kind === SyntaxKind["ExportDeclaration"] && to !== undefined) {
-      edges.push({ to, kind: "reexport" });
+      edges.push({ to, kind: "reexport", names: [] });
       if (statement.exportClause === undefined) stars.push(to);
       for (const element of statement.exportClause?.elements ?? []) {
         if (element.name?.text !== undefined) values.push(element.name.text);
