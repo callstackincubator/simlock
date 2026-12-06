@@ -231,6 +231,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #releaseWaitsForCommands = true;
   #commandsOutliveRequests = false;
   #hangRelease = false;
+  readonly #hung = new Set<Request>();
   #releaseBody: string | undefined;
   #replyEdit: FakeAllocateReplyEdit | undefined;
   #replyDevice: FakeReplyDevice | "none" | undefined;
@@ -620,13 +621,23 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     return (address !== undefined && this.#claimed(address)) || keyHeld;
   }
 
+  // why: a request's signal follows its caller's only while the request lives, so a garbage collection of an unanswered one would lose the caller's abort; a real fetch keeps its request alive.
+  async #untilAborted(request: Request): Promise<void> {
+    this.#hung.add(request);
+    try {
+      await untilAborted(request.signal);
+    } finally {
+      this.#hung.delete(request);
+    }
+  }
+
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
   async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
     // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
     request.signal.throwIfAborted();
     const step = this.#allocateScript.shift();
     if (step === "hang") {
-      await untilAborted(request.signal);
+      await this.#untilAborted(request);
       throw new Error("aborted");
     }
     if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
@@ -725,7 +736,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const leaseId = String(params["leaseId"]);
     if (this.#hangRelease) {
       this.#hangRelease = false;
-      await untilAborted(request.signal);
+      await this.#untilAborted(request);
       this.abortedReleases.push(leaseId);
       throw new Error("aborted");
     }
