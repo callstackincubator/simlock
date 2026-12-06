@@ -6,7 +6,10 @@
 - **Depends on:** [ADR 0018](0018-leasing-is-one-module-and-every-module-is-entered-through-its-index.md)
   §3 (every module is entered through its `index.ts`) and
   [ADR 0027](0027-dependency-cruiser-checks-every-component-boundary.md)
-  §3 (today's breaches are recorded and only shrink). Supersedes nothing.
+  §3 (today's breaches are recorded and only shrink). Narrows ADR 0027 §1's
+  "holds every rule about which path a file may import" and its rejection of
+  a test of our own that walks the imports, for the counts of §2 and §5
+  only; supersedes nothing.
 
 ## Context
 
@@ -90,6 +93,15 @@ imports, re-exports and `import()`, type-only imports left out, the same
 edges `vitest --changed` follows. The test runs in the push hook and in
 CI. The limits in §1 to §3 bind; the feature (#2147) holds the figures
 that follow from them: the list of §4 and the recorded figure of §3.
+
+This narrows ADR 0027 §1 and its Alternatives: the §2 count and the §3
+share are not rules about which path a file may import, and the share
+cannot be a dependency-cruiser rule at all, since it needs the whole
+graph reduced to one figure. The count of §2 reads the same graph, so one
+test holds it rather than a second reading in dependency-cruiser. ADR 0027
+already runs its cycle check as a unit test for a limit the tool cannot
+express (§3). Every rule about which path a file may import stays in
+dependency-cruiser.
 
 ### 6. `ports` is the first component brought under §1
 

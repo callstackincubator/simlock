@@ -1,6 +1,6 @@
 # 0027. dependency-cruiser checks every component's boundary and the module graph
 
-- **Status:** Accepted
+- **Status:** Accepted; §1's "every rule about which path a file may import" and the rejection of a test of our own that walks the imports narrowed by 0106, for its import counts
 - **Date:** 2026-10-14
 - **Issue:** none; the change that adopted architecture rules 18–21
   carries it.
