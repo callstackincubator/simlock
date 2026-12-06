@@ -12,30 +12,9 @@ export default defineConfig({
       { name: "physical-manual" },
     ],
     projects: [
-      {
-        test: {
-          name: "unit",
-          // why: `ui/` holds the console's own unit tests: plain functions and static markup, no DOM.
-          // Pages in a DOM are the `ui-dom` project's; the browser lane is Playwright's.
-          include: ["src/**/*.test.ts", "packages/*/src/**/*.test.ts", "ui/**/*.test.{ts,tsx}"],
-          // why: the timing files measure throughput and latency of GiB transfers: they run one
-          // at a time (`pnpm test:timing`) so another file's load cannot move a number.
-          exclude: [
-            "**/node_modules/**",
-            "src/**/*.timing.test.ts",
-            "packages/*/src/**/*.timing.test.ts",
-            "ui/**/*.dom.test.tsx",
-          ],
-          // why: the script tests under src/ spawn node, git and a fake gh per case; under a full
-          // parallel run the default five seconds times three of them out (lint-rules, claim,
-          // mutate) while each passes alone in under a second. A hang still fails within 20 s.
-          testTimeout: 20_000,
-          // why: a cleanup hook stops daemons and removes their folders, and `removeDirectory`
-          // retries a busy folder for up to 10 s; the default 10 s would cut it short.
-          hookTimeout: 20_000,
-          setupFiles: ["src/test-support/git-bash-env.ts", "src/test-support/real-processes.ts"],
-        },
-      },
+      // why: the `unit` project is its own config: two groups, one that shares workers between
+      // files and one that isolates the files that mock a module (#2157).
+      "vitest.unit.config.ts",
       {
         test: {
           name: "ui-dom",

@@ -105,7 +105,7 @@
     "src/daemon/gateway-fleet.e2e.test.ts": 7,
     "src/daemon/input-lease.e2e.test.ts": 4,
     "src/daemon/lease-requires.e2e.test.ts": 11,
-    "src/daemon/main-host-load.test.ts": 2,
+    "src/daemon/main-host-load.test.ts": 1,
     "src/daemon/main-leasing.test.ts": 1,
     "src/daemon/relay-gateway-bodies.e2e.test.ts": 5,
     "src/daemon/relay-gateway-cancel.e2e.test.ts": 5,

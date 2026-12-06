@@ -1,4 +1,4 @@
-import { beforeEach, vi, type Mock } from "vitest";
+import { expect, vi, type Mock } from "vitest";
 
 import { EventBus } from "../../bus/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
@@ -48,10 +48,23 @@ export const iphone15: WarmTarget = {
 };
 
 export let learnedState: StateDatabase;
+let learnedStateTest: string | undefined;
 
-beforeEach(async () => {
+function currentTest(): string {
+  const { testPath, currentTestName } = expect.getState();
+  return `${testPath ?? ""} > ${currentTestName ?? ""}`;
+}
+
+/**
+ * why: each test starts from an empty learned record, which every harness it builds shares, as a
+ * restarted pool shares the daemon's. Each test file runs this before each test: a hook this file
+ * registered when it loads would reach only the first test file of a worker that shares it
+ * between files, and `harness` throws when it was not run for the current test.
+ */
+export async function openLearnedState(): Promise<void> {
   learnedState = await openMemoryState([warmPoolOwner]);
-});
+  learnedStateTest = currentTest();
+}
 
 export function device(
   id: string,
@@ -129,6 +142,13 @@ export function fakeMemoryPressure(initial?: PressureReading) {
     },
     listeners: () => listeners.size,
   };
+}
+
+function currentLearnedState(): StateDatabase {
+  if (learnedStateTest !== currentTest()) {
+    throw new Error("the test file runs `beforeEach(openLearnedState)` before a harness reads it");
+  }
+  return learnedState;
 }
 
 export function harness(
@@ -390,7 +410,7 @@ export function harness(
         return { leases: state.leases, virtualDevices: state.devices };
       },
     },
-    state: options.state ?? learnedState,
+    state: options.state ?? currentLearnedState(),
   };
   const pool = new WarmPool(poolOptions);
   return {

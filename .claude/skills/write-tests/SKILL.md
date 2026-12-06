@@ -31,7 +31,8 @@ case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/testing.md`.
 ## 2. Pick the level and the seam
 
 Prove the claim once, at the cheapest level that can prove it, and at no
-second level (rule 7). `vitest.config.ts` holds the projects.
+second level (rule 7). `vitest.config.ts` holds the projects, and
+`vitest.unit.config.ts` the `unit` project's two groups.
 
 | The claim                                                        | Level                                | File                                                    |
 | ---------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
@@ -77,6 +78,11 @@ tests are built: the fakes, the helpers, what stays in another lane.
   (rule 5).
 - A test that enforces a boundary or an invariant looks everywhere the
   rule covers, not only where this change touched (rule 4).
+- A unit test file shares its worker with other files unless it calls
+  `vi.mock` or `vi.doMock` (`toolchain.md`, "Project checks"). State a
+  helper module keeps outlives the file: empty it per test, with
+  `onTestFinished` where the helper makes it or a `beforeEach` in each
+  file, never with a hook the helper registers when it loads.
 - The claim goes in the title, never in a comment. A comment starts with
   `why:` or the commit hook rejects it (architecture rule 17).
 

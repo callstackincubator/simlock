@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { device, fakeMemoryPressure, harness, iphone15, minute, now } from "./test-fixtures.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  device,
+  fakeMemoryPressure,
+  harness,
+  iphone15,
+  minute,
+  now,
+  openLearnedState,
+} from "./test-fixtures.js";
 import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 describe("warm pool memory pressure", () => {
   const paused = (readingAt: number) => ({

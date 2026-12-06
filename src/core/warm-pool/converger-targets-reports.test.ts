@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { LearnedKinds } from "./learned.js";
-import { harness, learnedState, minute, now } from "./test-fixtures.js";
+import { harness, learnedState, minute, now, openLearnedState } from "./test-fixtures.js";
 import { iphone17, ofKind, held } from "./test-converger.js";
+
+beforeEach(openLearnedState);
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger part directly.
 describe("warm pool targets", () => {
