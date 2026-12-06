@@ -24,13 +24,15 @@ a unit test loads a median of 180 code files
 The graph is not tangled. No file imports in a loop, 9% of the possible
 edges between modules exist, and cutting any one file's imports lowers
 the mean by 6 at most. The reach comes from three components nearly
-everything imports, each through one wide `index.ts`:
+everything imports, each through one wide `index.ts`. "Components
+importing it" counts the components with a code file that imports a
+runtime name from it; a type-only import does not count:
 
 | Component      | Files | Runtime names its index exports | Components importing it | Names an importer uses (median) |
 | -------------- | ----- | ------------------------------- | ----------------------- | ------------------------------- |
-| `src/core`     | 61    | 151                             | 18                      | 5                               |
-| `src/ports`    | 46    | 98                              | 25                      | 2                               |
-| `src/contract` | 30    | 213, by `export *`              | 18                      | 5                               |
+| `src/core`     | 61    | 151                             | 16                      | 5                               |
+| `src/ports`    | 46    | 98                              | 21                      | 2                               |
+| `src/contract` | 30    | 213, by `export *`              | 14                      | 5                               |
 
 An import of an index loads every file behind it (ADR 0018 §3), so a file
 that wants two names from `ports` loads 46 files and is rerun when any of
