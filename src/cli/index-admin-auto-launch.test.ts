@@ -14,7 +14,6 @@ import {
   gibibyte,
   outputCapture,
   runningDaemons,
-  settle,
   startInMemoryDaemon,
   temporaryDirectories,
 } from "./test-index.js";
@@ -235,17 +234,8 @@ describe("CLI: auto-launch's daemon that lost the socket to another daemon (#760
       hostPlatform: "linux",
       runTool: async () => ({ outcome: "not-found" }),
     });
-    let settled = false;
-    const exitCode = runCli(["status"], output.environmentWith()).then((code) => {
-      settled = true;
-      return code;
-    });
-    for (let tick = 0; tick < 100 && !settled; tick += 1) {
-      clock.advance(50);
-      await settle();
-      await settle();
-    }
-    expect(settled, "status had not settled by 5 s").toBe(true);
+    const exitCode = runCli(["status"], output.environmentWith());
+    await advanceUntil(clock, exitCode, { withinMs: 5_000, stepMs: 50 });
     expect(await exitCode).toBe(0);
     expect(output.stderr).not.toContain("DAEMON_STARTUP_FAILED");
     expect(ipcTransport.connects).toBeGreaterThanOrEqual(3);

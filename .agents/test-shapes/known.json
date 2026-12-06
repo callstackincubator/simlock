@@ -2,8 +2,6 @@
   "fixed-turns-clock-loop": {
     "src/agent-device/host/test-agent-device-supervisor.ts": 2,
     "src/agent-device/host/upstream.test.ts": 1,
-    "src/cli/index-admin-auto-launch.test.ts": 1,
-    "src/cli/index-auto-launch-handshake.test.ts": 4,
     "src/cli/index-lease-requests.test.ts": 2,
     "src/daemon/main-agent-device.test.ts": 1,
     "src/drivers/android/adb-server.test.ts": 1,

@@ -365,6 +365,10 @@ describe("the test shapes of testing rule 5 (.agents/test-shapes)", { timeout: 6
     expect(
       lint({ files }, "src/a/x.test.ts", ".agents/test-shapes/sleep-then-assert.yml").lines,
     ).toEqual([`src/a/x.test.ts:2: ${MESSAGE.port}`, `src/a/y.test.ts:3: ${MESSAGE.sleep}`]);
+    expect(lint({ files, known: {} }, "src/a/x.test.ts", KNOWN).lines).toEqual([
+      `src/a/x.test.ts:2: ${MESSAGE.port}`,
+      `src/a/y.test.ts:3: ${MESSAGE.sleep}`,
+    ]);
     expect(lint({ files: { "src/a/x.ts": PORT } }, "src/a/x.ts")).toEqual({
       status: 0,
       lines: [],
