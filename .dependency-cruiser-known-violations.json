@@ -2,8 +2,8 @@
   {
     "type": "dependency",
     "from": "src/agent-device/dispose.test.ts",
-    "to": "src/ports/clock.ts",
-    "unresolvedTo": "../ports/clock.js",
+    "to": "src/ports/clock/index.ts",
+    "unresolvedTo": "../ports/clock/index.js",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "error",
@@ -13,8 +13,8 @@
   {
     "type": "dependency",
     "from": "src/agent-device/test-gateway.ts",
-    "to": "src/ports/uplink-websocket.ts",
-    "unresolvedTo": "../ports/uplink-websocket.js",
+    "to": "src/ports/ws-uplink/index.ts",
+    "unresolvedTo": "../ports/ws-uplink/index.js",
     "dependencyTypes": ["local", "type-only", "import"],
     "rule": {
       "severity": "error",
@@ -90,8 +90,8 @@
   {
     "type": "dependency",
     "from": "src/daemon/dispatch.ts",
-    "to": "src/ports/clock.ts",
-    "unresolvedTo": "../ports/clock.js",
+    "to": "src/ports/clock/index.ts",
+    "unresolvedTo": "../ports/clock/index.js",
     "dependencyTypes": ["local", "type-only", "import"],
     "rule": {
       "severity": "error",
@@ -101,8 +101,8 @@
   {
     "type": "dependency",
     "from": "src/daemon/dispatch.ts",
-    "to": "src/ports/logger.ts",
-    "unresolvedTo": "../ports/logger.js",
+    "to": "src/ports/logging/index.ts",
+    "unresolvedTo": "../ports/logging/index.js",
     "dependencyTypes": ["local", "type-only", "import"],
     "rule": {
       "severity": "error",
@@ -112,8 +112,8 @@
   {
     "type": "dependency",
     "from": "src/daemon/main.ts",
-    "to": "src/ports/uplink-websocket.ts",
-    "unresolvedTo": "../ports/uplink-websocket.js",
+    "to": "src/ports/ws-uplink/index.ts",
+    "unresolvedTo": "../ports/ws-uplink/index.js",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "error",
@@ -123,8 +123,8 @@
   {
     "type": "dependency",
     "from": "src/auth/token-store.test.ts",
-    "to": "src/ports/token-secrets.ts",
-    "unresolvedTo": "../ports/token-secrets.js",
+    "to": "src/ports/ids/index.ts",
+    "unresolvedTo": "../ports/ids/index.js",
     "dependencyTypes": ["local", "type-only", "import"],
     "rule": {
       "severity": "error",

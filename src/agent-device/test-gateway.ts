@@ -9,7 +9,7 @@ import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { DaemonServer } from "../daemon/server.js";
-import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
+import type { WebSocketUplinkListenerFactory } from "../ports/ws-uplink/index.js";
 import type { GatewayRelay } from "../gateway/index.js";
 import { workerRefreshesSettled } from "../gateway/testing.js";
 import {

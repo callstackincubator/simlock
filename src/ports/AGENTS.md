@@ -19,6 +19,11 @@ Does: one interface per external API, each with a Node adapter and a fake.
 - `ProcessRunner.run` requires `timeoutMs` on every call (`BoundedRunOptions`); there is no
   default. `spawn` takes none: its caller holds the handle and ends the child.
 
+Families:
+
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `ids`, `keys`, `link`, `logging`, `net`, `process`, `service`, `stats`, `storage`, `supervision`, `ws-uplink`. Each has an `index.ts`, the only file another family or module imports, and its tests and files sit beside it. `src/ports/index.ts` re-exports from the family indexes; `testing.ts` is the one other entry.
+- A file imports a file of another family through that family's `index.ts`, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
+
 Lazy loading:
 
 - Only `uplink-websocket.ts`, `upgrade-router.ts` and `websocket-client.ts` name `ws`. The router also holds the session path's adapter (`SessionConnection`, `session-socket.ts`): one text message is one line, a binary one closes the socket, and it has its own `WebSocketServer` with a larger payload bound than the lease sockets'. The first two
@@ -55,9 +60,9 @@ Windows:
 
 ## Adding an external API
 
-1. A new `<name>.ts` here: the interface, the Node adapter, and a fake in the same file.
+1. A new `<name>.ts` in the family it belongs to (a new directory with an `index.ts` when none fits): the interface, the Node adapter, and a fake in the same file.
 2. Bound every wait the adapter makes (architecture rule 11).
-3. Export all three from `index.ts`, unless the adapter loads a heavy dependency: then
+3. Export all three from the family's `index.ts` and the root `index.ts`, unless the adapter loads a heavy dependency: then
    keep it out of the barrel and re-export it from `testing.ts` for tests.
 4. Build the adapter once in the composition root; pass it in through options.
 5. Callers take the interface; their tests pass the fake.

@@ -101,7 +101,7 @@ import {
   createUpgradeRouter,
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
-} from "../ports/uplink-websocket.js";
+} from "../ports/ws-uplink/index.js";
 import { classifyError } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { driverConfigEntries } from "../driver-registry/index.js";

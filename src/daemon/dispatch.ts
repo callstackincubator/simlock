@@ -17,8 +17,8 @@ import type { z } from "zod";
 
 import type { EventEnvelope } from "../bus/index.js";
 import type { EventsPageRead } from "../history/index.js";
-import type { Clock } from "../ports/clock.js";
-import type { Logger } from "../ports/logger.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { LinkChannel } from "../link/index.js";
 import type { RelayConnection } from "./relay.js";
 import {
