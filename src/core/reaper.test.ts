@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import {
+  loadTestRegistry,
+  testComponentWiring,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
+} from "./testing.js";
 
 import { EventBus } from "../bus/index.js";
 import {
@@ -47,56 +53,21 @@ class MutableFreeDiskFilesystem extends MemoryFilesystem {
 }
 
 function config(): ReaperTestConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    diskPressure: { freeBytesThreshold: 10 * gibibyte },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 30_000, shutdownAfterMs: 10_000 },
-    lease: {
-      defaultTtlMs: 100,
-      maxTtlMs: 100,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
-      endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      idleAfterMs: 0,
-    },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 1 + 1,
-        },
-        ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 10 * gibibyte },
+    idle: { ...base.idle, deleteAfterMs: 30_000, shutdownAfterMs: 10_000 },
+    lease: { ...base.lease, defaultTtlMs: 100, maxTtlMs: 100, endedIdRetentionMs: 600_000 },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
-    warmPool: {
-      enabled: true,
-      maxConcurrentBoots: 1,
-      refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
+    warmPool: { ...base.warmPool, enabled: true, maxConcurrentBoots: 1, refillDelayMs: 0 },
   };
 }
 
