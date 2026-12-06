@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { type RuntimeGraph, indexFigures, readRuntimeGraph } from "./test-support/runtime-graph.js";
+import {
+  type IndexFigure,
+  type RuntimeGraph,
+  indexFigures,
+  readRuntimeGraph,
+} from "./test-support/runtime-graph.js";
 
 type Known = {
   reachPercent: number;
@@ -11,13 +16,40 @@ type Known = {
 const MAX_NAMES = 25;
 const MAX_IMPORTERS = 5;
 
-const structureFailures = (graph: RuntimeGraph, _known: Known): string[] =>
-  indexFigures(graph)
-    .filter(({ names, importers }) => names > MAX_NAMES && importers > MAX_IMPORTERS)
-    .map(
-      ({ component, names, importers }) =>
+const isOverLimit = ({ names, importers }: IndexFigure): boolean =>
+  names > MAX_NAMES && importers > MAX_IMPORTERS;
+
+const wideFailures = (graph: RuntimeGraph, listed: Record<string, number>): string[] => {
+  const figures = indexFigures(graph);
+  const found = figures.filter(isOverLimit).flatMap(({ component, names, importers }) => {
+    const listedAt = listed[component];
+    if (listedAt === undefined) {
+      return [
         `${component}/index.ts exports ${names} runtime names and ${importers} components import it; at most ${MAX_NAMES}. Split the component (ADR 0106 §1).`,
-    );
+      ];
+    }
+    if (names > listedAt) {
+      return [
+        `${component}/index.ts exports ${names} runtime names and is listed at ${listedAt}; it may not grow. Split it, or raise its count in .structure-known.json in this change (ADR 0106 §4).`,
+      ];
+    }
+    return names < listedAt ? [staleLine(component, listedAt, names)] : [];
+  });
+  const overLimit = new Set(figures.filter(isOverLimit).map(({ component }) => component));
+  const unneeded = Object.keys(listed)
+    .filter((component) => !overLimit.has(component))
+    .map(unneededLine);
+  return [...found, ...unneeded];
+};
+
+const staleLine = (path: string, listed: number, now: number): string =>
+  `${path} is listed at ${listed} and now has ${now}: lower its count in .structure-known.json to ${now}.`;
+
+const unneededLine = (path: string): string =>
+  `${path} is listed in .structure-known.json and is within its limit or gone: remove it.`;
+
+const structureFailures = (graph: RuntimeGraph, known: Known): string[] =>
+  wideFailures(graph, known.wideIndexes);
 
 const NOTHING_LISTED: Known = { reachPercent: 0, wideIndexes: {}, busyModules: {} };
 
