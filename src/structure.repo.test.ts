@@ -333,7 +333,7 @@ const reachSources = (reaching: number): Record<string, string> => {
 };
 
 describe("structure check: the share of tests a change reruns", () => {
-  it("fails a push that moves the reach figure more than half a point from the recorded one", () => {
+  it("fails a push that moves the reach figure more than half a point from the recorded one, or leaves a file the reader cannot read", () => {
     const handSources: Record<string, string> = {
       "src/lib/c1.ts": "export const c1 = 1;\n",
       "src/lib/c2.ts": `import { c1 } from "./c1.js";\nexport const c2 = c1;\n`,
@@ -377,6 +377,22 @@ describe("structure check: the share of tests a change reruns", () => {
       const known = { ...NOTHING_LISTED, reachPercent: 22.4 };
       expect(structureFailures(graph, known), `${reaching / 10} against 22.4`).toEqual(expected);
     }
+
+    const none = graphOf({ "src/lib/c.ts": "export const c = 1;\n" });
+    expect(reachPercent(none), "no test file").toBe(0);
+    expect(reachPercent(graphOf({ "src/a.test.ts": "export {};\n" })), "no code file").toBe(0);
+
+    const broken = graphOf({
+      "src/lib/a.ts": `import { v } from "./gone.js";\n`,
+      "src/lib/b.ts": "export const = ;\n",
+    });
+    expect(
+      structureFailures(broken, recordingReach(broken, NOTHING_LISTED)),
+      "unreadable files",
+    ).toEqual([
+      `src/lib/a.ts imports "./gone.js", which names no file.`,
+      `src/lib/b.ts does not parse: Variable declaration expected.`,
+    ]);
   });
 });
 

@@ -78,6 +78,12 @@ const rows: Row[] = [
     edges: [["src/x.tsx", ["v"]]],
   },
   {
+    label: "./x.jsx for x.tsx",
+    source: `import { v } from "./x.jsx";`,
+    files: ["src/x.tsx"],
+    edges: [["src/x.tsx", ["v"]]],
+  },
+  {
     label: "./x for x.tsx",
     source: `import { v } from "./x";`,
     files: ["src/x.tsx"],
