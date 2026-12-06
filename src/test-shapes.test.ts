@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -35,9 +35,15 @@ interface Tree {
   readonly withoutRule?: string;
 }
 
+interface Run {
+  readonly status: number | null;
+  readonly lines: string[];
+  readonly stderr: string;
+}
+
 // why: a checkout laid out like the repo, with a copy of the repo's rules, one commit on `base`
 // and the files under test uncommitted, which is what the commit hook and CI both read.
-function lint(tree: Tree, ...args: string[]): { status: number; lines: string[] } {
+function run(tree: Tree, args: readonly string[], script = SCRIPT): Run {
   const dir = join(scratch, String(counter++));
   const write = (path: string, text: string): void => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -59,20 +65,26 @@ function lint(tree: Tree, ...args: string[]): { status: number; lines: string[] 
   git("commit", "-q", "-m", "base");
   if (tree.known !== undefined) write(KNOWN, JSON.stringify(tree.known));
   for (const [path, text] of Object.entries(tree.files)) write(path, text);
-  try {
-    const stdout = execFileSync("node", [SCRIPT, "--base", "base", ...args], {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return { status: 0, lines: stdout.split("\n").filter((line) => line !== "") };
-  } catch (error) {
-    const failed = error as { status: number; stdout: string };
-    return {
-      status: failed.status,
-      lines: failed.stdout.split("\n").filter((line) => line !== ""),
-    };
+  const done = spawnSync(process.execPath, [script, "--base", "base", ...args], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  return {
+    status: done.status,
+    lines: done.stdout.split("\n").filter((line) => line !== ""),
+    stderr: done.stderr,
+  };
+}
+
+// why: exit 1 with its findings printed is a finding. Any other failure is a lint that did not
+// run: its reason is on stderr, and without it the assertion that follows shows only a list with
+// nothing in it.
+function lint(tree: Tree, ...args: string[]): { status: number; lines: string[] } {
+  const { status, lines, stderr } = run(tree, args);
+  if (status !== 0 && (status !== 1 || lines.length === 0)) {
+    throw new Error(`test-lint.mjs exited ${status} without linting: ${stderr}`);
   }
+  return { status, lines };
 }
 
 const SLEEP = file(
@@ -357,5 +369,25 @@ describe("the test shapes of testing rule 5 (.agents/test-shapes)", { timeout: 6
       status: 0,
       lines: [],
     });
+  });
+
+  it("exits 2 with the reason on stderr and prints no finding when ast-grep cannot read a rule, or is not installed", () => {
+    const files = { "src/a/x.test.ts": PORT };
+    const broken = file("id: broken", "language: TypeScript", "rule:", "  kind: no_such_kind");
+
+    const unread = run({ files: { ...files, ".agents/test-shapes/broken.yml": broken } }, []);
+    expect({ status: unread.status, lines: unread.lines }).toEqual({ status: 2, lines: [] });
+    expect(unread.stderr).toMatch(/^test-shapes: ast-grep failed, so no shape was checked: /m);
+    expect(unread.stderr).toContain("Kind `no_such_kind` is invalid");
+
+    // why: a copy of the scripts outside the repo finds no node_modules above it, which is a
+    // checkout nobody ran `pnpm install` in.
+    const scripts = join(scratch, "not-installed", ".agents", "scripts");
+    cpSync(join(REPO, ".agents", "scripts"), scripts, { recursive: true });
+    const absent = run({ files }, [], join(scripts, "test-lint.mjs"));
+    expect({ status: absent.status, lines: absent.lines }).toEqual({ status: 2, lines: [] });
+    expect(absent.stderr).toMatch(
+      /^test-shapes: ast-grep failed, so no shape was checked: Cannot find module '@ast-grep\/cli\/postinstall\.js': run pnpm install$/m,
+    );
   });
 });

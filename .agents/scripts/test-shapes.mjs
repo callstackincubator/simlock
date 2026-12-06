@@ -15,25 +15,42 @@
 // With <files> (the commit hook) only those files are read, unless one of them is a rule or the
 // list itself; with none, every file under src/, e2e/, ui/ and packages/. The rules and the list
 // are read from the working directory, so a tree without `.agents/test-shapes/` has no findings.
+//
+// When ast-grep is not installed, does not start or cannot read a rule, no shape was checked: the
+// reason prints on stderr and the exit code is 2, not the 1 of a finding.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const RULES = ".agents/test-shapes";
 const KNOWN = `${RULES}/known.json`;
 const ROOTS = ["src", "e2e", "ui", "packages"];
-// why: node_modules/.bin holds a .cmd shim on Windows, which spawn cannot start; the package's
-// own copy of the binary starts the same everywhere.
-const AST_GREP = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "node_modules",
-  "@ast-grep",
-  "cli",
-  process.platform === "win32" ? "ast-grep.exe" : "ast-grep",
-);
+
+// why: the binary is taken from the platform's own package (`@ast-grep/cli-win32-x64-msvc`, ...),
+// where every install puts it. The copy inside `@ast-grep/cli` is written by that package's
+// postinstall script, which CI's `pnpm install --ignore-scripts` never runs: on Windows there is
+// then no `ast-grep.exe` to start, and node_modules/.bin holds a .cmd shim spawn cannot start.
+// `resolveBinaryPath` is what the package's own `ast-grep` entry file finds the binary with.
+function astGrep() {
+  let found;
+  try {
+    found = createRequire(import.meta.url)("@ast-grep/cli/postinstall.js").resolveBinaryPath();
+  } catch (error) {
+    failed(`${error.message.split("\n")[0]}: run pnpm install`);
+  }
+  if (found === null) {
+    failed(
+      `node_modules holds no ast-grep binary for ${process.platform} ${process.arch}: run pnpm install, optional dependencies included`,
+    );
+  }
+  return found;
+}
+
+function failed(reason) {
+  console.error(`test-shapes: ast-grep failed, so no shape was checked: ${reason}`);
+  process.exit(2);
+}
 
 export function shapeFindings({ base, files }) {
   if (!existsSync(RULES)) return [];
@@ -57,14 +74,16 @@ function scan(rules, targets) {
   const twins = rules.map((rule) =>
     rule.replace(/^id: (\S+)/m, "id: $1-tsx").replace(/^language: TypeScript/m, "language: Tsx"),
   );
+  const binary = astGrep();
   const result = spawnSync(
-    AST_GREP,
+    binary,
     ["scan", "--inline-rules", [...rules, ...twins].join("\n---\n"), "--json=stream", ...targets],
     { encoding: "utf8", maxBuffer: 1 << 28 },
   );
   // why: ast-grep exits 1 when a rule of severity error matched, which is a result, not a failure.
-  if (result.error !== undefined || (result.status !== 0 && result.status !== 1)) {
-    throw new Error(`ast-grep failed: ${result.error?.message ?? result.stderr}`);
+  if (result.error !== undefined) failed(`${binary}: ${result.error.message}`);
+  if (result.status !== 0 && result.status !== 1) {
+    failed(`${binary} exited ${result.status ?? result.signal}\n${result.stderr.trim()}`);
   }
   return result.stdout
     .split("\n")

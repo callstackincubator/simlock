@@ -51,7 +51,8 @@
 // finding is excused and how the list of known ones shrinks): a sleep on the real clock right
 // before an `expect`; a `freeLoopbackPort()` call, whose port is bound later; a loop that steps a
 // fake clock a fixed number of turns at a time until something settles; a test timeout above the
-// unit lane's 20 s. They read the working tree, so a run with `--head` skips them.
+// unit lane's 20 s. They read the working tree, so a run with `--head` skips them. When ast-grep
+// fails, the exit code is 2 and stderr says why.
 //
 // A pin (`*.pin.test.ts`) is skipped: only testing rule 2 binds it, and its PR deletes it
 // (delivery rule 18).
