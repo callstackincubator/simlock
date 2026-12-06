@@ -194,17 +194,81 @@ describe("structure check: a widely imported index", () => {
       [
         "26 names of which a local interface and a type import are listed in an export list",
         spellings(
-          [...own, "interface I {}", "import type { J } from 'x';"].join("\n"),
-          `export { ${names(23).join(", ")}, type K, I, J };\nexport const a = 1, b = 2;\nexport default 5;\n`,
+          [
+            ...own,
+            "interface I {}",
+            "import type { J } from 'x';",
+            "import { type L } from 'x';",
+          ].join("\n"),
+          `export { ${names(23).join(", ")}, type K, I, J, L };\nexport const a = 1, b = 2;\nexport default 5;\n`,
         ),
         [wideLine("src/lib", 26, 6)],
       ],
     ];
+    const exported = (count: number) => names(count).map((name) => `export const ${name} = 1;`);
+    const reexported = (lines: string[], files: Record<string, string> = {}) => ({
+      ...wideIndexSources({ values: 0, components: 6 }),
+      ...files,
+      "src/lib/index.ts": `${lines.join("\n")}\n`,
+    });
+    spelled.push(
+      [
+        "26 names of which 2 are re-exported from a package and 1 as a namespace",
+        reexported([
+          ...exported(24),
+          'export { p1, p2, type P3 } from "zod";',
+          'export * as ns from "zod";',
+        ]),
+        [wideLine("src/lib", 27, 6)],
+      ],
+      [
+        "26 names of which 1 is a namespace re-export of a file",
+        reexported([...exported(25), 'export * as ns from "./x.js";'], { "src/lib/x.ts": "" }),
+        [wideLine("src/lib", 26, 6)],
+      ],
+      [
+        "24 names and 2 re-exports of names a file holds as types",
+        reexported([...exported(24), 'export { T1, T2 } from "./types.js";'], {
+          "src/lib/types.ts": "export interface T1 {}\nexport type T2 = 1;\n",
+        }),
+        [],
+      ],
+    );
     for (const [label, sources, expected] of spelled) {
       const graph = graphOf(sources);
       expect(structureFailures(graph, recordingReach(graph, NOTHING_LISTED)), label).toEqual(
         expected,
       );
+    }
+
+    const importing = (
+      importer: string,
+      specifier: string,
+      extra: Record<string, string> = {},
+    ) => ({
+      ...wideIndexSources({ values: 26, components: 5 }),
+      ...extra,
+      [importer]: `import { v1 } from "${specifier}";\nv1;\n`,
+    });
+    const importers: [string, Record<string, string>][] = [
+      [
+        "5 components and a test file in a sixth",
+        importing("src/user6/a.test.ts", "../lib/index.js", {
+          "src/user6/index.ts": "export {};\n",
+        }),
+      ],
+      [
+        "5 components and a file of the index's own directory",
+        importing("src/lib/own.ts", "./index.js"),
+      ],
+      [
+        "5 components and a nested component of the index's directory",
+        importing("src/lib/sub/index.ts", "../index.js"),
+      ],
+    ];
+    for (const [label, sources] of importers) {
+      const graph = graphOf(sources);
+      expect(structureFailures(graph, recordingReach(graph, NOTHING_LISTED)), label).toEqual([]);
     }
 
     const nested = {

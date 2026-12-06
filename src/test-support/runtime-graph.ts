@@ -170,12 +170,20 @@ function namedReexports(clause: TsNode | undefined, to: string): GraphFile["name
   });
 }
 
+/** why: the names a re-export from a package publishes: the package is no file in the graph, so
+ * each name not marked as a type counts as a value. */
+function packageReexports(statement: TsNode, ts: TypescriptApi): string[] {
+  const clause = statement.exportClause;
+  if (clause?.kind === ts.SyntaxKind["NamespaceExport"]) return [clause?.name?.text ?? ""];
+  return namedReexports(clause, "").map(({ exported }) => exported);
+}
+
 function collectReexport(statement: TsNode, { file, ts, addEdge }: Collector): void {
   const names = reexportedNames(statement, ts);
-  const to =
-    names === undefined
-      ? undefined
-      : addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
+  if (names === undefined) return;
+  const to = addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
+  const isPackage = statement.moduleSpecifier?.text?.startsWith(".") === false;
+  if (isPackage) file.values.push(...packageReexports(statement, ts));
   if (to === undefined) return;
   const clause = statement.exportClause;
   if (clause === undefined) file.stars.push(to);
