@@ -117,7 +117,7 @@ flowchart LR
   320. These are estimates from the import graph, not measured runs.
 - `core` and `contract` start on the list of §4. Bringing them under the
   limit is later work; this decision only stops them growing unseen.
-- `gateway` (9 modules) and `mcp` (7) start on the list of §2.
+- `gateway` (9 modules) and `mcp` (7) start on the list of §4.
 - A new port, a new export of a shared component or a new import between
   modules can fail the push. The message names the limit and the count.
 - The figure of §3 moves a little with ordinary changes; the half point
