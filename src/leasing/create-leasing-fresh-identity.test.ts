@@ -10,7 +10,14 @@ import {
 import { EventBus } from "../bus/index.js";
 import { FakeClock, FakeSystemStats } from "../ports/index.js";
 import { createTestEngine } from "./testing.js";
-import { gibibyte, request, config, createHarness, flush } from "./test-create-leasing.js";
+import {
+  PROBE_MS,
+  gibibyte,
+  request,
+  config,
+  createHarness,
+  flush,
+} from "./test-create-leasing.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing fresh lease identity (#75)", () => {
@@ -95,7 +102,7 @@ describe("createLeasing fresh lease identity (#75)", () => {
     );
 
     harness.engine.healthMonitor.start();
-    harness.clock.advance(30_000);
+    harness.clock.advance(PROBE_MS);
     await flush();
     expect(harness.registry.snapshot.devices[0]?.recoveringSince).toBeDefined();
     open();
@@ -116,7 +123,7 @@ describe("createLeasing fresh lease identity (#75)", () => {
 
     harness.engine.healthMonitor.start();
     for (let tick = 0; tick < 3; tick += 1) {
-      harness.clock.advance(30_000);
+      harness.clock.advance(PROBE_MS);
       await flush();
     }
     await harness.engine.settle();
