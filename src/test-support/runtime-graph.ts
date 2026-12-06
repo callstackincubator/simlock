@@ -13,8 +13,13 @@ type TsNode = {
   kind: number;
   text?: string;
   name?: TsNode;
+  propertyName?: TsNode;
+  isTypeOnly?: boolean;
   moduleSpecifier?: TsNode;
+  importClause?: TsNode;
+  namedBindings?: TsNode;
   exportClause?: TsNode;
+  parseDiagnostics?: { messageText: unknown }[];
   elements?: TsNode[];
   modifiers?: TsNode[];
   declarationList?: TsNode;
@@ -27,6 +32,7 @@ type TsNode = {
 type TypescriptApi = {
   createSourceFile(file: string, text: string, target: number, parents: boolean): TsNode;
   forEachChild(node: TsNode, visit: (child: TsNode) => void): void;
+  flattenDiagnosticMessageText(message: unknown, newLine: string): string;
   ScriptTarget: { Latest: number };
   SyntaxKind: Record<string, number>;
 };
@@ -56,14 +62,25 @@ export type RuntimeGraph = {
 
 const TEST_FILE = /\.test\.tsx?$/;
 
-function resolveRelative(
-  from: string,
-  specifier: string,
-  known: ReadonlySet<string>,
-): string | undefined {
+type Resolution = { to: string } | "not-code" | "missing";
+
+/** why: a relative specifier is resolved the way both compilers here do: the file as written; `.js`
+ * or `.jsx` as `.ts` or `.tsx`; no extension as `.ts`, `.tsx`, then `/index.ts`, `/index.tsx`. */
+function resolveRelative(from: string, specifier: string, known: ReadonlySet<string>): Resolution {
   const base = posix.join(posix.dirname(from), specifier);
-  const asTs = base.replace(/\.js$/, ".ts");
-  return known.has(asTs) ? asTs : undefined;
+  const extension = posix.extname(base);
+  const stem = base.slice(0, base.length - extension.length);
+  const candidates: Record<string, string[]> = {
+    ".ts": [base],
+    ".tsx": [base],
+    ".js": [`${stem}.ts`, `${stem}.tsx`],
+    ".jsx": [`${stem}.tsx`, `${stem}.ts`],
+    "": [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`],
+  };
+  const options = candidates[extension];
+  if (options === undefined) return "not-code";
+  const found = options.find((candidate) => known.has(candidate));
+  return found === undefined ? "missing" : { to: found };
 }
 
 function declaredNames(node: TsNode, ts: TypescriptApi): string[] {
@@ -81,40 +98,95 @@ function declaredNames(node: TsNode, ts: TypescriptApi): string[] {
   return named.includes(node.kind) && node.name?.text !== undefined ? [node.name.text] : [];
 }
 
+function importedNames(clause: TsNode | undefined, ts: TypescriptApi): string[] | undefined {
+  if (clause === undefined) return [];
+  if (clause.isTypeOnly === true) return undefined;
+  const { SyntaxKind } = ts;
+  const bindings = clause.namedBindings;
+  const names = clause.name === undefined ? [] : ["default"];
+  if (bindings?.kind === SyntaxKind["NamespaceImport"]) return [...names, "*"];
+  const elements = bindings?.elements ?? [];
+  const values = elements.filter((element) => element.isTypeOnly !== true);
+  if (clause.name === undefined && elements.length > 0 && values.length === 0) return undefined;
+  return [...names, ...values.map((element) => (element.propertyName ?? element.name)?.text ?? "")];
+}
+
+function reexportedNames(statement: TsNode, ts: TypescriptApi): string[] | undefined {
+  if (statement.isTypeOnly === true) return undefined;
+  const clause = statement.exportClause;
+  if (clause === undefined || clause.kind === ts.SyntaxKind["NamespaceExport"]) return ["*"];
+  const elements = clause.elements ?? [];
+  const values = elements.filter((element) => element.isTypeOnly !== true);
+  if (elements.length > 0 && values.length === 0) return undefined;
+  return values.map((element) => (element.propertyName ?? element.name)?.text ?? "");
+}
+
+type ReadFile = Omit<GraphFile, "kind"> & { failures: string[] };
+
 function readFile(
   path: string,
   text: string,
   known: ReadonlySet<string>,
   ts: TypescriptApi,
-): Omit<GraphFile, "kind"> {
+): ReadFile {
   const { SyntaxKind } = ts;
   const edges: Edge[] = [];
   const values: string[] = [];
   const stars: string[] = [];
+  const failures: string[] = [];
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const target = (specifier: TsNode | undefined): string | undefined =>
-    specifier?.text === undefined || !specifier.text.startsWith(".")
-      ? undefined
-      : resolveRelative(path, specifier.text, known);
+  const [problem] = source.parseDiagnostics ?? [];
+  if (problem !== undefined) {
+    const message = ts.flattenDiagnosticMessageText(problem.messageText, "\n");
+    return { path, edges, values, stars, failures: [`${path} does not parse: ${message}`] };
+  }
+  const target = (specifier: TsNode | undefined): string | undefined => {
+    if (specifier?.text === undefined || !specifier.text.startsWith(".")) return undefined;
+    const resolved = resolveRelative(path, specifier.text, known);
+    if (resolved === "missing") {
+      failures.push(`${path} imports "${specifier.text}", which names no file.`);
+    }
+    return typeof resolved === "object" ? resolved.to : undefined;
+  };
+  const addEdge = (edge: Omit<Edge, "to">, specifier: TsNode | undefined): string | undefined => {
+    const to = target(specifier);
+    if (to !== undefined) edges.push({ ...edge, to });
+    return to;
+  };
 
   for (const statement of source.statements ?? []) {
     const isExported = (statement.modifiers ?? []).some(
       (modifier) => modifier.kind === SyntaxKind["ExportKeyword"],
     );
     if (isExported) values.push(...declaredNames(statement, ts));
-    const to = target(statement.moduleSpecifier);
-    if (statement.kind === SyntaxKind["ImportDeclaration"] && to !== undefined) {
-      edges.push({ to, kind: "import", names: [] });
+    if (statement.kind === SyntaxKind["ImportDeclaration"]) {
+      const names = importedNames(statement.importClause, ts);
+      if (names !== undefined) addEdge({ kind: "import", names }, statement.moduleSpecifier);
     }
-    if (statement.kind === SyntaxKind["ExportDeclaration"] && to !== undefined) {
-      edges.push({ to, kind: "reexport", names: [] });
-      if (statement.exportClause === undefined) stars.push(to);
+    if (statement.kind === SyntaxKind["ExportDeclaration"] && statement.moduleSpecifier) {
+      const names = reexportedNames(statement, ts);
+      const to =
+        names === undefined
+          ? undefined
+          : addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
+      if (to !== undefined && statement.exportClause === undefined) stars.push(to);
       for (const element of statement.exportClause?.elements ?? []) {
         if (element.name?.text !== undefined) values.push(element.name.text);
       }
     }
   }
-  return { path, edges, values, stars };
+  const visit = (node: TsNode): void => {
+    const [specifier] = node.arguments ?? [];
+    if (
+      node.kind === SyntaxKind["CallExpression"] &&
+      node.expression?.kind === SyntaxKind["ImportKeyword"]
+    ) {
+      addEdge({ kind: "dynamic", names: [] }, specifier);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { path, edges, values, stars, failures };
 }
 
 export function readRuntimeGraph(
@@ -124,13 +196,13 @@ export function readRuntimeGraph(
   const ts = loadTypescript();
   const known = new Set(files);
   const parsed = new Map<string, GraphFile>();
+  const failures: string[] = [];
   for (const file of files) {
-    parsed.set(file, {
-      ...readFile(file, read(file), known, ts),
-      kind: TEST_FILE.test(file) ? "test" : "code",
-    });
+    const { failures: found, ...contents } = readFile(file, read(file), known, ts);
+    failures.push(...found);
+    parsed.set(file, { ...contents, kind: TEST_FILE.test(file) ? "test" : "code" });
   }
-  return { files: parsed, failures: [] };
+  return { files: parsed, failures };
 }
 
 function componentDirs(graph: RuntimeGraph): Set<string> {
