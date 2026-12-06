@@ -66,7 +66,9 @@ red at its next step, go to a fix run.
 4. Most flakes are written, not found (testing rule 5): an assertion on a
    deadline, a duration or a throughput without a fake clock passes on an
    idle machine and fails on a loaded runner. A bound on real time belongs
-   in a `*.timing.test.ts` file or the slow lane.
+   in a `*.timing.test.ts` file or the slow lane. So do a sleep before an
+   assertion, a port picked and bound later, and a fake clock stepped a
+   fixed number of turns at a time: the rule names what to write instead.
 5. A failure only a `Unit tests (Windows)` job shows is reproduced by
    rerunning that job on the base commit's CI run, not on this machine:
    `gh run rerun <run> --job <job>` (`toolchain.md`, "Checks agents never

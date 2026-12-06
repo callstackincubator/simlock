@@ -5,12 +5,12 @@ import { FakeDaemonLauncher } from "../ports/service/index.js";
 import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli, type CliEnvironmentPorts } from "./index.js";
 import {
   gibibyte,
   outputCapture,
   runningDaemons,
-  settle,
   startInMemoryDaemon,
   temporaryDirectories,
 } from "./test-index.js";
@@ -62,8 +62,8 @@ describe("CLI: auto-launch's startup deadline (#663)", () => {
   /**
    * why: turns the clock at the auto-launch poll's own 50 ms step, with room to run past the
    * startup deadline and keep pumping the boot the CLI abandoned; the clock is fake, so the
-   * extra ticks cost nothing. The `settled` guard makes a hang fail on a named assertion
-   * instead of on a test timeout.
+   * extra steps cost nothing. A command that hangs fails on `advanceUntil`'s error instead of
+   * on a test timeout.
    */
   async function runWithTicks(
     command: readonly string[],
@@ -77,15 +77,10 @@ describe("CLI: auto-launch's startup deadline (#663)", () => {
       settled = true;
       return code;
     });
-    for (let tick = 0; tick < 500 && (!settled || clock.now() < runOnMs); tick += 1) {
-      clock.advance(50);
-      await settle();
-      await settle();
-    }
-    expect(
-      settled,
-      `simlock ${command.join(" ")} still had not settled at ${String(clock.now())}ms`,
-    ).toBe(true);
+    await advanceUntil(clock, () => settled && clock.now() >= runOnMs, {
+      withinMs: 25_000,
+      stepMs: 50,
+    });
     return { exitCode: await exitCode, output };
   }
 
@@ -176,21 +171,8 @@ describe("CLI: auto-launch's failed start (#672)", () => {
       hostPlatform: "linux",
       runTool: async () => ({ outcome: "not-found" }),
     });
-    let settled = false;
-    const exitCode = runCli(["daemon", "start", "--json"], output.environmentWith()).then(
-      (code) => {
-        settled = true;
-        return code;
-      },
-    );
-    for (let tick = 0; tick < 700 && !settled; tick += 1) {
-      clock.advance(50);
-      await settle();
-      await settle();
-    }
-    expect(settled, `simlock daemon start still had not settled at ${String(clock.now())}ms`).toBe(
-      true,
-    );
+    const exitCode = runCli(["daemon", "start", "--json"], output.environmentWith());
+    await advanceUntil(clock, exitCode, { withinMs: 35_000, stepMs: 50 });
     expect(await exitCode).toBe(1);
     expect(output.stdout).toBe("");
     expect(JSON.parse(output.stderr)).toMatchObject({
@@ -249,17 +231,8 @@ describe("CLI: auto-launch's daemon that lost the socket to another daemon (#760
       hostPlatform: "linux",
       runTool: async () => ({ outcome: "not-found" }),
     });
-    let settled = false;
-    const exitCode = runCli(["status"], output.environmentWith()).then((code) => {
-      settled = true;
-      return code;
-    });
-    for (let tick = 0; tick < 100 && !settled; tick += 1) {
-      clock.advance(50);
-      await settle();
-      await settle();
-    }
-    expect(settled, "status had not settled by 5 s").toBe(true);
+    const exitCode = runCli(["status"], output.environmentWith());
+    await advanceUntil(clock, exitCode, { withinMs: 5_000, stepMs: 50 });
     expect(await exitCode).toBe(0);
     expect(output.stderr).not.toContain("DAEMON_STARTUP_FAILED");
     expect(ipcTransport.connects).toBeGreaterThanOrEqual(3);

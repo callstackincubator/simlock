@@ -69,6 +69,12 @@ tests are built: the fakes, the helpers, what stays in another lane.
   without a fake clock. A bound on real time goes in a `*.timing.test.ts`
   file or the slow lane; it is how most flaky tests here were written
   (rule 5).
+- Never sleep before an assertion, pick a port to bind later, or step a
+  fake clock a fixed number of turns at a time: wait for the event, use
+  `startOnFreePort`, use `advanceUntil` from `src/test-support/`. A
+  timeout above the lane's 20 s says why. The test lint fails each and
+  names the fix; a `why:` directly above excuses one that is right
+  (rule 5).
 - A test that enforces a boundary or an invariant looks everywhere the
   rule covers, not only where this change touched (rule 4).
 - The claim goes in the title, never in a comment. A comment starts with

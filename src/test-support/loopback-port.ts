@@ -23,6 +23,7 @@ export async function startOnFreePort<T>(
   start: (port: number) => Promise<T>,
 ): Promise<{ readonly port: number; readonly started: T }> {
   for (let attempt = 1; ; attempt += 1) {
+    // why: this is the bind-and-retry the port rule sends callers to, so it picks first itself.
     const port = await freeLoopbackPort();
     try {
       return { port, started: await start(port) };

@@ -1,7 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeAgentDevice } from "./testing.js";
 import { track } from "./test-edge.js";
 import { scope, type Envelope, sleep, hex } from "./test-support.js";
@@ -166,14 +166,14 @@ describe("FakeAgentDevice as agent-device behaves", () => {
             outcome = `rejected: ${(error as Error).message}`;
           },
         );
+      // why: a hung request is one that has not answered after real time has passed; no event marks it.
       await sleep(20);
       expect(outcome).toBe("pending");
 
       await collectGarbage();
       caller.abort();
-      await sleep(20);
 
-      expect(outcome).toBe("rejected: aborted");
+      await vi.waitFor(() => expect(outcome).toBe("rejected: aborted"));
     },
   );
 });
