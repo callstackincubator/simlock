@@ -2,7 +2,8 @@
 
 This project's commands and project-only checks. Agents and skills name no
 command of their own: they take every command from here. `implementer.md`
-copies "Tests agents run"; change both together (a repo test compares them).
+and the `write-tests` skill copy "Tests agents run"; change all three
+together (`src/implementer-commands.repo.test.ts` compares them).
 A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
