@@ -34,9 +34,9 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
-    "@e2e-dev/mobile": "0.12.9",
-    "agent-device": "0.21.43",
-    "e2e": "0.25.0"
+    "@e2e-dev/mobile": "0.13.1",
+    "agent-device": "0.21.46",
+    "e2e": "0.26.1"
   },
   "peerDependencies": {
     "@e2e-dev/mobile": ">=0.12.9 <1",
