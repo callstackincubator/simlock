@@ -8,7 +8,7 @@
   [ADR 0027](0027-dependency-cruiser-checks-every-component-boundary.md)
   §3 (today's breaches are recorded and only shrink). Narrows ADR 0027 §1's
   "holds every rule about which path a file may import" and its rejection of
-  a test of our own that walks the imports, for the counts of §2 and §5
+  a test of our own that walks the imports, for the §2 count and the §3 share
   only; supersedes nothing.
 
 ## Context
