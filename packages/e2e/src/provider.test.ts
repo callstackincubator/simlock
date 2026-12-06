@@ -874,7 +874,7 @@ async function checkSpelling(
     password,
     decodeURIComponent(password),
     encodeURIComponent(password),
-    ...(user === "admin" ? ["123"] : []),
+    ...(user === "admin" ? ["!x9z"] : []),
   ]) {
     if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
   }
@@ -1137,7 +1137,7 @@ describe("createProvider acquire runs setup", () => {
       ["http:/", "user", "hunter2"],
       ["http:///", "user", "hunter2"],
       ["http:\\\\", "user", "hunter2"],
-      ["http://", "admin", "admin123"],
+      ["http://", "admin", "admin!x9z"],
       ["ht\ttp://", "user", "hun\tter2"],
     ];
     for (const spelling of spellings) await checkSpelling(spelling, url);
