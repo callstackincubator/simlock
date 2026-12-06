@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -165,6 +165,17 @@ describe("the skills under .claude/skills/", () => {
     ]);
 
     expect(skills.flatMap((file) => shapeBreaches(file, read(file)))).toEqual([]);
+  });
+
+  it("are the files a harness that reads `.agents/skills` finds, through one link", () => {
+    const link = join(REPO_ROOT, ".agents", "skills");
+
+    // why: a Windows checkout without symlinks holds the link as a file with the target in it.
+    const target = lstatSync(link).isSymbolicLink()
+      ? readlinkSync(link)
+      : readFileSync(link, "utf8");
+
+    expect(target.replaceAll("\\", "/")).toBe("../.claude/skills");
   });
 
   it("name, in every file of a skill, only paths that exist", () => {

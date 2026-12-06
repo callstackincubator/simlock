@@ -1,0 +1,161 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SCRIPT = join(REPO_ROOT, ".agents", "scripts", "edit-hook.mjs");
+const RULES = "docs/internal/agent-rules/always-in-scope.md";
+
+function checkout(): string {
+  const root = mkdtempSync(join(tmpdir(), "edit-hook-repo-"));
+  mkdirSync(join(root, dirname(RULES)), { recursive: true });
+  writeFileSync(join(root, RULES), "# Always in scope\n\n1. THE RULES\n");
+  return root;
+}
+
+function state(): string {
+  return mkdtempSync(join(tmpdir(), "edit-hook-"));
+}
+
+function edit(
+  dir: string,
+  cwd: string,
+  file: string,
+  who: { agent_id?: string; agent_type?: string } = {},
+): string {
+  const out = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify({
+      session_id: "s1",
+      ...who,
+      cwd,
+      tool_name: "Edit",
+      tool_input: { file_path: file },
+    }),
+    encoding: "utf8",
+    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir },
+  }).stdout;
+  return out === "" ? "" : JSON.parse(out).hookSpecificOutput.additionalContext;
+}
+
+function skillsNamed(said: string): string[] {
+  return [...said.matchAll(/are the `([\w-]+)` skill/g)].map((match) => match[1] ?? "");
+}
+
+describe("edit-hook.mjs", () => {
+  it("sends the always-in-scope rules of the edited checkout with an agent's first edit, and not again", () => {
+    const dir = state();
+    const repo = checkout();
+
+    expect(edit(dir, repo, "src/core/a.ts")).toBe(
+      `${RULES}, what any change includes without being asked:\n\n# Always in scope\n\n1. THE RULES\n`,
+    );
+    expect(edit(dir, repo, join(repo, "src/core/b.ts"))).toBe("");
+    expect(edit(dir, repo, "src/core/a.ts", { agent_id: "a1" })).toContain("1. THE RULES");
+  });
+
+  it("sends nothing for a file in no checkout, and still sends the rules with the first edit in one", () => {
+    const dir = state();
+    const repo = checkout();
+    const outside = mkdtempSync(join(tmpdir(), "edit-hook-scratch-"));
+
+    expect(edit(dir, repo, join(outside, "notes.test.ts"))).toBe("");
+    expect(edit(dir, repo, "README.md")).toContain("1. THE RULES");
+  });
+
+  it.each([
+    ["src/core/lease.test.ts", ["write-tests"]],
+    ["ui/src/screens/pool.dom.test.tsx", ["write-tests"]],
+    ["e2e/console/pool.spec.ts", ["write-tests"]],
+    ["e2e/slow-ios-boot.test.ts", ["write-tests", "run-slow-lane"]],
+    ["src/bus/index.ts", ["add-event"]],
+    ["docs/internal/EVENTS.md", ["add-event"]],
+    ["website/src/content/docs/docs/reference/events.mdx", ["add-event"]],
+    ["src/cli/tree.ts", ["change-public-surface"]],
+    ["src/http/leases.ts", ["change-public-surface"]],
+    ["src/contract/protocol.ts", ["change-public-surface"]],
+    ["src/http/leases.test.ts", ["write-tests"]],
+    ["docs/internal/adr/0001-a.md", []],
+    ["src/core/lease.ts", []],
+  ])("names for %s the skills %j, with where to read each", (file, skills) => {
+    const dir = state();
+    const repo = checkout();
+    edit(dir, repo, "README.md");
+
+    const said = edit(dir, repo, file);
+
+    expect(skillsNamed(said)).toEqual(skills);
+    for (const skill of skills) {
+      expect(said).toContain(`${file} is `);
+      expect(said).toContain(`or read .claude/skills/${skill}/SKILL.md.`);
+    }
+  });
+
+  it("names a skill once to an agent, and again to another agent of the session", () => {
+    const dir = state();
+    const repo = checkout();
+
+    expect(skillsNamed(edit(dir, repo, "src/a.test.ts"))).toEqual(["write-tests"]);
+    expect(edit(dir, repo, "src/b.test.ts")).toBe("");
+    expect(skillsNamed(edit(dir, repo, "src/bus/index.ts"))).toEqual(["add-event"]);
+    expect(skillsNamed(edit(dir, repo, "src/b.test.ts", { agent_id: "a1" }))).toEqual([
+      "write-tests",
+    ]);
+  });
+
+  it.each([
+    "reviewer",
+    "code-reviewer",
+    "claims-reviewer",
+    "spec-reviewer",
+    "spec-checker",
+    "spec-explorer",
+    "hardware-verifier",
+  ])("sends a %s nothing, and any other sub-agent the rules and the skill", (agent) => {
+    const dir = state();
+    const repo = checkout();
+
+    expect(edit(dir, repo, "src/a.test.ts", { agent_id: "a1", agent_type: agent })).toBe("");
+    const said = edit(dir, repo, "src/a.test.ts", {
+      agent_id: "a2",
+      agent_type: "general-purpose",
+    });
+    expect(said).toContain("1. THE RULES");
+    expect(skillsNamed(said)).toEqual(["write-tests"]);
+  });
+
+  it.each(["implementer", "bug-triager"])(
+    "sends a %s, whose definition holds the rules in short, the skill line and never the rules",
+    (agent) => {
+      const dir = state();
+      const repo = checkout();
+      const who = { agent_id: "a1", agent_type: agent };
+
+      const said = edit(dir, repo, "src/a.test.ts", who);
+
+      expect(skillsNamed(said)).toEqual(["write-tests"]);
+      expect(said).not.toContain("THE RULES");
+      expect(edit(dir, repo, "README.md", who)).toBe("");
+    },
+  );
+
+  it("names only skills this repository has", () => {
+    const dir = state();
+    const paths = [
+      "e2e/slow-ios-boot.test.ts",
+      "src/bus/index.ts",
+      "src/cli/tree.ts",
+      "docs/internal/EVENTS.md",
+    ];
+
+    const named = paths.flatMap((file) => skillsNamed(edit(dir, REPO_ROOT, file)));
+
+    expect(named).toEqual(["write-tests", "run-slow-lane", "add-event", "change-public-surface"]);
+    expect(
+      named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
+    ).toEqual([]);
+  });
+});
