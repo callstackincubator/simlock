@@ -1,9 +1,13 @@
+import { existsSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { mintJoinToken, waitFor, withDaemon, withHttpDaemon } from "./helpers/index.js";
+import type { TestEnv } from "./helpers/env.js";
 import type { RecordedEvent } from "./helpers/events.js";
 
 const LEASE_ARGS = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;
+const MINUTE = 60_000;
 const DAY = 24 * 3_600_000;
 
 interface Figures {
@@ -21,6 +25,7 @@ interface Figures {
 
 interface Usage {
   readonly window: { readonly from: number; readonly to: number };
+  readonly series: readonly { readonly at: number; readonly leasesHeld: number | null }[];
   readonly totals: Figures;
   readonly workers: readonly (Figures & { readonly id: string; readonly label?: string })[];
 }
@@ -170,6 +175,104 @@ describe("simlock stats", () => {
       expect(own.totals.probes).toBeGreaterThanOrEqual(1);
     }
   }, 240_000);
+
+  it("on a gateway, a lease its worker expired while the gateway was stopped and a lease a killed worker ended at its restart each count as held, and once every worker reports no lease the fleet's leasesHeld reads 0", async () => {
+    const { env: gateway, port } = await withHttpDaemon((port) => ({
+      configOverrides: { http: { host: "127.0.0.1", port } },
+      role: "gateway",
+      driver: "none",
+    }));
+    const oneAtATime = { limits: { maxRunning: 1, ios: { maxDevices: 1, maxRunning: 1 } } };
+    const joinWith = async (label: string) =>
+      withDaemon({
+        configOverrides: {
+          ...oneAtATime,
+          gateway: { label, token: await mintJoinToken(gateway), url: `ws://127.0.0.1:${port}` },
+        },
+        driverScript: { ios: { knownModels: ["iPhone 16"], availableOsVersions: ["18.4"] } },
+      });
+    const workers = [await joinWith("worker-a"), await joinWith("worker-b")];
+    type View = { readonly connection: string; readonly leases?: readonly unknown[] };
+    const fleetReaches = (label: string, predicate: (views: readonly View[]) => boolean) =>
+      waitFor(
+        async () => {
+          const list = await gateway.cli(["worker", "list", "--json"]);
+          const views = (list.json as { workers?: View[] } | undefined)?.workers ?? [];
+          return predicate(views);
+        },
+        { label, timeout: 60_000 },
+      );
+    const connected = (view: View) => view.connection === "connected";
+    const lease = async (agent: string, ttl: string) => {
+      const leased = await gateway.cli(
+        [...LEASE_ARGS, "--agent-id", agent, "--ttl", ttl, "--detach"],
+        {
+          timeout: 60_000,
+        },
+      );
+      expect(leased.code, leased.stderr).toBe(0);
+      return (leased.json as { lease: { id: string; ttlDeadline: number } }).lease;
+    };
+    const ownLeases = async (worker: TestEnv) =>
+      ((await worker.cli(["status", "--json"])).json as { leases: unknown[] }).leases.length;
+    await fleetReaches("both workers joined", (views) => views.filter(connected).length === 2);
+    const from = new Date(Date.now() - 2_000).toISOString();
+
+    await lease("agent-p", "10s");
+    const counts = await Promise.all(workers.map(ownLeases));
+    const holderOfP = workers[counts.indexOf(1)] as TestEnv;
+    const holderOfQ = workers[counts.indexOf(0)] as TestEnv;
+    const q = await lease("agent-q", "10s");
+    expect(await ownLeases(holderOfQ)).toBe(1);
+    await holderOfQ.killDaemon();
+    expect((await gateway.cli(["daemon", "stop"])).code).toBe(0);
+    await waitFor(() => !existsSync(gateway.socketPath), { label: "gateway stopped" });
+    await waitFor(async () => (await ownLeases(holderOfP)) === 0, {
+      label: "lease P expired on its worker while the gateway was stopped",
+      timeout: 30_000,
+    });
+    await waitFor(() => Date.now() > q.ttlDeadline + 1_000, {
+      label: "lease Q's deadline passed while its worker was down",
+      timeout: 30_000,
+    });
+    expect((await gateway.startDaemon()).code).toBe(0);
+    await fleetReaches(
+      "lease P's worker reconnected",
+      (views) => views.filter(connected).length === 1,
+    );
+    expect((await holderOfQ.startDaemon()).code).toBe(0);
+    await fleetReaches(
+      "both workers reconnected and report no lease",
+      (views) => views.filter((view) => connected(view) && view.leases?.length === 0).length === 2,
+    );
+    for (const fresh of [await lease("agent-r", "1h"), await lease("agent-s", "1h")]) {
+      expect((await gateway.cli(["release", fresh.id], { timeout: 30_000 })).code).toBe(0);
+    }
+    const quietMinute = (Math.floor(Date.now() / MINUTE) + 1) * MINUTE;
+    await waitFor(() => Date.now() > quietMinute + MINUTE + 1_000, {
+      label: "a whole minute after the last release has ended",
+      timeout: 3 * MINUTE,
+      interval: 1_000,
+    });
+
+    const usage = (
+      await gateway.cli([
+        "stats",
+        "--from",
+        from,
+        "--to",
+        new Date(quietMinute + MINUTE).toISOString(),
+        "--json",
+      ])
+    ).json as Usage;
+
+    const last = usage.series.at(-1);
+    expect({
+      granted: usage.totals.granted,
+      held: usage.totals.held.count,
+      lastPoint: { at: last?.at, leasesHeld: last?.leasesHeld },
+    }).toEqual({ granted: 4, held: 4, lastPoint: { at: quietMinute + MINUTE, leasesHeld: 0 } });
+  }, 360_000);
 
   it("simlock stats --csv --from <before the run> --to <after it> after a scripted run with an already-leased refusal has one data row per lease.requested in that window of simlock events, plus one for the refusal", async () => {
     const env = await withDaemon();
