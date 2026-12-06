@@ -12,3 +12,7 @@ Does: test-only helpers shared across modules; excluded from the build.
   right line.
 - `promiseState` reads whether a promise settled without awaiting it, so a broken timer fails
   on an assertion, not a test timeout.
+- A test builds an event's payload with `events.ts` (`eventPayload`, `businessEvent`,
+  `eventEnvelope`) and names only the fields it depends on, so a required field added to
+  `EventMap` changes only the defaults there. A wire-shape test or a malformed payload is
+  written by hand.

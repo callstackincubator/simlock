@@ -15,6 +15,7 @@ import {
   settledOrPending,
 } from "./test-create-leasing.js";
 import { NoCapacityError, QueueTimeoutError, RequestCancelledError } from "./index.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing", () => {
   it("shuts down an unleased ready device over maxRunning at startup with initiator warm-pool, never a leased one, and is idempotent", async () => {
@@ -61,10 +62,11 @@ describe("createLeasing", () => {
     });
     const warm = await seedReady(harness);
     const shutdown = await seedReady(harness);
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
     const callsBefore = harness.driver.calls.length;
 
     await harness.engine.convergeRunningCapacity();
@@ -172,10 +174,11 @@ describe("createLeasing", () => {
     const harness = await createHarness({ driver });
     for (let index = 0; index < 2; index += 1) {
       const device = await seedReady(harness);
-      await harness.registry.transitionDevice(device.id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: device.id, initiator: "test" },
-      });
+      await harness.registry.transitionDevice(
+        device.id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+      );
     }
     const seededBoots = driver.calls.filter((call) => call.operation === "makeReady").length;
     driver.hangMakeReady();
@@ -350,10 +353,11 @@ describe("createLeasing", () => {
 
     // why: a released virtual device is destroyed, so the shut-down device is seeded.
     const shutdown = await seedReady(harness);
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
     const booted: string[] = [];
     const bootEtas: (number | undefined)[] = [];
     const bootedGrant = await harness.engine.request(request, {
@@ -387,10 +391,11 @@ describe("createLeasing", () => {
     });
     const harness = await createHarness({ driver, idleShutdownAfterMs: 0 });
     const shutdown = await seedReady(harness);
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
 
     const granted = harness.engine
       .request(request, { requesterId: "b", ownerId: "b" })
@@ -633,7 +638,9 @@ describe("createLeasing", () => {
     harness.clock.advance(6);
     const renewed = await harness.engine.renew(granted.lease.id, 20);
     expect(renewed).toMatchObject({ lastRenewedAt: 1_006, ttlMs: 20, ttlDeadline: 1_026 });
-    expect(harness.bus.replay().find((event) => event.event === "lease.renewed")?.payload).toEqual({
+    expect(
+      harness.bus.replay().find((event) => event.event === "lease.renewed")?.payload,
+    ).toMatchObject({
       leaseId: granted.lease.id,
       newDeadline: 1_026,
     });

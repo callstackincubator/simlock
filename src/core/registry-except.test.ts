@@ -4,6 +4,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import type { VirtualSpec } from "./index.js";
+import { businessEvent } from "../test-support/events.js";
 
 const spec: VirtualSpec = {
   mode: "slim",
@@ -34,10 +35,11 @@ describe("Registry: an except list", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       await registry.createLeaseRequest({
         id: `req_${name}`,
         ownerId: "agent",

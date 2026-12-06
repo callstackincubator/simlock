@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { request, createHarness, seedReady } from "./test-create-leasing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing: a lease's label reaches the driver's boot", () => {
   const slim = { ...request, mode: "slim", except: ["store"] } as const;
@@ -29,10 +30,11 @@ describe("createLeasing: a lease's label reaches the driver's boot", () => {
     if (seed === "slim") await seedReady(harness, slimSpec, "slim");
     if (seed !== "shutdown") return;
     const device = await seedReady(harness);
-    await harness.registry.transitionDevice(device.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: device.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+    );
   }
 
   /** why: the options of the one `makeReady` a lease of this case made, with or without a label. */

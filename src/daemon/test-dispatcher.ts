@@ -28,6 +28,7 @@ import {
   type MemoryPressureReader,
   type PassthroughResolver,
 } from "../core/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 type MemoryPressureStep = "none" | "warming-paused" | "new-devices-paused";
 import {
@@ -489,15 +490,16 @@ export async function seedSlimDevice(
   await built.registry.transitionDevice(
     registered.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: registered.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
     readyTransitionUpdate(ready),
   );
   if (state === "ready") return registered;
   await built.driver.shutdown(driverDevice);
-  await built.registry.transitionDevice(registered.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: registered.id, initiator: "test" },
-  });
+  await built.registry.transitionDevice(
+    registered.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "test" }),
+  );
   return registered;
 }
 
