@@ -6,6 +6,7 @@ import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
 import { device, harness, iosListing, minute, now, type BaselineFixture } from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger and learned-kinds parts directly.
 describe("warm pool learned kinds", () => {
@@ -13,7 +14,14 @@ describe("warm pool learned kinds", () => {
   const granted = (rig: ReturnType<typeof harness>, leaseId: string, deviceId: string): void =>
     void rig.eventBus.emit(
       "lease.granted",
-      { deviceId, leaseId, platform: "ios", requestId: "req", requester: "a", source: "warm" },
+      eventPayload("lease.granted", {
+        deviceId,
+        leaseId,
+        platform: "ios",
+        requestId: "req",
+        requester: "a",
+        source: "warm",
+      }),
       "test",
     );
 

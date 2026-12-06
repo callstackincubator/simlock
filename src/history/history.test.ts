@@ -16,6 +16,7 @@ import {
   countRows,
   INSERTS_EVENT,
 } from "./test-history.js";
+import { eventPayload } from "../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -65,7 +66,7 @@ describe("createEventHistory", () => {
     rigged.clock.advance(1_000);
     const second = rigged.bus.emit(
       "lease.expired",
-      { deviceId: "d-1", leaseId: "l-1", ownerId: "o-1" },
+      eventPayload("lease.expired", { deviceId: "d-1", leaseId: "l-1", ownerId: "o-1" }),
       "leases",
     );
     const early = relayed(rigged.bus, "evt_early", NOW + 500);
@@ -376,11 +377,15 @@ describe("createEventHistory", () => {
   it("reads a worker's events without the database or the index: from memory with limit counted after the filter, past a failed index build that sets nothing aside, and past a stored row of bad JSON", async () => {
     const memory = await rig({ capacity: 10 });
     const connected = (workerId: string) =>
-      memory.bus.emit("worker.connected", { workerId }, "gateway");
+      memory.bus.emit(
+        "worker.connected",
+        eventPayload("worker.connected", { workerId }),
+        "gateway",
+      );
     const first = connected("w1");
     const rejected = memory.bus.emit(
       "worker.rejected",
-      { reason: "forbidden", workerId: "w1" },
+      eventPayload("worker.rejected", { reason: "forbidden", workerId: "w1" }),
       "gateway",
     );
     connected("w2");
@@ -399,8 +404,16 @@ describe("createEventHistory", () => {
     });
     const scanning = unindexed.history({ sqlite: noIndex });
     await scanning.start();
-    const written = unindexed.bus.emit("worker.connected", { workerId: "w1" }, "gateway");
-    unindexed.bus.emit("worker.connected", { workerId: "w2" }, "gateway");
+    const written = unindexed.bus.emit(
+      "worker.connected",
+      eventPayload("worker.connected", { workerId: "w1" }),
+      "gateway",
+    );
+    unindexed.bus.emit(
+      "worker.connected",
+      eventPayload("worker.connected", { workerId: "w2" }),
+      "gateway",
+    );
     const scanned = await scanning.replayPage({ limit: 5, workerId: "w1" });
     const scanningStatus = scanning.status();
     await scanning.stop();
@@ -408,7 +421,11 @@ describe("createEventHistory", () => {
     const damaged = await rig();
     const seeded = damaged.history();
     await seeded.start();
-    const good = damaged.bus.emit("worker.connected", { workerId: "w1" }, "gateway");
+    const good = damaged.bus.emit(
+      "worker.connected",
+      eventPayload("worker.connected", { workerId: "w1" }),
+      "gateway",
+    );
     await seeded.stop();
     const file = await new NodeSqliteOpener().open(damaged.dbPath, { readOnly: false });
     file.exec("DROP INDEX events_worker");

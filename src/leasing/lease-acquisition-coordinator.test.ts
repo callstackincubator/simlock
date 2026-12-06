@@ -14,6 +14,7 @@ import {
   seedShutdown,
 } from "./test-lease-acquisition.js";
 import { inspectCommits } from "./test-lease-acquisition-commits.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: drives the coordinator on its own, so a test can interleave its lifecycle, queue and clock in orders the leasing surface cannot force.
 describe("LeaseAcquisitionCoordinator", () => {
@@ -242,10 +243,15 @@ describe("LeaseAcquisitionCoordinator", () => {
     harness.driver.hangMakeReady();
     for (const grant of held) {
       await harness.registry.beginRelease(grant.lease.id);
-      await harness.registry.transitionDevice(grant.device.id, "shutdown", {
-        event: "device.reclaimed",
-        payload: { deviceId: grant.device.id, duration: 0, strategy: "wipe" },
-      });
+      await harness.registry.transitionDevice(
+        grant.device.id,
+        "shutdown",
+        businessEvent("device.reclaimed", {
+          deviceId: grant.device.id,
+          duration: 0,
+          strategy: "wipe",
+        }),
+      );
     }
     harness.coordinator.kick();
     await settle();
@@ -340,10 +346,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       deviceId: ready.driverDeviceId,
       driverData: ready.driverData,
     });
-    await bootHarness.registry.transitionDevice(ready.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ready.id, initiator: "test" },
-    });
+    await bootHarness.registry.transitionDevice(
+      ready.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    );
     const progress: string[] = [];
     const provisionsBefore = bootHarness.driver.calls.filter(
       (call) => call.operation === "provision",
@@ -384,10 +391,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       deviceId: shutdown.driverDeviceId,
       driverData: shutdown.driverData,
     });
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
     harness.driver.hangMakeReady();
     const makeReadyBeforeRequest = harness.driver.calls.filter(
       (call) => call.operation === "makeReady",
@@ -436,10 +444,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       deviceId: shutdown.driverDeviceId,
       driverData: shutdown.driverData,
     });
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
 
     const queued = harness.coordinator.request(request, {
       ownerId: "queued",
@@ -452,10 +461,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       (candidate) => candidate.id === first.device.id,
     );
     if (leased === undefined) throw new Error("expected leased device");
-    await harness.registry.transitionDevice(leased.id, "shutdown", {
-      event: "device.reclaimed",
-      payload: { deviceId: leased.id, duration: 0, strategy: "wipe" },
-    });
+    await harness.registry.transitionDevice(
+      leased.id,
+      "shutdown",
+      businessEvent("device.reclaimed", { deviceId: leased.id, duration: 0, strategy: "wipe" }),
+    );
 
     const makeReadyBeforeKick = harness.driver.calls.filter(
       (call) => call.operation === "makeReady",
@@ -529,10 +539,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       deviceId: shutdown.driverDeviceId,
       driverData: shutdown.driverData,
     });
-    await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: shutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      shutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+    );
     harness.driver.hangMakeReady();
 
     const acquisition = harness.coordinator.request(request, {
@@ -701,10 +712,11 @@ describe("LeaseAcquisitionCoordinator", () => {
     // what the queued request evicts. The waiter's budget is 20 ms and the clock stands at 1_000,
     // so the advance inside the eviction takes the deadline with it.
     await harness.registry.beginRelease(held.lease.id);
-    await harness.registry.transitionDevice(oldDevice.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: oldDevice.id, duration: 0, strategy: "wipe" },
-    });
+    await harness.registry.transitionDevice(
+      oldDevice.id,
+      "ready",
+      businessEvent("device.reclaimed", { deviceId: oldDevice.id, duration: 0, strategy: "wipe" }),
+    );
     harness.coordinator.kick();
     await settle();
 

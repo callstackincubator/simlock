@@ -5,6 +5,7 @@ import { type EventMap } from "../bus/index.js";
 import { FakeClock } from "../ports/index.js";
 import { request, config, createHarness, flush, settledOrPending } from "./test-create-leasing.js";
 import { NoCapacityError, ProvisionFailedError, QueueTimeoutError } from "./index.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("createLeasing: a gateway dispatch is a probe (ADR 0021)", () => {
   type Harness = Awaited<ReturnType<typeof createHarness>>;
@@ -391,7 +392,11 @@ describe("createLeasing after a quarantine retry (ADR 0022 §2)", () => {
       warmPool: { targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }] },
     });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
     const first = await harness.engine.request(request, { ownerId: "first", requesterId: "first" });
     await harness.engine.release(first.lease.id, "explicit");

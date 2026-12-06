@@ -8,6 +8,7 @@ import {
   settle,
   seedShutdown,
 } from "./test-lease-acquisition.js";
+import { businessEvent } from "../test-support/events.js";
 
 function capturingLogger(): { readonly logger: Logger; readonly sink: MemoryLogSink } {
   const sink = new MemoryLogSink();
@@ -203,10 +204,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       } finally {
         failedBoots += 1;
         if (failedBoots === 1) {
-          await harness.registry.transitionDevice(shutdown.id, "deleted", {
-            event: "device.deleted",
-            payload: { deviceId: shutdown.id, initiator: "test" },
-          });
+          await harness.registry.transitionDevice(
+            shutdown.id,
+            "deleted",
+            businessEvent("device.deleted", { deviceId: shutdown.id, initiator: "test" }),
+          );
         }
       }
     });

@@ -17,6 +17,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock, FakeSystemStats, type Logger } from "../ports/index.js";
 import { type LeaseEndParticipant } from "./lease-ports.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;
 export const request = {
@@ -245,7 +246,7 @@ export async function seedReady(
   return harness.registry.transitionDevice(
     device.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: device.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
     booted.mode === undefined ? undefined : { mode: booted.mode },
   );
 }
