@@ -21,8 +21,8 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `ids`, `keys`, `link`, `logging`, `net`, `process`, `service`, `stats`, `storage`, `supervision`, `ws-uplink`. Each has an `index.ts`, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `net/testing.ts` (`FakeWebhookPoster`) is the one other entry.
-- A file imports a file of another family through that family's `index.ts`, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `ids`, `keys`, `link`, `logging`, `net`, `process`, `service`, `stats`, `storage`, `supervision`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `net/testing.ts` (`FakeWebhookPoster`) is the one other entry.
+- A file imports a file of another family through that family's index, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
 
 Lazy loading:
 
@@ -60,9 +60,9 @@ Windows:
 
 ## Adding an external API
 
-1. A new `<name>.ts` in the family it belongs to (a new directory with an `index.ts` when none fits): the interface, the Node adapter, and a fake in the same file.
+1. A new `<name>.ts` in the family it belongs to (a new directory with an index file when none fits): the interface, the Node adapter, and a fake in the same file.
 2. Bound every wait the adapter makes (architecture rule 11).
-3. Export all three from the family's `index.ts`, unless the adapter loads a heavy dependency: then
+3. Export all three from the family's index, unless the adapter loads a heavy dependency: then
    give it a family of its own (`ws-uplink`) and add a witness line for it to `src/cli/lazy-loading.test.ts`.
 4. Build the adapter once in the composition root; pass it in through options.
 5. Callers take the interface; their tests pass the fake.
