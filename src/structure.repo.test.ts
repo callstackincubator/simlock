@@ -213,7 +213,7 @@ describe("structure check: a widely imported index", () => {
     });
     spelled.push(
       [
-        "26 names of which 2 are re-exported from a package and 1 as a namespace",
+        "27 names of which 2 are re-exported from a package and 1 as a namespace",
         reexported([
           ...exported(24),
           'export { p1, p2, type P3 } from "zod";',
