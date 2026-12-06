@@ -503,6 +503,10 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["fails", "src/daemon/main.ts", "../modules/host.js"],
     ],
   ],
+  [
+    "fails a ports file importing another family's file past its index",
+    [["fails", "src/ports/net/x.ts", "../process/node-process-runner.js"]],
+  ],
 ];
 
 function fixturePath(path: string, caseIndex: number): string {

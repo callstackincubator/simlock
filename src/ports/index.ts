@@ -3,9 +3,9 @@ export {
   isMissingPathError,
   MemoryFilesystem,
   NodeFilesystem,
-} from "./filesystem.js";
-export type { PathDetails } from "./filesystem.js";
-export { readPackageVersion } from "./package-version.js";
+} from "./filesystem/index.js";
+export type { PathDetails } from "./filesystem/index.js";
+export { readPackageVersion } from "./host/index.js";
 export {
   DATA_DIRECTORY_MODE,
   daemonDataDirectory,
@@ -17,7 +17,7 @@ export {
   resolveDaemonSocketPath,
   resolveSimlockHome,
   SocketPathTooLongError,
-} from "./paths.js";
+} from "./service/index.js";
 export {
   DAEMON_STARTUP_TIMEOUT_MS,
   type DaemonExit,
@@ -27,7 +27,7 @@ export {
   NodeDaemonLauncher,
   startErrorFrom,
   startTimeoutMessage,
-} from "./daemon-launcher.js";
+} from "./service/index.js";
 export {
   type IpcConnection,
   type IpcConnector,
@@ -36,12 +36,12 @@ export {
   isEndpointAbsent,
   MemoryIpcTransport,
   NodeIpcTransport,
-} from "./ipc.js";
+} from "./link/index.js";
 // fallow-ignore-next-line unused-type -- public port contract for consumers that need normalized error codes.
-export type { IpcErrorCode } from "./ipc.js";
+export type { IpcErrorCode } from "./link/index.js";
 // fallow-ignore-next-line unused-type -- public listener lifecycle contract.
-export type { IpcListener } from "./ipc.js";
-export { launcherFor } from "./service-launcher.js";
+export type { IpcListener } from "./link/index.js";
+export { launcherFor } from "./service/index.js";
 export {
   FakeServiceManager,
   LaunchdServiceManager,
@@ -53,14 +53,14 @@ export {
   type ServiceManagerName,
   type ServiceState,
   TaskSchedulerServiceManager,
-} from "./service-manager.js";
-export { type LeaseSocket, type LeaseSocketAccept, MemoryLeaseSocket } from "./lease-socket.js";
-export type { SessionConnection, SessionOutcome } from "./session-socket.js";
-export { type Clock, FakeClock, setTimerAt, SystemClock, type TimerHandle } from "./clock.js";
+} from "./service/index.js";
+export { type LeaseSocket, type LeaseSocketAccept, MemoryLeaseSocket } from "./link/index.js";
+export type { SessionConnection, SessionOutcome } from "./link/index.js";
+export { type Clock, FakeClock, setTimerAt, SystemClock, type TimerHandle } from "./clock/index.js";
 /**
  * why: ADR 0005 §33's uplink port and its in-memory adapter. The WebSocket adapters are
- * deliberately *not* re-exported here: they live in `./uplink-websocket.js`, which imports `ws`
- * statically, and only the daemon entrypoint needs them. `websocket-client.ts` (re-exported)
+ * deliberately *not* re-exported here: they live in `./ws-uplink/uplink-websocket.js`, which imports `ws`
+ * statically, and only the daemon entrypoint needs them. `net/websocket-client.ts` (re-exported)
  * loads `ws` with `import()` on its first `connect`, so only `simlock tunnel` loads it in the
  * CLI; the MCP server never does.
  */
@@ -78,9 +78,9 @@ export {
   type MemoryTransportConnection,
   type UplinkListenerFactory,
   type UplinkTransportConnection,
-} from "./uplink.js";
+} from "./link/index.js";
 // fallow-ignore-next-line unused-type -- public port contract for consumers that branch on why a dial failed.
-export type { UplinkErrorCode } from "./uplink.js";
+export type { UplinkErrorCode } from "./link/index.js";
 export {
   JsonLinesLogger,
   type LogLevel,
@@ -88,32 +88,32 @@ export {
   MemoryLogSink,
   NodeFileLogSink,
   NoopLogger,
-} from "./logger.js";
+} from "./logging/index.js";
 // fallow-ignore-next-line unused-type -- public shape of a parsed log line, for consumers of MemoryLogSink.records.
-export type { LogRecord } from "./logger.js";
+export type { LogRecord } from "./logging/index.js";
 export {
   FakeKeySetFetcher,
   KEY_SET_MAX_BYTES,
   type KeySetFetcher,
   NodeKeySetFetcher,
-} from "./key-set-fetcher.js";
-export { CryptoIdGenerator, type IdGenerator } from "./id-generator.js";
-export { CryptoTokenSecrets, type TokenSecrets } from "./token-secrets.js";
-export { FakeSystemStats, NodeSystemStats, type SystemStats } from "./system-stats.js";
-export { FakeHostInfo, type HostInfo, type HostSystem, NodeHostInfo } from "./host-info.js";
-export { FakeParentWatch, NodeParentWatch, type ParentWatch } from "./parent-watch.js";
-export type { ParentWatchHandle } from "./parent-watch.js";
-export { FakeProcessSupervisor, NodeProcessSupervisor } from "./process-supervisor.js";
-export type { ProcessSupervisor } from "./process-supervisor.js";
+} from "./keys/index.js";
+export { CryptoIdGenerator, type IdGenerator } from "./ids/index.js";
+export { CryptoTokenSecrets, type TokenSecrets } from "./ids/index.js";
+export { FakeSystemStats, NodeSystemStats, type SystemStats } from "./stats/index.js";
+export { FakeHostInfo, type HostInfo, type HostSystem, NodeHostInfo } from "./host/index.js";
+export { FakeParentWatch, NodeParentWatch, type ParentWatch } from "./supervision/index.js";
+export type { ParentWatchHandle } from "./supervision/index.js";
+export { FakeProcessSupervisor, NodeProcessSupervisor } from "./supervision/index.js";
+export type { ProcessSupervisor } from "./supervision/index.js";
 // fallow-ignore-next-line unused-type -- public shape of FakeProcessSupervisor.signals.
-export type { SignalRecord } from "./process-supervisor.js";
-export { FakeTcpProbe, NodeTcpProbe } from "./tcp-probe.js";
+export type { SignalRecord } from "./supervision/index.js";
+export { FakeTcpProbe, NodeTcpProbe } from "./net/index.js";
 export {
   FakeTcpListenerFactory,
   NodeTcpListenerFactory,
   type TcpListener,
   type TcpListenerFactory,
-} from "./tcp-listener.js";
+} from "./net/index.js";
 export {
   FakeTcpPeer,
   FakeTcpStreamConnector,
@@ -121,18 +121,18 @@ export {
   type LoopbackHost,
   type TcpStream,
   type TcpStreamConnector,
-} from "./tcp-stream.js";
+} from "./net/index.js";
 export {
   type BytePipeExit,
   type BytePipeLauncher,
   type BytePipeProcess,
   FakeBytePipeLauncher,
   NodeBytePipeLauncher,
-} from "./byte-pipe.js";
+} from "./supervision/index.js";
 // fallow-ignore-next-line unused-type -- public shape of FakeTcpProbe.sends.
-export type { FakeSend } from "./tcp-probe.js";
-export type { TcpProbe } from "./tcp-probe.js";
-export { LoggingProcessRunner } from "./logging-process-runner.js";
+export type { FakeSend } from "./net/index.js";
+export type { TcpProbe } from "./net/index.js";
+export { LoggingProcessRunner } from "./supervision/index.js";
 export {
   exitCodeOf,
   ExecOutputDeliveryStalledError,
@@ -149,21 +149,22 @@ export {
   type ScriptedProcessExpectation,
   type StreamingProcessHandle,
   type StreamingProcessResult,
-} from "./process-runner.js";
+} from "./process/index.js";
 export {
   type AccessEntry,
   type DirectoryAccessReader,
   FakeDirectoryAccessReader,
   PowerShellDirectoryAccessReader,
-} from "./directory-access.js";
+} from "./host/index.js";
 export {
   FakeProcessTable,
   NodeProcessTable,
   type ProcessEntry,
   type ProcessTable,
-} from "./process-table.js";
+} from "./supervision/index.js";
 export {
   type CpuCounters,
+  // fallow-ignore-next-line unused-type -- the root surface keeps every name it exported before the split; no module imports it today.
   type CpuTimes,
   DarwinHostLoadProbe,
   type DiskCounters,
@@ -174,7 +175,7 @@ export {
   type MemoryCounters,
   productionHostLoadProbe,
   WindowsHostLoadProbe,
-} from "./host-load.js";
+} from "./host/index.js";
 export {
   FakeSqliteOpener,
   filterSqliteExperimentalWarning,
@@ -183,40 +184,41 @@ export {
   NodeSqliteOpener,
   passesQuickCheck,
   SqliteUnavailableError,
-} from "./sqlite.js";
+} from "./storage/index.js";
 export type {
   SqliteDatabase,
   SqliteOpener,
   SqliteSchemaOwner,
   SqliteStatement,
   SqliteValue,
-} from "./sqlite.js";
-export { FetchWebhookPoster, type WebhookPoster } from "./webhook-poster.js";
-export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
+} from "./storage/index.js";
+export { FetchWebhookPoster, type WebhookPoster } from "./net/index.js";
+export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./service/index.js";
 export {
   FakeUpdaterLauncher,
   type LaunchedUpdater,
   NodeUpdaterLauncher,
   type UpdaterLauncher,
-} from "./updater-launcher.js";
+} from "./service/index.js";
 export {
   FakeWebSocketClientConnector,
   NodeWebSocketClientConnector,
   WebSocketRefusedError,
   type WebSocketClient,
   type WebSocketClientConnector,
-} from "./websocket-client.js";
-export { FakeHttpJsonClient, FetchHttpJsonClient, type HttpJsonClient } from "./http-json.js";
+} from "./net/index.js";
+export { FakeHttpJsonClient, FetchHttpJsonClient, type HttpJsonClient } from "./net/index.js";
 export {
   FakeHttpStreamClient,
   NodeHttpStreamClient,
   type HttpStreamAnswer,
   type HttpStreamClient,
   type HttpStreamRequest,
-} from "./http-stream.js";
+} from "./net/index.js";
 export {
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
+  // fallow-ignore-next-line unused-type -- the root surface keeps every name it exported before the split; no module imports it today.
   type WorkerLockOwner,
-} from "./worker-lock.js";
+} from "./host/index.js";

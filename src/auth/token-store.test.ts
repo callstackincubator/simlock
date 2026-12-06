@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock, NodeFilesystem, NodeSqliteOpener, NoopLogger } from "../ports/index.js";
 import type { SqliteDatabase } from "../ports/index.js";
-import type { TokenSecrets } from "../ports/token-secrets.js";
+import type { TokenSecrets } from "../ports/ids/index.js";
 import { openStateDatabase } from "../state/index.js";
 import { openMemoryStateDatabase } from "./testing.js";
 import { TokenStore, tokensOwner } from "./token-store.js";
