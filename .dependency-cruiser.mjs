@@ -63,8 +63,8 @@ export default {
       to: {
         couldNotResolve: true,
         path: "(^|/)dist/",
-        // why: a component index sits one or two directories under dist/ (a ports family is two); one regex for both depths is refused as unsafe.
-        pathNot: ["(^|/)dist/[^/]+/index\\.js$", "(^|/)dist/[^/]+/[^/]+/index\\.js$"],
+        // why: a component index sits one directory under dist/, and a ports family's two; one regex for both is refused as unsafe.
+        pathNot: ["(^|/)dist/[^/]+/index\\.js$", "(^|/)dist/ports/[^/]+/index\\.js$"],
       },
     },
     {

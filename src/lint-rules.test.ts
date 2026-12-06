@@ -169,6 +169,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     [
       ["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"],
       ["passes", "e2e/fake-driver/x.ts", "../../dist/ports/supervision/index.js", "unbuilt"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/capacity/index.js", "unbuilt"],
       [
         "fails",
         "e2e/fake-driver/x.ts",
