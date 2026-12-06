@@ -11,6 +11,7 @@ import { DispatchError } from "../daemon/dispatch.js";
 import type { DaemonServer } from "../daemon/server.js";
 import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
 import type { GatewayRelay } from "../gateway/index.js";
+import { workerRefreshesSettled } from "../gateway/testing.js";
 import {
   FakeClock,
   JsonLinesLogger,
@@ -402,6 +403,8 @@ export async function advance(rig: Rig, ms: number, step = 5_000): Promise<void>
     rig.clock.advance(by);
     for (const member of rig.members) if (member.clock !== rig.clock) member.clock.advance(by);
     await sleep(15);
+    // why: a worker slower than the pause is read again on the next step, and two missed reads in a row close its link (#2143).
+    await Promise.race([workerRefreshesSettled(), sleep(5_000)]);
   }
 }
 
