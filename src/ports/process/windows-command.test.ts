@@ -119,25 +119,29 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
    * Node holds is the wrapper; killing it must still end the program under it (the emulator) and
    * that program's child (qemu), and leave qemu's own child (netsimd) running.
    */
-  it("ends a detached killChildren child through its conhost wrapper: the program and its child, not the grandchild", async () => {
-    const steps = new StepLog();
-    await withStepReport(steps, async () => {
-      await withProcessChain(
-        { killChildren: true, outlivesCaller: true },
-        async (handle, { child, grandchild }) => {
-          handle.kill("SIGKILL");
-          steps.mark("kill returned");
+  it(
+    "ends a detached killChildren child through its conhost wrapper: the program and its child, not the grandchild",
+    { timeout: KILL_TEST_TIMEOUT_MS },
+    async () => {
+      const steps = new StepLog();
+      await withStepReport(steps, async () => {
+        await withProcessChain(
+          { killChildren: true, outlivesCaller: true },
+          async (handle, { child, grandchild }) => {
+            handle.kill("SIGKILL");
+            steps.mark("kill returned");
 
-          await expect(handle.wait()).resolves.toMatchObject({ code: null });
-          steps.mark("wait settled");
-          await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
-          steps.mark("child gone");
-          expect(isAlive(grandchild)).toBe(true);
-        },
-        steps,
-      );
-    });
-  });
+            await expect(handle.wait()).resolves.toMatchObject({ code: null });
+            steps.mark("wait settled");
+            await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
+            steps.mark("child gone");
+            expect(isAlive(grandchild)).toBe(true);
+          },
+          steps,
+        );
+      });
+    },
+  );
 
   /**
    * why: the SDK's Gradle-generated batch files test `"x%~1"`, collect `%*` into a variable and
@@ -211,15 +215,19 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
    * outlive the kill. Each process is `detached` because libuv otherwise puts it in a job
    * object that ends it with its parent, which neither `emulator.exe` nor qemu does.
    */
-  it("ends an .exe spawned with killChildren and its child, leaves its grandchild running, and reports no exit code", async () => {
-    await withProcessChain({ killChildren: true }, async (handle, { child, grandchild }) => {
-      handle.kill("SIGKILL");
+  it(
+    "ends an .exe spawned with killChildren and its child, leaves its grandchild running, and reports no exit code",
+    { timeout: KILL_TEST_TIMEOUT_MS },
+    async () => {
+      await withProcessChain({ killChildren: true }, async (handle, { child, grandchild }) => {
+        handle.kill("SIGKILL");
 
-      await expect(handle.wait()).resolves.toMatchObject({ code: null });
-      await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
-      expect(isAlive(grandchild)).toBe(true);
-    });
-  });
+        await expect(handle.wait()).resolves.toMatchObject({ code: null });
+        await expect.poll(() => isAlive(child), { timeout: 10_000 }).toBe(false);
+        expect(isAlive(grandchild)).toBe(true);
+      });
+    },
+  );
 
   /**
    * why: an `adb` client can start the adb server as its child, and for a phone that is the
@@ -417,8 +425,11 @@ class StepLog {
   }
 }
 
-// why: ends below the 20 s test timeout, so a hang fails with the steps instead of vitest's bare timeout.
-const STEP_REPORT_BUDGET_MS = 15_000;
+// why: a killChildren kill waits up to 30 s for PowerShell (#1965), so these tests outlast the lane's 20 s.
+const KILL_TEST_TIMEOUT_MS = 60_000;
+
+// why: ends below the test's timeout, so a hang fails with the steps instead of vitest's bare timeout.
+const STEP_REPORT_BUDGET_MS = 50_000;
 
 async function withStepReport(steps: StepLog, body: () => Promise<void>): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
