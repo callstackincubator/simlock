@@ -6,6 +6,8 @@ import {
   openTestState,
   testComponentWiring,
   testStateOf,
+  testConfig,
+  testResourceCapacity,
 } from "../core/testing.js";
 import { type StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
@@ -31,55 +33,29 @@ interface HarnessOptions {
 
 function config(options: HarnessOptions): TestEngineConfig {
   const quarantineBackoffMs = options.quarantineBackoffMs ?? 30_000;
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: PROBE_MS,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-      ...options.health,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
-    lease: {
-      defaultTtlMs: 3_600_000,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
-      endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      idleAfterMs: 0,
-    },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 2,
-        },
-        ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, ...options.health },
+    idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
+    lease: { ...base.lease, defaultTtlMs: 3_600_000, endedIdRetentionMs: 600_000 },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
     warmPool: {
-      enabled: false,
+      ...base.warmPool,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
       quarantine: {
-        maxRetries: 3,
+        ...base.warmPool.quarantine,
         maxRetryBackoffMs: Math.max(300_000, quarantineBackoffMs),
         retryBackoffMs: quarantineBackoffMs,
-        retryBackoffMultiplier: 2,
       },
     },
   };

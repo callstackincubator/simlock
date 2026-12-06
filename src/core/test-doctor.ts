@@ -3,7 +3,7 @@ import { FakeClock } from "../ports/index.js";
 import type { Config } from "./config.js";
 import type { DriverRejection } from "./driver.js";
 import type { Registry } from "./registry.js";
-import { loadTestRegistry } from "./testing.js";
+import { loadTestRegistry, testConfig, testResourceCapacity } from "./testing.js";
 import type { TestEngineConfig } from "../leasing/testing.js";
 
 export function loadRegistry(clock: FakeClock, eventBus: EventBus): Promise<Registry> {
@@ -71,57 +71,28 @@ export function sequence() {
 export function config(
   stalledTransitionOverrides: Partial<Config["stalledTransition"]> = {},
 ): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    idle: { deleteAfterMs: 10, shutdownAfterMs: 5 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    idle: { ...base.idle, deleteAfterMs: 10, shutdownAfterMs: 5 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 60_000,
       maxTtlMs: 3_600_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      idleAfterMs: 0,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 1 + 1,
-        },
-        ramBudget: { androidBytesPerDevice: 1, iosBytesPerDevice: 1 },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
-    warmPool: {
-      enabled: true,
-      maxConcurrentBoots: 1,
-      refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
-    },
+      ramBudget: { androidBytesPerDevice: 1, iosBytesPerDevice: 1 },
+    }),
+    warmPool: { ...base.warmPool, enabled: true, maxConcurrentBoots: 1, refillDelayMs: 0 },
     stalledTransition: {
-      thresholdMultiplier: 3,
+      ...base.stalledTransition,
       minimumThresholdMs: 1_000,
       ...stalledTransitionOverrides,
     },
