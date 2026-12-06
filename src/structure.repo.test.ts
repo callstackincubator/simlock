@@ -177,6 +177,36 @@ describe("structure check: a widely imported index", () => {
       expect(failures, label).toEqual(expected);
     }
 
+    const spellings = (declared: string, exported: string): Record<string, string> => ({
+      ...wideIndexSources({ values: 0, components: 6 }),
+      "src/lib/index.ts": `${declared}\n${exported}\n`,
+    });
+    const own = names(23).map((name) => `const ${name} = 1;`);
+    const spelled: [string, Record<string, string>, string[]][] = [
+      [
+        "26 names in a local export list, a destructuring and a default",
+        spellings(
+          [...own, "const o = { d1: 1, d2: 2 };", "const { d1, d2 } = o;"].join("\n"),
+          `export { ${names(23).join(", ")} };\nexport { d1, d2 as e2 };\nexport default 5;\n`,
+        ),
+        [wideLine("src/lib", 26, 6)],
+      ],
+      [
+        "26 names of which a local interface and a type import are listed in an export list",
+        spellings(
+          [...own, "interface I {}", "import type { J } from 'x';"].join("\n"),
+          `export { ${names(23).join(", ")}, type K, I, J };\nexport const a = 1, b = 2;\nexport default 5;\n`,
+        ),
+        [wideLine("src/lib", 26, 6)],
+      ],
+    ];
+    for (const [label, sources, expected] of spelled) {
+      const graph = graphOf(sources);
+      expect(structureFailures(graph, recordingReach(graph, NOTHING_LISTED)), label).toEqual(
+        expected,
+      );
+    }
+
     const nested = {
       ...wideIndexSources({ values: 26, components: 6, dir: "src/outer/inner" }),
       "src/outer/index.ts": `export const o1 = 1;\n`,

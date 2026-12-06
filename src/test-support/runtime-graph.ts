@@ -15,6 +15,7 @@ type TsNode = {
   name?: TsNode;
   propertyName?: TsNode;
   isTypeOnly?: boolean;
+  isExportEquals?: boolean;
   moduleSpecifier?: TsNode;
   importClause?: TsNode;
   namedBindings?: TsNode;
@@ -99,11 +100,18 @@ function resolveRelative(from: string, specifier: string, known: ReadonlySet<str
   return found === undefined ? "missing" : { to: found };
 }
 
+/** why: every name a binding declares, a destructuring pattern's included. */
+function boundNames(name: TsNode | undefined): string[] {
+  if (name === undefined) return [];
+  if (name.text !== undefined) return [name.text];
+  return (name.elements ?? []).flatMap((element) => boundNames(element.name));
+}
+
 function declaredNames(node: TsNode, ts: TypescriptApi): string[] {
   const { SyntaxKind } = ts;
   if (node.kind === SyntaxKind["VariableStatement"]) {
     return (node.declarationList?.declarations ?? []).flatMap((declaration) =>
-      declaration.name?.text === undefined ? [] : [declaration.name.text],
+      boundNames(declaration.name),
     );
   }
   const named = [
@@ -149,6 +157,7 @@ type ReadFile = Omit<GraphFile, "kind"> & { failures: string[] };
 type Collector = {
   file: ReadFile;
   ts: TypescriptApi;
+  localTypes: ReadonlySet<string>;
   addEdge: (edge: Omit<Edge, "to">, specifier: TsNode | undefined) => string | undefined;
 };
 
@@ -174,13 +183,38 @@ function collectReexport(statement: TsNode, { file, ts, addEdge }: Collector): v
   file.named.push(...namedReexports(clause, to));
 }
 
+/** why: the names `export { a, b as c }` publishes from this file, except those it declares as a
+ * type or imports as one: a compiler erases them, and the file holds no other proof. */
+function localExports(statement: TsNode, { localTypes }: Collector): string[] {
+  if (statement.isTypeOnly === true) return [];
+  return (statement.exportClause?.elements ?? []).flatMap((element) => {
+    const exported = element.name?.text;
+    const local = sourceName(element);
+    return element.isTypeOnly === true || exported === undefined || localTypes.has(local)
+      ? []
+      : [exported];
+  });
+}
+
 function collectStatement(statement: TsNode, collector: Collector): void {
   const { file, ts, addEdge } = collector;
   const { SyntaxKind } = ts;
   const isExported = (statement.modifiers ?? []).some(
     (modifier) => modifier.kind === SyntaxKind["ExportKeyword"],
   );
-  if (isExported) file.values.push(...declaredNames(statement, ts));
+  const isDefault = (statement.modifiers ?? []).some(
+    (modifier) => modifier.kind === SyntaxKind["DefaultKeyword"],
+  );
+  if (isExported && !isDefault) file.values.push(...declaredNames(statement, ts));
+  if (
+    isDefault ||
+    (statement.kind === SyntaxKind["ExportAssignment"] && statement.isExportEquals !== true)
+  ) {
+    file.values.push("default");
+  }
+  if (statement.kind === SyntaxKind["ExportDeclaration"] && !statement.moduleSpecifier) {
+    file.values.push(...localExports(statement, collector));
+  }
   if (statement.kind === SyntaxKind["ImportDeclaration"]) {
     const names = importedNames(statement.importClause, ts);
     if (names !== undefined) addEdge({ kind: "import", names }, statement.moduleSpecifier);
@@ -200,6 +234,28 @@ function collectDynamicImports(node: TsNode, collector: Collector): void {
     addEdge({ kind: "dynamic", names: [] }, specifier);
   }
   ts.forEachChild(node, (child) => collectDynamicImports(child, collector));
+}
+
+/** why: the names a file declares as an interface or type alias, or imports as a type. */
+function typeNames(statements: TsNode[], ts: TypescriptApi): Set<string> {
+  const { SyntaxKind } = ts;
+  const names = new Set<string>();
+  for (const statement of statements) {
+    if (
+      statement.kind === SyntaxKind["InterfaceDeclaration"] ||
+      statement.kind === SyntaxKind["TypeAliasDeclaration"]
+    ) {
+      names.add(statement.name?.text ?? "");
+    }
+    const clause = statement.importClause;
+    if (statement.kind !== SyntaxKind["ImportDeclaration"] || clause === undefined) continue;
+    const whole = clause.isTypeOnly === true;
+    if (whole && clause.name?.text !== undefined) names.add(clause.name.text);
+    for (const element of clause.namedBindings?.elements ?? []) {
+      if (whole || element.isTypeOnly === true) names.add(element.name?.text ?? "");
+    }
+  }
+  return names;
 }
 
 function readFile(
@@ -226,7 +282,8 @@ function readFile(
     file.edges.push({ ...edge, to: resolved.to });
     return resolved.to;
   };
-  const collector: Collector = { file, ts, addEdge };
+  const localTypes = typeNames(source.statements ?? [], ts);
+  const collector: Collector = { file, ts, localTypes, addEdge };
   for (const statement of source.statements ?? []) collectStatement(statement, collector);
   collectDynamicImports(source, collector);
   return file;
