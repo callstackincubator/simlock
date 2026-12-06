@@ -100,34 +100,28 @@ function saysWhyAbove(lines, index) {
 // why: <read> is the set of files this run read, or null when it read them all; a listed file a
 // partial run did not read is left for the whole run to judge.
 function againstKnown(found, known, read) {
-  const counts = new Map();
-  for (const finding of found) {
-    const key = `${finding.rule}\n${finding.path}`;
-    counts.set(key, [...(counts.get(key) ?? []), finding]);
-  }
+  const byFile = Map.groupBy(found, (finding) => `${finding.rule}\n${finding.path}`);
   const listed = Object.entries(known).flatMap(([rule, files]) =>
     Object.keys(files).map((file) => `${rule}\n${file}`),
   );
-  const out = [];
-  for (const key of [...new Set([...counts.keys(), ...listed])].sort()) {
+  return [...new Set([...byFile.keys(), ...listed])].sort().flatMap((key) => {
     const [rule, file] = key.split("\n");
-    if (read !== null && !read.has(file)) continue;
-    const now = counts.get(key) ?? [];
-    const then = known[rule]?.[file] ?? 0;
-    if (now.length > then) {
-      out.push(...now.map((finding) => `${file}:${finding.line}: ${finding.message}`));
-      if (then > 0) {
-        out.push(
-          `${file}: ${now.length} findings of ${rule} above, ${then} of them known (${KNOWN}): one is new`,
-        );
-      }
-    } else if (now.length < then) {
-      out.push(
-        `${KNOWN}: ${file} has ${now.length} of ${rule} now, not ${then}: ${now.length === 0 ? "remove its entry" : "lower its count"}, the list only shrinks`,
-      );
-    }
+    if (read !== null && !read.has(file)) return [];
+    return judged(rule, file, byFile.get(key) ?? [], known[rule]?.[file] ?? 0);
+  });
+}
+
+function judged(rule, file, now, then) {
+  if (now.length > then) {
+    const lines = now.map((finding) => `${file}:${finding.line}: ${finding.message}`);
+    const count = `${file}: ${now.length} findings of ${rule} above, ${then} of them known (${KNOWN}): one is new`;
+    return then > 0 ? [...lines, count] : lines;
   }
-  return out;
+  if (now.length === then) return [];
+  const fix = now.length === 0 ? "remove its entry" : "lower its count";
+  return [
+    `${KNOWN}: ${file} has ${now.length} of ${rule} now, not ${then}: ${fix}, the list only shrinks`,
+  ];
 }
 
 function grownSince(base, known) {
