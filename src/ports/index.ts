@@ -164,6 +164,7 @@ export {
 } from "./supervision/index.js";
 export {
   type CpuCounters,
+  type CpuTimes,
   DarwinHostLoadProbe,
   type DiskCounters,
   FakeHostLoadProbe,
@@ -213,4 +214,9 @@ export {
   type HttpStreamClient,
   type HttpStreamRequest,
 } from "./net/index.js";
-export { defaultWorkerLockPath, NodeWorkerLock, type WorkerLockHandle } from "./host/index.js";
+export {
+  defaultWorkerLockPath,
+  NodeWorkerLock,
+  type WorkerLockHandle,
+  type WorkerLockOwner,
+} from "./host/index.js";
