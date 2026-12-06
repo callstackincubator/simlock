@@ -5,11 +5,12 @@ import { basename } from "node:path";
 
 import { afterAll, afterEach, expect } from "vitest";
 
-// why: a setup file of the unit and console DOM lanes (vitest.config.ts). A real process started
-// by accident (a daemon built with its production adapters reads the host at every start) passes
-// on an idle machine and times out on a busy one, so it is refused here on every machine (#2141).
-// Test code that calls `node:child_process` itself means it. A process product code starts is let
-// through only when the test file says so in its own text, or a helper says it for it.
+// why: a setup file of the unit and console DOM lanes (vitest.unit.config.ts, vitest.config.ts).
+// A real process started by accident (a daemon built with its production adapters reads the host
+// at every start) passes on an idle machine and times out on a busy one, so it is refused here on
+// every machine (#2141). Test code that calls `node:child_process` itself means it. A process
+// product code starts is let through only when the test file says so in its own text, or a helper
+// says it for it.
 
 const STARTERS = [
   "exec",

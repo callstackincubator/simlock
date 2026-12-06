@@ -2,7 +2,7 @@ import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
@@ -21,12 +21,12 @@ import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 export const runningDaemons: DaemonServer[] = [];
 const temporaryDirectories: string[] = [];
 
-afterEach(async () => {
+async function cleanUp(): Promise<void> {
   await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
   );
-});
+}
 
 export const secrets = {
   direct: "slk_test_agent_direct_on_worker",
@@ -179,6 +179,10 @@ function driverFor(
 
 // fallow-ignore-next-line complexity -- one rig that starts a gateway and any number of workers over a real uplink.
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
+  // why: the gateway's and its workers' daemons and folders are cleaned when the test that set
+  // them up ends. A hook this file registered when it loads would reach only the first test file of
+  // a worker that shares it between files.
+  onTestFinished(cleanUp);
   const directory = await mkdtemp(join(tmpdir(), "sl-gw-"));
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);

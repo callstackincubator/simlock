@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARM_POOL_TICK_MS } from "./converger.js";
 import { RETRY_FIRST_MS } from "./retry.js";
-import { device, harness, iphone15, leaseOn, minute } from "./test-fixtures.js";
+import { device, harness, iphone15, leaseOn, minute, openLearnedState } from "./test-fixtures.js";
 import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 type Rig = ReturnType<typeof harness>;
 

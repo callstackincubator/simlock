@@ -1,3 +1,4 @@
+import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
@@ -242,6 +243,13 @@ export async function createDriver(
   plantReadySeeds = true,
 ): Promise<IosSimctlDriver> {
   scopedRunners.push(runner);
+  // why: a file's scope check reads the list in its `afterEach`, which runs before this; a file
+  // that checks nothing leaves its runners listed, and in a worker shared between files the next
+  // file's check would read them.
+  onTestFinished(() => {
+    const at = scopedRunners.indexOf(runner);
+    if (at !== -1) scopedRunners.splice(at, 1);
+  });
   const sources = database ?? (await memorySourceDatabase());
   const driver = await IosSimctlDriver.create({
     ...extra,

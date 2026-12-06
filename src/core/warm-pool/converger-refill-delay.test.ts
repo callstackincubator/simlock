@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { VirtualDevice } from "../domain.js";
 import {
   device,
@@ -9,8 +9,11 @@ import {
   neverLeased,
   now,
   waiter,
+  openLearnedState,
 } from "./test-fixtures.js";
 import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 type Rig = ReturnType<typeof harness>;
 

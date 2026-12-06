@@ -462,22 +462,43 @@ describe("structure check: the share of tests a change reruns", () => {
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-type TestProject = { test: { name: string; include: string[]; exclude?: string[] } };
+type TestProject = {
+  test: { name: string; include?: string[]; exclude?: string[]; projects?: TestProject[] };
+};
+
+const importConfig = async (
+  file: string,
+): Promise<{ test: { projects: (TestProject | string)[] } }> =>
+  (
+    (await import(pathToFileURL(join(REPO_ROOT, file)).href)) as {
+      default: { test: { projects: (TestProject | string)[] } };
+    }
+  ).default;
 
 /** why: the two projects that run tests a change reruns, read from the config at run time: the test
- * cannot import it statically (`tsconfig.json` roots at `src/`), and a copy would drift. */
+ * cannot import it statically (`tsconfig.json` roots at `src/`), and a copy would drift. The `unit`
+ * project is a config file of its own whose groups hold the globs (#2157). */
 const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
-  const config = (await import(pathToFileURL(join(REPO_ROOT, "vitest.config.ts")).href)) as {
-    default: { test: { projects: TestProject[] } };
-  };
-  const projects = config.default.test.projects.filter(({ test }) =>
-    ["unit", "ui-dom"].includes(test.name),
+  const named = await Promise.all(
+    (await importConfig("vitest.config.ts")).test.projects.map(async (project) =>
+      typeof project === "string"
+        ? ((await importConfig(project)) as unknown as TestProject)
+        : project,
+    ),
   );
+  const groups = named
+    .filter(({ test }) => ["unit", "ui-dom"].includes(test.name))
+    .flatMap(({ test }) =>
+      (test.projects ?? [{ test }]).map((group) => ({
+        include: group.test.include ?? [],
+        exclude: [...(test.exclude ?? []), ...(group.test.exclude ?? [])],
+      })),
+    );
   return (path) =>
-    projects.some(
-      ({ test }) =>
-        test.include.some((pattern) => matchesGlob(path, pattern)) &&
-        !(test.exclude ?? []).some((pattern) => matchesGlob(path, pattern)),
+    groups.some(
+      ({ include, exclude }) =>
+        include.some((pattern) => matchesGlob(path, pattern)) &&
+        !exclude.some((pattern) => matchesGlob(path, pattern)),
     );
 };
 
