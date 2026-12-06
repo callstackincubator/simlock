@@ -31,11 +31,11 @@ runtime name from it; a type-only import does not count:
 | Component      | Files | Runtime names its index exports | Components importing it | Names an importer uses (median) |
 | -------------- | ----- | ------------------------------- | ----------------------- | ------------------------------- |
 | `src/core`     | 61    | 151                             | 16                      | 5                               |
-| `src/ports`    | 46    | 98                              | 21                      | 2                               |
+| `src/ports`    | 44    | 98                              | 21                      | 2                               |
 | `src/contract` | 30    | 213, by `export *`              | 14                      | 5                               |
 
 An import of an index loads every file behind it (ADR 0018 §3), so a file
-that wants two names from `ports` loads 46 files and is rerun when any of
+that wants two names from `ports` loads 44 files and is rerun when any of
 them changes. If importers of the three reached only the files that
 define what they use, the mean would be 144 and the 90th percentile 333;
 that is the most any split of them can give.
@@ -88,8 +88,8 @@ diff. An entry that is back under its limit leaves the list.
 The figures come from one reading of the runtime import graph: static
 imports, re-exports and `import()`, type-only imports left out, the same
 edges `vitest --changed` follows. The test runs in the push hook and in
-CI. Its limits, its list and the recorded figure are in the feature
-(#2147), not here.
+CI. The limits in §1 to §3 bind; the feature (#2147) holds the figures
+that follow from them: the list of §4 and the recorded figure of §3.
 
 ### 6. `ports` is the first component brought under §1
 
@@ -101,7 +101,7 @@ feature's.
 ```mermaid
 flowchart LR
   subgraph Before
-    A[importer wants a clock] --> I["ports/index.ts<br/>98 names, 46 files"]
+    A[importer wants a clock] --> I["ports/index.ts<br/>98 names, 44 files"]
   end
   subgraph After
     B[importer wants a clock] --> C["ports/clock/index.ts"]
@@ -132,9 +132,10 @@ flowchart LR
   `drivers/android` is 8,600 lines and one component imports it. A line
   limit is also met by cutting a component in two halves that still
   import each other. Rejected.
-- **A tighter limit on lines per file.** No file is over 1,400 lines and
-  the median is 110. Splitting a file inside its component changes
-  nothing in the graph. Rejected.
+- **A tighter limit on lines per file.** No code file is over 1,400
+  lines and no test file over 2,500 (ADR 0063 §3), and the median is
+  110. Splitting a file inside its component changes nothing in the
+  graph. Rejected.
 - **Importers name the file, past the index.** It gives the same graph
   with no split, and gives up the one surface per component that ADR
   0018 §3 decided. Rejected.
@@ -146,5 +147,5 @@ flowchart LR
 - **Config out of `core` first.** A change to it would rerun 324 test
   files at best where it reruns 440: `core`'s own registry imports it,
   and 19 files outside `core` use a config name. It also imports
-  `capacity` and `warm-pool`, which import it back. Rejected as the first
+  `capacity` and `warm-pool` for their config types. Rejected as the first
   split.
