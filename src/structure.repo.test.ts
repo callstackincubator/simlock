@@ -154,3 +154,74 @@ describe("structure check: a listed index", () => {
     }
   });
 });
+
+type BusyModule = {
+  module?: string;
+  imports: number;
+  /** why: how many of the imports are `import type`, or only made from a test file. */
+  typeOnly?: number;
+  fromTest?: number;
+};
+
+const busyModuleSources = (spec: BusyModule): Record<string, string> => {
+  const module = spec.module ?? "mod";
+  const sources: Record<string, string> = {};
+  for (let index = 1; index <= spec.imports; index += 1) {
+    sources[`src/m${index}/index.ts`] = `export const x = 1;\nexport interface X {}\n`;
+  }
+  const fromTest = spec.fromTest ?? 0;
+  const typeOnly = spec.typeOnly ?? 0;
+  const lines = names(spec.imports, "m").map((target, index) =>
+    index < typeOnly
+      ? `import type { X } from "../${target}/index.js";`
+      : `import { x } from "../${target}/index.js";`,
+  );
+  sources[`src/${module}/a.ts`] = `${lines.slice(0, spec.imports - fromTest).join("\n")}\n`;
+  sources[`src/${module}/a.test.ts`] = `${lines.slice(spec.imports - fromTest).join("\n")}\n`;
+  return sources;
+};
+
+const busyLine = (module: string, count: number): string =>
+  `${module} imports ${count} modules at run time (${names(count, "m").sort().join(", ")}); a module that is not a host may import at most 6 (ADR 0106 §2).`;
+
+describe("structure check: a busy module", () => {
+  it("fails a push that makes a module other than a host import more than 6 modules at run time", () => {
+    const listedAt = (module: string, count: number): Known => ({
+      ...NOTHING_LISTED,
+      busyModules: { [module]: count },
+    });
+    const grown = (count: number, listed: number): string =>
+      `src/mod imports ${count} modules at run time and is listed at ${listed}; it may not grow. Remove an import, or raise its count in .structure-known.json in this change (ADR 0106 §4).`;
+    const cases: [string, BusyModule, Known, string[]][] = [
+      ["7 modules", { imports: 7 }, NOTHING_LISTED, [busyLine("src/mod", 7)]],
+      ["6 modules", { imports: 6 }, NOTHING_LISTED, []],
+      ["7 modules, one by import type", { imports: 7, typeOnly: 1 }, NOTHING_LISTED, []],
+      ["7 modules, one from a test file", { imports: 7, fromTest: 1 }, NOTHING_LISTED, []],
+      ["daemon with 21", { module: "daemon", imports: 21 }, NOTHING_LISTED, []],
+      ["cli with 21", { module: "cli", imports: 21 }, NOTHING_LISTED, []],
+      ["10 modules, listed 9", { imports: 10 }, listedAt("src/mod", 9), [grown(10, 9)]],
+      ["9 modules, listed 9", { imports: 9 }, listedAt("src/mod", 9), []],
+      [
+        "8 modules, listed 9",
+        { imports: 8 },
+        listedAt("src/mod", 9),
+        ["src/mod is listed at 9 and now has 8: lower its count in .structure-known.json to 8."],
+      ],
+      [
+        "6 modules, listed 9",
+        { imports: 6 },
+        listedAt("src/mod", 9),
+        ["src/mod is listed in .structure-known.json and is within its limit or gone: remove it."],
+      ],
+      [
+        "module removed, listed 9",
+        { module: "other", imports: 1 },
+        listedAt("src/mod", 9),
+        ["src/mod is listed in .structure-known.json and is within its limit or gone: remove it."],
+      ],
+    ];
+    for (const [label, spec, known, expected] of cases) {
+      expect(structureFailures(graphOf(busyModuleSources(spec)), known), label).toEqual(expected);
+    }
+  });
+});
