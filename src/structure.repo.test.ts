@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type RuntimeGraph, readRuntimeGraph } from "./test-support/runtime-graph.js";
+import { type RuntimeGraph, indexFigures, readRuntimeGraph } from "./test-support/runtime-graph.js";
 
 type Known = {
   reachPercent: number;
@@ -8,7 +8,16 @@ type Known = {
   busyModules: Record<string, number>;
 };
 
-const structureFailures = (_graph: RuntimeGraph, _known: Known): string[] => [];
+const MAX_NAMES = 25;
+const MAX_IMPORTERS = 5;
+
+const structureFailures = (graph: RuntimeGraph, _known: Known): string[] =>
+  indexFigures(graph)
+    .filter(({ names, importers }) => names > MAX_NAMES && importers > MAX_IMPORTERS)
+    .map(
+      ({ component, names, importers }) =>
+        `${component}/index.ts exports ${names} runtime names and ${importers} components import it; at most ${MAX_NAMES}. Split the component (ADR 0106 §1).`,
+    );
 
 const NOTHING_LISTED: Known = { reachPercent: 0, wideIndexes: {}, busyModules: {} };
 
@@ -27,10 +36,10 @@ type WideIndex = {
   dir?: string;
 };
 
-// why: a component (`src/lib` unless `dir`) whose index exports `values` runtime names, imported
-// by `components` other components and `testFiles` test files, each importing one name.
 const posixRelative = (dir: string): string => `../${dir.slice("src/".length)}`;
 
+// why: a component (`src/lib` unless `dir`) whose index exports `values` runtime names, imported
+// by `components` other components and `testFiles` test files, each importing one name.
 const wideIndexSources = (spec: WideIndex): Record<string, string> => {
   const dir = spec.dir ?? "src/lib";
   const toIndex = `${posixRelative(dir)}/index.js`;
