@@ -55,6 +55,7 @@ function config(): ReaperTestConfig {
   const base = testConfig();
   return {
     ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 10 * gibibyte },
     idle: { ...base.idle, deleteAfterMs: 30_000, shutdownAfterMs: 10_000 },
     lease: { ...base.lease, defaultTtlMs: 100, maxTtlMs: 100, endedIdRetentionMs: 600_000 },
     capacity: testResourceCapacity({

@@ -93,6 +93,7 @@ export function config(
     warmPool: { ...base.warmPool, enabled: true, maxConcurrentBoots: 1, refillDelayMs: 0 },
     stalledTransition: {
       ...base.stalledTransition,
+      thresholdMultiplier: 3,
       minimumThresholdMs: 1_000,
       ...stalledTransitionOverrides,
     },

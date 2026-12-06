@@ -37,7 +37,7 @@ function config(options: HarnessOptions): TestEngineConfig {
   return {
     ...base,
     diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
-    health: { ...base.health, probeIntervalMs: PROBE_MS, ...options.health },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, stableObservations: 2, ...options.health },
     idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
     lease: { ...base.lease, defaultTtlMs: 3_600_000, endedIdRetentionMs: 600_000 },
     capacity: testResourceCapacity({
