@@ -84,6 +84,10 @@ Break the code the test covers, run its file, and watch it fail on a named
 assertion: not on a typo, a thrown stub or a timeout. Restore the code. A
 test that still passes is wired to nothing (rule 2).
 
+When the code you changed is imported by other modules, run
+`pnpm test:changed` once the change is complete: a caller's test may pin
+the behaviour you changed, and it is this change's to bring up to date.
+
 ## Tests agents run
 
 | What                                                | Command                                                                                            |

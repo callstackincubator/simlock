@@ -74,7 +74,18 @@ PR when the answer is not obvious:
 
 ## 7. Run
 
-`pnpm exec vitest run --project unit src/bus/index.test.ts`, the emitting
-module's test file, and `pnpm typecheck`. The push hook runs
-`.agents/scripts/docs-surface-check.mjs`, which fails a change to
-`EventMap` that changes no website page.
+Run these, and no other check:
+
+- `pnpm exec vitest run --project unit src/bus/index.test.ts` and the
+  emitting module's test file;
+- `pnpm typecheck`;
+- `pnpm test:changed`, once, when the change is complete. Tests across
+  the code assert an event's whole payload, and each one that pins the
+  old shape is this change's to bring up to date. It runs most of the
+  suite and takes minutes; run it in the foreground and wait. A test
+  that fails there and passes when run by its own path timed out under
+  load: say so, and do not call a failure a timeout without that rerun.
+
+Lint, the formatter and Fallow belong to the commit and push hooks, never
+to you. The push hook also runs `.agents/scripts/docs-surface-check.mjs`,
+which fails a change to `EventMap` that changes no website page.
