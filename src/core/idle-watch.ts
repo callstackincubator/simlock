@@ -1,4 +1,4 @@
-import type { ProcessEntry } from "../ports/index.js";
+import type { ProcessEntry } from "../ports/supervision/index.js";
 
 export interface IdleWatchOptions {
   /** why: finds the tree's root in a process table read; the driver knows which process that is. */

@@ -6,13 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  NodeFilesystem,
   NodeSqliteOpener,
-  NoopLogger,
   type SqliteDatabase,
   type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase } from "../state/index.js";
 import { productionDeviceDataTables } from "./driver-discovery.js";
 import { stateOwners } from "./main.js";

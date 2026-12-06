@@ -1,13 +1,12 @@
 import { arch, release, type } from "node:os";
 
-import {
-  FakeHostInfo,
-  type FakeDirectoryAccessReader,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type StreamingProcessHandle,
-} from "../ports/index.js";
+import { FakeHostInfo, type FakeDirectoryAccessReader } from "../ports/host/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  StreamingProcessHandle,
+} from "../ports/process/index.js";
 import { fakeDirectoryAccess } from "./directory-access.js";
 
 /** why: the default process runner of a daemon a test starts: it starts nothing and says how to. */

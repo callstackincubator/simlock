@@ -4,13 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import {
-  FakeClock,
-  FakeNpmCli,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeNpmCli } from "../ports/service/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { runningDaemons, temporaryDirectories } from "./test-server.js";

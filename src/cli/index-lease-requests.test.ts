@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { waitingRequestSchema } from "../contract/index.js";
 import type { DeviceRecoveredPush, DeviceUnhealthyPush } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";

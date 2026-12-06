@@ -1,4 +1,4 @@
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 /**
  * why: Where each Android SDK tool lives. Driver discovery and the `doctor` prerequisite check both

@@ -2,7 +2,7 @@ import type { z } from "zod";
 
 import { unmetNames } from "../core/index.js";
 import { capabilityReason, type capabilitySchema } from "../contract/index.js";
-import type { TimerHandle } from "../ports/index.js";
+import type { TimerHandle } from "../ports/clock/index.js";
 import { DispatchError } from "./dispatch.js";
 import type { CapabilitySource, DispatcherOptions } from "./dispatcher-options.js";
 

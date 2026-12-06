@@ -6,7 +6,7 @@ import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import type { StatusGetOutput } from "../../admin/index.js";
-import type { ServiceDefinition, ServiceManager } from "../../ports/index.js";
+import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
 const RESTART_LOST_MESSAGE = "The daemon did not answer in 30 s. It may still restart.";

@@ -13,13 +13,9 @@ import {
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import type { DaemonServer } from "../daemon/server.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NoopLogger,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { createModuleHost } from "../modules/index.js";
 import { fakeModuleTokens, fakeWorkerContext } from "../modules/testing.js";

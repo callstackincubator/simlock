@@ -1,18 +1,18 @@
 import { join } from "node:path";
+import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import {
-  MemoryFilesystem,
   ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunner,
   type ScriptedProcessExpectation,
-  FakeClock,
-  FakeProcessSupervisor,
-  type ProcessTable,
+} from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor, type ProcessTable } from "../../ports/supervision/index.js";
+import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-  type Filesystem,
-} from "../../ports/index.js";
+} from "../../ports/net/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import {
   AndroidDriver,

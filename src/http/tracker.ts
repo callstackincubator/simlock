@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import { type DeviceClass, leaseRequestRecordSchema } from "../contract/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import { buildHttpSession } from "./dispatcher-session.js";
 import type { HttpDispatch } from "./dispatcher-session.js";
 import type { Identity } from "../auth/index.js";

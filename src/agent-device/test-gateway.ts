@@ -9,15 +9,12 @@ import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { DaemonServer } from "../daemon/server.js";
-import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
+import type { WebSocketUplinkListenerFactory } from "../ports/ws-uplink/index.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  type Filesystem,
-} from "../ports/index.js";
+import { workerRefreshesSettled } from "../gateway/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 
@@ -400,6 +397,8 @@ export async function advance(rig: Rig, ms: number, step = 5_000): Promise<void>
     rig.clock.advance(by);
     for (const member of rig.members) if (member.clock !== rig.clock) member.clock.advance(by);
     await sleep(15);
+    // why: a worker slower than the pause is read again on the next step, and two missed reads in a row close its link (#2143).
+    await workerRefreshesSettled(1_000);
   }
 }
 

@@ -7,7 +7,7 @@ import {
   RequesterAlreadyLeasedError,
   RequestCancelledError,
 } from "../leasing/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeDispatcher, makeGrant, waitForDispatch } from "./test-fakes.js";
 import { isTerminalStage, LeaseRequestTracker, type TrackedRequestView } from "./tracker.js";
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type CapacityLimits } from "../core/testing.js";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { gibibyte, request, createHarness, seedReady } from "./test-create-leasing.js";
 import { NoCapacityError } from "./index.js";
 

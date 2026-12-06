@@ -1,19 +1,17 @@
 import { resolve } from "node:path";
 import { OWNED_ROOT_MARKER_FILE } from "../../core/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpListenerFactory,
-  FakeTcpProbe,
-  type Filesystem,
-  MemoryFilesystem,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
-  type ProcessStreamOptions,
-  type StreamingProcessHandle,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/net/index.js";
+import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+} from "../../ports/process/index.js";
 import type { AndroidDriverConfig } from "./definition.js";
 import { AndroidDriver } from "./index.js";
 import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";

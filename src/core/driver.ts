@@ -1,5 +1,6 @@
 import type { EventMap } from "../bus/index.js";
-import type { Filesystem, SqliteDatabase, SqliteSchemaOwner } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
 import type { RootRejectionReason } from "./device-root.js";
 import type { DeviceTcp } from "./device-tcp.js";
 import type { DeviceInputFactory } from "./input.js";

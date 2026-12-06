@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import {
@@ -17,6 +17,7 @@ import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { SerializedDecision } from "./serialized-decision.js";
+import { businessEvent } from "../test-support/events.js";
 
 /** The registry's transition, narrowed to the virtual device every test here acts on. */
 async function transitionVirtual(
@@ -75,10 +76,7 @@ async function readyDevice(harness: Awaited<ReturnType<typeof createHarness>>) {
     harness.registry,
     harness.device.id,
     "ready",
-    {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: harness.device.id },
-    },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: harness.device.id }),
     { address: booted.address },
   );
 }
@@ -92,10 +90,12 @@ async function shutdownDevice(
     deviceId: ready.driverDeviceId,
     driverData: ready.driverData,
   });
-  return transitionVirtual(harness.registry, ready.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: ready.id, initiator: "test" },
-  });
+  return transitionVirtual(
+    harness.registry,
+    ready.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+  );
 }
 
 describe("ManagedDeviceLifecycle", () => {
@@ -296,10 +296,12 @@ describe("ManagedDeviceLifecycle", () => {
       deviceId: ready.driverDeviceId,
       driverData: ready.driverData,
     });
-    const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ready.id, initiator: "test" },
-    });
+    const shutdown = await transitionVirtual(
+      harness.registry,
+      ready.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    );
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
     if (claim === undefined) throw new Error("expected boot claim");
 
@@ -392,10 +394,12 @@ describe("ManagedDeviceLifecycle", () => {
         deviceId: ready.driverDeviceId,
         driverData: ready.driverData,
       });
-      const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: ready.id, initiator: "test" },
-      });
+      const shutdown = await transitionVirtual(
+        harness.registry,
+        ready.id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+      );
       expect(await harness.lifecycle.recoverLeased(shutdown, "lse_anything")).toBeUndefined();
       expect(harness.driver.calls.filter((call) => call.operation === "makeReady")).toHaveLength(1);
     });
@@ -539,7 +543,7 @@ describe("ManagedDeviceLifecycle", () => {
       harness.registry,
       harness.device.id,
       "ready",
-      { event: "device.ready", payload: { bootDuration: 0, deviceId: harness.device.id } },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: harness.device.id }),
       {
         address: harness.device.driverDeviceId,
         driverData: harness.device.driverData,
@@ -551,10 +555,12 @@ describe("ManagedDeviceLifecycle", () => {
       deviceId: ready.driverDeviceId,
       driverData: ready.driverData,
     });
-    const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ready.id, initiator: "test" },
-    });
+    const shutdown = await transitionVirtual(
+      harness.registry,
+      ready.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    );
     expect(shutdown.mode).toBe("slim");
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
     if (claim === undefined) throw new Error("expected boot claim");

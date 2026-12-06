@@ -9,15 +9,11 @@ import { DriverCrashError } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeFilesystem,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { parseDaemonArgv } from "./entry-support.js";
 import {

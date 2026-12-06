@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, NodeFilesystem, NodeSqliteOpener, NoopLogger } from "../ports/index.js";
-import type { SqliteDatabase } from "../ports/index.js";
-import type { TokenSecrets } from "../ports/token-secrets.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
+import type { TokenSecrets } from "../ports/ids/index.js";
 import { openStateDatabase } from "../state/index.js";
 import { openMemoryStateDatabase } from "./testing.js";
 import { TokenStore, tokensOwner } from "./token-store.js";

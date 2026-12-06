@@ -12,7 +12,7 @@ import {
   UnknownBaselineError,
   type VirtualDevice,
 } from "../core/index.js";
-import { type Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
   DaemonUpdatingError,

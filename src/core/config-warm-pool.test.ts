@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { MemoryFilesystem, FakeSystemStats } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { loadConfig, type ConfigOverrides } from "./index.js";
 import { configPath, gibibyte, createStats } from "./test-config.js";
 import { testConfig } from "./testing.js";

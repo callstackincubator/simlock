@@ -8,7 +8,7 @@ import type {
   WorkerView,
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
-import type { ServiceManagerName, ServiceState } from "../ports/index.js";
+import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
 
 export function formatWorkers(

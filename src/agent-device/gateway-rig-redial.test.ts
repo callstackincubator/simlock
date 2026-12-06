@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { UplinkError } from "../ports/index.js";
-import { WebSocketUplinkConnector } from "../ports/testing.js";
+import { UplinkError } from "../ports/link/index.js";
+import { WebSocketUplinkConnector } from "../ports/ws-uplink/index.js";
 import { setUp, viewOf } from "./test-gateway.js";
 
 // why: a worker redials its gateway on the daemon's clock, which in this rig is a fake one; a first dial that fails, as a handshake on a loaded runner can, must still end with the worker joined, or every test that sets the rig up fails before it starts (#2097). Failing the connector's first dial is the only deterministic stand-in for that runner.

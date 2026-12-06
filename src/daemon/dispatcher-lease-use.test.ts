@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { PassthroughRefusedError, UnknownLeaseError } from "../core/index.js";
-import { ScriptedProcessRunner } from "../ports/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 

@@ -1,11 +1,9 @@
 import type { EventBus } from "../bus/index.js";
-import {
-  type Clock,
-  type IdGenerator,
-  type Logger,
-  MemoryFilesystem,
-  type SystemStats,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
   type CapacityReader,

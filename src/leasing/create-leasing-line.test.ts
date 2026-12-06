@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { NoCapacityError, RequestCancelledError } from "./index.js";
 import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing: with the warm pool off every waiting request plans (#2037)", () => {
   const twoSlots = {
@@ -123,10 +124,11 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
           versions: ["26.4", "26.5"],
         });
         const shutdown = await seedReady(harness);
-        await harness.registry.transitionDevice(shutdown.id, "shutdown", {
-          event: "device.shutdown",
-          payload: { deviceId: shutdown.id, initiator: "test" },
-        });
+        await harness.registry.transitionDevice(
+          shutdown.id,
+          "shutdown",
+          businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+        );
         const old = { ...request, osVersion: "26.4" };
         const first = await harness.engine.request(old, asking("holder-1"));
         const second = await harness.engine.request(old, asking("holder-2"));

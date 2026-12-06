@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { Doctor } from "./doctor.js";
 import { FakeDriver } from "./fake-driver.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { createTestEngine } from "../leasing/testing.js";
 import { config, sequence } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: pure logic with many cases: Doctor's drift, stall and finding classification, built
 // directly over a fake driver and a test registry rather than a whole daemon.
@@ -25,10 +27,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(registered.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: registered.id },
-    });
+    await registry.transitionDevice(
+      registered.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+    );
     await registry.createLease({
       deviceId: registered.id,
       requesterId: "agent",
@@ -229,10 +232,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(stale.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: stale.id },
-    });
+    await registry.transitionDevice(
+      stale.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: stale.id }),
+    );
     await registry.transitionDevice(stale.id, "leased");
     const driver = new FakeDriver({ clock, platform: "ios" });
     driver.setManagedReality({
@@ -278,10 +282,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       requesterId: "agent",
@@ -348,10 +353,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       const driver = new FakeDriver({ clock, platform: "ios" });
       driver.setManagedReality({
         devices: [
@@ -411,10 +417,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const driver = new FakeDriver({ clock, platform: "ios" });
     driver.setManagedReality({
       devices: [
@@ -462,10 +469,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent",
@@ -516,10 +524,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(missing.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: missing.id },
-    });
+    await registry.transitionDevice(
+      missing.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: missing.id }),
+    );
     const driver = new FakeDriver({ clock, platform: "ios" });
     driver.setManagedReality({
       devices: [
@@ -588,10 +597,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       ids.push(device.id);
     }
     await registry.createLease({
@@ -640,10 +650,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       requesterId: "agent",

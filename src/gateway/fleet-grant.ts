@@ -1,6 +1,6 @@
 import type { LeaseGrant } from "../admin/index.js";
 import { DispatchError } from "../daemon/dispatch.js";
-import type { Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { FleetForwarding } from "./fleet-forwarding.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetLeaseEntry, FleetLeaseIndex } from "./lease-index.js";

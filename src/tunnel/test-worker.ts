@@ -3,7 +3,8 @@ import type { DeviceRecord, LeaseRecord } from "../core/index.js";
 import { FakeDeviceTcp } from "../core/testing.js";
 import type { WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";
-import { type FakeClock, MemoryLeaseSocket } from "../ports/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import { MemoryLeaseSocket } from "../ports/link/index.js";
 import { tunnelModule } from "./index.js";
 
 export const IDENTITY = { principal: "tok_holder", role: "agent" } as const;

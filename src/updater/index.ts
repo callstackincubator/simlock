@@ -1,14 +1,11 @@
 import { join } from "node:path";
 
-import { isMissingPathError } from "../ports/index.js";
-import type {
-  Clock,
-  DaemonRole,
-  Filesystem,
-  NpmCli,
-  ProcessRunner,
-  ProcessSupervisor,
-} from "../ports/index.js";
+import { isMissingPathError } from "../ports/filesystem/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { DaemonRole, NpmCli } from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
 export { createDaemonProbe, socketHeld } from "./probe.js";
 

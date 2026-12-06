@@ -10,14 +10,10 @@ import { expect, vi } from "vitest";
 
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeProcessRunner,
-  NoopLogger,
-  SystemClock,
-  type Logger,
-} from "../ports/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import { linkPair, TappedTransport, type LinkPair } from "../link/testing.js";
 import type { DispatchSession } from "./dispatch.js";

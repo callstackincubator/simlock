@@ -6,17 +6,12 @@ import { join } from "node:path";
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
-import type {
-  Clock,
-  DaemonExit,
-  DaemonLauncher,
-  Filesystem,
-  HttpStreamClient,
-  IpcConnector,
-  LaunchedDaemon,
-  ParentWatch,
-  ParentWatchHandle,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { HttpStreamClient } from "../ports/net/index.js";
+import type { IpcConnector } from "../ports/link/index.js";
+import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
@@ -37,7 +32,7 @@ function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient 
   return (
     supplied ?? {
       request: async (request) => {
-        const { NodeHttpStreamClient } = await import("../ports/index.js");
+        const { NodeHttpStreamClient } = await import("../ports/net/index.js");
         return new NodeHttpStreamClient().request(request);
       },
     }
@@ -78,8 +73,8 @@ class AutoLaunchAdminConnector {
     void launched.exited.then((value) => {
       exit = value;
     });
-    // why: the constant lives behind the ports barrel, which loads on the first connection that needs it.
-    const { DAEMON_STARTUP_TIMEOUT_MS } = await import("../ports/index.js");
+    // why: the constant lives in the service family, which loads on the first connection that needs it.
+    const { DAEMON_STARTUP_TIMEOUT_MS } = await import("../ports/service/index.js");
     const deadline = this.clock.now() + DAEMON_STARTUP_TIMEOUT_MS;
     this.startupDeadline = deadline;
     let lastError: unknown;
@@ -98,7 +93,7 @@ class AutoLaunchAdminConnector {
     }
     const output = await launched.readOutput().catch(() => "");
     const { SimlockError } = await import("../contract/index.js");
-    const { startTimeoutMessage } = await import("../ports/index.js");
+    const { startTimeoutMessage } = await import("../ports/service/index.js");
     throw new SimlockError(
       "DAEMON_STARTUP_FAILED",
       "transport",
@@ -161,7 +156,7 @@ class AutoLaunchAdminConnector {
       ),
     ]);
     const output = await launched.readOutput().catch(() => "");
-    const { startErrorFrom } = await import("../ports/index.js");
+    const { startErrorFrom } = await import("../ports/service/index.js");
     return new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
   }
 
@@ -177,7 +172,7 @@ class AutoLaunchAdminConnector {
       if (!(await isUnavailable(error))) throw error;
     }
     const { SimlockError } = await import("../contract/index.js");
-    const { startErrorFrom } = await import("../ports/index.js");
+    const { startErrorFrom } = await import("../ports/service/index.js");
     throw new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
   }
 
@@ -237,11 +232,11 @@ async function isStoppingRefusal(error: unknown): Promise<boolean> {
   return isSimlockError(error) && error.code === "DAEMON_STOPPING";
 }
 
-/** why: the class lives behind the ports barrel, which this module must not load at CLI start;
+/** why: the class lives in the link family, which this module must not load at CLI start;
  * the name check picks the candidate and `instanceof` against the real class proves it. */
 async function isUnavailable(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== "IpcError") return false;
-  const { isEndpointAbsent } = await import("../ports/index.js");
+  const { isEndpointAbsent } = await import("../ports/link/index.js");
   return isEndpointAbsent(error);
 }
 
@@ -277,8 +272,8 @@ async function readAdminTokenFile(
   }
 }
 
-/** why: the default parent watcher is the ports' Node adapter, and the barrel behind it loads
- * with every port the CLI never uses; this stands in until a command actually watches a parent,
+/** why: the default parent watcher is the supervision family's Node adapter, which the CLI loads
+ * only for a command that watches a parent; this stands in until a command actually watches a parent,
  * which only `lease` (through `termination.ts`) ever does. */
 function lazyNodeParentWatch(): ParentWatch {
   let started: Promise<ParentWatch> | undefined;
@@ -286,7 +281,9 @@ function lazyNodeParentWatch(): ParentWatch {
     watch(pid: number, onExit: () => void): ParentWatchHandle {
       let stopped = false;
       let inner: ParentWatchHandle | undefined;
-      started ??= import("../ports/index.js").then(({ NodeParentWatch }) => new NodeParentWatch());
+      started ??= import("../ports/supervision/index.js").then(
+        ({ NodeParentWatch }) => new NodeParentWatch(),
+      );
       // why: a failed load means no parent watch, never a crash: the lease keeps renewing and
       // ends only by signal or `simlock release` -- degraded, like a watch that misses its exit.
       void started.then(
@@ -311,13 +308,13 @@ function tcpPorts(ports: CliEnvironmentPorts): Pick<CliEnvironment, "tcpListener
   return {
     tcpListeners: ports.tcpListeners ?? {
       listen: async (port) => {
-        const { NodeTcpListenerFactory } = await import("../ports/index.js");
+        const { NodeTcpListenerFactory } = await import("../ports/net/index.js");
         return new NodeTcpListenerFactory().listen(port);
       },
     },
     tcpStreams: ports.tcpStreams ?? {
       connect: async (port, timeoutMs) => {
-        const { NodeTcpStreamConnector } = await import("../ports/index.js");
+        const { NodeTcpStreamConnector } = await import("../ports/net/index.js");
         return new NodeTcpStreamConnector().connect(port, timeoutMs);
       },
     },
@@ -385,7 +382,7 @@ export function buildCliEnvironment(
     resolveCredential: () => Promise<string | undefined>,
     signal?: AbortSignal,
   ): Promise<SimlockAdminClient> => {
-    const { resolveDaemonSocketPath } = await import("../ports/index.js");
+    const { resolveDaemonSocketPath } = await import("../ports/service/index.js");
     // why: Resolved here rather than once during construction, because it can throw: a
     // `SIMLOCK_HOME` whose socket path exceeds the platform limit is a `SocketPathTooLongError`.
     // Every consumer of this path is behind a command already inside `runCli`'s own try, where
@@ -429,7 +426,7 @@ export function buildCliEnvironment(
             user: service.user,
             checkConfig,
             definition: async () => {
-              const { serviceDefinition } = await import("../ports/index.js");
+              const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({
                 ...(service.manager === undefined ? {} : { manager: service.manager.manager }),
                 role: daemonHome.role,
@@ -456,8 +453,8 @@ export function buildCliEnvironment(
       connect(ipc, resolveCredential, options?.signal),
     isDaemonAbsent: isUnavailable,
     daemonEndpointPresent: async () => {
-      const { isEndpointAbsent, isPipeEndpoint, resolveDaemonSocketPath } =
-        await import("../ports/index.js");
+      const { isEndpointAbsent } = await import("../ports/link/index.js");
+      const { isPipeEndpoint, resolveDaemonSocketPath } = await import("../ports/service/index.js");
       const endpoint = resolveDaemonSocketPath(dataDirectory, ports.hostPlatform);
       if (!isPipeEndpoint(endpoint)) return filesystem.exists(endpoint);
       // why: `stat` on a live named pipe throws `EBUSY`, so a pipe is present exactly when something answers it.
@@ -486,13 +483,13 @@ export function buildCliEnvironment(
     readStdin: ports.readStdin ?? readPipedStdin,
     webSocket: ports.webSocket ?? {
       connect: async (url, options) => {
-        const { NodeWebSocketClientConnector } = await import("../ports/index.js");
+        const { NodeWebSocketClientConnector } = await import("../ports/net/index.js");
         return new NodeWebSocketClientConnector().connect(url, options);
       },
     },
     httpJson: ports.httpJson ?? {
       get: async (url, token) => {
-        const { FetchHttpJsonClient } = await import("../ports/index.js");
+        const { FetchHttpJsonClient } = await import("../ports/net/index.js");
         return new FetchHttpJsonClient().get(url, token);
       },
     },
@@ -503,7 +500,7 @@ export function buildCliEnvironment(
     ...runFieldsFromEnv(env),
     ...farmFieldsFromEnv(env),
     writeConfigFile: async (contents) => {
-      const { DATA_DIRECTORY_MODE } = await import("../ports/index.js");
+      const { DATA_DIRECTORY_MODE } = await import("../ports/service/index.js");
       await filesystem.mkdirp(dataDirectory, { mode: DATA_DIRECTORY_MODE });
       // why: Owner-only on every write: the file can hold `gateway.token`, and the atomic rename
       // replaces the old file, so a mode the user set by hand would not survive otherwise.
@@ -533,7 +530,7 @@ export function buildCliEnvironment(
     readEventHistory: async (sinceTs) => {
       const { openHistoryReader } = await import("../history/index.js");
       const { filterSqliteExperimentalWarning, NodeSqliteOpener } =
-        await import("../ports/index.js");
+        await import("../ports/storage/index.js");
       filterSqliteExperimentalWarning();
       return openHistoryReader({
         dataDirectory,

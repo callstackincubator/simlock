@@ -11,7 +11,9 @@ import {
   type InstalledComponent,
   sameReceipt,
 } from "../../core/index.js";
-import type { Clock, Filesystem, ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 
 import { COMMAND_TIMEOUT_MS, Simctl } from "./simctl.js";
 import { DeviceMarks } from "./marks.js";

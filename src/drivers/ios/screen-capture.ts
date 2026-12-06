@@ -5,7 +5,9 @@ import {
   type ScreenSettings,
   ScreenUnavailableError,
 } from "../../core/index.js";
-import type { BytePipeLauncher, BytePipeProcess, Clock, Filesystem } from "../../ports/index.js";
+import type { BytePipeLauncher, BytePipeProcess } from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 export interface IosScreenCaptureOptions {
   readonly command: string;

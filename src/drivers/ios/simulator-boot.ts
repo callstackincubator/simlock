@@ -1,5 +1,5 @@
 import { BootTimeoutError } from "../../core/index.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 
 import { COMMAND_TIMEOUT_MS, Simctl, alreadyBooted } from "./simctl.js";
 

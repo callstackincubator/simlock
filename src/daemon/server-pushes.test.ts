@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock, ScriptedProcessRunner } from "../ports/index.js";
-import type { SessionConnection } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
+import type { SessionConnection } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
   BlockingConnection,
@@ -18,6 +19,7 @@ import {
   stopTestDaemons,
   waitFor,
 } from "./test-server.js";
+import { eventPayload } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -264,7 +266,7 @@ describe("DaemonServer", () => {
     // client's socket has not drained that would eventually stop the command at its pipe.
     // `ControllableStreamingRunner` is a fake with no stream of its own to stop reading (its
     // `emit` calls `onChunk` directly), so this proves only the promise half of the contract;
-    // `ports/process-runner.test.ts`'s `NodeProcessRunner` suite is where a real pipe is
+    // `ports/process/process-runner.test.ts`'s `NodeProcessRunner` suite is where a real pipe is
     // actually paused. Driven through a connection whose `write` this test settles by hand --
     // a real socket would need megabytes to fill a kernel buffer, which is the same property
     // tested by luck.
@@ -456,12 +458,21 @@ describe("DaemonServer", () => {
       (eventBus: EventBus) => {
         eventBus.emit(
           "lease.expired",
-          { deviceId: "device-x", leaseId: "lease-x", ownerId: "test-process" },
+          eventPayload("lease.expired", {
+            deviceId: "device-x",
+            leaseId: "lease-x",
+            ownerId: "test-process",
+          }),
           "test",
         );
         eventBus.emit(
           "lease.released",
-          { deviceId: "device-y", leaseId: "lease-y", ownerId: "test-process", reason: "killed" },
+          eventPayload("lease.released", {
+            deviceId: "device-y",
+            leaseId: "lease-y",
+            ownerId: "test-process",
+            reason: "killed",
+          }),
           "test",
         );
       },
@@ -471,18 +482,23 @@ describe("DaemonServer", () => {
       (eventBus: EventBus) => {
         eventBus.emit(
           "device.crash-detected",
-          { deviceId: "device-x", leaseId: "lease-x", observed: "stopped", platform: "ios" },
+          eventPayload("device.crash-detected", {
+            deviceId: "device-x",
+            leaseId: "lease-x",
+            observed: "stopped",
+            platform: "ios",
+          }),
           "test",
         );
         eventBus.emit(
           "device.recovered",
-          {
+          eventPayload("device.recovered", {
             attempts: 1,
             deviceId: "device-x",
             duration: 1_000,
             leaseId: "lease-x",
             platform: "ios",
-          },
+          }),
           "test",
         );
       },
@@ -546,30 +562,35 @@ describe("DaemonServer", () => {
     const lost = (lease: typeof own, grantedAt: number | undefined) =>
       harness.eventBus.emit(
         "lease.released",
-        {
+        eventPayload("lease.released", {
           deviceId: lease.deviceId,
           ...(grantedAt === undefined ? {} : { grantedAt }),
           leaseId: lease.leaseId,
           ownerId: "test-process",
           reason: "killed",
-        },
+        }),
         "test",
       );
     const health = (lease: typeof own) => {
       harness.eventBus.emit(
         "device.crash-detected",
-        { deviceId: lease.deviceId, leaseId: lease.leaseId, observed: "stopped", platform: "ios" },
+        eventPayload("device.crash-detected", {
+          deviceId: lease.deviceId,
+          leaseId: lease.leaseId,
+          observed: "stopped",
+          platform: "ios",
+        }),
         "test",
       );
       harness.eventBus.emit(
         "device.recovered",
-        {
+        eventPayload("device.recovered", {
           attempts: 1,
           deviceId: lease.deviceId,
           duration: 1,
           leaseId: lease.leaseId,
           platform: "ios",
-        },
+        }),
         "test",
       );
     };
@@ -621,7 +642,12 @@ describe("DaemonServer", () => {
 
     harness.eventBus.emit(
       "device.crash-detected",
-      { deviceId: deviceId as string, leaseId, observed: "stopped", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: deviceId as string,
+        leaseId,
+        observed: "stopped",
+        platform: "ios",
+      }),
       "test",
     );
     await expect(
@@ -654,13 +680,13 @@ describe("DaemonServer", () => {
 
     harness.eventBus.emit(
       "device.recovered",
-      {
+      eventPayload("device.recovered", {
         attempts: 2,
         deviceId: deviceId as string,
         duration: 30_000,
         leaseId,
         platform: "ios",
-      },
+      }),
       "test",
     );
     await expect(
@@ -693,7 +719,12 @@ describe("DaemonServer", () => {
 
     harness.eventBus.emit(
       "lease.released",
-      { deviceId: deviceId as string, leaseId, ownerId: "test-process", reason: "device-lost" },
+      eventPayload("lease.released", {
+        deviceId: deviceId as string,
+        leaseId,
+        ownerId: "test-process",
+        reason: "device-lost",
+      }),
       "test",
     );
     await expect(holder.nextFrame((frame) => frame.push === "lease-lost")).resolves.toMatchObject({

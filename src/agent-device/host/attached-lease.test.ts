@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Identity } from "../../auth/index.js";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { RESTORE_HEADER } from "../shared/paths.js";
 import { LEASE_ENDED_MESSAGE } from "../shared/replies.js";
 import { FakeAgentDevice } from "../testing.js";

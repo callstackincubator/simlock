@@ -34,22 +34,21 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 import type { ProtocolRange } from "../contract/index.js";
 import type { AlertDestination, PassthroughCommand } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import type { Filesystem, IpcConnector, IpcListenerFactory, NpmCli } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
+import type { NpmCli } from "../ports/service/index.js";
+import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
 import {
-  FakeDirectoryAccessReader,
-  FakeHostInfo,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NodeProcessRunner,
-  NoopLogger,
-  ScriptedProcessRunner,
   resolveDaemonSocketPath,
-  SystemClock,
-} from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+} from "../ports/service/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
