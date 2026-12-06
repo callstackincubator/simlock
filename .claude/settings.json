@@ -1,4 +1,5 @@
 {
+  "skillListingBudgetFraction": 0.03,
   "permissions": {
     "allow": [
       "Bash(pnpm *)",

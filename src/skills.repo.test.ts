@@ -30,6 +30,7 @@ function read(file: string): string {
 interface Shape {
   name: string;
   directory: string;
+  unquoted: string;
   description: string;
   bodyLines: number;
 }
@@ -50,6 +51,10 @@ const BREACHES: readonly [(skill: Shape) => boolean, (skill: Shape) => string][]
     (skill) => `a description of ${skill.description.length} characters`,
   ],
   [(skill) => /[<>]/.test(skill.description), () => "an angle bracket in the description"],
+  [
+    (skill) => / #|: /.test(skill.unquoted),
+    () => "an unquoted description YAML cuts at ` #` or splits at `: `",
+  ],
   [(skill) => !/\bUse when\b/.test(skill.description), () => 'a description with no "Use when"'],
   [(skill) => skill.bodyLines > BODY_LINES, (skill) => `a body of ${skill.bodyLines} lines`],
 ];
@@ -57,10 +62,13 @@ const BREACHES: readonly [(skill: Shape) => boolean, (skill: Shape) => string][]
 function shapeOf(file: string, frontmatter: string, body: string): Shape {
   const field = (key: string) =>
     new RegExp(`^${key}: (.+)$`, "m").exec(frontmatter)?.[1]?.trim() ?? "";
+  const written = field("description");
+  const quoted = /^'.*'$/.test(written);
   return {
     name: field("name"),
     directory: basename(dirname(file)),
-    description: field("description"),
+    unquoted: quoted ? "" : written,
+    description: quoted ? written.slice(1, -1).replaceAll("''", "'") : written,
     bodyLines: body.split("\n").length - 1,
   };
 }
@@ -103,7 +111,7 @@ describe("the skills under .claude/skills/", () => {
     expect(skillFiles).toContain(".claude/skills/spec-session/design.md");
   });
 
-  it(`each is named for its directory, says when to use it in at most ${DESCRIPTION_CHARACTERS} characters with no angle bracket, and fits in ${BODY_LINES} lines`, () => {
+  it(`each is named for its directory, says when to use it in at most ${DESCRIPTION_CHARACTERS} characters that YAML and the skill list keep whole, and fits in ${BODY_LINES} lines`, () => {
     const good = [
       "---",
       "name: add-event",
@@ -139,6 +147,18 @@ describe("the skills under .claude/skills/", () => {
     expect(changed(" Use when a change emits one.", "")).toEqual([
       `${at}: a description with no "Use when"`,
     ]);
+    expect(changed("a change emits one", "the user says deliver #7")).toEqual([
+      `${at}: an unquoted description YAML cuts at \` #\` or splits at \`: \``,
+    ]);
+    expect(changed("a change emits one", "told: emit")).toEqual([
+      `${at}: an unquoted description YAML cuts at \` #\` or splits at \`: \``,
+    ]);
+    expect(
+      changed(
+        "description: Add an event. Use when a change emits one.",
+        "description: 'Add an event. Use when the user''s prompt says: emit #7.'",
+      ),
+    ).toEqual([]);
     expect(shapeBreaches(at, good + "line\n".repeat(BODY_LINES - 2))).toEqual([]);
     expect(shapeBreaches(at, good + "line\n".repeat(BODY_LINES - 1))).toEqual([
       `${at}: a body of ${BODY_LINES + 1} lines`,
