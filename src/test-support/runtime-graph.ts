@@ -54,6 +54,8 @@ export type GraphFile = {
   edges: Edge[];
   /** why: runtime names the file exports itself, and the files it re-exports every name of. */
   values: string[];
+  /** why: `export { imported as exported } from to`; a runtime name only when `to` exports a value. */
+  named: { exported: string; imported: string; to: string }[];
   stars: string[];
 };
 
@@ -147,12 +149,13 @@ function readFile(
   const edges: Edge[] = [];
   const values: string[] = [];
   const stars: string[] = [];
+  const named: GraphFile["named"] = [];
   const failures: string[] = [];
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const [problem] = source.parseDiagnostics ?? [];
   if (problem !== undefined) {
     const message = ts.flattenDiagnosticMessageText(problem.messageText, "\n");
-    return { path, edges, values, stars, failures: [`${path} does not parse: ${message}`] };
+    return { path, edges, values, named, stars, failures: [`${path} does not parse: ${message}`] };
   }
   const target = (specifier: TsNode | undefined): string | undefined => {
     if (specifier?.text === undefined || !specifier.text.startsWith(".")) return undefined;
@@ -184,8 +187,18 @@ function readFile(
           ? undefined
           : addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
       if (to !== undefined && statement.exportClause === undefined) stars.push(to);
-      for (const element of statement.exportClause?.elements ?? []) {
-        if (element.name?.text !== undefined) values.push(element.name.text);
+      const clause = statement.exportClause;
+      if (to !== undefined && clause?.kind === SyntaxKind["NamespaceExport"]) {
+        values.push(clause?.name?.text ?? "");
+      }
+      for (const element of to === undefined ? [] : (clause?.elements ?? [])) {
+        const exported = element.name?.text;
+        if (element.isTypeOnly === true || exported === undefined || to === undefined) continue;
+        named.push({
+          exported,
+          imported: (element.propertyName ?? element.name)?.text ?? exported,
+          to,
+        });
       }
     }
   }
@@ -200,7 +213,7 @@ function readFile(
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { path, edges, values, stars, failures };
+  return { path, edges, values, named, stars, failures };
 }
 
 export type GraphOptions = { isTestFile?: (path: string) => boolean };
@@ -238,15 +251,28 @@ function componentOf(path: string, components: ReadonlySet<string>): string | un
   return undefined;
 }
 
-/** why: the runtime names a file exports, `export *` followed and a loop cut where it closes. */
-function runtimeNames(graph: RuntimeGraph, path: string, seen = new Set<string>()): Set<string> {
+/** why: the runtime names a file exports: its own values, the names it re-exports that the other
+ * file holds as a value, and every name of a file it `export *`s; a loop is cut where it closes. */
+function runtimeNames(
+  graph: RuntimeGraph,
+  path: string,
+  cache = new Map<string, Set<string>>(),
+  inProgress = new Set<string>(),
+): Set<string> {
+  const cached = cache.get(path);
   const file = graph.files.get(path);
-  if (file === undefined || seen.has(path)) return new Set();
-  seen.add(path);
+  if (cached !== undefined) return cached;
+  if (file === undefined || inProgress.has(path)) return new Set();
+  inProgress.add(path);
   const names = new Set(file.values);
-  for (const star of file.stars) {
-    for (const name of runtimeNames(graph, star, seen)) names.add(name);
+  for (const { exported, imported, to } of file.named) {
+    if (runtimeNames(graph, to, cache, inProgress).has(imported)) names.add(exported);
   }
+  for (const star of file.stars) {
+    for (const name of runtimeNames(graph, star, cache, inProgress)) names.add(name);
+  }
+  inProgress.delete(path);
+  cache.set(path, names);
   return names;
 }
 
