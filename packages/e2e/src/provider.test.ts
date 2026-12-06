@@ -850,7 +850,7 @@ async function checkSpelling(
 
   let withCredentials: unknown;
   const asked = request();
-  // why: the log carries the lease id; a fixed one holding every hex digit in order makes a secret a random id could spell fail every run, not one in 150.
+  // why: the log carries the lease id; a fixed hex id cannot spell the "!x9z" secret checked below.
   const everyHexDigit = farm({
     allocate: (options) => grant(options, { leaseId: "0123456789abcdef0123456789abcdef" }),
   });
