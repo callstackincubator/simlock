@@ -19,6 +19,7 @@ import {
   openHistoryReader,
 } from "./index.js";
 import { plainProjection } from "./testing.js";
+import { eventEnvelope, eventPayload } from "../test-support/events.js";
 
 export const NOW = 1_760_605_920_000;
 export const JUNK = "this is not a sqlite database ".repeat(20);
@@ -100,17 +101,13 @@ export async function rig(
 }
 
 export function stopping(bus: EventBus, reason: string): EventEnvelope {
-  return bus.emit("daemon.stopping", { reason }, "daemon");
+  return bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason }), "daemon");
 }
 
 export function relayed(bus: EventBus, id: string, timestamp: number): EventEnvelope {
-  return bus.republish({
-    event: "daemon.stopping",
-    id,
-    module: "daemon",
-    payload: { reason: id },
-    timestamp,
-  });
+  return bus.republish(
+    eventEnvelope("daemon.stopping", { reason: id }, { id, module: "daemon", timestamp }),
+  );
 }
 
 export function levelRecords(rigged: Rig, level: string): number {

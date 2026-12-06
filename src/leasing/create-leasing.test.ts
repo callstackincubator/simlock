@@ -5,6 +5,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
 import { NoCapacityError, type LeaseEndParticipant } from "./index.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing", () => {
   it("hands the caller back before the destroy, keeps the released device shut down, then grants the waiter a new device", async () => {
@@ -240,10 +241,11 @@ describe("createLeasing", () => {
       provisionDuration: 0,
       spec: androidSpec,
     });
-    await harness.registry.transitionDevice(registered.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: registered.id },
-    });
+    await harness.registry.transitionDevice(
+      registered.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+    );
 
     await expect(
       harness.engine.request(request, {
@@ -288,10 +290,11 @@ describe("createLeasing", () => {
   it("deletes an idle managed device at maxDevices before provisioning a new spec", async () => {
     const harness = await createHarness();
     const old = await seedReady(harness);
-    await harness.registry.transitionDevice(old.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: old.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      old.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: old.id, initiator: "test" }),
+    );
 
     const grant = await harness.engine.request(
       { ...request, model: "iPhone SE" },

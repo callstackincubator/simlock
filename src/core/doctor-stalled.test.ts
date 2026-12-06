@@ -11,6 +11,7 @@ import { SerializedDecision } from "./serialized-decision.js";
 import { StartupRead } from "./startup-read.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { config, loadRegistry, readyDevice, sequence } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: pure logic with many cases: Doctor's drift, stall and finding classification, built
 // directly over a fake driver and a test registry rather than a whole daemon.
@@ -373,10 +374,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       const first = await registry.createLease({
         deviceId: device.id,
         ownerId: "agent",
@@ -429,10 +431,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
       });
-      await registry.transitionDevice(registered.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: registered.id },
-      });
+      await registry.transitionDevice(
+        registered.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+      );
       const driver = new FakeDriver({ clock, platform: "ios" });
       const doctor = new Doctor({
         decisions: new SerializedDecision(),

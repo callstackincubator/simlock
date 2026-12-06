@@ -12,6 +12,7 @@ import {
   stopTestDaemons,
   testServerConfig,
 } from "./test-server.js";
+import { eventPayload } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -50,7 +51,10 @@ describe("DaemonServer", () => {
     await expect(client.request("events.subscribe", {})).resolves.toMatchObject({ ok: true });
     harness.eventBus.emit(
       "disk.pressure-detected",
-      { freeBytes: 1, threshold: testServerConfig().diskPressure.freeBytesThreshold },
+      eventPayload("disk.pressure-detected", {
+        freeBytes: 1,
+        threshold: testServerConfig().diskPressure.freeBytesThreshold,
+      }),
       "test",
     );
     await expect(client.nextFrame((frame) => frame.push === "event")).resolves.toMatchObject({

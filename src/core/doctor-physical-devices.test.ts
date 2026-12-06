@@ -10,6 +10,7 @@ import { type Registry } from "./registry.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { loadTestRegistry } from "./testing.js";
 import { config, sequence } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: pure logic with many cases: Doctor's drift, stall and finding classification, built
 // directly over a fake driver and a test registry rather than a whole daemon.
@@ -215,17 +216,19 @@ describe("Doctor and a physical reclaim in flight (ADR 0022 §7, §8)", () => {
     await registry.transitionDevice(
       newStart.id,
       "absent",
-      {
-        event: "device.absence-detected",
-        payload: { absentReason: "locked", deviceId: newStart.id, previousState: "reclaiming" },
-      },
+      businessEvent("device.absence-detected", {
+        absentReason: "locked",
+        deviceId: newStart.id,
+        previousState: "reclaiming",
+      }),
       { absentReason: "locked" },
     );
     clock.advance(98_000);
-    await registry.transitionDevice(newStart.id, "reclaiming", {
-      event: "device.returned",
-      payload: { deviceId: newStart.id, osVersion: "18.4" },
-    });
+    await registry.transitionDevice(
+      newStart.id,
+      "reclaiming",
+      businessEvent("device.returned", { deviceId: newStart.id, osVersion: "18.4" }),
+    );
     clock.advance(1_000);
 
     const report = await doctor.reconcile();

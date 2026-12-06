@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type StateDatabase } from "../state/index.js";
 import { Registry } from "./index.js";
 import { physicalInput, seededWorld } from "./test-registry.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry: quarantineCause", () => {
   const purgeCause = {
@@ -61,10 +62,8 @@ describe("Registry: quarantineCause", () => {
   });
 
   describe("every exit from quarantined removes it", () => {
-    const readyEvent = (id: string) => ({
-      event: "device.ready" as const,
-      payload: { bootDuration: 0, deviceId: id },
-    });
+    const readyEvent = (id: string) =>
+      businessEvent("device.ready", { bootDuration: 0, deviceId: id });
     const exits: readonly (readonly [string, (registry: Registry) => Promise<unknown>])[] = [
       ["recoverFromQuarantine to ready", (r) => r.recoverFromQuarantine("dev_virtual", "ready")],
       [
@@ -80,18 +79,20 @@ describe("Registry: quarantineCause", () => {
       [
         "transitionDevice to shutdown",
         (r) =>
-          r.transitionDevice("dev_virtual", "shutdown", {
-            event: "device.shutdown",
-            payload: { deviceId: "dev_virtual", initiator: "idle" },
-          }),
+          r.transitionDevice(
+            "dev_virtual",
+            "shutdown",
+            businessEvent("device.shutdown", { deviceId: "dev_virtual", initiator: "idle" }),
+          ),
       ],
       [
         "transitionDevice to deleted",
         (r) =>
-          r.transitionDevice("dev_virtual", "deleted", {
-            event: "device.deleted",
-            payload: { deviceId: "dev_virtual", initiator: "lease-end" },
-          }),
+          r.transitionDevice(
+            "dev_virtual",
+            "deleted",
+            businessEvent("device.deleted", { deviceId: "dev_virtual", initiator: "lease-end" }),
+          ),
       ],
     ];
 

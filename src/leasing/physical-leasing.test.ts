@@ -24,6 +24,7 @@ import {
 } from "./lease-acquisition-coordinator.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
 import { QueueTimeoutError, RequestCancelledError } from "./wait-queue.js";
+import { businessEvent } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -159,10 +160,11 @@ async function startReclaiming(harness: Harness, device: PhysicalDevice): Promis
 }
 
 async function finishReclaim(harness: Harness, device: PhysicalDevice): Promise<void> {
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.reclaimed",
-    payload: { deviceId: device.id, duration: 0, strategy: "uninstall" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "uninstall" }),
+  );
 }
 
 function asking(requesterId: string, extra: object = {}) {

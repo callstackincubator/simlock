@@ -24,6 +24,7 @@ import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -157,10 +158,11 @@ async function seedReady(harness: Awaited<ReturnType<typeof createHarness>>) {
     provisionDuration: 0,
     spec,
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   return device;
 }
 
@@ -185,15 +187,17 @@ async function seedReleased(
   const device = await seedLeased(harness);
   const lease = harness.registry.snapshot.leases.find((entry) => entry.deviceId === device.id);
   await harness.registry.beginRelease(lease?.id ?? "");
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.reclaimed",
-    payload: { deviceId: device.id, duration: 0, strategy: "erase" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "erase" }),
+  );
   if (state === "shutdown") {
-    await harness.registry.transitionDevice(device.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: device.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+    );
   }
   return device;
 }
@@ -205,10 +209,11 @@ async function seedShutdown(harness: Awaited<ReturnType<typeof createHarness>>) 
     deviceId: device.driverDeviceId,
     driverData: device.driverData,
   });
-  await harness.registry.transitionDevice(device.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: device.id, initiator: "test" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+  );
   return device;
 }
 
@@ -411,10 +416,18 @@ describe("CleanupReaper", () => {
     const harness = await createHarness([{ evaluate, name: "test-rule" }], { shutdown: 10 });
     await seedReady(harness);
 
-    harness.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await flush();
     for (let count = 0; count < 5; count += 1) {
-      harness.eventBus.emit("disk.pressure-detected", { freeBytes: 0, threshold: 1 }, "test");
+      harness.eventBus.emit(
+        "disk.pressure-detected",
+        eventPayload("disk.pressure-detected", { freeBytes: 0, threshold: 1 }),
+        "test",
+      );
     }
     harness.clock.advance(10);
     await flush();
@@ -444,7 +457,11 @@ describe("CleanupReaper", () => {
     });
 
     // An event-triggered run nobody awaits...
-    harness.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await flush();
     expect(sink.records).toEqual([expected]);
 
@@ -490,10 +507,11 @@ describe("CleanupReaper", () => {
       provisionDuration: 0,
       spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
     });
-    await harness.registry.transitionDevice(ghostReady.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: ghostReady.id },
-    });
+    await harness.registry.transitionDevice(
+      ghostReady.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: ghostReady.id }),
+    );
     const ghostReadyLease = await harness.registry.createLease({
       deviceId: ghostReady.id,
       ownerId: "agent-1",
@@ -502,10 +520,15 @@ describe("CleanupReaper", () => {
       ttlDeadline: 2_000,
     });
     await harness.registry.beginRelease(ghostReadyLease.id);
-    await harness.registry.transitionDevice(ghostReady.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: ghostReady.id, duration: 0, strategy: "erase" },
-    });
+    await harness.registry.transitionDevice(
+      ghostReady.id,
+      "ready",
+      businessEvent("device.reclaimed", {
+        deviceId: ghostReady.id,
+        duration: 0,
+        strategy: "erase",
+      }),
+    );
     const idleReady = await seedReleased(harness, "ready");
     const ghostShutdown = await harness.registry.registerDevice({
       driverData: { fakeDeviceId: "ghost-shutdown-android" },
@@ -513,14 +536,16 @@ describe("CleanupReaper", () => {
       provisionDuration: 0,
       spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
     });
-    await harness.registry.transitionDevice(ghostShutdown.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: ghostShutdown.id },
-    });
-    await harness.registry.transitionDevice(ghostShutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ghostShutdown.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      ghostShutdown.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: ghostShutdown.id }),
+    );
+    await harness.registry.transitionDevice(
+      ghostShutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "test" }),
+    );
     const idleShutdown = await seedReleased(harness, "shutdown");
     // why: one second past T2, so every destroy proposal fires and every shutdown one already has.
     harness.clock.advance(31_000);

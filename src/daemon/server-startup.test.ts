@@ -32,6 +32,7 @@ import {
   stopTestDaemons,
   temporaryDirectories,
 } from "./test-server.js";
+import { businessEvent } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -216,10 +217,11 @@ describe("DaemonServer startup readiness", () => {
       provisionDuration: 0,
       spec,
     });
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await harness.registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -228,10 +230,11 @@ describe("DaemonServer startup readiness", () => {
       ttlDeadline: 61_000,
     });
     await harness.registry.beginRelease(lease.id);
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: device.id, duration: 0, strategy: "erase" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "erase" }),
+    );
     harness.clock.advance(harness.config.idle.shutdownAfterMs + 1);
     const startPromise = harness.daemon.start();
 

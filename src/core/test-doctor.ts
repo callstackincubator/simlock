@@ -5,6 +5,7 @@ import type { DriverRejection } from "./driver.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, testConfig, testResourceCapacity } from "./testing.js";
 import type { TestEngineConfig } from "../leasing/testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 export function loadRegistry(clock: FakeClock, eventBus: EventBus): Promise<Registry> {
   return loadTestRegistry({
@@ -28,10 +29,11 @@ export async function readyIosDevice() {
     provisionDuration: 0,
     spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
   });
-  await registry.transitionDevice(registered.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: registered.id },
-  });
+  await registry.transitionDevice(
+    registered.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+  );
   return { eventBus, registry };
 }
 
@@ -56,10 +58,11 @@ export async function readyDevice(
     provisionDuration: 0,
     spec: { physical: false, model: "Phone", osVersion: "1", platform },
   });
-  await registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   return registry.snapshot.devices.find((candidate) => candidate.id === device.id)!;
 }
 

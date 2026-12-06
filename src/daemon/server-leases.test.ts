@@ -3,6 +3,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createClient, createHarness, hello, leaseIdOf, stopTestDaemons } from "./test-server.js";
+import { eventPayload } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -80,13 +81,13 @@ describe("DaemonServer lease liveness (ADR 0004)", () => {
 
     harness.eventBus.emit(
       "component.installed",
-      {
+      eventPayload("component.installed", {
         alreadyPresent: false,
         componentId: "27.0",
         durationMs: 1,
         platform: "ios",
         version: "27.0",
-      },
+      }),
       "test",
     );
     await client.request("worker.list", {});

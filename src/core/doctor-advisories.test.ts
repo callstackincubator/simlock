@@ -21,6 +21,7 @@ import {
   rootRejection,
   sequence,
 } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 function withAdvisories(
   driver: FakeDriver,
@@ -172,10 +173,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
       });
-      await registry.transitionDevice(registered.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: registered.id },
-      });
+      await registry.transitionDevice(
+        registered.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+      );
       const driver = Object.assign(new FakeDriver({ clock, platform: "ios" }), {
         advisories: () => Promise.reject(new Error("advisories boom")),
       });
