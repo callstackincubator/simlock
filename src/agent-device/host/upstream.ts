@@ -16,6 +16,9 @@ export interface AgentDeviceUpstream {
 }
 
 export class SupervisorAgentDeviceUpstream implements AgentDeviceUpstream {
+  // why: a request follows its caller's abort signal only through a weak reference, so a garbage collection of one nothing holds loses the abort and the call runs to undici's headers timeout.
+  readonly #inFlight = new Set<Request>();
+
   constructor(readonly supervisor: { availability(): AgentDeviceAvailability }) {}
 
   current(): AgentDeviceUpstreamState {
@@ -45,6 +48,11 @@ export class SupervisorAgentDeviceUpstream implements AgentDeviceUpstream {
   }
 
   async fetch(request: Request): Promise<Response> {
-    return globalThis.fetch(request);
+    this.#inFlight.add(request);
+    try {
+      return await globalThis.fetch(request);
+    } finally {
+      this.#inFlight.delete(request);
+    }
   }
 }

@@ -137,7 +137,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
       method: "agent_device.lease.release",
     },
   ])(
-    "rejects a hung $method once its caller aborts, as a real fetch does, after a garbage collection while it hangs",
+    "rejects a hung $method once its caller aborts, after a garbage collection while it hangs",
     async ({ arm, method }) => {
       const fake = new FakeAgentDevice();
       arm(fake);
