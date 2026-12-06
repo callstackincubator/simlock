@@ -30,12 +30,13 @@ everything imports, each through one wide `index.ts`:
 | -------------- | ----- | ------------------------------- | ----------------------- | ------------------------------- |
 | `src/core`     | 61    | 151                             | 18                      | 5                               |
 | `src/ports`    | 46    | 98                              | 25                      | 2                               |
-| `src/contract` | 30    | every name, by `export *`       | 18                      | 5                               |
+| `src/contract` | 30    | 213, by `export *`              | 18                      | 5                               |
 
 An import of an index loads every file behind it (ADR 0018 §3), so a file
 that wants two names from `ports` loads 46 files and is rerun when any of
 them changes. If importers of the three reached only the files that
-define what they use, the mean would be 144 and the 90th percentile 333.
+define what they use, the mean would be 144 and the 90th percentile 333;
+that is the most any split of them can give.
 
 Nothing holds any of this today. Lint keeps a component's surface in its
 index and forbids loops (ADR 0027); a unit test keeps a file under 1,400
@@ -108,8 +109,12 @@ flowchart LR
 
 ## Consequences
 
-- A change to a `ports` file reruns a median of about 150 test files
-  where it reruns 553 today, once importers name the component they use.
+- A change to a `ports` file reruns fewer test files than the 555 or so
+  it reruns today, once importers name the family they use: about 150 to
+  230 for a family `core` does not import, about 440 to 490 for one it
+  does, since nearly 490 tests load `core` and whatever it imports.
+  Weighted by the 180 changes to `ports` files on main in 90 days, about
+  320. These are estimates from the import graph, not measured runs.
 - `core` and `contract` start on the list of §4. Bringing them under the
   limit is later work; this decision only stops them growing unseen.
 - `gateway` (9 modules) and `mcp` (7) start on the list of §2.
