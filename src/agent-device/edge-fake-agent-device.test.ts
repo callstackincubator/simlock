@@ -1,7 +1,22 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
 import { describe, expect, it } from "vitest";
+
+import { promiseState } from "../test-support/promise-state.js";
 import { FakeAgentDevice } from "./testing.js";
 import { track } from "./test-edge.js";
 import { scope, type Envelope, sleep, hex } from "./test-support.js";
+
+// why: a full collection, with a timer turn between rounds so FinalizationRegistry callbacks run, as one can land at any moment on a loaded runner.
+async function collectGarbage(): Promise<void> {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  for (let round = 0; round < 3; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    gc();
+  }
+}
 
 describe("FakeAgentDevice as agent-device behaves", () => {
   const udid = "00000000-0000-0000-0000-000000000001";
@@ -11,9 +26,11 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     method: string,
     params: Record<string, unknown>,
     tenant: string | null = "tok_a",
+    signal?: AbortSignal,
   ): Promise<Response> {
     return fake.fetch(
       new Request(`${fake.baseUrl}/rpc`, {
+        ...(signal === undefined ? {} : { signal }),
         // why: `/rpc` reads the tenant from the params, where the proxy stamps it (X40).
         body: JSON.stringify({
           id: 1,
@@ -114,4 +131,32 @@ describe("FakeAgentDevice as agent-device behaves", () => {
       await codeOf(await call(fake, "agent_device.lease.allocate", allocation(3))),
     ).toBeUndefined();
   });
+
+  it.each([
+    {
+      method: "agent_device.lease.allocate",
+      hang: (fake: FakeAgentDevice) => fake.scriptAllocates("hang"),
+    },
+    {
+      method: "agent_device.lease.release",
+      hang: (fake: FakeAgentDevice) => fake.hangNextRelease(),
+    },
+  ])(
+    "a hung $method ends with `aborted` when its caller aborts, after a garbage collection while it waits",
+    async ({ method, hang }) => {
+      const fake = new FakeAgentDevice();
+      hang(fake);
+      const caller = new AbortController();
+      const answer = call(fake, method, allocation(1), "tok_a", caller.signal);
+      const observed = promiseState(answer);
+      await sleep(20);
+      expect(observed.state).toBe("pending");
+
+      await collectGarbage();
+      caller.abort();
+
+      await expect.poll(() => observed.state, { timeout: 1_000 }).toBe("rejected");
+      await expect(answer).rejects.toThrow("aborted");
+    },
+  );
 });
