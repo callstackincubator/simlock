@@ -189,9 +189,12 @@ function readFile(
   return { path, edges, values, stars, failures };
 }
 
+export type GraphOptions = { isTestFile?: (path: string) => boolean };
+
 export function readRuntimeGraph(
   files: readonly string[],
   read: (file: string) => string,
+  _options: GraphOptions = {},
 ): RuntimeGraph {
   const ts = loadTypescript();
   const known = new Set(files);
@@ -280,4 +283,8 @@ export function moduleFigures(graph: RuntimeGraph): ModuleFigure[] {
     }
   }
   return [...imports].sort().map(([module, found]) => ({ module, imports: [...found].sort() }));
+}
+
+export function reachPercent(_graph: RuntimeGraph): number {
+  return 0;
 }

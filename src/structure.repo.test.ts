@@ -5,6 +5,7 @@ import {
   indexFigures,
   moduleFigures,
   readRuntimeGraph,
+  reachPercent,
 } from "./test-support/runtime-graph.js";
 
 type Known = {
@@ -249,6 +250,67 @@ describe("structure check: a busy module", () => {
     ];
     for (const [label, spec, known, expected] of cases) {
       expect(structureFailures(graphOf(busyModuleSources(spec)), known), label).toEqual(expected);
+    }
+  });
+});
+
+const isUnitTest = (path: string): boolean =>
+  path.endsWith(".test.ts") && !path.endsWith(".timing.test.ts");
+
+/** why: one code file, and `reaching` of 1,000 test files import it, so the figure is `reaching / 10`. */
+const reachSources = (reaching: number): Record<string, string> => {
+  const sources: Record<string, string> = { "src/lib/c.ts": "export const c = 1;\n" };
+  for (let index = 0; index < 1000; index += 1) {
+    sources[`src/checks/t${index}.test.ts`] =
+      index < reaching ? `import { c } from "../lib/c.js";\nc;\n` : "export {};\n";
+  }
+  return sources;
+};
+
+describe("structure check: the share of tests a change reruns", () => {
+  it("fails a push that moves the reach figure more than half a point from the recorded one", () => {
+    const handSources: Record<string, string> = {
+      "src/lib/c1.ts": "export const c1 = 1;\n",
+      "src/lib/c2.ts": `import { c1 } from "./c1.js";\nexport const c2 = c1;\n`,
+      "src/lib/c3.ts": `export * from "./c2.js";\n`,
+      "src/lib/c4.ts": "export const c4 = 1;\n",
+      "src/lib/t1.test.ts": `import { c2 } from "./c2.js";\nc2;\n`,
+      "src/lib/t2.test.ts": `import { c2 } from "./c3.js";\nc2;\n`,
+      "src/lib/t3.test.ts": `import type { c1 } from "./c1.js";\nimport { c4 } from "./c4.js";\nc4;\n`,
+      "src/lib/t4.test.ts": [
+        `import "../test-support/helper.js";`,
+        `import "./testing.js";`,
+        `import "./test-rig.js";`,
+        `import "../../ui/src/test/harness.js";`,
+      ].join("\n"),
+      "src/lib/c1.timing.test.ts": `import "./c1.js";\nimport "./c4.js";\n`,
+      "src/test-support/helper.ts": `import "../lib/c1.js";\n`,
+      "src/lib/testing.ts": "export {};\n",
+      "src/lib/test-rig.ts": "export {};\n",
+      "ui/src/test/harness.ts": "export {};\n",
+    };
+    const hand = readRuntimeGraph(Object.keys(handSources), (file) => handSources[file] ?? "", {
+      isTestFile: isUnitTest,
+    });
+    expect(reachPercent(hand)).toBe(43.8);
+
+    const reachLine = (shown: string, direction: "rise" | "fall"): string =>
+      direction === "rise"
+        ? `a change to one code file reruns ${shown}% of the test files on average; 22.4% is recorded and it may rise by at most 0.5. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0106 §3).`
+        : `a change to one code file reruns ${shown}% of the test files on average, more than 0.5 under the recorded 22.4%: set reachPercent in .structure-known.json to ${shown}.`;
+    const cases: [number, string[]][] = [
+      [229, []],
+      [230, [reachLine("23.0", "rise")]],
+      [219, []],
+      [218, [reachLine("21.8", "fall")]],
+    ];
+    for (const [reaching, expected] of cases) {
+      const sources = reachSources(reaching);
+      const graph = readRuntimeGraph(Object.keys(sources), (file) => sources[file] ?? "", {
+        isTestFile: isUnitTest,
+      });
+      const known = { ...NOTHING_LISTED, reachPercent: 22.4 };
+      expect(structureFailures(graph, known), `${reaching / 10} against 22.4`).toEqual(expected);
     }
   });
 });
