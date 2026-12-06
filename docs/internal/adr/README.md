@@ -136,4 +136,4 @@ the status is stale.
 | [0099](0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md) | The daemon owns config.json while it runs, and the console edits settings through it | Accepted; extends 0037 §3; narrows 0003 §11 |
 | [0101](0101-the-warm-pool-is-off-by-default-and-deprecated-and-leasing-serves-every-waiting-request.md) | The warm pool is off by default and deprecated, and leasing serves every waiting request | Accepted; narrows 0038 §1 and §6 |
 | [0104](0104-an-ios-copy-keeps-its-app-database-and-its-data-is-cloned-in-one-call.md) | An iOS copy keeps its app database, and its data is cloned in one call | Accepted; narrows 0061 §1 and §2, 0076 §3 and 0090 §3 |
-| [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted — not yet implemented |
+| [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted |
