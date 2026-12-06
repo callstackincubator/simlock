@@ -1,4 +1,4 @@
-import type { CapacityFiguresPayload, EventEnvelope, EventMap, EventName } from "../bus/index.js";
+import type { CapacityFiguresPayload, EventMap, EventName, StampedEnvelope } from "../bus/index.js";
 
 const FIGURES: CapacityFiguresPayload = { running: 0, maxRunning: 1, reserved: 0, warm: 0 };
 
@@ -247,19 +247,18 @@ export function businessEvent<Event extends EventName>(
   return { event, payload: eventPayload(event, fields) };
 }
 
-/** why: an envelope as the bus, the history or a relay hands it on, for a test that feeds one in. */
+/** why: the stamped envelope `republish` takes, as a relay hands on a fact made elsewhere. */
 export function eventEnvelope<Event extends EventName>(
   event: Event,
   fields: Partial<EventMap[Event]> = {},
-  stamp: Partial<Pick<EventEnvelope, "id" | "seq" | "timestamp" | "module">> = {},
-): EventEnvelope<Event> {
+  stamp: Partial<Pick<StampedEnvelope, "id" | "timestamp" | "module">> = {},
+): StampedEnvelope<Event> {
   return {
     id: "evt_test",
-    seq: 1,
     timestamp: 0,
     module: "test",
     ...stamp,
     event,
     payload: eventPayload(event, fields),
-  } as EventEnvelope<Event>;
+  };
 }
