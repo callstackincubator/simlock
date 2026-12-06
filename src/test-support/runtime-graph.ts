@@ -256,3 +256,28 @@ export function indexFigures(graph: RuntimeGraph): IndexFigure[] {
     importers: importers.get(component)?.size ?? 0,
   }));
 }
+
+/** why: a module is a directory directly under `src/`; a file straight in `src/` belongs to none. */
+function moduleOf(path: string): string | undefined {
+  const [root, dir, ...rest] = path.split("/");
+  return root === "src" && dir !== undefined && rest.length > 0 ? `src/${dir}` : undefined;
+}
+
+export type ModuleFigure = { module: string; imports: string[] };
+
+/** why: for every module, the other modules its code files import at run time, by directory name. */
+export function moduleFigures(graph: RuntimeGraph): ModuleFigure[] {
+  const imports = new Map<string, Set<string>>();
+  for (const file of graph.files.values()) {
+    const module = moduleOf(file.path);
+    if (module === undefined) continue;
+    const found = imports.get(module) ?? new Set<string>();
+    imports.set(module, found);
+    if (file.kind !== "code") continue;
+    for (const edge of file.edges) {
+      const target = moduleOf(edge.to);
+      if (target !== undefined && target !== module) found.add(target.slice("src/".length));
+    }
+  }
+  return [...imports].sort().map(([module, found]) => ({ module, imports: [...found].sort() }));
+}

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  type IndexFigure,
   type RuntimeGraph,
   indexFigures,
+  moduleFigures,
   readRuntimeGraph,
 } from "./test-support/runtime-graph.js";
 
@@ -16,30 +16,12 @@ type Known = {
 const MAX_NAMES = 25;
 const MAX_IMPORTERS = 5;
 
-const isOverLimit = ({ names, importers }: IndexFigure): boolean =>
-  names > MAX_NAMES && importers > MAX_IMPORTERS;
-
-const wideFailures = (graph: RuntimeGraph, listed: Record<string, number>): string[] => {
-  const figures = indexFigures(graph);
-  const found = figures.filter(isOverLimit).flatMap(({ component, names, importers }) => {
-    const listedAt = listed[component];
-    if (listedAt === undefined) {
-      return [
-        `${component}/index.ts exports ${names} runtime names and ${importers} components import it; at most ${MAX_NAMES}. Split the component (ADR 0106 §1).`,
-      ];
-    }
-    if (names > listedAt) {
-      return [
-        `${component}/index.ts exports ${names} runtime names and is listed at ${listedAt}; it may not grow. Split it, or raise its count in .structure-known.json in this change (ADR 0106 §4).`,
-      ];
-    }
-    return names < listedAt ? [staleLine(component, listedAt, names)] : [];
-  });
-  const overLimit = new Set(figures.filter(isOverLimit).map(({ component }) => component));
-  const unneeded = Object.keys(listed)
-    .filter((component) => !overLimit.has(component))
-    .map(unneededLine);
-  return [...found, ...unneeded];
+type Finding = {
+  path: string;
+  count: number;
+  over: boolean;
+  unlisted: string;
+  grown: (listed: number) => string;
 };
 
 const staleLine = (path: string, listed: number, now: number): string =>
@@ -48,8 +30,54 @@ const staleLine = (path: string, listed: number, now: number): string =>
 const unneededLine = (path: string): string =>
   `${path} is listed in .structure-known.json and is within its limit or gone: remove it.`;
 
-const structureFailures = (graph: RuntimeGraph, known: Known): string[] =>
-  wideFailures(graph, known.wideIndexes);
+const GROWTH = "raise its count in .structure-known.json in this change (ADR 0106 §4)";
+
+/** why: ADR 0106 §4, the one rule for both lists: an entry may not grow, follows the real count
+ * down, and leaves when it is within its limit or gone. */
+const listedFailures = (findings: Finding[], listed: Record<string, number>): string[] => {
+  const over = new Set(findings.filter(({ over }) => over).map(({ path }) => path));
+  const found = findings
+    .filter(({ over }) => over)
+    .flatMap(({ path, count, unlisted, grown }) => {
+      const listedAt = listed[path];
+      if (listedAt === undefined) return [unlisted];
+      if (count > listedAt) return [grown(listedAt)];
+      return count < listedAt ? [staleLine(path, listedAt, count)] : [];
+    });
+  const unneeded = Object.keys(listed)
+    .filter((path) => !over.has(path))
+    .map(unneededLine);
+  return [...found, ...unneeded];
+};
+
+const wideFindings = (graph: RuntimeGraph): Finding[] =>
+  indexFigures(graph).map((figure) => ({
+    path: figure.component,
+    count: figure.names,
+    over: figure.names > MAX_NAMES && figure.importers > MAX_IMPORTERS,
+    unlisted: `${figure.component}/index.ts exports ${figure.names} runtime names and ${figure.importers} components import it; at most ${MAX_NAMES}. Split the component (ADR 0106 §1).`,
+    grown: (listed) =>
+      `${figure.component}/index.ts exports ${figure.names} runtime names and is listed at ${listed}; it may not grow. Split it, or ${GROWTH}.`,
+  }));
+
+const HOSTS = new Set(["src/daemon", "src/cli"]);
+const MAX_MODULES = 6;
+
+const busyFindings = (graph: RuntimeGraph): Finding[] =>
+  moduleFigures(graph).map(({ module, imports }) => ({
+    path: module,
+    count: imports.length,
+    over: !HOSTS.has(module) && imports.length > MAX_MODULES,
+    unlisted: `${module} imports ${imports.length} modules at run time (${imports.join(", ")}); a module that is not a host may import at most ${MAX_MODULES} (ADR 0106 §2).`,
+    grown: (listed) =>
+      `${module} imports ${imports.length} modules at run time and is listed at ${listed}; it may not grow. Remove an import, or ${GROWTH}.`,
+  }));
+
+const structureFailures = (graph: RuntimeGraph, known: Known): string[] => [
+  ...graph.failures,
+  ...listedFailures(wideFindings(graph), known.wideIndexes),
+  ...listedFailures(busyFindings(graph), known.busyModules),
+];
 
 const NOTHING_LISTED: Known = { reachPercent: 0, wideIndexes: {}, busyModules: {} };
 
@@ -158,7 +186,6 @@ describe("structure check: a listed index", () => {
 type BusyModule = {
   module?: string;
   imports: number;
-  /** why: how many of the imports are `import type`, or only made from a test file. */
   typeOnly?: number;
   fromTest?: number;
 };
