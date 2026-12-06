@@ -314,7 +314,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
-  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   scriptAllocates(...steps: readonly AllocateStep[]): void {
     this.#allocateScript.push(...steps);
   }
