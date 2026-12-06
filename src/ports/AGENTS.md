@@ -26,11 +26,11 @@ Families:
 
 Lazy loading:
 
-- Only `uplink-websocket.ts`, `upgrade-router.ts` and `websocket-client.ts` name `ws`. The router also holds the session path's adapter (`SessionConnection`, `session-socket.ts`): one text message is one line, a binary one closes the socket, and it has its own `WebSocketServer` with a larger payload bound than the lease sockets'. The first two
+- Only `ws-uplink/uplink-websocket.ts`, `ws-uplink/upgrade-router.ts` and `net/websocket-client.ts` name `ws`. The router also holds the session path's adapter (`SessionConnection`, `link/session-socket.ts`): one text message is one line, a binary one closes the socket, and it has its own `WebSocketServer` with a larger payload bound than the lease sockets'. The first two
   load it statically, so they stay out of the barrel (`index.ts`); tests get the uplink adapters
   from `testing.ts`. The last loads it with `import()` on its first `connect`, so in the CLI and
   the MCP server only `simlock tunnel` and a remote typed client (`url` and `token`) load it.
-- `sqlite.ts` is the only file that names `node:sqlite`, loaded with a dynamic `import()` on first
+- `storage/sqlite.ts` is the only file that names `node:sqlite`, loaded with a dynamic `import()` on first
   open. On a Node without it `open` throws `SqliteUnavailableError`.
 - `filterSqliteExperimentalWarning` drops Node's one SQLite `ExperimentalWarning` and no other. A
   process calls it before its first open.
@@ -44,7 +44,7 @@ Files and modes:
   past the umask. It never changes a directory that exists.
 - `resolveDaemonHome` is the one place the choice between the worker's and the gateway's folder
   lives. The CLI and the MCP server call it; a daemon never does, it derives its folder from its role.
-- `launcherFor` (`service-launcher.ts`) is the one start choice for the CLI and the MCP server:
+- `launcherFor` (`service/service-launcher.ts`) is the one start choice for the CLI and the MCP server:
   kickstart a loaded service, else spawn a daemon.
 - The loopback ports (`TcpProbe`, `TcpStreamConnector`, `TcpListenerFactory`) use `127.0.0.1`
   unless the caller names `::1`.
