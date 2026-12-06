@@ -123,14 +123,17 @@ function valueElements(elements: TsNode[]): TsNode[] | undefined {
 
 const sourceName = (element: TsNode): string => (element.propertyName ?? element.name)?.text ?? "";
 
+function bindingNames(bindings: TsNode | undefined, ts: TypescriptApi): string[] | undefined {
+  if (bindings?.kind === ts.SyntaxKind["NamespaceImport"]) return ["*"];
+  return valueElements(bindings?.elements ?? [])?.map(sourceName);
+}
+
 function importedNames(clause: TsNode | undefined, ts: TypescriptApi): string[] | undefined {
   if (clause === undefined) return [];
   if (clause.isTypeOnly === true) return undefined;
   const defaults = clause.name === undefined ? [] : ["default"];
-  const bindings = clause.namedBindings;
-  if (bindings?.kind === ts.SyntaxKind["NamespaceImport"]) return [...defaults, "*"];
-  const values = valueElements(bindings?.elements ?? [])?.map(sourceName);
-  if (values !== undefined) return [...defaults, ...values];
+  const named = bindingNames(clause.namedBindings, ts);
+  if (named !== undefined) return [...defaults, ...named];
   return defaults.length > 0 ? defaults : undefined;
 }
 
