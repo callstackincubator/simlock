@@ -1,12 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { BootTimeoutError } from "../../core/index.js";
-import {
-  FakeClock,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type ProcessRunner,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner, type ProcessRunner } from "../../ports/process/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";

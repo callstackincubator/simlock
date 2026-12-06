@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   PassthroughRefusedError,
   type PassthroughCommand,

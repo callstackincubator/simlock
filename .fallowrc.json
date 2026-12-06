@@ -137,6 +137,13 @@
         "reason": "Glue scripts for the delivery pipeline: git and transcript walks, option parsing, a Markdown shape check. Their tests spawn them rather than import them and there is no coverage pipeline, so Fallow counts 0% coverage and CRAP is cyclomatic squared plus cyclomatic. Cyclomatic 12 and cognitive 15 are the real limits; maxCrap 156 is the CRAP of a cyclomatic-12 function at 0% coverage (12 * 12 + 12), so CRAP never fails a function the cyclomatic ceiling passes."
       },
       {
+        "files": ["scripts/test-queue.mjs"],
+        "maxCyclomatic": 12,
+        "maxCognitive": 15,
+        "maxCrap": 156,
+        "reason": "The queue `pnpm test:changed` runs through: a lock file, a wait loop and signal passing. Its test (src/test-queue.test.ts) spawns it rather than imports it, as the .agents scripts' tests do, so Fallow counts 0% coverage here too; the limits and their arithmetic are the ones of that entry."
+      },
+      {
         "files": ["src/agent-device/host/test-agent-device-supervisor.ts"],
         "maxCrap": 80,
         "reason": "The supervisor's tests arrange a process table, a clock, a filesystem and a scripted runner in one helper so each of its cases reads as one claim; the helper is branching setup, not logic under test."

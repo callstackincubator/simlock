@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,13 +13,9 @@ import {
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import type { DaemonServer } from "../daemon/server.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NoopLogger,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { createModuleHost } from "../modules/index.js";
 import { fakeModuleTokens, fakeWorkerContext } from "../modules/testing.js";
@@ -107,8 +103,7 @@ async function launch(options: LaunchOptions = {}): Promise<Rig> {
   const start = async (port: number) => {
     const logs = new MemoryLogSink();
     const starting = startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       clock,
       configOverrides:
         options.defaults === undefined

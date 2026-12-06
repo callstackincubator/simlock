@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,16 +9,12 @@ import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { DaemonServer } from "../daemon/server.js";
-import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
+import type { WebSocketUplinkListenerFactory } from "../ports/ws-uplink/index.js";
 import type { GatewayRelay } from "../gateway/index.js";
 import { workerRefreshesSettled } from "../gateway/testing.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  type Filesystem,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 
@@ -207,8 +203,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const startGateway = async (port: number): Promise<DaemonServer> => {
     const started = await startDaemon({
       clock,
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         ...(options.agentDevice === "unset"
           ? {}
@@ -263,8 +258,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
     const launch = (directPort: number | undefined) =>
       startDaemon({
         clock: workerClock,
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { "agent-device": { enabled: spec.capability !== "off" } },
           capacity: { config: { maxRunning: spec.maxRunning ?? 4 }, strategy: "fixed" },

@@ -70,6 +70,12 @@ tests are built: the fakes, the helpers, what stays in another lane.
   without a fake clock. A bound on real time goes in a `*.timing.test.ts`
   file or the slow lane; it is how most flaky tests here were written
   (rule 5).
+- Never sleep before an assertion, pick a port to bind later, or step a
+  fake clock a fixed number of turns at a time: wait for the event, use
+  `startOnFreePort`, use `advanceUntil` from `src/test-support/`. A
+  timeout above the lane's 20 s says why. The test lint fails each and
+  names the fix; a `why:` directly above excuses one that is right
+  (rule 5).
 - A test that enforces a boundary or an invariant looks everywhere the
   rule covers, not only where this change touched (rule 4).
 - A unit test file shares its worker with other files unless it calls
@@ -107,6 +113,11 @@ the behaviour you changed, and it is this change's to bring up to date.
 | Console specs the diff touched, Chromium only (1)   | `pnpm test:console --project=chromium <spec files>`                                                |
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`                                                                         |
 | Website build and its HTTP API check (2)            | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+
+`pnpm test:changed` waits its turn behind another such run by this user on
+the machine, in any checkout, and prints whose pid and directory it waits
+for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header
+gives the bound and the off switch).
 
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
 `src/contract/`, and only the spec files it changed or whose page it

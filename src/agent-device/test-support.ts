@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,9 @@ import { expect, onTestFinished } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import type { DaemonServer } from "../daemon/server.js";
-import { FakeClock, JsonLinesLogger, MemoryFilesystem, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { freeLoopbackPort, startOnFreePort } from "../test-support/loopback-port.js";
 import { sleep } from "../daemon/test-relay-support.js";
@@ -179,8 +181,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const launch = (port: number) =>
     startDaemon({
       clock,
-      directoryAccess: fakeDirectoryAccess(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       configOverrides: {
         ...(options.enabled === "unset"
           ? {}

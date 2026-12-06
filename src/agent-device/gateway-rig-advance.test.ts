@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { UplinkTransportConnection } from "../ports/index.js";
-import { WebSocketUplinkConnector } from "../ports/testing.js";
+import type { UplinkTransportConnection } from "../ports/link/index.js";
+import { WebSocketUplinkConnector } from "../ports/ws-uplink/index.js";
 import {
   adminSession,
   advance,

@@ -150,6 +150,19 @@ describe("test lanes (package.json)", () => {
     expect(script("test")).toContain("test:timing");
     expect(quality).toMatch(/needs:\s*\[[^\]]*\btiming\b/);
   });
+
+  it("test:changed runs through the machine's test queue, as node on vitest's own file, which Windows can start where it cannot start a shim", () => {
+    const [node, queue, program, vitest] = script("test:changed").split(" ");
+
+    expect([node, queue, program, vitest]).toEqual([
+      "node",
+      "scripts/test-queue.mjs",
+      "node",
+      "node_modules/vitest/vitest.mjs",
+    ]);
+    expect(existsSync(join(REPO_ROOT, "scripts/test-queue.mjs"))).toBe(true);
+    expect(existsSync(join(REPO_ROOT, "node_modules/vitest/vitest.mjs"))).toBe(true);
+  });
 });
 
 /** why: a job's block is its two-space-indented key and every line up to the next one. */

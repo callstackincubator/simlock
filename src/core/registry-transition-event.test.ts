@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry } from "./testing.js";
 import { spec } from "./test-registry.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry: the device event a transition carries", () => {
   async function provisioned() {
@@ -28,10 +29,11 @@ describe("Registry: the device event a transition carries", () => {
       "Transition from provisioning to ready requires device.ready device event",
     );
     await expect(
-      registry.transitionDevice(device.id, "ready", {
-        event: "device.shutdown",
-        payload: { deviceId: device.id, initiator: "test" },
-      }),
+      registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+      ),
     ).rejects.toThrow("requires device.ready device event");
     expect(registry.snapshot.devices[0]?.state).toBe("provisioning");
   });
@@ -40,10 +42,11 @@ describe("Registry: the device event a transition carries", () => {
     const { device, registry } = await provisioned();
 
     await expect(
-      registry.transitionDevice(device.id, "quarantined", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      }),
+      registry.transitionDevice(
+        device.id,
+        "quarantined",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      ),
     ).rejects.toThrow("Transition from provisioning to quarantined requires no device event");
   });
 });

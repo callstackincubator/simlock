@@ -1,4 +1,5 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
+import { allowRealProcesses } from "../test-support/real-processes.js";
 import { createCipheriv, createHash } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -9,13 +10,10 @@ import { expect, vi } from "vitest";
 
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  MemoryFilesystem,
-  NodeFilesystem,
-  NoopLogger,
-  SystemClock,
-  type Logger,
-} from "../ports/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import { linkPair, TappedTransport, type LinkPair } from "../link/testing.js";
 import type { DispatchSession } from "./dispatch.js";
@@ -168,8 +166,7 @@ export async function startWorker(
   directories.push(directory);
   const logger = new RecordingLogger();
   const options: StartDaemonOptions = {
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     // why: a standalone worker serves HTTP and agent-device by default (ADR 0046); a relay test asks for neither.
     configOverrides: {
       capabilities: { "agent-device": { enabled: false } },
@@ -346,8 +343,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
   const taps: TappedTransport[] = [];
   const { port, started: gateway } = await startOnFreePort((candidate) =>
     startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         http: {
           enabled: true,
@@ -389,6 +385,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
   );
   const driverOptions =
     execCommand === undefined ? {} : { passthrough: () => execCommand, passthroughTools: ["adb"] };
+  if (execCommand !== undefined) allowRealProcesses();
   const worker = await startWorker(
     directories,
     daemons,
@@ -396,7 +393,10 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     {
       ...(twoWayTarget === undefined ? {} : { relayTwoWayTargets: { echo: twoWayTarget } }),
       ...options.worker,
+      // why: `device.exec` runs a real child process on this worker when the test names a command; with fseventsd off below, it is the only one.
+      ...(execCommand === undefined ? {} : { processRunner: new NodeProcessRunner() }),
       configOverrides: {
+        capabilities: { fseventsd: { enabled: false } },
         diskPressure: { freeBytesThreshold: 0 },
         gateway: { label: "worker-a", token: secret, url: workerDials },
       },

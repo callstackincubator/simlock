@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock, JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { createLeasing, NoCapacityError, LeaseHealthMonitor } from "./index.js";
 import { request, config, createHarness, seedReady, flush } from "./test-create-leasing.js";
 

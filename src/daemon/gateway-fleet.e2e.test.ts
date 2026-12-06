@@ -21,7 +21,7 @@
  * so it can flake under CPU contention alongside an unrelated file's own suite -- re-run this
  * file alone before treating a failure here as a real regression.
  */
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner, hostFakes } from "../test-support/host-fakes.js";
 import { createHmac } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { mkdtemp, readdir } from "node:fs/promises";
@@ -34,21 +34,21 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 import type { ProtocolRange } from "../contract/index.js";
 import type { AlertDestination, PassthroughCommand } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import type { Filesystem, IpcConnector, IpcListenerFactory, NpmCli } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
+import type { NpmCli } from "../ports/service/index.js";
+import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
 import {
-  FakeDirectoryAccessReader,
-  FakeHostInfo,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  ScriptedProcessRunner,
   resolveDaemonSocketPath,
-  SystemClock,
-} from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+} from "../ports/service/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
@@ -174,6 +174,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
         }),
         filesystem: new MemoryFilesystem(),
         hostInfo: new FakeHostInfo(GATEWAY_HOST),
+        processRunner: new NoProcessRunner(),
         logger: new NoopLogger(),
         version: "1.0.0-e2e",
         ...(alerts.poster === undefined ? {} : { webhookPoster: alerts.poster }),
@@ -203,8 +204,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     const filesystem = new MemoryFilesystem();
     const { port: picked, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
         },
@@ -272,9 +272,11 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     });
     options.onDriver?.(driver);
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
+      // why: `device.exec` runs a real child process on this worker; with fseventsd off below, it is the only one.
+      processRunner: new NodeProcessRunner(),
       configOverrides: {
+        capabilities: { fseventsd: { enabled: false } },
         gateway: {
           url: options.gatewayUrl ?? gatewayUrl(),
           token: options.token,
@@ -676,8 +678,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     await firstGateway.stop("test");
     daemons.splice(daemons.indexOf(firstGateway), 1);
     const restartedGateway = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         http: { enabled: true, host: "127.0.0.1", port: restartGatewayPort },
       },

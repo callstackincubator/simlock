@@ -14,6 +14,7 @@ import {
   type BaselineFixture,
   openLearnedState,
 } from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
 
 beforeEach(openLearnedState);
 
@@ -23,7 +24,14 @@ describe("warm pool learned kinds", () => {
   const granted = (rig: ReturnType<typeof harness>, leaseId: string, deviceId: string): void =>
     void rig.eventBus.emit(
       "lease.granted",
-      { deviceId, leaseId, platform: "ios", requestId: "req", requester: "a", source: "warm" },
+      eventPayload("lease.granted", {
+        deviceId,
+        leaseId,
+        platform: "ios",
+        requestId: "req",
+        requester: "a",
+        source: "warm",
+      }),
       "test",
     );
 

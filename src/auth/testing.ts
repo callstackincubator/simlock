@@ -1,13 +1,10 @@
 import { base64url, exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 
-import {
-  CryptoTokenSecrets,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeSqliteOpener,
-  NoopLogger,
-} from "../ports/index.js";
-import type { SqliteOpener, SqliteSchemaOwner } from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { SqliteOpener, SqliteSchemaOwner } from "../ports/storage/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { handoversOwner } from "./handover-store.js";
 import { tokensOwner } from "./token-store.js";

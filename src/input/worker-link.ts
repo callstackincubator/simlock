@@ -8,7 +8,8 @@ import {
   type ModuleRelayTwoWayTarget,
   unknownLease,
 } from "../modules/index.js";
-import type { Clock, LeaseSocket } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
 import { createInputSessions, type InputSessions } from "./sessions.js";
 
 export interface InputRegistry {

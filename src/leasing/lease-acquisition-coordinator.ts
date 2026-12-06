@@ -12,7 +12,7 @@ import {
   type TargetResolution,
   type WaitingDemand,
 } from "../core/index.js";
-import { type Logger, NoopLogger } from "../ports/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { AcquisitionAdmission } from "./acquisition-admission.js";
 import { asError, DaemonUpdatingError, NukeCancelledError } from "./acquisition-errors.js";
 import { AcquisitionGates } from "./acquisition-gates.js";

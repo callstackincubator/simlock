@@ -4,12 +4,11 @@ import { readFileSync } from "node:fs";
 import {
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-  type SqliteDatabase,
-  FakeClock,
-  type Filesystem,
-  MemoryFilesystem,
-  type Logger,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import type { SqliteDatabase } from "../../ports/storage/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions, SLIM_CATEGORIES } from "./index.js";
 import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./testing.js";
 import {

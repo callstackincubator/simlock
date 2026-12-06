@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -72,6 +73,7 @@ function runUnitLane(files: Record<string, string>): {
   for (const file of [
     "vitest.unit.config.ts",
     "src/test-support/git-bash-env.ts",
+    "src/test-support/real-processes.ts",
     "src/test-support/shared-worker.ts",
   ]) {
     mkdirSync(dirname(join(work, file)), { recursive: true });
@@ -88,7 +90,8 @@ function runUnitLane(files: Record<string, string>): {
   });
   const lines = readFileSync(marks, "utf8").trim().split("\n");
   return {
-    output: `${ran.stdout}${ran.stderr}`,
+    // why: CI forces colour, which puts escape codes inside vitest's summary line.
+    output: stripVTControlCharacters(`${ran.stdout}${ran.stderr}`),
     marks: new Map(
       lines.map((line) => {
         const [file = "", pid = "", filesRun = ""] = line.split(" ");
@@ -99,6 +102,8 @@ function runUnitLane(files: Record<string, string>): {
 }
 
 describe("the unit lane (vitest.unit.config.ts)", () => {
+  // why: the test waits for a second vitest, started in a child process, to load its config and
+  // run three files; on a loaded machine its start alone can pass the lane's 20 s.
   it("runs the files that mock no module in one shared worker, none seeing the state the file before it left, and a file that calls vi.mock in a worker of its own", () => {
     const { output, marks } = runUnitLane({
       "src/first.test.ts": LEAVES_STATE,

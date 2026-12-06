@@ -6,7 +6,7 @@ import {
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { iosPrerequisites } from "./prerequisites.js";
 
 function xcodebuild(args: readonly string[], result: ProcessResult): ScriptedProcessExpectation {

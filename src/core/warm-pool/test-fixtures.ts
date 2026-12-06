@@ -1,7 +1,8 @@
 import { expect, vi, type Mock } from "vitest";
 
 import { EventBus } from "../../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import type { CurrentBaseline } from "../baselines.js";
 import type { RunningCapacity } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";

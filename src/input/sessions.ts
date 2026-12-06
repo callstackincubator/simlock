@@ -11,7 +11,8 @@ import {
   type UnavailableDeviceInput,
 } from "../core/index.js";
 import type { LeaseInputHandle, ModuleInputs, ModuleLeaseUse } from "../modules/index.js";
-import type { Clock, LeaseSocket } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
 
 const MAX_SOCKETS_PER_LEASE = 8;
 // why: a device input that failed to open is not tried again for this long, so a client that

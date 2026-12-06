@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import {
+  loadTestRegistry,
+  testComponentWiring,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
+} from "./testing.js";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { FakeDriver } from "./fake-driver.js";
 import { Nuke } from "./nuke.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Nuke", () => {
   it("destroys every registry device and never targets a foreign device", async () => {
@@ -40,10 +48,11 @@ describe("Nuke", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const engine = createTestEngine({
       ...testComponentWiring({
         clock: clock,
@@ -292,55 +301,25 @@ function sequence() {
 }
 
 function config(): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 10, shutdownAfterMs: 5 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    idle: { ...base.idle, deleteAfterMs: 10, shutdownAfterMs: 5 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 60_000,
       maxTtlMs: 3_600_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      idleAfterMs: 0,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 1 + 1,
-        },
-        ramBudget: { androidBytesPerDevice: 1, iosBytesPerDevice: 1 },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
-    warmPool: {
-      enabled: true,
-      maxConcurrentBoots: 1,
-      refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
-    },
+      ramBudget: { androidBytesPerDevice: 1, iosBytesPerDevice: 1 },
+    }),
+    warmPool: { ...base.warmPool, enabled: true, maxConcurrentBoots: 1, refillDelayMs: 0 },
   };
 }

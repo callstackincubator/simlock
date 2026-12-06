@@ -1,5 +1,6 @@
 import type { ComponentInstallProgress } from "../core/index.js";
-import type { Clock, ProcessHandle, ProcessResult, ProcessRunner } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../ports/process/index.js";
 
 // why: A platform installer ignoring `SIGTERM` must not hold an aborted install open: after this long
 // it gets `SIGKILL`, the same escalation `NodeProcessRunner.run` applies to a timeout.

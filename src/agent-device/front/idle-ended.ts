@@ -1,4 +1,4 @@
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 
 const MAX_REMEMBERED = 1024;
 

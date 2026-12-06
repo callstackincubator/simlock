@@ -2,7 +2,8 @@ import type { EventBus, EventEnvelope } from "../bus/index.js";
 import { PUSH_SCHEMAS, type ComponentProgress, type SeedProgress } from "../contract/index.js";
 import type { LeaseProgress } from "../core/index.js";
 import type { RequestId } from "../daemon-protocol/index.js";
-import type { IpcConnection, Logger } from "../ports/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { SeedKind } from "./dispatch.js";
 import { type Connection, parseOutput, writeFrame } from "./server-connection.js";
 

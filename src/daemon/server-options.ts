@@ -24,7 +24,9 @@ import {
   type LeaseCommands,
   type QueueControl,
 } from "../leasing/index.js";
-import { type Clock, type Logger, type ProcessRunner } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
 import {
   type ProtocolRange,
   type StatusLoad,

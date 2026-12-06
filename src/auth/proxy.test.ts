@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeKeySetFetcher,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AuthError, createAuth, type Identity, tokensOwner } from "./index.js";
 import {
   authConfigWith,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig } from "./index.js";
 import { configPath, createStats } from "./test-config.js";
 

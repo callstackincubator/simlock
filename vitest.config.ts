@@ -25,7 +25,7 @@ export default defineConfig({
           // why: the console's default desktop viewport (Playwright's 1280 px), the width the
           // sidebar opens wide from.
           environmentOptions: { happyDOM: { height: 720, width: 1280 } },
-          setupFiles: ["ui/src/test/setup.ts"],
+          setupFiles: ["ui/src/test/setup.ts", "src/test-support/real-processes.ts"],
           // why: the console's own sheets apply, so what a rule hides (the Fleet list a wide window
           // does not show, a toast past the limit) is hidden here too.
           css: true,

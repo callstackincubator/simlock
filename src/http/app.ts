@@ -2,7 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { etag } from "hono/etag";
 
-import type { SessionOutcome } from "../ports/index.js";
+import type { SessionOutcome } from "../ports/link/index.js";
 
 import type { Identity } from "../auth/index.js";
 import { eventsPageQuery, OPERATIONS, usageWindow } from "../contract/index.js";

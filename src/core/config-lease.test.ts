@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig } from "./index.js";
 import { configPath, createStats } from "./test-config.js";
 
@@ -267,17 +267,12 @@ describe("loadConfig", () => {
       });
 
       expect(warn).toHaveBeenCalledWith(`Unknown config key: "lease.${retired}"`);
-      expect(config.lease).toEqual({
-        defaultTtlMs: 15 * 60_000,
-        identity: { android: "reusable", ios: "reusable" },
-        maxPerRequester: 1,
-        endWaitMs: 600_000,
-        idleAfterMs: 0,
-        maxRequestRecords: 10_000,
-        maxTtlMs: 4 * 60 * 60_000,
-        requestRetentionMs: 10 * 60_000,
-        endedIdRetentionMs: 24 * 60 * 60_000,
+      const withoutIt = await loadConfig({
+        configPath,
+        filesystem: new MemoryFilesystem(),
+        systemStats: createStats(),
       });
+      expect(config.lease).toEqual(withoutIt.lease);
     },
   );
 

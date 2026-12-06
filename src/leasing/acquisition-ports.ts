@@ -18,7 +18,8 @@ import {
   type SerializedDecision,
   type VirtualDevice,
 } from "../core/index.js";
-import { type IdGenerator, type Logger } from "../ports/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionPlanner } from "./acquisition-planner.js";
 import { type LeaseLifecycle } from "./lease-lifecycle.js";
 import { type LeaseRequestBook } from "./lease-request-book.js";

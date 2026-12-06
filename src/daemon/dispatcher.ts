@@ -2,8 +2,8 @@ import { registryLiveLeases } from "./live-leases.js";
 import type { z } from "zod";
 
 import type { OPERATIONS, OperationName } from "../contract/index.js";
-import type { Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { identityGet, runDispatch, type DispatchSession, type ErasedHandler } from "./dispatch.js";
 import { AdminHandlers } from "./dispatcher-admin.js";
 import { ComponentHandlers } from "./dispatcher-components.js";

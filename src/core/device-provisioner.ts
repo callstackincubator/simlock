@@ -1,4 +1,5 @@
-import { type Clock, type Logger, NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { stableError } from "./stable-error.js";
 import type { CapacityReservation } from "./capacity/index.js";
 import type { ComponentInstaller } from "./component-installer.js";

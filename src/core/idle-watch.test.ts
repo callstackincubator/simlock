@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProcessEntry } from "../ports/index.js";
+import type { ProcessEntry } from "../ports/supervision/index.js";
 import { IdleWatch, type IdleState } from "./idle-watch.js";
 
 const SECOND = 1_000;

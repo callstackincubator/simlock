@@ -11,6 +11,7 @@ import {
   openLearnedState,
 } from "./test-fixtures.js";
 import { iphone17, kind, ofKind, held, flush } from "./test-converger.js";
+import { eventPayload } from "../../test-support/events.js";
 
 beforeEach(openLearnedState);
 
@@ -296,7 +297,11 @@ describe("warm pool targets", () => {
     await rig.pool.settle();
     expect(rig.provisionCalls).toHaveLength(1);
 
-    rig.eventBus.emit("device.shutdown", { deviceId: "d", initiator: "test" }, "test");
+    rig.eventBus.emit(
+      "device.shutdown",
+      eventPayload("device.shutdown", { deviceId: "d", initiator: "test" }),
+      "test",
+    );
     await rig.pool.settle();
     rig.clock.advance(WARM_POOL_TICK_MS);
     await rig.pool.settle();

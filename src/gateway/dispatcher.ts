@@ -58,8 +58,9 @@ import {
   type DispatchSession,
   type ErasedHandler,
 } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { aggregateCatalog, aggregateStatus, type AggregateStatusOptions } from "./aggregate.js";
 import { relayComponentInstall } from "./component-relay.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";

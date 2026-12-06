@@ -41,7 +41,8 @@ For each line, one cycle:
    duration, a throughput or a frame time without a fake clock: a bound on
    real time belongs in a `*.timing.test.ts` file or the slow lane, never
    in a unit or e2e assertion; it is the cause of most `flaky-test`
-   issues. The commit hook typechecks the whole project, so a test that
+   issues, with the four shapes the same rule lists, which the commit
+   hook's test lint fails. The commit hook typechecks the whole project, so a test that
    calls code not yet written cannot commit: add only the stub it calls,
    its real signature returning the type's emptiest value (`[]`, `0`,
    `undefined`, or doing nothing), never the logic. Run its file: it fails

@@ -1,11 +1,7 @@
 import { connectSimlockAdmin } from "../admin/index.js";
-import {
-  NodeIpcTransport,
-  isEndpointAbsent,
-  resolveDaemonSocketPath,
-  type Filesystem,
-  type IpcConnector,
-} from "../ports/index.js";
+import { NodeIpcTransport, isEndpointAbsent, type IpcConnector } from "../ports/link/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import type { DaemonProbe } from "./index.js";
 
 export interface DaemonProbeOptions {

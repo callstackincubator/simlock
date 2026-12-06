@@ -13,10 +13,10 @@ import type {
   BytePipeExit,
   BytePipeLauncher,
   BytePipeProcess,
-  Clock,
-  Logger,
-  ProcessRunner,
-} from "../../../ports/index.js";
+} from "../../../ports/supervision/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { Logger } from "../../../ports/logging/index.js";
+import type { ProcessRunner } from "../../../ports/process/index.js";
 import { stopProgram } from "../screen-capture.js";
 import { errorMessage } from "../../../shared/index.js";
 

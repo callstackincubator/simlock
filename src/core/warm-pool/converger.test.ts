@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WARM_POOL_TICK_MS } from "./converger.js";
 import { RETRY_FIRST_MS } from "./retry.js";
 import { device, harness, iphone15, leaseOn, minute, openLearnedState } from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
 
 beforeEach(openLearnedState);
 
@@ -237,13 +238,21 @@ describe("warm pool converger", () => {
     });
     rig.pool.start();
 
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await vi.waitFor(() => expect(rig.shutdownCalls).toEqual(["a"]));
     expect(rig.waitingDemand).toHaveBeenCalledTimes(1);
-    rig.eventBus.emit("device.shutdown", { deviceId: "x", initiator: "test" }, "test");
+    rig.eventBus.emit(
+      "device.shutdown",
+      eventPayload("device.shutdown", { deviceId: "x", initiator: "test" }),
+      "test",
+    );
     rig.eventBus.emit(
       "device.deleted",
-      { deviceId: "y", initiator: "test", physical: false },
+      eventPayload("device.deleted", { deviceId: "y", initiator: "test", physical: false }),
       "test",
     );
     release();
@@ -394,7 +403,11 @@ describe("warm pool converger", () => {
     rig.pool.start();
     rig.pool.start();
 
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await rig.pool.settle();
     rig.pool.dispose();
 
@@ -446,25 +459,22 @@ describe("warm pool converger", () => {
 
   it("runs a pass on each trigger event and on the tick, and none once disposed", async () => {
     const triggers = [
-      ["daemon.started", { configSnapshot: {}, version: "test" }],
-      ["device.reclaimed", { deviceId: "d", duration: 1, strategy: "erase" }],
-      ["device.quarantine-recovered", { attempts: 1, deviceId: "d", strategy: "erase" }],
-      [
-        "lease.granted",
-        { deviceId: "d", leaseId: "l", requestId: "r", requester: "q", source: "warm" },
-      ],
-      ["lease.released", { deviceId: "d", leaseId: "l", ownerId: "o", reason: "explicit" }],
-      ["device.shutdown", { deviceId: "d", initiator: "test" }],
-      ["device.deleted", { deviceId: "d", initiator: "test", physical: false }],
-      ["cleanup.executed", { action: "shutdown", reason: "r", ruleName: "n", target: "d" }],
-      ["lease.queued", { queuePosition: 2, requestId: "r" }],
+      "daemon.started",
+      "device.reclaimed",
+      "device.quarantine-recovered",
+      "lease.granted",
+      "lease.released",
+      "device.shutdown",
+      "device.deleted",
+      "cleanup.executed",
+      "lease.queued",
     ] as const;
     const rig = harness([]);
     rig.pool.start();
 
-    for (const [event, payload] of triggers) {
+    for (const event of triggers) {
       const before = rig.waitingDemand.mock.calls.length;
-      rig.eventBus.emit(event, payload as never, "test");
+      rig.eventBus.emit(event, eventPayload(event), "test");
       await rig.pool.settle();
       expect(rig.waitingDemand.mock.calls.length, event).toBe(before + 1);
     }
@@ -478,7 +488,11 @@ describe("warm pool converger", () => {
 
     rig.pool.dispose();
     const afterDispose = rig.waitingDemand.mock.calls.length;
-    rig.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    rig.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     rig.clock.advance(WARM_POOL_TICK_MS);
     await rig.pool.settle();
     expect(rig.waitingDemand.mock.calls.length).toBe(afterDispose);

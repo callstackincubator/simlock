@@ -13,13 +13,9 @@ import {
   type DriverToolVersion,
   type InstalledComponent,
 } from "../../core/index.js";
-import {
-  isMissingPathError,
-  type Clock,
-  type Filesystem,
-  type ProcessResult,
-  type ProcessRunner,
-} from "../../ports/index.js";
+import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { runBoundedProcess, runInstallerProcess } from "../installer-process.js";
 import { iniValues } from "./avd-config.js";
 import type { SystemImage } from "./data.js";

@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   type DeviceOperation,

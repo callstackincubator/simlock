@@ -1,14 +1,12 @@
 import { dirname } from "node:path";
 
-import type {
-  DirectoryAccessReader,
-  Filesystem,
-  IpcConnection,
-  IpcConnector,
-  IpcListenerFactory,
-  Logger,
-} from "../ports/index.js";
-import { DATA_DIRECTORY_MODE, IpcError, isPipeEndpoint, NoopLogger } from "../ports/index.js";
+import type { DirectoryAccessReader } from "../ports/host/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IpcConnection, IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { DATA_DIRECTORY_MODE, isPipeEndpoint } from "../ports/service/index.js";
+import { IpcError } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 
 export interface ConnectionHost {
   readonly endpoint: string;

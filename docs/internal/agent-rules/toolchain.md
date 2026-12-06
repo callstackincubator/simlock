@@ -21,6 +21,11 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`              |
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
 
+`pnpm test:changed` waits its turn behind another such run by this user on
+the machine, in any checkout, and prints whose pid and directory it waits
+for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header
+gives the bound and the off switch).
+
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
 `src/contract/`, and only the spec files it changed or whose page it
 changes; CI runs the whole lane. A page's behaviour is a DOM test, which
@@ -65,6 +70,11 @@ each measured on this repo:
 - `.ts` files parse as `ts` and `.tsx` as `tsx`; a JSX kind in a `ts` rule
   is an error.
 
+A shape that is a rule of this repository is a file under
+`.agents/test-shapes/`, which the test lint runs (the header of
+`.agents/scripts/test-shapes.mjs`); `src/test-shapes.test.ts` holds a
+fixture for each.
+
 ## Checks agents never run
 
 Hooks and CI run these. Never run them by hand, and never the tools behind
@@ -81,7 +91,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
+  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on

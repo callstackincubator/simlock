@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { FakeClock, WebSocketRefusedError } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { WebSocketRefusedError } from "../ports/net/index.js";
 import { RELEASE_TIMEOUT_MS } from "../lease-policy/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, outputCapture, realCliEnvironmentPorts, settle } from "./test-index.js";
