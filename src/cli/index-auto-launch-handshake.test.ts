@@ -17,6 +17,7 @@ import {
   FakeSystemStats,
 } from "../ports/index.js";
 import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli } from "./index.js";
 import {
   EMPTY_STATUS,
@@ -66,28 +67,11 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
         hostPlatform: "linux",
         runTool: async () => ({ outcome: "not-found" }),
       });
-      let settled = false;
       const exitCode = runCli(
         ["daemon", "start", "--json", "--token", "probe"],
         output.environmentWith(),
-      ).then((code) => {
-        settled = true;
-        return code;
-      });
-      // why: the tick bound is generous because #671 made every module a command loads lazy, so
-      // one `daemon start` now passes through several more import turns than when this repro was
-      // first staged; the clock is fake and the loop stops the moment the command settles, so the
-      // extra headroom pins nothing -- it only keeps a hung command failing on this named
-      // assertion instead of on a test timeout.
-      for (let tick = 0; tick < 100 && !settled; tick += 1) {
-        clock.advance(50);
-        await settle();
-        await settle();
-      }
-      expect(
-        settled,
-        `simlock daemon start still had not settled at ${String(clock.now())}ms`,
-      ).toBe(true);
+      );
+      await advanceUntil(clock, exitCode, { withinMs: 5_000, stepMs: 50 });
 
       // why: the staging itself, proven from the fake's side -- the socket was absent until this
       // command launched the daemon and answered `hello` before it closed the connection. Without
@@ -340,36 +324,35 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
           { exit: { code: 1, signal: null } },
         );
         let connects = 0;
+        let connecting = 0;
         const ipc: IpcConnector = {
           connect: async () => {
             connects += 1;
             if (!launched || (scenario.afterExit && connects === 2)) {
               throw new IpcError("endpoint-not-found", "not yet", undefined);
             }
-            const connection = await real.connect(socketPath);
-            await expect.poll(() => connection.closed).toBe(true);
-            return connection;
+            connecting += 1;
+            try {
+              const connection = await real.connect(socketPath);
+              await expect.poll(() => connection.closed).toBe(true);
+              return connection;
+            } finally {
+              connecting -= 1;
+            }
           },
         };
         const output = outputCapture({ ...realCliEnvironmentPorts(), ipc, clock, launcher });
-        let settled = false;
-        const run = runCli(["daemon", "start", "--token", "probe"], output.environmentWith()).then(
-          (code) => {
-            settled = true;
-            return code;
-          },
-        );
-        for (let tick = 0; tick < 100 && !settled; tick += 1) {
-          clock.advance(50);
-          await new Promise((resolve) => setTimeout(resolve, 5));
-        }
+        const run = runCli(["daemon", "start", "--token", "probe"], output.environmentWith());
+        // why: the close travels a real socket and the connector waits for it on the real clock,
+        // neither of which the event loop can name as work in flight.
+        await advanceUntil(clock, run, {
+          withinMs: 5_000,
+          stepMs: 50,
+          pending: () => connecting > 0,
+        });
         expect(launcher.launches).toBe(scenario.launch ? 1 : 0);
         expect(accepted).toBe(1);
         expect(connects).toBe(scenario.connects);
-        expect(
-          settled,
-          `simlock daemon start still had not settled at ${String(clock.now())}ms`,
-        ).toBe(true);
         expect(await run).toBe(1);
         expect(output.stdout).toBe("");
         expect(JSON.parse(output.stderr.trim().split("\n").at(-1)!)).toMatchObject({
