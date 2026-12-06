@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
 import { type EventMap } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, flush, settledOrPending } from "./test-create-leasing.js";
 import { QueueTimeoutError } from "./index.js";
 

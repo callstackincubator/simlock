@@ -1,4 +1,5 @@
-import { type Clock, type Logger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { Platform } from "./domain.js";
 import type { Driver, DriverReality } from "./driver.js";
 import { stableError } from "./stable-error.js";

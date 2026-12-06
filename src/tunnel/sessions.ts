@@ -22,7 +22,10 @@ import {
   type DeviceReverse,
 } from "../core/index.js";
 import type { ModuleDeviceTcp, ModuleLeaseUse } from "../modules/index.js";
-import type { Clock, LeaseSocket, Logger, TcpStream, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { TcpStream } from "../ports/net/index.js";
 import { pendingStream } from "./pending-stream.js";
 import { errorMessage } from "../shared/index.js";
 

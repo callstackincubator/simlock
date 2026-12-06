@@ -5,7 +5,7 @@ import {
   ScriptedProcessRunner,
   type ProcessRunOptions,
   type ProcessResult,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
 import {
   GATEWAY_PREFIX,
   GatedRunner,

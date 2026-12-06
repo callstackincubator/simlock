@@ -21,7 +21,7 @@ import {
 } from "../core/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
-import type { Filesystem } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export interface SettingsAnswer {

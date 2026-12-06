@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import type { AndroidSdkPaths } from "../src/drivers/android/testing.js";
-import { defaultWorkerLockPath } from "../src/ports/index.js";
+import { defaultWorkerLockPath } from "../src/ports/host/index.js";
 import { ANDROID_SDK, requireAndroidSdk, runSdkTool } from "./helpers/test-android-sdk.js";
 import { type TestEnv, withDaemon } from "./helpers/index.js";
 import { DEVICE_READY_MS, waitFor } from "./helpers/wait.js";

@@ -3,13 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { EventBus, type EventMap, type EventName } from "../../../bus/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryLogSink,
-  NodeFilesystem,
-  NodeSqliteOpener,
-} from "../../../ports/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../../ports/logging/index.js";
+import { NodeFilesystem } from "../../../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import {
   createEventHistory,
   HISTORY_DB_NAME,

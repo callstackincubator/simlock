@@ -12,7 +12,9 @@ import {
   testResourceCapacity,
 } from "../core/testing.js";
 import { type StateDatabase } from "../state/index.js";
-import { FakeClock, FakeSystemStats, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { type EndedLease, type LeaseEndParticipant } from "./lease-ports.js";
 import { createTestEngine, type TestEngine, type TestEngineConfig } from "./testing.js";
 

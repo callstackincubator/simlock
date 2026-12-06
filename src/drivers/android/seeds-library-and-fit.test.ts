@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 
-import { MemoryFilesystem } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 
 import type { DeviceProfileSource } from "./device-profile-source.js";
 import { LIBRARY_PROFILES, type LibraryDeviceProfile } from "./profiles/index.js";

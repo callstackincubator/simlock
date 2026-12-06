@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry } from "./testing.js";
 import { spec } from "./test-registry.js";
 import { businessEvent } from "../test-support/events.js";

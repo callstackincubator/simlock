@@ -7,16 +7,11 @@ import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  FakeHostInfo,
-  FakeHostLoadProbe,
-  type HostLoadCounters,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHostInfo, FakeHostLoadProbe, type HostLoadCounters } from "../ports/host/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { STANDALONE_OFF, connectRetrying, startGateway, stopDaemons } from "./test-main.js";

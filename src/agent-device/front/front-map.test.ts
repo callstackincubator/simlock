@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { tokenIdentity } from "../../auth/testing.js";
 import type { Identity } from "../../auth/index.js";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { FrontMap } from "./front-map.js";
 
 const agent: Identity = tokenIdentity("tok_a");

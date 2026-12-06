@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { AdbTools } from "./adb-tools.js";
 import { AvdConfig } from "./avd-config.js";
 

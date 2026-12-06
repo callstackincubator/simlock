@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SimlockError } from "../client/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeSimlockClient, sampleGrant, startingStatus } from "./test-support.js";
 import { McpSession } from "./session.js";
 

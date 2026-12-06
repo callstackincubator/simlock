@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
 import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../../core/index.js";
-import { ScriptedProcessRunner, MemoryFilesystem, FakeClock } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import {

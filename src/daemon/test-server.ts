@@ -23,26 +23,24 @@ import {
   type PassthroughCommand,
 } from "../core/index.js";
 import { type ProtocolRange } from "../contract/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { IpcError, NodeIpcTransport, type IpcConnection } from "../ports/link/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeSystemStats,
-  IpcError,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  type IpcConnection,
-  type Logger,
-  type ProcessRunner,
-  type ProcessStreamOptions,
-  type StreamingProcessHandle,
-  type StreamingProcessResult,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import type {
+  ProcessRunner,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+  StreamingProcessResult,
+} from "../ports/process/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";

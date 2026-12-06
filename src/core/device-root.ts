@@ -1,6 +1,7 @@
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import type { Filesystem, IdGenerator, PathDetails } from "../ports/index.js";
+import type { Filesystem, PathDetails } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import type { Platform } from "./domain.js";
 import { errorMessage } from "../shared/index.js";
 

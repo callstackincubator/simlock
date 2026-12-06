@@ -1,5 +1,6 @@
 import { type DriverRejection, NoDriverError, UnknownPassthroughToolError } from "../core/index.js";
-import { type IpcConnection, type Logger } from "../ports/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type RequestFrame, type RequestId } from "../daemon-protocol/index.js";
 import {
   leaseRelease,

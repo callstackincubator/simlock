@@ -1,6 +1,7 @@
 import type { ScreenAvailability, ScreenSettings } from "../core/index.js";
 import type { ModuleLeaseEndParticipant, WorkerContext } from "../modules/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { createCaptureRegistry, createStreamLeaseEnd } from "./captures.js";
 import { DEFAULT_SILENCE_MS, DEFAULT_START_MS } from "./feed.js";
 import { createGatewayStreamLink, type FleetPort } from "./gateway-link.js";

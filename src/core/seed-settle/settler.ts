@@ -1,5 +1,6 @@
 import type { EventMap } from "../../bus/index.js";
-import { type Logger, NoopLogger, type TimerHandle } from "../../ports/index.js";
+import { type Logger, NoopLogger } from "../../ports/logging/index.js";
+import type { TimerHandle } from "../../ports/clock/index.js";
 import { errorMessage } from "../../shared/index.js";
 import { capacityDevices } from "../capacity/index.js";
 import type { Platform, VirtualSpec } from "../domain.js";

@@ -1,5 +1,5 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { Config } from "./config.js";
 import type { DriverRejection } from "./driver.js";
 import type { Registry } from "./registry.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { WebSocketRefusedError } from "../ports/index.js";
+import { WebSocketRefusedError } from "../ports/net/index.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
 import { FakeFarm } from "./test-remote.js";

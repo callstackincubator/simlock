@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { driverConfig, loadConfig } from "../../core/index.js";
-import { FakeSystemStats, MemoryFilesystem } from "../../ports/index.js";
+import { FakeSystemStats } from "../../ports/stats/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { iosDriverConfig } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";

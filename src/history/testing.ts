@@ -3,16 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { EventBus, type EventEnvelope, type EventMap, type EventName } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  FakeClock,
-  MemoryFilesystem,
-  NodeFilesystem,
   NodeSqliteOpener,
-  NoopLogger,
   type SqliteDatabase,
   type SqliteOpener,
   type SqliteStatement,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import {
   createEventHistory,
   HISTORY_DB_NAME,

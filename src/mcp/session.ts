@@ -23,7 +23,7 @@ import {
   type LeaseRenewal,
   type Reconnect,
 } from "../lease-policy/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
   LeaseSimulatorInput,
   LeaseSimulatorOutput,

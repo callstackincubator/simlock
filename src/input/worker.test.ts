@@ -4,7 +4,8 @@ import { isUnavailableInput, type DeviceRecord, type LeaseRecord } from "../core
 import { FakeInputFactory } from "../core/testing.js";
 import type { ModuleEndedLease, WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";
-import { type FakeClock, MemoryLeaseSocket } from "../ports/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import { MemoryLeaseSocket } from "../ports/link/index.js";
 import { inputModule } from "./index.js";
 
 const IDENTITY = { principal: "tok_holder", role: "agent" } as const;

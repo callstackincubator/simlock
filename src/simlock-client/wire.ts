@@ -1,4 +1,4 @@
-import type { IpcConnection } from "../ports/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
 import {
   fromWireError,
   isSimlockError,

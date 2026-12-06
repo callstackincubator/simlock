@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 import { RESTORE_HEADER } from "../shared/paths.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
 import {

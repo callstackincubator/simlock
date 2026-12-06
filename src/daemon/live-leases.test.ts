@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createAuth } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeKeySetFetcher,
-  MemoryFilesystem,
-  NoopLogger,
-} from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 
 describe("a gateway's live leases", () => {

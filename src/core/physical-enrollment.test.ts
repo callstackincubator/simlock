@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type FakePhysicalDevice } from "./fake-driver.js";
 import type { PhysicalDevice } from "./domain.js";
 import { createCore, loadConfig } from "./index.js";

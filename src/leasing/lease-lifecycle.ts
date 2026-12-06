@@ -1,5 +1,5 @@
 import type { EventBus, EventMap } from "../bus/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   type AbsentReason,
   type DeviceRecord,

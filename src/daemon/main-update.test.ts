@@ -6,24 +6,19 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeNpmCli,
   FakeUpdaterLauncher,
   type NpmCli,
   type NpmOutcome,
-  IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  MemoryLogSink,
   NodeNpmCli,
-  NoopLogger,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { ProcessResult, ProcessRunner, ProcessRunOptions } from "../ports/process/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Identity } from "../../auth/index.js";
-import { FakeClock, NoopLogger } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { NoopLogger } from "../../ports/logging/index.js";
 import { attach } from "./attach.js";
 import { AttachedMap } from "./attached-map.js";
 import type { FrontContext } from "./context.js";

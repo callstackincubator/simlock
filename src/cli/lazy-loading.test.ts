@@ -1,16 +1,15 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CliEnvironment, CliEnvironmentPorts } from "./types.js";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeSystemStats,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 
 // why: each mock passes its module through untouched and only records the first real import, so
 // a command's load is measured rather than assumed. The static half of the same claim -- that the
@@ -46,11 +45,70 @@ vi.mock("ws", async (importOriginal) => {
   loaded.add("ws");
   return await importOriginal();
 });
-vi.mock("../ports/index.js", async (importOriginal) => {
-  loaded.add("ports");
+vi.mock("../ports/clock/index.js", async (importOriginal) => {
+  loaded.add("ports/clock");
+  return await importOriginal();
+});
+vi.mock("../ports/filesystem/index.js", async (importOriginal) => {
+  loaded.add("ports/filesystem");
+  return await importOriginal();
+});
+vi.mock("../ports/host/index.js", async (importOriginal) => {
+  loaded.add("ports/host");
+  return await importOriginal();
+});
+vi.mock("../ports/ids/index.js", async (importOriginal) => {
+  loaded.add("ports/ids");
+  return await importOriginal();
+});
+vi.mock("../ports/keys/index.js", async (importOriginal) => {
+  loaded.add("ports/keys");
+  return await importOriginal();
+});
+vi.mock("../ports/link/index.js", async (importOriginal) => {
+  loaded.add("ports/link");
+  return await importOriginal();
+});
+vi.mock("../ports/logging/index.js", async (importOriginal) => {
+  loaded.add("ports/logging");
+  return await importOriginal();
+});
+vi.mock("../ports/net/index.js", async (importOriginal) => {
+  loaded.add("ports/net");
+  return await importOriginal();
+});
+vi.mock("../ports/process/index.js", async (importOriginal) => {
+  loaded.add("ports/process");
+  return await importOriginal();
+});
+vi.mock("../ports/service/index.js", async (importOriginal) => {
+  loaded.add("ports/service");
+  return await importOriginal();
+});
+vi.mock("../ports/stats/index.js", async (importOriginal) => {
+  loaded.add("ports/stats");
+  return await importOriginal();
+});
+vi.mock("../ports/storage/index.js", async (importOriginal) => {
+  loaded.add("ports/storage");
+  return await importOriginal();
+});
+vi.mock("../ports/supervision/index.js", async (importOriginal) => {
+  loaded.add("ports/supervision");
+  return await importOriginal();
+});
+vi.mock("../ports/ws-uplink/index.js", async (importOriginal) => {
+  loaded.add("ports/ws-uplink");
   return await importOriginal();
 });
 
+// why: the fakes above come from clock, filesystem (which loads process), link, service and stats,
+// so those six load with this file, before any command runs, and `loadsDuring` never reports them;
+// the other eight (host, ids, keys, logging, net, storage, supervision, ws-uplink) are what the
+// cases below prove a command does not load.
+// why: a mock records an id the first time its module loads, so the first case to run is the one
+// that sees the router's own static imports; `runCommand` imports the router inside the measured run
+// for that reason, and the router's cases come first in this file.
 async function loadsDuring(run: () => Promise<unknown>): Promise<string[]> {
   const before = new Set(loaded);
   await run();
@@ -78,30 +136,39 @@ async function environment(env: NodeJS.ProcessEnv = {}): Promise<CliEnvironment>
   return buildCliEnvironment(ports, env);
 }
 
+async function runCommand(argv: string[], env: NodeJS.ProcessEnv = {}): Promise<unknown> {
+  const { runCli } = await import("./index.js");
+  return runCli(argv, await environment(env));
+}
+
 describe("the CLI loads what a command asks for, not the whole control plane", () => {
+  it("has a witness line for every directory under src/ports, so a family added later is not unwatched", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const families = readdirSync(join(here, "..", "ports"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+    const unwatched = families.filter(
+      (family) => !source.includes(`vi.mock("../ports/${family}/index.js"`),
+    );
+    expect(unwatched).toEqual([]);
+  });
+
   it("loads no heavy component to answer --help", async () => {
-    const { runCli } = await import("./index.js");
-    const cli = await environment();
-    expect(await loadsDuring(() => runCli(["--help"], cli))).toEqual([]);
+    expect(await loadsDuring(() => runCommand(["--help"]))).toEqual([]);
   });
 
   it("loads no heavy component to answer -h", async () => {
-    const { runCli } = await import("./index.js");
-    const cli = await environment();
-    expect(await loadsDuring(() => runCli(["-h"], cli))).toEqual([]);
+    expect(await loadsDuring(() => runCommand(["-h"]))).toEqual([]);
   });
 
   it("loads no heavy component to answer a usage error", async () => {
-    const { runCli } = await import("./index.js");
-    const cli = await environment();
-    expect(await loadsDuring(() => runCli(["bogus"], cli))).toEqual([]);
+    expect(await loadsDuring(() => runCommand(["bogus"]))).toEqual([]);
   });
 
   it("loads the config modules for the one command that validates a config file", async () => {
     // why: `config set` never connects, so everything it loads comes from validating the merge.
-    const { runCli } = await import("./index.js");
-    const cli = await environment();
-    const loads = await loadsDuring(() => runCli(["config", "set", "leaseTtlMs", "60000"], cli));
+    const loads = await loadsDuring(() => runCommand(["config", "set", "leaseTtlMs", "60000"]));
     expect(loads).toEqual(expect.arrayContaining(["core", "module-registry"]));
     expect(loads).not.toContain("admin");
     expect(loads).not.toContain("lease-policy");
@@ -120,11 +187,9 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
   });
 
   it("loads ws for simlock tunnel alone, not for any other command nor the MCP entry", async () => {
-    const { runCli } = await import("./index.js");
     const others = [["--help"], ["config", "set", "leaseTtlMs", "60000"], ["bogus"]];
     for (const argv of others) {
-      const cli = await environment();
-      expect(await loadsDuring(() => runCli(argv, cli))).not.toContain("ws");
+      expect(await loadsDuring(() => runCommand(argv))).not.toContain("ws");
     }
     expect(await loadsDuring(() => import("../mcp/main.js"))).not.toContain("ws");
     const { COMMANDS } = await import("./tree.js");
@@ -133,12 +198,9 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
       "ws",
     );
 
-    const cli = await environment({
-      SIMLOCK_TOKEN: "sk_agent_x",
-      SIMLOCK_URL: "http://127.0.0.1:1",
-    });
+    const remote = { SIMLOCK_TOKEN: "sk_agent_x", SIMLOCK_URL: "http://127.0.0.1:1" };
     expect(
-      await loadsDuring(() => runCli(["tunnel", "reverse", "5173", "--lease", "L1"], cli)),
+      await loadsDuring(() => runCommand(["tunnel", "reverse", "5173", "--lease", "L1"], remote)),
     ).toContain("ws");
   });
 });

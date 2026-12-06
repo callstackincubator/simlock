@@ -1,12 +1,12 @@
-import {
-  type BoundedRunOptions,
-  MemoryFilesystem,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessRunOptions,
-  type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+import type {
+  BoundedRunOptions,
+  ProcessHandle,
+  ProcessResult,
+  ProcessRunner,
+  ProcessRunOptions,
+  ScriptedProcessExpectation,
+} from "../../ports/process/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { basename, dirname, join } from "node:path";
 import {
   ANDROID_SDK_ROOT,

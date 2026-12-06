@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus, type EventMap, type EventName } from "../bus/index.js";
 import { type AlertDestination } from "../core/index.js";
-import { FakeClock, FetchWebhookPoster, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FetchWebhookPoster } from "../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
 import { eventPayload } from "../test-support/events.js";

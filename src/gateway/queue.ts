@@ -1,4 +1,5 @@
-import type { Clock, IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import { type LeaseRecord, type DeviceRequest, type LeaseProgress } from "../core/index.js";
 import type { Platform } from "../contract/index.js";
 import {

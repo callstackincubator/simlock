@@ -31,15 +31,13 @@ import {
 import { businessEvent } from "../test-support/events.js";
 
 type MemoryPressureStep = "none" | "warming-paused" | "new-devices-paused";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeSystemStats,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
-  NoopLogger,
-  type ProcessRunner,
-} from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
 import { createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import type { DispatcherOptions, DispatchSession } from "./dispatcher.js";

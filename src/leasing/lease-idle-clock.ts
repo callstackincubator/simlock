@@ -1,4 +1,5 @@
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { stableError } from "../core/index.js";
 import type { LeaseUseState } from "./lease-ports.js";
 

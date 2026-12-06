@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, NodeFilesystem, NodeSqliteOpener, NoopLogger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { type StateDatabase, openStateDatabase } from "../state/index.js";
 import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
 import {

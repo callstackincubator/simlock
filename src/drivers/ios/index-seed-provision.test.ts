@@ -3,13 +3,13 @@ import { afterEach, expect, it, vi, describe } from "vitest";
 import { DriverCrashError } from "../../core/index.js";
 import {
   ScriptedProcessRunner,
-  MemoryFilesystem,
-  FakeClock,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
   type ProcessHandle,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";

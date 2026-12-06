@@ -1,4 +1,4 @@
-import { FakeTcpPeer, type TcpStream } from "../ports/index.js";
+import { FakeTcpPeer, type TcpStream } from "../ports/net/index.js";
 import {
   DeviceTcpError,
   type DeviceReverse,

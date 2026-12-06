@@ -1,5 +1,6 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { Config } from "./config.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
 import type { DeviceState, Platform } from "./domain.js";
