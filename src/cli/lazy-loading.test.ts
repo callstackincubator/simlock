@@ -169,7 +169,16 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
   it("loads the config modules for the one command that validates a config file", async () => {
     // why: `config set` never connects, so everything it loads comes from validating the merge.
     const loads = await loadsDuring(() => runCommand(["config", "set", "leaseTtlMs", "60000"]));
-    expect(loads).toEqual(expect.arrayContaining(["core", "module-registry"]));
+    expect(loads).toEqual(
+      expect.arrayContaining([
+        "core",
+        "module-registry",
+        "ports/keys",
+        "ports/logging",
+        "ports/storage",
+      ]),
+    );
+    expect(loads).not.toContain("ports/ws-uplink");
     expect(loads).not.toContain("admin");
     expect(loads).not.toContain("lease-policy");
   });
@@ -199,8 +208,10 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
     );
 
     const remote = { SIMLOCK_TOKEN: "sk_agent_x", SIMLOCK_URL: "http://127.0.0.1:1" };
-    expect(
-      await loadsDuring(() => runCommand(["tunnel", "reverse", "5173", "--lease", "L1"], remote)),
-    ).toContain("ws");
+    const tunnelLoads = await loadsDuring(() =>
+      runCommand(["tunnel", "reverse", "5173", "--lease", "L1"], remote),
+    );
+    expect(tunnelLoads).toContain("ws");
+    expect(tunnelLoads).not.toContain("ports/ws-uplink");
   });
 });
