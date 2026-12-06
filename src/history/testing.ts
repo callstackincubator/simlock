@@ -24,6 +24,7 @@ import {
   type ProjectionHandle,
 } from "./index.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
+import { eventPayload } from "../test-support/events.js";
 
 export function plainProjection(
   name: string,
@@ -142,7 +143,11 @@ export async function seedHistory(
   await history.start();
   for (const [index, timestamp] of timestamps.entries()) {
     clock.advance(timestamp - clock.now());
-    bus.emit("daemon.stopping", { reason: `r${index + 1}` }, "daemon");
+    bus.emit(
+      "daemon.stopping",
+      eventPayload("daemon.stopping", { reason: `r${index + 1}` }),
+      "daemon",
+    );
   }
   await history.stop();
 }
@@ -261,46 +266,50 @@ export async function usageRig(options: UsageRigOptions = {}): Promise<UsageRig>
   };
 }
 
-export const requested = (requestId: string, over: Partial<EventMap["lease.requested"]> = {}) => ({
-  requestId,
-  requestSpec: { model: "iPhone 16", platform: "ios" },
-  requester: "alice",
-  waitPolicy: "wait" as const,
-  ...over,
-});
+export const requested = (requestId: string, over: Partial<EventMap["lease.requested"]> = {}) =>
+  eventPayload("lease.requested", {
+    requestId,
+    requestSpec: { model: "iPhone 16", platform: "ios" },
+    requester: "alice",
+    waitPolicy: "wait",
+    ...over,
+  });
 
 export const granted = (
   leaseId: string,
   requestId: string,
   over: Partial<EventMap["lease.granted"]> = {},
-): EventMap["lease.granted"] => ({
-  deviceId: `dev-${leaseId}`,
-  leaseId,
-  platform: "ios",
-  requestId,
-  requester: "alice",
-  source: "warm",
-  ...over,
-});
+): EventMap["lease.granted"] =>
+  eventPayload("lease.granted", {
+    deviceId: `dev-${leaseId}`,
+    leaseId,
+    platform: "ios",
+    requestId,
+    requester: "alice",
+    source: "warm",
+    ...over,
+  });
 
-export const released = (leaseId: string, requester = "alice") => ({
-  deviceId: `dev-${leaseId}`,
-  leaseId,
-  ownerId: requester,
-  reason: "explicit" as const,
-});
+export const released = (leaseId: string, requester = "alice") =>
+  eventPayload("lease.released", {
+    deviceId: `dev-${leaseId}`,
+    leaseId,
+    ownerId: requester,
+    reason: "explicit",
+  });
 
 export const rejected = (
   requestId: string,
   reason: EventMap["lease.rejected"]["reason"],
   over: Partial<EventMap["lease.rejected"]> = {},
-): EventMap["lease.rejected"] => ({
-  reason,
-  requestId,
-  requestSpec: { platform: "ios" },
-  requester: "alice",
-  ...over,
-});
+): EventMap["lease.rejected"] =>
+  eventPayload("lease.rejected", {
+    reason,
+    requestId,
+    requestSpec: { platform: "ios" },
+    requester: "alice",
+    ...over,
+  });
 
 export const capacity = (input: {
   readonly ios?: readonly [number, number, number];

@@ -7,6 +7,7 @@ import type { PhysicalDevice } from "./domain.js";
 import { createCore, loadConfig } from "./index.js";
 import { PhysicalEnrollment } from "./physical-enrollment.js";
 import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 const UDID = "00008110-001A2B3C4D5E";
 const ALIAS = "7A1C0E52-6B7D-4F1E-9C1A-2D3E4F5A6B7C";
@@ -404,10 +405,7 @@ describe("PhysicalEnrollment", () => {
     await harness.registry.transitionDevice(
       registered.id,
       "ready",
-      {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: registered.id },
-      },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
       { address: "emulator-5554" },
     );
     const asked = vi.spyOn(harness.driver, "inspectPhysical");
@@ -720,7 +718,7 @@ describe("PhysicalEnrollment", () => {
     await harness.registry.transitionDevice(
       registered.id,
       "ready",
-      { event: "device.ready", payload: { bootDuration: 0, deviceId: registered.id } },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
       { address: "emulator-5554" },
     );
     await expect(harness.core.enrollment.add("ios", ALIAS)).resolves.toMatchObject({
@@ -751,10 +749,11 @@ describe("PhysicalEnrollment", () => {
       provisionDuration: 0,
       spec: { model: "iPhone 16", osVersion: "1", physical: false, platform: "ios" },
     });
-    await harness.registry.transitionDevice(registered.id, "deleted", {
-      event: "device.deleted",
-      payload: { deviceId: registered.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      registered.id,
+      "deleted",
+      businessEvent("device.deleted", { deviceId: registered.id, initiator: "test" }),
+    );
 
     await expect(harness.core.enrollment.add("ios", UDID)).resolves.toMatchObject({
       reenrolled: false,

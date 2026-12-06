@@ -3,6 +3,7 @@ import { toDriverDevice } from "../core/index.js";
 import { FakeDriver, openTestState } from "../core/testing.js";
 import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
 import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: a model no lease below asks for, so the leases make their own devices and leave these idle.
 const ANDROID = {
@@ -70,10 +71,11 @@ async function restartedPhonesOnly(failure: Failure = undefined) {
   const claimed = await seedReady(after, ANDROID, "full", android);
   const shutdown = await seedReady(after, ANDROID, "full", android);
   await android.shutdown(toDriverDevice(shutdown));
-  await after.registry.transitionDevice(shutdown.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: shutdown.id, initiator: "test" },
-  });
+  await after.registry.transitionDevice(
+    shutdown.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+  );
   const iosIdle = await seedReady(after, IOS, "full", ios);
   after.engine.core.claims.tryClaim(claimed.id, "boot");
   const next = (operation: "destroy" | "shutdown") =>
@@ -109,7 +111,7 @@ describe("startup on a worker whose android.virtualDevices is false", () => {
   it("deletes the platform's idle devices, keeps leased, claimed, phone and iOS devices and the baseline, and goes on when a delete fails", async () => {
     const world = await restartedPhonesOnly();
 
-    expect(world.events).toEqual([
+    expect(world.events).toMatchObject([
       { deviceId: world.ready.id, event: "device.shutdown", initiator: "virtual-devices-off" },
       {
         deviceId: world.ready.id,

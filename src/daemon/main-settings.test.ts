@@ -12,6 +12,7 @@ import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { linkPair } from "../link/testing.js";
 import { createHarness, driveConnection, stopTestDaemons } from "./test-server.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 afterEach(stopDaemons);
 afterEach(stopTestDaemons);
@@ -865,10 +866,11 @@ describe("settings.set on a worker", () => {
         provisionDuration: 0,
         spec: idleSpec,
       });
-      await harness.registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await harness.registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device;
     };
     const stateOf = (harness: Awaited<ReturnType<typeof createHarness>>, id: string) =>
@@ -889,10 +891,15 @@ describe("settings.set on a worker", () => {
       (entry) => entry.deviceId === leasedThenReleased.id,
     );
     await released.registry.beginRelease(lease?.id ?? "");
-    await released.registry.transitionDevice(leasedThenReleased.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: leasedThenReleased.id, duration: 0, strategy: "erase" },
-    });
+    await released.registry.transitionDevice(
+      leasedThenReleased.id,
+      "ready",
+      businessEvent("device.reclaimed", {
+        deviceId: leasedThenReleased.id,
+        duration: 0,
+        strategy: "erase",
+      }),
+    );
     released.clock.advance(5_000);
     await released.daemon.dispatch("cleanup.run", {}, operator);
     expect(stateOf(released, leasedThenReleased.id)).toBe("ready");
@@ -911,7 +918,11 @@ describe("settings.set on a worker", () => {
     const neverLeased = await seedReady(pooled);
     await pooled.engine.convergeRunningCapacity();
     const trigger = async () => {
-      pooled.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+      pooled.eventBus.emit(
+        "daemon.started",
+        eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+        "test",
+      );
       await pooled.engine.settle();
     };
     pooled.clock.advance(5_000);

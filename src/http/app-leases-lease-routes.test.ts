@@ -13,6 +13,7 @@ import {
   settle,
 } from "./test-app.js";
 import { makeDevice, makeGrant, makeLease, waitForDispatch } from "./test-fakes.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("lease routes", () => {
   it("GET /v1/leases/:id returns the acquisition-shaped lease object", async () => {
@@ -184,12 +185,23 @@ describe("lease routes", () => {
 
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -234,7 +246,13 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -498,12 +516,17 @@ describe("lease routes", () => {
     await Promise.resolve();
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "lease.expired",
-      { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" },
+      eventPayload("lease.expired", { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" }),
       "test",
     );
     const frames = await framesPromise;
@@ -535,7 +558,12 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     registry.leases = [
@@ -543,7 +571,13 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -559,18 +593,23 @@ describe("lease routes", () => {
     });
     eventBus.emit(
       "lease.released",
-      {
+      eventPayload("lease.released", {
         deviceId: "dev_2",
         grantedAt: 2_000,
         leaseId: "lse_1",
         ownerId: "tok_agent",
         reason: "killed",
-      },
+      }),
       "test",
     );
     eventBus.emit(
       "lease.expired",
-      { deviceId: "dev_1", grantedAt: 1_000, leaseId: "lse_1", ownerId: "tok_agent" },
+      eventPayload("lease.expired", {
+        deviceId: "dev_1",
+        grantedAt: 1_000,
+        leaseId: "lse_1",
+        ownerId: "tok_agent",
+      }),
       "test",
     );
     // why: a notice the stream wrongly drops would leave `readSseFrames` waiting; the race turns that into the assertion below.

@@ -38,7 +38,9 @@ that binds it.
 ## 3. Declare it
 
 Follow "Adding an event" in `src/bus/AGENTS.md`: the name and payload type
-in `EventMap`, and the name in the test's list. `src/bus/index.test.ts`
+in `EventMap`, a default for each required field in
+`src/test-support/events.ts`, and the name in the test's list. A new
+required field changes that default and no test fixture. `src/bus/index.test.ts`
 fails when a name breaks the pattern, or when either catalog's names
 differ from that list.
 
@@ -79,9 +81,9 @@ Run these, and no other check:
 - `pnpm exec vitest run --project unit src/bus/index.test.ts` and the
   emitting module's test file;
 - `pnpm typecheck`;
-- `pnpm test:changed`, once, when the change is complete. Tests across
-  the code assert an event's whole payload, and each one that pins the
-  old shape is this change's to bring up to date. It runs most of the
+- `pnpm test:changed`, once, when the change is complete. A test that
+  asserts an emitted payload whole pins the old shape and is this
+  change's to bring up to date. It runs most of the
   suite and takes minutes; run it in the foreground and wait. A test
   that fails there and passes when run by its own path timed out under
   load: say so, and do not call a failure a timeout without that rerun.

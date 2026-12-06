@@ -6,6 +6,7 @@ import { FakeClock, FakeSystemStats } from "../ports/index.js";
 import { FakeDriver } from "./fake-driver.js";
 import { Nuke } from "./nuke.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Nuke", () => {
   it("destroys every registry device and never targets a foreign device", async () => {
@@ -40,10 +41,11 @@ describe("Nuke", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const engine = createTestEngine({
       ...testComponentWiring({
         clock: clock,

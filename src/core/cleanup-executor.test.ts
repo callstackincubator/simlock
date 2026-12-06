@@ -9,6 +9,7 @@ import { FakeDriver } from "./fake-driver.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
 import { SerializedDecision } from "./serialized-decision.js";
+import { businessEvent } from "../test-support/events.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 
@@ -42,10 +43,11 @@ async function seedReady(harness: Awaited<ReturnType<typeof createHarness>>) {
     provisionDuration: 0,
     spec,
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   return device;
 }
 

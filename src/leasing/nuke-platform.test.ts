@@ -3,6 +3,7 @@ import { Nuke, type Platform } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/index.js";
 import { androidRequest, createHarness, flush, request } from "./test-create-leasing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("a platform nuke", () => {
   async function twoPlatforms() {
@@ -32,10 +33,11 @@ describe("a platform nuke", () => {
           provisionDuration: 0,
           spec: { model: "Phone", osVersion: "1", physical: false, platform: other },
         });
-        await harness.registry.transitionDevice(device.id, "ready", {
-          event: "device.ready",
-          payload: { bootDuration: 0, deviceId: device.id },
-        });
+        await harness.registry.transitionDevice(
+          device.id,
+          "ready",
+          businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+        );
         return device;
       };
       const kept = await idle("idle-kept");

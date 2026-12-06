@@ -21,6 +21,11 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`              |
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
 
+`pnpm test:changed` waits its turn behind another such run by this user on
+the machine, in any checkout, and prints whose pid and directory it waits
+for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header
+gives the bound and the off switch).
+
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
 `src/contract/`, and only the spec files it changed or whose page it
 changes; CI runs the whole lane. A page's behaviour is a DOM test, which

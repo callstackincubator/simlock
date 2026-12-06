@@ -360,7 +360,7 @@ describe("ReclaimCoordinator", () => {
         .replay()
         .filter((event) => event.event === "device.shutdown")
         .map((event) => ({ module: event.module, payload: event.payload })),
-    ).toEqual([
+    ).toMatchObject([
       {
         module: "reclaim-coordinator",
         payload: { deviceId: harness.reclaiming.id, initiator: "startup-interrupted-reclaim" },

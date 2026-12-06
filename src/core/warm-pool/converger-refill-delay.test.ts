@@ -10,6 +10,7 @@ import {
   now,
   waiter,
 } from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
 
 type Rig = ReturnType<typeof harness>;
 
@@ -19,14 +20,14 @@ const refillDelayMs = 60_000;
 function grant(rig: Rig, deviceId: string, platform: "ios" | "android" = "ios"): void {
   rig.eventBus.emit(
     "lease.granted",
-    {
+    eventPayload("lease.granted", {
       deviceId,
       leaseId: `lease-${deviceId}`,
       platform,
       requestId: "req",
       requester: "a",
       source: "warm",
-    },
+    }),
     "test",
   );
 }
@@ -214,7 +215,11 @@ describe("warm pool refill delay", () => {
 
     const fresh = harness([device("s1", "shutdown", 0)], { refillDelayMs, targets: [iphone15] });
     fresh.pool.start();
-    fresh.eventBus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    fresh.eventBus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await fresh.pool.settle();
     expect(fresh.bootCalls, "the default and no grant").toEqual(["s1"]);
 

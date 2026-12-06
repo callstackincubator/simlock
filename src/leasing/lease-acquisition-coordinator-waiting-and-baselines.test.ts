@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { request, createHarness, seedReady, flush } from "./test-lease-acquisition.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("LeaseAcquisitionCoordinator waiting demand", () => {
   it("lists a request waiting for a device with what a device must satisfy, and drops it once it is granted", async () => {
@@ -35,10 +36,15 @@ describe("LeaseAcquisitionCoordinator waiting demand", () => {
     ]);
 
     await harness.registry.beginRelease(held.lease.id);
-    await harness.registry.transitionDevice(held.device.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: held.device.id, duration: 0, strategy: "wipe" },
-    });
+    await harness.registry.transitionDevice(
+      held.device.id,
+      "ready",
+      businessEvent("device.reclaimed", {
+        deviceId: held.device.id,
+        duration: 0,
+        strategy: "wipe",
+      }),
+    );
     harness.coordinator.kick();
     await waiting;
     expect(harness.coordinator.waitingDemand()).toEqual([]);
