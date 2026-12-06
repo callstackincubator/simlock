@@ -78,7 +78,18 @@ describe("edit-hook.mjs", () => {
     ["src/http/leases.ts", ["change-public-surface"]],
     ["src/contract/protocol.ts", ["change-public-surface"]],
     ["src/http/leases.test.ts", ["write-tests"]],
-    ["docs/internal/adr/0001-a.md", []],
+    ["ui/src/screens/pool.tsx", ["console-design"]],
+    ["ui/src/ds/pill.css", ["console-design"]],
+    ["ui/src/ds/tokens.ts", []],
+    ["docs/internal/DESIGN.md", ["console-design"]],
+    ["website/src/components/Hero.astro", ["brand-visuals"]],
+    ["website/og/og.html", ["brand-visuals"]],
+    ["website/src/content/docs/docs/guides/leases.mdx", []],
+    ["docs/internal/BRAND.md", ["brand-visuals"]],
+    ["vendor/scrcpy/NOTICE.md", ["vendor-third-party-code"]],
+    ["docs/internal/VENDORED-CODE.md", ["vendor-third-party-code"]],
+    ["docs/internal/adr/0001-a.md", ["write-adr"]],
+    ["docs/internal/adr/README.md", ["write-adr"]],
     ["src/core/lease.ts", []],
   ])("names for %s the skills %j, with where to read each", (file, skills) => {
     const dir = state();
@@ -149,11 +160,24 @@ describe("edit-hook.mjs", () => {
       "src/bus/index.ts",
       "src/cli/tree.ts",
       "docs/internal/EVENTS.md",
+      "ui/src/screens/pool.tsx",
+      "website/og/og.html",
+      "vendor/README.md",
+      "docs/internal/adr/README.md",
     ];
 
     const named = paths.flatMap((file) => skillsNamed(edit(dir, REPO_ROOT, file)));
 
-    expect(named).toEqual(["write-tests", "run-slow-lane", "add-event", "change-public-surface"]);
+    expect(named).toEqual([
+      "write-tests",
+      "run-slow-lane",
+      "add-event",
+      "change-public-surface",
+      "console-design",
+      "brand-visuals",
+      "vendor-third-party-code",
+      "write-adr",
+    ]);
     expect(
       named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
     ).toEqual([]);
