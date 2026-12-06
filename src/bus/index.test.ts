@@ -106,7 +106,7 @@ describe("EventBus", () => {
       seq: 1,
       timestamp: 1_234,
       event: "lease.expired",
-      payload,
+      payload: { leaseId: "lease-1", deviceId: "device-1", ownerId: "requester-1" },
       module: "leases",
     };
     expect(eventEnvelopes).toEqual([expectedEnvelope]);
