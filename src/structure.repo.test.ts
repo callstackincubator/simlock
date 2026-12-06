@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join, matchesGlob } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -342,5 +347,48 @@ describe("structure check: the share of tests a change reruns", () => {
       const known = { ...NOTHING_LISTED, reachPercent: 22.4 };
       expect(structureFailures(graph, known), `${reaching / 10} against 22.4`).toEqual(expected);
     }
+  });
+});
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+type TestProject = { test: { name: string; include: string[]; exclude?: string[] } };
+
+/** why: the two projects that run tests a change reruns, read from the config at run time: the test
+ * cannot import it statically (`tsconfig.json` roots at `src/`), and a copy would drift. */
+const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
+  const config = (await import(pathToFileURL(join(REPO_ROOT, "vitest.config.ts")).href)) as {
+    default: { test: { projects: TestProject[] } };
+  };
+  const projects = config.default.test.projects.filter(({ test }) =>
+    ["unit", "ui-dom"].includes(test.name),
+  );
+  return (path) =>
+    projects.some(
+      ({ test }) =>
+        test.include.some((pattern) => matchesGlob(path, pattern)) &&
+        !(test.exclude ?? []).some((pattern) => matchesGlob(path, pattern)),
+    );
+};
+
+const trackedCode = (): string[] =>
+  execFileSync("git", ["ls-files", "-z", "src", "ui", "packages"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  })
+    .split("\0")
+    .filter((path) => /\.tsx?$/.test(path) && !path.endsWith(".d.ts"));
+
+describe("the repository's structure", () => {
+  it("passes with .structure-known.json as committed, which lists exactly the components and modules over their limits", async () => {
+    const known = JSON.parse(
+      readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
+    ) as Known;
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    expect(structureFailures(graph, known)).toEqual([]);
   });
 });
