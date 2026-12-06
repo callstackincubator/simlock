@@ -164,6 +164,7 @@ export {
 } from "./supervision/index.js";
 export {
   type CpuCounters,
+  // fallow-ignore-next-line unused-type -- the root surface keeps every name it exported before the split; no module imports it today.
   type CpuTimes,
   DarwinHostLoadProbe,
   type DiskCounters,
@@ -218,5 +219,6 @@ export {
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
+  // fallow-ignore-next-line unused-type -- the root surface keeps every name it exported before the split; no module imports it today.
   type WorkerLockOwner,
 } from "./host/index.js";
