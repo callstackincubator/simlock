@@ -22,11 +22,10 @@
 //              not served in order: the first to look after the lock is freed gets it.
 //   dead       a lock whose pid is no longer running (or that names no holder) is taken over,
 //              with one line saying so. Only the pid decides; a lock's age never does.
-//   bound      after 15 minutes of waiting the script exits 75 naming the holder, and the
-//              program never ran. The largest fleet measured is 8 sessions at once and the
-//              median pass 2 minutes (issue 2138), so seven runs ahead are done in 14; a holder
-//              that outlasts the bound is most likely hung, or its pid now belongs to another
-//              program.
+//   bound      after 9 minutes of waiting the script exits 75 naming the holder, and the
+//              program never ran. An agent's test call is cut off after 10 minutes (the tool
+//              guard's timeout, .agents/scripts/tool-guard.mjs), so the run names its holder
+//              while the call still reads its output.
 //   unusable   exits 69 when the lock's folder cannot be made or written, or on POSIX is not
 //              this user's; a folder of this user's that others can enter is closed to them
 //              (mode 0700).
@@ -77,7 +76,7 @@ function milliseconds(name, fallback) {
 }
 
 if (program === undefined) fail(2, "usage: node scripts/test-queue.mjs <program> [args...]");
-const waitMs = milliseconds("SIMLOCK_TEST_QUEUE_WAIT_MS", 15 * 60_000);
+const waitMs = milliseconds("SIMLOCK_TEST_QUEUE_WAIT_MS", 9 * 60_000);
 const pollMs = milliseconds("SIMLOCK_TEST_QUEUE_POLL_MS", 1000);
 const reportMs = milliseconds("SIMLOCK_TEST_QUEUE_REPORT_MS", 30_000);
 const lock =

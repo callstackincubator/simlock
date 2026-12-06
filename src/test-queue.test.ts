@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +46,8 @@ interface Ended {
 interface Run {
   readonly pid: number;
   readonly ended: Promise<Ended>;
+  // why: the run's own exit, before its output closes: a program left running when the run dies keeps the output open, and a test would time out instead of failing an assertion.
+  readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   // why: resolves with all the run has printed once that matches, or when the run ends first, so a line that never comes fails an assertion, not a timeout.
   seen(pattern: RegExp): Promise<string>;
   release(): void;
@@ -112,9 +115,15 @@ function queue() {
     const ended = new Promise<Ended>((resolve) => {
       child.once("close", (status) => resolve({ status, ...out }));
     });
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+      (resolve) => {
+        child.once("exit", (code, signal) => resolve({ code, signal }));
+      },
+    );
     return {
       pid: child.pid ?? 0,
       ended,
+      exited,
       seen: (pattern) =>
         new Promise((resolve) => {
           const look = () => {
@@ -162,7 +171,8 @@ describe("the test queue", () => {
     const { start, programs } = queue();
     const first = start("first");
     expect(await first.seen(/started first/)).toBe("started first\n");
-    const second = start("second");
+    // why: a run that never prints its second waiting line gives up at this bound, so the assertion below fails rather than the test's timeout; the first run is released long before it.
+    const second = start("second", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "10000" } });
 
     const waiting = await second.seen(/started second|(?:.*\n){2}/);
 
@@ -239,11 +249,37 @@ describe("the test queue", () => {
     mkdirSync(dirname(queued.lock), { recursive: true });
     writeFileSync(queued.lock, lock(pid));
 
-    // why: with this bound a lock that is not taken over ends the run with exit 75, where the default would wait 15 minutes.
+    // why: with this bound a lock that is not taken over ends the run with exit 75, where the default would wait 9 minutes.
     const run = await queued.finish("next", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" } });
 
     expect(run).toEqual({ status: 0, stdout: "started next\n", stderr: line(pid) });
     expect(queued.programs()).toEqual(["start next", "end next"]);
+  });
+
+  it("leaves a dead holder's lock to the live run that is already its heir, and gives up at the bound with exit 75, no program started and both files in place", async () => {
+    const { dir, hold, lock, programs, start } = queue();
+    const dead = deadPid();
+    const held = hold(dead);
+    const heir = `${lock}.heir-${createHash("sha256").update(held).digest("hex").slice(0, 16)}`;
+    const mark = JSON.stringify({ pid: process.pid, folder: dir, startedAt: "now" });
+    writeFileSync(heir, mark);
+
+    const late = start("late", { env: { SIMLOCK_TEST_QUEUE_WAIT_MS: "5" } });
+    late.release();
+    // why: a run that never gives up is killed here, so its missing exit 75 fails the assertion below, not the test's timeout.
+    const stuck = setTimeout(() => late.signal("SIGKILL"), 10_000);
+    const run = await late.ended;
+    clearTimeout(stuck);
+
+    expect(run.stderr).toMatch(
+      new RegExp(
+        `^test queue: gave up after \\d+ s waiting for pid ${String(dead)} in /elsewhere/worktree \\(running since 2026-12-06T10:00:00.000Z\\); nothing ran\\.`,
+      ),
+    );
+    expect(run).toMatchObject({ status: 75, stdout: "" });
+    expect(programs()).toEqual([]);
+    expect(readFileSync(lock, "utf8")).toBe(held);
+    expect(readFileSync(heir, "utf8")).toBe(mark);
   });
 
   it("ends with its program's exit code and frees the lock, so the next run starts with nothing to wait for or take over", async () => {
@@ -362,6 +398,7 @@ describe("the test queue", () => {
 
       handling.signal(signal);
 
+      expect(await handling.exited).toEqual({ code: 3, signal: null });
       expect(await handling.ended).toEqual({
         status: 3,
         stdout: `started handling\nprogram got ${signal}\n`,
@@ -370,6 +407,7 @@ describe("the test queue", () => {
       const dying = start("dying");
       expect(await dying.seen(/started dying/)).toBe("started dying\n");
       dying.signal(signal);
+      expect(await dying.exited).toEqual({ code: 128 + constants.signals[signal], signal: null });
       expect(await dying.ended).toEqual({
         status: 128 + constants.signals[signal],
         stdout: "started dying\n",
