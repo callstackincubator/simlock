@@ -8,7 +8,8 @@ import type {
 } from "../admin/index.js";
 import { isSimlockError, type AnySimlockError } from "../contract/index.js";
 import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { isUplinkLost, liveClient, type FleetViews, type WorkerDirectory } from "./fleet-ports.js";
 import type { FleetLeaseEntry, FleetLeaseIndex } from "./lease-index.js";
 import type { FleetLeaseRecord } from "./queue.js";

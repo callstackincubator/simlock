@@ -4,13 +4,9 @@
  * the daemon's own role check is what actually stops an agent-role session from calling one of
  * these; nothing here enforces roles client-side beyond simply not exposing the methods.
  */
-import {
-  NodeIpcTransport,
-  type Clock,
-  type IpcConnection,
-  type IpcConnector,
-  type WebSocketClientConnector,
-} from "../ports/index.js";
+import { NodeIpcTransport, type IpcConnection, type IpcConnector } from "../ports/link/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { WebSocketClientConnector } from "../ports/net/index.js";
 import {
   connectSimlockClient,
   type ConnectOptions,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { Doctor } from "./doctor.js";
 import { FakeDriver } from "./fake-driver.js";
 import { SerializedDecision } from "./serialized-decision.js";

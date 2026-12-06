@@ -1,5 +1,7 @@
 import type { AuthStrategyDefinition } from "../auth/index.js";
-import type { Filesystem, LogLevel, SystemStats } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { LogLevel } from "../ports/logging/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "./capacity/index.js";
 import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "./domain.js";
 import type { AlertDestination } from "./config-alerts.js";

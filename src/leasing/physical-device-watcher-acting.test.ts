@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as coreModule from "../core/index.js";
 import { type LeaseGrant } from "../core/index.js";
-import { FakeClock, JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import {
   PROBE_MS,
   absentHarness,

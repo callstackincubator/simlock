@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, gibibyte, session } from "./test-dispatcher.js";
 import { businessEvent } from "../test-support/events.js";
 

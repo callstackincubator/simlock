@@ -11,25 +11,22 @@ import { dirname } from "node:path";
 import { EventBus } from "../bus/index.js";
 import { ringEventHistory } from "../history/testing.js";
 import { CleanupReaper, type Config } from "../core/index.js";
+import { CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
+import { isEndpointAbsent, MemoryIpcTransport } from "../ports/link/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeParentWatch,
-  isEndpointAbsent,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeKeySetFetcher,
-  NoopLogger,
-  type Filesystem,
-  type IdGenerator,
   FakeHttpJsonClient,
   FakeHttpStreamClient,
-  FakeSystemStats,
   FakeTcpListenerFactory,
   FakeTcpStreamConnector,
   FakeWebSocketClientConnector,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";

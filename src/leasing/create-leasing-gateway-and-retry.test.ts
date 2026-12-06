@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type LeaseGrant, DriverCrashError } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { type EventMap } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { request, config, createHarness, flush, settledOrPending } from "./test-create-leasing.js";
 import { NoCapacityError, ProvisionFailedError, QueueTimeoutError } from "./index.js";
 import { eventPayload } from "../test-support/events.js";

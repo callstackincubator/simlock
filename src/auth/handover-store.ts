@@ -1,11 +1,10 @@
 import {
   inTransaction,
-  type Clock,
-  type IdGenerator,
   type SqliteDatabase,
   type SqliteSchemaOwner,
-  type TokenSecrets,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator, TokenSecrets } from "../ports/ids/index.js";
 
 // why: a handover binds to its lease's id and grant time, because a requester-chosen id can be granted again later and must not revive it.
 const LEASE_HANDOVERS_V1 = `

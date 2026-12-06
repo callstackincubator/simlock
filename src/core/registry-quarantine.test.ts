@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { RegistryEventError, RegistryLoadError, UnknownDeviceError } from "./index.js";
 import { spec } from "./test-registry.js";

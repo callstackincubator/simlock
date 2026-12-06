@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { defaultWorkerLockPath } from "./ports/index.js";
+import { defaultWorkerLockPath } from "./ports/host/index.js";
 import { removeDirectory } from "./test-support/remove-directory.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "test-queue.mjs");

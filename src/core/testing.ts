@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventBus } from "../bus/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
-  type Clock,
-  FakeSystemStats,
-  MemoryFilesystem,
   NodeSqliteOpener,
-  NoopLogger,
   type SqliteOpener,
   type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { ComponentInstaller } from "./component-installer.js";
 import { type Config, configFromLayers, type ConfigOverrides, type DaemonMode } from "./config.js";

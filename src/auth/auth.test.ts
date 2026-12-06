@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { OPERATIONS } from "../contract/index.js";
-import {
-  FakeClock,
-  FakeKeySetFetcher,
-  MemoryFilesystem,
-  NoopLogger,
-  type TokenSecrets,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { TokenSecrets } from "../ports/ids/index.js";
 import { AdminAuthenticationFailedError, AuthError, createAuth, type TokenRole } from "./index.js";
 import { tokensOwner } from "./token-store.js";
 import { authStrategies } from "./strategies/index.js";

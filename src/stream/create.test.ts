@@ -7,7 +7,8 @@ import {
   ScreenNotSupportedError,
   ScreenUnavailableError,
 } from "../core/index.js";
-import { FakeClock, NoopLogger, type TimerHandle } from "../ports/index.js";
+import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { createGatewayStream, createWorkerStream } from "./create.js";
 import { ScriptedFeed, TestRegistry } from "./test-fixtures.js";
 

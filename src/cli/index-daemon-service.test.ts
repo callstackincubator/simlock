@@ -2,24 +2,22 @@ import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeDaemonLauncher,
   FakeServiceManager,
-  IpcError,
   launcherFor,
   LaunchdServiceManager,
-  ScriptedProcessRunner,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
   serviceDefinition,
-  type ProcessResult,
   type ServiceManager,
   type ServiceState,
   TaskSchedulerServiceManager,
-  FakeSystemStats,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { ScriptedProcessRunner, type ProcessResult } from "../ports/process/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { SimlockError } from "../contract/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {

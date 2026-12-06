@@ -4,12 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  type Filesystem,
-  type IdGenerator,
-  MemoryFilesystem,
-  NodeFilesystem,
-} from "../ports/index.js";
+import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import { InstanceIdentityError, loadInstanceId } from "./index.js";
 
 const path = "/home/agent/.simlock/instance.json";

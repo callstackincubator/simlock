@@ -1,9 +1,8 @@
 {
-  "reachPercent": 23,
+  "reachPercent": 21.0,
   "wideIndexes": {
     "src/contract": 213,
-    "src/core": 151,
-    "src/ports": 98
+    "src/core": 151
   },
   "busyModules": {
     "src/gateway": 9,

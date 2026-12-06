@@ -8,16 +8,16 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildCliEnvironment } from "../cli/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeDaemonLauncher,
   FakeServiceManager,
-  FakeSystemStats,
   NodeDaemonLauncher,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
 import { FakeSimlockClient, sampleGrant } from "./test-support.js";
 import { startMcpStdio, type McpTransport } from "./main.js";
 

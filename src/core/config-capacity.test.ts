@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig } from "./index.js";
 import { resourceOptions, configPath, gibibyte, createStats } from "./test-config.js";
 

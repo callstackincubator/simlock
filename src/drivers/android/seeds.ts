@@ -11,16 +11,13 @@ import {
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  IdGenerator,
-  Logger,
-  ProcessHandle,
-  ProcessRunner,
-  ProcessTable,
-  SqliteDatabase,
-} from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
+import type { SqliteDatabase } from "../../ports/storage/index.js";
 import {
   ADB_DEVICES_TIMEOUT_MS,
   AVDMANAGER_TIMEOUT_MS,

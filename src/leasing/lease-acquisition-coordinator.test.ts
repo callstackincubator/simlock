@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { DriverCrashError, type ManagedDeviceLifecycle } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";

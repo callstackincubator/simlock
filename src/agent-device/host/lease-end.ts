@@ -1,5 +1,5 @@
 import type { EndedLease, LeaseEndParticipant } from "../../leasing/index.js";
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
 import {
   classifyCall,

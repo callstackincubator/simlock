@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../../ports/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import { openUsageReads } from "./index.js";
 import {
   MIN,

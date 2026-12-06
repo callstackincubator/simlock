@@ -9,14 +9,12 @@ import {
   IdleWatch,
   ensureOwnedRoot,
 } from "../../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  IdGenerator,
-  Logger,
-  ProcessResult,
-  ProcessTable,
-} from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
 import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
@@ -44,7 +42,7 @@ import { type SimctlCatalog } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData } from "./simulator-data.js";
 
-import type { SqliteDatabase, SqliteOpener } from "../../ports/index.js";
+import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 /** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */

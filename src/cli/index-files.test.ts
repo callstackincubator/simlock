@@ -1,8 +1,10 @@
 import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, FakeHttpStreamClient, MemoryFilesystem } from "../ports/index.js";
-import type { HttpStreamAnswer, HttpStreamRequest } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHttpStreamClient } from "../ports/net/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { HttpStreamAnswer, HttpStreamRequest } from "../ports/net/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
 import { FakeFarm } from "./test-remote.js";

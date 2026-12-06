@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, FakeProcessTable, type ProcessEntry } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   androidFilesystem,

@@ -1,5 +1,8 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
 import {
   CapacityCoordinator,

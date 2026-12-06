@@ -1,4 +1,5 @@
-import { type Clock, CryptoIdGenerator, type IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { byTimeThenSeq } from "./order.js";
 
 export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;

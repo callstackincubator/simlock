@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib";
-import { NodeSqliteOpener, type MemoryFilesystem, type SqliteDatabase } from "../../ports/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
+import type { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   iosSourceDataOwner,
   IosSourceTable,

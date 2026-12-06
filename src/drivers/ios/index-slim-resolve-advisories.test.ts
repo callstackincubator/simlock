@@ -1,5 +1,7 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
 import {
   IOS_RUNTIME_ASSET_ROOT,

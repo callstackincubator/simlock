@@ -27,8 +27,10 @@ import {
 import type { StatusGetOutput } from "../admin/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import type { LinkConnection } from "../link/index.js";
-import type { AcceptedUplink, Clock, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { AcceptedUplink } from "../ports/link/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
 import { errorMessage } from "../shared/index.js";

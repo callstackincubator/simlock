@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../ports/index.js";
+import { NodeSqliteOpener } from "../../ports/storage/index.js";
 import { createUsageReader, type UsageReader, type UsageReaderDeps } from "./index.js";
 import {
   capacity,

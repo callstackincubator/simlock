@@ -1,6 +1,7 @@
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
 import type { Identity } from "../../auth/index.js";
-import type { Clock, Logger } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { ModuleLeaseUse } from "../../modules/index.js";
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";

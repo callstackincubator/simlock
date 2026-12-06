@@ -1,4 +1,5 @@
-import type { Clock, Logger, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   CHANNEL_WINDOW,
   ENVELOPE,

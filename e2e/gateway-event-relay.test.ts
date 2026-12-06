@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { NodeIpcTransport } from "../src/ports/index.js";
+import { NodeIpcTransport } from "../src/ports/link/index.js";
 import { SimlockWire } from "../src/simlock-client/wire.js";
 import { mintJoinToken, waitFor, withDaemon, withHttpDaemon } from "./helpers/index.js";
 import type { RecordedEvent } from "./helpers/events.js";

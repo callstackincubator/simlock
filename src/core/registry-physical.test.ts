@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus, type EventMap } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { loadTestRegistry } from "./testing.js";
 import { type DeviceRecord, Registry, RegistryEventError, transitionEnteredAt } from "./index.js";

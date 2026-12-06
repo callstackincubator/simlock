@@ -65,7 +65,7 @@ function upgradeWithVersion(port: number, version: string): Promise<number> {
   });
 }
 
-// why: `upgrade-router.ts` is not exported through `ports/index.ts` (the CLI must not load `ws`), and the claim is an ordering the surface cannot force: what `ws` does on a refused handshake -- it answers and destroys the socket without calling the accept back.
+// why: `upgrade-router.ts` is in the `ws-uplink` family, which the CLI never imports (it must not load `ws`), and the claim is an ordering the surface cannot force: what `ws` does on a refused handshake -- it answers and destroys the socket without calling the accept back.
 describe("the upgrade router's lease socket", () => {
   it("abandons what the module opened when the handshake is refused, and not when it succeeds", async () => {
     const abandon = vi.fn();

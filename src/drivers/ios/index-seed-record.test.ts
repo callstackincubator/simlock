@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeSqliteOpener,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type SqliteDatabase,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { memorySourceDatabase, plantBytes } from "./testing.js";
 import { deviceRoot, driverData, sourcesSetPath, plantManagedDevice, simctl } from "./test-slim.js";
 import {

@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { FakeDriver } from "../core/testing.js";
-import {
-  createConnectionPair,
-  FakeClock,
-  MemoryFilesystem,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { createConnectionPair } from "../ports/link/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { linkPair } from "../link/testing.js";

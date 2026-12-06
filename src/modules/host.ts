@@ -1,7 +1,9 @@
 import { join } from "node:path";
 
 import { CORE_ROUTE_SEGMENTS, MAX_CAPABILITIES, capabilityNameSchema } from "../contract/index.js";
-import type { Clock, Filesystem, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type {
   GatewayHostOptions,
   GatewayModule,

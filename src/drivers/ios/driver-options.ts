@@ -1,19 +1,13 @@
 import { join } from "node:path";
 import { OwnedRootError, type ScreenCapture } from "../../core/index.js";
-import type {
-  BytePipeLauncher,
-  Clock,
-  Filesystem,
-  IdGenerator,
-  Logger,
-  ProcessRunner,
-  ProcessTable,
-  SqliteDatabase,
-  SqliteOpener,
-  TcpListenerFactory,
-  TcpProbe,
-  TcpStreamConnector,
-} from "../../ports/index.js";
+import type { BytePipeLauncher, ProcessTable } from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
 import type { DeviceInputFactory } from "../../core/index.js";
 import type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";

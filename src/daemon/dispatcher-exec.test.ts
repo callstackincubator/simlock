@@ -9,14 +9,14 @@ import {
 } from "../core/index.js";
 import {
   ExecOutputDeliveryStalledError,
-  FakeClock,
   NodeProcessRunner,
-  NodeProcessSupervisor,
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
   type StreamingProcessHandle,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
 import { FakeDriver } from "../core/testing.js";

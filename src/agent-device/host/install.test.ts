@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, NodeFilesystem } from "../../ports/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../../ports/filesystem/index.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
 
 const npm = "/Users/me/AppData/Roaming/npm";

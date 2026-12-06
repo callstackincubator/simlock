@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ScriptedProcessRunner } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 
 import type { DeviceProfileSourceDiagnostic } from "./device-profile-source.js";
 import { binaries, androidFilesystem, createPart, fitHarness } from "./test-catalog.js";

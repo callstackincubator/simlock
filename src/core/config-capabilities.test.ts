@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { configSchema } from "../contract/index.js";
-import { FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig, type Config, type ModuleConfigEntry } from "./index.js";
 import { objectValidator, stringValue } from "./validation.js";
 

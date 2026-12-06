@@ -1,5 +1,5 @@
 import type { AuthStrategyDefinition } from "../auth/index.js";
-import type { SystemStats } from "../ports/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import {
   defaultCapacityOptions,
   type CapacityConfig,
