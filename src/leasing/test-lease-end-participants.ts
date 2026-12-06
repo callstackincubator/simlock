@@ -99,7 +99,7 @@ function config(options: EngineOptions): TestEngineConfig {
   return {
     ...base,
     diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
-    health: { ...base.health, probeIntervalMs: PROBE_MS },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, stableObservations: 2 },
     idle: { ...base.idle, deleteAfterMs: 48 * 60 * 60_000, shutdownAfterMs: 24 * 60 * 60_000 },
     lease: {
       ...base.lease,

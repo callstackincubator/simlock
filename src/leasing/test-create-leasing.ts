@@ -38,6 +38,8 @@ export const androidRequest = {
   platform: "android",
 } as const;
 
+export const PROBE_MS = 30_000;
+
 export function config(
   overrides: Partial<Config["lease"]> = {},
   warmPoolEnabled = true,
@@ -48,6 +50,7 @@ export function config(
   return {
     ...base,
     diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, stableObservations: 2 },
     idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: idleShutdownAfterMs },
     lease: { ...base.lease, defaultTtlMs: 100, endedIdRetentionMs: 600_000, ...overrides },
     capacity: testResourceCapacity({
