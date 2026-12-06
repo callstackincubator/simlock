@@ -4,6 +4,9 @@ import type { ProcessRunOptions } from "./process-runner-types.js";
 
 const TASKKILL_TIMEOUT_MS = 10_000;
 
+// why: a cold first PowerShell start on a loaded Windows host took more than 10 s on CI (#1965); giving up then would end the process Node holds alone and leave qemu running.
+const POWERSHELL_KILL_TIMEOUT_MS = 30_000;
+
 export function runLimits({
   maxStdoutBytes,
   signal,
@@ -27,7 +30,7 @@ export type WindowsKill = "child" | "children" | "grandchildren" | "tree";
  * wrapper alone is killed as before.
  */
 function killWindowsProcessTree(child: ChildProcess, pid: number, signal: NodeJS.Signals): void {
-  runWindowsKill(child, signal, "taskkill", ["/pid", String(pid), "/T", "/F"]);
+  runWindowsKill(child, signal, TASKKILL_TIMEOUT_MS, "taskkill", ["/pid", String(pid), "/T", "/F"]);
 }
 
 /**
@@ -76,12 +79,13 @@ function killWindowsProcessAndChildren(
   depth: 1 | 2,
 ): void {
   const { command, args } = windowsKillCommand(pid, depth);
-  runWindowsKill(child, signal, command, args);
+  runWindowsKill(child, signal, POWERSHELL_KILL_TIMEOUT_MS, command, args);
 }
 
 function runWindowsKill(
   child: ChildProcess,
   signal: NodeJS.Signals,
+  timeoutMs: number,
   command: string,
   args: readonly string[],
 ): void {
@@ -90,7 +94,7 @@ function runWindowsKill(
   };
   const killer = spawnChildProcess(command, args, {
     stdio: "ignore",
-    timeout: TASKKILL_TIMEOUT_MS,
+    timeout: timeoutMs,
     windowsHide: true,
   });
   killer.once("error", fallback);
