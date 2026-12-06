@@ -212,8 +212,9 @@ that changed nothing, tests per Tests line), and `instruction-reads.mjs`
 how often each role opens each rule, brief and manual, loads each skill, and edits a skill's paths without it; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
-Weekly routines keep the suite and the reviews in shape: `harden-tests`,
-`audit-tests`, `garden-comments` and `refactor`
+Weekly routines keep the suite, the reviews and the notes in shape:
+`harden-tests`, `audit-tests`, `garden-comments`, `garden-notes` and
+`refactor`
 ([toolchain.md](agent-rules/toolchain.md) "Routines"). `check-upstream`
 reads every `upstream` issue's `## Waiting on upstream` links each week
 and comments when they are fixed in a release; you move the issue back to
