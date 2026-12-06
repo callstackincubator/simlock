@@ -39,9 +39,6 @@ import {
 } from "../link/index.js";
 import { errorMessage } from "../../shared/index.js";
 
-// why: the daemon entry imports the router through this file, the one `ws` file it is already allowed to reach into.
-export { createUpgradeRouter } from "./upgrade-router.js";
-
 /** why: a ping that finds no pong since the previous one terminates the link, so a gateway that
  * vanished without closing is noticed within two of these. */
 export const UPLINK_PING_INTERVAL_MS = 15_000;
