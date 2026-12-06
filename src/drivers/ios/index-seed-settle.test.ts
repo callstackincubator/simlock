@@ -1,14 +1,11 @@
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
-import {
-  FakeClock,
-  FakeProcessTable,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type ProcessEntry,
-  type SqliteDatabase,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   appDatabaseBytes,

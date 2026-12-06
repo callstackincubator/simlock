@@ -20,7 +20,9 @@ import {
 } from "../core/testing.js";
 import { type StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type LeaseEndParticipant } from "./lease-ports.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
 import { businessEvent } from "../test-support/events.js";

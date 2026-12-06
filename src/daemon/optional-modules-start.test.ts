@@ -8,14 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { OptionalModuleDefinition, WorkerHooks } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
-import {
-  FakeClock,
-  IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { IpcError } from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { settleWithin } from "./test-relay-support.js";

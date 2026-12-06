@@ -16,14 +16,11 @@ import { openStateDatabase } from "../state/index.js";
 import { androidDeviceDataTable } from "../drivers/android/index.js";
 import { iosDeviceDataTable } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  IpcError,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  NodeSqliteOpener,
-  NoopLogger,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { productionDeviceDataTables, resolveDeviceDataTables } from "./driver-discovery.js";
 import { STANDALONE_OFF, noRegistry, start, stopDaemons, writeModule } from "./test-main.js";

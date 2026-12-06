@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { promiseState } from "../../test-support/promise-state.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  MemoryFilesystem,
   ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunOptions,
   type ProcessRunner,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { AndroidDriver, SdkMissingError } from "./index.js";
 import {
   androidFilesystem,

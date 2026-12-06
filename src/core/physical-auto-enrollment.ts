@@ -1,5 +1,6 @@
-import type { Clock, Logger, TimerHandle } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { Config } from "./config.js";
 import type { Platform } from "./domain.js";
 import type { Driver } from "./driver.js";

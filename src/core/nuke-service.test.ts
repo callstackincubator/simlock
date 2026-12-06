@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { loadTestRegistry } from "./testing.js";
 import type { VirtualDevice, LeaseRecord } from "./domain.js";
 import { FakeDriver } from "./fake-driver.js";

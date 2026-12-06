@@ -1,4 +1,4 @@
-import type { Filesystem } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import { authStrategies as registeredAuthStrategies } from "../auth/index.js";
 import type { Platform } from "./domain.js";
 import { ConfigError, requireObject, type Validator, type Warn } from "./validation.js";

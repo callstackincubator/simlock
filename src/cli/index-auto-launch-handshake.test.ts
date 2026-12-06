@@ -4,18 +4,17 @@ import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { STARTUP_READ_LIMIT_MS } from "../core/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import {
-  FakeClock,
-  FakeDaemonLauncher,
   IpcError,
-  MemoryFilesystem,
   MemoryIpcTransport,
   NodeIpcTransport,
-  resolveDaemonSocketPath,
   type IpcConnection,
   type IpcConnector,
-  FakeSystemStats,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli } from "./index.js";

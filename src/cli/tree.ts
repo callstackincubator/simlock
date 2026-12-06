@@ -2,7 +2,7 @@
 // its module and nothing else; a parent whose children share one implementation points them at
 // one `load` (the ESM cache makes the repeat free) and hands the consumed words down as `path`,
 // so a parent branches without its module ever being imported by the router.
-import type { DaemonFlag } from "../ports/index.js";
+import type { DaemonFlag } from "../ports/service/index.js";
 import type { CliEnvironment } from "./types.js";
 
 export interface CommandContext {

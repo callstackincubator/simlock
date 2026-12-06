@@ -2,19 +2,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventBus } from "../bus/index.js";
 import { type EventHistoryHandle } from "../history/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
-  type Clock,
   type DaemonRole,
-  type Filesystem,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
   type NpmCli,
   NodeUpdaterLauncher,
   daemonDataDirectory,
   resolveDaemonSocketPath,
   resolveSimlockHome,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { socketHeld } from "../updater/index.js";
 import { type UpdateCoordinatorOptions } from "./update-coordinator.js";
 import type { Settings } from "./settings.js";

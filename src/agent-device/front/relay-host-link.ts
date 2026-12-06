@@ -1,5 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import type { Clock, TimerHandle } from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { AgentDevicePlatform } from "../host/agent-device-supervisor.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";
 import { ATTACH_HEADER, FRONT_PREFIX } from "../shared/paths.js";

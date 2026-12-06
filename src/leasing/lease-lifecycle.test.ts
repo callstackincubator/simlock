@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";

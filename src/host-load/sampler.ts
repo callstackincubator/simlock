@@ -1,14 +1,12 @@
-import {
-  type Clock,
-  type CpuCounters,
-  type DiskCounters,
-  type HostLoadCounters,
-  type HostLoadProbe,
-  type Logger,
-  type MemoryCounters,
-  NoopLogger,
-  type TimerHandle,
-} from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type {
+  CpuCounters,
+  DiskCounters,
+  HostLoadCounters,
+  HostLoadProbe,
+  MemoryCounters,
+} from "../ports/host/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/index.js";
 
 interface HostLoadCpu {

@@ -1,6 +1,7 @@
 // why: a module that goes through a gateway's two-way relay (input, tunnel) frames the channel, maps its close and refuses an
 // upgrade the same way; one copy here keeps them from drifting. The module decides what a frame means and how long one may be.
-import type { Clock, LeaseSocket, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
 import { closeReason } from "../core/index.js";
 import type {
   FleetLeases,

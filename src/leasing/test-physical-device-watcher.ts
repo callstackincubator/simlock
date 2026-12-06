@@ -11,7 +11,10 @@ import {
 } from "../core/testing.js";
 import { type StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger, type SqliteDatabase } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 import { createTestEngine, type TestEngine, type TestEngineConfig } from "./testing.js";
 
 const gibibyte = 1024 ** 3;

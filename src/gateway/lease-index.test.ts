@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { FleetLeaseIndex, type WorkerReportedLease } from "./lease-index.js";
 
 const PREFIX = "gw:instance-1:";

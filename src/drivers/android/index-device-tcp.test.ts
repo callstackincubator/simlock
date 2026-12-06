@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { DeviceTcpError } from "../../core/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import {
-  FakeClock,
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-  type ScriptedProcessExpectation,
   type TcpStream,
-} from "../../ports/index.js";
+} from "../../ports/net/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/index.js";
 import {
   androidFilesystem,
   binaries,

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock, ScriptedProcessRunner } from "../ports/index.js";
-import type { SessionConnection } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
+import type { SessionConnection } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
   BlockingConnection,
@@ -265,7 +266,7 @@ describe("DaemonServer", () => {
     // client's socket has not drained that would eventually stop the command at its pipe.
     // `ControllableStreamingRunner` is a fake with no stream of its own to stop reading (its
     // `emit` calls `onChunk` directly), so this proves only the promise half of the contract;
-    // `ports/process-runner.test.ts`'s `NodeProcessRunner` suite is where a real pipe is
+    // `ports/process/process-runner.test.ts`'s `NodeProcessRunner` suite is where a real pipe is
     // actually paused. Driven through a connection whose `write` this test settles by hand --
     // a real socket would need megabytes to fill a kernel buffer, which is the same property
     // tested by luck.

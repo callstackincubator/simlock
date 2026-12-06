@@ -1,13 +1,10 @@
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  IpcError,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli, type CliEnvironmentPorts } from "./index.js";
 import {

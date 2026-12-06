@@ -1,11 +1,10 @@
 import {
   inTransaction,
-  type Clock,
-  type IdGenerator,
   type SqliteDatabase,
   type SqliteSchemaOwner,
-  type TokenSecrets,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator, TokenSecrets } from "../ports/ids/index.js";
 import type { TokenRecord, TokenRole } from "./tokens.js";
 
 const TOKENS_V1 = `

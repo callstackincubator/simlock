@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { FakeClock, type IdGenerator } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import { type EventBusLogger, EventBus, type EventMap, type EventName } from "./index.js";
 import { eventPayload } from "../test-support/events.js";
 

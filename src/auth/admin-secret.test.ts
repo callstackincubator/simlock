@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, CryptoTokenSecrets, type Filesystem } from "../ports/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
 import { AdminSecretManager } from "./admin-secret.js";
 
 describe("AdminSecretManager", () => {

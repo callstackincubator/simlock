@@ -8,7 +8,8 @@ import {
 } from "./testing.js";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { FakeDriver } from "./fake-driver.js";
 import { Nuke } from "./nuke.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";

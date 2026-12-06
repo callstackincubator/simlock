@@ -15,17 +15,13 @@ import {
 } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  FakeHostInfo,
-  FakeSystemStats,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeSqliteOpener,
-  NoopLogger,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHostInfo } from "../ports/host/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
 import { runningDaemons, temporaryDirectories } from "./test-server.js";

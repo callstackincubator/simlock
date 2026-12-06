@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { advanceUntil } from "./advance-until.js";
 
 function sleep(clock: FakeClock, milliseconds: number): Promise<void> {

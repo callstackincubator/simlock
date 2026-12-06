@@ -39,7 +39,10 @@ import {
   type VirtualSpec,
   type ScreenCapture,
 } from "../../core/index.js";
-import type { Clock, Logger, ProcessRunner, ProcessTable } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
 import { SeedTurns } from "./seed-turns.js";

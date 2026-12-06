@@ -1,6 +1,7 @@
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type { Identity } from "../auth/index.js";
-import type { Clock, Filesystem } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import type {
   ModuleLeaseUse,
   ModuleRegistryView,

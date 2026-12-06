@@ -5,13 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { testConfig } from "../core/testing.js";
 import { FleetLeaseIndex, GatewayOwnerRoutedFacts } from "../gateway/index.js";
-import {
-  FakeClock,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { DaemonEndpointHost } from "./connection-host.js";
 import type { ContractDispatcher } from "./dispatch.js";
 import { DaemonServer } from "./server.js";

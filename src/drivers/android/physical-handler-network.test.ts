@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PassthroughRefusedError } from "../../core/index.js";
-import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/index.js";
+import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/net/index.js";
 import { AndroidPhysicalHandler } from "./physical-handler.js";
 import {
   adb,

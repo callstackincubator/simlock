@@ -1,5 +1,7 @@
 import type { AlertDestination } from "../core/index.js";
-import type { Clock, IdGenerator, WebhookPoster } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { WebhookPoster } from "../ports/net/index.js";
 import { errorCode } from "./error-code.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
 

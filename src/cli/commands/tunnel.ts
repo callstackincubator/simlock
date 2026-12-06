@@ -9,15 +9,14 @@ import {
   TUNNEL_TAG,
   TUNNEL_WINDOW_BYTES,
 } from "../../contract/index.js";
+import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index.js";
 import {
-  type ProcessHandle,
-  ProcessSpawnError,
   type TcpListener,
   type TcpStream,
-  type TimerHandle,
   type WebSocketClient,
   WebSocketRefusedError,
-} from "../../ports/index.js";
+} from "../../ports/net/index.js";
+import type { TimerHandle } from "../../ports/clock/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";
 import { selectOnlyLease } from "../remote-lease.js";

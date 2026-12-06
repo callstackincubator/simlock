@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PROTOCOL_VERSION_RANGE } from "../src/contract/index.js";
-import { NodeIpcTransport } from "../src/ports/index.js";
+import { NodeIpcTransport } from "../src/ports/link/index.js";
 import { SimlockWire, WireCallError } from "../src/simlock-client/wire.js";
 import type { FakeDriverRefusalReason } from "./fake-driver/types.js";
 import {

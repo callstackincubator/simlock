@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, NodeSqliteOpener } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../../ports/storage/index.js";
 import {
   androidFilesystem,
   androidSourceDataOwner,

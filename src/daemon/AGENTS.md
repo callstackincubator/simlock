@@ -17,7 +17,7 @@ Start and stop:
 
 - The socket claim comes before any write to `admin.token` and before converge. A daemon that lost the claim never touches `admin.token`.
 - `admin.token` is removed on stop before the endpoint is released, so an old shutdown cannot remove a replacement's credential.
-- A worker with real drivers takes the worker lock (`ports/worker-lock.ts`) before `discoverDrivers`, makes sure it holds it after the socket claim, and releases it after the drivers are disposed and on a failed start; substituted drivers and gateways never take it.
+- A worker with real drivers takes the worker lock (`ports/host/worker-lock.ts`) before `discoverDrivers`, makes sure it holds it after the socket claim, and releases it after the drivers are disposed and on a failed start; substituted drivers and gateways never take it.
 - On a worker, no request but `hello`, `status.get`, `daemon.stop` and `daemon.update` with `query` runs before converge ends. A gateway's dispatcher never parks.
 - `daemon.stop` is handled by the server, before the version and stopping gates. `daemon.update` skips only the version gate.
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.

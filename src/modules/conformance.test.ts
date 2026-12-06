@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { loadConfig } from "../core/index.js";
 import { optionalModules } from "../module-registry/index.js";
-import { FakeSystemStats, MemoryFilesystem, NoopLogger } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import {
   createModuleHost,
   type ModuleEndedLease,
