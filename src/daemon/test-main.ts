@@ -1,11 +1,10 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { FakeDirectoryAccessReader } from "../ports/host/index.js";
 import { FakeNpmCli } from "../ports/service/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -45,10 +44,8 @@ export async function start(
       dataDirectory: directory,
       drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
       deviceDataTables: fakeDeviceDataTables,
-      // why: on Windows the real reader would start PowerShell for every test daemon.
-      directoryAccess: new FakeDirectoryAccessReader({ user: "S-1-5-21-1-2-3-1001", entries: [] }),
+      ...hostFakes(),
       filesystem: new MemoryFilesystem(),
-      hostLoadProbe: null,
       logger,
       npm: noRegistry(),
       version: "1.2.3",
@@ -198,8 +195,7 @@ export async function startGateway(
   const clock = new FakeClock(1_000);
   const { started: daemon } = await startOnFreePort((port) =>
     startDaemon({
-      directoryAccess: fakeDirectoryAccess(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       clock,
       configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
       role: "gateway",

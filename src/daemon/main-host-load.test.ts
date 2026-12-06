@@ -1,4 +1,5 @@
 import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,6 +46,7 @@ async function startOnClock(overrides: Partial<StartDaemonOptions> = {}) {
     drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
     filesystem: new MemoryFilesystem(),
     hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+    processRunner: new NoProcessRunner(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
     version: "1.2.3",
     ...overrides,
@@ -86,6 +88,8 @@ describe("startDaemon host load", () => {
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
       directoryAccess: fakeDirectoryAccess(),
+      hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+      processRunner: new NoProcessRunner(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -237,6 +241,8 @@ describe("startDaemon host load", () => {
       await expect(
         startDaemon({
           directoryAccess: fakeDirectoryAccess(),
+          hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+          processRunner: new NoProcessRunner(),
           clock,
           configOverrides: STANDALONE_OFF,
           dataDirectory: directory,
@@ -271,8 +277,6 @@ describe("startDaemon in gateway mode host load", () => {
 
   const statusOf = async (daemon: DaemonServer) =>
     (await daemon.dispatch("status.get", {}, operator)) as Record<string, unknown>;
-  // why: three times the 5 s the Windows probe gives its page-file query.
-  const FIRST_REAL_READING_MS = 15_000;
 
   it("a gateway started with a probe answers status.get with the gateway machine's load from it", async () => {
     const probe = new FakeHostLoadProbe(COUNTERS);
@@ -292,6 +296,9 @@ describe("startDaemon in gateway mode host load", () => {
     const { started: daemon } = await startOnFreePort((port) =>
       startDaemon({
         directoryAccess: fakeDirectoryAccess(),
+        hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+        // why: the production probe asks the runner for memory (`sysctl`, PowerShell); this one starts nothing, so that part is left out and the test starts no process.
+        processRunner: new NoProcessRunner(),
         clock,
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         role: "gateway",
@@ -304,18 +311,11 @@ describe("startDaemon in gateway mode host load", () => {
     );
     runningDaemons.push(daemon);
 
-    // why: the first reading comes when the probe's slowest part ends: on Windows a PowerShell
-    // start, which the probe gives 5 s and then leaves memory out. Disk is the part every host's
-    // probe reads without a child process, so it is there whatever the query did.
+    // why: disk is the part every host's probe reads through its own `NodeFilesystem`, with no process.
     await expect
-      .poll(
-        async () => ((await statusOf(daemon)).load as { disk?: { totalBytes: number } })?.disk,
-        {
-          timeout: FIRST_REAL_READING_MS,
-        },
-      )
+      .poll(async () => ((await statusOf(daemon)).load as { disk?: { totalBytes: number } })?.disk)
       .toMatchObject({ totalBytes: expect.any(Number) });
-  }, 30_000);
+  });
 
   it("a gateway that lost the start race leaves no host load timer pending", async () => {
     const first = await startGateway({ hostLoadProbe: null });
@@ -325,6 +325,8 @@ describe("startDaemon in gateway mode host load", () => {
         startOnFreePort((port) =>
           startDaemon({
             directoryAccess: fakeDirectoryAccess(),
+            hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+            processRunner: new NoProcessRunner(),
             clock,
             configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
             role: "gateway",

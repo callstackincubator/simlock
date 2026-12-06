@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -72,8 +72,7 @@ describe("device.rotate", () => {
       }),
     ];
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         capabilities: { input: { enabled: options.inputModule } },
         ...(options.gateway === undefined ? {} : { gateway: options.gateway }),
@@ -607,8 +606,7 @@ describe("device.rotate", () => {
       directories.push(gatewayDirectory);
       const { port: gatewayPort, started: gateway } = await startOnFreePort(async (gatewayPort) =>
         startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port: gatewayPort } },
           dataDirectory: gatewayDirectory,
           filesystem: new MemoryFilesystem(),

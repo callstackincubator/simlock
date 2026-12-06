@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,6 +14,7 @@ import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon } from "./main.js";
@@ -187,10 +188,12 @@ describe("the session path", () => {
     });
     const { port, started } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
+        // why: `device.exec` runs a real child process on this worker; with fseventsd off below, it is the only one.
+        processRunner: new NodeProcessRunner(),
         ...(clock === undefined ? {} : { clock }),
         configOverrides: {
+          capabilities: { fseventsd: { enabled: false } },
           // why: the default capacity derives from the host's CPUs, and a 4-CPU runner allows one Android device while this file holds two leases at once.
           capacity: { config: { maxRunning: 4 }, strategy: "fixed" },
           http: {

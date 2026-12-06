@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { queryState } from "./test-main-state.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -97,8 +97,7 @@ describe("startDaemon state.db", () => {
           dataDirectory: directory,
           deviceDataTables: fakeDeviceDataTables,
           drivers: [],
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           npm: noRegistry(),
           version: "1.2.3",
         } as StartDaemonOptions),

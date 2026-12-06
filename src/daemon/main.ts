@@ -549,7 +549,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner: options.processRunner,
+        })
       : options.hostLoadProbe;
   const hostLoad =
     hostLoadProbe === null

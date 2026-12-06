@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,8 +64,7 @@ function gatewayOptions(
     role: "gateway",
     dataDirectory: directory,
     filesystem: new MemoryFilesystem(),
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink }),
     optionalModules: modules,
     version: "1.2.3",
@@ -137,8 +136,7 @@ async function joinWorker(
       new FakeDriver({ availableOsVersions: ["26.5"], clock: gateway.clock, platform: "ios" }),
     ],
     filesystem: new MemoryFilesystem(),
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     optionalModules: modules,
     deviceDataTables: fakeDeviceDataTables,
     version: "1.2.3",

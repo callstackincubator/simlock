@@ -1,7 +1,7 @@
 import { cpus, freemem, totalmem } from "node:os";
 
 import { type Filesystem, NodeFilesystem } from "../filesystem/index.js";
-import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import type { ProcessRunner } from "../process/index.js";
 
 export type MemoryPressure = "normal" | "warn" | "critical";
 
@@ -451,6 +451,8 @@ export class FakeHostLoadProbe implements HostLoadProbe {
 export interface ProductionHostLoadProbeOptions {
   readonly platform: NodeJS.Platform;
   readonly dataDirectory: string;
+  /** why: the macOS and Windows probes read memory through it; the daemon passes its own. */
+  readonly processRunner: ProcessRunner;
 }
 
 export function productionHostLoadProbe(options: ProductionHostLoadProbeOptions): HostLoadProbe {
@@ -460,7 +462,7 @@ export function productionHostLoadProbe(options: ProductionHostLoadProbeOptions)
       cpus,
       dataDirectory: options.dataDirectory,
       filesystem,
-      processRunner: new NodeProcessRunner(),
+      processRunner: options.processRunner,
     });
   }
   if (options.platform === "win32") {
@@ -470,7 +472,7 @@ export function productionHostLoadProbe(options: ProductionHostLoadProbeOptions)
       filesystem,
       freemem,
       now: () => Date.now(),
-      processRunner: new NodeProcessRunner(),
+      processRunner: options.processRunner,
       totalmem,
     });
   }

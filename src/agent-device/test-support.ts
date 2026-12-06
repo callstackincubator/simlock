@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -178,8 +178,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const launch = (port: number) =>
     startDaemon({
       clock,
-      directoryAccess: fakeDirectoryAccess(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       configOverrides: {
         ...(options.enabled === "unset"
           ? {}

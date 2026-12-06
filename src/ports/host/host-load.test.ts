@@ -714,35 +714,47 @@ describe("NodeFilesystem.diskSpace", () => {
 });
 
 describe("productionHostLoadProbe", () => {
+  // why: these probes are built and, on Linux, read; none of them runs a command.
+  const NO_RUNNER = new ScriptedProcessRunner([]);
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   it("builds the macOS probe on darwin, the Windows probe on win32 and the Linux probe elsewhere", () => {
-    expect(productionHostLoadProbe({ dataDirectory: tmpdir(), platform: "win32" })).toBeInstanceOf(
-      WindowsHostLoadProbe,
-    );
-    expect(productionHostLoadProbe({ dataDirectory: tmpdir(), platform: "darwin" })).toBeInstanceOf(
-      DarwinHostLoadProbe,
-    );
+    expect(
+      productionHostLoadProbe({
+        dataDirectory: tmpdir(),
+        platform: "win32",
+        processRunner: NO_RUNNER,
+      }),
+    ).toBeInstanceOf(WindowsHostLoadProbe);
+    expect(
+      productionHostLoadProbe({
+        dataDirectory: tmpdir(),
+        platform: "darwin",
+        processRunner: NO_RUNNER,
+      }),
+    ).toBeInstanceOf(DarwinHostLoadProbe);
     for (const platform of ["linux", "freebsd"] as const) {
-      expect(productionHostLoadProbe({ dataDirectory: tmpdir(), platform })).toBeInstanceOf(
-        LinuxHostLoadProbe,
-      );
+      expect(
+        productionHostLoadProbe({ dataDirectory: tmpdir(), platform, processRunner: NO_RUNNER }),
+      ).toBeInstanceOf(LinuxHostLoadProbe);
     }
   });
 
-  it("gives the macOS probe a NodeProcessRunner of its own, which runs sysctl", async () => {
-    const run = vi
-      .spyOn(NodeProcessRunner.prototype, "run")
-      .mockResolvedValue({ code: 0, stderr: "", stdout: sysctlOutput() });
+  it("hands the macOS probe the process runner it is given, which runs sysctl", async () => {
+    const processRunner = sysctlRunner(sysctlOutput());
 
     const counters = await productionHostLoadProbe({
       dataDirectory: tmpdir(),
       platform: "darwin",
+      processRunner,
     }).read();
 
-    expect(run).toHaveBeenCalledWith("sysctl", SYSCTL_ARGS, expect.anything());
+    expect(processRunner.calls.map(({ args, command }) => [command, args])).toEqual([
+      ["sysctl", SYSCTL_ARGS],
+    ]);
     expect(counters.memory?.totalBytes).toBe(MEMSIZE);
   });
 
@@ -757,6 +769,7 @@ describe("productionHostLoadProbe", () => {
     const counters = await productionHostLoadProbe({
       dataDirectory: tmpdir(),
       platform: "linux",
+      processRunner: NO_RUNNER,
     }).read();
 
     expect(counters.cpu).toStrictEqual({ busyTime: 20, cores: 3, limited: false, totalTime: 100 });
@@ -774,7 +787,11 @@ describe("productionHostLoadProbe", () => {
       if (path === "/proc/stat") return "cpu  10 0 10 80 0 0 0 0 0 0\n";
       throw new Error("ENOENT");
     });
-    const probe = productionHostLoadProbe({ dataDirectory: tmpdir(), platform: "linux" });
+    const probe = productionHostLoadProbe({
+      dataDirectory: tmpdir(),
+      platform: "linux",
+      processRunner: NO_RUNNER,
+    });
 
     hrtime.mockReturnValue(5_000_000_000n);
     const first = await probe.read();
@@ -796,6 +813,7 @@ describe("productionHostLoadProbe", () => {
       const counters = await productionHostLoadProbe({
         dataDirectory: tmpdir(),
         platform: "linux",
+        processRunner: NO_RUNNER,
       }).read();
 
       expect(counters.cpu?.cores).toBeGreaterThan(0);

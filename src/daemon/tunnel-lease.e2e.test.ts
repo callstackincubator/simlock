@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,8 +128,7 @@ describe("a lease's tunnel socket", () => {
     directories.push(path);
     const { port, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { tunnel: { enabled } },
           http: { enabled: true, host: "127.0.0.1", port },
@@ -183,8 +182,7 @@ describe("a lease's tunnel socket", () => {
     const clock = options.clock === undefined ? {} : { clock: options.clock };
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         ...clock,
         configOverrides: {
           capabilities: { input, tunnel: { enabled: options.gatewayTunnel } },
@@ -202,8 +200,7 @@ describe("a lease's tunnel socket", () => {
       .secret;
     const deviceTcp = new FakeDeviceTcp();
     const worker = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       ...clock,
       configOverrides: {
         capabilities: { input, tunnel: { enabled: options.workerTunnel } },
@@ -558,8 +555,7 @@ describe("a lease's tunnel socket", () => {
       directories.push(path);
       const start = async (deviceTcp: FakeDeviceTcp): Promise<DaemonServer> =>
         await startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           configOverrides: {
             http: { enabled: false },
             // why: the pool keeps the device warm after its lease ends, and the last start sweeps it idle.

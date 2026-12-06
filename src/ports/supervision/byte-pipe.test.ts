@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { allowRealProcesses } from "../../test-support/real-processes.js";
 import { NodeBytePipeLauncher } from "./index.js";
+
+// why: the launcher pipes a real child process, which is what these tests start.
+allowRealProcesses();
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
