@@ -621,7 +621,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     return (address !== undefined && this.#claimed(address)) || keyHeld;
   }
 
-  // why: a request's signal follows its caller's only while the request lives, so a garbage collection of an unanswered one would lose the caller's abort; a real fetch keeps its request alive.
+  // why: a request's signal follows its caller's only while the request lives, so a garbage collection of an unanswered one would lose the caller's abort; the production upstream (`host/upstream.ts`) keeps each request until it settles, so the fake holds it the same way.
   async #untilAborted(request: Request): Promise<void> {
     this.#hung.add(request);
     try {

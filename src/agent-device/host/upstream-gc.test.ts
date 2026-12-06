@@ -63,6 +63,7 @@ const signals = [
   },
 ];
 
+// why: the claim spans `lease-end.ts` and the upstream through a real socket and a forced collection, which no module surface can force, and `host/` has no index.
 describe("sendRpc through the production upstream's globalThis.fetch", () => {
   it.each(signals.flatMap((shape) => [false, true].map((collect) => ({ ...shape, collect }))))(
     "a call agent-device never answers ends when $caller aborts (garbage collection while it waits: $collect)",
