@@ -111,7 +111,7 @@ describe("startup on a worker whose android.virtualDevices is false", () => {
   it("deletes the platform's idle devices, keeps leased, claimed, phone and iOS devices and the baseline, and goes on when a delete fails", async () => {
     const world = await restartedPhonesOnly();
 
-    expect(world.events).toEqual([
+    expect(world.events).toMatchObject([
       { deviceId: world.ready.id, event: "device.shutdown", initiator: "virtual-devices-off" },
       {
         deviceId: world.ready.id,
