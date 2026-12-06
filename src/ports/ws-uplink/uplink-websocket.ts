@@ -1,5 +1,5 @@
 /**
- * why: The WebSocket adapters behind the uplink port (`./uplink.ts`) -- imports `ws` statically,
+ * why: The WebSocket adapters behind the uplink port (`../link/uplink.ts`) -- imports `ws` statically,
  * kept out of the ports barrel so processes that never open an uplink (the CLI, the MCP
  * server) never load it.
  *

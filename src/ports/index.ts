@@ -59,8 +59,8 @@ export type { SessionConnection, SessionOutcome } from "./link/index.js";
 export { type Clock, FakeClock, setTimerAt, SystemClock, type TimerHandle } from "./clock/index.js";
 /**
  * why: ADR 0005 §33's uplink port and its in-memory adapter. The WebSocket adapters are
- * deliberately *not* re-exported here: they live in `./uplink-websocket.js`, which imports `ws`
- * statically, and only the daemon entrypoint needs them. `websocket-client.ts` (re-exported)
+ * deliberately *not* re-exported here: they live in `./ws-uplink/uplink-websocket.js`, which imports `ws`
+ * statically, and only the daemon entrypoint needs them. `net/websocket-client.ts` (re-exported)
  * loads `ws` with `import()` on its first `connect`, so only `simlock tunnel` loads it in the
  * CLI; the MCP server never does.
  */

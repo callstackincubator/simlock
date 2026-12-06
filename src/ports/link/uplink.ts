@@ -25,7 +25,7 @@
  * hands out the connection a client will drive.
  *
  * This module holds the port and its in-memory adapter only. The WebSocket adapters live in
- * `./uplink-websocket.ts`, which is the one file that imports `ws` -- kept out of the ports
+ * `../ws-uplink/uplink-websocket.ts`, which is the one file that imports `ws` -- kept out of the ports
  * barrel so the CLI and the MCP server, which never open an uplink, never load it.
  */
 import { subscribeListener, type IpcConnection } from "./ipc.js";
