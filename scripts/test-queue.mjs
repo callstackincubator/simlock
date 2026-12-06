@@ -104,6 +104,15 @@ function read(file) {
   }
 }
 
+// why: nothing here depends on a removal: a file left behind is a dead run's to the next run, and a throw on the way out would replace the program's exit code.
+function remove(file) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    return;
+  }
+}
+
 // why: a lock that is not JSON with these three fields names no holder, and is nobody's.
 function owner(text) {
   try {
@@ -154,7 +163,7 @@ function removeLeftovers() {
   const beside = `${basename(lock)}.`;
   for (const name of readdirSync(folder).filter((entry) => entry.startsWith(beside))) {
     const left = owner(read(join(folder, name)) ?? "");
-    if (left !== undefined && !alive(left.pid)) rmSync(join(folder, name), { force: true });
+    if (left !== undefined && !alive(left.pid)) remove(join(folder, name));
   }
 }
 
@@ -170,7 +179,7 @@ function inherit(seen, holder, claim) {
   } catch {
     // why: an heir killed between its link and its rename would keep every later run out.
     const other = owner(read(heir) ?? "");
-    if (other !== undefined && !alive(other.pid)) rmSync(heir, { force: true });
+    if (other !== undefined && !alive(other.pid)) remove(heir);
     return false;
   }
   try {
@@ -180,7 +189,7 @@ function inherit(seen, holder, claim) {
   } catch {
     return false;
   } finally {
-    rmSync(heir, { force: true });
+    remove(heir);
   }
   console.error(
     holder === undefined
@@ -247,8 +256,8 @@ async function take() {
   let held = false;
   // why: process.exit skips every finally block, and the lock is freed on any way out but a kill.
   process.on("exit", () => {
-    rmSync(claim, { force: true });
-    if (held && read(lock) === mine) rmSync(lock, { force: true });
+    remove(claim);
+    if (held && read(lock) === mine) remove(lock);
   });
   writeFileSync(claim, mine, { mode: 0o600 });
   const wait = waiting();
