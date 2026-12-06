@@ -404,7 +404,7 @@ export async function advance(rig: Rig, ms: number, step = 5_000): Promise<void>
     for (const member of rig.members) if (member.clock !== rig.clock) member.clock.advance(by);
     await sleep(15);
     // why: a worker slower than the pause is read again on the next step, and two missed reads in a row close its link (#2143).
-    await Promise.race([workerRefreshesSettled(), sleep(5_000)]);
+    await workerRefreshesSettled(1_000);
   }
 }
 

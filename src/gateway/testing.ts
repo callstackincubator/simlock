@@ -11,7 +11,25 @@ WorkerLink.prototype.refresh = function (this: WorkerLink, ...args: Parameters<t
   return running;
 };
 
-// why: loops because a refresh that finishes can queue a follow-up that starts while this waits.
-export async function workerRefreshesSettled(): Promise<void> {
-  while (inFlight.size > 0) await Promise.allSettled(inFlight);
+const abandoned = new WeakSet<Promise<void>>();
+
+// why: loops because a refresh that finishes can queue a follow-up that starts while this waits. A refresh still running after `graceMs` is waiting on something the fake clock must move (a slow catalog read), so it is not waited for again: waiting each step would cost the grace every step.
+export async function workerRefreshesSettled(graceMs: number): Promise<void> {
+  const deadline = Date.now() + graceMs;
+  for (;;) {
+    const pending = [...inFlight].filter((running) => !abandoned.has(running));
+    if (pending.length === 0) return;
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      for (const running of pending) abandoned.add(running);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, left);
+      void Promise.allSettled(pending).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
 }
