@@ -65,6 +65,11 @@ each measured on this repo:
 - `.ts` files parse as `ts` and `.tsx` as `tsx`; a JSX kind in a `ts` rule
   is an error.
 
+A shape that is a rule of this repository is a file under
+`.agents/test-shapes/`, which the test lint runs (the header of
+`.agents/scripts/test-shapes.mjs`); `src/test-shapes.test.ts` holds a
+fixture for each.
+
 ## Checks agents never run
 
 Hooks and CI run these. Never run them by hand, and never the tools behind
@@ -81,7 +86,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
+  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
