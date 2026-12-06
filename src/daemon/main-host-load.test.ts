@@ -311,7 +311,7 @@ describe("startDaemon in gateway mode host load", () => {
     );
     runningDaemons.push(daemon);
 
-    // why: disk is the part every host's probe reads from the daemon's filesystem, with no process.
+    // why: disk is the part every host's probe reads through its own `NodeFilesystem`, with no process.
     await expect
       .poll(async () => ((await statusOf(daemon)).load as { disk?: { totalBytes: number } })?.disk)
       .toMatchObject({ totalBytes: expect.any(Number) });
