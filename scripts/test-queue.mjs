@@ -106,17 +106,17 @@ function read(file) {
 
 // why: a lock that is not JSON with these three fields names no holder, and is nobody's.
 function owner(text) {
-  let parsed;
   try {
-    parsed = JSON.parse(text);
+    const { folder, pid, startedAt } = JSON.parse(text);
+    const whole =
+      Number.isInteger(pid) &&
+      pid > 0 &&
+      typeof folder === "string" &&
+      typeof startedAt === "string";
+    return whole ? { folder, pid, startedAt } : undefined;
   } catch {
     return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null) return undefined;
-  const { folder, pid, startedAt } = parsed;
-  if (!Number.isInteger(pid) || pid < 1) return undefined;
-  if (typeof folder !== "string" || typeof startedAt !== "string") return undefined;
-  return { folder, pid, startedAt };
 }
 
 function alive(pid) {
@@ -147,18 +147,14 @@ function folderProblem(folder) {
 }
 
 // why: a run killed outright leaves its claim, or its mark as the heir of a dead holder's lock;
-// one whose pid is gone is nobody's. A claim is judged by the pid in its name, because a run
-// writes it after creating it; a mark is a link to a finished claim, so its content names its run.
+// one whose pid is gone is nobody's. A file that names no run stays: a claim is empty for an
+// instant while its run writes it.
 function removeLeftovers() {
   const folder = dirname(lock);
-  const prefix = basename(lock);
-  for (const name of readdirSync(folder)) {
-    const [, kind, claimant] =
-      /^\.(claim|heir)-(\d*)/.exec(name.startsWith(prefix) ? name.slice(prefix.length) : "") ?? [];
-    if (kind === undefined) continue;
-    const file = join(folder, name);
-    const pid = kind === "claim" ? Number(claimant) : owner(read(file) ?? "")?.pid;
-    if (pid !== undefined && !alive(pid)) rmSync(file, { force: true });
+  const beside = `${basename(lock)}.`;
+  for (const name of readdirSync(folder).filter((entry) => entry.startsWith(beside))) {
+    const left = owner(read(join(folder, name)) ?? "");
+    if (left !== undefined && !alive(left.pid)) rmSync(join(folder, name), { force: true });
   }
 }
 
@@ -194,6 +190,50 @@ function inherit(seen, holder, claim) {
   return true;
 }
 
+function link(claim) {
+  try {
+    linkSync(claim, lock);
+    return true;
+  } catch (error) {
+    // why: Windows keeps the name of a deleted file while another run still has it open, and refuses the link with one of these until it is closed.
+    const pending = process.platform === "win32" && WINDOWS_PENDING.includes(error.code);
+    if (error.code !== "EEXIST" && !pending) throw error;
+    return false;
+  }
+}
+
+// why: a lock that cannot be read was freed between the link and the read, or is being deleted: neither running nor dead, and the next look decides.
+function look() {
+  const seen = read(lock);
+  const holder = seen === undefined ? undefined : owner(seen);
+  const running = holder !== undefined && alive(holder.pid);
+  return { seen, holder, running, dead: seen !== undefined && !running };
+}
+
+function waiting() {
+  const started = Date.now();
+  let reported;
+  return (holder, running) => {
+    const waited = Date.now() - started;
+    const who =
+      holder === undefined
+        ? "a lock that names no holder"
+        : `pid ${holder.pid} in ${holder.folder} (running since ${holder.startedAt})`;
+    const seconds = `${Math.round(waited / 1000)} s`;
+    // why: a lock with no live holder, which another run is taking over or deleting, is waited for in silence, and is bounded all the same.
+    if (waited >= waitMs && (!running || reported !== undefined)) {
+      fail(
+        BUSY,
+        `gave up after ${seconds} waiting for ${who}; nothing ran. Run it again when that run has ended. If no test run holds it, delete ${lock}. SIMLOCK_TEST_QUEUE_WAIT_MS sets how long to wait.`,
+      );
+    }
+    if (running && (reported === undefined || waited - reported >= reportMs)) {
+      console.error(`test queue: waiting for ${who}, waited ${seconds}`);
+      reported = waited;
+    }
+  };
+}
+
 async function take() {
   const problem = folderProblem(dirname(lock));
   if (problem !== undefined) throw new Error(problem);
@@ -211,46 +251,14 @@ async function take() {
     if (held && read(lock) === mine) rmSync(lock, { force: true });
   });
   writeFileSync(claim, mine, { mode: 0o600 });
-  const started = Date.now();
-  let reported;
-  for (;;) {
-    try {
-      linkSync(claim, lock);
-      held = true;
-      return;
-    } catch (error) {
-      // why: Windows keeps the name of a deleted file while another run still has it open, and refuses the link with one of these until it is closed.
-      const pending = process.platform === "win32" && WINDOWS_PENDING.includes(error.code);
-      if (error.code !== "EEXIST" && !pending) throw error;
-    }
-    // why: a lock that cannot be read was freed between the link and the read, or is being deleted; the next look decides.
-    const seen = read(lock);
-    const holder = seen === undefined ? undefined : owner(seen);
-    const dead = seen !== undefined && (holder === undefined || !alive(holder.pid));
-    if (dead && inherit(seen, holder, claim)) {
-      held = true;
-      return;
-    }
-    const waited = Date.now() - started;
-    const who =
-      holder === undefined
-        ? "a lock that names no holder"
-        : `pid ${holder.pid} in ${holder.folder} (running since ${holder.startedAt})`;
-    const seconds = `${Math.round(waited / 1000)} s`;
-    const running = holder !== undefined && !dead;
-    // why: a lock with no live holder, which another run is taking over or deleting, is waited for in silence, and is bounded all the same.
-    if (waited >= waitMs && (!running || reported !== undefined)) {
-      fail(
-        BUSY,
-        `gave up after ${seconds} waiting for ${who}; nothing ran. Run it again when that run has ended. If no test run holds it, delete ${lock}. SIMLOCK_TEST_QUEUE_WAIT_MS sets how long to wait.`,
-      );
-    }
-    if (running && (reported === undefined || waited - reported >= reportMs)) {
-      console.error(`test queue: waiting for ${who}, waited ${seconds}`);
-      reported = waited;
-    }
+  const wait = waiting();
+  while (!link(claim)) {
+    const { seen, holder, running, dead } = look();
+    if (dead && inherit(seen, holder, claim)) break;
+    wait(holder, running);
     await sleep(pollMs);
   }
+  held = true;
 }
 
 if (queued) {
