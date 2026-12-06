@@ -68,13 +68,23 @@ function saysSo(file: string): boolean {
   return said;
 }
 
-// why: the agent-device SDK asks the kernel once whether this Mac runs Apple silicon, from code
-// of its own that no option of ours reaches.
-function isDependencyProbe(command: string, args: unknown): boolean {
+// why: the agent-device proxy asks the kernel whether this Mac runs Apple silicon when it answers
+// `/health`, from code of its own that no option of ours reaches. It catches a failed start and
+// takes Node's own `process.arch`, so the guard fails the start for it here and starts nothing.
+function isArm64Probe(command: string, args: unknown): boolean {
   return (
     basename(command) === "sysctl" &&
     Array.isArray(args) &&
     args.join(" ") === "-n hw.optional.arm64"
+  );
+}
+
+function arm64ProbeAnswer(command: string): Error {
+  return Object.assign(
+    new Error(
+      `\`${command} -n hw.optional.arm64\` is not started in tests; Node's arch stands for it.`,
+    ),
+    { code: "ENOENT" },
   );
 }
 
@@ -107,7 +117,8 @@ if (!installed) {
     if (real === undefined) continue;
     target[name] = function (this: unknown, ...args: unknown[]): unknown {
       const command = String(args[0]);
-      if (!calledFromTestCode() && !saysSo(testFile()) && !isDependencyProbe(command, args[1])) {
+      if (isArm64Probe(command, args[1])) throw arm64ProbeAnswer(command);
+      if (!calledFromTestCode() && !saysSo(testFile())) {
         const error = refuse(command);
         // why: the caller may catch the throw and go on with a fallback, so the test is also
         // failed by name once it ends.

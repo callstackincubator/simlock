@@ -17,8 +17,23 @@ const PRODUCT = [
   "export function hostVersion(): string {",
   '  return execFileSync(process.execPath, ["-e", "process.stdout.write(\'1\')"], { encoding: "utf8" });',
   "}",
+  "export function appleSilicon(): string {",
+  '  return execFileSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" });',
+  "}",
   "",
 ].join("\n");
+
+// why: the agent-device proxy's arm64 probe, answered by the guard with a failed start whether or not the file asks for real processes; a real `sysctl` would print, or fail with another message.
+const probing = (name: string, before: string) =>
+  [
+    'import { expect, it } from "vitest";',
+    'import { appleSilicon } from "./product.js";',
+    before,
+    `it("${name}", () => {`,
+    '  expect(appleSilicon).toThrow("is not started in tests");',
+    "});",
+    "",
+  ].join("\n");
 
 const swallowing = (name: string, before: string) =>
   [
@@ -40,6 +55,11 @@ const FILES = {
   "stray.test.ts": swallowing("stray", ""),
   "asks.test.ts": swallowing(
     "asks",
+    `import { allowRealProcesses } from ${JSON.stringify(GUARD)};\nallowRealProcesses();`,
+  ),
+  "probe.test.ts": probing("probe", ""),
+  "probe-asks.test.ts": probing(
+    "probe-asks",
     `import { allowRealProcesses } from ${JSON.stringify(GUARD)};\nallowRealProcesses();`,
   ),
   "own.test.ts": [
@@ -67,7 +87,7 @@ const FILES = {
 };
 
 describe("the real-process guard of the unit lane", () => {
-  it("fails, by name, a test in which product code starts a process the test file did not ask for, even when the caller swallows the refusal; a file that asks, and test code that starts one itself (a test helper's included), pass", async () => {
+  it("fails, by name, a test in which product code starts a process the test file did not ask for, even when the caller swallows the refusal; a file that asks, and test code that starts one itself (a test helper's included), pass; the agent-device proxy's arm64 `sysctl` fails to start in every file, asking or not, and fails no test", async () => {
     const dir = mkdtempSync(join(tmpdir(), "real-processes-"));
     try {
       writeFileSync(join(dir, "package.json"), '{"type":"module"}');
@@ -99,8 +119,17 @@ describe("the real-process guard of the unit lane", () => {
         asks: outcomes["asks"]?.status,
         helper: outcomes["helper"]?.status,
         own: outcomes["own"]?.status,
+        probe: outcomes["probe"]?.status,
+        probeAsks: outcomes["probe-asks"]?.status,
         stray: outcomes["stray"]?.status,
-      }).toEqual({ asks: "passed", helper: "passed", own: "passed", stray: "failed" });
+      }).toEqual({
+        asks: "passed",
+        helper: "passed",
+        own: "passed",
+        probe: "passed",
+        probeAsks: "passed",
+        stray: "failed",
+      });
       expect(outcomes["stray"]?.failureMessages.join("\n")).toContain(
         "which does not ask for one. A daemon a test starts takes `...hostFakes()`",
       );

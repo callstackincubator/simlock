@@ -253,7 +253,11 @@ export async function composeWorker(
   void hostFacts.refresh();
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner,
+        })
       : options.hostLoadProbe;
   const memoryPressure =
     hostLoadProbe === null
