@@ -2,7 +2,7 @@ import { fakeDirectoryAccess } from "../test-support/directory-access.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
@@ -15,14 +15,13 @@ import { removeDirectory } from "../test-support/remove-directory.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 import type { AgentDeviceUpstream } from "./host/upstream.js";
 
-// why: the edge tests and the baseline tests share one daemon rig; its daemons and data directories are cleaned after each test of whichever file imports it.
-afterEach(async () => {
-  await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
-  await Promise.all(temporaryDirectories.splice(0).map((path) => removeDirectory(path)));
-});
-
 const runningDaemons: DaemonServer[] = [];
 const temporaryDirectories: string[] = [];
+
+async function cleanUp(): Promise<void> {
+  await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
+  await Promise.all(temporaryDirectories.splice(0).map((path) => removeDirectory(path)));
+}
 
 export const secrets = {
   one: "slk_test_agent_one",
@@ -157,6 +156,10 @@ function leaseTimings(options: Pick<SetUpOptions, "endWaitMs" | "idleAfterMs">):
 }
 
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
+  // why: the edge tests and the baseline tests share one daemon rig; its daemons and data
+  // directories are cleaned when the test that set it up ends. A hook this file registered when it
+  // loads would reach only the first test file of a worker that shares it between files.
+  onTestFinished(cleanUp);
   const directory = await mkdtemp(join(tmpdir(), "simlock-agent-device-edge-"));
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);

@@ -318,6 +318,17 @@ the tool's docs alone.
   changes no wire shape (a refactor, a client-only error code) carries the
   commit trailer `Protocol-bump: none (<reason>)`.
 
+- **Two unit groups.** `vitest.unit.config.ts` is the `unit` project. A
+  file that calls `vi.mock` or `vi.doMock` runs in a worker of its own;
+  every other unit test file shares its worker with other files, so a
+  module it loads is not loaded again for the next file. `--project unit`
+  runs both groups, `--project 'unit (shared)'` or `'unit (isolated)'` one.
+  Between files vitest restores spies and module mocks, and
+  `src/test-support/shared-worker.ts` puts back fake timers, stubbed
+  globals and environment variables. State a helper module keeps outlives
+  the file; a helper registers no hook when it loads
+  (`src/unit-lane.test.ts`).
+
 ## Review measurement
 
 Every prompt a delivery stage or review lens is started with begins with
