@@ -16,7 +16,3 @@ Does: test-only helpers shared across modules; excluded from the build.
   starts no process; `src/daemon/test-daemons-host-readers.test.ts` fails a start that names
   neither it nor each port. A test that runs a real command passes `processRunner` after the
   spread and turns `capabilities.fseventsd` off.
-- `real-processes.ts` is a setup file of the unit and console DOM lanes. It refuses a process that
-  product code starts in a test file naming neither `NodeProcessRunner` nor
-  `allowRealProcesses()`, and fails that test by name. Test code that calls `node:child_process`
-  itself is let through.

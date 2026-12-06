@@ -50,10 +50,24 @@ const FILES = {
     "});",
     "",
   ].join("\n"),
+  // why: a test helper that starts a process for its test, whose file names no `node:child_process`, so only the guard's test-code rule lets it through.
+  "test-spawn.ts": [
+    'import { spawnSync } from "node:child_process";',
+    'export const spawnNode = (): number | null => spawnSync(process.execPath, ["-e", ""]).status;',
+    "",
+  ].join("\n"),
+  "helper.test.ts": [
+    'import { expect, it } from "vitest";',
+    'import { spawnNode } from "./test-spawn.js";',
+    'it("helper", () => {',
+    "  expect(spawnNode()).toBe(0);",
+    "});",
+    "",
+  ].join("\n"),
 };
 
 describe("the real-process guard of the unit lane", () => {
-  it("fails, by name, a test in which product code starts a process the test file did not ask for, even when the caller swallows the refusal; a file that asks, and test code that starts one itself, pass", async () => {
+  it("fails, by name, a test in which product code starts a process the test file did not ask for, even when the caller swallows the refusal; a file that asks, and test code that starts one itself (a test helper's included), pass", async () => {
     const dir = mkdtempSync(join(tmpdir(), "real-processes-"));
     try {
       writeFileSync(join(dir, "package.json"), '{"type":"module"}');
@@ -83,9 +97,10 @@ describe("the real-process guard of the unit lane", () => {
 
       expect({
         asks: outcomes["asks"]?.status,
+        helper: outcomes["helper"]?.status,
         own: outcomes["own"]?.status,
         stray: outcomes["stray"]?.status,
-      }).toEqual({ asks: "passed", own: "passed", stray: "failed" });
+      }).toEqual({ asks: "passed", helper: "passed", own: "passed", stray: "failed" });
       expect(outcomes["stray"]?.failureMessages.join("\n")).toContain(
         "which does not ask for one. A daemon a test starts takes `...hostFakes()`",
       );
