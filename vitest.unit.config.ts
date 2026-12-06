@@ -11,22 +11,15 @@ const MOCKS_A_MODULE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(/;
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 
-function findTestFiles(dir: string): string[] {
-  if (!existsSync(`${ROOT}${dir}`)) return [];
-  return readdirSync(`${ROOT}${dir}`, { withFileTypes: true }).flatMap((entry) => {
-    const path = `${dir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      return entry.name === "node_modules" || entry.name === "dist" ? [] : findTestFiles(path);
-    }
-    return /\.test\.tsx?$/.test(entry.name) ? [path] : [];
-  });
-}
-
-const packages = existsSync(`${ROOT}packages`)
-  ? readdirSync(`${ROOT}packages`, { withFileTypes: true }).filter((entry) => entry.isDirectory())
-  : [];
-const isolatedFiles = ["src", "ui", ...packages.map((entry) => `packages/${entry.name}/src`)]
-  .flatMap(findTestFiles)
+const packages = existsSync(`${ROOT}packages`) ? readdirSync(`${ROOT}packages`) : [];
+const isolatedFiles = ["src", "ui", ...packages.map((name) => `packages/${name}/src`)]
+  .filter((dir) => existsSync(`${ROOT}${dir}`))
+  .flatMap((dir) =>
+    readdirSync(`${ROOT}${dir}`, { recursive: true, encoding: "utf8" }).map(
+      (path) => `${dir}/${path.replaceAll("\\", "/")}`,
+    ),
+  )
+  .filter((file) => /\.test\.tsx?$/.test(file) && !file.includes("/node_modules/"))
   .filter((file) => MOCKS_A_MODULE.test(readFileSync(`${ROOT}${file}`, "utf8")));
 
 // why: `--project unit` matches this config's name, so it runs both groups, and a named file
