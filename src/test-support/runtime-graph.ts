@@ -48,7 +48,9 @@ export type Edge = { to: string; kind: "import" | "reexport" | "dynamic"; names:
 
 export type GraphFile = {
   path: string;
-  kind: "test" | "code";
+  /** why: `other` is a file whose name says test but that no test project runs (a timing file);
+   * `support` is test-only help. Only `test` and `code` count in the figures. */
+  kind: "test" | "support" | "code" | "other";
   edges: Edge[];
   /** why: runtime names the file exports itself, and the files it re-exports every name of. */
   values: string[];
@@ -60,7 +62,19 @@ export type RuntimeGraph = {
   failures: string[];
 };
 
-const TEST_FILE = /\.test\.tsx?$/;
+const DEFAULT_TEST_FILE = /\.test\.tsx?$/;
+const TEST_NAMED = /\.(?:test|spec)\./;
+const SUPPORT_NAMED = /^(?:test-.*\.tsx?|testing\.ts)$/;
+
+function kindOf(path: string, isTestFile: (path: string) => boolean): GraphFile["kind"] {
+  if (isTestFile(path)) return "test";
+  if (TEST_NAMED.test(posix.basename(path))) return "other";
+  const support =
+    SUPPORT_NAMED.test(posix.basename(path)) ||
+    path.startsWith("src/test-support/") ||
+    path.startsWith("ui/src/test/");
+  return support ? "support" : "code";
+}
 
 type Resolution = { to: string } | "not-code" | "missing";
 
@@ -194,8 +208,9 @@ export type GraphOptions = { isTestFile?: (path: string) => boolean };
 export function readRuntimeGraph(
   files: readonly string[],
   read: (file: string) => string,
-  _options: GraphOptions = {},
+  options: GraphOptions = {},
 ): RuntimeGraph {
+  const isTestFile = options.isTestFile ?? ((path: string) => DEFAULT_TEST_FILE.test(path));
   const ts = loadTypescript();
   const known = new Set(files);
   const parsed = new Map<string, GraphFile>();
@@ -203,7 +218,7 @@ export function readRuntimeGraph(
   for (const file of files) {
     const { failures: found, ...contents } = readFile(file, read(file), known, ts);
     failures.push(...found);
-    parsed.set(file, { ...contents, kind: TEST_FILE.test(file) ? "test" : "code" });
+    parsed.set(file, { ...contents, kind: kindOf(file, isTestFile) });
   }
   return { files: parsed, failures };
 }
@@ -285,6 +300,32 @@ export function moduleFigures(graph: RuntimeGraph): ModuleFigure[] {
   return [...imports].sort().map(([module, found]) => ({ module, imports: [...found].sort() }));
 }
 
-export function reachPercent(_graph: RuntimeGraph): number {
-  return 0;
+/** why: a test run loads the file it names and, through every edge, everything behind it. */
+function closure(graph: RuntimeGraph, start: string): Set<string> {
+  const reached = new Set([start]);
+  const queue = [start];
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    for (const edge of graph.files.get(next)?.edges ?? []) {
+      if (reached.has(edge.to)) continue;
+      reached.add(edge.to);
+      queue.push(edge.to);
+    }
+  }
+  return reached;
+}
+
+/** why: ADR 0106 §3, the mean over every code file of the share of test files that load it, as a
+ * percentage rounded to one decimal. */
+export function reachPercent(graph: RuntimeGraph): number {
+  const files = [...graph.files.values()];
+  const tests = files.filter(({ kind }) => kind === "test");
+  const code = files.filter(({ kind }) => kind === "code");
+  if (tests.length === 0 || code.length === 0) return 0;
+  const reaching = new Map<string, number>();
+  for (const test of tests) {
+    for (const path of closure(graph, test.path)) reaching.set(path, (reaching.get(path) ?? 0) + 1);
+  }
+  const shares = code.map(({ path }) => (reaching.get(path) ?? 0) / tests.length);
+  const mean = (shares.reduce((sum, share) => sum + share, 0) / code.length) * 100;
+  return Math.round(mean * 10) / 10;
 }

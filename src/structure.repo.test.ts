@@ -74,13 +74,39 @@ const busyFindings = (graph: RuntimeGraph): Finding[] =>
       `${module} imports ${imports.length} modules at run time and is listed at ${listed}; it may not grow. Remove an import, or ${GROWTH}.`,
   }));
 
+const REACH_SLACK_TENTHS = 5;
+
+const reachFailures = (graph: RuntimeGraph, recorded: number): string[] => {
+  const figure = reachPercent(graph);
+  const moved = Math.round(figure * 10) - Math.round(recorded * 10);
+  if (moved > REACH_SLACK_TENTHS) {
+    return [
+      `a change to one code file reruns ${figure.toFixed(1)}% of the test files on average; ${recorded.toFixed(1)}% is recorded and it may rise by at most 0.5. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0106 §3).`,
+    ];
+  }
+  if (moved < -REACH_SLACK_TENTHS) {
+    return [
+      `a change to one code file reruns ${figure.toFixed(1)}% of the test files on average, more than 0.5 under the recorded ${recorded.toFixed(1)}%: set reachPercent in .structure-known.json to ${figure.toFixed(1)}.`,
+    ];
+  }
+  return [];
+};
+
 const structureFailures = (graph: RuntimeGraph, known: Known): string[] => [
   ...graph.failures,
+  ...reachFailures(graph, known.reachPercent),
   ...listedFailures(wideFindings(graph), known.wideIndexes),
   ...listedFailures(busyFindings(graph), known.busyModules),
 ];
 
 const NOTHING_LISTED: Known = { reachPercent: 0, wideIndexes: {}, busyModules: {} };
+
+// why: these tests are about a limit, not about the reach figure, so they record the figure the
+// graph has and leave it unmoved.
+const recordingReach = (graph: RuntimeGraph, known: Known): Known => ({
+  ...known,
+  reachPercent: reachPercent(graph),
+});
 
 const graphOf = (sources: Record<string, string>): RuntimeGraph =>
   readRuntimeGraph(Object.keys(sources), (file) => sources[file] ?? "");
@@ -141,7 +167,8 @@ describe("structure check: a widely imported index", () => {
       ["5 components and 3 test files", { values: 26, components: 5, testFiles: 3 }, []],
     ];
     for (const [label, spec, expected] of cases) {
-      const failures = structureFailures(graphOf(wideIndexSources(spec)), NOTHING_LISTED);
+      const graph = graphOf(wideIndexSources(spec));
+      const failures = structureFailures(graph, recordingReach(graph, NOTHING_LISTED));
       expect(failures, label).toEqual(expected);
     }
 
@@ -149,9 +176,11 @@ describe("structure check: a widely imported index", () => {
       ...wideIndexSources({ values: 26, components: 6, dir: "src/outer/inner" }),
       "src/outer/index.ts": `export const o1 = 1;\n`,
     };
-    expect(structureFailures(graphOf(nested), NOTHING_LISTED), "a nested index").toEqual([
-      wideLine("src/outer/inner", 26, 6),
-    ]);
+    const nestedGraph = graphOf(nested);
+    expect(
+      structureFailures(nestedGraph, recordingReach(nestedGraph, NOTHING_LISTED)),
+      "a nested index",
+    ).toEqual([wideLine("src/outer/inner", 26, 6)]);
   });
 });
 
@@ -249,7 +278,8 @@ describe("structure check: a busy module", () => {
       ],
     ];
     for (const [label, spec, known, expected] of cases) {
-      expect(structureFailures(graphOf(busyModuleSources(spec)), known), label).toEqual(expected);
+      const graph = graphOf(busyModuleSources(spec));
+      expect(structureFailures(graph, recordingReach(graph, known)), label).toEqual(expected);
     }
   });
 });
