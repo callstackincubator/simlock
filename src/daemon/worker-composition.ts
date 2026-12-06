@@ -128,7 +128,7 @@ export interface SharedParts {
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
   readonly tcpProbe: TcpProbe;
-  /** why: the WebSocket adapters sit past the ports index, so only `main.ts` imports them. */
+  /** why: the WebSocket adapters sit in their own `ws-uplink` family, so only `main.ts` imports them. */
   readonly upgradeRouter: (options: {
     readonly clock: Clock;
     readonly leaseSocket: ReturnType<typeof createHttpApp>["leaseSocket"];
