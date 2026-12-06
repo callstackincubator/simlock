@@ -850,7 +850,11 @@ async function checkSpelling(
 
   let withCredentials: unknown;
   const asked = request();
-  await provider(farm().load, {
+  // why: the log carries the lease id; a fixed one holding every hex digit in order makes a secret a random id could spell fail every run, not one in 150.
+  const everyHexDigit = farm({
+    allocate: (options) => grant(options, { leaseId: "0123456789abcdef0123456789abcdef" }),
+  });
+  await provider(everyHexDigit.load, {
     url: spelled(scheme, user, password, closedUrl.slice("http://".length)),
     setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
       try {
