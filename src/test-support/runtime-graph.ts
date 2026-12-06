@@ -196,25 +196,28 @@ function localExports(statement: TsNode, { localTypes }: Collector): string[] {
   });
 }
 
+const hasModifier = (statement: TsNode, kind: number | undefined): boolean =>
+  (statement.modifiers ?? []).some((modifier) => modifier.kind === kind);
+
+/** why: the runtime names a statement exports from this file itself: its declarations, a default,
+ * and an `export { a, b as c }` list. */
+function ownExports(statement: TsNode, collector: Collector): string[] {
+  const { SyntaxKind } = collector.ts;
+  const isDefault = hasModifier(statement, SyntaxKind["DefaultKeyword"]);
+  const isAssignment =
+    statement.kind === SyntaxKind["ExportAssignment"] && statement.isExportEquals !== true;
+  if (isDefault || isAssignment) return ["default"];
+  if (hasModifier(statement, SyntaxKind["ExportKeyword"])) {
+    return declaredNames(statement, collector.ts);
+  }
+  const isList = statement.kind === SyntaxKind["ExportDeclaration"] && !statement.moduleSpecifier;
+  return isList ? localExports(statement, collector) : [];
+}
+
 function collectStatement(statement: TsNode, collector: Collector): void {
   const { file, ts, addEdge } = collector;
   const { SyntaxKind } = ts;
-  const isExported = (statement.modifiers ?? []).some(
-    (modifier) => modifier.kind === SyntaxKind["ExportKeyword"],
-  );
-  const isDefault = (statement.modifiers ?? []).some(
-    (modifier) => modifier.kind === SyntaxKind["DefaultKeyword"],
-  );
-  if (isExported && !isDefault) file.values.push(...declaredNames(statement, ts));
-  if (
-    isDefault ||
-    (statement.kind === SyntaxKind["ExportAssignment"] && statement.isExportEquals !== true)
-  ) {
-    file.values.push("default");
-  }
-  if (statement.kind === SyntaxKind["ExportDeclaration"] && !statement.moduleSpecifier) {
-    file.values.push(...localExports(statement, collector));
-  }
+  file.values.push(...ownExports(statement, collector));
   if (statement.kind === SyntaxKind["ImportDeclaration"]) {
     const names = importedNames(statement.importClause, ts);
     if (names !== undefined) addEdge({ kind: "import", names }, statement.moduleSpecifier);
@@ -236,23 +239,27 @@ function collectDynamicImports(node: TsNode, collector: Collector): void {
   ts.forEachChild(node, (child) => collectDynamicImports(child, collector));
 }
 
+/** why: the names a type-only import brings in, whole clause or single specifier. */
+function typeImports(clause: TsNode | undefined): string[] {
+  if (clause === undefined) return [];
+  const whole = clause.isTypeOnly === true;
+  const bound = clause.namedBindings?.elements ?? [];
+  const named = bound.filter((element) => whole || element.isTypeOnly === true);
+  const identifiers = [...(whole ? [clause.name] : []), ...named.map((element) => element.name)];
+  return identifiers.flatMap((identifier) =>
+    identifier?.text === undefined ? [] : [identifier.text],
+  );
+}
+
 /** why: the names a file declares as an interface or type alias, or imports as a type. */
 function typeNames(statements: TsNode[], ts: TypescriptApi): Set<string> {
   const { SyntaxKind } = ts;
+  const declared = [SyntaxKind["InterfaceDeclaration"], SyntaxKind["TypeAliasDeclaration"]];
   const names = new Set<string>();
   for (const statement of statements) {
-    if (
-      statement.kind === SyntaxKind["InterfaceDeclaration"] ||
-      statement.kind === SyntaxKind["TypeAliasDeclaration"]
-    ) {
-      names.add(statement.name?.text ?? "");
-    }
-    const clause = statement.importClause;
-    if (statement.kind !== SyntaxKind["ImportDeclaration"] || clause === undefined) continue;
-    const whole = clause.isTypeOnly === true;
-    if (whole && clause.name?.text !== undefined) names.add(clause.name.text);
-    for (const element of clause.namedBindings?.elements ?? []) {
-      if (whole || element.isTypeOnly === true) names.add(element.name?.text ?? "");
+    if (declared.includes(statement.kind)) names.add(statement.name?.text ?? "");
+    if (statement.kind === SyntaxKind["ImportDeclaration"]) {
+      for (const name of typeImports(statement.importClause)) names.add(name);
     }
   }
   return names;
