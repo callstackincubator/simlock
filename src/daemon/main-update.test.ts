@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,8 +51,7 @@ describe("startDaemon version check", () => {
         dataDirectory: directory,
         drivers: [],
         filesystem: new MemoryFilesystem(),
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         logger: new JsonLinesLogger({ clock, level: "debug", sink }),
         npm,
         version: "0.3.0",
@@ -101,8 +100,7 @@ describe("startDaemon version check", () => {
           drivers: [],
           filesystem:
             refused === "admin.token" ? new SecretRefusingFilesystem() : new MemoryFilesystem(),
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           ipc: refused === "listen" ? new ListenRefusingTransport() : new MemoryIpcTransport(),
           logger: new NoopLogger(),
           npm,
@@ -162,8 +160,7 @@ describe("startDaemon version check", () => {
         deviceDataTables: fakeDeviceDataTables,
         drivers: [driver],
         filesystem: new MemoryFilesystem(),
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         ipc: new ListenFailingTransport(code),
         logger: new NoopLogger(),
         npm: new FakeNpmCli({ view: [{ ok: true, output: "0.3.0\n" }] }),
@@ -231,8 +228,7 @@ describe("startDaemon version check", () => {
         deviceDataTables: fakeDeviceDataTables,
         drivers: role === "gateway" ? [] : [driver],
         filesystem: new SecretWithheldFilesystem(),
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         ipc,
         logger: new JsonLinesLogger({ clock, level: "debug", sink }),
         npm: new FakeNpmCli({ view: [{ ok: true, output: "0.3.0\n" }] }),
@@ -456,8 +452,7 @@ describe("startDaemon gateway update", () => {
         dataDirectory: directory,
         drivers: [],
         filesystem,
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         logger: new NoopLogger(),
         npm: new FakeNpmCli({
           globalRoot: [{ ok: true, output: "/opt" }],

@@ -1,4 +1,5 @@
 import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import {
   JsonLinesLogger,
   MemoryFilesystem,
   MemoryLogSink,
+  NodeProcessRunner,
   resolveDaemonSocketPath,
 } from "../ports/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
@@ -50,6 +52,7 @@ async function startOnClock(overrides: Partial<StartDaemonOptions> = {}) {
     drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
     filesystem: new MemoryFilesystem(),
     hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+    processRunner: new NoProcessRunner(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
     version: "1.2.3",
     ...overrides,
@@ -91,6 +94,8 @@ describe("startDaemon host load", () => {
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
       directoryAccess: fakeDirectoryAccess(),
+      hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+      processRunner: new NoProcessRunner(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -242,6 +247,8 @@ describe("startDaemon host load", () => {
       await expect(
         startDaemon({
           directoryAccess: fakeDirectoryAccess(),
+          hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+          processRunner: new NoProcessRunner(),
           clock,
           configOverrides: STANDALONE_OFF,
           dataDirectory: directory,
@@ -297,6 +304,9 @@ describe("startDaemon in gateway mode host load", () => {
     const { started: daemon } = await startOnFreePort((port) =>
       startDaemon({
         directoryAccess: fakeDirectoryAccess(),
+        hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+        // why: the production probe reads memory through a real `sysctl` or PowerShell, which is what this test starts.
+        processRunner: new NodeProcessRunner(),
         clock,
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         role: "gateway",
@@ -330,6 +340,8 @@ describe("startDaemon in gateway mode host load", () => {
         startOnFreePort((port) =>
           startDaemon({
             directoryAccess: fakeDirectoryAccess(),
+            hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
+            processRunner: new NoProcessRunner(),
             clock,
             configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
             role: "gateway",

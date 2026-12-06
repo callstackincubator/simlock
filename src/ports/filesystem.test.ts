@@ -2,6 +2,7 @@ import { lstat, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/p
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { allowRealProcesses } from "../test-support/real-processes.js";
 import {
   type Filesystem,
   MemoryFilesystem,
@@ -534,6 +535,8 @@ describe("Filesystem.copyTree", () => {
 
     const modifiedAt = new Date("2026-01-02T03:04:05Z");
     const source = `${temporaryDirectory}/copy-tree/source`;
+    // why: this host's own copy command is what the test runs, on a real folder.
+    allowRealProcesses();
     const real = new NodeFilesystem();
     await real.mkdirp(source);
     await writeFile(`${source}/disk.img`, "image");

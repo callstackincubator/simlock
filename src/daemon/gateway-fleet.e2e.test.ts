@@ -21,7 +21,7 @@
  * so it can flake under CPU contention alongside an unrelated file's own suite -- re-run this
  * file alone before treating a failure here as a real regression.
  */
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner, hostFakes } from "../test-support/host-fakes.js";
 import { createHmac } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { mkdtemp, readdir } from "node:fs/promises";
@@ -43,6 +43,7 @@ import {
   MemoryFilesystem,
   NodeFilesystem,
   NodeIpcTransport,
+  NodeProcessRunner,
   NoopLogger,
   ScriptedProcessRunner,
   resolveDaemonSocketPath,
@@ -174,6 +175,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
         }),
         filesystem: new MemoryFilesystem(),
         hostInfo: new FakeHostInfo(GATEWAY_HOST),
+        processRunner: new NoProcessRunner(),
         logger: new NoopLogger(),
         version: "1.0.0-e2e",
         ...(alerts.poster === undefined ? {} : { webhookPoster: alerts.poster }),
@@ -203,8 +205,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     const filesystem = new MemoryFilesystem();
     const { port: picked, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
         },
@@ -272,9 +273,11 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     });
     options.onDriver?.(driver);
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
+      // why: `device.exec` runs a real child process on this worker; with fseventsd off below, it is the only one.
+      processRunner: new NodeProcessRunner(),
       configOverrides: {
+        capabilities: { fseventsd: { enabled: false } },
         gateway: {
           url: options.gatewayUrl ?? gatewayUrl(),
           token: options.token,
@@ -676,8 +679,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     await firstGateway.stop("test");
     daemons.splice(daemons.indexOf(firstGateway), 1);
     const restartedGateway = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         http: { enabled: true, host: "127.0.0.1", port: restartGatewayPort },
       },

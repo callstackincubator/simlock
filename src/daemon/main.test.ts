@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -273,8 +273,7 @@ describe("the version a daemon reports", () => {
       dataDirectory: directory,
       drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
       filesystem: new MemoryFilesystem(),
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       logger: new JsonLinesLogger({ clock, level: "debug", sink: new MemoryLogSink() }),
       socketPath,
     });
@@ -303,8 +302,7 @@ describe("startDaemon startup readiness", () => {
     const clock = new FakeClock(1_000);
     const socketPath = resolveDaemonSocketPath(directory);
     const startPromise = startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -425,8 +423,7 @@ describe("startDaemon HTTP status for a quarantined device", () => {
         dataDirectory: directory,
         drivers: [driver],
         filesystem,
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         version: "1.2.3",
       } as StartDaemonOptions),
     );
@@ -472,8 +469,7 @@ describe("daemon role (ADR 0034)", () => {
     try {
       const { started: daemon } = await startOnFreePort((port) =>
         startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           drivers: [],
           deviceDataTables: fakeDeviceDataTables,
