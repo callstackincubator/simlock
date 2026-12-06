@@ -36,6 +36,7 @@
       "Bash(gh pr ready *)",
       "Bash(gh run list *)",
       "Bash(gh run view *)",
+      "Bash(gh run rerun *)",
       "Bash(gh label list *)",
       "Bash(gh stack *)",
       "Bash(.agents/scripts/worktree.sh *)",
