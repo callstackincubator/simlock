@@ -185,6 +185,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   readonly #openSessions = new Set<string>();
   readonly abortedCommands: string[] = [];
   readonly abortedReleases: string[] = [];
+  // why: the lease ids of scripted `hang` allocates whose caller gave up, so a test sees when a silent settle was cut.
+  readonly abortedAllocates: string[] = [];
   // why: the ids of releases whose request was hung up on before the fake answered, so a test can wait until the hang-up has reached the daemon side.
   readonly hungUpReleases: string[] = [];
   readonly refused: string[] = [];
@@ -231,6 +233,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #releaseWaitsForCommands = true;
   #commandsOutliveRequests = false;
   #hangRelease = false;
+  readonly #unanswered = new Set<Request>();
   #releaseBody: string | undefined;
   #replyEdit: FakeAllocateReplyEdit | undefined;
   #replyDevice: FakeReplyDevice | "none" | undefined;
@@ -314,7 +317,6 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
-  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   scriptAllocates(...steps: readonly AllocateStep[]): void {
     this.#allocateScript.push(...steps);
   }
@@ -556,7 +558,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
-    const step = await this.#allocateTurn(request);
+    const step = await this.#allocateTurn(request, String(params["leaseId"]));
     const scripted = this.#scriptedAllocateAnswer(id);
     if (scripted !== undefined) return scripted;
     const leaseId = String(params["leaseId"]);
@@ -621,13 +623,27 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     return (address !== undefined && this.#claimed(address)) || keyHeld;
   }
 
+  // why: a request's signal follows its caller's only while the request lives, and nothing else holds a request the fake leaves unanswered, so a garbage collection would lose its abort.
+  async #untilAborted(request: Request): Promise<void> {
+    this.#unanswered.add(request);
+    try {
+      await untilAborted(request.signal);
+    } finally {
+      this.#unanswered.delete(request);
+    }
+  }
+
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
-  async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+  async #allocateTurn(
+    request: Request,
+    leaseId: string,
+  ): Promise<Exclude<AllocateStep, "hang"> | undefined> {
     // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
     request.signal.throwIfAborted();
     const step = this.#allocateScript.shift();
     if (step === "hang") {
-      await untilAborted(request.signal);
+      await this.#untilAborted(request);
+      this.abortedAllocates.push(leaseId);
       throw new Error("aborted");
     }
     if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
@@ -726,7 +742,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const leaseId = String(params["leaseId"]);
     if (this.#hangRelease) {
       this.#hangRelease = false;
-      await untilAborted(request.signal);
+      await this.#untilAborted(request);
       this.abortedReleases.push(leaseId);
       throw new Error("aborted");
     }
