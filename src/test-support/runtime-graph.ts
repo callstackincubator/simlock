@@ -114,30 +114,90 @@ function declaredNames(node: TsNode, ts: TypescriptApi): string[] {
   return named.includes(node.kind) && node.name?.text !== undefined ? [node.name.text] : [];
 }
 
+/** why: the elements a run keeps; `undefined` when the list names types only, which a compiler
+ * erases along with its import. */
+function valueElements(elements: TsNode[]): TsNode[] | undefined {
+  const values = elements.filter((element) => element.isTypeOnly !== true);
+  return elements.length > 0 && values.length === 0 ? undefined : values;
+}
+
+const sourceName = (element: TsNode): string => (element.propertyName ?? element.name)?.text ?? "";
+
 function importedNames(clause: TsNode | undefined, ts: TypescriptApi): string[] | undefined {
   if (clause === undefined) return [];
   if (clause.isTypeOnly === true) return undefined;
-  const { SyntaxKind } = ts;
+  const defaults = clause.name === undefined ? [] : ["default"];
   const bindings = clause.namedBindings;
-  const names = clause.name === undefined ? [] : ["default"];
-  if (bindings?.kind === SyntaxKind["NamespaceImport"]) return [...names, "*"];
-  const elements = bindings?.elements ?? [];
-  const values = elements.filter((element) => element.isTypeOnly !== true);
-  if (clause.name === undefined && elements.length > 0 && values.length === 0) return undefined;
-  return [...names, ...values.map((element) => (element.propertyName ?? element.name)?.text ?? "")];
+  if (bindings?.kind === ts.SyntaxKind["NamespaceImport"]) return [...defaults, "*"];
+  const values = valueElements(bindings?.elements ?? [])?.map(sourceName);
+  if (values !== undefined) return [...defaults, ...values];
+  return defaults.length > 0 ? defaults : undefined;
 }
 
 function reexportedNames(statement: TsNode, ts: TypescriptApi): string[] | undefined {
   if (statement.isTypeOnly === true) return undefined;
   const clause = statement.exportClause;
   if (clause === undefined || clause.kind === ts.SyntaxKind["NamespaceExport"]) return ["*"];
-  const elements = clause.elements ?? [];
-  const values = elements.filter((element) => element.isTypeOnly !== true);
-  if (elements.length > 0 && values.length === 0) return undefined;
-  return values.map((element) => (element.propertyName ?? element.name)?.text ?? "");
+  return valueElements(clause.elements ?? [])?.map(sourceName);
 }
 
 type ReadFile = Omit<GraphFile, "kind"> & { failures: string[] };
+
+type Collector = {
+  file: ReadFile;
+  ts: TypescriptApi;
+  addEdge: (edge: Omit<Edge, "to">, specifier: TsNode | undefined) => string | undefined;
+};
+
+function namedReexports(clause: TsNode | undefined, to: string): GraphFile["named"] {
+  return (clause?.elements ?? []).flatMap((element) => {
+    const exported = element.name?.text;
+    return element.isTypeOnly === true || exported === undefined
+      ? []
+      : [{ exported, imported: sourceName(element), to }];
+  });
+}
+
+function collectReexport(statement: TsNode, { file, ts, addEdge }: Collector): void {
+  const names = reexportedNames(statement, ts);
+  const to =
+    names === undefined
+      ? undefined
+      : addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
+  if (to === undefined) return;
+  const clause = statement.exportClause;
+  if (clause === undefined) file.stars.push(to);
+  if (clause?.kind === ts.SyntaxKind["NamespaceExport"]) file.values.push(clause?.name?.text ?? "");
+  file.named.push(...namedReexports(clause, to));
+}
+
+function collectStatement(statement: TsNode, collector: Collector): void {
+  const { file, ts, addEdge } = collector;
+  const { SyntaxKind } = ts;
+  const isExported = (statement.modifiers ?? []).some(
+    (modifier) => modifier.kind === SyntaxKind["ExportKeyword"],
+  );
+  if (isExported) file.values.push(...declaredNames(statement, ts));
+  if (statement.kind === SyntaxKind["ImportDeclaration"]) {
+    const names = importedNames(statement.importClause, ts);
+    if (names !== undefined) addEdge({ kind: "import", names }, statement.moduleSpecifier);
+  }
+  if (statement.kind === SyntaxKind["ExportDeclaration"] && statement.moduleSpecifier) {
+    collectReexport(statement, collector);
+  }
+}
+
+function collectDynamicImports(node: TsNode, collector: Collector): void {
+  const { ts, addEdge } = collector;
+  const [specifier] = node.arguments ?? [];
+  if (
+    node.kind === ts.SyntaxKind["CallExpression"] &&
+    node.expression?.kind === ts.SyntaxKind["ImportKeyword"]
+  ) {
+    addEdge({ kind: "dynamic", names: [] }, specifier);
+  }
+  ts.forEachChild(node, (child) => collectDynamicImports(child, collector));
+}
 
 function readFile(
   path: string,
@@ -145,75 +205,28 @@ function readFile(
   known: ReadonlySet<string>,
   ts: TypescriptApi,
 ): ReadFile {
-  const { SyntaxKind } = ts;
-  const edges: Edge[] = [];
-  const values: string[] = [];
-  const stars: string[] = [];
-  const named: GraphFile["named"] = [];
-  const failures: string[] = [];
+  const file: ReadFile = { path, edges: [], values: [], named: [], stars: [], failures: [] };
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const [problem] = source.parseDiagnostics ?? [];
   if (problem !== undefined) {
     const message = ts.flattenDiagnosticMessageText(problem.messageText, "\n");
-    return { path, edges, values, named, stars, failures: [`${path} does not parse: ${message}`] };
+    file.failures.push(`${path} does not parse: ${message}`);
+    return file;
   }
-  const target = (specifier: TsNode | undefined): string | undefined => {
+  const addEdge: Collector["addEdge"] = (edge, specifier) => {
     if (specifier?.text === undefined || !specifier.text.startsWith(".")) return undefined;
     const resolved = resolveRelative(path, specifier.text, known);
     if (resolved === "missing") {
-      failures.push(`${path} imports "${specifier.text}", which names no file.`);
+      file.failures.push(`${path} imports "${specifier.text}", which names no file.`);
     }
-    return typeof resolved === "object" ? resolved.to : undefined;
+    if (typeof resolved !== "object") return undefined;
+    file.edges.push({ ...edge, to: resolved.to });
+    return resolved.to;
   };
-  const addEdge = (edge: Omit<Edge, "to">, specifier: TsNode | undefined): string | undefined => {
-    const to = target(specifier);
-    if (to !== undefined) edges.push({ ...edge, to });
-    return to;
-  };
-
-  for (const statement of source.statements ?? []) {
-    const isExported = (statement.modifiers ?? []).some(
-      (modifier) => modifier.kind === SyntaxKind["ExportKeyword"],
-    );
-    if (isExported) values.push(...declaredNames(statement, ts));
-    if (statement.kind === SyntaxKind["ImportDeclaration"]) {
-      const names = importedNames(statement.importClause, ts);
-      if (names !== undefined) addEdge({ kind: "import", names }, statement.moduleSpecifier);
-    }
-    if (statement.kind === SyntaxKind["ExportDeclaration"] && statement.moduleSpecifier) {
-      const names = reexportedNames(statement, ts);
-      const to =
-        names === undefined
-          ? undefined
-          : addEdge({ kind: "reexport", names }, statement.moduleSpecifier);
-      if (to !== undefined && statement.exportClause === undefined) stars.push(to);
-      const clause = statement.exportClause;
-      if (to !== undefined && clause?.kind === SyntaxKind["NamespaceExport"]) {
-        values.push(clause?.name?.text ?? "");
-      }
-      for (const element of to === undefined ? [] : (clause?.elements ?? [])) {
-        const exported = element.name?.text;
-        if (element.isTypeOnly === true || exported === undefined || to === undefined) continue;
-        named.push({
-          exported,
-          imported: (element.propertyName ?? element.name)?.text ?? exported,
-          to,
-        });
-      }
-    }
-  }
-  const visit = (node: TsNode): void => {
-    const [specifier] = node.arguments ?? [];
-    if (
-      node.kind === SyntaxKind["CallExpression"] &&
-      node.expression?.kind === SyntaxKind["ImportKeyword"]
-    ) {
-      addEdge({ kind: "dynamic", names: [] }, specifier);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return { path, edges, values, named, stars, failures };
+  const collector: Collector = { file, ts, addEdge };
+  for (const statement of source.statements ?? []) collectStatement(statement, collector);
+  collectDynamicImports(source, collector);
+  return file;
 }
 
 export type GraphOptions = { isTestFile?: (path: string) => boolean };
@@ -278,22 +291,40 @@ function runtimeNames(
 
 export type IndexFigure = { component: string; names: number; importers: number };
 
+/** why: the component whose `index.ts` an edge targets, unless the importer sits in or under it. */
+function indexImportedBy(
+  own: string,
+  to: string,
+  components: ReadonlySet<string>,
+): string | undefined {
+  const target = posix.dirname(to);
+  const isIndex = to === `${target}/index.ts` && components.has(target);
+  return isIndex && own !== target && !own.startsWith(`${target}/`) ? target : undefined;
+}
+
+/** why: for each component, the other components that hold a code file with a run-time edge to
+ * its `index.ts`. */
+function importersOf(
+  graph: RuntimeGraph,
+  components: ReadonlySet<string>,
+): Map<string, Set<string>> {
+  const importers = new Map<string, Set<string>>();
+  for (const file of graph.files.values()) {
+    const own = file.kind === "code" ? componentOf(file.path, components) : undefined;
+    for (const { to } of own === undefined ? [] : file.edges) {
+      const target = indexImportedBy(own ?? "", to, components);
+      if (target !== undefined)
+        importers.set(target, (importers.get(target) ?? new Set()).add(own ?? ""));
+    }
+  }
+  return importers;
+}
+
 /** why: for every component, how many runtime names its `index.ts` exports and how many other
  * components import that index at run time from a code file. */
 export function indexFigures(graph: RuntimeGraph): IndexFigure[] {
   const components = componentDirs(graph);
-  const importers = new Map<string, Set<string>>();
-  for (const file of graph.files.values()) {
-    if (file.kind !== "code") continue;
-    const own = componentOf(file.path, components);
-    if (own === undefined) continue;
-    for (const edge of file.edges) {
-      const target = posix.dirname(edge.to);
-      if (edge.to !== `${target}/index.ts` || !components.has(target)) continue;
-      if (own === target || own.startsWith(`${target}/`)) continue;
-      importers.set(target, (importers.get(target) ?? new Set()).add(own));
-    }
-  }
+  const importers = importersOf(graph, components);
   return [...components].sort().map((component) => ({
     component,
     names: runtimeNames(graph, `${component}/index.ts`).size,
