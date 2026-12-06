@@ -93,3 +93,32 @@ describe("structure check: a widely imported index", () => {
     ]);
   });
 });
+
+describe("structure check: a listed index", () => {
+  it("fails a push that grows a listed index, or leaves its count stale or the entry unneeded", () => {
+    const listedAt = (count: number): Known => ({
+      ...NOTHING_LISTED,
+      wideIndexes: { "src/lib": count },
+    });
+    const grown = (real: number, listed: number): string =>
+      `src/lib/index.ts exports ${real} runtime names and is listed at ${listed}; it may not grow. Split it, or raise its count in .structure-known.json in this change (ADR 0106 §4).`;
+    const stale = (real: number, listed: number): string =>
+      `src/lib is listed at ${listed} and now has ${real}: lower its count in .structure-known.json to ${real}.`;
+    const unneeded =
+      "src/lib is listed in .structure-known.json and is within its limit or gone: remove it.";
+    const cases: [string, WideIndex | undefined, number, string[]][] = [
+      ["99 names, listed 98", { values: 99, components: 6 }, 98, [grown(99, 98)]],
+      ["98 names, listed 98", { values: 98, components: 6 }, 98, []],
+      ["60 names, listed 98", { values: 60, components: 6 }, 98, [stale(60, 98)]],
+      ["25 names, listed 98", { values: 25, components: 6 }, 98, [unneeded]],
+      ["99 names, 5 components, listed 98", { values: 99, components: 5 }, 98, [unneeded]],
+      ["component removed, listed 98", undefined, 98, [unneeded]],
+      ["60 names after a split, listed 60", { values: 60, components: 6 }, 60, []],
+    ];
+    for (const [label, spec, listed, expected] of cases) {
+      const sources =
+        spec === undefined ? { "src/other/index.ts": "export {};\n" } : wideIndexSources(spec);
+      expect(structureFailures(graphOf(sources), listedAt(listed)), label).toEqual(expected);
+    }
+  });
+});
