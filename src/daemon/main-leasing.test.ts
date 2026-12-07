@@ -85,6 +85,7 @@ describe("startDaemon wires core and leasing together", () => {
       deletedDevices: [grant.device.id],
       releasedLeaseIds: [grant.lease.id],
       removedBaselines: [],
+      deletedSeeds: [],
     });
   });
 

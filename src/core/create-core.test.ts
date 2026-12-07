@@ -206,7 +206,11 @@ describe("createCore", () => {
 
     const result = await core.nuke.nuke(false);
 
-    expect(result).toEqual({ releasedLeaseIds: ["lse_1"], removedBaselines: [] });
+    expect(result).toEqual({
+      releasedLeaseIds: ["lse_1"],
+      removedBaselines: [],
+      deletedSeeds: [],
+    });
     expect(order).toEqual([
       "acquisition.begin",
       "leases.begin",
