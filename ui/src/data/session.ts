@@ -47,7 +47,10 @@ export function createSession(storage: () => Storage, deps?: SessionDeps): Sessi
   let state: SessionState = token === undefined ? { kind: "none" } : { kind: "token", token };
   let inFlight: Promise<IdentityOutcome> | undefined;
 
+  // why: a re-check that finds the same person is no new session, so the state object stays and
+  // nothing that compares it (a pending Undo, the live connection) sees a change.
   const set = (next: SessionState) => {
+    if (same(state, next)) return;
     state = next;
     for (const listener of listeners) listener();
   };
@@ -69,12 +72,8 @@ export function createSession(storage: () => Storage, deps?: SessionDeps): Sessi
   };
   const apply = (outcome: IdentityOutcome, atLoad: boolean) => {
     switch (outcome.kind) {
-      case "proxy": {
-        // why: a re-check that finds the same person is no new session, so the state object stays
-        // and nothing that compares it (a pending Undo, the live connection) sees a change.
-        const next = proxyState(outcome);
-        return same(state, next) ? undefined : set(next);
-      }
+      case "proxy":
+        return set(proxyState(outcome));
       case "refused":
         return set({
           kind: "none",
