@@ -3,6 +3,10 @@
 //       compiler, so the profile is compiled on the Mac and the jail library applies the bytes
 //   check <pid> [<pid> ...]   exits 0 only when every process is sandboxed, so whoever booted a
 //       simulator can refuse one whose jail did not take
+//   issue generic <class> <pid>   a token for the extension `class`, bound to that process
+//   issue file <class> <path>   a token for the extension `class`, for the path
+//       the worker issues the tokens (a sandboxed process cannot), writes them to a file the
+//       simulator can read, and the library in its root `launchd_sim` consumes them
 import Darwin
 
 func fail(_ code: Int32, _ message: String) -> Never {
@@ -54,11 +58,28 @@ func check(_ arguments: [String]) {
   if !free.isEmpty { fail(1, "not sandboxed: \(free.joined(separator: " "))") }
 }
 
+func issue(_ arguments: [String]) {
+  guard arguments.count == 3, arguments[0] == "generic" || arguments[0] == "file" else { usage() }
+  let extensionClass = arguments[1]
+  var token: UnsafeMutablePointer<CChar>?
+  if arguments[0] == "generic" {
+    guard let pid = pid_t(arguments[2]), pid > 0 else { fail(64, "\(arguments[2]) is not a process id") }
+    token = sandbox_extension_issue_generic_to_process_by_pid(extensionClass, 0, pid)
+  } else {
+    guard arguments[2].hasPrefix("/") else { fail(64, "\(arguments[2]) is not an absolute path") }
+    token = sandbox_extension_issue_file(extensionClass, arguments[2], 0)
+  }
+  guard let token else { fail(70, "cannot issue \(extensionClass): \(errno)") }
+  print(String(cString: token))
+}
+
 func usage() -> Never {
   fputs(
     """
     usage: simlock-jail compile <profile.sb> <output> [NAME=VALUE ...]
            simlock-jail check <pid> [<pid> ...]
+           simlock-jail issue generic <class> <pid>
+           simlock-jail issue file <class> <path>
 
     """, stderr)
   exit(64)
@@ -68,5 +89,6 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "compile": compile(Array(arguments.dropFirst()))
 case "check": check(Array(arguments.dropFirst()))
+case "issue": issue(Array(arguments.dropFirst()))
 default: usage()
 }

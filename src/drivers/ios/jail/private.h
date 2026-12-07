@@ -33,3 +33,11 @@ typedef struct sandbox_params sandbox_params_t;
 sandbox_params_t *sandbox_create_params(void);
 int sandbox_set_param(sandbox_params_t *params, const char *name, const char *value);
 struct sandbox_profile *sandbox_compile_file(const char *path, sandbox_params_t *params, char **error);
+
+// why: the sandbox extension calls of libsystem_sandbox, which the worker's `simlock-jail issue`
+// (a token bound to a process, or to a path) and the library in `launchd_sim` (consume, release)
+// make; the token is a string, the handle what `consume` answers and `release` takes back.
+char *sandbox_extension_issue_generic_to_process_by_pid(const char *extension_class, unsigned int flags, pid_t pid);
+char *sandbox_extension_issue_file(const char *extension_class, const char *path, unsigned int flags);
+long long sandbox_extension_consume(const char *token);
+int sandbox_extension_release(long long handle);
