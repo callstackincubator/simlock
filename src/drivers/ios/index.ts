@@ -641,9 +641,11 @@ export class IosSimctlDriver implements Driver {
               ),
             )
           ).flat();
-    const verdicts =
-      (await this.#jailBoot?.inspect(parsed.filter((device) => device.runState === "running"))) ??
-      new Map<string, boolean>();
+    const inspected = await this.#jailBoot?.inspect(
+      parsed.filter((device) => device.runState === "running"),
+    );
+    const verdicts = inspected?.verdicts ?? new Map<string, boolean>();
+    for (const rebooted of inspected?.rebooted ?? []) await this.#regrant(rebooted);
     const devices: ObservedDevice[] = await Promise.all(
       parsed.map(async (device) => {
         const mark = await this.#marks.readMark(device.udid);
