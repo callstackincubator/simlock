@@ -3,7 +3,7 @@ import { readsEveryLease, type Role } from "../contract/index.js";
 import { UsageError } from "./errors.js";
 import type { CommandContext } from "./tree.js";
 
-// why: a caller on another machine has no requester id to filter by, so with no `environment` the errors name the token and `--lease`, and an operator or viewer token must name its lease.
+// why: a caller on another machine has no requester id to filter by, so with no `environment` the errors name the token and `--lease`, and an operator token must name its lease while a viewer token cannot act on one.
 export function selectOnlyLease(
   leases: readonly { readonly id: string; readonly requesterId: string }[],
   role: Role,
