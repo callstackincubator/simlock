@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CleanupReaper, DriverCrashError } from "../core/index.js";
+import { ProvisionFailedError } from "./index.js";
 import { FakeDriver, testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
@@ -7,6 +8,7 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   gibibyte,
   request,
+  androidRequest,
   config,
   createHarness,
   seedReady,
@@ -22,6 +24,124 @@ describe("createLeasing warm pool", () => {
     osVersion: "36",
     platform: "android",
   } as const;
+
+  it("grants a ready Android device only while its driver reads it running: one that stopped behind its ready record is confirmed with no shutdown and handed out as a warm grant that costs no boot (#2112)", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock,
+      estimateMs: { boot: 20, provision: 10, reclaim: 34 },
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const attached = await seedReady(harness, androidSpec);
+    const detached = await seedReady(harness, androidSpec);
+    // why: what the Android driver reads for an emulator adb no longer lists: the record stays `ready`, the driver reads it `stopped`.
+    await driver.shutdown({
+      address: "",
+      deviceId: detached.driverDeviceId,
+      driverData: detached.driverData,
+    });
+    const runStates = async () =>
+      Object.fromEntries(
+        (await driver.listManaged()).devices.map((device) => [device.deviceId, device.runState]),
+      );
+    expect(await runStates()).toEqual({
+      [attached.driverDeviceId]: "running",
+      [detached.driverDeviceId]: "stopped",
+    });
+
+    const callsBefore = driver.calls.length;
+
+    const first = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+    const second = await harness.engine.request(androidRequest, { ownerId: "b", requesterId: "b" });
+
+    const after = await runStates();
+    expect([first, second].map((grant) => after[grant.device.driverDeviceId])).toEqual([
+      "running",
+      "running",
+    ]);
+    const calls = driver.calls.slice(callsBefore);
+    expect(calls.filter((call) => call.operation === "shutdown")).toEqual([]);
+    expect(
+      calls
+        .filter((call) => call.operation === "makeReady")
+        .map((call) => (call.arguments[1] as { readonly purpose: string }).purpose),
+    ).toEqual(["confirm", "confirm"]);
+    expect(
+      harness.bus
+        .replay()
+        .filter((event) => event.event === "lease.granted")
+        .map((event) => (event.payload as { readonly source: string }).source),
+    ).toEqual(["warm", "warm"]);
+    expect(first.timing).toEqual({
+      estimatedBootMs: 0,
+      estimatedProvisionMs: 0,
+      estimatedReadyMs: 0,
+      estimatedReclaimMs: 34,
+    });
+  });
+
+  it("destroys every ready Android device that does not answer its confirmation before the grant, however many, and grants the request another device (#2112)", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 4, maxRunning: 4 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 4,
+      },
+    });
+    const dead = [await seedReady(harness, androidSpec), await seedReady(harness, androidSpec)];
+    // why: the first two `makeReady` calls were the seeds' own boots; the next two are the grant's confirmations.
+    const noAnswer = new DriverCrashError("the emulator does not answer");
+    driver.failOn("makeReady", 3, noAnswer);
+    driver.failOn("makeReady", 4, noAnswer);
+
+    const grant = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+
+    expect(dead.map((device) => device.driverDeviceId)).not.toContain(grant.device.driverDeviceId);
+    const destroyed = driver.calls
+      .filter((call) => call.operation === "destroy")
+      .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
+    expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
+  });
+
+  it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
+    const harness = await createHarness({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 1,
+      },
+      driver: new FakeDriver({
+        availableOsVersions: ["36"],
+        clock: new FakeClock(1_000),
+        platform: "android",
+      }),
+    });
+    await seedReady(harness, androidSpec);
+    const record = vi
+      .spyOn(harness.registry, "recordRebootedDevice")
+      .mockRejectedValue(new Error("state.db is read-only"));
+
+    await expect(
+      harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" }),
+    ).rejects.toBeInstanceOf(ProvisionFailedError);
+
+    expect(record).toHaveBeenCalledTimes(2);
+  });
 
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {
     const harness = await createHarness({

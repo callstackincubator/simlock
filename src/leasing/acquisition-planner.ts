@@ -40,6 +40,8 @@ export interface AcquisitionPlannerInput {
   readonly requirement?: DeviceRequirement | undefined;
   /** why: a slim request with an except list never takes a ready warm device as it is: the device is rebooted with the list first (ADR 0066 §2). */
   readonly rebootReady?: boolean | undefined;
+  /** why: a driver that cannot tell from the record that a ready device is alive has it confirmed under a `boot` claim before the grant, with no restart. */
+  readonly confirmReady?: boolean | undefined;
   readonly classOf?: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
@@ -79,6 +81,11 @@ export type AcquisitionPlan =
   | { readonly kind: "grant-ready"; readonly device: DeviceRecord }
   | {
       readonly kind: "reboot-ready";
+      readonly claim: DeviceOperationClaim;
+      readonly device: VirtualDevice;
+    }
+  | {
+      readonly kind: "confirm-ready";
       readonly claim: DeviceOperationClaim;
       readonly device: VirtualDevice;
     }
@@ -168,12 +175,14 @@ export class AcquisitionPlanner {
 
   // why: no capacity reservation: the device keeps its running slot and RAM, because its record stays `ready` through the reboot.
   #planReady(input: AcquisitionPlannerInput, ready: DeviceRecord): AcquisitionPlan {
-    if (input.rebootReady !== true || ready.physical) return { device: ready, kind: "grant-ready" };
-    // why: a reboot boots a device as a new one does, so the pause that stops new devices stops it.
-    if (this.capacity.newDevicesPaused()) return blocked(input.noWait, "memory-pressure");
+    if (ready.physical) return { device: ready, kind: "grant-ready" };
+    const reboot = input.rebootReady === true;
+    if (!reboot && input.confirmReady !== true) return { device: ready, kind: "grant-ready" };
+    // why: a reboot boots a device as a new one does, so the pause that stops new devices stops it; a confirmation starts nothing.
+    if (reboot && this.capacity.newDevicesPaused()) return blocked(input.noWait, "memory-pressure");
     const claim = this.claims.tryClaim(ready.id, "boot", input.owner);
     if (claim === undefined) return blocked(input.noWait, "waiting-for-device");
-    return { claim, device: ready, kind: "reboot-ready" };
+    return { claim, device: ready, kind: reboot ? "reboot-ready" : "confirm-ready" };
   }
 
   #isOnItsWay(device: VirtualDevice, serves: (device: DeviceRecord) => boolean): boolean {
