@@ -194,7 +194,7 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
     return parsed;
   }
 
-  // why: ADR 0103 §3: on a sandboxed worker the lease's processes are those under its root `launchd_sim`, found by the process tree, since a process's environment is its own to write.
+  // why: ADR 0103 §6: on a sandboxed worker the lease's processes are those under its root `launchd_sim`, found by the process tree, since a process's environment is its own to write.
   async function underRoot(pids: readonly number[], root: number): Promise<boolean> {
     if (pids.length === 0) return false;
     const table = await lookup("ps", ["-axo", "pid=,ppid="]);
@@ -255,7 +255,9 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
 
   async function openListeners(
     devicePort: number,
-    grant: (() => Promise<void>) | undefined,
+    grant:
+      | { readonly open: () => Promise<void>; readonly release: () => Promise<void> }
+      | undefined,
   ): Promise<TcpListener[]> {
     const named = `reverse ${String(devicePort)}`;
     const inUse = new DeviceTcpError(
@@ -265,7 +267,7 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
     for (const host of LOOPBACKS) {
       if (await options.probe.isListening(devicePort, undefined, host)) throw inUse;
     }
-    await grant?.();
+    await grant?.open();
     const bound: TcpListener[] = [];
     try {
       for (const host of LOOPBACKS) {
@@ -275,6 +277,8 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       }
     } catch (error) {
       await Promise.all(bound.map((listener) => listener.close()));
+      // why: a port the grant opened but no listener holds would stay open to the simulator, and a recovery boot would grant it again.
+      await grant?.release().catch(() => undefined);
       if (error instanceof DeviceTcpError) throw error;
       throw new DeviceTcpError("TUNNEL_FAILED", `${named}: ${cut(errorMessage(error))}`);
     }
@@ -313,7 +317,10 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       const grant =
         sandbox === undefined || udid === undefined
           ? undefined
-          : () => grantOrRefuse(sandbox.grants, udid, devicePort);
+          : {
+              open: () => grantOrRefuse(sandbox.grants, udid, devicePort),
+              release: () => sandbox.grants.releasePort(udid, devicePort),
+            };
       const bound = await openListeners(devicePort, grant);
       // why: a connection that arrives before the tunnel has a handler, or after it is closing, is closed at once.
       let accept: ((stream: TcpStream) => void) | undefined;

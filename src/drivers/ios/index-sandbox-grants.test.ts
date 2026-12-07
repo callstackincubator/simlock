@@ -64,7 +64,7 @@ function issueCall(
   };
 }
 
-describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
+describe("a sandboxed worker's port grants (ADR 0103 section 6)", () => {
   it.each([
     {
       after: `1 grant ${loopback(8081)} A\n2 grant ${loopback(3000)} B\n3 release ${loopback(8081)}\n4 release ${loopback(3000)}\n`,
@@ -151,7 +151,7 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
   }
 
   async function booted(
-    open: boolean,
+    open: boolean | readonly number[],
     afterwards: (filesystem: MemoryFilesystem) => readonly ScriptedProcessExpectation[],
     logger: RecordingLogger = new RecordingLogger(),
   ) {
@@ -159,9 +159,10 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
     await plantBootFiles(filesystem);
     const table = new FakeProcessTable();
     plantProcesses(table);
+    const ports = open === true ? [8081] : open === false ? [] : open;
     const runner = new ScriptedProcessRunner([
       ...bootScript(),
-      ...(open ? [issueCall(filesystem, 8081, 500, "FIRST")] : []),
+      ...ports.map((port) => issueCall(filesystem, port, 500, `OPEN${String(port)}`)),
       ...afterwards(filesystem),
     ]);
     const driver = await startSandboxed(
@@ -176,7 +177,9 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
       filesystem,
     );
     await driver.makeReady(device, { mode: "full", purpose: "prepare" });
-    if (open) await driver.deviceTcp?.reverse(device, 8081, new AbortController().signal);
+    for (const port of ports) {
+      await driver.deviceTcp?.reverse(device, port, new AbortController().signal);
+    }
     const restart = (pid: number) =>
       table.set([
         ...rootsAt(pid),
@@ -227,11 +230,12 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
   it.each([
     {
       name: "a recovery boot",
-      script: () => [
+      script: (filesystem: MemoryFilesystem) => [
         ...bootScript({ renames: false, lsof: "none" }).slice(platformCalls().length),
         lsofCalls(510),
         checkCall(0, "", 510, 511),
         refusedIssue(510),
+        issueCall(filesystem, 3000, 510, "AGAIN"),
       ],
       run: async (world: Awaited<ReturnType<typeof booted>>) => {
         world.restart(510);
@@ -240,22 +244,29 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
     },
     {
       name: "a reboot the health monitor finds",
-      script: () => [...tick(510), refusedIssue(510)],
+      script: (filesystem: MemoryFilesystem) => [
+        ...tick(510),
+        refusedIssue(510),
+        issueCall(filesystem, 3000, 510, "AGAIN"),
+      ],
       run: async (world: Awaited<ReturnType<typeof booted>>) => {
         world.restart(510);
         await world.driver.listManaged();
       },
     },
   ])(
-    "after $name, a grant that cannot be issued again is logged and the call still succeeds",
+    "after $name, a grant that cannot be issued again is logged, the other open tunnels still get theirs, and the call succeeds",
     async ({ run, script }) => {
       const logger = new RecordingLogger();
-      const world = await booted(true, script, logger);
+      const world = await booted([8081, 3000], script, logger);
 
       await run(world);
 
-      expect(logger.warnings).toContain(
-        `could not grant the open tunnels of ${udid} again: the sandbox could not issue the grant: simlock-jail: refused`,
+      expect(logger.warnings).toEqual([
+        `could not grant port 8081 of the open tunnels of ${udid} again: the sandbox could not issue the grant: simlock-jail: refused`,
+      ]);
+      expect(await world.filesystem.readFile(join(jailFolder, "grants"))).toContain(
+        `grant ${loopback(3000)} AGAIN\n`,
       );
     },
   );

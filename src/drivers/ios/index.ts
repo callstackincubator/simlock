@@ -273,7 +273,7 @@ export class IosSimctlDriver implements Driver {
     this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
   }
 
-  /** why: ADR 0103 §3a: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
+  /** why: ADR 0103 §6: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
   #sandboxTunnelsFor(options: IosSimctlDriverOptions) {
     const sandbox = options.config?.sandbox;
     if (this.#jailGrants === undefined || sandbox === undefined) return undefined;
@@ -504,18 +504,16 @@ export class IosSimctlDriver implements Driver {
     return this.#slimBoot.settle(device, data, plan, write);
   }
 
-  /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §3a). */
+  /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */
   async #releaseLeftoverGrants(): Promise<void> {
     await this.#jailGrants?.releaseLeftovers();
   }
 
   /** why: the tunnels a lease holds open outlive its simulator's boot, so the grants come back after the boot; a grant the library does not apply costs that tunnel its port and is logged, not the boot. */
   async #regrant(udid: string): Promise<void> {
-    try {
-      await this.#jailGrants?.reissue(udid);
-    } catch (error: unknown) {
+    for (const { port, error } of (await this.#jailGrants?.reissue(udid)) ?? []) {
       this.#logger?.warn(
-        `could not grant the open tunnels of ${udid} again: ${errorMessage(error)}`,
+        `could not grant port ${String(port)} of the open tunnels of ${udid} again: ${errorMessage(error)}`,
       );
     }
   }

@@ -476,7 +476,11 @@ describe("iOS deviceTcp sandboxed reverse", () => {
     const cases: {
       readonly name: string;
       readonly ports: readonly number[];
-      readonly arrange?: (world: ReturnType<typeof setup>, probe: FakeTcpProbe) => Promise<void>;
+      readonly arrange?: (
+        world: ReturnType<typeof setup>,
+        probe: FakeTcpProbe,
+        listeners: FakeTcpListenerFactory,
+      ) => Promise<void>;
       readonly code: string;
       readonly text: string;
       readonly grants: string;
@@ -545,6 +549,17 @@ describe("iOS deviceTcp sandboxed reverse", () => {
         ports: [PORT],
         text: `reverse ${String(PORT)}: port ${String(PORT)} is already in use on the worker; pick another port`,
       },
+      {
+        arrange: async ({ filesystem }, _probe, listeners) => {
+          await filesystem.writeFileAtomic(`${JAIL_FOLDER}/ack`, "1\n");
+          listeners.busy.add(PORT);
+        },
+        code: "TUNNEL_PORT_IN_USE",
+        grants: released,
+        name: "a listed port another process binds after the grant",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: port ${String(PORT)} is already in use on the worker; pick another port`,
+      },
     ];
     for (const row of cases) {
       const listeners = new FakeTcpListenerFactory();
@@ -552,7 +567,7 @@ describe("iOS deviceTcp sandboxed reverse", () => {
       const world = setup(new FakeTcpStreamConnector(), listeners, probe, row.ports);
       await world.filesystem.mkdirp(JAIL_FOLDER);
       await world.filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
-      await row.arrange?.(world, probe);
+      await row.arrange?.(world, probe, listeners);
       const started = world.clock.now();
       const refused = world.reverse().then(
         () => undefined,

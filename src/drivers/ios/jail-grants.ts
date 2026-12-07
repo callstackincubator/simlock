@@ -40,7 +40,7 @@ function lastNumber(text: string): number {
   return Number.isInteger(number) ? number : 0;
 }
 
-/** why: ADR 0103 §3a: the driver's side of a simulator's grants file (S2, S3): it asks `simlock-jail` for a token, appends a numbered line the jail library in the simulator applies, and waits for the library's acknowledgement. */
+/** why: ADR 0103 §6: the driver's side of a simulator's grants file (S2, S3): it asks `simlock-jail` for a token, appends a numbered line the jail library in the simulator applies, and waits for the library's acknowledgement. */
 export class JailGrants {
   readonly #options: JailGrantsOptions;
   // why: two lines appended at once would take one number; each append reads the file's last number and writes the next after the one before it.
@@ -81,9 +81,19 @@ export class JailGrants {
     await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
   }
 
-  /** why: a simulator that booted again has an empty grants file and a new root `launchd_sim`, so each port its tunnels hold open is granted once more, bound to the new root. */
-  async reissue(udid: string): Promise<void> {
-    for (const port of this.#opened(udid)) await this.grantPort(udid, port);
+  /** why: a boot Simlock made starts an empty grants file, and any boot gives the simulator a new root `launchd_sim`, so each port its tunnels hold open is granted once more, bound to the new root; one that fails does not stop the rest, and the caller gets each failure. */
+  async reissue(
+    udid: string,
+  ): Promise<readonly { readonly port: number; readonly error: unknown }[]> {
+    const failures: { readonly port: number; readonly error: unknown }[] = [];
+    for (const port of this.#opened(udid)) {
+      try {
+        await this.grantPort(udid, port);
+      } catch (error: unknown) {
+        failures.push({ port, error });
+      }
+    }
+    return failures;
   }
 
   #opened(udid: string): Set<number> {
