@@ -23,6 +23,7 @@ export class JailGrantError extends Error {
 }
 
 const PORT_CLASS = "com.simlock.loopback.";
+const READ_CLASS = "com.simlock.read.";
 const ISSUE_TIMEOUT_MS = 10_000;
 const ACK_WAIT_MS = 2_000;
 const ACK_POLL_MS = 100;
@@ -65,6 +66,16 @@ export class JailGrants {
       await this.releasePort(udid, port).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** why: lets the simulator read the lease's folder (ADR 0103 §7) and answers when the library says it applied the line. */
+  async grantFolder(udid: string, folder: string): Promise<void> {
+    const read = `${READ_CLASS}${udid}`;
+    const token = await this.#issue(["file", read, folder]);
+    await this.#acknowledged(
+      udid,
+      await this.#append(udid, (number) => `${String(number)} grant ${read} ${token}`),
+    );
   }
 
   async #grant(udid: string, port: number): Promise<void> {

@@ -41,7 +41,7 @@ export async function passthroughCommand(
   args: readonly string[],
   context: PassthroughContext | undefined,
   scopedArgv: (args: readonly string[]) => string[],
-  sandboxed = false,
+  sandbox?: { readonly grantFolder: (udid: string, folder: string) => Promise<void> },
 ): Promise<PassthroughCommand> {
   if (tool === "devicectl") return devicectlPassthrough(device, args, context);
   if (tool !== "simctl") {
@@ -64,7 +64,13 @@ export async function passthroughCommand(
   }
   assertProxyable(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
-  if (sandboxed) assertSandboxedSimctl(subcommand(scopedArgs));
+  if (sandbox !== undefined) {
+    const [verb] = subcommand(scopedArgs);
+    assertSandboxedSimctl(subcommand(scopedArgs));
+    if (verb === "install" && device !== undefined && context?.leaseFolder !== undefined) {
+      await sandbox.grantFolder(device.deviceId, context.leaseFolder);
+    }
+  }
   // why: No environment: simctl ignores every variable that could carry the device set.
   return await Promise.resolve({
     args: scopedArgv(scopedArgs),

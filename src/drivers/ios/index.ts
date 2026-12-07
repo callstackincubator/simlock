@@ -775,7 +775,13 @@ export class IosSimctlDriver implements Driver {
       args,
       context,
       (a) => this.#simctl.scopedArgv(a),
-      this.#config?.sandbox?.enabled === true,
+      this.#config?.sandbox?.enabled === true
+        ? {
+            grantFolder: async (udid, folder) => {
+              await this.#jailGrants?.grantFolder(udid, folder);
+            },
+          }
+        : undefined,
     );
   }
 }
