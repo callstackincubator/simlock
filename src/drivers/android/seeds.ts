@@ -1097,7 +1097,7 @@ export class Seeds {
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
         sourceId,
-        `the ${boot} did not finish within ${this.#bootTimeoutMs} ms`,
+        `the ${boot} ${error.reason ?? `did not finish within ${this.#bootTimeoutMs} ms`}`,
       );
     }
   }

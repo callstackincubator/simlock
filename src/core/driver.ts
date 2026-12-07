@@ -734,7 +734,7 @@ export class BootTimeoutError extends Error {
   /** why: `reason` is the driver's own message for a boot that failed rather than ran out of time. */
   constructor(
     readonly deviceId: string,
-    reason?: string,
+    readonly reason?: string,
   ) {
     super(
       reason === undefined
