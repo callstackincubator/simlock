@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lstat, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +121,22 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     await expect(filesystem.readFileFrom(file, 0)).resolves.toBe("é line one\nline two\n");
     await expect(filesystem.readFileFrom(file, 21)).resolves.toBe("");
     await expect(filesystem.readFileFrom(file, 500)).resolves.toBe("");
+  });
+
+  it("reads a small regular file, and refuses a missing one, a larger one, a link and a folder", async () => {
+    const filesystem = create();
+    await filesystem.mkdirp(`${temporaryDirectory}/folder`);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/ack`, "12\n");
+    await link(filesystem, `${temporaryDirectory}/linked`, `${temporaryDirectory}/ack`);
+
+    const read = (name: string, limit: number) =>
+      filesystem.readSmallRegularFile(`${temporaryDirectory}/${name}`, limit);
+    await expect(read("ack", 32)).resolves.toBe("12\n");
+    await expect(read("ack", 3)).resolves.toBe("12\n");
+    await expect(read("ack", 2)).resolves.toBeUndefined();
+    await expect(read("gone", 32)).resolves.toBeUndefined();
+    await expect(read("linked", 32)).resolves.toBeUndefined();
+    await expect(read("folder", 32)).resolves.toBeUndefined();
   });
 
   it("keeps a file's identity across a rename and gives a new file at the same path another", async () => {
@@ -402,6 +420,21 @@ describe.each(implementations)("Filesystem ownership contract: $name", ({ name, 
     expect(targetOf(resolved).endsWith("/devices/ios")).toBe(true);
     await expect(filesystem.realpath(resolved)).resolves.toBe(resolved);
   });
+});
+
+describe("NodeFilesystem.readSmallRegularFile", () => {
+  it.skipIf(process.platform === "win32")(
+    "answers undefined for a pipe at once, without waiting for a writer",
+    async () => {
+      const filesystem = new NodeFilesystem();
+      await filesystem.mkdirp(temporaryDirectory);
+      await promisify(execFile)("mkfifo", [`${temporaryDirectory}/pipe`]);
+
+      await expect(
+        filesystem.readSmallRegularFile(`${temporaryDirectory}/pipe`, 32),
+      ).resolves.toBeUndefined();
+    },
+  );
 });
 
 describe("NodeFilesystem.rm", () => {
