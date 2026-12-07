@@ -9,7 +9,7 @@ The device set:
 
 - Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, and never act on a device whose durable mark does not name this instance. `listManaged` lists only those, and `findLegacy` answers `undefined`.
-- `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`); `nuke --delete-devices` then deletes the seeds and simulators of Simlock's own set through a cleanup driver (`daemon/driver-discovery.ts`), so the setting need not be switched back first (#2118).
+- `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
 - The erasable mark is written before the durable one, never both at once. Under `default` a failed mark write deletes the new simulator first.
 
 Resolve and boot:
