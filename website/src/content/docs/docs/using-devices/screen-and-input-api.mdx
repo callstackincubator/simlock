@@ -15,7 +15,7 @@ To watch in the browser instead, see [Watch a device's screen](/simlock/docs/usi
 ## Before you start
 
 - On the worker, the operator turned on `capabilities.stream.enabled` for the screen and `capabilities.input.enabled` for input; both are off by default. Through a gateway, each must be on at the gateway and at the lease's worker. See [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
-- You hold a lease, and a token: the lease's holder, or an operator for any lease. The examples use the variables from [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
+- You hold a lease, and a token: for input, the lease's holder or an operator; for the screen, also a viewer token, which reads any lease's screen. The examples use the variables from [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
 
 | Device | Screen | Input |
 | --- | --- | --- |
@@ -28,8 +28,8 @@ To watch in the browser instead, see [Watch a device's screen](/simlock/docs/usi
 
 | Who | Route | Works on |
 | --- | --- | --- |
-| The lease's holder (or an operator) | `GET /v1/leases/<lease-id>/stream` | A worker or a gateway |
-| An operator, for any running device | `GET /v1/stream/workers/<worker-id>/devices/<device-id>` | A worker (its own id only) or a gateway |
+| The lease's holder, an operator or a viewer | `GET /v1/leases/<lease-id>/stream` | A worker or a gateway |
+| An operator or a viewer, for any running device | `GET /v1/stream/workers/<worker-id>/devices/<device-id>` | A worker (its own id only) or a gateway |
 
 An agent token reads a screen only through its own lease.
 
@@ -142,6 +142,7 @@ Input socket, before it opens:
 | Answer | Cause |
 | --- | --- |
 | `401` | No token. |
+| `403` | A viewer token: input is for the lease's holder or an operator. |
 | `404 UNKNOWN_LEASE` | The lease is not yours, or does not exist. |
 | `404` | Input is off on the daemon you called. |
 | `426` | A plain `GET` without an upgrade. |
