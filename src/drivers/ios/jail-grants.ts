@@ -45,6 +45,8 @@ export class JailGrants {
   #appending: Promise<unknown> = Promise.resolve();
   // why: a holder is counted from the moment its grant line is queued, before the library acknowledges it, and leaves by exactly one of: its ack failing, its listen refused, its close; the release line is written only when the count reaches zero, so no tunnel's exit closes a port another holds or is about to hold.
   readonly #open = new Map<string, Map<number, number>>();
+  // why: the root `launchd_sim` pid is a boot's identity (X4), so the folder's grant is made again when it differs from the one it was made under.
+  readonly #folderBoot = new Map<string, number>();
 
   constructor(options: JailGrantsOptions) {
     this.#options = options;
@@ -70,12 +72,15 @@ export class JailGrants {
 
   /** why: lets the simulator read the lease's folder (ADR 0103 §7) and answers when the library says it applied the line. */
   async grantFolder(udid: string, folder: string): Promise<void> {
+    const root = this.#options.rootPid(udid);
+    if (root !== undefined && this.#folderBoot.get(udid) === root) return;
     const read = `${READ_CLASS}${udid}`;
     const token = await this.#issue(["file", read, folder]);
     await this.#acknowledged(
       udid,
       await this.#append(udid, (number) => `${String(number)} grant ${read} ${token}`),
     );
+    if (root !== undefined) this.#folderBoot.set(udid, root);
   }
 
   async #grant(udid: string, port: number): Promise<void> {
