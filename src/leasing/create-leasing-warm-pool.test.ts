@@ -62,6 +62,33 @@ describe("createLeasing warm pool", () => {
     ]);
   });
 
+  it("destroys a ready Android device that does not answer its confirmation before the grant and grants the request another device (#2112)", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const dead = await seedReady(harness, androidSpec);
+    // why: the first `makeReady` call was the seed's own boot; the second is the grant's confirmation.
+    driver.failOn("makeReady", 2, new DriverCrashError("the emulator does not answer"));
+
+    const grant = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+
+    expect(grant.device.driverDeviceId).not.toBe(dead.driverDeviceId);
+    const destroyed = driver.calls
+      .filter((call) => call.operation === "destroy")
+      .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
+    expect(destroyed).toEqual([dead.driverDeviceId]);
+  });
+
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {
     const harness = await createHarness({
       limits: {
