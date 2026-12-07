@@ -39,6 +39,7 @@ export interface NukeDeviceLifecycle {
 export interface NukeReport {
   readonly releasedLeaseIds: readonly string[];
   readonly removedBaselines: readonly string[];
+  readonly deletedSeeds: readonly string[];
 }
 
 export interface NukeServiceOptions {
@@ -124,10 +125,10 @@ export class NukeService implements NukeExecutor {
         }
       }
 
-      if (deleteDevices) await this.#destroySeeds(platform);
+      const deletedSeeds = deleteDevices ? await this.#destroySeeds(platform) : [];
       const removedBaselines = deleteDevices ? await this.#removeBaselines(platform) : [];
 
-      return { releasedLeaseIds, removedBaselines };
+      return { releasedLeaseIds, removedBaselines, deletedSeeds };
     } finally {
       try {
         if (releaseMaintenanceStarted) await this.options.leases.endMaintenance();
@@ -147,7 +148,8 @@ export class NukeService implements NukeExecutor {
   }
 
   /** why: one unreadable or stuck seed must not stop the rest of the reset; the seed stays and `doctor` lists it. */
-  async #destroySeeds(platform?: Platform): Promise<void> {
+  async #destroySeeds(platform?: Platform): Promise<readonly string[]> {
+    const deleted: string[] = [];
     for (const driver of this.options.drivers) {
       if (platform !== undefined && driver.platform !== platform) continue;
       try {
@@ -155,6 +157,7 @@ export class NukeService implements NukeExecutor {
           if (source.kind !== "seed" || source.orphan === true) continue;
           try {
             await driver.destroySource(source.id);
+            deleted.push(source.id);
           } catch (error: unknown) {
             this.#logger.error("nuke could not delete a seed", {
               platform: driver.platform,
@@ -170,6 +173,7 @@ export class NukeService implements NukeExecutor {
         });
       }
     }
+    return deleted;
   }
 
   #canOperate(
