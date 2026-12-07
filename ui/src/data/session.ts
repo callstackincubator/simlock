@@ -69,8 +69,12 @@ export function createSession(storage: () => Storage, deps?: SessionDeps): Sessi
   };
   const apply = (outcome: IdentityOutcome, atLoad: boolean) => {
     switch (outcome.kind) {
-      case "proxy":
-        return set(proxyState(outcome));
+      case "proxy": {
+        // why: a re-check that finds the same person is no new session, so the state object stays
+        // and nothing that compares it (a pending Undo, the live connection) sees a change.
+        const next = proxyState(outcome);
+        return same(state, next) ? undefined : set(next);
+      }
       case "refused":
         return set({
           kind: "none",
@@ -166,6 +170,16 @@ function proxyState(outcome: Extract<IdentityOutcome, { kind: "proxy" }>): Sessi
     ...(outcome.role === undefined ? {} : { role: outcome.role }),
     ...(outcome.signOutUrl === undefined ? {} : { signOutUrl: outcome.signOutUrl }),
   };
+}
+
+function same(a: SessionState, b: SessionState): boolean {
+  return (
+    a.kind === "proxy" &&
+    b.kind === "proxy" &&
+    a.name === b.name &&
+    a.role === b.role &&
+    a.signOutUrl === b.signOutUrl
+  );
 }
 
 function attempt<T>(call: () => T): T | undefined {

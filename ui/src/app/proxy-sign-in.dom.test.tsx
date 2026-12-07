@@ -289,4 +289,53 @@ describe("signing in through a proxy", () => {
       expect(screen.queryByRole("link", { name: "proxy-agent" })).not.toBeInTheDocument();
     });
   });
+
+  it("one refused read in a proxy session keeps the live connection and a pending Undo", async () => {
+    const proxy = proxyDaemon();
+    let refuseInbox = false;
+    const view = renderConsole({
+      routes: {
+        ...proxy.routes,
+        "/v1/inbox": () => {
+          if (!refuseInbox) return { body: { items: [] } };
+          refuseInbox = false;
+          return {
+            body: { error: { code: "UNAUTHENTICATED", message: "Sign in" } },
+            status: 401,
+          };
+        },
+        "/v1/workers": {
+          body: { workers: [worker({ devices: [device()], id: "wrk_2", label: "live-b" })] },
+        },
+        "DELETE /v1/workers/*/drain": { body: {}, status: 200 },
+        "POST /v1/workers/*/drain": { body: {}, status: 200 },
+      },
+      token: null,
+    });
+    await waitFor(() => signedInAs("Alice"));
+    await view.user.keyboard("{Control>}k{/Control}");
+    await view.user.type(await screen.findByRole("combobox"), "drain live-b");
+    await waitFor(() =>
+      expect(document.querySelector("[data-highlighted]")?.textContent).toContain("live-b"),
+    );
+    await view.user.keyboard("{Enter}");
+    expect(await screen.findByText("live-b drained")).toBeVisible();
+    // why: returning to the tab reopens the stream on its own, so a return with no refusal is the measure of one.
+    const beforeReturn = view.streamsOpened();
+    await returnToTab();
+    const perReturn = view.streamsOpened() - beforeReturn;
+    const streams = view.streamsOpened();
+    const identityReads = view.callsTo("GET", "/v1/identity").length;
+
+    refuseInbox = true;
+    await returnToTab();
+    await waitFor(() =>
+      expect(view.callsTo("GET", "/v1/identity")).toHaveLength(identityReads + 1),
+    );
+    await view.user.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText("live-b takes leases again")).toBeVisible();
+    expect(view.callsTo("DELETE", "/v1/workers/wrk_2/drain")).toHaveLength(1);
+    expect(view.streamsOpened() - streams).toBe(perReturn);
+  });
 });
