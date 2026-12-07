@@ -46,6 +46,7 @@ function createHarness(
     readonly failure?: unknown;
     readonly names: readonly string[];
   }> = async () => ({ names: [] }),
+  refusedDrivers: readonly FakeDriver[] = [],
 ) {
   const registry = new MutableRegistry(devices);
   const calls: string[] = [];
@@ -79,6 +80,7 @@ function createHarness(
     baselines: { removeAll: removeBaselines },
     devices: lifecycle,
     drivers,
+    refusedDrivers,
     leases: {
       async beginMaintenance() {
         calls.push("release-maintenance:begin");
@@ -127,6 +129,44 @@ describe("NukeService", () => {
 
     await harness.service.nuke(true);
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
+  });
+
+  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, and keeps them in a plain nuke", async () => {
+    const seed = { id: "seed-1", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
+    const orphan = { ...seed, id: "orphan-1", orphan: true } as const;
+    const simulator = {
+      address: "udid-1",
+      deviceId: "udid-1",
+      driverData: {},
+      runState: "stopped",
+    } as const;
+    const refuse = (platform: "ios" | "android") => {
+      const refused = new FakeDriver({ clock: new FakeClock(), platform });
+      refused.setSources([seed, orphan]);
+      refused.setManagedReality({ devices: [simulator], processes: [] });
+      return refused;
+    };
+    const left = async (refused: FakeDriver) => [
+      (await refused.listSources()).map((source) => source.id),
+      (await refused.listManaged()).devices.map((device) => device.deviceId),
+    ];
+
+    const plain = refuse("ios");
+    await createHarness([], () => undefined, [], undefined, [plain]).service.nuke(false);
+    expect(await left(plain)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+
+    const named = refuse("ios");
+    const other = refuse("android");
+    await createHarness([], () => undefined, [], undefined, [named, other]).service.nuke(
+      true,
+      "ios",
+    );
+    expect(await left(named)).toEqual([["orphan-1"], []]);
+    expect(await left(other)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+
+    const all = refuse("ios");
+    await createHarness([], () => undefined, [], undefined, [all]).service.nuke(true);
+    expect(await left(all)).toEqual([["orphan-1"], []]);
   });
 
   it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read", async () => {

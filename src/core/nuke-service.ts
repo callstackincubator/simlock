@@ -54,6 +54,11 @@ export interface NukeServiceOptions {
   readonly registry: NukeRegistryView;
   /** why: nuke --delete-devices also deletes the seeds the drivers keep; it names no other source (ADR 0061 §1). */
   readonly drivers: readonly Pick<Driver, "platform" | "listSources" | "destroySource">[];
+  /** why: a platform whose driver refused to start (`device-set-changed`) still has seeds and simulators in Simlock's own set, and nuke --delete-devices deletes them so the operator need not switch the setting back first. */
+  readonly refusedDrivers?: readonly Pick<
+    Driver,
+    "platform" | "listSources" | "destroySource" | "listManaged" | "destroy"
+  >[];
   readonly logger?: Logger;
   /** why: a nuke deletes seeds, so no settle runs or swaps a seed while it does (ADR 0090 §2). */
   readonly seedSettler: Pick<SeedSettler, "holdWhile">;
