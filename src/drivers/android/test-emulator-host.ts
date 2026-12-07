@@ -39,6 +39,8 @@ export class EmulatorHost {
   #nextPid = 1;
   /** why: the network id `dumpsys connectivity` names as the default one; `undefined` before the guest has one. A real emulator has one almost at once, so a test that is about the wait sets it to `undefined`. */
   defaultNetwork: number | undefined = 100;
+  /** why: what the device's `dumpsys jobscheduler` cut to its `Active jobs:` section prints; `undefined` fails the read. No job runs unless a test says so. */
+  jobs: string | undefined = "Active jobs:\n  N/A\n";
   /** why: what `emu avd snapshot list` prints; a test of a save that did not take empties it. */
   snapshotListing = "simlock_boot\n";
 
@@ -158,6 +160,9 @@ export class EmulatorHost {
     if (rest === "emu avd snapshot list") return ok(this.snapshotListing);
     if (rest === "shell dumpsys connectivity") {
       return ok(`Active default network: ${this.defaultNetwork ?? "none"}\n`);
+    }
+    if (rest === "shell dumpsys jobscheduler | grep -A 1 Active.jobs:") {
+      return this.jobs === undefined ? { code: 1, stderr: "", stdout: "" } : ok(this.jobs);
     }
     if (rest.startsWith("shell echo ")) return ok();
     if (rest.startsWith("shell getprop ro.boot.qemu.avd_name; head -c ")) {

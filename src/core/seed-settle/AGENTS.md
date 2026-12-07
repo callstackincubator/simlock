@@ -1,6 +1,6 @@
 # Seed settle
 
-Does: settles quick seeds in the background, one at a time, when the worker is quiet (ADR 0090). The drivers' `settleSeed` and `ensureSeed` do the work; this decides when.
+Does: settles quick seeds in the background, one at a time, when the worker is quiet (ADR 0090, its quiet rule narrowed by ADR 0107). The drivers' `settleSeed` and `ensureSeed` do the work; this decides when.
 Flows: [startup](../../../docs/internal/flows/startup.md). Parent: [core](../AGENTS.md).
 
 ## Rules

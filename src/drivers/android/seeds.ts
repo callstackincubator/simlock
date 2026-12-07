@@ -8,6 +8,7 @@ import {
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
+  type SignalReading,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../core/index.js";
@@ -51,11 +52,14 @@ const STALE_REASON_MAX_LENGTH = 300;
 const SEED_MAKE_MIN_CEILING_MS = 900_000;
 const SEED_MAKE_STEPS_MS = 600_000;
 const SEED_POWER_OFF_TIMEOUT_MS = 60_000;
-/** why: ADR 0090 §3: the cores a copy's whole tree may use over two minutes and still count as quiet, and how often the tree is read. */
+/** why: ADR 0107 §3: the cores a copy's whole tree may use over 30 s and still count as quiet, and how often the tree is read. */
 const ANDROID_IDLE_CORES = 0.35;
 const IDLE_POLL_MS = 2_000;
 /** why: on Windows each read of the process table starts a PowerShell child, so it is read less often. */
 const IDLE_POLL_WINDOWS_MS = 5_000;
+/** why: ADR 0107 §3: how often JobScheduler's running jobs are read, and how long one read may take. */
+const JOBS_POLL_MS = 5_000;
+const JOBS_READ_TIMEOUT_MS = 10_000;
 /** why: a device found after a restart has no process handle, so its exit is seen by listing adb's devices. */
 const SAVE_EXIT_POLL_INTERVAL_MS = 1_000;
 // why: adb shell sync and reboot -p have no limit of their own; a wedged adbd would hold the kind's lock.
@@ -572,6 +576,7 @@ export class Seeds {
       listener = network.listener;
       const reason = await this.#waitUntilIdle(
         processTable,
+        booted.serial,
         state.handle.pid,
         readyAt,
         signal,
@@ -645,9 +650,14 @@ export class Seeds {
     };
   }
 
-  /** why: ADR 0090 §3: idle is judged from the copy's own processes, never host load; the tree's root is the emulator process the driver spawned. */
+  /**
+   * why: ADR 0090 §3 and ADR 0107 §3: idle is judged from the copy itself, never host load: JobScheduler has run no
+   * job for 30 s, and the tree rooted at the emulator process the driver spawned used under 0.35
+   * cores over the last 30 s. The default network is asked for only once both hold.
+   */
   async #waitUntilIdle(
     processTable: ProcessTable,
+    serial: string,
     rootPid: number,
     readyAt: number,
     signal: AbortSignal,
@@ -658,6 +668,13 @@ export class Seeds {
       idleCores: ANDROID_IDLE_CORES,
       readyAt,
       root: (processes) => processes.find((entry) => entry.pid === rootPid),
+      signal: {
+        everyMs: JOBS_POLL_MS,
+        onUnread: (reason) =>
+          this.#logger?.warn(`could not read a settling copy's running jobs: ${reason}`),
+        read: () => this.#runningJob(serial),
+        unreadIsWork: true,
+      },
     });
     for (;;) {
       signal.throwIfAborted();
@@ -665,10 +682,34 @@ export class Seeds {
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
+      await watch.readSignal(this.#clock.now());
       const state = watch.state(this.#clock.now());
-      if (state === "cap" || (state === "idle" && (await hasDefaultNetwork()))) return state;
+      if (state === "cap") return state;
+      if (state === "idle" && (await hasDefaultNetwork())) {
+        return state;
+      }
       await this.#adbTools.delay(this.#idlePollMs);
     }
+  }
+
+  /**
+   * why: ADR 0107 §3: reads the `Active jobs:` section of `dumpsys jobscheduler`, cut on the device
+   * since the whole dump is large. Anything but its two known forms counts as a job running.
+   */
+  async #runningJob(serial: string): Promise<SignalReading> {
+    const read = await this.#processRunner
+      .run(
+        this.#adb,
+        ["-s", serial, "shell", "dumpsys", "jobscheduler", "|", "grep", "-A", "1", "Active.jobs:"],
+        { env: this.#adbTools.env(), timeoutMs: JOBS_READ_TIMEOUT_MS },
+      )
+      .then(
+        (result) => result,
+        (error: unknown) => ({ unread: errorMessage(error) }),
+      );
+    if ("unread" in read) return read;
+    if (read.code !== 0) return { unread: `exit ${String(read.code)}` };
+    return activeJobs(read.stdout) ?? { unread: `no known form: ${read.stdout.slice(0, 200)}` };
   }
 
   /**
@@ -1206,4 +1247,15 @@ export class Seeds {
       throw new Error(`Android driver cannot provision ${spec.platform} devices`);
     }
   }
+}
+
+/** why: under `Active jobs:` a running job is a `Slot #` line naming its job, and none is `N/A`; the only two forms seen (API 35, API 36.1). */
+function activeJobs(stdout: string): "none" | "work" | undefined {
+  const lines = stdout.split("\n").map((line) => line.trim());
+  const header = lines.indexOf("Active jobs:");
+  if (header === -1) return undefined;
+  const first = lines.slice(header + 1).find((line) => line !== "" && line !== "--");
+  if (first === "N/A") return "none";
+  if (first !== undefined && /^Slot #\d+.*ID=/.test(first)) return "work";
+  return undefined;
 }

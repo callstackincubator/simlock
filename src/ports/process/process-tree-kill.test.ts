@@ -89,3 +89,66 @@ describe("killProcessTree on Windows", () => {
     },
   );
 });
+
+/**
+ * why: macOS answers EPERM for a kill of a process group whose members have all exited and are not
+ * reaped yet (seen on macOS 26 with a child that ended by itself 300 ms before the kill). The
+ * moment cannot be set in a test, so `process.kill` is a fake that answers as macOS does.
+ */
+describe("killProcessTree off Windows", () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  const running = { exitCode: null, signalCode: null } as unknown as ChildProcess;
+  const errno = (code: string): Error => Object.assign(new Error(`kill ${code}`), { code });
+
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+  });
+
+  afterEach(() => {
+    if (original !== undefined) Object.defineProperty(process, "platform", original);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    {
+      alone: undefined,
+      name: "a group that answers EPERM because its child exited and is not reaped: the child alone is signalled and the kill ends",
+      throws: undefined,
+    },
+    {
+      alone: "ESRCH",
+      name: "a group that answers EPERM whose child is reaped before it is signalled alone: the kill ends",
+      throws: undefined,
+    },
+    {
+      alone: "EPERM",
+      name: "a child that answers EPERM alone too is not ours to signal: the kill throws",
+      throws: "kill EPERM",
+    },
+  ])("$name", ({ alone, throws }) => {
+    const signalled: number[] = [];
+    vi.spyOn(process, "kill").mockImplementation((target) => {
+      signalled.push(target);
+      if (target < 0) throw errno("EPERM");
+      if (alone !== undefined) throw errno(alone);
+      return true;
+    });
+
+    const kill = (): void => killProcessTree(running, 42, "SIGKILL", "child");
+
+    if (throws === undefined) expect(kill).not.toThrow();
+    else expect(kill).toThrow(throws);
+    expect(signalled, "the group, then the child alone").toEqual([-42, 42]);
+  });
+
+  it("a child signalled alone that answers EPERM throws, with no second signal", () => {
+    const signalled: number[] = [];
+    vi.spyOn(process, "kill").mockImplementation((target) => {
+      signalled.push(target);
+      throw errno("EPERM");
+    });
+
+    expect(() => killProcessTree(running, 42, "SIGKILL", "children")).toThrow("kill EPERM");
+    expect(signalled).toEqual([42]);
+  });
+});

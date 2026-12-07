@@ -17,7 +17,10 @@ export interface SeedSettlerOptions {
   readonly eventBus: Pick<EventBus, "emit">;
   readonly capacity: Pick<CapacityCoordinator, "tryReserveProvisioning" | "onBootActivity">;
   readonly decisions: Pick<SerializedDecision, "run">;
-  readonly registry: { readonly snapshot: { readonly virtualDevices: readonly VirtualDevice[] } };
+  readonly registry: {
+    readonly snapshot: { readonly virtualDevices: readonly VirtualDevice[] };
+    onCommit(listener: () => void): void;
+  };
   readonly components: Pick<ComponentInstaller, "claimProvision">;
   readonly memoryPressure: MemoryPressureReader;
   readonly filesystem: Pick<Filesystem, "diskFree">;

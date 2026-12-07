@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   androidFilesystem,
@@ -13,23 +15,37 @@ import {
 
 const sources = `${avdDirectory}/sources`;
 
+/** why: the `Active jobs:` section of `dumpsys jobscheduler` as two real images printed it, a job running and none. */
+const jobsFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/dumpsys-jobscheduler-${name}.txt`, import.meta.url), "utf8");
+const api35Running = jobsFixture("api35-running");
+const api36Running = jobsFixture("api36-running");
+const api36Idle = jobsFixture("api36-idle");
+const JOBS_READ = "shell dumpsys jobscheduler | grep -A 1 Active.jobs:";
+
 /** why: the quick seed `seed_two` is made and copied by a plain provision, as a first lease makes it; the settle's own folder is `seed_three`. */
-async function quickSeedWorld(platform?: NodeJS.Platform) {
+// why: the driver polls every 5 s on Windows, and the cases state their times on the 2 s poll, so the platform is named here and never read off the machine the tests run on.
+async function quickSeedWorld(platform: NodeJS.Platform = "darwin") {
   const filesystem = await androidFilesystem();
   const host = new EmulatorHost(filesystem);
   const runner = new RecordingRunner(host.runner());
   const clock = new FakeClock();
   const table = new FakeProcessTable();
+  const sink = new MemoryLogSink();
+  const logger = new JsonLinesLogger({ clock, sink });
   const driver = await createDriver(filesystem, runner, {
     clock,
+    logger,
     ids: ["one", "two", "three", "four"],
-    ...(platform === undefined ? {} : { platform }),
+    platform,
     processTable: table,
   });
   await driver.provision(
     await driver.resolveSpec({ model: "Pixel 5", osVersion: "34", platform: "android" }),
   );
-  return { clock, driver, filesystem, host, runner, table };
+  const warnings = () =>
+    sink.records.filter(({ level }) => level === "warn").map(({ message }) => message);
+  return { clock, driver, filesystem, host, runner, table, warnings };
 }
 
 type World = Awaited<ReturnType<typeof quickSeedWorld>>;
@@ -71,43 +87,95 @@ async function runToEnd(
   expect(state.state, "the settle ended within 20 simulated minutes").toBe(ends);
 }
 
-/** why: how the guest's network comes up in each case: `dumpsys connectivity` names a default network from the start, or the log announces one at a time while `dumpsys` still says none. */
-const cases = [
+/**
+ * why: how the guest's network comes up in each case: `dumpsys connectivity` names a default network
+ * from the start, or the log announces one at a time while `dumpsys` still says none; and what
+ * JobScheduler shows by time, no job at all when a case says nothing (`undefined` fails the read).
+ */
+const cases: readonly {
+  readonly announcedAtMs: number | undefined;
+  readonly busyUntilMs: number;
+  readonly reason: "idle" | "cap";
+  readonly name: string;
+  readonly network: number | undefined;
+  readonly settledAfterMs: number;
+  readonly jobs?: (nowMs: number) => string | undefined;
+  readonly warns?: string;
+}[] = [
   {
     announcedAtMs: 10_000,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s, the listener fired at 10 s",
+    name: "under 0.35 cores over the last 30 s at 80 s, no job since ready, the listener fired at 10 s",
     network: undefined,
-    settledAfterMs: 180_000,
+    settledAfterMs: 80_000,
   },
   {
     announcedAtMs: undefined,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s, the listener never fired but dumpsys connectivity shows a default network",
+    name: "idle at 80 s, the listener never fired but dumpsys connectivity shows a default network",
     network: 100,
-    settledAfterMs: 180_000,
+    settledAfterMs: 80_000,
   },
   {
     announcedAtMs: 300_000,
     busyUntilMs: 60_000,
     reason: "idle",
-    name: "idle at 180 s with no default network yet: the save waits for the listener",
+    name: "idle at 80 s with no default network yet: the save waits for the listener",
     network: undefined,
     settledAfterMs: 300_000,
   },
   {
     announcedAtMs: undefined,
     busyUntilMs: 60_000,
+    reason: "idle",
+    name: "quiet CPU, but an API 36.1 job runs until 120 s: saved 30 s after the last read that showed one",
+    network: 100,
+    jobs: (nowMs) => (nowMs < 120_000 ? api36Running : api36Idle),
+    settledAfterMs: 144_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "idle",
+    name: "an API 35 job runs again from 66 s to 90 s after a lull: the 30 s start again from it",
+    network: 100,
+    jobs: (nowMs) =>
+      nowMs < 40_000 || (nowMs >= 66_000 && nowMs < 90_000) ? api35Running : api36Idle,
+    settledAfterMs: 114_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
     reason: "cap",
-    name: "idle at 180 s but no default network by the cap: saved at 900 s",
+    name: "a jobscheduler read that never succeeds counts as a job running: saved at the cap",
+    network: 100,
+    jobs: () => undefined,
+    settledAfterMs: 900_000,
+    warns: "could not read a settling copy's running jobs: exit 1",
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "cap",
+    name: "an Active jobs: section in a form never seen counts as a job running: saved at the cap",
+    network: 100,
+    jobs: () => "Active jobs:\n  Slot #0: idle\n",
+    settledAfterMs: 900_000,
+    warns: "could not read a settling copy's running jobs: no known form",
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    reason: "cap",
+    name: "idle at 80 s but no default network by the cap: saved at 900 s",
     network: undefined,
     settledAfterMs: 900_000,
   },
   {
     announcedAtMs: undefined,
-    busyUntilMs: 850_000,
+    busyUntilMs: 880_000,
     reason: "cap",
     name: "idle only at the cap: saved at 900 s",
     network: 100,
@@ -121,7 +189,7 @@ const cases = [
     network: 100,
     settledAfterMs: 900_000,
   },
-] as const;
+];
 
 /** why: the settle of a source, as core asks for it. */
 function startSettle(world: World, sourceId: string): Promise<unknown> {
@@ -153,6 +221,7 @@ describe("AndroidDriver settleSeed", () => {
       });
       if (settle === undefined) throw new Error("the driver offers no settleSeed");
       await runToEnd(settle, world, scenario.busyUntilMs, (nowMs) => {
+        if (scenario.jobs !== undefined) world.host.jobs = scenario.jobs(nowMs);
         if (nowMs !== scenario.announcedAtMs) return;
         savedBeforeAnnouncement = saved();
         world.host.announceDefaultNetwork();
@@ -163,7 +232,11 @@ describe("AndroidDriver settleSeed", () => {
         settledAfterMs: scenario.settledAfterMs,
         sourceId: "seed_three",
       });
-      if (scenario.announcedAtMs !== undefined && scenario.announcedAtMs > 180_000) {
+      expect(
+        world.warnings().filter((line) => line.includes("running jobs")),
+        `${scenario.name}: a read that cannot be judged is logged once`,
+      ).toEqual(scenario.warns === undefined ? [] : [expect.stringContaining(scenario.warns)]);
+      if (scenario.announcedAtMs !== undefined && scenario.announcedAtMs > 80_000) {
         expect(
           savedBeforeAnnouncement,
           `${scenario.name}: nothing was saved before the log line`,
@@ -238,7 +311,7 @@ describe("AndroidDriver settleSeed", () => {
       },
       {
         atStep: (nowMs: number) => {
-          if (nowMs === 100_000) controller.abort(stopping);
+          if (nowMs === 50_000) controller.abort(stopping);
         },
         verify: (error: unknown) => expect(error).toBe(stopping),
         name: "an abort",
@@ -271,12 +344,19 @@ describe("AndroidDriver settleSeed", () => {
     }
   });
 
-  it("reads the process table every 2 s, and every 5 s on Windows where each read starts a PowerShell", async () => {
-    for (const [platform, pollMs] of [
-      ["darwin", 2_000],
-      ["win32", 5_000],
+  it("reads the process table every 2 s, and every 5 s on Windows where each read starts a PowerShell, and JobScheduler on the first read 5 s after the last", async () => {
+    for (const [platform, pollMs, jobsMs] of [
+      ["darwin", 2_000, 6_000],
+      ["win32", 5_000, 5_000],
     ] as const) {
       const world = await quickSeedWorld(platform);
+      world.host.jobs = api36Running;
+      const jobsAt: number[] = [];
+      const run = world.runner.run.bind(world.runner);
+      vi.spyOn(world.runner, "run").mockImplementation((command, args, options) => {
+        if (args.slice(2).join(" ") === JOBS_READ) jobsAt.push(world.clock.now());
+        return run(command, args, options);
+      });
       const readAt: number[] = [];
       const list = world.table.list.bind(world.table);
       vi.spyOn(world.table, "list").mockImplementation(() => {
@@ -285,7 +365,8 @@ describe("AndroidDriver settleSeed", () => {
       });
       const settle = startSettle(world, "seed_two");
       const state = promiseState(settle);
-      for (let step = 0; step < 400 && state.state === "pending"; step += 1) {
+      for (let step = 0; step < 800 && state.state === "pending"; step += 1) {
+        if (step === 400) world.host.jobs = api36Idle;
         const rootPid = world.host.pidAnswering("emulator-5586");
         if (rootPid !== undefined)
           world.table.set(emulatorTree(rootPid, world.clock.now(), 60_000));
@@ -294,6 +375,12 @@ describe("AndroidDriver settleSeed", () => {
       }
       await settle;
 
+      const jobGaps = new Set(jobsAt.slice(1).map((at, index) => at - (jobsAt[index] ?? 0)));
+      expect(jobsAt.length, `${platform}: JobScheduler was read many times`).toBeGreaterThan(10);
+      expect(
+        jobGaps,
+        `${platform}: every JobScheduler read follows the last by ${jobsMs} ms`,
+      ).toEqual(new Set([jobsMs]));
       const gaps = readAt.slice(1).map((at, index) => at - (readAt[index] ?? 0));
       expect(gaps.length, `${platform}: the table was read many times`).toBeGreaterThan(10);
       expect(new Set(gaps), `${platform}: every read follows the last by ${pollMs} ms`).toEqual(
