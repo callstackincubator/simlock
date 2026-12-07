@@ -24,6 +24,7 @@ import {
   startSandboxed,
   udid,
 } from "./test-jail.js";
+import { createDriver } from "./test-index.js";
 import { driverData, simctl } from "./test-slim.js";
 
 const device = { address: udid, deviceId: udid, driverData, physical: false } as const;
@@ -89,6 +90,33 @@ describe.skipIf(process.platform === "win32")(
       expect(await filesystem.readFile(join(jailFolder, "grants"))).toBe(
         `1 grant ${readClass} READ\n`,
       );
+    });
+
+    it("grants the folder before addmedia too, and for no other verb, and not without the sandbox", async () => {
+      const context = { hasTerminal: false, leaseFolder, platform: "ios" } as const;
+      const { driver, filesystem } = await booted((fs) => [issueFileCall(fs, "MEDIA")]);
+
+      for (const args of [
+        ["launch", "com.x"],
+        ["spawn", "/bin/ls"],
+        ["list", "-j", "devices"],
+        ["push", "com.x", "-"],
+      ]) {
+        await driver.passthrough("simctl", device, args, context);
+      }
+      expect(await filesystem.readFile(join(jailFolder, "grants")), "other verbs").toBe("");
+
+      await driver.passthrough("simctl", device, ["addmedia", "photo.jpg"], context);
+      expect(await filesystem.readFile(join(jailFolder, "grants"))).toBe(
+        `1 grant ${readClass} MEDIA\n`,
+      );
+
+      const plain = await createDriver(new ScriptedProcessRunner([]));
+      await expect(
+        plain.passthrough("simctl", device, ["install", "App.ipa"], context),
+      ).resolves.toMatchObject({
+        command: "xcrun",
+      });
     });
 
     it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot or a boot simlock did not make grants again", async () => {
