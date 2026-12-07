@@ -21,6 +21,8 @@ export interface CliError {
 export interface CliResult {
   readonly code: number | null;
   readonly stdout: string;
+  /** why: `stdout` is decoded as UTF-8, which loses a byte that is not valid there; a binary output is read from this. */
+  readonly stdoutBytes: Buffer;
   readonly stderr: string;
   readonly json: unknown;
   readonly error: CliError | undefined;
@@ -37,6 +39,7 @@ export function cli(
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     });
     let stdout = "";
+    const stdoutChunks: Buffer[] = [];
     let stderr = "";
     const timer =
       options.timeout === undefined
@@ -48,6 +51,7 @@ export function cli(
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
+      stdoutChunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
@@ -62,7 +66,13 @@ export function cli(
     });
     child.once("close", (code) => {
       if (timer !== undefined) clearTimeout(timer);
-      resolve({ code, stdout, stderr, ...parseOutputs(stdout, stderr) });
+      resolve({
+        code,
+        stdout,
+        stdoutBytes: Buffer.concat(stdoutChunks),
+        stderr,
+        ...parseOutputs(stdout, stderr),
+      });
     });
   });
 }
@@ -86,6 +96,7 @@ export function cliBackground(
     env: { ...env, ...options.env },
   });
   let stdout = "";
+  const stdoutChunks: Buffer[] = [];
   let stderr = "";
   const progress: unknown[] = [];
   const stdoutWaiters: { resolve(line: string): void; reject(error: Error): void }[] = [];
@@ -94,6 +105,7 @@ export function cliBackground(
 
   child.stdout.on("data", (chunk: Buffer) => {
     stdout += chunk.toString("utf8");
+    stdoutChunks.push(chunk);
     if (firstLineSeen === undefined && stdout.includes("\n")) {
       firstLineSeen = stdout.slice(0, stdout.indexOf("\n"));
       for (const waiter of stdoutWaiters.splice(0)) waiter.resolve(firstLineSeen);
@@ -126,7 +138,13 @@ export function cliBackground(
         `simlock ${args.join(" ")} exited with code ${code}, signal ${signal} before printing a stdout line; stderr: ${stderr.trim() || "(empty)"}`,
       );
       for (const waiter of stdoutWaiters.splice(0)) waiter.reject(exitedWithoutLine);
-      resolve({ code, stdout, stderr, ...parseOutputs(stdout, stderr) });
+      resolve({
+        code,
+        stdout,
+        stdoutBytes: Buffer.concat(stdoutChunks),
+        stderr,
+        ...parseOutputs(stdout, stderr),
+      });
     });
   });
   const exit = (): Promise<CliResult> => exited;
