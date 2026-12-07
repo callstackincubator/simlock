@@ -270,24 +270,25 @@ export function untilBodyEnds(response: Response, end: () => void): Response {
   });
 }
 
-function closesSession(read: RpcRequest): boolean {
+function runs(read: RpcRequest, wanted: string): boolean {
   if (methodName(read.method) !== "command") return false;
   const params = asRecord(read.params);
   const name = commandName(params?.["command"]);
-  if (name === "close") return true;
+  if (name === wanted) return true;
   const steps = asRecord(params?.["flags"])?.["batchSteps"];
   return (
     name === "batch" &&
     Array.isArray(steps) &&
-    steps.some((step) => commandName(asRecord(step)?.["command"]) === "close")
+    steps.some((step) => commandName(asRecord(step)?.["command"]) === wanted)
   );
 }
 
+function closesSession(read: RpcRequest): boolean {
+  return runs(read, "close");
+}
+
 function isOpenCall(read: RpcRequest): boolean {
-  return (
-    methodName(read.method) === "command" &&
-    commandName(asRecord(read.params)?.["command"]) === "open"
-  );
+  return runs(read, "open");
 }
 
 function isDevicesCall(read: RpcRequest): boolean {

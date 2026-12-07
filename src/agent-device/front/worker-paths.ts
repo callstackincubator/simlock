@@ -15,7 +15,10 @@ function withoutKeys(line: string): string {
   const reply = top?.["type"] === "response" ? asRecord(top["response"]) : top;
   const data = asRecord(asRecord(reply?.["result"])?.["data"]);
   if (data === undefined) return line;
-  for (const key of WORKER_PATH_KEYS) delete data[key];
+  const results = Array.isArray(data["results"]) ? data["results"] : [];
+  for (const target of [data, ...results.map((step) => asRecord(asRecord(step)?.["data"]))]) {
+    if (target !== undefined) for (const key of WORKER_PATH_KEYS) delete target[key];
+  }
   return JSON.stringify(parsed);
 }
 
