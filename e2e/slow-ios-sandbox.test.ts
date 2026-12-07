@@ -1,12 +1,28 @@
 import { execFile } from "node:child_process";
-import { appendFile, readdir, readFile, realpath } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { assertPinnedAgentDevice, withDaemon } from "./helpers/index.js";
+import {
+  assertPinnedAgentDevice,
+  DEVICE_READY_MS,
+  IOS,
+  withDaemon,
+  withHttpDaemon,
+} from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
 import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
 
@@ -273,6 +289,83 @@ describe.skipIf(
       } finally {
         server.close();
         await env.cli(["release", grant.lease.id]);
+      }
+    },
+  );
+
+  it(
+    "installs an .ipa and adds a photo from the lease's folder, and the sandbox refuses a worker path outside it",
+    { timeout: 600_000 },
+    async () => {
+      const { env, port } = await withHttpDaemon((httpPort) => ({
+        configOverrides: {
+          http: { enabled: true, host: "127.0.0.1", port: httpPort },
+          ios: { sandbox: { enabled: true } },
+        },
+        driver: "real",
+      }));
+      const clientHome = await mkdtemp(join(tmpdir(), "simlock-sandbox-files-"));
+      try {
+        const created = await env.cli(["token", "create", "--role", "agent"]);
+        expect(created.code, created.stderr).toBe(0);
+        const remote = {
+          env: {
+            SIMLOCK_AGENT_ID: "sandbox-files",
+            SIMLOCK_HOME: clientHome,
+            SIMLOCK_TOKEN: (created.json as { secret: string }).secret,
+            SIMLOCK_URL: `http://127.0.0.1:${String(port)}`,
+          },
+        };
+        const lease = await env.cli(["lease", "--platform", "ios", "--detach"], {
+          ...remote,
+          timeout: DEVICE_READY_MS,
+        });
+        expect(lease.code, `lease failed: ${lease.stdout} ${lease.stderr}`).toBe(0);
+        const leaseId = (lease.json as { lease: { id: string } }).lease.id;
+
+        // why: a folder cannot be uploaded, so the fixture app is packed as an .ipa; the photo is a 1x1 PNG.
+        const payload = join(clientHome, "Payload");
+        await mkdir(payload, { recursive: true });
+        await cp(IOS.app, join(payload, "App.app"), { recursive: true });
+        const ipa = join(clientHome, "App.ipa");
+        await execFileAsync("ditto", ["-c", "-k", "--sequesterRsrc", payload, ipa]);
+        const photo = join(clientHome, "photo.png");
+        await writeFile(
+          photo,
+          Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        );
+        for (const file of [ipa, photo]) {
+          const put = await env.cli(["files", "put", file], { ...remote, timeout: 120_000 });
+          expect(put.code, `files put failed: ${put.stdout} ${put.stderr}`).toBe(0);
+        }
+
+        const installed = await env.cli(["simctl", "install", "App.ipa"], {
+          ...remote,
+          timeout: 120_000,
+        });
+        expect(installed.code, `install failed: ${installed.stdout} ${installed.stderr}`).toBe(0);
+        const added = await env.cli(["simctl", "addmedia", "photo.png"], {
+          ...remote,
+          timeout: 120_000,
+        });
+        expect(added.code, `addmedia failed: ${added.stdout} ${added.stderr}`).toBe(0);
+
+        // why: the same bytes at a worker path outside the lease's folder are not readable to the simulator.
+        const outside = join(env.home, "outside.png");
+        await cp(photo, outside);
+        const refused = await env.cli(["simctl", "addmedia", outside], {
+          ...remote,
+          timeout: 120_000,
+        });
+        expect(refused.code, "addmedia of a worker path outside the lease's folder").not.toBe(0);
+
+        const released = await env.cli(["release", leaseId], remote);
+        expect(released.code, released.stderr).toBe(0);
+      } finally {
+        await rm(clientHome, { force: true, recursive: true });
       }
     },
   );
