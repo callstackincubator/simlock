@@ -129,11 +129,7 @@ export class NukeService implements NukeExecutor {
         }
       }
 
-      if (deleteDevices) await this.#destroyRefusedDevices(platform);
-      const deletedSeeds = deleteDevices ? await this.#destroySeeds(platform) : [];
-      const removedBaselines = deleteDevices ? await this.#removeBaselines(platform) : [];
-
-      return { releasedLeaseIds, removedBaselines, deletedSeeds };
+      return { releasedLeaseIds, ...(await this.#deleteSources(deleteDevices, platform)) };
     } finally {
       try {
         if (releaseMaintenanceStarted) await this.options.leases.endMaintenance();
@@ -141,6 +137,19 @@ export class NukeService implements NukeExecutor {
         await this.options.acquisition.endMaintenance();
       }
     }
+  }
+
+  async #deleteSources(
+    deleteDevices: boolean,
+    platform?: Platform,
+  ): Promise<{
+    readonly deletedSeeds: readonly string[];
+    readonly removedBaselines: readonly string[];
+  }> {
+    if (!deleteDevices) return { deletedSeeds: [], removedBaselines: [] };
+    await this.#destroyRefusedDevices(platform);
+    const deletedSeeds = await this.#destroySeeds(platform);
+    return { deletedSeeds, removedBaselines: await this.#removeBaselines(platform) };
   }
 
   /** why: a baseline source that will not delete must not fail the reset; its row is already gone, so every name is reported, and `doctor` lists the source that stayed. */
@@ -190,17 +199,7 @@ export class NukeService implements NukeExecutor {
       try {
         for (const source of await driver.listSources()) {
           if (source.kind !== "seed" || source.orphan === true) continue;
-          try {
-            await refused?.revalidateRoot();
-            await driver.destroySource(source.id);
-            deleted.push(source.id);
-          } catch (error: unknown) {
-            this.#logger.error("nuke could not delete a seed", {
-              platform: driver.platform,
-              sourceId: source.id,
-              error: stableError(error),
-            });
-          }
+          if (await this.#destroySeed(driver, source.id, refused)) deleted.push(source.id);
         }
       } catch (error: unknown) {
         this.#logger.error("nuke could not list the seeds", {
@@ -210,6 +209,25 @@ export class NukeService implements NukeExecutor {
       }
     }
     return deleted;
+  }
+
+  async #destroySeed(
+    driver: Pick<Driver, "platform" | "destroySource">,
+    sourceId: string,
+    refused: Pick<Driver, "revalidateRoot"> | undefined,
+  ): Promise<boolean> {
+    try {
+      await refused?.revalidateRoot();
+      await driver.destroySource(sourceId);
+      return true;
+    } catch (error: unknown) {
+      this.#logger.error("nuke could not delete a seed", {
+        platform: driver.platform,
+        sourceId,
+        error: stableError(error),
+      });
+      return false;
+    }
   }
 
   #canOperate(
