@@ -275,6 +275,15 @@ export class Emulator {
     return answer;
   }
 
+  /** why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file. */
+  async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
+    if (!(error instanceof BootTimeoutError)) return error;
+    return new BootTimeoutError(
+      data.avdName,
+      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+    );
+  }
+
   async start(
     data: AndroidDriverData,
     launchArgs: readonly string[],
@@ -341,14 +350,7 @@ export class Emulator {
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
       if (signal?.aborted === true) throw signal.reason;
-      // why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file.
-      if (error instanceof BootTimeoutError) {
-        throw new BootTimeoutError(
-          data.avdName,
-          `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
-        );
-      }
-      throw error;
+      throw await this.#withLogTail(error, data, logPath);
     }
     waiting = false;
 
