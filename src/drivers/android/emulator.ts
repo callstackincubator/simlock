@@ -340,7 +340,15 @@ export class Emulator {
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
-      throw signal?.aborted === true ? signal.reason : error;
+      if (signal?.aborted === true) throw signal.reason;
+      // why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file.
+      if (error instanceof BootTimeoutError) {
+        throw new BootTimeoutError(
+          data.avdName,
+          `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+        );
+      }
+      throw error;
     }
     waiting = false;
 
