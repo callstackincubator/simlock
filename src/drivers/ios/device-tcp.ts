@@ -20,26 +20,31 @@ import {
 import { errorMessage } from "../../shared/index.js";
 import type { JailGrants } from "./jail-grants.js";
 
+interface SandboxTunnels {
+  readonly grants: JailGrants;
+  readonly reversePorts: readonly number[];
+}
+
 export interface IosDeviceTcpOptions {
   readonly clock: Clock;
   readonly connector: TcpStreamConnector;
   readonly listeners: TcpListenerFactory;
   readonly probe: TcpProbe;
   readonly runner: ProcessRunner;
-  readonly sandbox?: {
-    readonly grants: JailGrants;
-    readonly reversePorts: readonly number[];
-  };
+  readonly sandbox?: SandboxTunnels;
 }
 
 // why: the driver offers tunnels only when the daemon gave it all three ports.
-export function createIosDeviceTcpFor(options: {
-  readonly clock: Clock;
-  readonly processRunner: ProcessRunner;
-  readonly tcpListener?: TcpListenerFactory;
-  readonly tcpProbe?: TcpProbe;
-  readonly tcpStreamConnector?: TcpStreamConnector;
-}): DeviceTcp | undefined {
+export function createIosDeviceTcpFor(
+  options: {
+    readonly clock: Clock;
+    readonly processRunner: ProcessRunner;
+    readonly tcpListener?: TcpListenerFactory;
+    readonly tcpProbe?: TcpProbe;
+    readonly tcpStreamConnector?: TcpStreamConnector;
+  },
+  sandbox?: SandboxTunnels,
+): DeviceTcp | undefined {
   const { tcpListener, tcpProbe, tcpStreamConnector } = options;
   if (tcpListener === undefined || tcpProbe === undefined || tcpStreamConnector === undefined) {
     return undefined;
@@ -50,6 +55,7 @@ export function createIosDeviceTcpFor(options: {
     listeners: tcpListener,
     probe: tcpProbe,
     runner: options.processRunner,
+    ...(sandbox === undefined ? {} : { sandbox }),
   });
 }
 
@@ -193,7 +199,7 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       }
     },
     // why: an app in a simulator tries `::1` before `127.0.0.1`, so the worker listens on the device port itself on both; a port that anything already answers on is refused, because a wildcard holder would leave the bind to succeed on a more specific address nobody dials.
-    async reverse(_device, devicePort): Promise<DeviceReverse> {
+    async reverse(device, devicePort): Promise<DeviceReverse> {
       const named = `reverse ${String(devicePort)}`;
       const inUse = new DeviceTcpError(
         "TUNNEL_PORT_IN_USE",
@@ -201,6 +207,10 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       );
       for (const host of LOOPBACKS) {
         if (await options.probe.isListening(devicePort, undefined, host)) throw inUse;
+      }
+      const udid = options.sandbox === undefined ? undefined : udidOf(device);
+      if (options.sandbox !== undefined && udid !== undefined) {
+        await options.sandbox.grants.grantPort(udid, devicePort);
       }
       const bound: TcpListener[] = [];
       try {
@@ -226,6 +236,9 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
         close: async () => {
           accept = undefined;
           await Promise.all(bound.map((listener) => listener.close()));
+          if (options.sandbox !== undefined && udid !== undefined) {
+            await options.sandbox.grants.releasePort(udid, devicePort);
+          }
         },
         holdsDeviceRule: false,
         hostPort: devicePort,

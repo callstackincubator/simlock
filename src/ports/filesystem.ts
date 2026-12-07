@@ -1,4 +1,4 @@
-import { createWriteStream } from "node:fs";
+import { constants, createWriteStream } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -264,8 +264,22 @@ export class NodeFilesystem implements Filesystem {
     }
   }
 
-  async readSmallRegularFile(_path: string, _maxBytes: number): Promise<string | undefined> {
-    return undefined;
+  async readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined> {
+    let handle;
+    try {
+      handle = await open(path, constants.O_RDONLY | NO_FOLLOW | constants.O_NONBLOCK);
+    } catch {
+      return undefined;
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > maxBytes) return undefined;
+      const buffer = Buffer.alloc(info.size);
+      const { bytesRead } = await handle.read(buffer, 0, info.size, 0);
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
   }
 
   async readFileFrom(path: string, offset: number): Promise<string> {
@@ -510,6 +524,9 @@ const MAX_SYMLINK_HOPS = 32;
  * it got before `mode` was an option. */
 const DEFAULT_FILE_MODE = 0o644;
 
+// why: Windows has no `O_NOFOLLOW`, and a file only a sandboxed macOS simulator can plant is read there never.
+const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
+
 export class MemoryFilesystem implements Filesystem {
   readonly #entries = new Map<string, MemoryEntry>();
   readonly #failures = new Map<string, string>();
@@ -610,8 +627,10 @@ export class MemoryFilesystem implements Filesystem {
     }
   }
 
-  async readSmallRegularFile(_path: string, _maxBytes: number): Promise<string | undefined> {
-    return undefined;
+  async readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined> {
+    const entry = this.#entries.get(this.#failIfDefined(path));
+    if (entry?.kind !== "file" || fileBytes(entry).byteLength > maxBytes) return undefined;
+    return entry.contents;
   }
 
   async readFileFrom(path: string, offset: number): Promise<string> {

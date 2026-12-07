@@ -1,4 +1,7 @@
+import { join } from "node:path";
+
 import type { Clock, Filesystem, ProcessRunner } from "../../ports/index.js";
+import { errorMessage } from "../../shared/index.js";
 
 export interface JailGrantsOptions {
   readonly clock: Clock;
@@ -9,13 +12,103 @@ export interface JailGrantsOptions {
   readonly rootPid: (udid: string) => number | undefined;
 }
 
+/** why: a grant that was not applied: the reason is worded for the caller's message. */
+export class JailGrantError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JailGrantError";
+  }
+}
+
+const ISSUE_TIMEOUT_MS = 10_000;
+const ACK_WAIT_MS = 2_000;
+const ACK_POLL_MS = 100;
+const ACK_MAX_BYTES = 32;
+
+function lastNumber(text: string): number {
+  const last = text
+    .split("\n")
+    .filter((line) => line !== "")
+    .at(-1);
+  const number = Number(last?.split(" ")[0]);
+  return Number.isInteger(number) ? number : 0;
+}
+
 /** why: ADR 0103 §3a: the driver's side of a simulator's grants file (S2, S3): it asks `simlock-jail` for a token, appends a numbered line the jail library in the simulator applies, and waits for the library's acknowledgement. */
 export class JailGrants {
+  readonly #options: JailGrantsOptions;
+  // why: two lines appended at once would take one number; each append reads the file's last number and writes the next after the one before it.
+  #appending: Promise<unknown> = Promise.resolve();
+
   constructor(options: JailGrantsOptions) {
-    void options;
+    this.#options = options;
   }
 
-  async grantPort(_udid: string, _port: number): Promise<void> {}
+  #folder(udid: string): string {
+    return join(this.#options.jailRoot, udid);
+  }
 
-  async releasePort(_udid: string, _port: number): Promise<void> {}
+  /** why: opens a loopback port for the simulator's root `launchd_sim` and answers when the library says it applied the line. */
+  async grantPort(udid: string, port: number): Promise<void> {
+    const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+    const root = this.#options.rootPid(udid);
+    if (root === undefined) throw new JailGrantError("the simulator's sandbox root is not known");
+    const token = await this.#issue(["generic", loopback, String(root)]);
+    const line = await this.#append(
+      udid,
+      (number) => `${String(number)} grant ${loopback} ${token}`,
+    );
+    await this.#acknowledged(udid, line);
+  }
+
+  /** why: closes the port again; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
+  async releasePort(udid: string, port: number): Promise<void> {
+    const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+    await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
+  }
+
+  async #issue(args: readonly string[]): Promise<string> {
+    const result = await this.#options.processRunner
+      .run(join(this.#options.jailDirectory, "simlock-jail"), ["issue", ...args], {
+        timeoutMs: ISSUE_TIMEOUT_MS,
+      })
+      .catch((error: unknown) => {
+        throw new JailGrantError(errorMessage(error));
+      });
+    const token = result.stdout.trim();
+    if (result.code !== 0 || token === "") {
+      throw new JailGrantError(result.stderr.trim().split("\n")[0] ?? "");
+    }
+    return token;
+  }
+
+  async #append(udid: string, line: (number: number) => string): Promise<number> {
+    const appended = this.#appending.then(async () => {
+      const path = join(this.#folder(udid), "grants");
+      const current = await this.#options.filesystem.readFile(path);
+      const number = lastNumber(current) + 1;
+      await this.#options.filesystem.writeFileInPlace(path, `${current}${line(number)}\n`, {
+        mode: 0o644,
+      });
+      return number;
+    });
+    this.#appending = appended.catch(() => undefined);
+    return await appended;
+  }
+
+  async #acknowledged(udid: string, line: number): Promise<void> {
+    const { clock, filesystem } = this.#options;
+    const deadline = clock.now() + ACK_WAIT_MS;
+    for (;;) {
+      const text = await filesystem.readSmallRegularFile(
+        join(this.#folder(udid), "ack"),
+        ACK_MAX_BYTES,
+      );
+      if (text !== undefined && Number(text.trim()) >= line) return;
+      if (clock.now() >= deadline) {
+        throw new JailGrantError("the sandbox did not open the port within 2 s");
+      }
+      await new Promise<void>((resolve) => clock.setTimer(ACK_POLL_MS, resolve));
+    }
+  }
 }

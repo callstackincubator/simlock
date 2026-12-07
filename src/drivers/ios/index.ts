@@ -58,6 +58,7 @@ import {
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
+import { JailGrants } from "./jail-grants.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
 import { IosPhysicalHandler } from "./physical.js";
@@ -251,7 +252,26 @@ export class IosSimctlDriver implements Driver {
     );
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
-    this.deviceTcp = createIosDeviceTcpFor(options);
+    this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
+  }
+
+  /** why: ADR 0103 §3a: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
+  #sandboxTunnelsFor(options: IosSimctlDriverOptions) {
+    const sandbox = options.config?.sandbox;
+    if (this.#jailBoot === undefined || options.jail === undefined || sandbox === undefined) {
+      return undefined;
+    }
+    return {
+      grants: new JailGrants({
+        clock: options.clock,
+        filesystem: options.filesystem,
+        jailDirectory: options.jail.directory,
+        jailRoot: join(options.simlockHome, "jail"),
+        processRunner: options.processRunner,
+        rootPid: (udid) => this.#jailBoot?.rootPid(udid),
+      }),
+      reversePorts: sandbox.reversePorts,
+    };
   }
 
   /** why: a settle judges its copy from the process table; a driver given none offers no `settleSeed`, so core never asks it. */
