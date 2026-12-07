@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { ComponentInstallTimeoutError, type DriverComponent, DriverCrashError } from "./driver.js";
 import { FakeDriver } from "./fake-driver.js";
 import type { Registry } from "./registry.js";

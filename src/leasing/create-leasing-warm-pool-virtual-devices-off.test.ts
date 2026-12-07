@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, openTestState } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { androidRequest, createHarness, flush, request } from "./test-create-leasing.js";
+import { eventPayload } from "../test-support/events.js";
 
 const LIMITS = {
   android: { maxDevices: 2, maxRunning: 2 },
@@ -26,7 +27,11 @@ describe("the warm pool on a worker whose android.virtualDevices is false", () =
       startPool: true,
       state,
     });
-    before.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    before.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     const learning = await before.engine.request(androidRequest, {
       ownerId: "learner",
       requesterId: "learner",

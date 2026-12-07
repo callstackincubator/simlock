@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventBus } from "../bus/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
-  type Clock,
-  FakeSystemStats,
-  MemoryFilesystem,
   NodeSqliteOpener,
-  NoopLogger,
   type SqliteOpener,
   type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { ComponentInstaller } from "./component-installer.js";
 import { type Config, configFromLayers, type ConfigOverrides, type DaemonMode } from "./config.js";
@@ -22,6 +22,7 @@ import { baselinesOwner } from "./baselines-schema.js";
 import { registryOwner } from "./registry-schema.js";
 import { warmPoolOwner } from "./warm-pool/index.js";
 import { SerializedDecision } from "./serialized-decision.js";
+import type { CapacityLimits, ResourceStrategyOptions } from "./capacity/index.js";
 
 /**
  * why: Test-only: fakes and test wiring other modules' tests use. Only a `*.test.ts` file or a
@@ -54,6 +55,24 @@ export function testConfig(overrides: ConfigOverrides = {}, role: DaemonMode = "
       systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * GIBIBYTE }),
     },
   ).config;
+}
+
+// why: capacity is a union of strategies, so a spread cannot merge it; a test names the limits it depends on and every other key of the resource strategy keeps the loader's default.
+export function testResourceCapacity(overrides: {
+  readonly limits?: Partial<CapacityLimits>;
+  readonly ramBudget?: Partial<ResourceStrategyOptions["ramBudget"]>;
+}): Config["capacity"] {
+  const capacity = testConfig().capacity;
+  if (capacity.strategy !== "resource")
+    throw new Error("the default capacity strategy is resource");
+  return {
+    strategy: "resource",
+    config: {
+      ...capacity.config,
+      limits: { ...capacity.config.limits, ...overrides.limits },
+      ramBudget: { ...capacity.config.ramBudget, ...overrides.ramBudget },
+    },
+  };
 }
 
 export function testComponentWiring<

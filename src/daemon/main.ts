@@ -37,51 +37,50 @@ import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { HttpGateway } from "../http/server.js";
+import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
+import { type Clock, SystemClock } from "../ports/clock/index.js";
+import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  CryptoIdGenerator,
-  CryptoTokenSecrets,
-  JsonLinesLogger,
-  NodeFileLogSink,
-  type Clock,
-  type Filesystem,
   type HostInfo,
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  NodeFilesystem,
   PowerShellDirectoryAccessReader,
   type DirectoryAccessReader,
+  NodeHostInfo,
+  readPackageVersion,
+  type WorkerLockHandle,
+} from "../ports/host/index.js";
+import {
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
   filterSqliteExperimentalWarning,
   NodeSqliteOpener,
-  NodeHostInfo,
-  NodeIpcTransport,
-  NodeProcessRunner,
+  type SqliteSchemaOwner,
+} from "../ports/storage/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
+import {
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
   type NpmCli,
-  NodeProcessSupervisor,
-  NodeSystemStats,
-  NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
-  readPackageVersion,
   resolveSimlockHome,
-  NodeKeySetFetcher,
-  SystemClock,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
+} from "../ports/service/index.js";
+import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
+import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
+import {
+  NodeTcpProbe,
   type TcpProbe,
   FetchWebhookPoster,
   type WebhookPoster,
-  type WorkerLockHandle,
-  type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
   StateDrainStore,
@@ -101,7 +100,7 @@ import {
   createUpgradeRouter,
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
-} from "../ports/uplink-websocket.js";
+} from "../ports/ws-uplink/index.js";
 import { classifyError } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { driverConfigEntries } from "../driver-registry/index.js";
@@ -550,7 +549,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner: options.processRunner,
+        })
       : options.hostLoadProbe;
   const hostLoad =
     hostLoadProbe === null

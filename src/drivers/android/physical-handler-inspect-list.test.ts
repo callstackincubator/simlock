@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FakeTcpProbe, ProcessSpawnError } from "../../ports/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { ProcessSpawnError } from "../../ports/process/index.js";
 import { AndroidPhysicalHandler } from "./physical-handler.js";
 import {
   sdk,

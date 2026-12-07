@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { device, fakeMemoryPressure, harness, iphone15, minute, now } from "./test-fixtures.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  device,
+  fakeMemoryPressure,
+  harness,
+  iphone15,
+  minute,
+  now,
+  openLearnedState,
+} from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 describe("warm pool memory pressure", () => {
   const paused = (readingAt: number) => ({
@@ -82,7 +93,7 @@ describe("warm pool memory pressure", () => {
     pressure.reading({ readingAt: now + 15_000, step: "none" });
     rig.eventBus.emit(
       "memory.pressure-changed",
-      { from: "warming-paused", to: "none" },
+      eventPayload("memory.pressure-changed", { from: "warming-paused", to: "none" }),
       "host-load",
     );
     await rig.pool.settle();

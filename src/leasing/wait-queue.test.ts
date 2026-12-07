@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { type DeviceRequest, type LeaseGrant, type LeaseProgress } from "../core/index.js";
 import {
   ForeignWaiterError,

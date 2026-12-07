@@ -1,6 +1,8 @@
 import { afterEach, expect, describe, it } from "vitest";
 import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
 import { appDatabaseBytes, memorySourceDatabase, plantBytes } from "./testing.js";

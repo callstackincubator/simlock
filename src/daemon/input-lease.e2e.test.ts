@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { type AddressInfo } from "node:net";
@@ -11,7 +11,9 @@ import { WebSocket } from "ws";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { createTestKey, keySetBody, type TestKey } from "../auth/testing.js";
 import { FakeDriver, FakeInputFactory, fakeDeviceDataTables } from "../core/testing.js";
-import { FakeClock, MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
+import { FakeClock, SystemClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
@@ -176,8 +178,7 @@ describe("a lease's input socket", () => {
   }) {
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { input: { enabled: options.gatewayInput } },
           http: { enabled: true, host: "127.0.0.1", port },
@@ -193,8 +194,7 @@ describe("a lease's input socket", () => {
     const token = (await gateway.dispatch("token.create", { label: "w", role: "worker" }, admin))
       .secret;
     const worker = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         capabilities: { input: { enabled: options.workerInput } },
         gateway: { label: "w", token, url: `ws://127.0.0.1:${String(port)}` },
@@ -248,8 +248,7 @@ describe("a lease's input socket", () => {
     const { clock, proxyAuth } = options;
     const { port, started: worker } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         ...(clock === undefined ? {} : { clock }),
         configOverrides: {
           capabilities: { input: { enabled: true }, stream: { enabled: true } },

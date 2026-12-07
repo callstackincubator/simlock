@@ -39,7 +39,7 @@ import {
   RequesterAlreadyLeasedError,
   ReplayedLeaseRequestError,
 } from "../leasing/index.js";
-import { ExecOutputDeliveryStalledError } from "../ports/index.js";
+import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
 import { ERROR_TABLE, type SimlockErrorCode } from "../contract/index.js";
 import { DispatchError, DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";
 import { AdminAuthenticationFailedError } from "../auth/index.js";

@@ -13,15 +13,14 @@ import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "./dispatch.js";
 import type { Settings } from "./settings.js";
-import {
-  isMissingPathError,
-  type Clock,
-  type DaemonRole,
-  type Filesystem,
-  type LaunchedUpdater,
-  type NpmCli,
-  type UpdaterLauncher,
-} from "../ports/index.js";
+import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type {
+  DaemonRole,
+  LaunchedUpdater,
+  NpmCli,
+  UpdaterLauncher,
+} from "../ports/service/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export interface UpdateInput {

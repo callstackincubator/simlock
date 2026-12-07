@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { type AuthStrategyDefinition } from "../auth/index.js";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type Config, loadConfig } from "./index.js";
 import { dottedValue, configPath, createStats } from "./test-config.js";
 

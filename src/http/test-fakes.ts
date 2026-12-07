@@ -20,7 +20,8 @@ import type { HttpLeaseFiles } from "./app.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { DispatchSession } from "../daemon/dispatcher.js";
 import { describeLeaseRequestFailure } from "../daemon/error-code.js";
-import { type Clock, FakeClock, type IdGenerator } from "../ports/index.js";
+import { type Clock, FakeClock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 
 export function sequenceIdGenerator(prefix = "id"): IdGenerator {
   let next = 0;

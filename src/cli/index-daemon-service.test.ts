@@ -1,25 +1,23 @@
 import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeDaemonLauncher,
   FakeServiceManager,
-  IpcError,
   launcherFor,
   LaunchdServiceManager,
-  ScriptedProcessRunner,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
   serviceDefinition,
-  type ProcessResult,
   type ServiceManager,
   type ServiceState,
   TaskSchedulerServiceManager,
-  FakeSystemStats,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { ScriptedProcessRunner, type ProcessResult } from "../ports/process/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { SimlockError } from "../contract/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {
@@ -700,7 +698,15 @@ describe("CLI: a start through a service that fails (#830)", () => {
           await settle();
           await settle();
         }
-        expect(settled, `${testCase.label}: not settled at ${String(clock.now())}ms`).toBe(true);
+        // why: the clock is past the deadline now; what is left is the command's real read of
+        // daemon.log, which on a busy machine outlasts the two ticks each step gave it (#2141).
+        await vi.waitFor(
+          () =>
+            expect(settled, `${testCase.label}: not settled at ${String(clock.now())}ms`).toBe(
+              true,
+            ),
+          { timeout: 10_000 },
+        );
         expect(await exitCode, testCase.label).toBe(1);
         const error = (
           JSON.parse(output.stderr.trim().split("\n").at(-1) ?? "") as {

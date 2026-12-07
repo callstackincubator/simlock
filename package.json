@@ -1,6 +1,6 @@
 {
   "name": "simlock",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Control plane for iOS simulators and Android emulators.",
   "keywords": [
     "agents",
@@ -52,7 +52,7 @@
     "test:timing": "vitest run --project timing",
     "test:unit": "vitest run --project unit --project ui-dom",
     "test:dom": "vitest run --project ui-dom",
-    "test:changed": "vitest run --project unit --project ui-dom --changed origin/main",
+    "test:changed": "node scripts/test-queue.mjs node node_modules/vitest/vitest.mjs run --project unit --project ui-dom --changed origin/main",
     "test:recording-diff": "vitest run --config src/drivers/recording-diff.config.ts",
     "test:e2e": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run //#build:ui:run //#build:capture:run //#build:e2e:run && vitest run --project e2e --tags-filter='!slow'",
     "test:e2e:slow": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run //#build:ui:run //#build:capture:run //#build:e2e:run && vitest run --project e2e --no-file-parallelism --reporter=default --reporter=./e2e/progress-reporter.ts --tags-filter='!physical && !physical-manual'",

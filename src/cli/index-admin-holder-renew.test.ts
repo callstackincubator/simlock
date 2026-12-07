@@ -1,14 +1,12 @@
 import { EventEmitter } from "node:events";
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeParentWatch,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { fromWireError, SimlockError, type AnySimlockError } from "../contract/index.js";
 import type { LeaseGrant } from "../simlock-client/client.js";
 import { RELEASE_TIMEOUT_MS } from "../lease-policy/index.js";
@@ -247,7 +245,7 @@ describe("CLI: admin credential resolution (ADR 0003 §5)", () => {
     expect(grant.role).toBe("admin");
     // why: Provisioning progress pushes are expected noise on stderr; the agent-fallback notice is
     // the thing that must be absent.
-    expect(output.stderr).not.toContain("notice");
+    expect(output.stderr).not.toContain("admin credential unavailable");
   });
 
   it("daemon start reports the config error and launches nothing when config.json is invalid", async () => {

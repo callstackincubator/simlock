@@ -9,6 +9,7 @@
   // browser lane's specs are Playwright entry points, as the e2e tests are vitest's, and so are the
   // console's DOM tests and `pnpm console:screenshots` (its script and its own Playwright config).
   // vitest.mutate.config.ts is named only by stryker.config.mjs (`pnpm mutate`).
+  // vitest.unit.config.ts is named as a path in vitest.config.ts's `projects`, never imported.
   // .agents/scripts/*.mjs are run by node from the hooks, the skills and the merge gate; three of
   // them (budget-guard, comment-lint, test-lint) import from their neighbours (usage, comments).
   // .dependency-cruiser.cycles.mjs is named only by src/lint-rules.test.ts, which runs depcruise
@@ -43,6 +44,7 @@
     "e2e/real-proxy/*.spec.ts",
     "e2e/real-proxy/global-setup.ts",
     "vitest.mutate.config.ts",
+    "vitest.unit.config.ts",
     ".agents/scripts/*.mjs",
     ".dependency-cruiser.cycles.mjs",
     "vendor/screen-capture/scripts/*.mjs",
@@ -133,6 +135,13 @@
         "maxCognitive": 15,
         "maxCrap": 156,
         "reason": "Glue scripts for the delivery pipeline: git and transcript walks, option parsing, a Markdown shape check. Their tests spawn them rather than import them and there is no coverage pipeline, so Fallow counts 0% coverage and CRAP is cyclomatic squared plus cyclomatic. Cyclomatic 12 and cognitive 15 are the real limits; maxCrap 156 is the CRAP of a cyclomatic-12 function at 0% coverage (12 * 12 + 12), so CRAP never fails a function the cyclomatic ceiling passes."
+      },
+      {
+        "files": ["scripts/test-queue.mjs"],
+        "maxCyclomatic": 12,
+        "maxCognitive": 15,
+        "maxCrap": 156,
+        "reason": "The queue `pnpm test:changed` runs through: a lock file, a wait loop and signal passing. Its test (src/test-queue.test.ts) spawns it rather than imports it, as the .agents scripts' tests do, so Fallow counts 0% coverage here too; the limits and their arithmetic are the ones of that entry."
       },
       {
         "files": ["src/agent-device/host/test-agent-device-supervisor.ts"],

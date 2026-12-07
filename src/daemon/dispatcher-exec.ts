@@ -15,8 +15,8 @@ import {
   type ProcessRunner,
   type StreamingProcessHandle,
   type StreamingProcessResult,
-  type TimerHandle,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import type { TimerHandle } from "../ports/clock/index.js";
 import { DispatchError, type DispatchSession } from "./dispatch.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
@@ -50,16 +50,16 @@ export class ExecHandlers {
       throw new DispatchError("INTERNAL", "Tool passthrough is unavailable");
     }
     const command = await this.options.passthrough.passthrough(input.tool, undefined, input.args);
-    // why: ADR 0094 §2: the caller runs the resolved command itself and keeps this connection open while it does, so the requester's leases under the caller's principal count as in use until the connection closes; a refused command never gets here.
+    // why: ADR 0094 §2: the caller runs the resolved command itself and keeps this connection open while it does, so the requester's leases count as in use until the connection closes; a refused command never gets here.
     if (input.requesterId !== undefined && session.connectionClosed !== undefined) {
-      this.#holdUntilClosed(session.principal, input.requesterId, session.connectionClosed);
+      this.#holdUntilClosed(input.requesterId, session.connectionClosed);
     }
     return command;
   };
 
-  #holdUntilClosed(principal: string, requesterId: string, closed: AbortSignal): void {
+  #holdUntilClosed(requesterId: string, closed: AbortSignal): void {
     const ends = this.options.registry.snapshot.leases
-      .filter((lease) => lease.requesterId === requesterId && lease.ownerId === principal)
+      .filter((lease) => lease.requesterId === requesterId)
       .map((lease) => this.options.leases.use.hold(lease.id));
     const endAll = () => {
       for (const end of ends) end();

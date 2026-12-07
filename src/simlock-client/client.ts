@@ -14,7 +14,7 @@
  */
 import { isSimlockError } from "../contract/index.js";
 import type { LinkConnection } from "../link/index.js";
-import type { IpcConnection, IpcConnector } from "../ports/index.js";
+import type { IpcConnection, IpcConnector } from "../ports/link/index.js";
 import { SimlockWire } from "./wire.js";
 import type { SimlockAdminClient, SimlockClient } from "./client-api.js";
 import { buildDegradedClient } from "./client-degraded.js";

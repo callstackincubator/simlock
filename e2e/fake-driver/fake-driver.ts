@@ -42,7 +42,7 @@ import {
   ScreenNotSupportedError,
   ScreenUnavailableError,
 } from "../../dist/core/index.js";
-import { NodeBytePipeLauncher } from "../../dist/ports/index.js";
+import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import type {
   FakeDriverErrorSpec,
   FakeDriverOperation,

@@ -1,6 +1,6 @@
 import type { LeaseRecord, Platform, VirtualDevice } from "./domain.js";
 import type { Driver } from "./driver.js";
-import { type Logger, NoopLogger } from "../ports/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { NukeExecutor } from "./core-ports.js";
 import type { SeedSettler } from "./seed-settle/index.js";
 import { stableError } from "./stable-error.js";
@@ -84,7 +84,10 @@ export class NukeService implements NukeExecutor {
     });
     await previous;
     try {
-      return await this.options.seedSettler.holdWhile(() => this.#runNuke(deleteDevices, platform));
+      return await this.options.seedSettler.holdWhile(
+        () => this.#runNuke(deleteDevices, platform),
+        platform,
+      );
     } finally {
       release();
     }

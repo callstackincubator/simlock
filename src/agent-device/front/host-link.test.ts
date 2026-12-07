@@ -5,7 +5,7 @@ import type { ModuleRegistryView } from "../../modules/index.js";
 import { AttachedLeases } from "../host/attached-lease.js";
 import { AgentDeviceHost } from "../host/host.js";
 import { ReleaseScopeRecord } from "../host/lease-end.js";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { ATTACH_HEADER } from "../shared/paths.js";
 import { workerTenant } from "../shared/tenant.js";
 import { FakeAgentDevice } from "../testing.js";

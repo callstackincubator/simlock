@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { CleanupReaper, DriverCrashError } from "../core/index.js";
 import { FakeDriver, testConfig } from "../core/testing.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   gibibyte,
   request,
@@ -11,6 +13,7 @@ import {
   flush,
   settledOrPending,
 } from "./test-create-leasing.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 describe("createLeasing warm pool", () => {
   const androidSpec = {
@@ -33,7 +36,11 @@ describe("createLeasing warm pool", () => {
     await seedReady(harness);
 
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     const states = harness.registry.snapshot.devices.map((item) => item.state);
@@ -65,7 +72,11 @@ describe("createLeasing warm pool", () => {
     await seedReady(harness);
 
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     expect(sink.records.filter((record) => record.level === "warn")).toMatchObject([
@@ -103,7 +114,7 @@ describe("createLeasing warm pool", () => {
 
     harness.bus.emit(
       "device.deleted",
-      { deviceId: "x", initiator: "test", physical: false },
+      eventPayload("device.deleted", { deviceId: "x", initiator: "test", physical: false }),
       "test",
     );
     await harness.engine.settle();
@@ -111,7 +122,11 @@ describe("createLeasing warm pool", () => {
 
     await harness.engine.convergeRunningCapacity();
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     expect(harness.registry.snapshot.devices.map((item) => item.state).sort()).toEqual([
@@ -146,7 +161,12 @@ describe("createLeasing warm pool", () => {
     // why: Still inside idle.shutdownAfterMs of the forced release, and a fact that triggers a pass.
     harness.bus.emit(
       "cleanup.executed",
-      { action: "shutdown", reason: "test", ruleName: "test", target: held.device.id },
+      eventPayload("cleanup.executed", {
+        action: "shutdown",
+        reason: "test",
+        ruleName: "test",
+        target: held.device.id,
+      }),
       "test",
     );
     await harness.engine.settle();
@@ -197,13 +217,18 @@ describe("createLeasing warm pool", () => {
     await flush();
     clock.advance(50);
     const seeded = await seeding;
-    await harness.registry.transitionDevice(seeded.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: seeded.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      seeded.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: seeded.id, initiator: "test" }),
+    );
     if (failBoot) driver.failOn("makeReady", 2, new Error("boom"));
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await vi.waitFor(() =>
       expect(driver.calls.filter((call) => call.operation === "makeReady")).toHaveLength(2),
     );
@@ -293,10 +318,11 @@ describe("createLeasing warm pool", () => {
       await flush();
       clock.advance(50);
       const held = await seeding;
-      await harness.registry.transitionDevice(held.id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: held.id, initiator: "test" },
-      });
+      await harness.registry.transitionDevice(
+        held.id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: held.id, initiator: "test" }),
+      );
 
       const booting = harness.engine.request(request, { ownerId: "b", requesterId: "b" });
       await vi.waitFor(() =>
@@ -523,10 +549,11 @@ describe("createLeasing queued device cleanup", () => {
     });
     // why: a released virtual device is destroyed, so the old shut-down device is seeded.
     const previous = await seedReady(harness, { ...other, physical: false }, "full", android);
-    await harness.registry.transitionDevice(previous.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: previous.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      previous.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: previous.id, initiator: "test" }),
+    );
     harness.clock.advance(10_001);
     await harness.engine.convergeRunningCapacity();
     const pending = ["head", "behind"].map((requesterId, index) =>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   FaultyFilesystem,

@@ -22,16 +22,13 @@ import type {
   ScreenSettings,
   VirtualDriverDevice,
 } from "../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  LeaseSocketAccept,
-  Logger,
-  ProcessRunner,
-  ProcessSupervisor,
-  TcpProbe,
-  TcpStream,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { LeaseSocketAccept } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
+import type { TcpProbe, TcpStream } from "../ports/net/index.js";
 
 export interface ModuleConfig<C> {
   readonly validator: (value: unknown, path: string, warn: (message: string) => void) => unknown;

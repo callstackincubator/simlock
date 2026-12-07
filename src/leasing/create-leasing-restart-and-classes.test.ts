@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
 
 describe("createLeasing restart recovery of stored lease requests", () => {

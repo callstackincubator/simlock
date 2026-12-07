@@ -37,19 +37,14 @@ import {
   type ScreenCapture,
   ScreenUnavailableError,
 } from "../../core/index.js";
-import {
-  type Clock,
-  type Filesystem,
-  type IdGenerator,
-  type Logger,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type ProcessTable,
-  type SqliteDatabase,
-  type TcpListenerFactory,
-  type TcpProbe,
-  type TcpStreamConnector,
-} from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
+import type { SqliteDatabase } from "../../ports/storage/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
 import { createAndroidDeviceTcp, type AndroidDeviceTcp } from "./device-tcp.js";
 import {
   COLD_BOOT_ESTIMATE_MS,

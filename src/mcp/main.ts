@@ -8,19 +8,18 @@ import type { SimlockClient } from "../client/index.js";
 import { gatewayNotPresentError } from "../contract/index.js";
 import {
   launcherFor,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NodeProcessRunner,
   productionServiceManager,
   resolveDaemonHome,
   resolveDaemonSocketPath,
   resolveSimlockHome,
-  SystemClock,
-  type Clock,
   type DaemonFlag,
   type ServiceManager,
-  type WebSocketClientConnector,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { SystemClock, type Clock } from "../ports/clock/index.js";
+import type { WebSocketClientConnector } from "../ports/net/index.js";
 import { connectToFarm, connectToRunningDaemon, connectWithAutoLaunch } from "./connect.js";
 import { McpSession } from "./session.js";
 import { createMcpServer } from "./server.js";

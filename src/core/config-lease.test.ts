@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig } from "./index.js";
 import { configPath, createStats } from "./test-config.js";
 
@@ -174,7 +174,7 @@ describe("loadConfig", () => {
     },
   );
 
-  it("an operator sets lease.idleAfterMs: absent is 1800000, 0 or 60000 to 2147483647 load, anything else is refused naming the key", async () => {
+  it("an operator sets lease.idleAfterMs: absent is 0 (off), 0 or 60000 to 2147483647 load, anything else is refused naming the key", async () => {
     const load = async (lease: Record<string, unknown>) => {
       const filesystem = new MemoryFilesystem();
       await filesystem.mkdirp("/home/agent/.simlock");
@@ -185,9 +185,7 @@ describe("loadConfig", () => {
     const loaded = await Promise.all(
       [{}, { idleAfterMs: 0 }, { idleAfterMs: 60_000 }, { idleAfterMs: 2_147_483_647 }].map(load),
     );
-    expect(loaded.map((config) => config.lease.idleAfterMs)).toEqual([
-      1_800_000, 0, 60_000, 2_147_483_647,
-    ]);
+    expect(loaded.map((config) => config.lease.idleAfterMs)).toEqual([0, 0, 60_000, 2_147_483_647]);
     for (const value of [59_999, 2_147_483_648, -1, 1.5, "30m"]) {
       await expect(load({ idleAfterMs: value }), `${String(value)}`).rejects.toThrow(
         "lease.idleAfterMs",
@@ -269,17 +267,12 @@ describe("loadConfig", () => {
       });
 
       expect(warn).toHaveBeenCalledWith(`Unknown config key: "lease.${retired}"`);
-      expect(config.lease).toEqual({
-        defaultTtlMs: 15 * 60_000,
-        identity: { android: "reusable", ios: "reusable" },
-        maxPerRequester: 1,
-        endWaitMs: 600_000,
-        idleAfterMs: 1_800_000,
-        maxRequestRecords: 10_000,
-        maxTtlMs: 4 * 60 * 60_000,
-        requestRetentionMs: 10 * 60_000,
-        endedIdRetentionMs: 24 * 60 * 60_000,
+      const withoutIt = await loadConfig({
+        configPath,
+        filesystem: new MemoryFilesystem(),
+        systemStats: createStats(),
       });
+      expect(config.lease).toEqual(withoutIt.lease);
     },
   );
 

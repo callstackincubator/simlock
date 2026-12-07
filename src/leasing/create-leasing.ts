@@ -1,5 +1,7 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   type ComponentInstaller,
   type Config,

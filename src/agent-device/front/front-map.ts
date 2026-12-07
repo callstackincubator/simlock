@@ -1,5 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 
 const MAX_PRINCIPALS_PER_REFRESH = 100;
 

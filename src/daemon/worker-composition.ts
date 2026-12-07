@@ -44,28 +44,26 @@ import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
-  type Clock,
-  type Filesystem,
+  type ProcessSupervisor,
+  NodeProcessTable,
+} from "../ports/supervision/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import {
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  type LogLevel,
-  type NpmCli,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type UplinkConnector,
-  type UpdaterLauncher,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
-  NodeProcessTable,
-} from "../ports/index.js";
+} from "../ports/host/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
+import type { Logger, LogLevel } from "../ports/logging/index.js";
+import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { TcpProbe } from "../ports/net/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
@@ -130,7 +128,7 @@ export interface SharedParts {
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
   readonly tcpProbe: TcpProbe;
-  /** why: the WebSocket adapters sit past the ports index, so only `main.ts` imports them. */
+  /** why: the WebSocket adapters sit in their own `ws-uplink` family, so only `main.ts` imports them. */
   readonly upgradeRouter: (options: {
     readonly clock: Clock;
     readonly leaseSocket: ReturnType<typeof createHttpApp>["leaseSocket"];
@@ -255,7 +253,11 @@ export async function composeWorker(
   void hostFacts.refresh();
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner,
+        })
       : options.hostLoadProbe;
   const memoryPressure =
     hostLoadProbe === null

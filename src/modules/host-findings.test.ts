@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { loadConfig } from "../core/index.js";
-import { FakeSystemStats, MemoryFilesystem, NoopLogger, type Logger } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
 import { createModuleHost, type ModuleFinding } from "./index.js";
 import { fakeModule, fakeModuleTokens, fakeWorkerContext } from "./testing.js";
 

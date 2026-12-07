@@ -1,7 +1,7 @@
 import { expect, vi } from "vitest";
 import { LinkChannelError } from "../link/index.js";
 import type { LinkChannel, LinkChannelErrorReason, LinkConnection } from "../link/index.js";
-import { FakeClock, type Clock } from "../ports/index.js";
+import { FakeClock, type Clock } from "../ports/clock/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import { completeHello, ScriptedConnection } from "../simlock-client/test-support.js";
 import type { SentFrame } from "../simlock-client/test-support.js";

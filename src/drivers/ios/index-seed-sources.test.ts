@@ -1,6 +1,8 @@
 import { afterEach, expect, it, describe } from "vitest";
 import { DriverCrashError, BootTimeoutError } from "../../core/index.js";
-import { ScriptedProcessRunner, FakeClock, MemoryFilesystem } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   type PlantedSource,

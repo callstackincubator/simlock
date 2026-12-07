@@ -6,17 +6,13 @@ import { androidDriverConfig } from "../drivers/android/index.js";
 import { binaries, installedImage } from "../drivers/android/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  CryptoIdGenerator,
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  ScriptedProcessRunner,
-  type IdGenerator,
-} from "../ports/index.js";
+import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { FakeTcpProbe } from "../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { memorySourceDatabase } from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";

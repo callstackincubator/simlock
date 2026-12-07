@@ -8,15 +8,24 @@ import {
   type PhysicalDevice,
   UnknownModelError,
 } from "../core/index.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "../core/testing.js";
+import {
+  FakeDriver,
+  loadTestRegistry,
+  testComponentWiring,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
+} from "../core/testing.js";
 import { EventBus, type EventMap } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import {
   NoCapacityError,
   PhysicalCapabilityMissingError,
 } from "./lease-acquisition-coordinator.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
 import { QueueTimeoutError, RequestCancelledError } from "./wait-queue.js";
+import { businessEvent } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -33,59 +42,30 @@ const virtualRequest = {
 } as const satisfies DeviceRequest;
 
 function config(leaseOverrides: object = {}, warmPoolEnabled = false): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 3_600_000,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      idleAfterMs: 0,
       ...leaseOverrides,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 2,
-        },
-        ramBudget: {
-          androidBytesPerDevice: 4 * gibibyte,
-          iosBytesPerDevice: gibibyte,
-        },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
     warmPool: {
+      ...base.warmPool,
       enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
     },
   };
 }
@@ -181,10 +161,11 @@ async function startReclaiming(harness: Harness, device: PhysicalDevice): Promis
 }
 
 async function finishReclaim(harness: Harness, device: PhysicalDevice): Promise<void> {
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.reclaimed",
-    payload: { deviceId: device.id, duration: 0, strategy: "uninstall" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "uninstall" }),
+  );
 }
 
 function asking(requesterId: string, extra: object = {}) {

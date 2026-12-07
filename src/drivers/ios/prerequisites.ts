@@ -1,5 +1,9 @@
 import type { MissingPrerequisite, PrerequisiteCheck } from "../../core/index.js";
-import { ProcessSpawnError, type ProcessResult, type ProcessRunner } from "../../ports/index.js";
+import {
+  ProcessSpawnError,
+  type ProcessResult,
+  type ProcessRunner,
+} from "../../ports/process/index.js";
 
 const XCODEBUILD_TIMEOUT_MS = 15_000;
 

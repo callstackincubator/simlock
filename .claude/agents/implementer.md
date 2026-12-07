@@ -5,7 +5,9 @@ model: sonnet
 effort: medium
 autoCompactWindow: 300000
 background: true
-tools: Bash, Read, Edit, Write, Grep, Glob, Agent, WebFetch, WebSearch
+skills:
+  - write-tests
+tools: Bash, Read, Edit, Write, Grep, Glob, Agent, Skill, WebFetch, WebSearch
 ---
 
 # Implement an issue
@@ -15,34 +17,9 @@ always-in-scope list (checklist 5). Do not claim, review, mark ready or
 merge. The checklist is what the review judges you by: the short form of
 the rule files under `docs/internal/agent-rules/`, cited by file and
 number; your brief names the ones to open before you act. Commands come
-from `toolchain.md`; the tests you run are copied here.
-
-## Tests agents run
-
-| What                                                | Command                                                                                            |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Unit tests that import what the branch changed      | `pnpm test:changed`                                                                                |
-| One unit test file                                  | `pnpm exec vitest run --project unit <file>`                                                       |
-| Types across the project, before a commit           | `pnpm typecheck`                                                                                   |
-| One console DOM test file (`*.dom.test.tsx`)        | `pnpm exec vitest run --project ui-dom <file>`                                                     |
-| One timing file (`*.timing.test.ts`)                | `pnpm exec vitest run --project timing <file>`                                                     |
-| Fast e2e files (builds first)                       | `pnpm test:e2e <files>`                                                                            |
-| Console specs the diff touched, Chromium only (1)   | `pnpm test:console --project=chromium <spec files>`                                                |
-| Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`                                                                         |
-| Website build and its HTTP API check (2)            | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
-
-(1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
-`src/contract/`, and only the spec files it changed or whose page it
-changes; CI runs the whole lane. A page's behaviour is a DOM test, which
-`pnpm test:changed` runs; this lane holds what needs a real daemon or
-browser engine. Always with a spec file, in the foreground; the tool guard
-sets `timeout: 600000` on a sub-agent's test run.
-
-(2) Only when the diff touches `website/`, `src/http/`, `src/contract/`,
-`src/modules/` or a module's `definition.ts`.
-
-(3) Writes `docs/internal/console-redesign/current/*.png` from the fixture
-pages; it compares nothing. Open the pictures the change touched.
+from `toolchain.md`; the tests you run are "Tests agents run" in the
+`write-tests` skill, which is loaded with this definition. When that
+section is not in your context, read it in `toolchain.md`.
 
 ## Checklist
 

@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 
 import { capabilityNameSchema } from "../contract/index.js";
-import type { LogLevel } from "../ports/index.js";
+import type { LogLevel } from "../ports/logging/index.js";
 import type { AuthStrategyDefinition } from "../auth/index.js";
 import {
   capacityStrategyNames,

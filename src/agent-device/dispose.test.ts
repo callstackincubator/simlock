@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/clock.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { disposeAgentDeviceEdge, type AgentDeviceFrontParts } from "./front/edge-parts.js";
 import { AttachedMap } from "./front/attached-map.js";
 import { FrontMap } from "./front/front-map.js";

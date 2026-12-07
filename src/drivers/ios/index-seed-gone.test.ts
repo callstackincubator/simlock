@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem, FakeClock, ScriptedProcessRunner } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { deviceRoot, driverData, plantManagedDevice, sourcesSetPath } from "./test-slim.js";
 import {
   createDriver,

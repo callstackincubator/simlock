@@ -1,17 +1,16 @@
 import { join } from "node:path";
 
 import type { EventBus, EventEnvelope } from "../bus/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { type Filesystem, isMissingPathError } from "../ports/filesystem/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  isMissingPathError,
   isLockError,
-  type Logger,
   passesQuickCheck,
   type SqliteDatabase,
   type SqliteOpener,
   SqliteUnavailableError,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   BUSY_TIMEOUT_MS,
   configureDatabase,

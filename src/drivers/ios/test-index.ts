@@ -1,14 +1,16 @@
+import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
+  type ProcessHandle,
+  type ProcessResult,
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-  type SqliteDatabase,
-  FakeClock,
-  type Filesystem,
-  MemoryFilesystem,
-  type Logger,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import type { SqliteDatabase } from "../../ports/storage/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions, SLIM_CATEGORIES } from "./index.js";
 import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./testing.js";
 import {
@@ -243,6 +245,13 @@ export async function createDriver(
   plantReadySeeds = true,
 ): Promise<IosSimctlDriver> {
   scopedRunners.push(runner);
+  // why: a file's scope check reads the list in its `afterEach`, which runs before this; a file
+  // that checks nothing leaves its runners listed, and in a worker shared between files the next
+  // file's check would read them.
+  onTestFinished(() => {
+    const at = scopedRunners.indexOf(runner);
+    if (at !== -1) scopedRunners.splice(at, 1);
+  });
   const sources = database ?? (await memorySourceDatabase());
   const driver = await IosSimctlDriver.create({
     ...extra,
@@ -463,4 +472,52 @@ export async function plantSeedClone(
   udid: string = seedUdid,
 ): Promise<void> {
   await filesystem.mkdirp(`${sourcesSet}/${udid}/data`);
+}
+
+/** why: `launchctl list` as launchd prints it: a header, then `PID Status Label`, `-` for a job not running. */
+export function launchctlList(running: readonly string[], stopped: readonly string[] = []): string {
+  return [
+    "PID\tStatus\tLabel",
+    ...running.map((label, index) => `${String(400 + index)}\t0\t${label}`),
+    ...stopped.map((label) => `-\t0\t${label}`),
+    "",
+  ].join("\n");
+}
+
+/**
+ * why: a settle lists its copy's launchd jobs every few seconds, between the steps a test scripts
+ * in order; this runner answers those listings from `launchctl` and leaves them out of `calls`, so
+ * a script names only the steps it is about.
+ */
+export class LaunchctlRunner extends ScriptedProcessRunner {
+  /** why: each listing's answer; by default the same running jobs every time, so the jobs are quiet 30 s after the first. */
+  launchctl: () => ProcessResult = () => ({
+    code: 0,
+    stderr: "",
+    stdout: launchctlList(["com.apple.SpringBoard", "com.apple.backboardd"]),
+  });
+  /** why: the times a test reads off its clock at each listing, when it gives one. */
+  readonly listedAt: number[] = [];
+
+  constructor(
+    expectations: readonly ScriptedProcessExpectation[],
+    private readonly clock?: FakeClock,
+  ) {
+    super(expectations);
+  }
+
+  override spawn(
+    command: string,
+    args: readonly string[],
+    options?: Parameters<ScriptedProcessRunner["spawn"]>[2],
+  ): ProcessHandle {
+    const at = args.indexOf("spawn");
+    if (at === -1 || args[at + 2] !== "launchctl" || args[at + 3] !== "list") {
+      return super.spawn(command, args, options);
+    }
+    if (this.clock !== undefined) this.listedAt.push(this.clock.now());
+    return new ScriptedProcessRunner([
+      { match: { args: [...args], command }, result: this.launchctl() },
+    ]).spawn(command, args, options);
+  }
 }

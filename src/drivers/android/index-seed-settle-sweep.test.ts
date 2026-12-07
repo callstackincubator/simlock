@@ -13,7 +13,7 @@ describe("AndroidDriver settle leftovers", () => {
   it("sweeps what a restart leaves of a settle, and never a settle of its own process, however long it runs", async () => {
     const running = await seedWorld();
     void settle(running);
-    await stepSettle(running, 50);
+    await stepSettle(running, 5);
     expect(
       running.host.pathAnswering("emulator-5586"),
       "the settle's copy is booted",

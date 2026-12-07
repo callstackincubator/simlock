@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
-import {
-  FakeClock,
-  FakeTcpProbe,
-  MemoryFilesystem,
-  NoopLogger,
-  type Logger,
-  type ProcessHandle,
-  type ProcessResult,
-  type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../../ports/logging/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ScriptedProcessExpectation,
+} from "../../ports/process/index.js";
 
 import { portAllocatorFor } from "./console-ports.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
