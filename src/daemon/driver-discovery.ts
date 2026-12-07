@@ -277,7 +277,9 @@ async function iosCleanupDriver(
       ),
     );
   } catch (error: unknown) {
-    if (error instanceof OwnedRootError) return undefined;
+    // why: a refusal costs one platform (safety rule 9): the sandbox check runs for this driver too,
+    // and its refusal leaves no cleanup driver, never a daemon that will not start.
+    if (error instanceof OwnedRootError || error instanceof SandboxRejectedError) return undefined;
     throw error;
   }
 }

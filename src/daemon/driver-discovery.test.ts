@@ -205,6 +205,24 @@ describe("discoverDrivers", () => {
         undefined,
       ],
       [
+        "headless false, set owned, sandbox on and refused",
+        await ownedBy(INSTANCE_ID),
+        {
+          iosConfig: {
+            ...headlessFalse,
+            sandbox: { enabled: true, reversePorts: [8081] },
+          },
+          processRunner: new ScriptedProcessRunner([
+            {
+              match: { command: "sysctl", args: ["-n", "hw.optional.arm64"] },
+              result: { code: 0, stderr: "", stdout: "0\n" },
+            },
+          ]),
+        },
+        "invalid-device-set",
+        undefined,
+      ],
+      [
         "headless false, no set on disk",
         await ownedBy(undefined),
         { iosConfig: headlessFalse },
