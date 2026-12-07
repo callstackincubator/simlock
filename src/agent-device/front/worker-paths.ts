@@ -19,17 +19,18 @@ function parseLine(line: string): unknown {
   }
 }
 
+function replyData(parsed: unknown): Record<string, unknown> | undefined {
+  const top = asRecord(parsed);
+  const reply = top?.["type"] === "response" ? asRecord(top["response"]) : top;
+  return asRecord(asRecord(reply?.["result"])?.["data"]);
+}
+
 function withoutKeys(line: string): string {
   if (!WORKER_PATH_KEYS.some((key) => line.includes(key))) return line;
   const parsed = parseLine(line);
-  const top = asRecord(parsed);
-  const reply = top?.["type"] === "response" ? asRecord(top["response"]) : top;
-  const data = asRecord(asRecord(reply?.["result"])?.["data"]);
+  const data = replyData(parsed);
   if (data === undefined) return line;
   dropPaths(data);
-  const results = data["results"];
-  if (Array.isArray(results))
-    for (const step of results) dropPaths(asRecord(asRecord(step)?.["data"]));
   return JSON.stringify(parsed);
 }
 
