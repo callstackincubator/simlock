@@ -61,7 +61,7 @@ describe("the website's CLI reference", () => {
     ]);
   });
 
-  it("names each field `simlock nuke` prints, says seeds are in none, and shows them all in the free-disk example", () => {
+  it("names each field `simlock nuke` prints, and shows them all in the free-disk example", () => {
     const fields = Object.keys(OPERATIONS["nuke.run"].output.shape);
     const section =
       readFileSync(PAGE, "utf8")
@@ -74,11 +74,15 @@ describe("the website's CLI reference", () => {
       .split("\n")
       .find((line) => line.startsWith('{"deletedDevices"'));
 
-    expect(fields).toEqual(["deletedDevices", "releasedLeaseIds", "removedBaselines"]);
+    expect(fields).toEqual([
+      "deletedDevices",
+      "releasedLeaseIds",
+      "removedBaselines",
+      "deletedSeeds",
+    ]);
     expect({
       named: fields.filter((field) => outputParagraph?.includes(`\`${field}\``) === true),
-      saysSeedsAreUnlisted: /seed/i.test(outputParagraph ?? ""),
       exampleFields: Object.keys(JSON.parse(example ?? "{}") as object),
-    }).toEqual({ named: fields, saysSeedsAreUnlisted: true, exampleFields: fields });
+    }).toEqual({ named: fields, exampleFields: fields });
   });
 });
