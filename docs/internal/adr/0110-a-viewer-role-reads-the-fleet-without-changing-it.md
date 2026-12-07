@@ -1,7 +1,8 @@
-# 0100. A viewer role reads the fleet without changing it
+# 0110. A viewer role reads the fleet without changing it
 
 - **Status:** Accepted; narrows [ADR 0003](0003-one-typed-daemon-contract-behind-every-frontend.md) §3 and §5, [ADR 0011](0011-the-console-is-a-built-app-the-daemon-serves.md) §6, [ADR 0033](0033-a-sign-in-proxy-is-a-second-way-to-sign-in-and-auth-is-one-module.md) §2 and §4, and [ADR 0045](0045-a-devices-screen-streams-to-operators-not-a-leases.md) §2; extends [ADR 0093](0093-an-agent-or-operator-token-may-carry-an-expiry.md) §1
 - **Date:** 2026-11-23
+- **Accepted:** by the maintainer on 2026-12-07 (PR #1809 decision)
 - **Supersedes:** nothing. Narrows the two-role daemon model and operator-only console/stream rules so read-only callers do not need full `operator` (`admin`) privileges.
 - **Depends on:** ADR 0003 (daemon contract and roles), ADR 0011 (web console), ADR 0033 (auth module and `identity.get`), ADR 0036 (SQLite daemon state), ADR 0037 (console actions), ADR 0045 & ADR 0049 (screen streams and module lease routes).
 

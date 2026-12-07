@@ -1,6 +1,6 @@
 # 0011. The console is a built app the daemon serves at `/`
 
-- **Status:** Accepted; §6 narrowed by [0100](0100-a-viewer-role-reads-the-fleet-without-changing-it.md)
+- **Status:** Accepted; §6 narrowed by [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md)
 - **Date:** 2026-10-02
 - **Issue:** [#88](https://github.com/callstackincubator/simlock/issues/88)
 - **Supersedes:** nothing.
