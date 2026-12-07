@@ -253,7 +253,7 @@ The leftover check looks only in `~/.simlock/devices/ios`, so simulators in a cu
 | A command fails with `Invalid config value for "<key>": ...`, exit 2 | You edited the file by hand with a wrong value. | Fix the key, or set it with `simlock config set`. |
 | The setting has no effect | The daemon was not restarted, or the key is unknown and ignored. | Restart the daemon. Look for `Unknown config key` in `simlock daemon logs`. |
 | `simlock doctor` shows `invalid-device-set` and iOS is off | The value is not exactly `simlock` or `default`; or `ios.simulator.headless` is `false` but `drivers.ios.deviceSet` is not `default`; or `default` is set together with `drivers.ios.deviceRoot`. | Fix the value, or remove one of the clashing keys. |
-| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | Set the key back, then follow [Switch the iOS device set](#switch-the-ios-device-set) from step 1. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
+| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | Leave the keys as they are and run `simlock nuke --delete-devices --platform ios`: it deletes the simulators and seeds in Simlock's own set while iOS is off. Then restart the daemon. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
 | `FORBIDDEN` | `config` or `config get` ran from an agent session. | Run it on the worker as the user that runs the daemon. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-config).
