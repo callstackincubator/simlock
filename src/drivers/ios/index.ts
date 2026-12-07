@@ -142,6 +142,7 @@ export class IosSimctlDriver implements Driver {
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
   readonly #jailBoot: JailBoot | undefined;
+  readonly #jailGrants: JailGrants | undefined;
   readonly #simlockHome: string;
 
   private constructor(
@@ -205,6 +206,7 @@ export class IosSimctlDriver implements Driver {
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
     this.#config = options.config;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
+    this.#jailGrants = this.#jailGrantsFor(options);
     this.#simlockHome = options.simlockHome;
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
@@ -258,18 +260,9 @@ export class IosSimctlDriver implements Driver {
   /** why: ADR 0103 §3a: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
   #sandboxTunnelsFor(options: IosSimctlDriverOptions) {
     const sandbox = options.config?.sandbox;
-    if (this.#jailBoot === undefined || options.jail === undefined || sandbox === undefined) {
-      return undefined;
-    }
+    if (this.#jailGrants === undefined || sandbox === undefined) return undefined;
     return {
-      grants: new JailGrants({
-        clock: options.clock,
-        filesystem: options.filesystem,
-        jailDirectory: options.jail.directory,
-        jailRoot: join(options.simlockHome, "jail"),
-        processRunner: options.processRunner,
-        rootPid: (udid) => this.#jailBoot?.rootPid(udid),
-      }),
+      grants: this.#jailGrants,
       reversePorts: sandbox.reversePorts,
       rootPid: (udid: string) => this.#jailBoot?.rootPid(udid),
     };
@@ -280,6 +273,18 @@ export class IosSimctlDriver implements Driver {
     if (processTable === undefined) return;
     this.settleSeed = (sourceId, settleOptions) =>
       this.#seeds.settleSeed(processTable, sourceId, settleOptions);
+  }
+
+  #jailGrantsFor(options: IosSimctlDriverOptions): JailGrants | undefined {
+    if (this.#jailBoot === undefined || options.jail === undefined) return undefined;
+    return new JailGrants({
+      clock: options.clock,
+      filesystem: options.filesystem,
+      jailDirectory: options.jail.directory,
+      jailRoot: join(options.simlockHome, "jail"),
+      processRunner: options.processRunner,
+      rootPid: (udid) => this.#jailBoot?.rootPid(udid),
+    });
   }
 
   #jailBootFor(options: IosSimctlDriverOptions, deviceRoot: string): JailBoot | undefined {
@@ -362,7 +367,9 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    return new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    await driver.#jailGrants?.releaseLeftovers();
+    return driver;
   }
 
   get deviceRoot(): string {

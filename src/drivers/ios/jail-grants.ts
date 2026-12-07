@@ -23,6 +23,7 @@ export class JailGrantError extends Error {
   }
 }
 
+const PORT_CLASS = "com.simlock.loopback.";
 const ISSUE_TIMEOUT_MS = 10_000;
 const ACK_WAIT_MS = 2_000;
 const ACK_POLL_MS = 100;
@@ -73,6 +74,25 @@ export class JailGrants {
   async releasePort(udid: string, port: number): Promise<void> {
     const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
     await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
+  }
+
+  /** why: a crash leaves the lines of the tunnels it ended, and a daemon that starts again holds no tunnel, so every port grant still in a simulator's file is released; a lease-folder grant is another task's and stays. */
+  async releaseLeftovers(): Promise<void> {
+    const { filesystem, jailRoot } = this.#options;
+    for (const udid of await filesystem.readdir(jailRoot).catch(() => [])) {
+      const text = await filesystem.readFile(join(jailRoot, udid, "grants")).catch(() => undefined);
+      if (text === undefined) continue;
+      const open = new Set<string>();
+      for (const line of text.split("\n")) {
+        const [, verb, loopback] = line.split(" ");
+        if (loopback === undefined || !loopback.startsWith(PORT_CLASS)) continue;
+        if (verb === "grant") open.add(loopback);
+        else if (verb === "release") open.delete(loopback);
+      }
+      for (const loopback of open) {
+        await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
+      }
+    }
   }
 
   async #issue(args: readonly string[]): Promise<string> {
