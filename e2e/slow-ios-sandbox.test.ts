@@ -174,12 +174,18 @@ describe.skipIf(
         const waiting = simctlInSet(deviceSet, ["spawn", udid, lookalike, "wait"]).catch(
           () => undefined,
         );
+        // why: the host's `simctl spawn` process carries the same path further along its command line, and an app may not signal it, so only the line that starts with the program is the app.
         let lookalikePid = "";
         for (let attempt = 0; attempt < 50 && lookalikePid === ""; attempt++) {
           const lines = (await output("ps", ["-axo", "pid=,command="])).split("\n");
           lookalikePid =
             lines
-              .find((line) => line.includes(`${lookalike} wait`))
+              .find((line) =>
+                line
+                  .trim()
+                  .replace(/^\d+\s+/, "")
+                  .startsWith(`${lookalike} wait`),
+              )
               ?.trim()
               .split(/\s+/)[0] ?? "";
           if (lookalikePid === "") await new Promise((resolve) => setTimeout(resolve, 100));
