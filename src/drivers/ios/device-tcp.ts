@@ -18,6 +18,7 @@ import {
   type TcpStreamConnector,
 } from "../../ports/index.js";
 import { errorMessage } from "../../shared/index.js";
+import type { JailGrants } from "./jail-grants.js";
 
 export interface IosDeviceTcpOptions {
   readonly clock: Clock;
@@ -25,6 +26,10 @@ export interface IosDeviceTcpOptions {
   readonly listeners: TcpListenerFactory;
   readonly probe: TcpProbe;
   readonly runner: ProcessRunner;
+  readonly sandbox?: {
+    readonly grants: JailGrants;
+    readonly reversePorts: readonly number[];
+  };
 }
 
 // why: the driver offers tunnels only when the daemon gave it all three ports.

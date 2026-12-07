@@ -8,6 +8,7 @@ import {
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type LoopbackHost,
+  MemoryFilesystem,
   type ProcessResult,
   ProcessSpawnError,
   type ProcessRunner,
@@ -15,10 +16,14 @@ import {
 } from "../../ports/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { createIosDeviceTcp } from "./device-tcp.js";
+import { JailGrants } from "./jail-grants.js";
 
 const UDID = "5A1E4B7C-0000-4000-8000-00000000AAAA";
 const OTHER_UDID = "5A1E4B7C-0000-4000-8000-00000000BBBB";
 const PORT = 9100;
+const JAIL_DIRECTORY = "/pkg/dist/jail";
+const JAIL_FOLDER = `/home/.simlock/jail/${UDID}`;
+const ROOT_PID = 500;
 
 const simulator: VirtualDriverDevice = {
   address: UDID,
@@ -49,8 +54,14 @@ const ok = (stdout: string): ProcessResult => ({ code: 0, stderr: "", stdout });
 class MachineRunner implements ProcessRunner {
   lookup: ProcessResult | Error | "hangs" = { code: 1, stderr: "", stdout: "" };
   readonly environments = new Map<number, string>();
+  readonly issued: (readonly string[])[] = [];
+  issue: ProcessResult = { code: 0, stderr: "", stdout: "TOKEN1\n" };
 
   async run(command: string, args: readonly string[]): Promise<ProcessResult> {
+    if (command === `${JAIL_DIRECTORY}/simlock-jail`) {
+      this.issued.push(args);
+      return this.issue;
+    }
     if (command === "lsof") {
       if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
       if (this.lookup instanceof Error) throw this.lookup;
@@ -101,15 +112,38 @@ function setup(
   connector: FakeTcpStreamConnector = new FakeTcpStreamConnector(),
   listeners: FakeTcpListenerFactory = new FakeTcpListenerFactory(),
   probe: FakeTcpProbe = new FakeTcpProbe(),
+  sandboxPorts?: readonly number[],
 ) {
   const runner = new MachineRunner();
   const clock = new FakeClock();
-  const deviceTcp = createIosDeviceTcp({ clock, connector, listeners, probe, runner });
+  const filesystem = new MemoryFilesystem();
+  const sandbox =
+    sandboxPorts === undefined
+      ? undefined
+      : {
+          grants: new JailGrants({
+            clock,
+            filesystem,
+            jailDirectory: JAIL_DIRECTORY,
+            jailRoot: "/home/.simlock/jail",
+            processRunner: runner,
+            rootPid: () => ROOT_PID,
+          }),
+          reversePorts: sandboxPorts,
+        };
+  const deviceTcp = createIosDeviceTcp({
+    clock,
+    connector,
+    listeners,
+    probe,
+    runner,
+    ...(sandbox === undefined ? {} : { sandbox }),
+  });
   const signal = new AbortController().signal;
   const connect = () => deviceTcp.connect(simulator, PORT, signal);
   const dialled = (): readonly LoopbackHost[] => connector.connections.map(({ host }) => host);
   const reverse = () => deviceTcp.reverse(simulator, PORT, signal);
-  return { clock, connect, deviceTcp, connector, dialled, reverse, runner };
+  return { clock, connect, deviceTcp, connector, dialled, filesystem, reverse, runner };
 }
 
 const environmentOf = (udid: string) =>
@@ -346,6 +380,73 @@ describe("iOS deviceTcp reverse", () => {
       message: `reverse ${String(PORT)}: listen EACCES`,
     });
     expect(failing.listeners.map(({ closed }) => closed)).toEqual([true]);
+  });
+});
+
+const GRANT_CLASS = `com.simlock.loopback.${UDID}.${String(PORT)}`;
+
+// why: the jail library in the simulator, which reads the grants file and writes the number of the last line it applied to `ack`.
+async function acknowledge(filesystem: MemoryFilesystem): Promise<void> {
+  const lines = (await filesystem.readFile(`${JAIL_FOLDER}/grants`)).split("\n").filter(Boolean);
+  await filesystem.writeFileAtomic(`${JAIL_FOLDER}/ack`, `${String(lines.length)}\n`);
+}
+
+async function grantsOf(filesystem: MemoryFilesystem): Promise<string> {
+  return await filesystem.readFile(`${JAIL_FOLDER}/grants`).catch(() => "");
+}
+
+// why: steps the fake clock one poll at a time until the grant line is appended, as the library would see it.
+async function untilGranted(
+  clock: FakeClock,
+  filesystem: MemoryFilesystem,
+  lines: number,
+): Promise<void> {
+  for (let step = 0; step < 40; step++) {
+    if ((await grantsOf(filesystem)).split("\n").filter(Boolean).length >= lines) return;
+    await settle();
+    clock.advance(100);
+  }
+}
+
+describe("iOS deviceTcp sandboxed reverse", () => {
+  it("opens a listed port after the jail acknowledges its grant, and releases it on close", async () => {
+    const listeners = new FakeTcpListenerFactory();
+    const { clock, filesystem, reverse, runner } = setup(
+      new FakeTcpStreamConnector(),
+      listeners,
+      new FakeTcpProbe(),
+      [PORT, 9200],
+    );
+    await filesystem.mkdirp(JAIL_FOLDER);
+    await filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+
+    const opening = reverse();
+    await untilGranted(clock, filesystem, 1);
+    expect(runner.issued).toEqual([["issue", "generic", GRANT_CLASS, String(ROOT_PID)]]);
+    expect(await grantsOf(filesystem)).toBe(`1 grant ${GRANT_CLASS} TOKEN1\n`);
+    expect(listeners.listeners).toEqual([]);
+
+    await acknowledge(filesystem);
+    clock.advance(100);
+    const tunnel = await opening;
+    expect(listeners.listeners.map(({ address, port }) => `${address}:${String(port)}`)).toEqual([
+      `127.0.0.1:${String(PORT)}`,
+      `::1:${String(PORT)}`,
+    ]);
+
+    const closing = tunnel.close();
+    await untilGranted(clock, filesystem, 2);
+    await closing;
+    expect(await grantsOf(filesystem)).toBe(
+      `1 grant ${GRANT_CLASS} TOKEN1\n2 release ${GRANT_CLASS}\n`,
+    );
+  });
+
+  it("appends no grant on a worker without the sandbox", async () => {
+    const { filesystem, reverse, runner } = setup();
+    await reverse();
+    expect(runner.issued).toEqual([]);
+    expect(await grantsOf(filesystem)).toBe("");
   });
 });
 

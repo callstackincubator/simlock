@@ -83,6 +83,12 @@ export interface Filesystem {
   openFile(path: string): Promise<OpenedFile>;
   readFile(path: string): Promise<string>;
   readFileFrom(path: string, offset: number): Promise<string>;
+  /**
+   * why: a file a sandboxed simulator may write is read without trusting it: opened with no-follow and
+   * non-blocking, so a link or a pipe cannot make the daemon read elsewhere or wait. `undefined` for
+   * a missing, non-regular or larger file.
+   */
+  readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined>;
   writeFileAtomic(path: string, contents: string, options?: WriteFileAtomicOptions): Promise<void>;
   /**
    * why: replaces a file's contents in the same file (same identity), then sets its mode, so an
@@ -256,6 +262,10 @@ export class NodeFilesystem implements Filesystem {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async readSmallRegularFile(_path: string, _maxBytes: number): Promise<string | undefined> {
+    return undefined;
   }
 
   async readFileFrom(path: string, offset: number): Promise<string> {
@@ -598,6 +608,10 @@ export class MemoryFilesystem implements Filesystem {
         },
       );
     }
+  }
+
+  async readSmallRegularFile(_path: string, _maxBytes: number): Promise<string | undefined> {
+    return undefined;
   }
 
   async readFileFrom(path: string, offset: number): Promise<string> {
