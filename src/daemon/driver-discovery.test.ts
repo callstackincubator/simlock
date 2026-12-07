@@ -135,6 +135,8 @@ describe("discoverDrivers", () => {
       await filesystem.mkdirp(join(IOS_ROOT, "00000000-0000-0000-0000-000000000001"));
       return filesystem;
     };
+    const unreadable = await ownedBy(INSTANCE_ID);
+    unreadable.defineFailure(IOS_ROOT, "EACCES");
     const cases: readonly [
       string,
       MemoryFilesystem,
@@ -155,6 +157,13 @@ describe("discoverDrivers", () => {
         { driversConfig: { ios: { deviceSet: "default" } } },
         "device-set-changed",
         true,
+      ],
+      [
+        "default, set owned but unreadable",
+        unreadable,
+        { driversConfig: { ios: { deviceSet: "default" } } },
+        "unreadable",
+        false,
       ],
       [
         "headless false, no set on disk",

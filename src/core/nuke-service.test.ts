@@ -169,7 +169,7 @@ describe("NukeService", () => {
     expect(await left(all)).toEqual([["orphan-1"], []]);
   });
 
-  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read", async () => {
+  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed", async () => {
     const stuck = { id: "seed-stuck", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const other = { ...stuck, id: "seed-other" };
     const unreadable = new FakeDriver({ clock: new FakeClock(), platform: "android" });
@@ -185,6 +185,29 @@ describe("NukeService", () => {
     });
 
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
+
+    const simulator = (deviceId: string) =>
+      ({ address: deviceId, deviceId, driverData: {}, runState: "stopped" }) as const;
+    const stubborn = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    stubborn.setSources([stuck]);
+    stubborn.setManagedReality({
+      devices: [simulator("udid-1"), simulator("udid-2")],
+      processes: [],
+    });
+    stubborn.failOn("destroy", 1, new Error("simctl delete failed"));
+    const unlisted = new FakeDriver({ clock: new FakeClock(), platform: "android" });
+    unlisted.setSources([other]);
+    unlisted.failOn("listManaged", 1, new Error("set unreadable"));
+
+    await expect(
+      createHarness([], () => undefined, [], undefined, [unlisted, stubborn]).service.nuke(true),
+    ).resolves.toEqual({ releasedLeaseIds: ["lse_1", "lse_2"], removedBaselines: [] });
+
+    expect((await stubborn.listManaged()).devices.map((device) => device.deviceId)).toEqual([
+      "udid-1",
+    ]);
+    expect((await stubborn.listSources()).map((source) => source.id)).toEqual([]);
+    expect((await unlisted.listSources()).map((source) => source.id)).toEqual([]);
   });
 
   it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went", async () => {
