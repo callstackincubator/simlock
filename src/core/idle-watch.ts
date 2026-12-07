@@ -5,10 +5,9 @@ export interface IdleWatchOptions {
   readonly root: (processes: readonly ProcessEntry[]) => ProcessEntry | undefined;
   /** why: the CPU, in cores, under which the tree counts as quiet. */
   readonly idleCores: number;
-  /** why: when the booted tree became ready; both waits count from here. */
+  /** why: when the booted tree became ready; the cap counts from here. */
   readonly readyAt: number;
   readonly windowMs?: number;
-  readonly minAfterReadyMs?: number;
   readonly capAfterReadyMs?: number;
 }
 
@@ -19,8 +18,8 @@ interface Sample {
   readonly cpuSeconds: number;
 }
 
-const WINDOW_MS = 120_000;
-const MIN_AFTER_READY_MS = 180_000;
+/** why: ADR 0107 §2 and §3: the span the tree's CPU is averaged over, and the span a driver's own signal must stay quiet. */
+const IDLE_WINDOW_MS = 30_000;
 const CAP_AFTER_READY_MS = 900_000;
 
 /**
@@ -31,15 +30,13 @@ const CAP_AFTER_READY_MS = 900_000;
  */
 export class IdleWatch {
   readonly #windowMs: number;
-  readonly #minAfterReadyMs: number;
   readonly #capAfterReadyMs: number;
   readonly #peak = new Map<number, number>();
   #samples: Sample[] = [];
   #rootFound = false;
 
   constructor(private readonly options: IdleWatchOptions) {
-    this.#windowMs = options.windowMs ?? WINDOW_MS;
-    this.#minAfterReadyMs = options.minAfterReadyMs ?? MIN_AFTER_READY_MS;
+    this.#windowMs = options.windowMs ?? IDLE_WINDOW_MS;
     this.#capAfterReadyMs = options.capAfterReadyMs ?? CAP_AFTER_READY_MS;
   }
 
@@ -62,13 +59,38 @@ export class IdleWatch {
   state(now: number): IdleState {
     const sinceReady = now - this.options.readyAt;
     if (sinceReady >= this.#capAfterReadyMs) return "cap";
-    if (sinceReady < this.#minAfterReadyMs || !this.#rootFound) return "busy";
+    if (!this.#rootFound) return "busy";
     const latest = this.#samples.at(-1);
     if (latest === undefined || latest.at <= now - this.#windowMs) return "busy";
     const baseline = this.#samples.findLast((sample) => sample.at <= latest.at - this.#windowMs);
     if (baseline === undefined) return "busy";
     const cores = (latest.cpuSeconds - baseline.cpuSeconds) / ((latest.at - baseline.at) / 1_000);
     return cores < this.options.idleCores ? "idle" : "busy";
+  }
+}
+
+/**
+ * why: ADR 0107 §2 and §3: a driver's signal of work (a new launchd job, a running job) counts as quiet once
+ * none has been seen for a span. The span counts from the first reading, so a wait that has read
+ * nothing yet is never quiet.
+ */
+export class QuietWatch {
+  #lastSeenAt: number | undefined;
+
+  constructor(private readonly quietMs: number = IDLE_WINDOW_MS) {}
+
+  /** why: a reading that showed work, or the first reading, which starts the span. */
+  saw(now: number): void {
+    this.#lastSeenAt = now;
+  }
+
+  /** why: a reading that showed no work; only the first one starts the span. */
+  read(now: number): void {
+    this.#lastSeenAt ??= now;
+  }
+
+  quiet(now: number): boolean {
+    return this.#lastSeenAt !== undefined && now - this.#lastSeenAt >= this.quietMs;
   }
 }
 

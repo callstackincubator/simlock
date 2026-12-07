@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProcessEntry } from "../ports/supervision/index.js";
-import { IdleWatch, type IdleState } from "./idle-watch.js";
+import { IdleWatch, QuietWatch, type IdleState } from "./idle-watch.js";
 
 const SECOND = 1_000;
 const proc = (pid: number, ppid: number, cpuSeconds: number): ProcessEntry => ({
@@ -37,20 +37,21 @@ function run(
 
 // why: pure logic with many cases (testing 6): the driver that owns the watch comes in a later task, so the class is the surface.
 describe("IdleWatch", () => {
-  it("is idle at 181 s after ready when the tree burned under the idle cores for the last two minutes", () => {
+  it("is idle 30 s after ready when the tree burned under the idle cores for those 30 s, with no wait of its own after ready", () => {
     const w = watch();
-    run(w, () => 0.1, 180 * SECOND, { 150: "busy" });
-    w.observe([proc(100, 1, 9), proc(101, 100, 9)], 181 * SECOND);
+    run(w, () => 0.1, 0, { 0: "busy" });
+    w.observe([proc(100, 1, 3), proc(101, 100, 3)], 30 * SECOND);
 
-    expect(w.state(181 * SECOND)).toBe("idle");
+    expect(w.state(30 * SECOND)).toBe("idle");
   });
 
-  it("is busy through a wave at 3 minutes and idle two minutes after it", () => {
+  it("is busy through a wave at 3 minutes and idle 30 s after it", () => {
     const w = watch();
     run(w, (at) => (at >= 150 * SECOND && at <= 210 * SECOND ? 4 : 0.05), 480 * SECOND, {
-      240: "busy",
-      300: "busy",
-      360: "idle",
+      120: "idle",
+      150: "busy",
+      210: "busy",
+      240: "idle",
       480: "idle",
     });
     const deep = watch();
@@ -63,13 +64,13 @@ describe("IdleWatch", () => {
   it("counts the CPU of a process that exited, so its work leaves the window only with time", () => {
     const w = watch();
     w.observe([proc(100, 1, 0), proc(101, 100, 0)], 0);
-    w.observe([proc(100, 1, 1), proc(101, 100, 500)], 150 * SECOND);
-    w.observe([proc(100, 1, 2)], 180 * SECOND);
-    w.observe([proc(100, 1, 3)], 200 * SECOND);
+    w.observe([proc(100, 1, 0), proc(101, 100, 30)], 20 * SECOND);
+    w.observe([proc(100, 1, 0)], 25 * SECOND);
+    w.observe([proc(100, 1, 0)], 40 * SECOND);
 
-    expect(w.state(200 * SECOND)).toBe("busy");
-    w.observe([proc(100, 1, 4)], 300 * SECOND);
-    expect(w.state(300 * SECOND)).toBe("idle");
+    expect(w.state(40 * SECOND)).toBe("busy");
+    w.observe([proc(100, 1, 0)], 60 * SECOND);
+    expect(w.state(60 * SECOND)).toBe("idle");
   });
 
   it("is busy while the root is not in the table, and idle again once it is back and quiet", () => {
@@ -80,7 +81,7 @@ describe("IdleWatch", () => {
     expect(w.state(230 * SECOND)).toBe("busy");
   });
 
-  it("is busy with no reading in the last two minutes, a timed-out read leaving none", () => {
+  it("is busy with no reading in the last 30 s, a timed-out read leaving none", () => {
     const w = watch();
     run(w, () => 0.01, 200 * SECOND);
 
@@ -96,5 +97,20 @@ describe("IdleWatch", () => {
     expect(busy.state(899 * SECOND)).toBe("busy");
     expect(busy.state(900 * SECOND)).toBe("cap");
     expect(missing.state(900 * SECOND)).toBe("cap");
+  });
+});
+
+describe("QuietWatch", () => {
+  it("is quiet 30 s after the first reading, and 30 s after the last reading that showed work", () => {
+    const q = new QuietWatch();
+    expect(q.quiet(60 * SECOND), "no reading yet").toBe(false);
+    q.read(10 * SECOND);
+    q.read(20 * SECOND);
+    expect(q.quiet(39 * SECOND), "29 s after the first reading").toBe(false);
+    expect(q.quiet(40 * SECOND), "30 s after the first reading").toBe(true);
+    q.saw(45 * SECOND);
+    q.read(50 * SECOND);
+    expect(q.quiet(74 * SECOND), "a later quiet reading does not restart the span").toBe(false);
+    expect(q.quiet(75 * SECOND), "30 s after the work").toBe(true);
   });
 });

@@ -1,3 +1,4 @@
+import type { Logger } from "../../ports/logging/index.js";
 import { join } from "node:path";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import {
@@ -147,6 +148,7 @@ export async function createDriver(
     /** why: the ABI this host runs natively; `arm64-v8a` unless a test says otherwise. */
     readonly hostAbi?: string;
     readonly ids?: readonly string[];
+    readonly logger?: Logger;
     readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
     readonly bootTimeoutMs?: number;
     /** why: a settle judges its copy idle from it; with none the driver offers no `settleSeed`. */
@@ -198,6 +200,7 @@ function onlyProvided(options: {
   readonly defaultImageTag?: string;
   readonly deviceProfileSources?: readonly DeviceProfileSource[];
   readonly emulator?: AndroidEmulatorLaunchOptions;
+  readonly logger?: Logger;
   readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
   readonly bootTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
@@ -214,6 +217,7 @@ function onlyProvided(options: {
       tcpStreamConnector: options.tcpStreamConnector,
       acceptAndroidLicenses: options.acceptAndroidLicenses,
       deviceProfileSources: options.deviceProfileSources,
+      logger: options.logger,
       onDiagnostic: options.onDiagnostic,
       platform: options.platform,
       processTable: options.processTable,

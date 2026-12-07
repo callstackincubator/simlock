@@ -7,6 +7,7 @@ import {
   DriverCrashError,
   type VirtualDriverDevice,
   IdleWatch,
+  QuietWatch,
   ensureOwnedRoot,
 } from "../../core/index.js";
 import type { Clock } from "../../ports/clock/index.js";
@@ -62,9 +63,14 @@ const LANGUAGE_SETTINGS_KEY = "AppleLanguagesSchemaVersion";
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
 const STALE_MAKING_MS = 300_000;
 
-/** why: ADR 0090 §3: the cores a copy's whole tree may use over two minutes and still count as quiet, and how often the tree is read. */
+/** why: ADR 0107 §2: the cores a copy's whole tree may use over 30 s and still count as quiet, and how often the tree is read. */
 const IOS_IDLE_CORES = 0.15;
 const IDLE_POLL_MS = 2_000;
+/** why: ADR 0107 §2: how often the copy's running launchd jobs are listed, and how long one listing may take. */
+const LAUNCHD_POLL_MS = 5_000;
+const LAUNCHD_LIST_TIMEOUT_MS = 10_000;
+/** why: every `launchctl list` runs as one of these jobs, so each reading would show a new label. */
+const ONESHOT_LABEL = "xpc.launchd.oneshot.";
 
 type QuickSeed = SourceRow & {
   readonly lineage: readonly string[];
@@ -374,7 +380,11 @@ export class Seeds {
     };
   }
 
-  /** why: ADR 0090 §3: idle is judged from the copy's own processes, never host load; the tree's root is the `launchd_sim` whose command line names the copy's folder. */
+  /**
+   * why: ADR 0090 §3 and ADR 0107 §2: idle is judged from the copy itself, never host load: its launchd has started
+   * no job it had not run before for 30 s, and its process tree (rooted at the `launchd_sim` whose
+   * command line names the copy's folder) used under 0.15 cores over the last 30 s.
+   */
   async #waitUntilIdle(
     processTable: ProcessTable,
     copy: string,
@@ -390,16 +400,55 @@ export class Seeds {
           (entry) => entry.command.includes("launchd_sim") && entry.command.includes(folder),
         ),
     });
+    const jobs = new QuietWatch();
+    const labels = new Set<string>();
+    let listedAt: number | undefined;
+    let warned = false;
     for (;;) {
       signal.throwIfAborted();
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
+      const now = this.#clock.now();
+      if (listedAt === undefined || now - listedAt >= LAUNCHD_POLL_MS) {
+        listedAt = now;
+        const running = await this.#runningJobs(copy);
+        if (typeof running === "string") {
+          if (!warned)
+            this.#logger?.warn(`could not list a settling copy's launchd jobs: ${running}`);
+          warned = true;
+        } else {
+          const before = labels.size;
+          for (const label of running) labels.add(label);
+          if (labels.size > before) jobs.saw(now);
+          else jobs.read(now);
+        }
+      }
       const state = watch.state(this.#clock.now());
-      if (state !== "busy") return state;
+      if (state === "cap") return state;
+      if (state === "idle" && jobs.quiet(this.#clock.now())) return state;
       await new Promise<void>((resolve) => {
         this.#clock.setTimer(IDLE_POLL_MS, resolve);
       });
+    }
+  }
+
+  /** why: the labels of the copy's running launchd jobs, or why they could not be read. */
+  async #runningJobs(copy: string): Promise<readonly string[] | string> {
+    try {
+      const outcome = await this.#simctl.invoke(
+        ["spawn", copy, "launchctl", "list"],
+        LAUNCHD_LIST_TIMEOUT_MS,
+      );
+      if (outcome.kind === "timed-out") return `timed out after ${LAUNCHD_LIST_TIMEOUT_MS}ms`;
+      if (outcome.result.code !== 0) {
+        return `exit ${String(outcome.result.code)}: ${outcome.result.stderr.trim().slice(0, 200)}`;
+      }
+      const labels = runningLaunchdLabels(outcome.result.stdout);
+      // why: a booted simulator always runs jobs, so a listing that names none was not understood; counting it as quiet would drop this half of the rule in silence.
+      return labels.length === 0 ? "no running job listed" : labels;
+    } catch (error: unknown) {
+      return errorMessage(error);
     }
   }
 
@@ -1031,4 +1080,15 @@ function seedSpecKey(resolved: ResolvedIosSpec): string {
 // why: SQLite hands a stored key back cut at its NUL, so a row's key is built from its ids, never copied from a row read.
 function kindKey(deviceTypeId: string, runtimeId: string): string {
   return `${deviceTypeId}\u0000${runtimeId}`;
+}
+
+/** why: `launchctl list` prints `PID Status Label`; a running job has a pid, one not running `-`. */
+function runningLaunchdLabels(stdout: string): string[] {
+  const running: string[] = [];
+  for (const line of stdout.split("\n")) {
+    const match = /^\s*\d+\s+\S+\s+(\S.*?)\s*$/.exec(line);
+    const label = match?.[1];
+    if (label !== undefined && !label.includes(ONESHOT_LABEL)) running.push(label);
+  }
+  return running;
 }

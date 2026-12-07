@@ -3,10 +3,10 @@ import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { errorMessage } from "../../shared/index.js";
 import { capacityDevices } from "../capacity/index.js";
-import type { Platform, VirtualSpec } from "../domain.js";
+import type { Platform, VirtualSpec, VirtualState } from "../domain.js";
 import { type DriverSource, SeedSettleFailedError, SeedSettlerStoppedError } from "../driver.js";
 import { stableError } from "../stable-error.js";
-import { CHECK_INTERVAL_MS, QUIET_MS, nextSettle, type SettleCandidate } from "./policy.js";
+import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
 import type {
   SeedSettleProgress,
   SeedSettleResult,
@@ -88,7 +88,11 @@ class SeedSettlerImpl implements SeedSettler {
   #checking = false;
   #again = false;
   #underWay = 0;
-  #lastReleasedAt: number | undefined;
+  #lastActivityAt: number | undefined;
+  /** why: the state each virtual device was in at the last commit, so a boot and a departure are seen as they happen. */
+  #devices = new Map<string, VirtualState>();
+  /** why: ADR 0107 §1: when each device the settler saw boot booted; a device present at start has none. */
+  readonly #bootedAt = new Map<string, number>();
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
   readonly #failedUntil = new Map<string, number>();
@@ -100,13 +104,16 @@ class SeedSettlerImpl implements SeedSettler {
 
   start(): void {
     this.#started = true;
+    this.#devices = presentDevices(this.options.registry.snapshot.virtualDevices);
+    this.options.registry.onCommit(() => this.#devicesChanged());
     this.#cleanups.push(
       this.options.capacity.onBootActivity((underWay) => {
-        if (this.#underWay > 0 && underWay === 0) {
-          this.#lastReleasedAt = this.options.clock.now();
-          this.#arm(QUIET_MS);
-        }
+        const dropped = this.#underWay > 0 && underWay === 0;
         this.#underWay = underWay;
+        if (dropped) {
+          this.#lastActivityAt = this.options.clock.now();
+          this.#requestCheck();
+        }
       }),
       this.options.memoryPressure.onReading(() => {
         if (this.#pressureStep() === "new-devices-paused") this.#abort("memory-pressure");
@@ -216,6 +223,36 @@ class SeedSettlerImpl implements SeedSettler {
     this.#requestCheck();
   }
 
+  /** why: ADR 0107 §1: stamps a device that enters a running state and notes when one leaves, which wakes a check at once. */
+  #devicesChanged(): void {
+    if (this.#stopped) return;
+    const now = this.options.clock.now();
+    const present = presentDevices(this.options.registry.snapshot.virtualDevices);
+    for (const [id, state] of present) {
+      if (RUNNING.has(state) && !RUNNING_BEFORE.has(this.#devices.get(id))) {
+        this.#bootedAt.set(id, now);
+      }
+    }
+    let left = false;
+    for (const id of this.#devices.keys()) {
+      if (present.has(id)) continue;
+      this.#bootedAt.delete(id);
+      left = true;
+    }
+    this.#devices = present;
+    if (left) {
+      this.#lastActivityAt = now;
+      this.#requestCheck();
+    }
+  }
+
+  #quietView(): { readonly lastActivityAt?: number; readonly bootedAt: readonly number[] } {
+    return {
+      bootedAt: [...this.#bootedAt.values()],
+      ...(this.#lastActivityAt === undefined ? {} : { lastActivityAt: this.#lastActivityAt }),
+    };
+  }
+
   #driverOf(platform: Platform): SettlerDriver | undefined {
     return this.options.drivers.find((driver) => driver.platform === platform);
   }
@@ -289,7 +326,7 @@ class SeedSettlerImpl implements SeedSettler {
       return CHECK_INTERVAL_MS;
     }
     if (gate.reason === "quiet") {
-      return (this.#lastReleasedAt ?? 0) + QUIET_MS - this.options.clock.now();
+      return quietAt(this.#quietView()) - this.options.clock.now();
     }
     if (gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
     let candidates: readonly (SettleCandidate & { readonly target: Target })[];
@@ -358,7 +395,7 @@ class SeedSettlerImpl implements SeedSettler {
       pressure: this.#pressureStep(),
       running: this.#running !== undefined,
       underWay: this.#underWay,
-      ...(this.#lastReleasedAt === undefined ? {} : { lastReleasedAt: this.#lastReleasedAt }),
+      ...this.#quietView(),
     });
     if (decision.kind === "wait") this.#reportWaiting(decision.reason);
     return decision;
@@ -605,6 +642,24 @@ class SeedSettlerImpl implements SeedSettler {
       );
     }
   }
+}
+
+/** why: a device in one of these states has booted; it enters one from `provisioning` or `shutdown`, or is first seen in one. */
+const RUNNING: ReadonlySet<VirtualState> = new Set(["ready", "leased"]);
+/** why: from these states, entering a running one is no new boot: the device kept running. */
+const RUNNING_BEFORE: ReadonlySet<VirtualState | undefined> = new Set([
+  "ready",
+  "leased",
+  "reclaiming",
+  "quarantined",
+]);
+
+function presentDevices(
+  devices: readonly { readonly id: string; readonly state: VirtualState }[],
+): Map<string, VirtualState> {
+  return new Map(
+    devices.filter((device) => device.state !== "deleted").map(({ id, state }) => [id, state]),
+  );
 }
 
 function isQuickSeed(source: DriverSource): boolean {

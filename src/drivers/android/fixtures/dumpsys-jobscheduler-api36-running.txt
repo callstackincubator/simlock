@@ -1,0 +1,15 @@
+Active jobs:
+  Slot #0(ID=5324371): d834d34 {androidx.work.systemjobscheduler} #u0a211/0 #MediaServiceV2#@androidx.work.systemjobscheduler@com.google.android.provi
+    Running for: +950ms, timeout at: +4m59s212ms
+    Remaining execution limits: [+9m59s50ms, +19m59s50ms]
+      u0a211 tag=*job*r/#MediaServiceV2#@androidx.work.systemjobscheduler@com.google.android.providers.media.module/androidx.work.impl.background.syst
+      Source: uid=u0a211 user=0 pkg=com.google.android.providers.media.module
+      Required constraints: FLEXIBILITY [0x200000]
+      Dynamic constraints:
+      Tracking: QUOTA
+      Implicit constraints:
+        readyNotDozing: true
+        readyNotRestrictedInBg: true
+        readyComponentEnabled: true
+      Started with foreground flag: false
+      Standby bucket: ACTIVE
