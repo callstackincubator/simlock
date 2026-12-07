@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { appendFile, readdir, readFile, realpath } from "node:fs/promises";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { assertPinnedAgentDevice, withDaemon } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
+import { installProbe } from "./helpers/sandbox-probe.js";
 
 const execFileAsync = promisify(execFile);
 const JAIL_PROGRAM = join(import.meta.dirname, "..", "dist", "jail", "simlock-jail");
@@ -91,6 +93,104 @@ describe.skipIf(
 
       const release = await env.cli(["release", grant.lease.id]);
       expect(release.code, `release failed: ${release.stderr}`).toBe(0);
+    },
+  );
+
+  it(
+    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim, and after its launchctl reboot agent-device's boot is sandboxed",
+    { timeout: 900_000 },
+    async () => {
+      await sweepStaleDeviceSets();
+      const port = 49_321;
+      const env = await withDaemon({
+        configOverrides: { ios: { sandbox: { enabled: true, reversePorts: [port] } } },
+        driver: "real",
+      });
+      const lease = await env.cli(
+        ["lease", "--platform", "ios", "--agent-id", "ios-sandbox-grants", "--detach"],
+        { timeout: 300_000 },
+      );
+      expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
+      const grant = lease.json as { device: { driverDeviceId: string }; lease: { id: string } };
+      const udid = grant.device.driverDeviceId;
+      const deviceSet = iosDeviceSet(env.home);
+      const root = await rootLaunchd(udid);
+      const server = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      try {
+        const probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
+        const ask = async (...args: string[]) =>
+          (await simctlInSet(deviceSet, ["spawn", udid, probe, ...args])).stdout.trim();
+        const folder = join(env.home, "jail", udid);
+        const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+        const acknowledged = async (line: number) => {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const text = await readFile(join(folder, "ack"), "utf8").catch(() => "");
+            if (Number(text.trim()) >= line) return;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error(`the library did not acknowledge line ${String(line)}`);
+        };
+
+        expect(await ask("connect", String(port)), "a listed port before its grant").toBe(
+          "refused",
+        );
+        const token = (
+          await execFileAsync(JAIL_PROGRAM, ["issue", "generic", loopback, String(root)])
+        ).stdout.trim();
+        await appendFile(join(folder, "grants"), `1 grant ${loopback} ${token}\n`);
+        await acknowledged(1);
+        expect(await ask("connect", String(port)), "after the grant").toBe("open");
+        await appendFile(join(folder, "grants"), `2 release ${loopback}\n`);
+        await acknowledged(2);
+        expect(await ask("connect", String(port)), "after the release").toBe("refused");
+
+        expect(await ask("issue-generic", loopback), "a generic self-issue").toBe("refused");
+        expect(
+          await ask("issue-file", `com.simlock.read.${udid}`, homedir()),
+          "a file self-issue",
+        ).toBe("refused");
+        expect(
+          await ask("consume", token, String(port)),
+          "a token copied from the grants file",
+        ).toBe("refused");
+
+        for (const signal of [9, 15, 19]) {
+          expect(await ask("kill", String(root), String(signal)), `signal ${String(signal)}`).toBe(
+            "refused",
+          );
+        }
+        const program = (await output("ps", ["-o", "comm=", "-p", String(root)])).trim();
+        expect(await ask("exec", program), "an exec of launchd_sim").toBe("refused");
+        await ask("killall");
+        expect(
+          (await output("ps", ["-o", "pid=", "-p", String(root)])).trim(),
+          "the root launchd_sim after kill(-1)",
+        ).toBe(String(root));
+
+        await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
+          () => undefined,
+        );
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const listing = (await simctlInSet(deviceSet, ["list", "devices"])).stdout;
+          if (listing.split("\n").some((line) => line.includes(udid) && line.includes("Shutdown")))
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
+        await execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
+          env: { ...process.env, PATH: `${env.home}/jail/bin:${process.env.PATH ?? ""}` },
+        });
+        const rebooted = await rootLaunchd(udid);
+        const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(rebooted)]).then(
+          () => 0,
+          (error: { code?: number }) => error.code ?? 1,
+        );
+        expect(checked, "simlock-jail check on the root launchd_sim agent-device booted").toBe(0);
+      } finally {
+        server.close();
+        await env.cli(["release", grant.lease.id]);
+      }
     },
   );
 });
