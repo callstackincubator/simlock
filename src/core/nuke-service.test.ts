@@ -173,7 +173,7 @@ describe("NukeService", () => {
     expect(await left(all)).toEqual([["orphan-1"], []]);
   });
 
-  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed, and keeps a refused driver's simulators when its root no longer proves ours", async () => {
+  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed, and keeps a refused driver's simulators and seeds when its root no longer proves ours", async () => {
     const stuck = { id: "seed-stuck", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const other = { ...stuck, id: "seed-other" };
     const unreadable = new FakeDriver({ clock: new FakeClock(), platform: "android" });
