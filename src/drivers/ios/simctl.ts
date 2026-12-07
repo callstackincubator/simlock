@@ -197,7 +197,7 @@ function alreadyShutdown(stderr: string): boolean {
   return /Unable to shutdown.*current state:\s*Shutdown/i.test(stderr);
 }
 
-export function unknownDevice(result: ProcessResult): boolean {
+function unknownDevice(result: ProcessResult): boolean {
   return /^Invalid device:/m.test(result.stderr);
 }
 
