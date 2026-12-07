@@ -10,6 +10,7 @@ import {
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   bootScript,
+  catalogListed,
   checkCall,
   deviceFolder,
   done,
@@ -23,7 +24,7 @@ import {
   startSandboxed,
   udid,
 } from "./test-jail.js";
-import { driverData } from "./test-slim.js";
+import { driverData, simctl } from "./test-slim.js";
 
 const device = { address: udid, deviceId: udid, driverData, physical: false } as const;
 const leaseFolder = "/data/lease-files/lease-1";
@@ -41,6 +42,19 @@ function issueFileCall(filesystem: MemoryFilesystem, token: string): ScriptedPro
     },
     result: done(`${token}\n`),
   };
+}
+
+// why: a boot gives the simulator a new root `launchd_sim` and a child under it.
+function restart(table: FakeProcessTable, pid: number): void {
+  table.set([
+    {
+      command: `${launchdProgram} ${join(deviceFolder, "data/var/run/launchd_bootstrap.plist")}`,
+      cpuSeconds: 0,
+      pid,
+      ppid: 1,
+    },
+    { command: "/System/backboardd", cpuSeconds: 0, pid: pid + 1, ppid: pid },
+  ]);
 }
 
 // why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
@@ -77,13 +91,25 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
-    it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot grants again", async () => {
+    it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot or a boot simlock did not make grants again", async () => {
       const { driver, filesystem, table } = await booted((fs) => [
         issueFileCall(fs, "FIRST"),
         ...bootScript({ renames: false, lsof: "none" }).slice(platformCalls().length),
         lsofCalls(510),
         checkCall(0, "", 510, 511),
         issueFileCall(fs, "AFTER"),
+        {
+          match: simctl("list", "-j", "devices"),
+          result: done(
+            JSON.stringify({
+              devices: { [driverData.runtimeId]: [{ name: "one", state: "Booted", udid }] },
+            }),
+          ),
+        },
+        catalogListed(),
+        lsofCalls(520),
+        checkCall(0, "", 520, 521),
+        issueFileCall(fs, "FOREIGN"),
       ]);
       const grants = () => filesystem.readFile(join(jailFolder, "grants"));
 
@@ -91,18 +117,15 @@ describe.skipIf(process.platform === "win32")(
       await install(driver);
       expect(await grants()).toBe(`1 grant ${readClass} FIRST\n`);
 
-      table.set([
-        {
-          command: `${launchdProgram} ${join(deviceFolder, "data/var/run/launchd_bootstrap.plist")}`,
-          cpuSeconds: 0,
-          pid: 510,
-          ppid: 1,
-        },
-        { command: "/System/backboardd", cpuSeconds: 0, pid: 511, ppid: 510 },
-      ]);
+      restart(table, 510);
       await driver.makeReady(device, { mode: "full", purpose: "recover" });
       await install(driver);
       expect(await grants()).toBe(`1 grant ${readClass} AFTER\n`);
+
+      restart(table, 520);
+      await driver.listManaged();
+      await install(driver);
+      expect(await grants()).toBe(`1 grant ${readClass} AFTER\n2 grant ${readClass} FOREIGN\n`);
     });
   },
 );
