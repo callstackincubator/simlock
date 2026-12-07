@@ -190,12 +190,7 @@ export class NukeService implements NukeExecutor {
   /** why: one unreadable or stuck seed must not stop the rest of the reset; the seed stays and `doctor` lists it. */
   async #destroySeeds(platform?: Platform): Promise<readonly string[]> {
     const deleted: string[] = [];
-    const sets = [
-      ...this.options.drivers.map((driver) => ({ driver, refused: undefined })),
-      ...(this.options.refusedDrivers ?? []).map((driver) => ({ driver, refused: driver })),
-    ];
-    for (const { driver, refused } of sets) {
-      if (platform !== undefined && driver.platform !== platform) continue;
+    for (const { driver, refused } of this.#seedSets(platform)) {
       try {
         for (const source of await driver.listSources()) {
           if (source.kind !== "seed" || source.orphan === true) continue;
@@ -209,6 +204,15 @@ export class NukeService implements NukeExecutor {
       }
     }
     return deleted;
+  }
+
+  /** why: a refused driver's seeds are proven ours again before each destroy; a running driver's are not. */
+  #seedSets(platform?: Platform) {
+    const sets = [
+      ...this.options.drivers.map((driver) => ({ driver, refused: undefined })),
+      ...(this.options.refusedDrivers ?? []).map((driver) => ({ driver, refused: driver })),
+    ];
+    return sets.filter(({ driver }) => platform === undefined || driver.platform === platform);
   }
 
   async #destroySeed(
