@@ -249,6 +249,26 @@ The website deploys with every release and by hand (Actions → Website → Run
 workflow, optionally from a commit or tag), and no longer on every push to
 `main`, so the site describes the version on npm.
 
+## Milestones and sprints
+
+A GitHub milestone is one planned `feature` release, about four a month.
+It is how you plan, and how the monthly sprint report reads what shipped.
+
+- **Title**: the release tag it becomes, `v0.X.0`. A `patch` release has
+  no milestone.
+- **Due date**: the planned release day.
+- **Description**: the first line is `Sprint: YYYY-MM`, the month whose
+  sprint it reports in. Read the sprint from this line, never from the due
+  date. The second line is `Planned release: YYYY-MM-DD`, which becomes
+  `Released: YYYY-MM-DD` when the release is cut. Then close the milestone.
+- **What goes in**: features only, never their tasks (a task is a
+  sub-issue of its feature) and never bugs. Bugs are fixed as they come,
+  and a report counts them by the date they closed.
+- **A slip**: a feature that misses its release moves to the next open
+  milestone. It never stays in a closed one.
+
+You assign milestones. Agents read them and never set or change them.
+
 ## Where ADRs fit
 
 A feature answers _what_ and _why_; a task answers _how_ for one PR; an ADR
