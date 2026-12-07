@@ -33,7 +33,7 @@ case "issue-file": print(issueFile(a[2], a[3], 0) == nil ? "refused" : "issued")
 case "consume": _ = consume(a[2]); print(reach(UInt16(a[3])!))
 case "kill": print(kill(pid_t(a[2])!, Int32(a[3])!) == 0 ? "sent" : "refused")
 case "killall": print(kill(-1, SIGKILL) == 0 ? "sent" : "refused")
-case "exec": execv(a[2], [a[2], nil]); print("refused")
+case "exec": var argv: [UnsafeMutablePointer<CChar>?] = [strdup(a[2]), nil]; execv(a[2], &argv); print("refused")
 case "wait": sleep(300); print("survived")
 default: print("usage")
 }
