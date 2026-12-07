@@ -197,17 +197,23 @@ describe.skipIf(
         await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
           () => undefined,
         );
-        for (let attempt = 0; attempt < 120; attempt++) {
+        // why: after `launchctl reboot` CoreSimulator may bring the device back Booted by itself, and only a device it left Shutdown needs agent-device's boot; either way the new root launchd_sim is the one to check.
+        let rebooted = 0;
+        for (let attempt = 0; attempt < 120 && rebooted === 0; attempt++) {
           const listing = (await simctlInSet(deviceSet, ["list", "devices"])).stdout;
-          if (listing.split("\n").some((line) => line.includes(udid) && line.includes("Shutdown")))
-            break;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          const line = listing.split("\n").find((candidate) => candidate.includes(udid)) ?? "";
+          if (line.includes("Shutdown")) {
+            // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
+            await execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
+              env: { ...process.env, PATH: `${env.home}/jail/bin:${process.env.PATH ?? ""}` },
+            });
+          } else if (line.includes("(Booted)")) {
+            const current = await rootLaunchd(udid).catch(() => 0);
+            if (current !== 0 && current !== root) rebooted = current;
+          }
+          if (rebooted === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
         }
-        // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
-        await execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
-          env: { ...process.env, PATH: `${env.home}/jail/bin:${process.env.PATH ?? ""}` },
-        });
-        const rebooted = await rootLaunchd(udid);
+        expect(rebooted, "a new root launchd_sim after the reboot").not.toBe(0);
         const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(rebooted)]).then(
           () => 0,
           (error: { code?: number }) => error.code ?? 1,
