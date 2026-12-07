@@ -96,6 +96,8 @@ export interface DriverDiscovery {
   readonly drivers: readonly Driver[];
   readonly prerequisiteChecks: readonly PrerequisiteCheck[];
   readonly rejections: readonly DriverRejection[];
+  /** why: nuke --delete-devices reaches the seeds and simulators of a set whose driver refused to start, so the operator need not switch the setting back first (#2118). */
+  readonly cleanupDrivers: readonly Driver[];
 }
 
 /** why: both tables whatever the host's platform, so a device whose driver was refused still loads. */
@@ -134,7 +136,11 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
   if (driversModule !== undefined) {
     // why: A substituted driver set owns whatever roots it wants, so there is nothing here to
     // refuse on its behalf.
-    return { ...(await loadDriversModule(driversModule, options, logger)), rejections: [] };
+    return {
+      ...(await loadDriversModule(driversModule, options, logger)),
+      cleanupDrivers: [],
+      rejections: [],
+    };
   }
 
   const drivers: Driver[] = [];
@@ -157,6 +163,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
       processRunner: options.processRunner,
     }),
     rejections,
+    cleanupDrivers: [],
   };
 }
 
@@ -367,7 +374,7 @@ async function loadDriversModule(
   modulePath: string,
   context: DriverDiscoveryContext,
   logger: Logger,
-): Promise<Omit<DriverDiscovery, "rejections">> {
+): Promise<Omit<DriverDiscovery, "cleanupDrivers" | "rejections">> {
   logger.info("Substituting driver discovery via SIMLOCK_DRIVERS_MODULE", {
     module: modulePath,
   });

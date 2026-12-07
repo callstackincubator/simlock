@@ -115,6 +115,89 @@ describe("discoverDrivers", () => {
     });
   });
 
+  it("offers a cleanup driver for Simlock's own iOS set when the driver refuses with device-set-changed or invalid-device-set, only while that set is owned by this instance", async () => {
+    const ownedBy = async (instanceId: string | undefined) => {
+      const filesystem = new MemoryFilesystem();
+      if (instanceId === undefined) return filesystem;
+      await filesystem.mkdirp(IOS_ROOT);
+      await filesystem.writeFileAtomic(
+        join(IOS_ROOT, OWNED_ROOT_MARKER_FILE),
+        JSON.stringify({ instanceId, owner: "simlock", platform: "ios", schemaVersion: 1 }),
+      );
+      return filesystem;
+    };
+    const headlessFalse = {
+      ...iosDriverConfig.defaults,
+      simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
+    };
+    const leftover = async () => {
+      const filesystem = await ownedBy(INSTANCE_ID);
+      await filesystem.mkdirp(join(IOS_ROOT, "00000000-0000-0000-0000-000000000001"));
+      return filesystem;
+    };
+    const cases: readonly [
+      string,
+      MemoryFilesystem,
+      Parameters<typeof discoverIos>[0],
+      string,
+      boolean,
+    ][] = [
+      [
+        "headless false, set owned",
+        await ownedBy(INSTANCE_ID),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        true,
+      ],
+      [
+        "leftovers after a switch to default",
+        await leftover(),
+        { driversConfig: { ios: { deviceSet: "default" } } },
+        "device-set-changed",
+        true,
+      ],
+      [
+        "headless false, no set on disk",
+        await ownedBy(undefined),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        false,
+      ],
+      [
+        "headless false, set owned by another",
+        await ownedBy("someone-else"),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        false,
+      ],
+    ];
+
+    for (const [name, filesystem, overrides, reason, offered] of cases) {
+      const { cleanupDrivers, drivers, rejections } = await discoverIos({
+        ...overrides,
+        filesystem,
+      });
+
+      expect(
+        rejections.map((rejection) => rejection.platform),
+        name,
+      ).toContain("ios");
+      expect(rejections.find((rejection) => rejection.platform === "ios")?.reason, name).toBe(
+        name.includes("owned by another") ? "wrong-instance" : reason,
+      );
+      expect(
+        drivers.some((driver) => driver.platform === "ios"),
+        name,
+      ).toBe(false);
+      expect(
+        cleanupDrivers.map((driver) => [driver.platform, driver.deviceRoot]),
+        name,
+      ).toEqual(offered ? [["ios", IOS_ROOT]] : []);
+      // why: a refused start that finds no set must not leave one behind.
+      if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
+    }
+  });
+
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
     // why: Anything that is not an `OwnedRootError` is a bug rather than a fail-closed
     // decision, and swallowing it would hide it behind a silently missing platform.
@@ -609,6 +692,7 @@ async function discoverIos(
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
     readonly iosConfig?: DriverDiscoveryContext["iosConfig"];
+    readonly driversConfig?: DriverDiscoveryContext["driversConfig"];
     readonly processRunner?: ScriptedProcessRunner;
     readonly sink?: MemoryLogSink;
   } = {},
@@ -617,7 +701,7 @@ async function discoverIos(
     database: await memorySourceDatabase(),
     clock: overrides.clock ?? new FakeClock(),
     ...(overrides.iosConfig === undefined ? {} : { iosConfig: overrides.iosConfig }),
-    driversConfig: {},
+    driversConfig: overrides.driversConfig ?? {},
     eventBus: new EventBus(new FakeClock()),
     filesystem: overrides.filesystem ?? new MemoryFilesystem(),
     hostArch: "arm64",
