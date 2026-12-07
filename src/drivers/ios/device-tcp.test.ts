@@ -642,6 +642,38 @@ describe("iOS deviceTcp sandboxed connections", () => {
   });
 });
 
+describe("iOS deviceTcp sandboxed forward connections", () => {
+  it("connects a forward tunnel only to a listener under the lease's root launchd_sim", async () => {
+    const cases: { readonly name: string; readonly pid: number; readonly reaches: boolean }[] = [
+      { name: "an app of the lease", pid: 700, reaches: true },
+      { name: "an app of another simulator that names the lease's udid", pid: 800, reaches: false },
+      { name: "a worker process that names the lease's udid", pid: 900, reaches: false },
+    ];
+    for (const row of cases) {
+      const world = setup(undefined, undefined, undefined, [PORT]);
+      for (const [pid, ppid] of [
+        [ROOT_PID, 1],
+        [501, ROOT_PID],
+        [700, 501],
+        [600, 1],
+        [800, 600],
+        [900, 1],
+      ] as const) {
+        world.runner.parents.set(pid, ppid);
+      }
+      world.runner.lookup = ok(lsofOutput([row.pid, "127.0.0.1"]));
+      world.runner.environments.set(row.pid, environmentOf(UDID));
+      const reached = world.connect().then(
+        () => "connected",
+        (error: unknown) => (error as Error).message,
+      );
+      await settle();
+      expect(await reached, row.name).toBe(row.reaches ? "connected" : NOTHING);
+      expect(world.dialled(), row.name).toEqual(row.reaches ? ["127.0.0.1"] : []);
+    }
+  });
+});
+
 describe("iOS deviceTcp supports", () => {
   it("takes tunnels for a simulator lease and none for an iPhone lease", () => {
     const { deviceTcp } = setup();
