@@ -257,7 +257,15 @@ export class AcquisitionWorkflow {
         this.options.drivers.get(action.device.spec.platform),
         action.device,
       );
-      await this.rebootReady(waiter, action.device, action.claim);
+      await this.rebootReady(waiter, action.device, action.claim, true);
+      return;
+    }
+    if (action.kind === "confirm-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.rebootReady(waiter, action.device, action.claim, false);
       return;
     }
     if (action.kind === "evict-running") {
@@ -395,6 +403,7 @@ export class AcquisitionWorkflow {
       requirement: waiter.requirement,
       classOf: waiter.classOf,
       rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
     });
   }
 
@@ -494,6 +503,7 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     claim: DeviceOperationClaim,
+    restart: boolean,
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
     try {
@@ -507,6 +517,7 @@ export class AcquisitionWorkflow {
         claim,
         except,
         waiter.options.label,
+        restart,
       );
       if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -522,7 +533,7 @@ export class AcquisitionWorkflow {
       await this.countFailure(waiter, error);
       return;
     }
-    await this.grantHandoff(waiter, handoff, "reboot-ready");
+    await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
   }
 
   /** why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below). */

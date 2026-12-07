@@ -636,7 +636,7 @@ export class AndroidDriver implements Driver {
    */
   async makeReady(
     device: DriverDevice,
-    options?: { readonly purpose: "prepare" | "recover" },
+    options?: { readonly purpose: "prepare" | "recover" | "confirm" },
   ): Promise<DriverDevice> {
     const data = this.#adbTools.dataFor(device);
     return this.#deviceTable.withLock(this.#adbTools.avdFolder(data), async () => {
