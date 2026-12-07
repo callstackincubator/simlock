@@ -79,6 +79,7 @@ export class JailGrants {
     await this.#acknowledged(
       udid,
       await this.#append(udid, (number) => `${String(number)} grant ${read} ${token}`),
+      "lease's folder",
     );
     if (root !== undefined) this.#folderBoot.set(udid, root);
   }
@@ -187,7 +188,7 @@ export class JailGrants {
     return await appended;
   }
 
-  async #acknowledged(udid: string, line: number): Promise<void> {
+  async #acknowledged(udid: string, line: number, opened = "port"): Promise<void> {
     const { clock, filesystem } = this.#options;
     const deadline = clock.now() + ACK_WAIT_MS;
     for (;;) {
@@ -197,7 +198,7 @@ export class JailGrants {
       );
       if (text !== undefined && Number(text.trim()) >= line) return;
       if (clock.now() >= deadline) {
-        throw new JailGrantError("the sandbox did not open the port within 2 s");
+        throw new JailGrantError(`the sandbox did not open the ${opened} within 2 s`);
       }
       await new Promise<void>((resolve) => clock.setTimer(ACK_POLL_MS, resolve));
     }

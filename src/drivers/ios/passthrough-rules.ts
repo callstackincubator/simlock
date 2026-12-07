@@ -7,6 +7,7 @@ import {
   PassthroughRefusedError,
 } from "../../core/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
+import { JailGrantError } from "./jail-grants.js";
 import { assertSandboxedSimctl } from "./sandbox-simctl.js";
 import { fillSimctlDevice } from "./simctl-device.js";
 
@@ -76,7 +77,13 @@ export async function passthroughCommand(
       device !== undefined &&
       context?.leaseFolder !== undefined
     ) {
-      await sandbox.grantFolder(device.deviceId, context.leaseFolder);
+      await sandbox.grantFolder(device.deviceId, context.leaseFolder).catch((error: unknown) => {
+        if (!(error instanceof JailGrantError)) throw error;
+        throw new PassthroughRefusedError(
+          "simctl",
+          `Refusing \`simctl ${verb}\`: ${error.message}`,
+        );
+      });
     }
   }
   // why: No environment: simctl ignores every variable that could carry the device set.
