@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type VirtualDriverDevice } from "../../core/index.js";
+import { DeviceTcpError, type VirtualDriverDevice } from "../../core/index.js";
 import {
   FakeClock,
   FakeTcpPeer,
@@ -440,6 +440,103 @@ describe("iOS deviceTcp sandboxed reverse", () => {
     expect(await grantsOf(filesystem)).toBe(
       `1 grant ${GRANT_CLASS} TOKEN1\n2 release ${GRANT_CLASS}\n`,
     );
+  });
+
+  it("refuses a port the sandbox cannot open with its code, and leaves nothing listening", async () => {
+    const message = (list: string) =>
+      `reverse ${String(PORT)}: this worker's sandbox opens only the ports in ios.sandbox.reversePorts (${list})`;
+    const late = `reverse ${String(PORT)}: the sandbox did not open the port within 2 s`;
+    const released = `1 grant ${GRANT_CLASS} TOKEN1\n2 release ${GRANT_CLASS}\n`;
+    const cases: {
+      readonly name: string;
+      readonly ports: readonly number[];
+      readonly arrange?: (world: ReturnType<typeof setup>, probe: FakeTcpProbe) => Promise<void>;
+      readonly code: string;
+      readonly text: string;
+      readonly grants: string;
+    }[] = [
+      {
+        code: "TUNNEL_PORT_NOT_ALLOWED",
+        grants: "",
+        name: "an unlisted port",
+        ports: [9200, 9300],
+        text: message("9200, 9300"),
+      },
+      {
+        code: "TUNNEL_PORT_NOT_ALLOWED",
+        grants: "",
+        name: "an empty list",
+        ports: [],
+        text: message(""),
+      },
+      {
+        code: "TUNNEL_FAILED",
+        grants: released,
+        name: "an acknowledgement that never comes",
+        ports: [PORT],
+        text: late,
+      },
+      {
+        arrange: async ({ filesystem }) => {
+          await filesystem.writeFileAtomic(`${JAIL_FOLDER}/elsewhere`, "1\n");
+          await filesystem.replaceSymlink(`${JAIL_FOLDER}/ack`, `${JAIL_FOLDER}/elsewhere`);
+        },
+        code: "TUNNEL_FAILED",
+        grants: released,
+        name: "an acknowledgement file that is a link",
+        ports: [PORT],
+        text: late,
+      },
+      {
+        arrange: async ({ runner }) => {
+          runner.issue = { code: 70, stderr: "simlock-jail: cannot issue x: 1\n", stdout: "" };
+        },
+        code: "TUNNEL_FAILED",
+        grants: "",
+        name: "a token the jail cannot issue",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: the sandbox could not issue the grant: simlock-jail: cannot issue x: 1`,
+      },
+      {
+        arrange: async (_world, probe) => {
+          probe.startListening(PORT);
+        },
+        code: "TUNNEL_PORT_IN_USE",
+        grants: "",
+        name: "a listed port something already listens on",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: port ${String(PORT)} is already in use on the worker; pick another port`,
+      },
+    ];
+    for (const row of cases) {
+      const listeners = new FakeTcpListenerFactory();
+      const probe = new FakeTcpProbe();
+      const world = setup(new FakeTcpStreamConnector(), listeners, probe, row.ports);
+      await world.filesystem.mkdirp(JAIL_FOLDER);
+      await world.filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+      await row.arrange?.(world, probe);
+      const refused = world.reverse().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      const state = promiseState(refused);
+      for (let step = 0; step < 40 && state.state === "pending"; step++) {
+        await settle();
+        world.clock.advance(100);
+      }
+      expect(state.state, row.name).toBe("fulfilled");
+      const error = await refused;
+      expect(error, row.name).toBeInstanceOf(DeviceTcpError);
+      expect(
+        { code: (error as DeviceTcpError).code, text: (error as Error).message },
+        row.name,
+      ).toEqual({
+        code: row.code,
+        text: row.text,
+      });
+      expect(await grantsOf(world.filesystem), row.name).toBe(row.grants);
+      expect(listeners.listeners, row.name).toEqual([]);
+    }
   });
 
   it("appends no grant on a worker without the sandbox", async () => {
