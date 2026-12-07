@@ -3,12 +3,18 @@ import { asRecord } from "../shared/selectors.js";
 // why: these four name folders and files on the worker, which a lease holder on another machine can neither open nor should learn the worker's user and layout from.
 const WORKER_PATH_KEYS = ["eventLogPath", "requestLogPath", "runnerLogPath", "sessionStateDir"];
 
-function dropPaths(record: Record<string, unknown> | undefined): void {
+// why: a step's data sits under `result.data.results[]` when a batch succeeds and under `error.data.details.partialResults[]` when one fails, so the keys are cut at any depth of the reply, not at one shape's path.
+function dropPaths(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) dropPaths(item);
+    return;
+  }
+  const record = asRecord(value);
   if (record === undefined) return;
-  for (const key of WORKER_PATH_KEYS) delete record[key];
-  const results = record["results"];
-  if (Array.isArray(results))
-    for (const step of results) dropPaths(asRecord(asRecord(step)?.["data"]));
+  for (const key of Object.keys(record)) {
+    if (WORKER_PATH_KEYS.includes(key)) delete record[key];
+    else dropPaths(record[key]);
+  }
 }
 
 function parseLine(line: string): unknown {
@@ -19,18 +25,11 @@ function parseLine(line: string): unknown {
   }
 }
 
-function replyData(parsed: unknown): Record<string, unknown> | undefined {
-  const top = asRecord(parsed);
-  const reply = top?.["type"] === "response" ? asRecord(top["response"]) : top;
-  return asRecord(asRecord(reply?.["result"])?.["data"]);
-}
-
 function withoutKeys(line: string): string {
   if (!WORKER_PATH_KEYS.some((key) => line.includes(key))) return line;
   const parsed = parseLine(line);
-  const data = replyData(parsed);
-  if (data === undefined) return line;
-  dropPaths(data);
+  if (parsed === undefined) return line;
+  dropPaths(parsed);
   return JSON.stringify(parsed);
 }
 

@@ -232,7 +232,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await expect.poll(() => rig.fake.abortedCommands).toEqual(["snapshot"]);
   });
 
-  it("an `open` reply, plain JSON and the progress stream the terminal CLI asks for, reaches the lease holder without its four session paths under the worker's agent-device state folder, and with every other field and progress line as agent-device sent them, a `batch` with an `open` step has its step replies cut the same way, and any other command's reply passes with its keys", async () => {
+  it("an `open` reply, plain JSON and the progress stream the terminal CLI asks for, reaches the lease holder without its four session paths under the worker's agent-device state folder, and with every other field and progress line as agent-device sent them, a `batch` with an `open` step has its step replies cut the same way, a batch that fails after its `open` step has its partial results cut too, and any other command's reply passes with its keys", async () => {
     const rig = await setUp();
     await granted(rig, 1);
     const folder = `${dirname(rig.stateDbPath)}/agent-device/sessions/${leaseTenant(principals.one, 1)}_default`;
@@ -299,6 +299,38 @@ describe("the agent-device front, through the whole worker daemon", () => {
       ),
     );
 
+    rig.fake.failNextCommandWithStatus(
+      200,
+      JSON.stringify({
+        error: {
+          code: "COMMAND_FAILED",
+          data: {
+            details: {
+              partialResults: [{ data: opened(4).result.data, ok: true, step: 1 }],
+              step: 2,
+            },
+          },
+        },
+        id: 4,
+        jsonrpc: "2.0",
+      }),
+    );
+    const failed = await envelopeOf(
+      await command(
+        rig,
+        "batch",
+        1,
+        {},
+        {
+          flags: { batchSteps: [{ command: "open", positionals: ["Settings"] }] },
+          meta: { leaseId: hex(1) },
+        },
+      ),
+    );
+
+    expect(failed.error?.data).toEqual({
+      details: { partialResults: [{ data: kept, ok: true, step: 1 }], step: 2 },
+    });
     expect(batched.result).toEqual({
       data: { results: [{ data: kept, ok: true, step: 1 }] },
       ok: true,
