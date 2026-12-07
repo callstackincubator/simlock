@@ -162,7 +162,8 @@ describe.skipIf(
         }
         const program = (await output("ps", ["-o", "comm=", "-p", String(root)])).trim();
         expect(await ask("exec", program), "an exec of launchd_sim").toBe("refused");
-        await ask("killall");
+        // why: kill(-1) signals every process the app may signal, the probe itself included, so its own exit is a kill and not a failure.
+        await ask("killall").catch(() => "");
         expect(
           (await output("ps", ["-o", "pid=", "-p", String(root)])).trim(),
           "the root launchd_sim after kill(-1)",
