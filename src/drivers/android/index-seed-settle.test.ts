@@ -24,7 +24,8 @@ const api36Idle = jobsFixture("api36-idle");
 const JOBS_READ = "shell dumpsys jobscheduler | grep -A 1 Active.jobs:";
 
 /** why: the quick seed `seed_two` is made and copied by a plain provision, as a first lease makes it; the settle's own folder is `seed_three`. */
-async function quickSeedWorld(platform?: NodeJS.Platform) {
+// why: the driver polls every 5 s on Windows, and the cases state their times on the 2 s poll, so the platform is named here and never read off the machine the tests run on.
+async function quickSeedWorld(platform: NodeJS.Platform = "darwin") {
   const filesystem = await androidFilesystem();
   const host = new EmulatorHost(filesystem);
   const runner = new RecordingRunner(host.runner());
@@ -36,7 +37,7 @@ async function quickSeedWorld(platform?: NodeJS.Platform) {
     clock,
     logger,
     ids: ["one", "two", "three", "four"],
-    ...(platform === undefined ? {} : { platform }),
+    platform,
     processTable: table,
   });
   await driver.provision(
