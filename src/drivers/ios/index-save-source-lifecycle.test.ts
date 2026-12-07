@@ -598,28 +598,49 @@ describe("IosSimctlDriver", () => {
   });
 
   it.each([
-    { name: "removal succeeds", method: "destroy" as const, failing: undefined, deleteCode: 0 },
+    {
+      name: "removal succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
+    },
     {
       name: "rm throws, which is logged and does not fail the destroy",
       method: "destroy" as const,
       failing: "rm" as const,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
     {
       name: "simctl delete fails, so the folder is kept and the error thrown",
       method: "destroy" as const,
       failing: undefined,
       deleteCode: 1,
+      deleteStderr: "no",
+      resolves: false,
+    },
+    {
+      name: "simctl delete answers Invalid device for a simulator already gone, so the destroy succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 148,
+      deleteStderr: `Invalid device: ${driverData.udid}\n`,
+      resolves: true,
     },
     {
       name: "destroyLegacy removes it too",
       method: "destroyLegacy" as const,
       failing: undefined,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
   ])(
     "removes the overrides folder of a destroyed simulator after simctl delete: $name",
-    async ({ method, failing, deleteCode }) => {
+    async ({ method, failing, deleteCode, deleteStderr, resolves }) => {
       const udid = method === "destroy" ? driverData.udid : legacyUdid;
       const args = (verb: string) =>
         method === "destroy" ? simctlArgs(verb, udid) : ["simctl", verb, udid];
@@ -627,7 +648,7 @@ describe("IosSimctlDriver", () => {
         { match: { args: args("shutdown"), command: "xcrun" } },
         {
           match: { args: args("delete"), command: "xcrun" },
-          result: { code: deleteCode, stderr: "no", stdout: "" },
+          result: { code: deleteCode, stderr: deleteStderr, stdout: "" },
         },
       ]);
       const filesystem = new FaultyFilesystem();
@@ -653,12 +674,12 @@ describe("IosSimctlDriver", () => {
 
       const destroyed = driver[method](device);
 
-      if (deleteCode === 0) {
+      if (resolves) {
         await expect(destroyed).resolves.toBeUndefined();
       } else {
         await expect(destroyed).rejects.toBeInstanceOf(DriverCrashError);
       }
-      const removed = deleteCode === 0 && failing === undefined;
+      const removed = resolves && failing === undefined;
       expect(await filesystem.exists(overridesFolder(udid))).toBe(!removed);
       expect(await filesystem.exists(overridesFolder("other-udid"))).toBe(true);
       expect(logger.warnings).toEqual(

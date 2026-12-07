@@ -630,7 +630,7 @@ simlock 0.4.0 is running
 Emergency reset: end every lease, stop the simulators and emulators Simlock started, and clear the queue. Needs the admin role. See [Free disk space and reset a machine](/simlock/docs/worker/free-disk).
 
 <Aside type="danger">
-`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. On a worker whose iOS driver refused to start with `device-set-changed` or `invalid-device-set`, it still deletes the iOS simulators and seeds in Simlock's own device set. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
+`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. On a worker whose iOS driver refused to start with `device-set-changed` or `invalid-device-set`, it also deletes the iOS simulators and seeds left in Simlock's own device set, and only that set: not Xcode's set, and not the sources set of `default`. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
 </Aside>
 
 ```text
@@ -642,6 +642,8 @@ simlock nuke [--delete-devices] [--platform <ios|android>] [--yes]
 | `--delete-devices` | Also delete every device, seed and baseline Simlock manages. | Off |
 | `--platform` | Reset one platform, `ios` or `android`: end its leases, stop its devices, and make the warm pool forget its kinds; with `--delete-devices` it also deletes its devices, seeds and baselines. The other platform is left as it is. Any other value is a usage error. | Both platforms |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
+
+It prints one JSON line with four fields: `deletedDevices`, the ids of the devices it deleted; `releasedLeaseIds`, the leases it ended; `removedBaselines`, the names of the baselines it deleted; and `deletedSeeds`, the ids of the seeds it deleted. The last two stay empty without `--delete-devices`. A seed is never in `deletedDevices`, so read `deletedSeeds` to see which seeds went.
 
 A gateway refuses `nuke` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2).
 

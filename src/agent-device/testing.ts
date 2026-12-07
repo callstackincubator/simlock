@@ -185,6 +185,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   readonly #openSessions = new Set<string>();
   readonly abortedCommands: string[] = [];
   readonly abortedReleases: string[] = [];
+  // why: the lease ids of scripted `hang` allocates whose caller gave up, so a test sees when a silent settle was cut.
+  readonly abortedAllocates: string[] = [];
   // why: the ids of releases whose request was hung up on before the fake answered, so a test can wait until the hang-up has reached the daemon side.
   readonly hungUpReleases: string[] = [];
   readonly refused: string[] = [];
@@ -556,7 +558,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
-    const step = await this.#allocateTurn(request);
+    const step = await this.#allocateTurn(request, String(params["leaseId"]));
     const scripted = this.#scriptedAllocateAnswer(id);
     if (scripted !== undefined) return scripted;
     const leaseId = String(params["leaseId"]);
@@ -632,12 +634,16 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
-  async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+  async #allocateTurn(
+    request: Request,
+    leaseId: string,
+  ): Promise<Exclude<AllocateStep, "hang"> | undefined> {
     // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
     request.signal.throwIfAborted();
     const step = this.#allocateScript.shift();
     if (step === "hang") {
       await this.#untilAborted(request);
+      this.abortedAllocates.push(leaseId);
       throw new Error("aborted");
     }
     if (this.#allocateGate !== undefined) await this.#allocateGate.promise;

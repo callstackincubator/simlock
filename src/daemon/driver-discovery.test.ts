@@ -112,12 +112,12 @@ describe("discoverDrivers", () => {
   });
 
   it("offers a cleanup driver for Simlock's own iOS set when the driver refuses with device-set-changed or invalid-device-set, only while that set is owned by this instance", async () => {
-    const ownedBy = async (instanceId: string | undefined) => {
+    const ownedBy = async (instanceId: string | undefined, root = IOS_ROOT) => {
       const filesystem = new MemoryFilesystem();
       if (instanceId === undefined) return filesystem;
-      await filesystem.mkdirp(IOS_ROOT);
+      await filesystem.mkdirp(root);
       await filesystem.writeFileAtomic(
-        join(IOS_ROOT, OWNED_ROOT_MARKER_FILE),
+        join(root, OWNED_ROOT_MARKER_FILE),
         JSON.stringify({ instanceId, owner: "simlock", platform: "ios", schemaVersion: 1 }),
       );
       return filesystem;
@@ -138,46 +138,53 @@ describe("discoverDrivers", () => {
       MemoryFilesystem,
       Parameters<typeof discoverIos>[0],
       string,
-      boolean,
+      string | undefined,
     ][] = [
       [
         "headless false, set owned",
         await ownedBy(INSTANCE_ID),
         { iosConfig: headlessFalse },
         "invalid-device-set",
-        true,
+        IOS_ROOT,
       ],
       [
         "leftovers after a switch to default",
         await leftover(),
         { driversConfig: { ios: { deviceSet: "default" } } },
         "device-set-changed",
-        true,
+        IOS_ROOT,
+      ],
+      [
+        "headless false, set owned at the configured deviceRoot",
+        await ownedBy(INSTANCE_ID, CUSTOM_IOS_ROOT),
+        { driversConfig: { ios: { deviceRoot: CUSTOM_IOS_ROOT } }, iosConfig: headlessFalse },
+        "invalid-device-set",
+        CUSTOM_IOS_ROOT,
       ],
       [
         "default, set owned but unreadable",
         unreadable,
         { driversConfig: { ios: { deviceSet: "default" } } },
         "unreadable",
-        false,
+        undefined,
       ],
       [
         "headless false, no set on disk",
         await ownedBy(undefined),
         { iosConfig: headlessFalse },
         "invalid-device-set",
-        false,
+        undefined,
       ],
       [
         "headless false, set owned by another",
         await ownedBy("someone-else"),
         { iosConfig: headlessFalse },
         "invalid-device-set",
-        false,
+        undefined,
       ],
     ];
 
-    for (const [name, filesystem, overrides, reason, offered] of cases) {
+    for (const [name, filesystem, overrides, reason, offeredRoot] of cases) {
       const { cleanupDrivers, drivers, rejections } = await discoverIos({
         ...overrides,
         filesystem,
@@ -197,7 +204,7 @@ describe("discoverDrivers", () => {
       expect(
         cleanupDrivers.map((driver) => [driver.platform, driver.deviceRoot]),
         name,
-      ).toEqual(offered ? [["ios", IOS_ROOT]] : []);
+      ).toEqual(offeredRoot === undefined ? [] : [["ios", offeredRoot]]);
       // why: a refused start that finds no set must not leave one behind.
       if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
     }
@@ -653,6 +660,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
 
 // why: `ensureOwnedRoot` resolves the configured root, so on Windows the driver reads `D:\home\...`.
 const IOS_ROOT = resolve(SIMLOCK_HOME, "devices", "ios");
+const CUSTOM_IOS_ROOT = resolve(SIMLOCK_HOME, "elsewhere", "ios-devices");
 const ANDROID_ROOT = resolve(SIMLOCK_HOME, "devices", "android");
 
 const INSTANCE_ID = "instance-1";

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OWNED_ROOT_MARKER_FILE } from "../core/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
@@ -57,12 +58,14 @@ class SimctlRunner extends ScriptedProcessRunner {
 
 describe("a worker whose iOS driver refused the device set", () => {
   it("deletes the simulators left in Simlock's own iOS set when nuke --platform ios --delete-devices runs", async () => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-refused-cleanup-"));
+    temporaryDirectories.push(dataDirectory);
+    // why: the endpoint is chosen for the real host before `process.platform` is faked, since a Windows host can listen on a pipe only.
+    const socketPath = resolveDaemonSocketPath(dataDirectory);
     // why: discovery reads `process.platform`, and the refusal under test happens only on macOS.
     const platform = Object.getOwnPropertyDescriptor(process, "platform");
     Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
     try {
-      const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-refused-cleanup-"));
-      temporaryDirectories.push(dataDirectory);
       const root = join(dataDirectory, "devices", "ios");
       const filesystem = new MemoryFilesystem();
       await filesystem.mkdirp(join(root, "00000000-0000-0000-0000-000000000001"));
@@ -87,6 +90,7 @@ describe("a worker whose iOS driver refused the device set", () => {
         drivers: undefined,
         filesystem,
         processRunner: runner,
+        socketPath,
         workerLockPath: "/tmp/simlock-test/refused-cleanup.lock",
       });
 

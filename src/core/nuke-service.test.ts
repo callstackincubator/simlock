@@ -122,14 +122,16 @@ describe("NukeService", () => {
     driver.setSources([seed, baseline, orphan]);
     const harness = createHarness([], () => undefined, [driver]);
 
-    await harness.service.nuke(false);
+    const plain = await harness.service.nuke(false);
+    expect(plain.deletedSeeds).toEqual([]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual([
       "seed-1",
       "base-1",
       "orphan-1",
     ]);
 
-    await harness.service.nuke(true);
+    const full = await harness.service.nuke(true);
+    expect(full.deletedSeeds).toEqual(["seed-1"]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
   });
 
@@ -171,7 +173,7 @@ describe("NukeService", () => {
     expect(await left(all)).toEqual([["orphan-1"], []]);
   });
 
-  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed", async () => {
+  it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed, and keeps a refused driver's simulators when its root no longer proves ours", async () => {
     const stuck = { id: "seed-stuck", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const other = { ...stuck, id: "seed-other" };
     const unreadable = new FakeDriver({ clock: new FakeClock(), platform: "android" });
@@ -184,6 +186,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: ["seed-other"],
     });
 
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
@@ -203,13 +206,27 @@ describe("NukeService", () => {
 
     await expect(
       createHarness([], () => undefined, [], undefined, [unlisted, stubborn]).service.nuke(true),
-    ).resolves.toEqual({ releasedLeaseIds: ["lse_1", "lse_2"], removedBaselines: [] });
+    ).resolves.toEqual({
+      releasedLeaseIds: ["lse_1", "lse_2"],
+      removedBaselines: [],
+      deletedSeeds: ["seed-other", "seed-stuck"],
+    });
 
     expect((await stubborn.listManaged()).devices.map((device) => device.deviceId)).toEqual([
       "udid-1",
     ]);
     expect((await stubborn.listSources()).map((source) => source.id)).toEqual([]);
     expect((await unlisted.listSources()).map((source) => source.id)).toEqual([]);
+
+    const swapped = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    swapped.setManagedReality({ devices: [simulator("user-own")], processes: [] });
+    swapped.failOn("revalidateRoot", 1, new Error("root is not Simlock's any more"));
+
+    await createHarness([], () => undefined, [], undefined, [swapped]).service.nuke(true);
+
+    expect((await swapped.listManaged()).devices.map((device) => device.deviceId)).toEqual([
+      "user-own",
+    ]);
   });
 
   it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went", async () => {
@@ -223,6 +240,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: ["checkout"],
+      deletedSeeds: [],
     });
     expect(harness.calls.at(-1)).toBe("maintenance:end");
   });
@@ -233,6 +251,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     expect(harness.calls).toEqual([
@@ -408,6 +427,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
     expect(harness.calls).toEqual([
       "maintenance:begin",
@@ -528,6 +548,7 @@ describe("NukeService", () => {
     await expect(service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     const stateOf = (deviceId: string) =>
