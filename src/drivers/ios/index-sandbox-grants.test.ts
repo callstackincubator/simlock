@@ -30,6 +30,7 @@ import {
   startSandboxed,
   udid,
 } from "./test-jail.js";
+import { RecordingLogger } from "./test-index.js";
 import { driverData, simctl } from "./test-slim.js";
 
 const loopback = (port: number) => `com.simlock.loopback.${udid}.${String(port)}`;
@@ -152,6 +153,7 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
   async function booted(
     open: boolean,
     afterwards: (filesystem: MemoryFilesystem) => readonly ScriptedProcessExpectation[],
+    logger: RecordingLogger = new RecordingLogger(),
   ) {
     const filesystem = new MemoryFilesystem();
     await plantBootFiles(filesystem);
@@ -165,6 +167,7 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
     const driver = await startSandboxed(
       runner,
       {
+        logger,
         processTable: table,
         tcpListener: new FakeTcpListenerFactory(),
         tcpProbe: new FakeTcpProbe(),
@@ -210,6 +213,72 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
 
     await world.driver.listManaged();
     expect(await grants()).toBe(`${before}2 grant ${loopback(8081)} NEW\n`);
+  });
+
+  // why: the jail's `issue` for the second grant of a tunnel, refused, so the library never sees a line.
+  const refusedIssue = (pid: number): ScriptedProcessExpectation => ({
+    match: {
+      command: join(jailDirectory, "simlock-jail"),
+      args: ["issue", "generic", loopback(8081), String(pid)],
+    },
+    result: done("", 1, "simlock-jail: refused\n"),
+  });
+
+  it.each([
+    {
+      name: "a recovery boot",
+      script: () => [
+        ...bootScript({ renames: false, lsof: "none" }).slice(platformCalls().length),
+        lsofCalls(510),
+        checkCall(0, "", 510, 511),
+        refusedIssue(510),
+      ],
+      run: async (world: Awaited<ReturnType<typeof booted>>) => {
+        world.restart(510);
+        await world.driver.makeReady(device, recover);
+      },
+    },
+    {
+      name: "a reboot the health monitor finds",
+      script: () => [...tick(510), refusedIssue(510)],
+      run: async (world: Awaited<ReturnType<typeof booted>>) => {
+        world.restart(510);
+        await world.driver.listManaged();
+      },
+    },
+  ])(
+    "after $name, a grant that cannot be issued again is logged and the call still succeeds",
+    async ({ run, script }) => {
+      const logger = new RecordingLogger();
+      const world = await booted(true, script, logger);
+
+      await run(world);
+
+      expect(logger.warnings).toContain(
+        `could not grant the open tunnels of ${udid} again: the sandbox could not issue the grant: simlock-jail: refused`,
+      );
+    },
+  );
+
+  it("two reverse tunnels opened at once take different line numbers in the grants file", async () => {
+    const world = await booted(false, (filesystem) => [
+      issueCall(filesystem, 8081, 500, "FIRST"),
+      issueCall(filesystem, 3000, 500, "SECOND"),
+    ]);
+    const signal = new AbortController().signal;
+
+    await Promise.all([
+      world.driver.deviceTcp?.reverse(device, 8081, signal),
+      world.driver.deviceTcp?.reverse(device, 3000, signal),
+    ]);
+
+    const lines = (await world.filesystem.readFile(join(jailFolder, "grants")))
+      .split("\n")
+      .filter((line) => line !== "");
+    expect(lines.map((line) => line.split(" ")[0])).toEqual(["1", "2"]);
+    expect(lines.map((line) => line.split(" ")[2]).sort()).toEqual(
+      [loopback(3000), loopback(8081)].sort(),
+    );
   });
 
   it.each([
