@@ -192,8 +192,9 @@ export class Emulator {
     startedAt: number,
     abandoned: () => boolean = () => false,
     signal?: AbortSignal,
+    limitMs: number = this.#options.bootTimeoutMs,
   ): Promise<void> {
-    const { adbTools, clock, bootTimeoutMs } = this.#options;
+    const { adbTools, clock } = this.#options;
     while (!abandoned()) {
       signal?.throwIfAborted();
       const completed = await this.#bootProbe(
@@ -201,6 +202,7 @@ export class Emulator {
         startedAt,
         ["getprop", "sys.boot_completed"],
         signal,
+        limitMs,
       );
       if (completed.code !== 0) {
         // why: A serial that will not answer is a serial the server has no transport for, which
@@ -211,17 +213,17 @@ export class Emulator {
           await this.register(data.port);
         }
         await adbTools.delay(
-          Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+          Math.min(PORT_POLL_INTERVAL_MS, limitMs - (clock.now() - startedAt)),
           signal,
         );
         continue;
       }
       if (completed.stdout.trim() === "1") {
-        if (await this.#bootSettled(data, startedAt, signal)) return;
+        if (await this.#bootSettled(data, startedAt, signal, limitMs)) return;
       }
 
       await adbTools.delay(
-        Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+        Math.min(PORT_POLL_INTERVAL_MS, limitMs - (clock.now() - startedAt)),
         signal,
       );
     }
@@ -235,9 +237,10 @@ export class Emulator {
     data: AndroidDriverData,
     startedAt: number,
     signal: AbortSignal | undefined,
+    limitMs: number,
   ): Promise<boolean> {
     const command = ["getprop", "init.svc.bootanim"];
-    const bootAnimation = await this.#bootProbe(data, startedAt, command, signal);
+    const bootAnimation = await this.#bootProbe(data, startedAt, command, signal, limitMs);
     if (bootAnimation.code !== 0) {
       throw new DriverCrashError(
         `${this.#options.adb} -s ${data.serial} shell ${command.join(" ")} failed: ${bootAnimation.stderr || bootAnimation.stdout}`,
@@ -247,7 +250,13 @@ export class Emulator {
     if (stopped !== "" && stopped !== "stopped") return false;
     await this.#options.ownership.confirmAvdAnswers(data);
     signal?.throwIfAborted();
-    const answer = await this.#bootProbe(data, startedAt, ["pm", "path", "android"], signal);
+    const answer = await this.#bootProbe(
+      data,
+      startedAt,
+      ["pm", "path", "android"],
+      signal,
+      limitMs,
+    );
     return answer.code === 0 && answer.stdout.includes("package:");
   }
 
@@ -261,9 +270,10 @@ export class Emulator {
     startedAt: number,
     command: readonly string[],
     signal?: AbortSignal,
+    limitMs: number = this.#options.bootTimeoutMs,
   ): Promise<ProcessResult> {
-    const { adb, adbTools, bootTimeoutMs, clock, processRunner } = this.#options;
-    const left = bootTimeoutMs - (clock.now() - startedAt);
+    const { adb, adbTools, clock, processRunner } = this.#options;
+    const left = limitMs - (clock.now() - startedAt);
     if (left <= 0) throw new BootTimeoutError(data.avdName);
     const answer = await processRunner.run(adb, ["-s", data.serial, "shell", ...command], {
       env: adbTools.env(),
@@ -273,6 +283,15 @@ export class Emulator {
     signal?.throwIfAborted();
     if (answer.endedBy === "timeout") throw new BootTimeoutError(data.avdName);
     return answer;
+  }
+
+  /** why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file. */
+  async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
+    if (!(error instanceof BootTimeoutError)) return error;
+    return new BootTimeoutError(
+      data.avdName,
+      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+    );
   }
 
   async start(
@@ -340,7 +359,8 @@ export class Emulator {
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
-      throw signal?.aborted === true ? signal.reason : error;
+      if (signal?.aborted === true) throw signal.reason;
+      throw await this.#withLogTail(error, data, logPath);
     }
     waiting = false;
 

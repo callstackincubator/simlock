@@ -288,6 +288,8 @@ export interface DriverSettleResult {
 
 export interface Driver {
   readonly rebootReadyBeforeGrant?: boolean;
+  /** why: a ready virtual device the driver cannot tell is still alive from its record (an Android emulator adb dropped) is confirmed with `makeReady` purpose `confirm` before it is granted. */
+  readonly confirmReadyBeforeGrant?: boolean;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;
@@ -363,7 +365,8 @@ export interface Driver {
   makeReady(
     device: VirtualDriverDevice,
     options: {
-      readonly purpose: "prepare" | "recover";
+      /** why: `confirm` finds an already ready device still alive and starts no process; it fails when the device does not answer in time. */
+      readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
       /** why: the lease's label, given on a `prepare` boot made for a lease; a driver that can name its device by it does. */
@@ -731,7 +734,7 @@ export class BootTimeoutError extends Error {
   /** why: `reason` is the driver's own message for a boot that failed rather than ran out of time. */
   constructor(
     readonly deviceId: string,
-    reason?: string,
+    readonly reason?: string,
   ) {
     super(
       reason === undefined
