@@ -530,7 +530,8 @@ export class AcquisitionWorkflow {
         error,
       );
       await this.destroyFailedBoot(waiter, device, "shutdown");
-      await this.countFailure(waiter, error);
+      // why: a confirmation that fails provisioned nothing for the request, and each failure retires one device, so the plans end; only a reboot counts toward `PROVISION_FAILED` (ADR 0066 §3).
+      await (restart ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
     await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
@@ -580,6 +581,20 @@ export class AcquisitionWorkflow {
           quarantineError,
         );
       }
+    }
+  }
+
+  async planAgain(waiter: AcquisitionWaiter): Promise<void> {
+    const retry = await this.options.decisions.run(async () => {
+      if (waiter.state === "rejected") return false;
+      this.options.queue.markNew(waiter);
+      return true;
+    });
+    if (retry) {
+      this.#driving.delete(waiter);
+      await this.drive(waiter);
+    } else {
+      this.wakeQueue();
     }
   }
 

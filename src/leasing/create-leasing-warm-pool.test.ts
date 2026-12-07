@@ -88,7 +88,7 @@ describe("createLeasing warm pool", () => {
     });
   });
 
-  it("destroys a ready Android device that does not answer its confirmation before the grant and grants the request another device (#2112)", async () => {
+  it("destroys every ready Android device that does not answer its confirmation before the grant, however many, and grants the request another device (#2112)", async () => {
     const driver = new FakeDriver({
       availableOsVersions: ["36"],
       clock: new FakeClock(1_000),
@@ -97,22 +97,24 @@ describe("createLeasing warm pool", () => {
     const harness = await createHarness({
       driver,
       limits: {
-        android: { maxDevices: 3, maxRunning: 3 },
+        android: { maxDevices: 4, maxRunning: 4 },
         ios: { maxDevices: 1, maxRunning: 1 },
-        maxRunning: 3,
+        maxRunning: 4,
       },
     });
-    const dead = await seedReady(harness, androidSpec);
-    // why: the first `makeReady` call was the seed's own boot; the second is the grant's confirmation.
-    driver.failOn("makeReady", 2, new DriverCrashError("the emulator does not answer"));
+    const dead = [await seedReady(harness, androidSpec), await seedReady(harness, androidSpec)];
+    // why: the first two `makeReady` calls were the seeds' own boots; the next two are the grant's confirmations.
+    const noAnswer = new DriverCrashError("the emulator does not answer");
+    driver.failOn("makeReady", 3, noAnswer);
+    driver.failOn("makeReady", 4, noAnswer);
 
     const grant = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
 
-    expect(grant.device.driverDeviceId).not.toBe(dead.driverDeviceId);
+    expect(dead.map((device) => device.driverDeviceId)).not.toContain(grant.device.driverDeviceId);
     const destroyed = driver.calls
       .filter((call) => call.operation === "destroy")
       .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
-    expect(destroyed).toEqual([dead.driverDeviceId]);
+    expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
   });
 
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {
