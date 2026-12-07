@@ -10,7 +10,7 @@ The device set:
 - Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, and never act on a device whose durable mark does not name this instance. `listManaged` lists only those, and `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse it too (`device-set-changed`); that check reads files only.
-- A worker may sandbox each simulator it leases; ADR 0103 holds the rules.
+- A worker may sandbox its simulators; ADR 0103 holds the rules.
 - The erasable mark is written before the durable one, never both at once. Under `default` a failed mark write deletes the new simulator first.
 
 Resolve and boot:
@@ -18,7 +18,7 @@ Resolve and boot:
 - A slim spec is returned only for a slim request the driver will slim; the registry alone records a device's mode.
 - `RuntimeMissingError` is only for what a download can fix: an OS outside the device type's range, an installed runtime not paired with the type, and anything below iOS 16 are refused instead.
 - A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps` until it succeeds, on one deadline: bootstatus can finish before the installer is ready.
-- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into the simulator's `disabled.plist` before the boot (others kept; a failed write is logged), and `launchctl print-disabled system` is read back after it. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and the write ok: `slim`, and `onSlimmed` is `device.slimmed`. Nothing written off and no kept category: `full`, no readback.
+- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into the simulator's `disabled.plist` before the boot (others kept; a failed write is logged), and `launchctl print-disabled system` is read back after it. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only.
 - Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so a name dropped from both is written back on. An older baseline keeps a dropped name off; `include` it.
 - Slim `except` (ADR 0066): an excepted category's labels are written `false`; an unknown name is `BAD_REQUEST`; a kept label not read back throws `KeptCategoriesError`.
 - A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set, read back, before preparation and recovery boots (not `false`: refused); ready default-set simulators reboot under the claim before a grant.
@@ -41,16 +41,14 @@ Seeds (ADR 0061):
 Physical, passthrough, screen:
 
 - `devicectl` over `device.exec` is an allow-list (`devicectlExecCommand`): what is not on the reviewed list is refused, and so is every option that names a host path.
-- Screen: stdout is the frames, stdin the program's liveness, and closing stdin is the stop. Key frames keep coming on a still screen. The daemon's own `SIMLOCK_IOS_DEVICE_SET` and `SIMLOCK_COREDEVICE_INFO_PLIST` reach neither program; the driver sets the first for a `simlock`-set simulator only.
+- Screen: stdout is the frames, stdin the program's liveness, and closing stdin is the stop. The daemon's own `SIMLOCK_IOS_DEVICE_SET` and `SIMLOCK_COREDEVICE_INFO_PLIST` reach neither program; the driver sets the first for a `simlock`-set simulator only.
 - An iPhone below iOS 27 is `ScreenUnavailableError`; an unreadable version goes on. The iPhone program enforces its CoreDevice pin: another major exits 69 (a 503 for the viewer).
 
 Tunnels (`device-tcp.ts`):
 
-- A simulator has no network of its own: its sockets are the worker's. A listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`, checked on every connection.
-- On a sandboxed worker (ADR 0103) the lease's processes are those under its root `launchd_sim`, found by the parent chain, never by the environment, which a process writes itself. A forward tunnel dials only such a listener, and a `reverse` hands on only a connection whose opener, found by its local port, is such a process; any other is closed.
-- On a sandboxed worker `reverse` opens only the ports in `ios.sandbox.reversePorts` (`TUNNEL_PORT_NOT_ALLOWED` otherwise): `jail-grants.ts` has `simlock-jail issue` make a token, appends a `grant` line, and waits 2 s for the library's acknowledgement before the listeners open; `close` appends the `release`. A start releases the port grants a crash left, and a recovery boot or a root `launchd_sim` simlock did not boot (found by `listManaged`) grants the open tunnels' ports again.
-- `reverse` listens on the device port itself on both loopbacks, and is refused `TUNNEL_PORT_IN_USE` when anything answers on either, a wildcard listener included.
-- No rule sits on a simulator: `sweep` does nothing, and a `reverse`'s `close` sets `holdsDeviceRule: false`, so a lease end with an aborted signal still runs it.
+- A simulator has no network of its own: its sockets are the worker's. Unsandboxed, a listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`.
+- On a sandboxed worker (ADR 0103) the lease's processes are those under its root `launchd_sim`, by parent chain, never by environment: a forward dials only such a listener, and a `reverse` hands on only a connection opened by one.
+- On a sandboxed worker `reverse` opens only `ios.sandbox.reversePorts` (`TUNNEL_PORT_NOT_ALLOWED`), after the jail library acknowledges the grant (`jail-grants.ts`). A start releases the grants a crash left; a recovery boot, or a root `launchd_sim` simlock did not boot, grants the open tunnels again.
 
 ## Known gaps
 

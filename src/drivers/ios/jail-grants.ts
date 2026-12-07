@@ -55,7 +55,7 @@ export class JailGrants {
 
   /** why: opens a loopback port for the simulator's root `launchd_sim` and answers when the library says it applied the line. */
   async grantPort(udid: string, port: number): Promise<void> {
-    const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+    const loopback = `${PORT_CLASS}${udid}.${String(port)}`;
     const root = this.#options.rootPid(udid);
     if (root === undefined) {
       throw new JailGrantError(
@@ -74,7 +74,7 @@ export class JailGrants {
 
   /** why: closes the port again; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
   async releasePort(udid: string, port: number): Promise<void> {
-    const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+    const loopback = `${PORT_CLASS}${udid}.${String(port)}`;
     this.#opened(udid).delete(port);
     await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
   }

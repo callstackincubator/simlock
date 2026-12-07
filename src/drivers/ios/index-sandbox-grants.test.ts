@@ -97,8 +97,10 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
       ...bootScript(),
       issueCall(filesystem, 8081, 500, "FIRST"),
       issueCall(filesystem, 3000, 500, "SECOND"),
-      ...bootScript({ renames: false }).slice(platformCalls().length),
-      issueCall(filesystem, 8081, 500, "AGAIN"),
+      ...bootScript({ renames: false, lsof: "none" }).slice(platformCalls().length),
+      lsofCalls(510),
+      checkCall(0, "", 510, 511),
+      issueCall(filesystem, 8081, 510, "AGAIN"),
     ]);
     const driver = await startSandboxed(
       runner,
@@ -115,12 +117,23 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
     const first = await driver.deviceTcp?.reverse(device, 8081, signal);
     const second = await driver.deviceTcp?.reverse(device, 3000, signal);
     await second?.close();
+    table.set([
+      ...rootsAt(510),
+      { command: "/System/backboardd", cpuSeconds: 0, pid: 511, ppid: 510 },
+    ]);
 
     await driver.makeReady(device, recover);
 
     expect(await filesystem.readFile(join(jailFolder, "grants"))).toBe(
       `1 grant ${loopback(8081)} AGAIN\n`,
     );
+    expect(
+      runner.calls.filter(({ args }) => args[0] === "issue").map(({ args }) => args.slice(1)),
+    ).toEqual([
+      ["generic", loopback(8081), "500"],
+      ["generic", loopback(3000), "500"],
+      ["generic", loopback(8081), "510"],
+    ]);
     await first?.close();
   });
 

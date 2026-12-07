@@ -73,8 +73,9 @@ func applyGrants(_ text: String, applied: inout Int, handles: inout [String: Int
   return progressed
 }
 
+// why: a link planted at `ack` is not followed, so this library never writes where the link points.
 func acknowledge(_ folder: String, _ number: Int) {
-  let file = open(folder + "/ack", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+  let file = open(folder + "/ack", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644)
   guard file >= 0 else { return }
   let bytes = Array("\(number)\n".utf8)
   _ = write(file, bytes, bytes.count)
