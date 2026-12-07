@@ -24,9 +24,14 @@ describe("createLeasing warm pool", () => {
     platform: "android",
   } as const;
 
-  it("grants a ready Android device only while its driver reads it running: one that stopped behind its ready record is not handed out as it is (#2112)", async () => {
+  it("grants a ready Android device only while its driver reads it running: one that stopped behind its ready record is confirmed with no shutdown and handed out as a warm grant that costs no boot (#2112)", async () => {
     const clock = new FakeClock(1_000);
-    const driver = new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" });
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock,
+      estimateMs: { boot: 20, provision: 10, reclaim: 34 },
+      platform: "android",
+    });
     const harness = await createHarness({
       driver,
       limits: {
@@ -52,6 +57,8 @@ describe("createLeasing warm pool", () => {
       [detached.driverDeviceId]: "stopped",
     });
 
+    const callsBefore = driver.calls.length;
+
     const first = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
     const second = await harness.engine.request(androidRequest, { ownerId: "b", requesterId: "b" });
 
@@ -60,6 +67,25 @@ describe("createLeasing warm pool", () => {
       "running",
       "running",
     ]);
+    const calls = driver.calls.slice(callsBefore);
+    expect(calls.filter((call) => call.operation === "shutdown")).toEqual([]);
+    expect(
+      calls
+        .filter((call) => call.operation === "makeReady")
+        .map((call) => (call.arguments[1] as { readonly purpose: string }).purpose),
+    ).toEqual(["confirm", "confirm"]);
+    expect(
+      harness.bus
+        .replay()
+        .filter((event) => event.event === "lease.granted")
+        .map((event) => (event.payload as { readonly source: string }).source),
+    ).toEqual(["warm", "warm"]);
+    expect(first.timing).toEqual({
+      estimatedBootMs: 0,
+      estimatedProvisionMs: 0,
+      estimatedReadyMs: 0,
+      estimatedReclaimMs: 34,
+    });
   });
 
   it("destroys a ready Android device that does not answer its confirmation before the grant and grants the request another device (#2112)", async () => {
