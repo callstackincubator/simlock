@@ -7,6 +7,7 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   gibibyte,
   request,
+  androidRequest,
   config,
   createHarness,
   seedReady,
@@ -22,6 +23,44 @@ describe("createLeasing warm pool", () => {
     osVersion: "36",
     platform: "android",
   } as const;
+
+  it("grants a ready Android device only while its driver reads it running: one that stopped behind its ready record is not handed out as it is (#2112)", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const attached = await seedReady(harness, androidSpec);
+    const detached = await seedReady(harness, androidSpec);
+    // why: what the Android driver reads for an emulator adb no longer lists: the record stays `ready`, the driver reads it `stopped`.
+    await driver.shutdown({
+      address: "",
+      deviceId: detached.driverDeviceId,
+      driverData: detached.driverData,
+    });
+    const runStates = async () =>
+      Object.fromEntries(
+        (await driver.listManaged()).devices.map((device) => [device.deviceId, device.runState]),
+      );
+    expect(await runStates()).toEqual({
+      [attached.driverDeviceId]: "running",
+      [detached.driverDeviceId]: "stopped",
+    });
+
+    const first = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+    const second = await harness.engine.request(androidRequest, { ownerId: "b", requesterId: "b" });
+
+    const after = await runStates();
+    expect([first, second].map((grant) => after[grant.device.driverDeviceId])).toEqual([
+      "running",
+      "running",
+    ]);
+  });
 
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {
     const harness = await createHarness({
