@@ -121,6 +121,35 @@ async function grantOrRefuse(grants: JailGrants, udid: string, port: number): Pr
   }
 }
 
+// why: `lsof -Fpn` names each socket `<local>-><remote>`; the pids whose socket's local end is the peer's own address and port are the processes that opened the connection, never the worker's end of it.
+function openersOf(output: string, peer: { address: string; port: number }): number[] {
+  const local = `${peer.address.includes(":") ? `[${peer.address}]` : peer.address}:${String(peer.port)}->`;
+  const pids = new Set<number>();
+  let current: number | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    if (line.startsWith("p")) current = Number(line.slice(1));
+    else if (line.startsWith("n") && line.slice(1).startsWith(local) && current !== undefined) {
+      pids.add(current);
+    }
+  }
+  return [...pids].filter((pid) => Number.isInteger(pid));
+}
+
+// why: `ps -axo pid=,ppid=` is one snapshot of every parent, so the chain is walked in memory; a loop in it ends at the first pid seen twice.
+function descendsFrom(table: string, pid: number, root: number): boolean {
+  const parents = new Map<number, number>();
+  for (const line of table.split(/\r?\n/)) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child !== undefined && parent !== undefined) parents.set(child, parent);
+  }
+  const seen = new Set<number>();
+  for (let at: number | undefined = pid; at !== undefined && !seen.has(at); at = parents.get(at)) {
+    if (at === root) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
 export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
   const nothingListens = (port: number) =>
     new DeviceTcpError(
@@ -152,6 +181,26 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       );
     }
     return parsed;
+  }
+
+  // why: ADR 0103 §3: on a sandboxed worker the lease's processes are those under its root `launchd_sim`, found by the process tree, since a process's environment is its own to write.
+  async function underRoot(pids: readonly number[], root: number): Promise<boolean> {
+    if (pids.length === 0) return false;
+    const table = await lookup("ps", ["-axo", "pid=,ppid="]);
+    return table.code === 0 && pids.some((pid) => descendsFrom(table.stdout, pid, root));
+  }
+
+  async function connectionIsOwned(
+    peer: TcpStream["peer"],
+    root: number | undefined,
+  ): Promise<boolean> {
+    if (peer === undefined || root === undefined) return false;
+    try {
+      const result = await lookup("lsof", ["-nP", "-a", `-iTCP:${String(peer.port)}`, "-Fpn"]);
+      return result.code === 0 && (await underRoot(openersOf(result.stdout, peer), root));
+    } catch {
+      return false;
+    }
   }
 
   async function holdsUdid(pid: number, udid: string): Promise<boolean> {
@@ -248,7 +297,13 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       for (const listener of bound) {
         listener.onConnection((stream) => {
           if (accept === undefined) stream.close();
-          else accept(stream);
+          else if (sandbox === undefined || udid === undefined) accept(stream);
+          else {
+            void connectionIsOwned(stream.peer, sandbox.rootPid(udid)).then((owned) => {
+              if (owned && accept !== undefined) accept(stream);
+              else stream.close();
+            });
+          }
         });
       }
       return {
