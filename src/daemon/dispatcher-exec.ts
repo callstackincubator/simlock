@@ -114,11 +114,14 @@ export class ExecHandlers {
     // pipes until `exec.timeoutMs` killed it. `platform` is the leased device's own.
     const files = this.options.leaseFiles;
     if (files === undefined) throw new DispatchError("INTERNAL", "Lease files are unavailable");
+    const grant = { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform };
+    // why: ADR 0103 §7: the driver grants the simulator read access to this folder, so it is resolved (and created) before the command is built.
+    const leaseFolder = await this.#folderOf(files, grant);
     const command = await this.options.passthrough.passthrough(
       input.tool,
       toDriverDevice(record),
       input.args,
-      { hasTerminal: false, platform: record.spec.platform },
+      { hasTerminal: false, leaseFolder, platform: record.spec.platform },
     );
     // why: ADR 0094 §2: from here the command is resolved and about to run, so it counts as use for as long as it runs; a refused one never gets here.
     const endUse = this.options.leases.use.hold(lease.id);
@@ -127,7 +130,7 @@ export class ExecHandlers {
         {
           command,
           files,
-          grant: { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform },
+          grant,
           input,
           processRunner,
         },
