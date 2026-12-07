@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { createHarness, seedReady } from "./test-lease-acquisition.js";
 

@@ -4,7 +4,7 @@ Needs: iOS. Docs: `worker/capacity.mdx`, `reference/configuration.mdx` ("memoryP
 
 ## Setup
 
-1. One ready iOS device is warm (`$SL status`).
+1. `config set warmPool.enabled true`, restart. One ready iOS device is warm (`$SL status`).
 
 ## Steps
 

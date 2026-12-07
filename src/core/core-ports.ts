@@ -74,5 +74,6 @@ export interface NukeExecutor {
   ): Promise<{
     readonly releasedLeaseIds: readonly string[];
     readonly removedBaselines: readonly string[];
+    readonly deletedSeeds: readonly string[];
   }>;
 }

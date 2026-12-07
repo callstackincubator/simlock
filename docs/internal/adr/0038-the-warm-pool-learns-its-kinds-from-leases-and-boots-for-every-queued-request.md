@@ -1,6 +1,6 @@
 # 0038. The warm pool learns its kinds from leases, and boots for every queued request
 
-- **Status:** Accepted; §3, §8 and the alternative "A `warmPool.learn` key" narrowed by 0051; §1, §4, §5 and §8 narrowed by 0062; §2 and §3 narrowed by 0069
+- **Status:** Accepted; §3, §8 and the alternative "A `warmPool.learn` key" narrowed by 0051; §1, §4, §5 and §8 narrowed by 0062; §2 and §3 narrowed by 0069; §1 and §6 narrowed by 0101; the rest binds only a worker that turns the pool on, per 0101
 - **Date:** 2026-10-20
 - **Issue:** [#771](https://github.com/callstackincubator/simlock/issues/771)
 - **Supersedes:** nothing. Narrows [ADR

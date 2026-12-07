@@ -2,7 +2,7 @@
 
 - **Status:** Accepted. Root membership as the only proof of ownership, and the
   Android driver's one adb server, are narrowed by [ADR
-  0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md) for physical devices. Per-home isolation as a user feature is superseded by [ADR 0034](0034-one-worker-per-user-and-the-folder-says-what-a-daemon-is.md): one worker per user. §1's layout is narrowed by [ADR 0036](0036-daemon-state-is-a-sqlite-database-whose-tables-each-owner-keeps.md) (`state.json` becomes `state.db`). §1 (every driver owns a root), §2, §3, §5, §6 and §7 are narrowed by [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) for iOS simulators under `drivers.ios.deviceSet: "default"`. The Consequences line on two instances needing distinct `adbServerPort` values is narrowed by [ADR 0059](0059-a-worker-with-real-drivers-holds-a-per-user-lock.md). §4's "cannot see" line is narrowed by [ADR 0064](0064-a-tunnel-reaches-an-ios-simulators-ports-and-an-emulators-adb-port.md) for a holder's own adb through a tunnel.
+  0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md) for physical devices. Per-home isolation as a user feature is superseded by [ADR 0034](0034-one-worker-per-user-and-the-folder-says-what-a-daemon-is.md): one worker per user. §1's layout is narrowed by [ADR 0036](0036-daemon-state-is-a-sqlite-database-whose-tables-each-owner-keeps.md) (`state.json` becomes `state.db`). §1 (every driver owns a root), §2, §3, §5, §6 and §7 are narrowed by [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) for iOS simulators under `drivers.ios.deviceSet: "default"`. The Consequences line on two instances needing distinct `adbServerPort` values is narrowed by [ADR 0059](0059-a-worker-with-real-drivers-holds-a-per-user-lock.md). §4's "cannot see" line is narrowed by [ADR 0064](0064-a-tunnel-reaches-an-ios-simulators-ports-and-an-emulators-adb-port.md) for a holder's own adb through a tunnel. "Not a security boundary" is narrowed by [ADR 0103](0103-a-worker-may-sandbox-each-ios-simulator-it-leases.md) for the iOS simulators of a sandboxed worker.
 - **Date:** 2026-09-02
 - **Issue:** [#73](https://github.com/callstackincubator/simlock/issues/73),
   part of [#70](https://github.com/callstackincubator/simlock/issues/70)
@@ -327,6 +327,8 @@ keyed by registry device id, so no claim can protect one either. Combined with
 the provision-then-register window, an automatic reaper firing mid-provision
 would delete a device being provisioned for a live request. Explicit opt-in
 keeps marker validation off every unattended destruction path.
+
+One more explicit command may destroy inside a validly-marked root without a registry record (#2118): `simlock nuke --delete-devices` over the Simlock set of an iOS driver that refused to start. The registry holds no record of those devices either, because the driver that would own them is down. It re-proves the root (`revalidateRoot`) before each destroy and stays an explicit, operator-run command, never reachable from the reaper, a cleanup rule, an idle tier or `doctor --fix`.
 
 `--purge-orphans` is its own flag rather than part of `--fix`, so anyone
 already running `doctor --fix` unattended does not acquire a destructive

@@ -17,32 +17,32 @@ import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
 import {
   CleanupReaper,
+  createLiveSettings,
   type Config,
   type DriverRejection,
   type PassthroughCommand,
 } from "../core/index.js";
 import { type ProtocolRange } from "../contract/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { IpcError, NodeIpcTransport, type IpcConnection } from "../ports/link/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeSystemStats,
-  IpcError,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  type IpcConnection,
-  type Logger,
-  type ProcessRunner,
-  type ProcessStreamOptions,
-  type StreamingProcessHandle,
-  type StreamingProcessResult,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import type {
+  ProcessRunner,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+  StreamingProcessResult,
+} from "../ports/process/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
@@ -192,6 +192,10 @@ export async function createHarness(
     readonly resolveRole?: SessionRoleResolver;
     readonly downloads?: Partial<Config["downloads"]>;
     readonly processRunner?: ProcessRunner;
+    // why: the running config's `idle` and `diskPressure` are live holders and `settings.set` is wired over a memory file, as a worker's start does (ADR 0099 §3), so a test saves a live key and sees the engine and the reaper use it.
+    readonly liveSettings?: boolean;
+    // why: the warm pool is off by default (ADR 0101), so a test that needs it turns it on here.
+    readonly warmPool?: Partial<Config["warmPool"]>;
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
@@ -236,7 +240,18 @@ export async function createHarness(
         ? {}
         : { slimmableOsVersions: options.slimmableOsVersions }),
     });
-  const config = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const defaultConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const baseConfig: Config =
+    options.warmPool === undefined
+      ? defaultConfig
+      : { ...defaultConfig, warmPool: { ...defaultConfig.warmPool, ...options.warmPool } };
+  const live = options.liveSettings === true ? createLiveSettings(baseConfig) : undefined;
+  const settingsFilesystem = new MemoryFilesystem();
+  if (live !== undefined) await settingsFilesystem.mkdirp("/cfg");
+  const config: Config =
+    live === undefined
+      ? baseConfig
+      : { ...baseConfig, idle: live.idle, diskPressure: live.diskPressure };
   const unreadable =
     options.update?.resultFile instanceof Error ? options.update.resultFile : undefined;
   const resultFileGate = options.update?.resultFileGate;
@@ -299,6 +314,23 @@ export async function createHarness(
       resolveSeedSpec: (request) => engine.leasing.resolveSeedSpec(request),
       settler: engine.core.seedSettler,
     },
+    ...(live === undefined
+      ? {}
+      : {
+          settings: createConfigSettings({
+            configPath: "/cfg/config.json",
+            dataDirectory: "/data",
+            eventBus,
+            filesystem: settingsFilesystem,
+            layerOptions: {
+              role: "worker",
+              systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+            },
+            live,
+            role: "worker",
+            running: config,
+          }),
+        }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
     instanceId: "instance-test",
     clock,
@@ -346,6 +378,7 @@ export async function createHarness(
             npm: options.update.npm,
             latestVersion: () => null,
             launcher: options.update.launcher,
+            settings: { fileProblem: async () => undefined },
             leasing: engine.leasing,
             registry,
             eventBus,

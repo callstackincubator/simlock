@@ -3,12 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { DriverCrashError } from "../../core/index.js";
-import {
-  FakeClock,
-  FakeProcessTable,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   baseProfile,
   bootScript,
@@ -32,9 +30,9 @@ import {
   listFixture,
   listInvocation,
   logsRoot,
+  copyCreate,
+  plantLanguageSettings,
   plantSeedClone,
-  seedUdid,
-  sourcesSimctl,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
@@ -293,6 +291,7 @@ describe("a sandboxed worker's seed boots (ADR 0103 section 1)", () => {
     const filesystem = new MemoryFilesystem();
     await plantBootFiles(filesystem);
     await filesystem.mkdirp(join(deviceRoot, throwawayUdid, "data"));
+    await plantLanguageSettings(filesystem);
     await filesystem.mkdirp(join(deviceRoot, copyUdid, "data"));
     const [create, boot, bootstatus, listapps, shutdown, clone, remove] = throwawaySeedSteps();
     const runner = new ScriptedProcessRunner([
@@ -306,7 +305,7 @@ describe("a sandboxed worker's seed boots (ADR 0103 section 1)", () => {
       { ...clone, onSpawn: () => void plantSeedClone(filesystem) },
       remove,
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: done(`${copyUdid}\n`),
       },
     ]);

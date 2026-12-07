@@ -1,7 +1,7 @@
 import type { ZodType } from "zod";
 
 import { capabilityNameSchema } from "../contract/index.js";
-import type { LogLevel } from "../ports/index.js";
+import type { LogLevel } from "../ports/logging/index.js";
 import type { AuthStrategyDefinition } from "../auth/index.js";
 import {
   capacityStrategyNames,
@@ -220,6 +220,7 @@ export function configValidators(
       maxRequestRecords: positiveInteger,
       maxPerRequester: maxPerRequesterValidator,
       endWaitMs: endWaitValidator,
+      idleAfterMs: idleAfterValidator,
     }),
     exec: objectValidator({ timeoutMs: positiveNumber }),
     diskPressure: objectValidator({ freeBytesThreshold: nonNegativeNumber }),
@@ -369,6 +370,25 @@ const endWaitValidator: Validator = (value, path) => {
     throw invalidValue(path, `a positive number no larger than ${MAXIMUM_TIMER_DELAY_MS}`);
   }
   return wait;
+};
+
+/** why: ADR 0094 §3: `0` turns the idle limit off; a limit under a minute would end a lease between two commands of one agent turn. */
+const MINIMUM_IDLE_LIMIT_MS = 60_000;
+
+const idleAfterValidator: Validator = (value, path) => {
+  if (value === 0) return 0;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < MINIMUM_IDLE_LIMIT_MS ||
+    value > MAXIMUM_TIMER_DELAY_MS
+  ) {
+    throw invalidValue(
+      path,
+      `0 (off), or a whole number from ${MINIMUM_IDLE_LIMIT_MS} to ${MAXIMUM_TIMER_DELAY_MS}`,
+    );
+  }
+  return value;
 };
 
 /** why: the bounds of `imageTagSchema` (contract), so a tag the operator sets is one a request could name; the pattern is repeated here, not imported. */

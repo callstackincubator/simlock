@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
 import { PassthroughRefusedError } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   createClient,
   createHarness,
+  flush,
   hello,
   leaseIdOf,
   passthroughFake,
   stopTestDaemons,
   testServerConfig,
 } from "./test-server.js";
+import { eventPayload } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -49,7 +51,10 @@ describe("DaemonServer", () => {
     await expect(client.request("events.subscribe", {})).resolves.toMatchObject({ ok: true });
     harness.eventBus.emit(
       "disk.pressure-detected",
-      { freeBytes: 1, threshold: testServerConfig().diskPressure.freeBytesThreshold },
+      eventPayload("disk.pressure-detected", {
+        freeBytes: 1,
+        threshold: testServerConfig().diskPressure.freeBytesThreshold,
+      }),
       "test",
     );
     await expect(client.nextFrame((frame) => frame.push === "event")).resolves.toMatchObject({
@@ -134,6 +139,55 @@ describe("DaemonServer", () => {
       ok: true,
       payload: { args: ["simctl", "--set", "/root", "list", "devices"], command: "xcrun" },
     });
+  });
+
+  it("a socket connection that sent a passthrough with a requesterId holds that requester's leases until it closes", async () => {
+    const MINUTE = 60_000;
+    const clock = new FakeClock(1_000);
+    const driver = passthroughFake({
+      availableOsVersions: ["26.5"],
+      clock,
+      passthrough: (args) => ({ args: [...args], command: "xcrun", env: {} }),
+      passthroughTools: ["simctl"],
+      platform: "ios",
+    });
+    const harness = await createHarness({
+      clock,
+      driver,
+      lease: { defaultTtlMs: 120 * MINUTE, idleAfterMs: 30 * MINUTE, maxTtlMs: 240 * MINUTE },
+    });
+    const caller = await createClient(harness.socketPath);
+    await hello(caller);
+    const watcher = await createClient(harness.socketPath);
+    await hello(watcher);
+    const grant = await caller.request("lease.request", {
+      model: "iPhone 16",
+      osVersion: "26.5",
+      platform: "ios",
+      requesterId: "agent-1",
+    });
+    const leaseId = leaseIdOf(grant);
+    const inUse = async () => {
+      const answer = await watcher.request("lease.get", { leaseId });
+      expect(answer.error).toBeUndefined();
+      return (answer.payload as { readonly lease: { readonly inUse?: true } }).lease.inUse === true;
+    };
+
+    await caller.request("driver.passthrough", {
+      args: ["list"],
+      requesterId: "agent-1",
+      tool: "simctl",
+    });
+    clock.advance(45 * MINUTE);
+    await flush();
+    expect(harness.registry.snapshot.leases).toHaveLength(1);
+    await expect(inUse()).resolves.toBe(true);
+
+    await caller.close();
+    for (let attempt = 0; attempt < 200 && (await inUse()); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(inUse()).resolves.toBe(false);
   });
 
   it("gives a refused verb its own code, so the CLI can render it as a usage error", async () => {

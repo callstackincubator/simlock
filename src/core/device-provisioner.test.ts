@@ -4,13 +4,9 @@ import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  type Logger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { sourceFilesRecursive, srcDir, stripComments } from "../test-support/imports.js";
 import { type CapacityReservation } from "./capacity/index.js";
 import { UnknownBaselineError, type CurrentBaseline } from "./index.js";

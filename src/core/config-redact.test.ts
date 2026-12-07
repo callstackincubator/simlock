@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   type Config,
   effectiveAllowDownload,
   loadConfig,
   REDACTED_VALUE,
   redactConfig,
+  SECRET_SETTING_KEYS,
 } from "./index.js";
 import { configPath, createStats } from "./test-config.js";
 
@@ -38,6 +39,62 @@ describe("redactConfig", () => {
       systemStats: createStats(),
     });
   }
+
+  it("masks exactly the keys the settings secret list holds", async () => {
+    const config = await load({
+      http: {
+        proxyAuth: {
+          header: "x-auth",
+          jwksUrl: "https://id.example/jwks",
+          issuer: "https://id.example",
+          audience: "simlock",
+        },
+      },
+      gateway: {
+        url: "wss://gw.example:4700",
+        token: "t",
+        admission: { command: ["/bin/admit", "--strict"] },
+        headers: { "x-key": "v" },
+        alerts: {
+          destinations: [
+            {
+              name: "ops",
+              format: "generic",
+              url: "https://h.example",
+              events: ["worker.connected"],
+              secret: "s",
+            },
+          ],
+        },
+      },
+    });
+    const masked: string[] = [];
+    const walk = (before: unknown, after: unknown, path: string): void => {
+      if (typeof before === "object" && before !== null && !Array.isArray(before)) {
+        for (const [key, value] of Object.entries(before)) {
+          walk(
+            value,
+            (after as Record<string, unknown>)[key],
+            path === "" ? key : `${path}.${key}`,
+          );
+        }
+      } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+        masked.push(path);
+      }
+    };
+
+    walk(config, redactConfig(config), "");
+
+    const keysMasked = [
+      ...new Set(
+        masked.map(
+          (path) =>
+            SECRET_SETTING_KEYS.find((key) => path === key || path.startsWith(`${key}.`)) ?? path,
+        ),
+      ),
+    ];
+    expect(keysMasked.toSorted()).toEqual([...SECRET_SETTING_KEYS].toSorted());
+  });
 
   it("replaces a set gateway.token with the marker, keeps every other key, and leaves the input untouched", async () => {
     const config = await load({

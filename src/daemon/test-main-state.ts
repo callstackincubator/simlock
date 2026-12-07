@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { NodeSqliteOpener } from "../ports/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 
 export async function queryState(
   directory: string,

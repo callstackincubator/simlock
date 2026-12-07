@@ -1,14 +1,11 @@
 import { join } from "node:path";
 
-import { isMissingPathError } from "../ports/index.js";
-import type {
-  Clock,
-  DaemonRole,
-  Filesystem,
-  NpmCli,
-  ProcessRunner,
-  ProcessSupervisor,
-} from "../ports/index.js";
+import { isMissingPathError } from "../ports/filesystem/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { DaemonRole, NpmCli } from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
 
 export { createDaemonProbe, socketHeld } from "./probe.js";
 
@@ -18,9 +15,7 @@ export interface DaemonProbe {
   state(): Promise<{ readonly health: string; readonly version: string } | undefined>;
 }
 
-export interface RunUpdaterOptions {
-  readonly from: string;
-  readonly to: string;
+interface RunCommon {
   readonly role: DaemonRole;
   readonly pid: number;
   readonly npm: NpmCli;
@@ -34,6 +29,19 @@ export interface RunUpdaterOptions {
   readonly stdout: { write(chunk: string): void };
   readonly stderr: { write(chunk: string): void };
 }
+
+interface UpdateRun extends RunCommon {
+  readonly restart?: undefined;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** why: ADR 0099 §6: stop, wait and start again, with no install, no database copy and no rollback. */
+interface RestartRun extends RunCommon {
+  readonly restart: true;
+}
+
+export type RunUpdaterOptions = UpdateRun | RestartRun;
 
 const POLL_MS = 500;
 const STOP_LIMIT_MS = 10 * 60_000;
@@ -55,7 +63,7 @@ function sleep(clock: Clock, milliseconds: number): Promise<void> {
 
 // why: a daemon that accepted daemon.stop still holds the socket and databases while it settles, so "stopped" is a refused connection (and, for the old daemon, an exited pid), never a failed handshake.
 async function waitUntilStopped(
-  { clock, probe, supervisor }: RunUpdaterOptions,
+  { clock, probe, supervisor }: RunCommon,
   pid?: number,
 ): Promise<boolean> {
   const deadline = clock.now() + STOP_LIMIT_MS;
@@ -93,7 +101,20 @@ function writeLine(options: RunUpdaterOptions, line: unknown): void {
   options.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
+async function runRestart(given: RestartRun): Promise<number> {
+  const options = { ...given, probe: boundProbe(given.clock, given.probe) };
+  await options.probe.stop();
+  if (!(await waitUntilStopped(options, options.pid))) {
+    options.supervisor.signal(options.pid, "SIGKILL");
+  }
+  const reason = await startDaemon(options, undefined);
+  if (reason === undefined) return 0;
+  options.stderr.write(`restart failed: ${reason}\n`);
+  return 1;
+}
+
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
+  if (given.restart === true) return runRestart(given);
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
   const { clock, npm, probe, to } = options;
   writeLine(options, { stage: "installing" });
@@ -108,7 +129,7 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     options.supervisor.signal(options.pid, "SIGKILL");
   }
   await backupDatabases(options);
-  const reason = await startDaemon(options);
+  const reason = await startDaemon(options, to);
   if (reason === undefined) {
     await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
     return 0;
@@ -134,7 +155,7 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (reinstalled.ok) {
     if (await stopAnsweringDaemon(options)) {
       await restoreDatabases(options);
-      rollbackFailure = await startDaemon({ ...options, to: options.from });
+      rollbackFailure = await startDaemon(options, options.from);
     } else {
       rollbackFailure = "a daemon still holds the socket, so the database copy was not restored";
     }
@@ -183,7 +204,10 @@ async function restoreDatabases(options: RunUpdaterOptions): Promise<void> {
   }
 }
 
-async function startDaemon(options: RunUpdaterOptions): Promise<string | undefined> {
+async function startDaemon(
+  options: RunCommon,
+  version: string | undefined,
+): Promise<string | undefined> {
   const started = await within(
     options.clock,
     START_LIMIT_MS,
@@ -191,6 +215,7 @@ async function startDaemon(options: RunUpdaterOptions): Promise<string | undefin
       process.execPath,
       [
         join(options.packageRoot, "dist", "cli", "main.js"),
+        ...(options.role === "gateway" ? [] : ["--local"]),
         "daemon",
         "start",
         ...(options.role === "gateway" ? ["--gateway"] : []),
@@ -200,14 +225,19 @@ async function startDaemon(options: RunUpdaterOptions): Promise<string | undefin
   );
   if (started === undefined) return "daemon start: did not exit within 2 minutes";
   if (started.code !== 0) return `daemon start: ${started.stderr.trim()}`;
-  return awaitRunning(options);
+  return awaitRunning(options, version);
 }
 
-async function awaitRunning({ clock, probe, to }: RunUpdaterOptions): Promise<string | undefined> {
+async function awaitRunning(
+  { clock, probe }: RunCommon,
+  version: string | undefined,
+): Promise<string | undefined> {
   const deadline = clock.now() + START_LIMIT_MS;
   for (;;) {
     const state = await probe.state();
-    if (state?.health === "running" && state.version === to) return undefined;
+    if (state?.health === "running" && (version === undefined || state.version === version)) {
+      return undefined;
+    }
     if (state?.health === "failed") return "health failed";
     if (clock.now() >= deadline) return "did not answer within 2 minutes";
     await sleep(clock, POLL_MS);
@@ -237,22 +267,32 @@ export async function checkInstall(options: {
   return { ok: false, foundPath };
 }
 
-export interface UpdaterArguments {
-  readonly from: string;
-  readonly to: string;
-  readonly pid: number;
-  readonly role: DaemonRole;
-}
+export type UpdaterArguments =
+  | {
+      readonly restart?: undefined;
+      readonly from: string;
+      readonly to: string;
+      readonly pid: number;
+      readonly role: DaemonRole;
+    }
+  | { readonly restart: true; readonly pid: number; readonly role: DaemonRole };
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 
-export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
+function readFlags(argv: readonly string[]): {
+  readonly values: Map<string, string>;
+  readonly role: DaemonRole;
+  readonly restart: boolean;
+} {
   const values = new Map<string, string>();
   let role: DaemonRole = "worker";
+  let restart = false;
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? "";
     if (flag === "--gateway") {
       role = "gateway";
+    } else if (flag === "--restart") {
+      restart = true;
     } else if (["--from", "--to", "--pid"].includes(flag) && argv[index + 1] !== undefined) {
       values.set(flag, argv[index + 1] ?? "");
       index += 1;
@@ -260,15 +300,24 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
       throw new Error(`bad updater arguments: ${flag}`);
     }
   }
+  return { values, role, restart };
+}
+
+export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
+  const { values, role, restart } = readFlags(argv);
+  const pid = Number(values.get("--pid"));
+  if (!Number.isInteger(pid) || pid < 1) {
+    throw new Error("bad updater arguments: --pid is required");
+  }
+  if (restart) {
+    if (values.has("--from") || values.has("--to")) {
+      throw new Error("bad updater arguments: --restart takes neither --from nor --to");
+    }
+    return { restart: true, pid, role };
+  }
   const from = values.get("--from") ?? "";
   const to = values.get("--to") ?? "";
-  const pid = Number(values.get("--pid"));
-  if (
-    !VERSION_PATTERN.test(from) ||
-    !VERSION_PATTERN.test(to) ||
-    !Number.isInteger(pid) ||
-    pid < 1
-  ) {
+  if (!VERSION_PATTERN.test(from) || !VERSION_PATTERN.test(to)) {
     throw new Error("bad updater arguments: --from, --to and --pid are required");
   }
   return { from, to, pid, role };

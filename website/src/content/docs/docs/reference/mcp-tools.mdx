@@ -85,6 +85,9 @@ Read-only. Safe to call any time, for example after the agent's context was comp
 | `id`, `deviceId`, `requesterId`, `ownerId` | The lease, when held. |
 | `grantedAt`, `ttlMs`, `ttlDeadline`, `lastRenewedAt` | Times in milliseconds since the epoch, and the time to live. |
 | `idChosenByRequester`, `label`, `worker` | Whether you chose the id, the label, and through a gateway the worker that holds it. |
+| `lastUsedAt`, `idleDeadline`, `inUse` | When the device was last used (absent before its first use), when the lease ends for lack of use (absent when the idle limit is off or a use is running), and `true` while a use runs. Times are milliseconds since the epoch. |
+
+After the worker ends the lease for lack of use, the next `run_on_device` or `rotate_device` fails with `NO_LEASE` and says why: `Lease <id> ended: its device was not used for the worker's idle limit. Call lease_simulator to lease a device again.` A new lease clears that answer; a lease that ended for another reason gets the usual no-lease message.
 
 The server asks the daemon every time; it keeps no copy. Through a gateway, `held: false` for up to about a minute after a worker restarts means the worker hasn't reported its leases yet: call again, and don't lease a new device.
 

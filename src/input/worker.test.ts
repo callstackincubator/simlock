@@ -4,7 +4,8 @@ import { isUnavailableInput, type DeviceRecord, type LeaseRecord } from "../core
 import { FakeInputFactory } from "../core/testing.js";
 import type { ModuleEndedLease, WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";
-import { type FakeClock, MemoryLeaseSocket } from "../ports/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import { MemoryLeaseSocket } from "../ports/link/index.js";
 import { inputModule } from "./index.js";
 
 const IDENTITY = { principal: "tok_holder", role: "agent" } as const;
@@ -19,6 +20,7 @@ async function setup(): Promise<{
   readonly factory: FakeInputFactory;
   readonly clock: FakeClock;
   readonly leases: LeaseRecord[];
+  readonly touched: string[];
 }> {
   const { clock, ctx } = await fakeWorkerContext("input", {});
   const factory = new FakeInputFactory(SCREEN);
@@ -29,9 +31,11 @@ async function setup(): Promise<{
       leases,
     },
   };
+  const touched: string[] = [];
   const loaded = await inputModule.loadWorker();
   const worker = loaded.createWorker({
     ...ctx,
+    leaseUse: { hold: () => () => undefined, touch: (leaseId) => void touched.push(leaseId) },
     inputs: {
       leaseInput: async () => {
         const input = await factory.open();
@@ -40,7 +44,7 @@ async function setup(): Promise<{
     },
     registry,
   });
-  return { clock, factory, leases, worker };
+  return { clock, factory, leases, touched, worker };
 }
 
 async function attach(worker: WorkerModule): Promise<MemoryLeaseSocket> {
@@ -88,6 +92,18 @@ class HalfClosingSocket extends MemoryLeaseSocket {
 const REFUSED = { code: 1013, reason: "Input is unavailable for this lease" };
 
 describe("a worker's input socket", () => {
+  it("tells the worker a lease's device was used when an input message reaches the device, and not for an open socket or a bad frame", async () => {
+    const { touched, worker } = await setup();
+    const socket = await admitted(worker);
+    expect(touched).toEqual([]);
+
+    socket.receive(Uint8Array.from([0x03, 0x7b]));
+    expect(touched).toEqual([]);
+
+    socket.receive(message(0x03, { type: "begin", x: 0, y: 1 }));
+    expect(touched).toEqual(["L-1"]);
+  });
+
   it("passes each message the device takes to its device input, every orientation name included, and keeps the socket and sends nothing to the device when a client sends a bad message", async () => {
     const { factory, worker } = await setup();
     const socket = await admitted(worker);

@@ -276,6 +276,7 @@ describe("daemon lifecycle & recovery", () => {
     const env = await withDaemon({
       configOverrides: {
         warmPool: {
+          enabled: true,
           targets: [
             { count: 1, model: "iPhone 16", osVersion: "18.4", platform: "ios" },
             { count: 1, model: "iPhone 15", osVersion: "18.4", platform: "ios" },
@@ -323,6 +324,7 @@ describe("daemon lifecycle & recovery", () => {
     const env = await withDaemon({
       configOverrides: {
         warmPool: {
+          enabled: true,
           targets: [{ count: 1, model: "iPhone 16", osVersion: "18.4", platform: "ios" }],
         },
       },

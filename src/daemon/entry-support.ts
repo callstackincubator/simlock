@@ -1,15 +1,13 @@
 import { join } from "node:path";
 import { type DaemonMode, type ServiceCheck } from "../core/index.js";
+import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
 import {
-  JsonLinesLogger,
-  NodeFileLogSink,
-  type Logger,
   type ServiceDefinition,
   type ServiceManager,
   daemonDataDirectory,
   resolveSimlockHome,
-  SystemClock,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { SystemClock } from "../ports/clock/index.js";
 import { DaemonAlreadyRunningError } from "./connection-host.js";
 
 export function parseDaemonArgv(argv: readonly string[]): DaemonMode | undefined {

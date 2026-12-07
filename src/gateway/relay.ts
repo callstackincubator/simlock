@@ -10,7 +10,7 @@ import {
 } from "../contract/index.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
-import { type Clock, SystemClock, type TimerHandle } from "../ports/index.js";
+import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";
 import { isUplinkLost, liveClient, type WorkerDirectory } from "./fleet-ports.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 

@@ -33,7 +33,7 @@
  * the message say why. The table is typed total over the contract minus `daemon.stop`, so a
  * newly declared operation is a compile error here until someone decides where it belongs.
  */
-import type { TokenOperations } from "../auth/index.js";
+import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
 import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
@@ -58,8 +58,9 @@ import {
   type DispatchSession,
   type ErasedHandler,
 } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { aggregateCatalog, aggregateStatus, type AggregateStatusOptions } from "./aggregate.js";
 import { relayComponentInstall } from "./component-relay.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
@@ -105,12 +106,22 @@ export type AlertTestOutcome =
 
 type DaemonUpdateOutput = z.infer<(typeof OPERATIONS)["daemon.update"]["output"]>;
 
+/** why: the settings of this gateway's own config, read from its file (ADR 0099 §8). */
+export interface GatewaySettings {
+  get(): Promise<z.infer<(typeof OPERATIONS)["settings.get"]["output"]>>;
+  set(
+    input: z.infer<(typeof OPERATIONS)["settings.set"]["input"]>,
+    session: DispatchSession,
+  ): Promise<z.infer<(typeof OPERATIONS)["settings.set"]["output"]>>;
+}
+
 // why: ADR 0042 §6: the gateway's own update has no lease wait and goes straight to installing; `src/daemon` supplies it.
 export interface GatewayUpdate {
   request(
     input: z.infer<(typeof OPERATIONS)["daemon.update"]["input"]>,
   ): Promise<Omit<DaemonUpdateOutput, "health" | "version">>;
   state(): Pick<DaemonUpdateOutput, "lastUpdateFailure" | "latestVersion" | "update">;
+  restart(): Promise<void>;
 }
 
 export interface GatewayDispatcherOptions {
@@ -125,6 +136,8 @@ export interface GatewayDispatcherOptions {
   readonly testDestination?: (destination: string) => Promise<AlertTestOutcome>;
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
+  readonly handovers?: HandoverOperations;
+  readonly liveLeases?: LiveLeases;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
   // why: ADR 0081 §2: a revoked token's open sessions close at once, as its uplinks do.
   readonly closeSessionsForToken?: (tokenId: string) => void;
@@ -138,6 +151,8 @@ export interface GatewayDispatcherOptions {
   readonly version: string;
   readonly latestVersion: () => string | null;
   readonly update: GatewayUpdate;
+  // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
+  readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
   readonly load?: () => AggregateStatusOptions["load"];
   readonly awaitReady: () => Promise<void>;
@@ -239,6 +254,8 @@ export class GatewayDispatcher {
       "catalog.get": this.#catalogGet,
       "status.get": this.#statusGet,
       "config.get": this.#configGet,
+      "settings.get": this.#settingsGet,
+      "settings.set": this.#settingsSet,
       "events.replay": this.#eventsReplay,
       "usage.get": this.#usageGet,
       "events.subscribe": this.#eventsSubscribe,
@@ -253,6 +270,7 @@ export class GatewayDispatcher {
       "worker.remove": this.#workerRemove,
       "worker.update": this.#workerUpdate,
       "alerts.test": this.#alertsTest,
+      "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
@@ -305,6 +323,7 @@ export class GatewayDispatcher {
       "lease.request": this.#leaseRequest,
       "lease.renew": this.#leaseRenew,
       "lease.release": this.#leaseRelease,
+      "lease.handover": this.#leaseHandover,
       "lease.cancel": this.#leaseCancel,
       "lease.release-all": this.#leaseReleaseAll,
       "lease.release-run": this.#leaseReleaseRun,
@@ -335,6 +354,7 @@ export class GatewayDispatcher {
           this.options.coordinator.pendingRequestOwner(id, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      ...(this.options.liveLeases === undefined ? {} : { liveLeases: this.options.liveLeases }),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,
@@ -408,6 +428,20 @@ export class GatewayDispatcher {
   #configGet: Handler<"config.get"> = (input) =>
     input.showSecrets === true ? this.options.config : redactConfig(this.options.config);
 
+  #settingsGet: Handler<"settings.get"> = async () => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.get();
+  };
+
+  #settingsSet: Handler<"settings.set"> = async (input, session) => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.set(input, session);
+  };
+
   #usageGet: Handler<"usage.get"> = (input) => usageAnswer(this.#usage.get(input));
 
   #eventsReplay: Handler<"events.replay"> = (input) =>
@@ -438,7 +472,11 @@ export class GatewayDispatcher {
   };
 
   #tokenCreate: Handler<"token.create"> = async (input) => {
-    const { record, secret } = await this.#requireTokens().create(input.role, input.label);
+    const { record, secret } = await this.#requireTokens().create(
+      input.role,
+      input.label,
+      input.expiresInMs,
+    );
     return { secret, token: record };
   };
 
@@ -482,6 +520,11 @@ export class GatewayDispatcher {
   #workerUndrain: Handler<"worker.undrain"> = async (input) => {
     await this.options.workers.setDrained(input.workerId, false);
     return { drained: false, workerId: input.workerId };
+  };
+
+  #daemonRestart: Handler<"daemon.restart"> = async () => {
+    await this.options.update.restart();
+    return { restarting: true };
   };
 
   #daemonUpdate: Handler<"daemon.update"> = async (input) => ({
@@ -581,10 +624,15 @@ export class GatewayDispatcher {
    * itself issued, so it cannot produce that collision. An admin session sees the whole fleet,
    * which is what `GET /v1/leases` is for.
    */
-  #leaseList: Handler<"lease.list"> = (_input, session) => ({
-    leases:
-      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal),
-  });
+  #leaseList: Handler<"lease.list"> = (_input, session) => {
+    const leases =
+      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal);
+    // why: a handover identity's list holds its one lease (ADR 0098 §2).
+    const scope = session.scope;
+    return {
+      leases: scope === undefined ? leases : leases.filter((lease) => lease.id === scope.leaseId),
+    };
+  };
 
   // why: the one place a gateway lease record gets `workerLeaseId` (the worker's own id), so `lease.list`, `lease.get` and `list.get kind=leases` agree and `status.get` (which calls `project` directly) does not carry it.
   #fleetLease<Lease extends { readonly id: string; readonly requesterId: string }>(
@@ -767,6 +815,28 @@ export class GatewayDispatcher {
   #leaseRenew: Handler<"lease.renew"> = async (input) => {
     this.#requireTtlWithinCap(input.ttlMs);
     return this.options.coordinator.renew(input.leaseId, input.ttlMs);
+  };
+
+  // why: the gateway's handover credentials are its own (ADR 0098 §5); the worker never sees one.
+  #leaseHandover: Handler<"lease.handover"> = async (input) => {
+    const entry = this.options.leaseIndex.resolve(input.leaseId);
+    if (entry === undefined) {
+      throw new DispatchError("UNKNOWN_LEASE", `Unknown lease: ${input.leaseId}`, {
+        leaseId: input.leaseId,
+      });
+    }
+    if (this.options.handovers === undefined) {
+      throw new DispatchError("INTERNAL", "Handover store is unavailable");
+    }
+    const { record, secret } = await this.options.handovers.create({
+      leaseId: entry.gatewayLeaseId,
+      grantedAt: entry.grantedAt,
+      ownerId: entry.ownerId,
+    });
+    return {
+      secret,
+      handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
+    };
   };
 
   #leaseRelease: Handler<"lease.release"> = async (input) => {

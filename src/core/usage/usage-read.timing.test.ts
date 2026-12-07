@@ -2,7 +2,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runDispatch, usageAnswer } from "../../daemon/dispatch.js";
-import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
 import { createUsageReader } from "./index.js";
 import { DAY, MIN, removeUsageRigs, T0, usageRig } from "../../history/testing.js";
 

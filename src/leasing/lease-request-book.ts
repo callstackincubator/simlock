@@ -1,4 +1,5 @@
-import type { Clock, IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import type { WaitingReason } from "./acquisition-planner.js";
 import {
   isSettled,

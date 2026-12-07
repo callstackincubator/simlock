@@ -22,6 +22,7 @@ describe("daemon stop then start", () => {
     const env = await withDaemon({
       configOverrides: {
         warmPool: {
+          enabled: true,
           targets: [{ count: 1, model: "iPhone 16", osVersion: "18.4", platform: "ios" }],
         },
       },

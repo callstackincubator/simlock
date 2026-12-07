@@ -1,14 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  FakeSystemStats,
-  JsonLinesLogger,
-  type Logger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   buildCapacityFigures,
   type Config,
@@ -25,6 +21,7 @@ import { type FakePhysicalDevice } from "./fake-driver.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
 import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { WarmPool } from "./warm-pool/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 async function build(
   options: {
@@ -97,7 +94,9 @@ function withWarmTargets(
   config: Config,
   targets: Config["warmPool"]["targets"] | undefined,
 ): Config {
-  return targets === undefined ? config : { ...config, warmPool: { ...config.warmPool, targets } };
+  return targets === undefined
+    ? config
+    : { ...config, warmPool: { ...config.warmPool, enabled: true, targets } };
 }
 
 /** A lease the registry has just begun releasing: the device is `reclaiming`, the reclaim not yet run. */
@@ -113,10 +112,11 @@ async function releasedLease(
     provisionDuration: 0,
     spec,
   });
-  await registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const lease = await registry.createLease({
     deviceId: device.id,
     ownerId: "agent",
@@ -205,7 +205,11 @@ describe("createCore", () => {
 
     const result = await core.nuke.nuke(false);
 
-    expect(result).toEqual({ releasedLeaseIds: ["lse_1"], removedBaselines: [] });
+    expect(result).toEqual({
+      releasedLeaseIds: ["lse_1"],
+      removedBaselines: [],
+      deletedSeeds: [],
+    });
     expect(order).toEqual([
       "acquisition.begin",
       "leases.begin",
@@ -337,10 +341,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -387,10 +392,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -629,7 +635,10 @@ describe("createCore", () => {
     async function overBudgetWithARefusedPlatformsDeviceFirst() {
       const sink = new MemoryLogSink();
       const rig = await build({
-        overrides: { capacity: { config: { maxRunning: 1 }, strategy: "fixed" } },
+        overrides: {
+          capacity: { config: { maxRunning: 1 }, strategy: "fixed" },
+          warmPool: { enabled: true },
+        },
         sink,
       });
       rig.core.connect(ports());
@@ -640,10 +649,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
       });
-      await rig.registry.transitionDevice(ghost.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: ghost.id },
-      });
+      await rig.registry.transitionDevice(
+        ghost.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: ghost.id }),
+      );
       rig.clock.advance(1_000);
 
       const bootable = await rig.driver.provision({
@@ -658,10 +668,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Phone", osVersion: "1", physical: false, platform: "ios" },
       });
-      await rig.registry.transitionDevice(idle.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: idle.id },
-      });
+      await rig.registry.transitionDevice(
+        idle.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: idle.id }),
+      );
 
       const shutdownCalls = () =>
         rig.driver.calls

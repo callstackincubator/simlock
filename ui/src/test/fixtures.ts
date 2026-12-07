@@ -1,4 +1,4 @@
-import type { BaselineEntry } from "../../../src/contract/index";
+import type { BaselineEntry, SettingsRow } from "../../../src/contract/index";
 import type { AttachedPhones, EnrolledPhone } from "../model/attached";
 import type { ConsoleEvent } from "../model/events";
 import type { InboxItem } from "../model/inbox";
@@ -183,4 +183,28 @@ export function inboxDevice(overrides: Partial<InboxDevice> = {}): InboxDevice {
 
 export function inboxLease(overrides: Partial<InboxLease> = {}): InboxLease {
   return { ...lease(), holder: "tok_agent", model: "iPhone 16", ...overrides };
+}
+
+// why: `GET /v1/settings` answers a row per key; the builder is a file-set, live number unless a test says otherwise.
+export function settingsRow(overrides: Partial<SettingsRow> = {}): SettingsRow {
+  return {
+    apply: "live",
+    default: 1_800_000,
+    inFile: false,
+    key: "idle.shutdownAfterMs",
+    kind: "number",
+    machineOnly: false,
+    pending: false,
+    running: 1_800_000,
+    saved: 1_800_000,
+    secret: false,
+    ...overrides,
+  };
+}
+
+export function settingsAnswer(
+  rows: readonly SettingsRow[],
+  overrides: { readonly fileProblem?: string; readonly consoleUrl?: string | null } = {},
+) {
+  return { consoleUrl: null, rows, ...overrides };
 }

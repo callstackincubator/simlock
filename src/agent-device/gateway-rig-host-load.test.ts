@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import * as ports from "../ports/index.js";
+import * as ports from "../ports/host/index.js";
 import { setUp } from "./test-gateway.js";
 
-vi.mock("../ports/index.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../ports/index.js")>();
+vi.mock("../ports/host/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ports/host/index.js")>();
   return { ...actual, productionHostLoadProbe: vi.fn(actual.productionHostLoadProbe) };
 });
 

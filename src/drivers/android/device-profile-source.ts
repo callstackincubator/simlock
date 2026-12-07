@@ -1,7 +1,8 @@
 import { dirname } from "node:path";
 
 import { DriverCrashError, UnknownModelError, type DeviceClass } from "../../core/index.js";
-import type { Filesystem, ProcessRunner } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 export type DeviceProfile =

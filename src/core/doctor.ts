@@ -1,4 +1,4 @@
-import { type Logger, NoopLogger } from "../ports/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { mayBeGranted, type DeviceRecord, type Platform, type VirtualDevice } from "./domain.js";
 import {
   type Driver,

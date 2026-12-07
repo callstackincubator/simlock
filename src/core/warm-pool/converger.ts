@@ -1,6 +1,7 @@
 import type { EventBus } from "../../bus/index.js";
 import type { StateDatabase } from "../../state/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import {
   capacityDevice,
   capacityDevices,

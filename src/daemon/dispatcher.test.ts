@@ -6,7 +6,7 @@ import {
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
 } from "../contract/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { DispatchError } from "./dispatcher.js";
 import { classifyError } from "./error-code.js";
@@ -617,6 +617,56 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
     const revoked = await dispatcher.dispatch("token.revoke", { id: created.token.id }, admin);
     expect(revoked.revoked).toBe(true);
     expect((await tokens.list()).length).toBe(0);
+  });
+
+  it("token.create with expiresInMs stores expiresAt as now plus the lifetime, token.list shows it, and a lifetime outside 1 minute to 3650 days or on a worker token is refused", async () => {
+    const { dispatcher, tokens } = await buildDispatcher();
+    const admin = session({ role: "admin" });
+    const DAY_MS = 86_400_000;
+
+    const plain = await dispatcher.dispatch("token.create", { role: "agent" }, admin);
+    expect(plain.token).not.toHaveProperty("expiresAt");
+
+    const week = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: 7 * DAY_MS, role: "agent" },
+      admin,
+    );
+    expect(week.token.expiresAt).toBe(1_000 + 7 * DAY_MS);
+    const edges = [60_000, 3650 * DAY_MS];
+    for (const expiresInMs of edges) {
+      const edge = await dispatcher.dispatch(
+        "token.create",
+        { expiresInMs, label: `edge-${expiresInMs}`, role: "operator" },
+        admin,
+      );
+      expect(edge.token.expiresAt).toBe(1_000 + expiresInMs);
+    }
+
+    const listed = await dispatcher.dispatch("token.list", {}, admin);
+    expect(listed.tokens.map((token) => token.expiresAt)).toEqual([
+      undefined,
+      1_000 + 7 * DAY_MS,
+      1_000 + 60_000,
+      1_000 + 3650 * DAY_MS,
+    ]);
+
+    const rangeMessage = "expiresInMs must be between 1 minute and 3650 days";
+    for (const expiresInMs of [0, 59_999, 3650 * DAY_MS + 1]) {
+      await expect(
+        dispatcher.dispatch("token.create", { expiresInMs, role: "agent" }, admin),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: rangeMessage,
+      });
+    }
+    await expect(
+      dispatcher.dispatch("token.create", { expiresInMs: DAY_MS, role: "worker" }, admin),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("A worker join token cannot expire"),
+    });
+    expect(await tokens.list()).toHaveLength(4);
   });
 
   it("revoking an unknown token id returns revoked: false rather than throwing", async () => {

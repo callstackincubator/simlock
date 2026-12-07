@@ -1,16 +1,16 @@
 import { join } from "node:path";
 
+import type { Filesystem } from "../ports/filesystem/index.js";
 import {
-  type Filesystem,
   inTransaction,
   isLockError,
-  type Logger,
   passesQuickCheck,
   type SqliteDatabase,
   type SqliteOpener,
   type SqliteSchemaOwner,
   SqliteUnavailableError,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export const STATE_DB_NAME = "state.db";

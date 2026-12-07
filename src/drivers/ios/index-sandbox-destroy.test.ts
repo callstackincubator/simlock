@@ -2,11 +2,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  FakeProcessSupervisor,
-  FakeProcessTable,
-  ScriptedProcessRunner,
-} from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeProcessSupervisor, FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   deviceFolder,
   done,

@@ -6,20 +6,17 @@ import { agentDeviceModule } from "../agent-device/definition.js";
 import { agentDeviceModuleWith, FakeAgentDeviceHealth } from "../agent-device/testing.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
-import {
-  FakeClock,
-  FakeDirectoryAccessReader,
-  FakeHostInfo,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { FakeTcpProbe } from "../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
-import { pollUntil, runningDaemons, stopDaemons, temporaryDirectories } from "./test-main.js";
+import { pollUntil, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);

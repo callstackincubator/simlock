@@ -33,6 +33,8 @@ import {
   runningCommand,
   first,
   restarted,
+  dropUplink,
+  untilConnected,
 } from "./test-gateway.js";
 import {
   notYoursOnGateway,
@@ -86,22 +88,6 @@ async function expectUnreachableEverywhere(rig: Rig, n: number): Promise<void> {
   await expectUnreachablePlain(
     await send(rig, "/upload/preflight", { body: "{}", headers: leased(n) }),
   );
-}
-
-// why: the gateway closes the worker's socket as a network drop does; the worker redials only when its clock moves.
-async function dropUplink(rig: Rig, member: Member): Promise<void> {
-  const view = await viewOf(rig, member.label);
-  expect(view?.id).toBeDefined();
-  await rig.uplinks.closeWorkerLink(view?.id as string);
-  await vi.waitFor(
-    async () => expect((await viewOf(rig, member.label))?.connection).toBe("disconnected"),
-    { timeout: 10_000 },
-  );
-}
-
-async function untilConnected(rig: Rig, member: Member): Promise<void> {
-  await advance(rig, 2_000, 500);
-  await untilRead(rig, member);
 }
 
 async function commandWorks(rig: Rig, member: Member, n: number): Promise<void> {
@@ -376,7 +362,7 @@ describe(
 
       await restarted(rig, member, 1);
       const released = await envelopeOf(await release(rig, 1));
-      expect(released.result).toMatchObject({ ok: true, released: true });
+      expect(released.result).toMatchObject({ data: { released: true }, ok: true });
       expect(await fleetLeases(rig)).toEqual([]);
     });
 

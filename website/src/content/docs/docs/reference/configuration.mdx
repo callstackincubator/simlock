@@ -30,9 +30,11 @@ simlock config set lease.maxTtlMs 7200000
 Updated lease.maxTtlMs in /Users/alex/.simlock/config.json; takes effect on daemon restart.
 ```
 
+`GET /v1/settings` reads every key below with its running, saved and default value, and `PATCH /v1/settings` changes one or more; see [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http) and [Change settings over HTTP](/simlock/docs/worker/change-a-setting#change-settings-over-http).
+
 How to change a setting, with examples: [Change a setting](/simlock/docs/worker/change-a-setting). Add `--gateway` to work on the gateway's file: `simlock --gateway config set gateway.routing warm-then-free`.
 
-- **Changes take effect on the next daemon restart.** Run `simlock daemon stop`, then
+- **Changes take effect on the next daemon restart,** except `idle.shutdownAfterMs`, `idle.deleteAfterMs` and `diskPressure.freeBytesThreshold`, which apply as they are saved (`applied now.`). Run `simlock daemon stop`, then
   `simlock daemon start` (or `simlock --gateway daemon stop` and `simlock --gateway daemon start`).
 - `config set` parses the value as JSON when it can (`true`, `4`, `["iPhone 16"]`, an object) and
   stores it as a string otherwise.
@@ -69,6 +71,7 @@ ignores it, so you can copy one file between a worker and a gateway.
 | `lease.endedIdRetentionMs`              | positive number                        | `86400000` (24 h)  | How long a lease ID a caller chose is refused with `LEASE_ENDED` after its lease ended, counted from the end. A worker keeps its own leases' IDs, a gateway those its workers reported. A gateway forgets an end it never saw. | Both       |
 | `lease.maxRequestRecords`  | positive integer                       | `10000`            | Most lease-request records kept. Over it, the oldest finished record is dropped; a waiting request never is.                                                        | Both       |
 | `lease.endWaitMs`          | positive number, at most `2147483647`  | `600000` (10 min)  | How long the clean-up after a lease waits for add-ons (such as agent-device) to finish with the device. Stopping the daemon and `simlock nuke` do not wait.             | Worker     |
+| `lease.idleAfterMs`        | `0`, or `60000` to `2147483647`        | `0` (off)          | How long a lease's device may go unused before the worker ends the lease with reason `idle`, whatever its holder renews. `0` leaves the limit off. See [Leases](/docs/concepts/leases/). | Worker     |
 
 On a fleet lease the gateway's `lease.defaultTtlMs` and `lease.maxTtlMs` decide the length, and the
 worker's own cap still applies. Keep the gateway's `lease.maxTtlMs` at or below every worker's; the
@@ -119,10 +122,10 @@ you set. If you raise `ios.maxDevices`, raise `ios.maxRunning` and `limits.maxRu
 
 | Key                                          | Type                    | Default                                  | Meaning                                                                                                                       | Applies to |
 | -------------------------------------------- | ----------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `warmPool.enabled`                           | boolean                 | `true`                                   | Keep ready as many of each kind leased in the last 24 hours as were leased at once. `false` keeps nothing warm and shuts every idle running device down. | Worker     |
+| `warmPool.enabled`                           | boolean                 | `false`                                  | Deprecated: a later release removes the warm pool. Off by default. `true` keeps ready as many of each kind leased in the last 24 hours as were leased at once, and keeps `targets` booted. `false` keeps nothing warm and shuts every idle running device down. | Worker     |
 | `warmPool.learn`                             | boolean                 | `true`                                   | Keep the kinds leased in the last 24 hours warm, beside `targets`. `false` keeps only `targets` warm. | Worker     |
 | `warmPool.baselineLearnAfter`                | positive integer        | `3`                                      | Leases of a baseline within 24 hours before the warm pool learns it and keeps it booted. A baseline is warmed as its newest version. Other kinds are learned on their first lease. | Worker     |
-| `warmPool.targets`                           | list of targets (below) | `[]`                                     | Kinds of device kept booted, clean and unleased ahead of demand. At most 256 entries.                                          | Worker     |
+| `warmPool.targets`                           | list of targets (below) | `[]`                                     | Kinds of device kept booted, clean and unleased ahead of demand. At most 256 entries. Needs `warmPool.enabled: true`: without it the targets are ignored and the daemon logs a warning at start. | Worker     |
 | `warmPool.reserveRunning.ios`                | non-negative integer    | `0`                                      | iOS running slots idle warm devices may not fill, so an unexpected request boots at once.                                    | Worker     |
 | `warmPool.reserveRunning.android`            | non-negative integer    | `0`                                      | The same for Android.                                                                                                         | Worker     |
 | `warmPool.maxConcurrentBoots`                | positive integer        | CPU count ÷ 4, rounded down, at least 1  | Most device boots and creations in flight at once, for queued requests and targets together.                                 | Worker     |
@@ -147,6 +150,7 @@ Any other field in a target stops the daemon from starting. A target never downl
 ```json title="~/.simlock/config.json"
 {
   "warmPool": {
+    "enabled": true,
     "targets": [
       { "platform": "ios", "model": "iPhone 16", "osVersion": ">=18", "count": 2 },
       { "platform": "android", "model": "Pixel 8", "count": 1 }
@@ -234,8 +238,6 @@ The warm pool never downloads. A gateway never asks a worker to download for a l
 | `android.emulator.cores`           | positive integer                   | unset (the profile's own count)         | CPU cores of each new Android emulator. Only new devices get the count; existing devices keep theirs. Baselines made before the change are listed stale and refused for new leases. | Worker     |
 | `drivers.ios.deviceRoot`           | absolute path                      | `~/.simlock/devices/ios`         | Folder that holds Simlock's simulators. A relative path turns iOS off; `simlock doctor` says why.          | Worker     |
 | `drivers.ios.deviceSet`            | `simlock` or `default`             | `simlock`                        | Where iOS simulators live. `simlock` keeps them in `drivers.ios.deviceRoot`; `default` keeps them in Xcode's own device set, `~/Library/Developer/CoreSimulator/Devices`. Case-sensitive. Any other value, `default` together with `drivers.ios.deviceRoot`, `ios.simulator.headless: false` with `simlock`, or a switch with simulators left from the other setting turns iOS off; `simlock doctor` says why. See [iOS device sets](/simlock/docs/concepts/ios-device-sets). | Worker     |
-| `drivers.ios.screenCaptureCommand` | path                               | the program installed with Simlock | Program that captures a simulator's screen for streaming. Leave it unset unless you replace that program. | Worker     |
-| `drivers.ios.deviceCaptureCommand` | path                               | the program installed with Simlock | Program that captures a physical iPhone's screen for streaming. Leave it unset unless you replace that program. | Worker     |
 | `drivers.android.deviceRoot`       | absolute path                      | `~/.simlock/devices/android`     | Folder that holds Simlock's emulators. A relative path turns Android off; `simlock doctor` says why.       | Worker     |
 | `drivers.android.adbServerPort`    | TCP port number                    | `5038`                           | Port of the adb server Simlock runs for its emulators, kept apart from your own adb on `5037`. Not `5037`. If something else holds the port, Android does not start. | Worker     |
 | `exec.timeoutMs`                   | positive number                    | `600000` (10 min)                | How long one command run on a device through `simlock simctl` or `simlock adb` from a gateway or over HTTP may take before it is stopped with `EXEC_TIMEOUT`. | Worker     |

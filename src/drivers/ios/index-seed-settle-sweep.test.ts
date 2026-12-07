@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import { deviceRoot, driverData, plantManagedDevice, simctl } from "./test-slim.js";
 import {
@@ -7,11 +9,13 @@ import {
   listFixture,
   listInvocation,
   logsRoot,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
   spec,
   throwawaySeedSteps,
+  copyCreate,
 } from "./test-index.js";
 
 const lineage = ["AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"];
@@ -102,7 +106,7 @@ describe("IosSimctlDriver settle leftovers", () => {
       listed,
       ...throwawaySeedSteps(),
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
       },
     ]);
@@ -112,6 +116,7 @@ describe("IosSimctlDriver settle leftovers", () => {
     await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
     const clock = new FakeClock(360_000);
     const driver = await createDriver(runner, clock, filesystem, database);
+    await plantLanguageSettings(filesystem);
 
     await expect(
       driver.provision(spec),

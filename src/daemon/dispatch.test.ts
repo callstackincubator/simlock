@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, JsonLinesLogger, MemoryLogSink, type LogLevel } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, type LogLevel } from "../ports/logging/index.js";
 import {
   DispatchError,
   runDispatch,

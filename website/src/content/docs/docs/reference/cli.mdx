@@ -81,13 +81,13 @@ With a farm URL (`--url`, else `SIMLOCK_URL`; an empty `SIMLOCK_URL` counts as u
 
 `--local` or `--gateway` beats `SIMLOCK_URL`, so a variable left in a shell does not stop you from reaching this machine's daemon.
 
-These commands act on this machine and exit 2 in remote mode, with `` `simlock <command>` acts on this machine; it does not run with --url or SIMLOCK_URL. Run it on the daemon's machine, or unset SIMLOCK_URL. ``: `daemon start`, `daemon stop`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup`.
+These commands act on this machine and exit 2 in remote mode, with `` `simlock <command>` acts on this machine; it does not run with --url or SIMLOCK_URL. Run it on the daemon's machine, or unset SIMLOCK_URL. ``: `daemon start`, `daemon stop`, `daemon restart`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup`.
 
 A few commands differ in remote mode:
 
 - `simlock simctl` and `simlock adb` always run on the lease's worker, as `device.exec`, also when the farm is a standalone worker. A path in their arguments names a file on the worker; [`simlock files put`](#simlock-files) uploads one.
 - Without `--lease`, `simctl`, `adb` and `rotate` use the one lease whose requester is this command's requester: `SIMLOCK_AGENT_ID`, else the agent session's id, else this process. Another requester's lease on the same token is never picked. With no such lease, or with several, the command is a usage error.
-- `simlock lease` whose requester is this process prints one notice saying that later commands need `SIMLOCK_AGENT_ID` or `--lease`.
+- `simlock lease` whose requester is this process prints one notice saying that later commands need `SIMLOCK_AGENT_ID` or `--lease`. On a worker with the idle limit on, it prints a second one: a local `simctl` or `adb` does not count as use of that lease; set `SIMLOCK_AGENT_ID` or pass `--agent-id` for it to count.
 - `events --since` replays the farm's history; it never reads this machine's `history.db`.
 - `baseline list` and `baseline remove` follow the farm's mode, a worker or a gateway, not this machine's folder.
 
@@ -156,7 +156,7 @@ On a slim iOS simulator the command also prints one `notice` line on stderr, aft
 Without `--detach`, the command renews the lease every third of its TTL and releases it on `SIGINT`, `SIGTERM`, or when the watched process exits. It exits:
 
 - 0 after it released the lease on request. The same signal or exit while the request still waits in the queue cancels the request and exits 0, with nothing printed on stdout.
-- 14 when the daemon ended the lease first (TTL expiry, an operator's `release`, or a device that could not be recovered). A `lease-lost` line on stderr says why.
+- 14 when the daemon ended the lease first (TTL expiry, no use for `lease.idleAfterMs`, an operator's `release`, or a device that could not be recovered). A `lease-lost` line on stderr says why.
 - 1 with `DAEMON_CONNECTION_LOST` when the connection to the daemon on this machine dropped. The lease is not released and stays yours until its deadline; the stderr line names it. With `--url` the command reconnects instead, as [Remote mode](#remote-mode) says.
 
 ### simlock lease renew
@@ -173,6 +173,26 @@ simlock lease renew <lease-id> [--ttl <duration>]
 | `--ttl <duration>` | The new TTL, up to `lease.maxTtlMs`. | The TTL the lease was granted with |
 
 Prints the renewed lease as one JSON line.
+
+### simlock lease handover
+
+Make a credential for one lease that you can give to an agent you do not fully trust. Only the lease's owner, or an operator, can make one. Make it after the lease is granted: the grant never carries a secret.
+
+```text
+simlock lease handover <lease-id>
+```
+
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `<lease-id>` | The lease to hand over. Required. | — |
+
+Prints one JSON line with the secret, shown once, and the handover:
+
+```json
+{"secret":"slk_c3…","handover":{"id":"hov_77","leaseId":"lse_4b2e","createdAt":1790000000000}}
+```
+
+Give the secret to the agent as its `SIMLOCK_TOKEN`, with `--url` for a farm. With it the agent can read, renew, release and rotate that one lease, and use its screen stream, input, tunnels and files. It is refused `exec`, every other lease, new leases, another handover and every admin command. It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. You can make more than one for a lease, and each is its own. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
 
 ## simlock release
 
@@ -415,6 +435,8 @@ A lease that carries a run id (`simlock lease --run`) shows it on its line: `Lea
 
 A lease that carries a label (`simlock lease --label`) shows it after the run id: `Lease <id>: <requester> on <worker>, run <run id>, label <label> since …`. `--json` carries it as the lease's `label`.
 
+A lease line ends with the lease's use, after `last renewed <ms>`: `, last used <ms>` once the device has been used since the grant or the worker's start, `, in use` while a use runs, and `, idle end <ms>` when the idle limit is counting down. A lease nobody has used yet has `idle end` alone, and with `lease.idleAfterMs` at `0` the line has no `in use` and no `idle end`, only `last used` once the device has been used. The times are milliseconds since the epoch, like `since` and `last renewed`. `--json` and `simlock list --leases` carry them as `lastUsedAt`, `inUse` and `idleDeadline`.
+
 ```text
 simlock status [--json]
 ```
@@ -475,7 +497,7 @@ The CSV holds at most the newest requests of the window up to a fixed limit; whe
 
 ## simlock whoami
 
-Show the identity your connection has: principal, name, role (`admin` or `agent`) and how it was resolved (`token`, `proxy`, `socket` or `uplink`). See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
+Show the identity your connection has: principal, name, role (`admin` or `agent`) and how it was resolved (`token`, `proxy`, `handover`, `socket` or `uplink`). See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
 
 ```text
 simlock whoami [--json]
@@ -487,11 +509,12 @@ simlock whoami [--json]
 
 ## simlock daemon
 
-Start, stop and inspect the daemon. See [Start, stop and update the daemon](/simlock/docs/worker/daemon).
+Start, stop, restart and inspect the daemon. See [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 
 ```text
 simlock daemon start [--json]
 simlock daemon stop [--json]
+simlock daemon restart [--json]
 simlock daemon status [--json]
 simlock daemon logs [--follow | --json]
 simlock daemon install [--json]
@@ -502,6 +525,7 @@ simlock daemon uninstall [--json]
 | --- | --- |
 | `start` | Start the daemon if it is not running, wait until it has finished starting (up to 90 seconds), and print `Daemon running` with the console address. A start that fails (for example, the HTTP port is taken) exits 1 with `DAEMON_STARTUP_FAILED` and the daemon's own error; a daemon still starting after the wait is left running and reported as such. `simlock --gateway daemon start` creates the gateway on first run. |
 | `stop` | Ask the daemon to stop, wait until it has exited (up to 300 s, then `SERVICE_FAILED`) and print `Daemon stopping`. With no daemon running it prints `Daemon not running` and exits 0. Before it exits the daemon shuts down every idle device it booted; leased devices keep running. Needs the admin role. Never starts a daemon. |
+| `restart` | Ask the running daemon to restart: it hands the restart to the updater, which stops it and starts it again with no install, and leases are kept. Prints `Daemon restarting` as soon as the daemon answers, not when it is back; run `simlock daemon status` for that. With no daemon running it prints `Daemon not running` and exits 0, and never starts one. A daemon that does not answer within 30 seconds is `DAEMON_CONNECTION_LOST` (exit 1) and may still restart. Refused (`DAEMON_UPDATING`, exit 1) while an update runs, and refused (exit 2) while `config.json` does not load, because the daemon would stop and not come back. Needs the admin role. |
 | `status` | Print the daemon's status, or `Daemon stopped` when none is running, then one `Service:` line: `not installed`, `installed (launchd, <name>)`, `not loaded (launchd, <name>): commands start the daemon without it` or `broken (launchd, <name>): <path> is gone; run simlock daemon install` (`<path>, <path> are gone` for two). The manager is `launchd` on macOS, `systemd` on Linux and `task-scheduler` on Windows, where not loaded means the user has no desktop session or the task is disabled. Never starts a daemon. Exits 1 when a daemon answers but refuses the connection, with no `Service:` line. |
 | `logs` | Print the last 100 lines of `daemon.log`. |
 | `install` | macOS, Linux and Windows only. `simlock --gateway daemon install` installs the gateway's own service. A `config.json` the CLI refuses is a usage error (exit 2) before anything else, so no service is added and a running daemon keeps running. Otherwise stop a running daemon (leases are kept), add a LaunchAgent (macOS), a systemd user unit at `$XDG_CONFIG_HOME/systemd/user/<name>.service`, else `~/.config/systemd/user/<name>.service` (Linux) or a per-user logon task in Task Scheduler (Windows) for this role and start the daemon through it. Prints `Service installed: <name> (launchd)`, `(systemd)` or `(task-scheduler)`, `Daemon running` and a hint: `To start after a reboot, turn on automatic login for this user.` on macOS and Windows, `To start after a reboot without logging in, run: loginctl enable-linger <user>` on Linux. Without linger the last logout stops the user's systemd, the daemon and its emulators with it. On another platform it is a usage error: `daemon install is supported on macOS, Linux and Windows only`. |
@@ -509,7 +533,7 @@ simlock daemon uninstall [--json]
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, each plus the `service` object on macOS, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` or `{"status":"not-installed"}` plus the same `service` object. | Off |
+| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `restart` prints `{"status":"restarting"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, each plus the `service` object on macOS, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` or `{"status":"not-installed"}` plus the same `service` object. | Off |
 | `--follow` | `logs` only: keep printing new lines, across log rotations, until Ctrl-C. Cannot be combined with `--json`. | Off |
 
 ## simlock config
@@ -525,10 +549,10 @@ simlock config set <key> <value>
 | Subcommand | What it does |
 | --- | --- |
 | (none) | Print the daemon's whole effective configuration as one JSON line. `gateway.token`, every `gateway.headers` value and every alert destination's `url` and `secret` read `[redacted]`. Needs the admin role. |
-| `get <key>` | Print one value, with the same secrets redacted. `<key>` is a dotted path, such as `lease.defaultTtlMs`. A key you have not set prints its default, `drivers.*` keys included; `drivers.ios.screenCaptureCommand` and `drivers.ios.deviceCaptureCommand` print only when set, and under `drivers.ios.deviceSet: default` `drivers.ios.deviceRoot` has no value (Xcode's own set uses no device root), so asking for it is a usage error. An unknown key is a usage error. Needs the admin role. |
-| `set <key> <value>` | Write one value to `config.json` in the daemon's data folder. `<value>` is read as JSON when it parses (`900000`, `true`, `["ios"]`), else as a string. Does not contact the daemon. |
+| `get <key>` | Print one value, with the same secrets redacted. `<key>` is a dotted path, such as `lease.defaultTtlMs`. A key you have not set prints its default, `drivers.*` keys included; under `drivers.ios.deviceSet: default` `drivers.ios.deviceRoot` has no value (Xcode's own set uses no device root), so asking for it is a usage error. An unknown key is a usage error. Needs the admin role. |
+| `set <key> <value>` | Write one value to `config.json` in the daemon's data folder. `<value>` is read as JSON when it parses (`900000`, `true`, `["ios"]`), else as a string. Goes through the running daemon, which writes the file, and needs the admin role there; with no daemon running it writes the file itself and starts none. `null` is refused. |
 
-`config set` checks the whole file after the change and refuses an invalid value or an unknown key with a usage error (exit 2), leaving the file as it was. The file is written with owner-only permissions. A change takes effect the next time the daemon starts; the command prints `Updated <key> in <path>; takes effect on daemon restart.`
+`config set` checks the whole file after the change and refuses an invalid value or an unknown key with a usage error (exit 2), leaving the file as it was. The file is written with owner-only permissions. `idle.shutdownAfterMs`, `idle.deleteAfterMs` and `diskPressure.freeBytesThreshold` apply as they are saved, and the command prints `Updated <key> in <path>; applied now.`; any other key takes effect the next time the daemon starts, and the command prints `Updated <key> in <path>; takes effect on daemon restart.` A daemon that does not answer in 30 seconds fails the command with `DAEMON_CONNECTION_LOST`, exit 1; the change may still have been made.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
@@ -607,7 +631,7 @@ simlock 0.4.0 is running
 Emergency reset: end every lease, stop the simulators and emulators Simlock started, and clear the queue. Needs the admin role. See [Free disk space and reset a machine](/simlock/docs/worker/free-disk).
 
 <Aside type="danger">
-`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
+`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. On a worker whose iOS driver refused to start with `device-set-changed` or `invalid-device-set`, it also deletes the iOS simulators and seeds left in Simlock's own device set, and only that set: not Xcode's set, and not the sources set of `default`. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
 </Aside>
 
 ```text
@@ -619,6 +643,8 @@ simlock nuke [--delete-devices] [--platform <ios|android>] [--yes]
 | `--delete-devices` | Also delete every device, seed and baseline Simlock manages. | Off |
 | `--platform` | Reset one platform, `ios` or `android`: end its leases, stop its devices, and make the warm pool forget its kinds; with `--delete-devices` it also deletes its devices, seeds and baselines. The other platform is left as it is. Any other value is a usage error. | Both platforms |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
+
+It prints one JSON line with four fields: `deletedDevices`, the ids of the devices it deleted; `releasedLeaseIds`, the leases it ended; `removedBaselines`, the names of the baselines it deleted; and `deletedSeeds`, the ids of the seeds it deleted. The last two stay empty without `--delete-devices`. A seed is never in `deletedDevices`, so read `deletedSeeds` to see which seeds went.
 
 A gateway refuses `nuke` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2).
 
@@ -807,7 +833,7 @@ simlock device attached [--json]
 Create, list and revoke the tokens that agents, operators and workers use to connect. Needs the admin role. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
 
 ```text
-simlock token create --role <agent|operator|worker> [--label <text>]
+simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]
 simlock token list
 simlock token revoke <token-id>
 ```
@@ -816,9 +842,10 @@ simlock token revoke <token-id>
 | --- | --- | --- | --- |
 | `create` | `--role <agent, operator or worker>` | What the token may do. `worker` tokens let a worker join a gateway. Required. | — |
 | `create` | `--label <text>` | A name to tell the token apart in `token list`. Must not be empty. | None |
+| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent` and `operator` tokens only: a `worker` token with it is refused with `BAD_REQUEST`. | Never expires |
 | `revoke` | `<token-id>` | The ID `token list` shows. Required. | — |
 
-Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label` and `createdAt`, and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.
+Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label`, `createdAt` and, for a token made with `--expires-in`, `expiresAt` (epoch milliseconds), and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.
 
 ## simlock worker
 
@@ -880,7 +907,7 @@ Most output is JSON lines, so agents and scripts can read it.
 
 | Stream | What goes there |
 | --- | --- |
-| stdout | The command's result. JSON by default, one line, for `lease`, `lease renew`, `release`, `list`, `events`, `cleanup`, `doctor`, `nuke`, `config`, `config get`, `token`, `component`, and `worker drain`, `undrain` and `remove`. A text view by default, with `--json` for one JSON line, for `status`, `catalog`, `stats`, `whoami`, `daemon`, `worker list`, `alerts test`, `device` and `warm forget`. `list --requests`, `config set` and `lease --export-env` print text only. |
+| stdout | The command's result. JSON by default, one line, for `lease`, `lease renew`, `lease handover`, `release`, `list`, `events`, `cleanup`, `doctor`, `nuke`, `config`, `config get`, `token`, `component`, and `worker drain`, `undrain` and `remove`. A text view by default, with `--json` for one JSON line, for `status`, `catalog`, `stats`, `whoami`, `daemon`, `worker list`, `alerts test`, `device` and `warm forget`. `list --requests`, `config set` and `lease --export-env` print text only. |
 | stderr | Progress and notices as JSON lines, and the error line when a command fails. `doctor` also writes the findings you must act on here as text. |
 
 A lease in progress writes lines like these to stderr:

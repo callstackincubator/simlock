@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { LinkChannelError } from "../link/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   WORKER_ID,
   KIB,

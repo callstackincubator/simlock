@@ -45,14 +45,23 @@ function fleetPort(ctx: Context): FleetPort {
         .map((entry) => leaseFacts(ctx, entry)),
     leaseOf: (leaseId) => {
       const entry = ctx.leases.resolve(leaseId);
-      return entry === undefined ? undefined : { ownerId: entry.ownerId, workerId: entry.workerId };
+      return entry === undefined
+        ? undefined
+        : {
+            grantedAt: entry.grantedAt,
+            ownerId: entry.ownerId,
+            workerId: entry.workerId,
+            workerLeaseId: entry.workerLeaseId,
+          };
     },
     onLeaseRemoved: (listener) => {
       ctx.leases.onRemoved((entry) =>
         listener({
+          grantedAt: entry.grantedAt,
           leaseId: entry.gatewayLeaseId,
           ownerId: entry.ownerId,
           workerId: entry.workerId,
+          workerLeaseId: entry.workerLeaseId,
         }),
       );
     },
@@ -130,6 +139,10 @@ export function createGateway(ctx: Context): GatewayModule {
     ctx.clock,
     ctx.daemonConfig.lease.maxTtlMs,
   );
+  // why: a handed-over lease's attached entry is gone once the index drops the lease, with no open needed to clear it.
+  ctx.leases.onRemoved((entry) => {
+    parts.attached.forget(entry.gatewayLeaseId, entry.grantedAt);
+  });
   return {
     hooks: {
       beforeDrain: async () => {
