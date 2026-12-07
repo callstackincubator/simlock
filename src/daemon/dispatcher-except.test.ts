@@ -251,7 +251,9 @@ describe("Dispatcher: lease.request with an except list", () => {
         .replay()
         .filter((event) => event.event === "device.shutdown")
         .map((event) => event.payload),
-    ).toContainEqual({ deviceId: seededShutdown.id, initiator: "lease-engine" });
+    ).toContainEqual(
+      expect.objectContaining({ deviceId: seededShutdown.id, initiator: "lease-engine" }),
+    );
 
     const booting = await build();
     const seededShut = await seedSlimDevice(booting, "shutdown");

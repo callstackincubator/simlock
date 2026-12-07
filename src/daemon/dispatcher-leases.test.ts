@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { type Config, UnknownLeaseError } from "../core/index.js";
 import { RequestCancelledError } from "../leasing/index.js";
 import { checkedFarmUrl } from "../simlock-client/farm-url.js";

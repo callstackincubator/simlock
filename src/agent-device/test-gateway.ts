@@ -1,35 +1,32 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { DaemonServer } from "../daemon/server.js";
-import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
+import type { WebSocketUplinkListenerFactory } from "../ports/ws-uplink/index.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  type Filesystem,
-} from "../ports/index.js";
+import { workerRefreshesSettled } from "../gateway/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 
 export const runningDaemons: DaemonServer[] = [];
 const temporaryDirectories: string[] = [];
 
-afterEach(async () => {
+async function cleanUp(): Promise<void> {
   await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
   );
-});
+}
 
 export const secrets = {
   direct: "slk_test_agent_direct_on_worker",
@@ -139,6 +136,7 @@ export interface SetUpOptions {
   readonly leaseTtlCapMs?: number;
   readonly maxTtlMs?: number;
   readonly defaultTtlMs?: number;
+  readonly idleAfterMs?: number;
   readonly workers?: readonly WorkerSpec[];
 }
 
@@ -181,6 +179,10 @@ function driverFor(
 
 // fallow-ignore-next-line complexity -- one rig that starts a gateway and any number of workers over a real uplink.
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
+  // why: the gateway's and its workers' daemons and folders are cleaned when the test that set
+  // them up ends. A hook this file registered when it loads would reach only the first test file of
+  // a worker that shares it between files.
+  onTestFinished(cleanUp);
   const directory = await mkdtemp(join(tmpdir(), "sl-gw-"));
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);
@@ -201,8 +203,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const startGateway = async (port: number): Promise<DaemonServer> => {
     const started = await startDaemon({
       clock,
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         ...(options.agentDevice === "unset"
           ? {}
@@ -257,8 +258,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
     const launch = (directPort: number | undefined) =>
       startDaemon({
         clock: workerClock,
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { "agent-device": { enabled: spec.capability !== "off" } },
           capacity: { config: { maxRunning: spec.maxRunning ?? 4 }, strategy: "fixed" },
@@ -272,7 +272,11 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
                 },
               }
             : { http: { enabled: true, host: "127.0.0.1", port: directPort } }),
-          lease: { defaultTtlMs, maxTtlMs: workerMaxTtlMs },
+          lease: {
+            defaultTtlMs,
+            maxTtlMs: workerMaxTtlMs,
+            ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
+          },
         },
         dataDirectory: workerDirectory,
         deviceDataTables: fakeDeviceDataTables,
@@ -397,6 +401,8 @@ export async function advance(rig: Rig, ms: number, step = 5_000): Promise<void>
     rig.clock.advance(by);
     for (const member of rig.members) if (member.clock !== rig.clock) member.clock.advance(by);
     await sleep(15);
+    // why: a worker slower than the pause is read again on the next step, and two missed reads in a row close its link (#2143).
+    await workerRefreshesSettled(1_000);
   }
 }
 

@@ -1,6 +1,8 @@
 import { afterEach, expect, describe, it } from "vitest";
 import { RuntimeMissingError, DriverCrashError } from "../../core/index.js";
-import { ScriptedProcessRunner, FakeClock, MemoryFilesystem } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath, simctl, instanceId } from "./test-slim.js";

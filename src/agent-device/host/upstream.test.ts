@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { tokenIdentity } from "../../auth/testing.js";
 import { FakeAgentDeviceHealth } from "../testing.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";

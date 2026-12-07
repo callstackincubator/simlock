@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { testConfig } from "../core/testing.js";
 import { OPERATIONS, PUSH_SCHEMAS, platformCatalogSchema } from "./index.js";
 
 describe("operation input/output round trips", () => {
@@ -412,78 +413,19 @@ describe("operation input/output round trips", () => {
   });
 
   it("config.get: round-trips a representative config, carries a driver's own keys under ios and android as sent, and refuses a platform section whose core keys are missing or wrong", () => {
+    const loaded = testConfig();
     const config = {
-      capabilities: {},
-      mode: "worker",
-      gateway: {
-        disconnectedRetentionMs: 86_400_000,
-        execTimeoutMs: 660_000,
-        leaseRequestTimeoutMs: 300_000,
-        routing: "warm-then-free",
-        alerts: { destinations: [] },
-        admission: { command: ["bun", "policy.ts"], timeoutMs: 5_000 },
-      },
-      capacity: { strategy: "fixed", config: { maxRunning: 4 } },
-      downloads: { policy: "on-request", acceptAndroidLicenses: false, timeoutMs: 1_000 },
-      idle: { shutdownAfterMs: 1, deleteAfterMs: 2 },
-      update: { check: true },
-      warmPool: {
-        enabled: true,
-        maxConcurrentBoots: 1,
-        refillDelayMs: 0,
-        reserveRunning: { android: 0, ios: 0 },
-        targets: [],
-        quarantine: {
-          maxRetries: 1,
-          retryBackoffMs: 1,
-          retryBackoffMultiplier: 1,
-          maxRetryBackoffMs: 1,
-        },
-      },
-      devices: { autoEnroll: false, deletedRetentionMs: 1 },
-      lease: {
-        defaultTtlMs: 1,
-        maxTtlMs: 1,
-        identity: { ios: "fresh", android: "reusable" },
-        requestRetentionMs: 1,
-        endedIdRetentionMs: 1,
-        maxRequestRecords: 1,
-        maxPerRequester: 1,
-        endWaitMs: 600_000,
-        idleAfterMs: 1_800_000,
-      },
-      exec: { timeoutMs: 1 },
-      diskPressure: { freeBytesThreshold: 1 },
-      memoryPressure: {
-        clearAfterMs: 60_000,
-        enabled: true,
-        pauseNewDevices: { level: "critical", minAvailablePercent: 10 },
-        pauseWarming: { level: "warn", minAvailablePercent: 20 },
-      },
-      drivers: {},
-      eventBuffer: { capacity: 1 },
-      log: { level: "info", rotateBytes: 1 },
-      http: { enabled: false, host: "127.0.0.1", port: 4700 },
-      health: {
-        enabled: true,
-        probeIntervalMs: 1,
-        stableObservations: 1,
-        maxRecoveryAttempts: 1,
-        recoveryBackoffMs: 1,
-        maxConcurrentRecoveries: 1,
-      },
+      ...loaded,
       ios: {
-        defaultMode: "full",
-        defaultModels: {},
+        ...loaded.ios,
         slim: { bootTimeoutMs: 1 },
         simulator: { audio: false, headless: false },
         aKeyOfALaterDriver: { nested: [1, "two"] },
       },
       android: {
-        defaultModels: {},
+        ...loaded.android,
         emulator: { headless: true, gpu: "host", audio: false, bootAnimation: false },
       },
-      stalledTransition: { thresholdMultiplier: 1, minimumThresholdMs: 1 },
     };
     const output = OPERATIONS["config.get"].output;
     const parsed = output.parse(config);
@@ -526,71 +468,15 @@ describe("operation input/output round trips", () => {
       refillDelayMs: 1500.5,
     };
     const output = OPERATIONS["config.get"].output;
-    const base = {
-      capabilities: {},
-      mode: "worker",
-      gateway: {
-        disconnectedRetentionMs: 1,
-        execTimeoutMs: 1,
-        leaseRequestTimeoutMs: 1,
-        routing: "warm-then-free",
-        alerts: { destinations: [] },
-        admission: { command: ["bun", "policy.ts"], timeoutMs: 5_000 },
-      },
-      capacity: { strategy: "fixed", config: { maxRunning: 4 } },
-      downloads: { policy: "on-request", acceptAndroidLicenses: false, timeoutMs: 1 },
-      idle: { shutdownAfterMs: 1, deleteAfterMs: 2 },
-      update: { check: true },
-      devices: { autoEnroll: false, deletedRetentionMs: 1 },
-      lease: {
-        defaultTtlMs: 1,
-        maxTtlMs: 1,
-        identity: { ios: "fresh", android: "reusable" },
-        requestRetentionMs: 1,
-        endedIdRetentionMs: 1,
-        maxRequestRecords: 1,
-        maxPerRequester: 1,
-        endWaitMs: 600_000,
-        idleAfterMs: 1_800_000,
-      },
-      exec: { timeoutMs: 1 },
-      drivers: {},
-      diskPressure: { freeBytesThreshold: 1 },
-      memoryPressure: {
-        clearAfterMs: 60_000,
-        enabled: true,
-        pauseNewDevices: { level: "critical", minAvailablePercent: 10 },
-        pauseWarming: { level: "warn", minAvailablePercent: 20 },
-      },
-      eventBuffer: { capacity: 1 },
-      log: { level: "info", rotateBytes: 1 },
-      http: { enabled: false, host: "127.0.0.1", port: 4700 },
-      health: {
-        enabled: true,
-        probeIntervalMs: 1,
-        stableObservations: 1,
-        maxRecoveryAttempts: 1,
-        recoveryBackoffMs: 1,
-        maxConcurrentRecoveries: 1,
-      },
-      ios: { defaultMode: "full", defaultModels: {} },
-      android: { defaultModels: {} },
-      stalledTransition: { thresholdMultiplier: 1, minimumThresholdMs: 1 },
-    };
-    const config = (pool: object) => ({
-      ...base,
-      warmPool: {
-        enabled: true,
-        reserveRunning: { android: 0, ios: 0 },
-        quarantine: {
-          maxRetries: 1,
-          retryBackoffMs: 1,
-          retryBackoffMultiplier: 1,
-          maxRetryBackoffMs: 1,
-        },
-        ...pool,
-      },
-    });
+    const base = testConfig();
+    const {
+      baselineLearnAfter: _learnAfter,
+      maxConcurrentBoots: _boots,
+      refillDelayMs: _delay,
+      targets: _targets,
+      ...poolWithout
+    } = base.warmPool;
+    const config = (pool: object) => ({ ...base, warmPool: { ...poolWithout, ...pool } });
 
     expect(output.parse(config(warmPool)).warmPool).toMatchObject(warmPool);
     expect(() =>

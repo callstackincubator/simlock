@@ -4,7 +4,7 @@ import { RUN_ID_PATTERN, type OPERATIONS } from "../../contract/index.js";
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
 import type { Identity } from "../../auth/index.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 import {
   frontReply,
   failure,

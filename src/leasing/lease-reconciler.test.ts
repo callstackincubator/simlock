@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
 import {
   DeviceOperationClaims,
@@ -17,6 +17,7 @@ import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { LeaseReconciler } from "./lease-reconciler.js";
 import { LeaseReleaseCoordinator } from "./lease-release-coordinator.js";
+import { businessEvent } from "../test-support/events.js";
 
 async function createHarness(options: { readonly ids?: readonly string[] } = {}) {
   const clock = new FakeClock(1_000);
@@ -80,10 +81,11 @@ async function leaseOn(
     provisionDuration: 0,
     spec: { physical: false, model: "Phone", osVersion: "1", platform },
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   return harness.registry.createLease({
     deviceId: device.id,
     ownerId: `owner_${driverDeviceId}`,

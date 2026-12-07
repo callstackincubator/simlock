@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { loadTestRegistry } from "./testing.js";
 import type { VirtualDevice, LeaseRecord } from "./domain.js";
 import { FakeDriver } from "./fake-driver.js";
@@ -10,6 +11,7 @@ import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { NukeService, type NukeDeviceLifecycle, type NukeRegistryView } from "./nuke-service.js";
+import { businessEvent } from "../test-support/events.js";
 
 /** why: no settle ever runs in these tests, so holding the settler runs the work as it is. */
 const noSettler = { holdWhile: <Result>(work: () => Promise<Result>) => work() };
@@ -475,10 +477,11 @@ describe("NukeService", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device;
     }
     const android = {
@@ -505,20 +508,22 @@ describe("NukeService", () => {
       { fakeDeviceId: "ghost-shutdown-android" },
       "ghost-shutdown-android",
     );
-    await registry.transitionDevice(ghostShutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ghostShutdown.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      ghostShutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "test" }),
+    );
     const provisionedShutdown = await driver.provision(ios);
     const healthyShutdown = await register(
       ios,
       provisionedShutdown.driverData,
       provisionedShutdown.deviceId,
     );
-    await registry.transitionDevice(healthyShutdown.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: healthyShutdown.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      healthyShutdown.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: healthyShutdown.id, initiator: "test" }),
+    );
 
     await expect(service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: [],

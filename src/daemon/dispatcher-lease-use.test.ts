@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { PassthroughRefusedError, UnknownLeaseError } from "../core/index.js";
-import { ScriptedProcessRunner } from "../ports/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
@@ -132,13 +132,17 @@ describe("Dispatcher: use of a lease's device", () => {
     ).rejects.toBeInstanceOf(UnknownLeaseError);
   });
 
-  it("ends an unused lease at the default idle limit when no lease.idleAfterMs is configured", async () => {
-    const { advance, alive } = await leased(new ScriptedProcessRunner([]), 30_000, undefined, true);
+  it("grants a lease with no idleDeadline and never ends it unused when no lease.idleAfterMs is configured", async () => {
+    const { advance, alive, granted } = await leased(
+      new ScriptedProcessRunner([]),
+      30_000,
+      undefined,
+      true,
+    );
 
-    await advance(30 * MINUTE - 1);
+    expect(granted).not.toHaveProperty("idleDeadline");
+    await advance(60 * MINUTE);
     expect(alive()).toBe(true);
-    await advance(1);
-    expect(alive()).toBe(false);
   });
 
   it("answers every lease record with when the device was last used, when the idle clock ends the lease, and whether a command holds it", async () => {
@@ -191,7 +195,7 @@ describe("Dispatcher: use of a lease's device", () => {
     await offRunning.advance(0);
     for (const record of await offRunning.records()) expect(shown(record)).toEqual({});
   });
-  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed, nor another principal's lease of the same requester id", async () => {
+  it("a local passthrough holds the requester's leases until the connection closes, and holds none for a connection already closed", async () => {
     const runner = new ScriptedProcessRunner([]);
     const built = await buildDispatcher({
       capacity: {
@@ -261,12 +265,11 @@ describe("Dispatcher: use of a lease's device", () => {
     await pass(connection, { requesterId: "agent-a" });
 
     await advance(45 * MINUTE);
-    expect(aliveIds()).toEqual([ios, android]);
-    expect(aliveIds()).not.toContain(operators);
+    expect(aliveIds()).toEqual([ios, android, operators]);
 
     connection.abort();
     await advance(IDLE_LIMIT - 1);
-    expect(aliveIds()).toEqual([ios, android]);
+    expect(aliveIds()).toEqual([ios, android, operators]);
     await advance(1);
     expect(aliveIds()).toEqual([]);
 

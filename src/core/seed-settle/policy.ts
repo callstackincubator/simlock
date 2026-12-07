@@ -1,7 +1,10 @@
 import type { Platform } from "../domain.js";
 
 export const CHECK_INTERVAL_MS = 5 * 60_000;
-export const QUIET_MS = 5 * 60_000;
+/** why: ADR 0107 §1: a lease's boot or a deleted device leaves the host busy for a short while; this long after the last one the worker counts as quiet. */
+const QUIET_AFTER_ACTIVITY_MS = 60_000;
+/** why: ADR 0107 §1: a device that booted this recently is still settling itself, and a settle beside it would compete with it. */
+const QUIET_AFTER_BOOT_MS = 5 * 60_000;
 
 export interface SettleCandidate {
   readonly platform: Platform;
@@ -23,7 +26,10 @@ export interface SettleView {
   readonly operator: readonly OperatorWait[];
   readonly running: boolean;
   readonly underWay: number;
-  readonly lastReleasedAt?: number;
+  /** why: the later of the moment boot activity last dropped to zero and the moment a virtual device last left the registry. */
+  readonly lastActivityAt?: number;
+  /** why: when each virtual device that exists now booted, for the devices the settler saw boot. */
+  readonly bootedAt: readonly number[];
   readonly now: number;
   readonly pressure: "none" | "warming-paused" | "new-devices-paused";
   readonly diskFreeBytes: number;
@@ -69,9 +75,7 @@ export function nextSettle(view: SettleView): SettleDecision {
     };
   }
   if (view.underWay > 0) return { kind: "wait", reason: "busy" };
-  if (view.lastReleasedAt !== undefined && view.now - view.lastReleasedAt < QUIET_MS) {
-    return { kind: "wait", reason: "quiet" };
-  }
+  if (quietAt(view) > view.now) return { kind: "wait", reason: "quiet" };
   let best: SettleCandidate | undefined;
   for (const candidate of view.candidates) {
     if (candidate.failedUntil !== undefined && candidate.failedUntil > view.now) continue;
@@ -79,6 +83,13 @@ export function nextSettle(view: SettleView): SettleDecision {
   }
   if (best === undefined) return { kind: "wait", reason: "no-candidate" };
   return { kind: "settle", operator: false, platform: best.platform, sourceId: best.sourceId };
+}
+
+/** why: ADR 0107 §1: the earliest moment the quiet rule passes, so the settler arms its next check for it. */
+export function quietAt(view: Pick<SettleView, "lastActivityAt" | "bootedAt">): number {
+  let at = view.lastActivityAt === undefined ? 0 : view.lastActivityAt + QUIET_AFTER_ACTIVITY_MS;
+  for (const booted of view.bootedAt) at = Math.max(at, booted + QUIET_AFTER_BOOT_MS);
+  return at;
 }
 
 function closedGate(

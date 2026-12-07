@@ -63,7 +63,8 @@ export default {
       to: {
         couldNotResolve: true,
         path: "(^|/)dist/",
-        pathNot: "(^|/)dist/[^/]+/index\\.js$",
+        // why: a component index sits one directory under dist/, and a ports family's two; one regex for both is refused as unsafe.
+        pathNot: ["(^|/)dist/[^/]+/index\\.js$", "(^|/)dist/ports/[^/]+/index\\.js$"],
       },
     },
     {
@@ -96,7 +97,7 @@ export default {
     {
       name: "link-imports-port-types-only",
       comment:
-        "the link imports only the types of src/ports/, because a value from the ports barrel pulls in every Node adapter",
+        "the link imports only the types of src/ports/, because a value from a ports family pulls in its Node adapters",
       severity: "error",
       from: { path: "^src/link/", pathNot: linkTestFile },
       to: { path: "^src/ports/", dependencyTypesNot: ["type-only"] },

@@ -6,7 +6,8 @@ import {
   upgradeRequired,
   type WorkerContext,
 } from "../modules/index.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { createGatewayInputLink, type GatewayInputLinkOptions } from "./gateway-link.js";
 import { createWorkerInputLink, type InputRegistry } from "./worker-link.js";
 

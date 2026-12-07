@@ -1,8 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { VirtualDevice, WaitingDemand } from "../domain.js";
 import { WARM_POOL_TICK_MS } from "./converger.js";
-import { device, harness, minute, neverLeased, now, waiter } from "./test-fixtures.js";
+import {
+  device,
+  harness,
+  minute,
+  neverLeased,
+  now,
+  waiter,
+  openLearnedState,
+} from "./test-fixtures.js";
 import { iphone17, kind, ofKind, held, flush } from "./test-converger.js";
+import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger part directly.
 describe("warm pool targets", () => {
@@ -286,7 +297,11 @@ describe("warm pool targets", () => {
     await rig.pool.settle();
     expect(rig.provisionCalls).toHaveLength(1);
 
-    rig.eventBus.emit("device.shutdown", { deviceId: "d", initiator: "test" }, "test");
+    rig.eventBus.emit(
+      "device.shutdown",
+      eventPayload("device.shutdown", { deviceId: "d", initiator: "test" }),
+      "test",
+    );
     await rig.pool.settle();
     rig.clock.advance(WARM_POOL_TICK_MS);
     await rig.pool.settle();

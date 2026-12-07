@@ -20,7 +20,7 @@ import {
 } from "../contract/index.js";
 import { DispatchError } from "../daemon/dispatch.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   isUplinkLost,
   liveClient,

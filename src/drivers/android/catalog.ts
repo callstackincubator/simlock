@@ -7,7 +7,9 @@ import {
   type ExactDeviceRequest,
   type VirtualSpec,
 } from "../../core/index.js";
-import { type Clock, type Filesystem, type ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import type { SystemImage } from "./data.js";
 import {
   AvdmanagerDeviceList,

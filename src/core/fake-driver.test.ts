@@ -9,7 +9,7 @@ import {
 import { FakeDriver, FakeDriverUnknownDeviceError } from "./fake-driver.js";
 import * as publicIndex from "./index.js";
 import * as testing from "./testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 
 const VIRTUAL_DEVICE = {
   address: "",

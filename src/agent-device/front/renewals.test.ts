@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { tokenIdentity } from "../../auth/testing.js";
 import type { Identity } from "../../auth/index.js";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { HttpApiError } from "../../http/errors.js";
 import { AttachedMap } from "./attached-map.js";
 import type { FrontContext } from "./context.js";

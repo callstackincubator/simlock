@@ -33,21 +33,22 @@ import {
   iosDriverConfig,
   iosPrerequisites,
 } from "../drivers/ios/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  type IdGenerator,
-  type Logger,
   NodeBytePipeLauncher,
-  NodeSqliteOpener,
-  NodeTcpListenerFactory,
-  NodeTcpStreamConnector,
-  type ProcessRunner,
   type ProcessTable,
   type ProcessSupervisor,
+} from "../ports/supervision/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js";
+import {
+  NodeTcpListenerFactory,
+  NodeTcpStreamConnector,
   type TcpProbe,
-  type SqliteDatabase,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
 import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
 
 // why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
+import { describe, expect, it, vi } from "vitest";
 import { FakeAgentDevice } from "./testing.js";
 import { track } from "./test-edge.js";
 import { scope, type Envelope, sleep, hex } from "./test-support.js";
@@ -25,6 +28,16 @@ describe("FakeAgentDevice as agent-device behaves", () => {
         method: "POST",
       }),
     );
+  }
+
+  // why: a timer turn before each full collection lets the job that made a request's signal end, so nothing but the request keeps it.
+  async function collectGarbage(): Promise<void> {
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    for (let round = 0; round < 3; round += 1) {
+      await sleep(10);
+      gc();
+    }
   }
 
   const allocation = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -114,4 +127,53 @@ describe("FakeAgentDevice as agent-device behaves", () => {
       await codeOf(await call(fake, "agent_device.lease.allocate", allocation(3))),
     ).toBeUndefined();
   });
+  it.each([
+    {
+      arm: (fake: FakeAgentDevice) => fake.scriptAllocates("hang"),
+      method: "agent_device.lease.allocate",
+    },
+    {
+      arm: (fake: FakeAgentDevice) => fake.hangNextRelease(),
+      method: "agent_device.lease.release",
+    },
+  ])(
+    "rejects a hung $method once its caller aborts, after a garbage collection while it hangs",
+    async ({ arm, method }) => {
+      const fake = new FakeAgentDevice();
+      arm(fake);
+      const caller = new AbortController();
+      let outcome: string = "pending";
+      // why: the test keeps no reference to the request, as the edge keeps none once it has handed the request to fetch.
+      void fake
+        .fetch(
+          new Request(`${fake.baseUrl}/rpc`, {
+            body: JSON.stringify({
+              id: 1,
+              jsonrpc: "2.0",
+              method,
+              params: { ...allocation(1), tenantId: "tok_a" },
+            }),
+            headers: { authorization: `Bearer ${fake.token}`, "content-type": "application/json" },
+            method: "POST",
+            signal: caller.signal,
+          }),
+        )
+        .then(
+          () => {
+            outcome = "answered";
+          },
+          (error: unknown) => {
+            outcome = `rejected: ${(error as Error).message}`;
+          },
+        );
+      // why: a hung request is one that has not answered after real time has passed; no event marks it.
+      await sleep(20);
+      expect(outcome).toBe("pending");
+
+      await collectGarbage();
+      caller.abort();
+
+      await vi.waitFor(() => expect(outcome).toBe("rejected: aborted"));
+    },
+  );
 });

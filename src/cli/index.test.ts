@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { SimlockError } from "../contract/index.js";
 import type { DoctorReport, LeaseGrant, SimlockAdminClient } from "../simlock-client/client.js";
 import type { ToolOutcome } from "../instructions/index.js";
@@ -571,6 +571,55 @@ describe("CLI: exit codes", () => {
     expect(output.stdout).toBe("");
     expect(output.stderr).toContain(detachedGrant.lease.id);
     expect(output.stderr).toContain("no environment");
+  });
+
+  it("a local lease taken under a process requester with the idle limit on prints a notice that a local simctl or adb will not count as use", async () => {
+    const lease = async (
+      args: readonly string[],
+      options: {
+        readonly requesterIsProcess: boolean;
+        readonly idleDeadline?: number;
+        readonly gateway?: true;
+      },
+    ) => {
+      const output = outputCapture();
+      const grant: LeaseGrant = {
+        ...detachedGrant,
+        lease: { ...detachedGrant.lease, idleDeadline: options.idleDeadline },
+      };
+      await runCli(
+        ["lease", "--platform", "ios", "--detach", ...args],
+        output.environmentWith({
+          connectAdmin: async () => fakeClient({ requestLease: () => Promise.resolve(grant) }),
+          requesterIsProcess: options.requesterIsProcess,
+          ...(options.gateway === undefined
+            ? {}
+            : {
+                daemonHome: {
+                  role: "gateway",
+                  dataDirectory: "/simlock/gateway",
+                  gatewayPresent: true,
+                } as const,
+              }),
+        }),
+      );
+      return output.stderr.split("\n").filter((line) => line.includes("SIMLOCK_AGENT_ID"));
+    };
+
+    expect(await lease([], { idleDeadline: 1_800_000, requesterIsProcess: true })).toEqual([
+      JSON.stringify({
+        notice:
+          "no SIMLOCK_AGENT_ID or agent session: a local simlock simctl or simlock adb will not count as use of this lease, and the idle limit ends it when nothing else uses it; set SIMLOCK_AGENT_ID, or pass --agent-id, for it to count",
+      }),
+    ]);
+    expect(await lease([], { requesterIsProcess: true })).toEqual([]);
+    expect(
+      await lease([], { idleDeadline: 1_800_000, requesterIsProcess: true, gateway: true }),
+    ).toEqual([]);
+    expect(await lease([], { idleDeadline: 1_800_000, requesterIsProcess: false })).toEqual([]);
+    expect(
+      await lease(["--agent-id", "x"], { idleDeadline: 1_800_000, requesterIsProcess: true }),
+    ).toEqual([]);
   });
 
   it("fails loudly rather than exporting a key that would change what eval runs", async () => {

@@ -138,7 +138,7 @@ describe("test lanes (package.json)", () => {
     const config = readFileSync(join(REPO_ROOT, "vitest.config.ts"), "utf8");
     const mutate = readFileSync(join(REPO_ROOT, "vitest.mutate.config.ts"), "utf8");
     const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
-    const unitProject = /name:\s*"unit"[\s\S]*?name:\s*"(?:timing|e2e)"/.exec(config)?.[0] ?? "";
+    const unitProject = readFileSync(join(REPO_ROOT, "vitest.unit.config.ts"), "utf8");
     const timingProject = /name:\s*"timing"[\s\S]*?(?:name:\s*"e2e"|$)/.exec(config)?.[0] ?? "";
     const quality = /\n {2}quality:[\s\S]*$/.exec(ci)?.[0] ?? "";
 
@@ -149,6 +149,19 @@ describe("test lanes (package.json)", () => {
     expect(script("test:timing")).toContain("--project timing");
     expect(script("test")).toContain("test:timing");
     expect(quality).toMatch(/needs:\s*\[[^\]]*\btiming\b/);
+  });
+
+  it("test:changed runs through the machine's test queue, as node on vitest's own file, which Windows can start where it cannot start a shim", () => {
+    const [node, queue, program, vitest] = script("test:changed").split(" ");
+
+    expect([node, queue, program, vitest]).toEqual([
+      "node",
+      "scripts/test-queue.mjs",
+      "node",
+      "node_modules/vitest/vitest.mjs",
+    ]);
+    expect(existsSync(join(REPO_ROOT, "scripts/test-queue.mjs"))).toBe(true);
+    expect(existsSync(join(REPO_ROOT, "node_modules/vitest/vitest.mjs"))).toBe(true);
   });
 });
 
@@ -331,10 +344,9 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
 });
 
 describe("the Windows job runs every unit test file", () => {
-  it("no list of Windows-skipped files exists, `vitest.config.ts` gives the `unit` project the same excludes on every host, and `testing.md` holds no list exception", () => {
-    const config = readFileSync(join(REPO_ROOT, "vitest.config.ts"), "utf8");
+  it("no list of Windows-skipped files exists, `vitest.unit.config.ts` gives the `unit` project the same excludes on every host, and `testing.md` holds no list exception", () => {
     const testing = readFileSync(join(REPO_ROOT, "docs/internal/agent-rules/testing.md"), "utf8");
-    const unitProject = /name:\s*"unit"[\s\S]*?name:\s*"ui-dom"/.exec(config)?.[0] ?? "";
+    const unitProject = readFileSync(join(REPO_ROOT, "vitest.unit.config.ts"), "utf8");
 
     expect(unitProject).toContain("*.timing.test.ts");
     expect(existsSync(join(REPO_ROOT, "src/test-support/windows-skipped.ts"))).toBe(false);

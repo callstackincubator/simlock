@@ -1,6 +1,6 @@
 import { buildHttpSession } from "../../http/dispatcher-session.js";
 import { mapError } from "../../http/errors.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 import { dropAttachedWhenRefused, simlockIdOf, type FrontContext } from "./context.js";
 import { errorMessage } from "../../shared/index.js";
 

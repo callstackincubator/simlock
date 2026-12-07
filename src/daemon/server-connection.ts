@@ -3,7 +3,8 @@ import type { z } from "zod";
 import type { Role } from "../contract/index.js";
 import { type RequestId, serializeFrame } from "../daemon-protocol/index.js";
 import type { LinkConnection } from "../link/index.js";
-import type { IpcConnection, Logger } from "../ports/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { RelayConnection } from "./relay.js";
 
 // why: what a session connection (ADR 0081) takes from its token's identity beyond the role and principal the connection holds: `identity.get` says them.

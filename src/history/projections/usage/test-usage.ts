@@ -3,13 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { EventBus, type EventMap, type EventName } from "../../../bus/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryLogSink,
-  NodeFilesystem,
-  NodeSqliteOpener,
-} from "../../../ports/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../../ports/logging/index.js";
+import { NodeFilesystem } from "../../../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import {
   createEventHistory,
   HISTORY_DB_NAME,
@@ -24,6 +21,7 @@ import {
   type UsageReads,
   type UsageValue,
 } from "./index.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 export const MIN = 60_000;
 export const HOUR = 3_600_000;
@@ -159,46 +157,50 @@ export function row(rows: readonly RequestRow[], requestId: string): RequestRow 
   return found;
 }
 
-export const requested = (requestId: string, over: Partial<EventMap["lease.requested"]> = {}) => ({
-  requestId,
-  requestSpec: { model: "iPhone 16", platform: "ios" },
-  requester: "alice",
-  waitPolicy: "wait",
-  ...over,
-});
+export const requested = (requestId: string, over: Partial<EventMap["lease.requested"]> = {}) =>
+  eventPayload("lease.requested", {
+    requestId,
+    requestSpec: { model: "iPhone 16", platform: "ios" },
+    requester: "alice",
+    waitPolicy: "wait",
+    ...over,
+  });
 export const granted = (
   leaseId: string,
   requestId: string,
   over: Partial<EventMap["lease.granted"]> = {},
-): EventMap["lease.granted"] => ({
-  deviceId: `dev-${leaseId}`,
-  leaseId,
-  platform: "ios",
-  requestId,
-  requester: "alice",
-  source: "warm",
-  ...over,
-});
+): EventMap["lease.granted"] =>
+  eventPayload("lease.granted", {
+    deviceId: `dev-${leaseId}`,
+    leaseId,
+    platform: "ios",
+    requestId,
+    requester: "alice",
+    source: "warm",
+    ...over,
+  });
 export const released = (
   leaseId: string,
   reason: "explicit" | "killed" | "device-lost" | "idle" = "explicit",
-) => ({
-  deviceId: `dev-${leaseId}`,
-  leaseId,
-  ownerId: "alice",
-  reason,
-});
+) =>
+  eventPayload("lease.released", {
+    deviceId: `dev-${leaseId}`,
+    leaseId,
+    ownerId: "alice",
+    reason,
+  });
 export const rejected = (
   requestId: string,
   reason: EventMap["lease.rejected"]["reason"],
   over: Partial<EventMap["lease.rejected"]> = {},
-): EventMap["lease.rejected"] => ({
-  reason,
-  requestId,
-  requestSpec: { platform: "ios" },
-  requester: "alice",
-  ...over,
-});
+): EventMap["lease.rejected"] =>
+  eventPayload("lease.rejected", {
+    reason,
+    requestId,
+    requestSpec: { platform: "ios" },
+    requester: "alice",
+    ...over,
+  });
 const figures = (running: number, reserved: number, maxRunning: number) => ({
   maxRunning,
   reserved,

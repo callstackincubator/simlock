@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { DriverCrashError } from "../../core/index.js";
-import type { Filesystem, Logger } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import { readRange } from "./lineage-files.js";
 
 /** why: ADR 0104 §2: the header is 100 bytes, `bdsl` at 0, the checksum at 6 and the store's length at 12; the body the checksum covers starts after it. */

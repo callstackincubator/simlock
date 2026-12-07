@@ -12,7 +12,7 @@ import {
   relayHeadersSchema,
 } from "../contract/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
-import type { Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { DispatchError } from "./dispatch.js";
 import { errorMessage } from "../shared/index.js";
 

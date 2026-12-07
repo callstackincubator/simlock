@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { seedHistory } from "../history/testing.js";
 import { start, stopDaemons, writeModule } from "./test-main.js";
 import { temporaryDirectories } from "./test-server.js";
-import { resolveDaemonSocketPath } from "../ports/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 
 afterEach(stopDaemons);
 

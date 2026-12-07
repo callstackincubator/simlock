@@ -26,7 +26,7 @@ async function idleDeadline(member: Member, n: number): Promise<number | undefin
 
 describe("agent-device commands relayed from a gateway and the worker's idle clock", () => {
   it("a relayed agent-device command restarts the worker's idle clock", async () => {
-    const rig = await setUp({ workers: [{ label: "w1" }] });
+    const rig = await setUp({ idleAfterMs: idleLimitMs, workers: [{ label: "w1" }] });
     await grantedOnGateway(rig, 1, { ttlMs: idleLimitMs });
 
     await advance(rig, 20 * MINUTE, MINUTE);
@@ -46,7 +46,7 @@ const idleMessage =
 
 describe("a relayed agent-device command on a lease that ended idle", () => {
   it("answers the idle message and forwards nothing", async () => {
-    const rig = await setUp({ workers: [{ label: "w1" }] });
+    const rig = await setUp({ idleAfterMs: idleLimitMs, workers: [{ label: "w1" }] });
     await grantedOnGateway(rig, 1, { ttlMs: idleLimitMs });
     for (let minutes = 0; minutes < 30; minutes += 10) {
       await advance(rig, 10 * MINUTE);

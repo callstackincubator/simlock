@@ -4,7 +4,7 @@ import type { Driver, DriverRefusalReason } from "./driver.js";
 import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
 import type { SerializedDecision } from "./serialized-decision.js";
 import { NoDriverError } from "./driver-catalog.js";
-import type { Clock, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export type DeviceNotEnrollableReason =

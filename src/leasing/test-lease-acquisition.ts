@@ -1,5 +1,8 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
 import {
   CapacityCoordinator,
@@ -39,6 +42,7 @@ import { LeaseRequestBook } from "./lease-request-book.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { WaitQueue } from "./wait-queue.js";
 import { errorMessage } from "../shared/index.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;
 export const request = {
@@ -178,12 +182,12 @@ export async function createHarness(
     onTimeout: (waiter) => {
       bus.emit(
         "lease.rejected",
-        {
+        eventPayload("lease.rejected", {
           requestId: waiter.id,
           requester: waiter.options.requesterId,
           requestSpec: waiter.request,
           reason: "timeout",
-        },
+        }),
         "wait-queue",
       );
       coordinator?.kick();
@@ -273,7 +277,7 @@ export async function seedReady(
   return harness.registry.transitionDevice(
     provisioned.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: provisioned.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: provisioned.id }),
     readyTransitionUpdate(ready),
   );
 }
@@ -296,10 +300,11 @@ export async function seedShutdown(
     deviceId: ready.driverDeviceId,
     driverData: ready.driverData,
   });
-  return harness.registry.transitionDevice(ready.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: ready.id, initiator: "test" },
-  });
+  return harness.registry.transitionDevice(
+    ready.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+  );
 }
 
 export function installs(driver: FakeDriver): readonly unknown[] {

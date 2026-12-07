@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
-import { NodeFilesystem } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { agentAuth, buildHarness, operatorAuth, otherAgentAuth } from "./test-app.js";
 import { makeLease, sequenceIdGenerator } from "./test-fakes.js";
 

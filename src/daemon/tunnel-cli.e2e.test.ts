@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,15 +9,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { freeLoopbackPort, startOnFreePort } from "../test-support/loopback-port.js";
 import { buildCliEnvironment, runCli } from "../cli/index.js";
 import { FakeDeviceTcp, FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeSystemStats,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  NoopLogger,
-  SystemClock,
-} from "../ports/index.js";
+import { FakeClock, SystemClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
@@ -81,8 +78,7 @@ describe("simlock tunnel against a lone worker", () => {
     const deviceTcp = new FakeDeviceTcp();
     const { port, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { tunnel: { enabled: true } },
           http: { enabled: true, host: "127.0.0.1", port },
