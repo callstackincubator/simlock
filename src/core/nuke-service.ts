@@ -1,5 +1,5 @@
 import type { LeaseRecord, Platform, VirtualDevice } from "./domain.js";
-import type { Driver } from "./driver.js";
+import { type Driver, virtualDriverDevice } from "./driver.js";
 import { type Logger, NoopLogger } from "../ports/index.js";
 import type { NukeExecutor } from "./core-ports.js";
 import type { SeedSettler } from "./seed-settle/index.js";
@@ -126,7 +126,10 @@ export class NukeService implements NukeExecutor {
         }
       }
 
-      if (deleteDevices) await this.#destroySeeds(platform);
+      if (deleteDevices) {
+        await this.#destroyRefusedDevices(platform);
+        await this.#destroySeeds(platform);
+      }
       const removedBaselines = deleteDevices ? await this.#removeBaselines(platform) : [];
 
       return { releasedLeaseIds, removedBaselines };
@@ -148,9 +151,34 @@ export class NukeService implements NukeExecutor {
     return names;
   }
 
+  /** why: a refused driver's simulators are not in the registry the loop above walks, so they are listed from the set itself; one that will not delete must not stop the rest. */
+  async #destroyRefusedDevices(platform?: Platform): Promise<void> {
+    for (const driver of this.options.refusedDrivers ?? []) {
+      if (platform !== undefined && driver.platform !== platform) continue;
+      try {
+        for (const device of (await driver.listManaged()).devices) {
+          try {
+            await driver.destroy(virtualDriverDevice(device));
+          } catch (error: unknown) {
+            this.#logger.error("nuke could not delete a simulator of a refused driver", {
+              platform: driver.platform,
+              deviceId: device.deviceId,
+              error: stableError(error),
+            });
+          }
+        }
+      } catch (error: unknown) {
+        this.#logger.error("nuke could not list the simulators of a refused driver", {
+          platform: driver.platform,
+          error: stableError(error),
+        });
+      }
+    }
+  }
+
   /** why: one unreadable or stuck seed must not stop the rest of the reset; the seed stays and `doctor` lists it. */
   async #destroySeeds(platform?: Platform): Promise<void> {
-    for (const driver of this.options.drivers) {
+    for (const driver of [...this.options.drivers, ...(this.options.refusedDrivers ?? [])]) {
       if (platform !== undefined && driver.platform !== platform) continue;
       try {
         for (const source of await driver.listSources()) {
