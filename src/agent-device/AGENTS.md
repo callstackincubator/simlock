@@ -8,7 +8,7 @@ Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
 - The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
-- Front map, renewals, release scopes and the idle-ended set live in memory only.
+- Front map, renewals, release scopes and idle-ended set live in memory only.
 
 On and off:
 
@@ -20,7 +20,7 @@ The two daemons:
 
 - The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
 - A pid from an earlier run's record is signalled only after its role's whole marker matches the end of its command line (`--simlock-home`, and `--simlock-role=phones` for the phone daemon), and again before SIGKILL.
-- A daemon that survives its stop keeps its pid record for the next start.
+- A daemon that survives its stop keeps its pid record for the next start to reap.
 - The supervisor never downloads agent-device.
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The phone daemon's also takes no simulator set and no driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
@@ -34,18 +34,18 @@ Front:
 - `checkRequest` runs before anything is forwarded: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
 - A `devices` answer is cut to the token's leases.
 - An `open` reply loses its four worker-path keys.
-- The host sets the tenant and overwrites the client's. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal. A relayed call keeps the gateway's tenant, which names the lease already. On a worker, a non-RPC call whose lease header names a lease the token does not hold is refused 403.
-- A heartbeat is forwarded with `ttlMs` raised to the ceiling (`agentDeviceLeaseMaxTtlMs`), then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time per lease, and answers the heartbeat again; a failed re-allocate is retryable and keeps the simlock lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and a lease simlock no longer holds release the simlock lease: "ended by simlock".
+- The host sets the tenant and overwrites the client's. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call whose lease header names a lease the token does not hold is refused 403.
+- A heartbeat is forwarded with `ttlMs` raised to the ceiling (`agentDeviceLeaseMaxTtlMs`), then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time, and answers again; a failed re-allocate is retryable and keeps the lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and a lease simlock no longer holds release the simlock lease: "ended by simlock".
 - On a gateway, a lease `lease.list` omits is ended only when the index lost it (`HostLink.stillHeld`); a worker's list is final.
 - A release goes to agent-device first, then `lease.release`.
 - After a standalone worker restarts, the token's front-made leases are rebuilt into its map (`adoptable`), so a live lease keeps working.
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, never past `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
 - A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release of its own for a lease it ended.
 - A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
-- Standalone `boot` on a leased device is answered by the front.
+- Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
 
-A handover identity (ADR 0098 §4): `open` leases nothing and every call is held to the handed-over lease. The host's attach owns agent-device's lease on it, under an id and tenant it makes. `close` ends the simlock lease; the CLI's `release` only agent-device's.
+A handover identity (ADR 0098 §4): `open` leases nothing; every call is held to the handed-over lease. The host's attach owns agent-device's lease on it, under an id and tenant it makes. `close` ends the simlock lease; the CLI's `release` only agent-device's.
 
 Lease end and stop:
 
@@ -71,13 +71,14 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 1. The gateway's front runs the same rules; its link is `RelayHostLink`.
 2. The allocate's `lease.request` requires the `agent-device` capability, so the gateway places it on a worker where it is available.
 3. Calls forwarded to the lease's worker carry a tenant made from the gateway's instance id, the principal and the lease id (`relayTenant`); standalone `boot` is answered by the gateway front instead. A lease that is not the token's is refused 403. Without a lease only `GET /health` is relayed.
-4. Relayed calls drop the client's `x-agent-device-instance` and `x-agent-device-upstream-instance` pins: they name the `/health` daemon, not the lease's.
+4. Relayed calls drop the client's `x-agent-device-instance` and `x-agent-device-upstream-instance` pins: they name the `/health` daemon.
 5. On the worker, `agentDeviceRelayTarget` hands the call to `RoutedHostLink` and the host, with the tenant as the requester. No front rules run on the worker.
-6. Worker unreachable: the call answers "try again"; a command so answered ends its renewal reference, releasing nothing.
+6. Worker unreachable: the call answers "try again"; a command so answered ends its renewal reference.
 7. A lease the index dropped is still routed for `lease.maxTtlMs`; an unknown one is unreachable for `START_WINDOW_MS` after a gateway start.
 8. After a gateway restart the front's map is empty: the token's `adoptable` leases are rebuilt into it before any rule reads it.
 
 ## Known gaps
 
-- **A call on a phone lease drops the client's instance pins too**: they name the simulator daemon.
-- **Calls that name no lease share the token's tenant**: `session list` and an upload with no lease header see what every run of the token left.
+- **A call on a phone lease drops the client's instance pins too.**
+- **Only `open` replies are cut of worker paths** (#2190): other replies keep theirs.
+- **Calls that name no lease share the token's tenant**: `session list` and an upload with no lease header see every run's leftovers.
