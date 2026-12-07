@@ -65,21 +65,23 @@ class MachineRunner implements ProcessRunner {
       this.issued.push(args);
       return this.issue;
     }
-    if (command === "ps" && args[0] === "-axo") {
+    if (command === "lsof") return await this.#lsof(args);
+    if (args[0] === "-axo") {
       const lines = [...this.parents].map(([pid, ppid]) => `${String(pid)} ${String(ppid)}`);
       return ok(`${lines.join("\n")}\n`);
-    }
-    if (command === "lsof" && args.includes("-a")) return this.peerLookup;
-    if (command === "lsof") {
-      if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
-      if (this.lookup instanceof Error) throw this.lookup;
-      return this.lookup;
     }
     const pid = Number(args.at(-1));
     const environment = this.environments.get(pid);
     return environment === undefined
       ? { code: 1, stderr: "", stdout: "" }
       : ok(`PID TT STAT TIME COMMAND\n${String(pid)} ?? S 0:00.01 ${environment}\n`);
+  }
+
+  async #lsof(args: readonly string[]): Promise<ProcessResult> {
+    if (args.includes("-a")) return this.peerLookup;
+    if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
+    if (this.lookup instanceof Error) throw this.lookup;
+    return this.lookup;
   }
 
   spawn(): never {

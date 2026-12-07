@@ -368,7 +368,7 @@ export class IosSimctlDriver implements Driver {
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
     const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
-    await driver.#jailGrants?.releaseLeftovers();
+    await driver.#releaseLeftoverGrants();
     return driver;
   }
 
@@ -484,6 +484,11 @@ export class IosSimctlDriver implements Driver {
     if (jailed !== undefined && options.purpose === "recover") await this.#regrant(data.udid);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §3a). */
+  async #releaseLeftoverGrants(): Promise<void> {
+    await this.#jailGrants?.releaseLeftovers();
   }
 
   /** why: the tunnels a lease holds open outlive its simulator's boot, so the grants come back after the boot; a grant the library does not apply costs that tunnel its port and is logged, not the boot. */
