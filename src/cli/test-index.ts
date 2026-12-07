@@ -253,7 +253,12 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
     list: () => Promise.resolve(emptyListGet),
     runCleanup: () => Promise.resolve([]),
     runNuke: () =>
-      Promise.resolve({ deletedDevices: [], releasedLeaseIds: [], removedBaselines: [] }),
+      Promise.resolve({
+        deletedDevices: [],
+        releasedLeaseIds: [],
+        removedBaselines: [],
+        deletedSeeds: [],
+      }),
     forgetWarmKind: () => Promise.resolve({ forgotten: [] }),
     saveBaseline: () => Promise.reject(new Error("saveBaseline was not expected")),
     listBaselines: () => Promise.resolve({ baselines: [] }),

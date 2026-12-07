@@ -140,6 +140,7 @@ export const nukeReportSchema = z.object({
   deletedDevices: z.array(z.string()),
   releasedLeaseIds: z.array(z.string()),
   removedBaselines: z.array(baselineNameSchema).max(1000),
+  deletedSeeds: z.array(z.string().max(256)).max(1000),
 });
 
 const MAX_DATE_MS = 8.64e15;
