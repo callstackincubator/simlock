@@ -37,7 +37,7 @@ Seeds (ADR 0061):
 - A settle (ADR 0090) swaps a ready quick seed for its idle copy; a simulator it cannot delete keeps a `making` row for the next start's sweep.
 - A `clone` or `create` waits `ios.simulator.createTimeoutMs`. At the limit it fails but `simctl` runs on: the UDID it later prints is deleted, the seed's deletion waits for it, and 5 silent minutes more kills and logs it.
 - A `making` row of another process is swept at the first `listSources`, with its throwaway; one of this process, once older than any make takes, at the next make of its kind; never a settle's.
-- A seed `simctl delete` calls `Invalid device` is gone: its row is dropped. `removeComponent` deletes the runtime's seeds, then its settle rows.
+- `destroy` and a seed's deletion count `Invalid device` as gone, drop its record. `removeComponent` deletes the runtime's seeds, then its settle rows.
 
 Physical, passthrough, screen:
 
