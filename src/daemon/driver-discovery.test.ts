@@ -183,7 +183,7 @@ describe("discoverDrivers", () => {
         name,
       ).toContain("ios");
       expect(rejections.find((rejection) => rejection.platform === "ios")?.reason, name).toBe(
-        name.includes("owned by another") ? "wrong-instance" : reason,
+        reason,
       );
       expect(
         drivers.some((driver) => driver.platform === "ios"),
@@ -1028,6 +1028,7 @@ describe("discoverDrivers with SIMLOCK_DRIVERS_MODULE", () => {
     );
 
     await expect(discover(new MemoryLogSink())).resolves.toEqual({
+      cleanupDrivers: [],
       drivers: [],
       prerequisiteChecks: [],
       rejections: [],

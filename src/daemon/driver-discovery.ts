@@ -26,8 +26,11 @@ import {
   IOS_PASSTHROUGH_TOOLS,
   IosSimctlDriver,
   type IosDriverConfig,
+  type IosSimctlDriverOptions,
   type SlimmedFact,
+  defaultIosDeviceRoot,
   iosDeviceDataTable,
+  iosDriverConfig,
   iosPrerequisites,
 } from "../drivers/ios/index.js";
 import {
@@ -145,10 +148,12 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
 
   const drivers: Driver[] = [];
   const rejections: DriverRejection[] = [];
+  const cleanupDrivers: Driver[] = [];
   if (options.hostPlatform === "darwin") {
     const ios = await discoverIosDriver(options, logger);
     if (ios.driver !== undefined) drivers.push(ios.driver);
     if (ios.rejection !== undefined) rejections.push(ios.rejection);
+    if (ios.cleanupDriver !== undefined) cleanupDrivers.push(ios.cleanupDriver);
   }
   const android = await discoverAndroidDriver(options, logger);
   if (android.driver !== undefined) drivers.push(android.driver);
@@ -163,7 +168,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
       processRunner: options.processRunner,
     }),
     rejections,
-    cleanupDrivers: [],
+    cleanupDrivers,
   };
 }
 
@@ -198,49 +203,13 @@ function platformPrerequisiteChecks(options: {
 async function discoverIosDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
-): Promise<{ readonly driver?: Driver; readonly rejection?: DriverRejection }> {
+): Promise<{
+  readonly cleanupDriver?: Driver;
+  readonly driver?: Driver;
+  readonly rejection?: DriverRejection;
+}> {
   try {
-    const driver = await IosSimctlDriver.create({
-      clock: options.clock,
-      coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
-      database: options.database,
-      driverConfig: options.driversConfig["ios"] ?? {},
-      filesystem: options.filesystem,
-      idGenerator: options.idGenerator,
-      instanceId: options.instanceId,
-      logger: logger.child("ios"),
-      logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
-      onSilenceFailed: logSilenceFailure(logger),
-      onWindowFailed: logWindowFailure(logger),
-      onSlimmed: emitSlimDiagnostic(options.eventBus),
-      sqliteOpener: new NodeSqliteOpener(),
-      screenCapture: {
-        baseEnvironment: process.env,
-        command: PACKAGED_SCREEN_CAPTURE,
-        deviceCommand: PACKAGED_DEVICE_CAPTURE,
-        launcher: new NodeBytePipeLauncher(),
-        onLog: (line) => logger.debug("Screen capture", { line }),
-      },
-      onSlimSkipped: (fact) => {
-        logger.warn("Skipped iOS device slim", {
-          deviceId: fact.deviceId,
-          detail: fact.detail,
-          reason: fact.reason,
-        });
-      },
-      processRunner: options.processRunner,
-      ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
-      simlockHome: options.simlockHome,
-      tcpListener: new NodeTcpListenerFactory(),
-      tcpProbe: options.tcpProbe,
-      tcpStreamConnector: new NodeTcpStreamConnector(),
-      ...(options.iosConfig === undefined ? {} : { config: options.iosConfig }),
-      ...(options.slimByDefault === undefined ? {} : { slimByDefault: options.slimByDefault }),
-      // why: Ambient like `homedir()` above, and read here rather than in the driver so the
-      // composition root stays the only place that touches process state.
-      ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
-      pid: process.pid,
-    });
+    const driver = await IosSimctlDriver.create(iosOptions(options, logger));
     logger.info("Discovered driver", { platform: "ios" });
     return { driver };
   } catch (error: unknown) {
@@ -253,8 +222,101 @@ async function discoverIosDriver(
       root: error.path,
       summary: error.message,
     });
-    return { rejection: rootRejection(error, IOS_PASSTHROUGH_TOOLS) };
+    const cleanupDriver = await iosCleanupDriver(options, logger, error);
+    return {
+      ...(cleanupDriver === undefined ? {} : { cleanupDriver }),
+      rejection: rootRejection(error, IOS_PASSTHROUGH_TOOLS),
+    };
   }
+}
+
+/**
+ * why: #2118: a refusal over the device set (`device-set-changed`, `invalid-device-set`) can leave
+ * seeds and simulators in Simlock's own set that no setting reaches while the driver is down. This
+ * driver is the same one over that set alone, with the window setting off, so nuke can delete them;
+ * it exists only when the set is already on disk and this instance owns it, and it serves no lease.
+ */
+async function iosCleanupDriver(
+  options: DriverDiscoveryContext,
+  logger: Logger,
+  refusal: OwnedRootError,
+): Promise<Driver | undefined> {
+  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
+    return undefined;
+  }
+  const driverConfig = options.driversConfig["ios"] ?? {};
+  const root =
+    typeof driverConfig["deviceRoot"] === "string"
+      ? driverConfig["deviceRoot"]
+      : defaultIosDeviceRoot(options.simlockHome);
+  if (!(await options.filesystem.exists(root))) return undefined;
+  try {
+    return await IosSimctlDriver.create(
+      iosOptions(
+        {
+          ...options,
+          driversConfig: {
+            ...options.driversConfig,
+            ios: { ...driverConfig, deviceSet: "simlock" },
+          },
+          iosConfig: cleanupConfig(options.iosConfig),
+        },
+        logger,
+      ),
+    );
+  } catch (error: unknown) {
+    if (error instanceof OwnedRootError) return undefined;
+    throw error;
+  }
+}
+
+function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
+  const base = config ?? iosDriverConfig.defaults;
+  return { ...base, simulator: { ...base.simulator, headless: true } };
+}
+
+function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {
+  return {
+    clock: options.clock,
+    coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
+    database: options.database,
+    driverConfig: options.driversConfig["ios"] ?? {},
+    filesystem: options.filesystem,
+    idGenerator: options.idGenerator,
+    instanceId: options.instanceId,
+    logger: logger.child("ios"),
+    logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
+    onSilenceFailed: logSilenceFailure(logger),
+    onWindowFailed: logWindowFailure(logger),
+    onSlimmed: emitSlimDiagnostic(options.eventBus),
+    sqliteOpener: new NodeSqliteOpener(),
+    screenCapture: {
+      baseEnvironment: process.env,
+      command: PACKAGED_SCREEN_CAPTURE,
+      deviceCommand: PACKAGED_DEVICE_CAPTURE,
+      launcher: new NodeBytePipeLauncher(),
+      onLog: (line) => logger.debug("Screen capture", { line }),
+    },
+    onSlimSkipped: (fact) => {
+      logger.warn("Skipped iOS device slim", {
+        deviceId: fact.deviceId,
+        detail: fact.detail,
+        reason: fact.reason,
+      });
+    },
+    processRunner: options.processRunner,
+    ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
+    simlockHome: options.simlockHome,
+    tcpListener: new NodeTcpListenerFactory(),
+    tcpProbe: options.tcpProbe,
+    tcpStreamConnector: new NodeTcpStreamConnector(),
+    ...(options.iosConfig === undefined ? {} : { config: options.iosConfig }),
+    ...(options.slimByDefault === undefined ? {} : { slimByDefault: options.slimByDefault }),
+    // why: Ambient like `homedir()` above, and read here rather than in the driver so the
+    // composition root stays the only place that touches process state.
+    ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
+    pid: process.pid,
+  };
 }
 
 export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDiagnostic): void {

@@ -646,7 +646,7 @@ export { iosRuntimeVersionFromId };
 export type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
-export { type IosDriverConfig, iosDriverConfig } from "./definition.js";
+export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
 export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";

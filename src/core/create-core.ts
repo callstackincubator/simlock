@@ -70,6 +70,8 @@ interface CoreOptions {
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
   readonly driverRejections?: readonly DriverRejection[] | undefined;
+  /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
+  readonly refusedDrivers?: readonly Driver[] | undefined;
   readonly eventBus: EventBus;
   /** why: the seed settler reads free disk, as the reaper does (ADR 0090 §2). */
   readonly filesystem: Pick<Filesystem, "diskFree">;
@@ -390,6 +392,7 @@ export function createCore(options: CoreOptions): Core {
     baselines: { removeAll: (platform) => baselines.removeAll(platform) },
     devices: deviceLifecycle,
     drivers: options.drivers,
+    ...(options.refusedDrivers === undefined ? {} : { refusedDrivers: options.refusedDrivers }),
     leases: leaseMaintenance.leases,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,

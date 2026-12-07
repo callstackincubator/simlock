@@ -215,7 +215,7 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const { drivers, prerequisiteChecks, rejections } =
+  const { cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
@@ -242,6 +242,7 @@ export async function composeWorker(
           tcpProbe,
         })
       : {
+          cleanupDrivers: [],
           drivers: options.drivers,
           prerequisiteChecks: options.prerequisiteChecks ?? [],
           rejections: [],
@@ -298,6 +299,7 @@ export async function composeWorker(
     decisions,
     drivers,
     driverRejections: rejections,
+    refusedDrivers: cleanupDrivers,
     diskPath: dataDirectory,
     eventBus,
     filesystem,
@@ -656,11 +658,12 @@ export async function composeWorker(
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
-      const disposals = await Promise.allSettled(drivers.map((driver) => driver.dispose?.()));
+      const disposed = [...drivers, ...cleanupDrivers];
+      const disposals = await Promise.allSettled(disposed.map((driver) => driver.dispose?.()));
       for (const [index, disposal] of disposals.entries()) {
         if (disposal.status === "rejected") {
           logger.error("Driver disposal failed", {
-            platform: drivers[index]?.platform,
+            platform: disposed[index]?.platform,
             reason: disposal.reason instanceof Error ? disposal.reason.message : "unknown",
           });
         }
