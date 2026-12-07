@@ -25,6 +25,41 @@ async function rootLaunchd(udid: string): Promise<number> {
   return Number(found.trim().split(/\s+/)[0]);
 }
 
+// why: measured on this Mac, `launchctl reboot system` inside a simulator fails with an I/O error on every runtime, sandboxed or not, so the device stays Booted under the same root; the host then shuts it down, which is the state an app's reboot leaves, and agent-device's boot through simlock's folder follows.
+async function bootAfterReboot(
+  deviceSet: string,
+  udid: string,
+  home: string,
+  oldRoot: number,
+): Promise<number> {
+  const stateOf = async (): Promise<string> =>
+    (await simctlInSet(deviceSet, ["list", "devices"])).stdout
+      .split("\n")
+      .find((line) => line.includes(udid)) ?? "";
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if ((await stateOf()).includes("Shutdown")) break;
+    if (attempt === 5) await simctlInSet(deviceSet, ["shutdown", udid]).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  const booted = (await stateOf()).includes("(Booted)");
+  if (!booted) {
+    // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
+    const bootOnce = () =>
+      execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
+        env: { ...process.env, PATH: `${home}/jail/bin:${process.env.PATH ?? ""}` },
+      });
+    // why: under the lane's load CoreSimulator sometimes interrupts a boot ("could not bind to session"), and a second try succeeds.
+    await bootOnce()
+      .catch(() => bootOnce())
+      .catch(() => bootOnce());
+  }
+  // why: a probe spawned before the boot settles fails with a launchd spawn error.
+  await simctlInSet(deviceSet, ["bootstatus", udid]);
+  const rebooted = await rootLaunchd(udid);
+  expect(rebooted, "a new root launchd_sim after the reboot").not.toBe(oldRoot);
+  return rebooted;
+}
+
 describe.skipIf(
   process.platform !== "darwin" || process.env.SIMLOCK_E2E_AGENT_DEVICE === undefined,
 )("a sandboxed worker (real simulator)", { tags: ["slow", "ios"] }, () => {
@@ -118,7 +153,7 @@ describe.skipIf(
       const server = createServer((socket) => socket.destroy());
       await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       try {
-        const probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
+        let probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
         const ask = async (...args: string[]) =>
           (await simctlInSet(deviceSet, ["spawn", udid, probe, ...args])).stdout.trim();
         const folder = join(env.home, "jail", udid);
@@ -197,23 +232,9 @@ describe.skipIf(
         await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
           () => undefined,
         );
-        // why: after `launchctl reboot` CoreSimulator may bring the device back Booted by itself, and only a device it left Shutdown needs agent-device's boot; either way the new root launchd_sim is the one to check.
-        let rebooted = 0;
-        for (let attempt = 0; attempt < 120 && rebooted === 0; attempt++) {
-          const listing = (await simctlInSet(deviceSet, ["list", "devices"])).stdout;
-          const line = listing.split("\n").find((candidate) => candidate.includes(udid)) ?? "";
-          if (line.includes("Shutdown")) {
-            // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
-            await execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
-              env: { ...process.env, PATH: `${env.home}/jail/bin:${process.env.PATH ?? ""}` },
-            });
-          } else if (line.includes("(Booted)")) {
-            const current = await rootLaunchd(udid).catch(() => 0);
-            if (current !== 0 && current !== root) rebooted = current;
-          }
-          if (rebooted === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
-        expect(rebooted, "a new root launchd_sim after the reboot").not.toBe(0);
+        const rebooted = await bootAfterReboot(deviceSet, udid, env.home, root);
+        // why: a boot clears the simulator's tmp folder, which held the probe.
+        probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
         const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(rebooted)]).then(
           () => 0,
           (error: { code?: number }) => error.code ?? 1,
