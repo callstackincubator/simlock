@@ -239,7 +239,9 @@ describe.skipIf(
           () => "accepted",
           (error: Error & { stderr?: string }) => `${error.message}\n${error.stderr ?? ""}`,
         );
-        expect(refusal, "the app's launchctl reboot").toContain("Input/output error");
+        expect(refusal, "the app's launchctl reboot").toContain("Operation not permitted");
+        // why: a reboot the simulator accepted late would show only after launchd_sim restarts, so the root is read again after a wait.
+        await new Promise((resolve) => setTimeout(resolve, 5000));
         expect(
           await rootLaunchd(udid),
           "the root launchd_sim after the app's launchctl reboot",
