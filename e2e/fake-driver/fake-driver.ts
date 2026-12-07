@@ -215,6 +215,9 @@ const PASSTHROUGH_PROGRAM =
   // the half of ADR 0001 decision 7 the wrapper exists for: handing back the scoping that
   // containment removed.
   "} else if (!silent) report(undefined);" +
+  // why: a real `adb exec-out screencap -p` writes PNG bytes to stdout; `--fake-exec-stdout-hex=<hex>` writes those bytes after the report, so a flow can see whether a byte outside UTF-8 survives the trip back.
+  "const stdoutHex = flag('--fake-exec-stdout-hex');" +
+  "if (stdoutHex !== undefined) process.stdout.write(Buffer.from(stdoutHex, 'hex'));" +
   // `exitCode` rather than `exit()`: over a pipe (which is how `device.exec` reads it, unlike
   // the CLI's inherited stdio) an immediate `exit()` can truncate a write that has not
   // flushed. Setting the code lets the process end once its streams have drained.

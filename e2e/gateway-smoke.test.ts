@@ -149,7 +149,7 @@ function isQueuedAt(event: unknown, position: number): boolean {
 }
 
 describe("gateway smoke", () => {
-  it("leases and execs through a gateway from the CLI, with the tool's own exit code", async () => {
+  it("leases and execs through a gateway from the CLI, with the tool's own exit code and its stdout byte for byte", async () => {
     const { gateway, workers } = await startFleet(
       [{ label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
@@ -209,6 +209,23 @@ describe("gateway smoke", () => {
       platform: "android",
       stdin: "",
     });
+
+    // why: #2108: `adb exec-out screencap -p > out.png` through a farm came back with `ef bf bd` for the PNG's first byte. The PNG signature, bytes that are no UTF-8 (`ff`, a lone `80`, `c3` before a non-continuation) and one valid UTF-8 pair (`c3 a9`) must all arrive as written.
+    const binary = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "-p",
+        "--fake-exec-silent",
+        "--fake-exec-stdout-hex=89504e470d0a1a0aff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binary.code, binary.stderr).toBe(0);
+    expect(binary.stdoutBytes.toString("hex")).toBe("89504e470d0a1a0aff80c328c3a9");
 
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
