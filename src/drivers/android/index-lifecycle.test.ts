@@ -744,16 +744,21 @@ describe("AndroidDriver console ports across a restart", () => {
       const clock = new FakeClock();
       const inner = host.runner();
       const started: string[] = [];
+      const probeLimits: { command: string; timeoutMs: number | undefined }[] = [];
       // why: what adb answers for an emulator whose transport it dropped: no such device, until the emulator is announced to it again.
       const announced = () =>
         adbListsAfterAnnouncement &&
         tcpProbe.sends.some((send) => send.payload.endsWith(`host:emulator:${String(adbPort)}`));
       const runner: ProcessRunner = {
         ...inner,
-        run: async (command, args, options) =>
-          command === binaries.adb && args[0] === "-s" && !announced()
+        run: async (command, args, options) => {
+          if (command === binaries.adb && args[0] === "-s" && args[2] === "shell") {
+            probeLimits.push({ command: args.slice(3).join(" "), timeoutMs: options?.timeoutMs });
+          }
+          return command === binaries.adb && args[0] === "-s" && !announced()
             ? { code: 1, stderr: `adb: device '${args[1] ?? ""}' not found`, stdout: "" }
-            : inner.run(command, args, options),
+            : inner.run(command, args, options);
+        },
         spawn: (command, args, options) => {
           if (command === binaries.emulator) started.push(args.join(" "));
           return inner.spawn(command, args, options);
@@ -781,6 +786,11 @@ describe("AndroidDriver console ports across a restart", () => {
           send.payload.endsWith(`host:emulator:${String(adbPort)}`),
         ),
       }).toEqual({ started: [], announcedAgain: true });
+      const settling = probeLimits.filter(({ command }) =>
+        ["getprop init.svc.bootanim", "pm path android"].includes(command),
+      );
+      expect(settling.length > 0).toBe(adbListsAfterAnnouncement);
+      for (const { timeoutMs } of probeLimits) expect(timeoutMs).toBeLessThanOrEqual(20_000);
     }
   });
 });
