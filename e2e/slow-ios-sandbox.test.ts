@@ -25,8 +25,8 @@ async function rootLaunchd(udid: string): Promise<number> {
   return Number(found.trim().split(/\s+/)[0]);
 }
 
-// why: measured on this Mac, `launchctl reboot system` inside a simulator fails with an I/O error on every runtime, sandboxed or not, so the device stays Booted under the same root; the host then shuts it down, which is the state an app's reboot leaves, and agent-device's boot through simlock's folder follows.
-async function bootAfterReboot(
+// why: a shutdown simlock did not make, here from the host, ends the root `launchd_sim`, and agent-device's next command boots the device again through the xcrun folder simlock put first on its PATH.
+async function bootAfterHostShutdown(
   deviceSet: string,
   udid: string,
   home: string,
@@ -36,9 +36,9 @@ async function bootAfterReboot(
     (await simctlInSet(deviceSet, ["list", "devices"])).stdout
       .split("\n")
       .find((line) => line.includes(udid)) ?? "";
+  await simctlInSet(deviceSet, ["shutdown", udid]).catch(() => undefined);
   for (let attempt = 0; attempt < 30; attempt++) {
     if ((await stateOf()).includes("Shutdown")) break;
-    if (attempt === 5) await simctlInSet(deviceSet, ["shutdown", udid]).catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   const booted = (await stateOf()).includes("(Booted)");
@@ -56,7 +56,7 @@ async function bootAfterReboot(
   // why: a probe spawned before the boot settles fails with a launchd spawn error.
   await simctlInSet(deviceSet, ["bootstatus", udid]);
   const rebooted = await rootLaunchd(udid);
-  expect(rebooted, "a new root launchd_sim after the reboot").not.toBe(oldRoot);
+  expect(rebooted, "a new root launchd_sim after the boot").not.toBe(oldRoot);
   return rebooted;
 }
 
@@ -132,7 +132,7 @@ describe.skipIf(
   );
 
   it(
-    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim but can kill a program that only carries its name, and after its launchctl reboot agent-device's boot is sandboxed and a token bound to the old launchd_sim is skipped",
+    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim but can kill a program that only carries its name, its launchctl reboot leaves the same root launchd_sim, and after a host shutdown agent-device's boot is sandboxed and a token bound to the old launchd_sim is skipped",
     { timeout: 900_000 },
     async () => {
       await sweepStaleDeviceSets();
@@ -232,7 +232,11 @@ describe.skipIf(
         await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
           () => undefined,
         );
-        const rebooted = await bootAfterReboot(deviceSet, udid, env.home, root);
+        expect(
+          await rootLaunchd(udid),
+          "the root launchd_sim after the app's launchctl reboot",
+        ).toBe(root);
+        const rebooted = await bootAfterHostShutdown(deviceSet, udid, env.home, root);
         // why: a boot clears the simulator's tmp folder, which held the probe.
         probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
         const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(rebooted)]).then(
