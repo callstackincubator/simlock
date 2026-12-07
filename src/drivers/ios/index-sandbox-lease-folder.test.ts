@@ -153,6 +153,19 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
+    it("passes a filesystem failure of the grants file through as it is, not as PASSTHROUGH_REFUSED", async () => {
+      const { driver, filesystem } = await booted((fs) => [issueFileCall(fs, "READ")]);
+      filesystem.defineFailure(join(jailFolder, "grants"), "EIO");
+
+      const error = await install(driver).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toMatchObject({ code: "EIO" });
+      expect(error).not.toHaveProperty("tool");
+    });
+
     it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot or a boot simlock did not make grants again", async () => {
       const { driver, filesystem, table } = await booted((fs) => [
         issueFileCall(fs, "FIRST"),
