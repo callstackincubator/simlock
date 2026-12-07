@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import { driverData, plantManagedDevice } from "./test-slim.js";
 import {
   createDriver,
   listFixture,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
@@ -68,6 +71,7 @@ describe("IosSimctlDriver ensureSeed", () => {
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
       const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+      await plantLanguageSettings(filesystem);
 
       const answers = await Promise.all(
         Array.from({ length: calls }, () => driver.ensureSeed?.(spec)),

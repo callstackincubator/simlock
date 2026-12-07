@@ -6,8 +6,10 @@
  * not recorded, and a failed read means the id is treated as absent, so the request goes on to a worker,
  * which answers for its own leases.
  */
-import type { Clock, Logger, SqliteDatabase, SqliteSchemaOwner } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export interface EndedLeaseIds {

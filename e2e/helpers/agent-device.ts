@@ -111,6 +111,21 @@ export async function newAgentToken(env: SharedTestEnv): Promise<{ secret: strin
   return { secret: body.secret, id: body.token.id };
 }
 
+// why: an owner leases a device with the CLI and hands it over, so the agent holds only the secret, which is what a handed-over lease's agent-device tests start from.
+export async function handOverLease(
+  env: SharedTestEnv,
+  platform: "ios" | "android",
+): Promise<{ readonly leaseId: string; readonly secret: string }> {
+  const leased = await env.cli(["lease", "--platform", platform, "--detach"], { timeout: 330_000 });
+  if (leased.code !== 0) throw new Error(`simlock lease failed: ${leased.stderr}`);
+  const listed = await env.cli(["list", "--leases"], { timeout: 60_000 });
+  const [lease] = listed.json as { id: string }[];
+  if (lease === undefined) throw new Error(`simlock lease made no lease: ${leased.stdout}`);
+  const handed = await env.cli(["lease", "handover", lease.id], { timeout: 60_000 });
+  if (handed.code !== 0) throw new Error(`simlock lease handover failed: ${handed.stderr}`);
+  return { leaseId: lease.id, secret: (handed.json as { secret: string }).secret };
+}
+
 function parseResult(code: number | null, stdout: string, stderr: string): AgentDeviceResult {
   let json: unknown;
   try {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PassthroughRefusedError, ScreenUnavailableError } from "../../core/index.js";
-import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/index.js";
+import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/net/index.js";
 import { AndroidDriver } from "./index.js";
 import { AndroidPhysicalHandler } from "./physical-handler.js";
 import type { ScreenTarget } from "./screen/index.js";

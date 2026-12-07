@@ -5,7 +5,7 @@ Fast tests (do not widen): `src/daemon/dispatcher-baselines.test.ts`.
 
 ## Setup
 
-1. `config set warmPool.baselineLearnAfter 2`, restart. No baseline named `rc-b1` (`$SL baseline list`).
+1. `config set warmPool.enabled true` and `config set warmPool.baselineLearnAfter 2`, restart. No baseline named `rc-b1` (`$SL baseline list`).
 
 ## Steps
 

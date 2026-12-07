@@ -1,5 +1,7 @@
 import type { AuthStrategyDefinition } from "../auth/index.js";
-import type { Filesystem, LogLevel, SystemStats } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { LogLevel } from "../ports/logging/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "./capacity/index.js";
 import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "./domain.js";
 import type { AlertDestination } from "./config-alerts.js";
@@ -126,6 +128,8 @@ export interface Config {
     readonly maxRequestRecords: number;
     readonly maxPerRequester: MaxPerRequester;
     readonly endWaitMs: number;
+    /** why: ADR 0094 §3: how long a lease's device may go unused before the worker ends the lease as `idle`; `0` turns it off. */
+    readonly idleAfterMs: number;
   };
   /**
    * why: ADR 0005 §19e. Platform-agnostic on purpose: it bounds the *daemon's* willingness to wait

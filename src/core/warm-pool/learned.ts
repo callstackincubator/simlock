@@ -1,5 +1,5 @@
 import { WARM_POOL_LEARNED_KINDS_MAX } from "../../contract/index.js";
-import type { SqliteDatabase, SqliteSchemaOwner } from "../../ports/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../../ports/storage/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import type { Platform, VirtualSpec } from "../domain.js";
 

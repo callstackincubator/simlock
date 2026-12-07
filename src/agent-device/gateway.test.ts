@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { WorkerView } from "../modules/index.js";
 import { fakeGatewayContext } from "../modules/testing.js";
 import { agentDeviceModule } from "./definition.js";
+import { AttachedMap } from "./front/attached-map.js";
 
 const noWorker = "no worker connected to this gateway can serve agent-device";
 
@@ -62,5 +63,30 @@ describe("agent-device's gateway side", () => {
       expect.stringContaining(noWorker),
       expect.stringContaining(noWorker),
     ]);
+  });
+
+  it("forgets a handed-over lease's attached entry, by lease id and grant, when the index drops the lease", async () => {
+    const forget = vi.spyOn(AttachedMap.prototype, "forget");
+    try {
+      const { ctx, removeLease } = await fakeGatewayContext(
+        "agent-device",
+        agentDeviceModule.config.defaults,
+      );
+      (await agentDeviceModule.loadGateway?.())?.createGateway(ctx);
+      expect(forget).not.toHaveBeenCalled();
+
+      removeLease({
+        gatewayLeaseId: "lse_gw",
+        grantedAt: 1_000,
+        ownerId: "tok_one",
+        requesterId: "coordinator",
+        workerId: "w-1",
+        workerLeaseId: "lse_w",
+      });
+
+      expect(forget).toHaveBeenCalledWith("lse_gw", 1_000);
+    } finally {
+      forget.mockRestore();
+    }
   });
 });

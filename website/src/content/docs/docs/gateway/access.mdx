@@ -103,7 +103,7 @@ To sign people in to the console through your company's sign-in proxy instead of
 | --- | --- | --- |
 | `{"notice":"admin credential unavailable; connecting as agent (admin-only commands will fail with FORBIDDEN)"}` on stderr | The CLI found no admin credential, or the daemon refused it. It goes on as an agent. | Pass an operator token with `--token` or `SIMLOCK_ADMIN_TOKEN`. Right after a daemon restart, run the command again. |
 | `FORBIDDEN` (exit 1, HTTP 403) | The token's role may not do this, or the lease belongs to another requester. | Use a token of the right role. |
-| `UNAUTHENTICATED` (exit 1, HTTP 401) | The token is unknown or revoked, or made on another daemon. | Make a new token on this daemon. |
+| `UNAUTHENTICATED` (exit 1, HTTP 401) | The token is unknown, revoked or expired, or made on another daemon. | Make a new token on this daemon. |
 | Two agents block each other with `REQUESTER_ALREADY_LEASED` | They share one agent token, so they are one requester. | Give each agent its own token. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-token).

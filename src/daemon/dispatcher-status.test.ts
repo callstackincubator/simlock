@@ -9,7 +9,8 @@ import {
   HostFactsReader,
   SerializedDecision,
 } from "../core/index.js";
-import { FakeClock, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { DispatcherOptions } from "./dispatcher.js";
 import { Dispatcher } from "./dispatcher.js";
 import {
@@ -239,7 +240,7 @@ describe("Dispatcher: list.get requests and status.get waiting", () => {
         createdAt: firstAt + 5_000,
         id: expect.any(String),
         queuePosition: 2,
-        reason: "behind-earlier-request",
+        reason: "device-limit",
         requesterId: "agent-b",
         spec: IOS_REQUEST,
         stage: "queued",

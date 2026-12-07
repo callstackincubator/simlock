@@ -16,6 +16,7 @@ import {
   leaseExecRoute,
   leaseGetRoute,
   leaseListRoute,
+  leaseHandoverRoute,
   leaseRenewRoute,
   leaseReleaseRoute,
   leaseRotateRoute,
@@ -74,10 +75,19 @@ export function registerLeaseRoutes(
       {
         expiresAt: new Date(renewed.ttlDeadline).toISOString(),
         leaseId: renewed.id,
-        notices: notices.drain(id),
+        notices: notices.drain(id, renewed.grantedAt),
       },
       200,
     );
+  });
+
+  app.openapi({ ...leaseHandoverRoute, middleware: [agentAuth] }, async (c) => {
+    const made = await deps.dispatch(
+      "lease.handover",
+      { leaseId: c.req.valid("param").id },
+      buildHttpSession(c.get("identity")),
+    );
+    return c.json(made, 201);
   });
 
   app.openapi({ ...leaseExecRoute, middleware: [agentAuth] }, async (c) => {
@@ -209,10 +219,14 @@ export function registerLeaseRoutes(
       deps.clock,
       {
         subscribe(send, end) {
-          return notices.subscribe(lease.id, (notice) => {
-            send({ data: notice, event: notice.event });
-            if (notice.event === "lease_lost") end();
-          });
+          return notices.subscribe(
+            lease.id,
+            (notice) => {
+              send({ data: notice, event: notice.event });
+              if (notice.event === "lease_lost") end();
+            },
+            identity.scope?.grantedAt,
+          );
         },
       },
       identity.expiresAt,

@@ -2,13 +2,9 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
-import {
-  FakeNpmCli,
-  FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  type NpmOutcome,
-} from "../ports/index.js";
+import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
 import { createDaemonProbe } from "../updater/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {
@@ -576,6 +572,20 @@ describe("daemon.update", () => {
     await expect(
       downgrade.client.request("daemon.update", { version: "0.4.0" }),
     ).resolves.toMatchObject({ payload: { started: true, upToDate: false, resolved: "0.4.0" } });
+  });
+
+  it("hands daemon.restart from the socket to the updater in restart mode, with no update shown and no update event", async () => {
+    const rig = await updateRig(1);
+
+    const answer = await rig.client.request("daemon.restart", {});
+
+    expect(answer).toMatchObject({ payload: { restarting: true } });
+    expect(rig.launcher.launches).toEqual([
+      expect.objectContaining({ restart: true, role: "worker", pid: 4242 }),
+    ]);
+    expect(await rig.updateOf()).toBeNull();
+    expect(rig.started).toEqual([]);
+    expect(rig.registry.snapshot.leases).toHaveLength(1);
   });
 
   it("refuses a new and a queued lease request with DAEMON_UPDATING while a held lease renews and releases as usual", async () => {

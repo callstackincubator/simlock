@@ -1,5 +1,8 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Filesystem, Logger, SystemStats } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
   buildCapacityFigures,
@@ -70,6 +73,8 @@ interface CoreOptions {
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
   readonly driverRejections?: readonly DriverRejection[] | undefined;
+  /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
+  readonly refusedDrivers?: readonly Driver[] | undefined;
   readonly eventBus: EventBus;
   /** why: the seed settler reads free disk, as the reaper does (ADR 0090 §2). */
   readonly filesystem: Pick<Filesystem, "diskFree">;
@@ -390,6 +395,7 @@ export function createCore(options: CoreOptions): Core {
     baselines: { removeAll: (platform) => baselines.removeAll(platform) },
     devices: deviceLifecycle,
     drivers: options.drivers,
+    ...(options.refusedDrivers === undefined ? {} : { refusedDrivers: options.refusedDrivers }),
     leases: leaseMaintenance.leases,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,

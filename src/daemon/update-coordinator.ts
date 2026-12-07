@@ -12,15 +12,15 @@ import {
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "./dispatch.js";
-import {
-  isMissingPathError,
-  type Clock,
-  type DaemonRole,
-  type Filesystem,
-  type LaunchedUpdater,
-  type NpmCli,
-  type UpdaterLauncher,
-} from "../ports/index.js";
+import type { Settings } from "./settings.js";
+import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type {
+  DaemonRole,
+  LaunchedUpdater,
+  NpmCli,
+  UpdaterLauncher,
+} from "../ports/service/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export interface UpdateInput {
@@ -44,6 +44,7 @@ export interface UpdateOutcome extends UpdateProgress {
 export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
+  restart(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
 }
@@ -52,6 +53,7 @@ export interface UpdateCoordinatorOptions {
   readonly npm: NpmCli;
   readonly latestVersion: () => string | null;
   readonly launcher: UpdaterLauncher;
+  readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
   readonly registry: { readonly snapshot: { readonly leases: readonly unknown[] } };
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
@@ -113,6 +115,7 @@ class Coordinator implements UpdateCoordinator {
   #lastFailure: UpdateFailure | null = null;
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
+  #restarting = false;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
     const leaseEnded = (): void => {
@@ -138,7 +141,48 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
+  // why: ADR 0099 §6: the restart is not an update, so it sets no run and emits no update event; it shares the chain so an update call already resolving its version ends first.
+  restart(): Promise<void> {
+    const result = this.#calls.then(() => this.#restart());
+    this.#calls = result.catch(() => undefined);
+    return result;
+  }
+
+  async #restart(): Promise<void> {
+    if (this.#run !== undefined) {
+      throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
+    }
+    if (this.#restarting) return;
+    const fileProblem = await this.options.settings.fileProblem();
+    if (fileProblem !== undefined) {
+      throw new DispatchError(
+        "BAD_REQUEST",
+        `config.json does not load: ${fileProblem}. The daemon was not restarted.`,
+      );
+    }
+    const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
+    let updater: LaunchedUpdater;
+    try {
+      updater = await launcher.launch({
+        entry: join(packageRoot, "dist", "updater", "main.js"),
+        restart: true,
+        role,
+        pid,
+        simlockHome,
+        logPath,
+      });
+    } catch (error: unknown) {
+      throw new DispatchError("INTERNAL", `The updater could not be started: ${describe(error)}`);
+    }
+    this.#restarting = true;
+    // why: an updater that exits non-zero before the stop leaves this daemon running, so a later call may restart it; it is no update, so it shows in no update field and emits no event.
+    void updater.exited.then((code) => {
+      if (code !== 0) this.#restarting = false;
+    });
+  }
+
   async #update(input: UpdateInput): Promise<UpdateOutcome> {
+    if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     const run = this.#run;
     if (run !== undefined) {
       if (input.force === true && run.stage === "waiting") {

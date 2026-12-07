@@ -1,7 +1,9 @@
 import { join } from "node:path";
 
 import { CORE_ROUTE_SEGMENTS, MAX_CAPABILITIES, capabilityNameSchema } from "../contract/index.js";
-import type { Clock, Filesystem, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type {
   GatewayHostOptions,
   GatewayModule,
@@ -114,7 +116,14 @@ function targetsByName<T>(
 }
 
 // why: a module's lease route is `/v1/leases/:id/<name>`; these are the sub-routes the HTTP app registers itself, and a module may not take one.
-const CORE_LEASE_SUBROUTES: readonly string[] = ["exec", "files", "renew", "rotate"];
+const CORE_LEASE_SUBROUTES: readonly string[] = [
+  "events",
+  "exec",
+  "files",
+  "handovers",
+  "renew",
+  "rotate",
+];
 
 // why: doctor.run has no client time limit, so this bounds how long a slow module can hold a doctor run or the start's reconcile.
 const FINDINGS_DEADLINE_MS = 15_000;

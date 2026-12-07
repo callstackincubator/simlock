@@ -365,7 +365,7 @@ const identityGet = defineOperation({
     principal: z.string(),
     name: z.string(),
     role: z.enum(["admin", "agent"]),
-    via: z.enum(["token", "proxy", "socket", "uplink"]),
+    via: z.enum(["token", "proxy", "handover", "socket", "uplink"]),
     signOutUrl: z.string().optional(),
   }),
 });

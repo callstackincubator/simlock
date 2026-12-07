@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError, type LeaseProgress } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   request,
   createHarness,
@@ -9,6 +9,7 @@ import {
   flush,
   settledOrPending,
 } from "./test-create-leasing.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 describe("createLeasing warm targets", () => {
   const target = {
@@ -81,10 +82,11 @@ describe("createLeasing warm targets", () => {
     if (stopped.idle === undefined) return;
     const idle = await seedReady(harness, { ...stopped.idle, physical: false });
     if (!stopped.shutDown) return;
-    await harness.registry.transitionDevice(idle.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: idle.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      idle.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: idle.id, initiator: "test" }),
+    );
   }
 
   function expectStays(
@@ -129,7 +131,11 @@ describe("createLeasing warm targets", () => {
     const harness = await createHarness({ driver, limits: roomy, warmPool: { targets: [target] } });
     await harness.engine.convergeRunningCapacity();
 
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await flush();
     // why: The first is mid-boot: created, not yet ready, and no second one started.
     expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
@@ -162,7 +168,11 @@ describe("createLeasing warm targets", () => {
     });
     const harness = await createHarness({ driver, limits: roomy, warmPool: { targets: [target] } });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await flush();
     expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
 
@@ -226,7 +236,11 @@ describe("createLeasing warm targets", () => {
     const driver = new IgnoringDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
     const harness = await createHarness({ driver, limits: roomy, warmPool: { targets: [target] } });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await flush();
 
     let drained = false;
@@ -248,7 +262,11 @@ describe("createLeasing warm targets", () => {
     await harness.engine.convergeRunningCapacity();
     harness.engine.core.closeWarmPool();
 
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
 
     expect(eventsNamed(harness, "device.provisioned")).toEqual([]);
@@ -257,7 +275,11 @@ describe("createLeasing warm targets", () => {
   it("grants the first lease of the targeted kind from a ready device with no booting stage, then keeps the count by creating another", async () => {
     const harness = await createHarness({ limits: roomy, warmPool: { targets: [target] } });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
     const progress: LeaseProgress[] = [];
 
@@ -288,7 +310,11 @@ describe("createLeasing warm targets", () => {
       warmPool: { targets: [{ ...target, count: 1 }] },
     });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
     expect(eventsNamed(harness, "device.provisioned")).toHaveLength(1);
 
@@ -325,7 +351,11 @@ describe("createLeasing warm targets", () => {
     });
     await harness.engine.convergeRunningCapacity();
 
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
 
     expect(install).not.toHaveBeenCalled();
@@ -345,7 +375,11 @@ describe("createLeasing warm targets", () => {
       warmPool: { targets: [{ ...target, count: 1 }] },
     });
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
     const [first] = harness.registry.snapshot.devices;
     expect(harness.registry.snapshot.devices).toHaveLength(1);
@@ -380,7 +414,11 @@ describe("createLeasing warm targets", () => {
     // why: a pass runs on a trigger, and the periodic tick is 30 s away: a daemon.started fact is one
     // at the threshold and one millisecond past it.
     harness.clock.advance(10_000);
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
     expect(harness.registry.snapshot.devices.find((item) => item.id === device.id)?.state).toBe(
       "ready",
@@ -388,7 +426,11 @@ describe("createLeasing warm targets", () => {
     expect(eventsNamed(harness, "device.shutdown")).toEqual([]);
 
     harness.clock.advance(1);
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
 
     expect(harness.registry.snapshot.devices.find((item) => item.id === device.id)?.state).toBe(
@@ -406,7 +448,11 @@ describe("createLeasing warm targets", () => {
     });
     const device = await seedReady(harness);
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await drain(harness);
 
     harness.clock.advance(5 * 60_000);
@@ -416,8 +462,6 @@ describe("createLeasing warm targets", () => {
       "ready",
     );
     expect(eventsNamed(harness, "device.shutdown")).toEqual([]);
-    // why: The reaper reads the same set through the core, so it leaves the device alone too.
-    expect([...(await harness.engine.core.targetedDevices())]).toEqual([device.id]);
   });
 });
 

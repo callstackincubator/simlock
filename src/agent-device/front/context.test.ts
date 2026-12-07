@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Logger } from "../../ports/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { Identity } from "../../auth/index.js";
 import { exchange, type FrontContext } from "./context.js";
 

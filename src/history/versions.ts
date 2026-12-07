@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../ports/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 import { inTransaction } from "./database.js";
 import type { HistoryProjectionDefinition } from "./index.js";
 import { errorMessage } from "../shared/index.js";

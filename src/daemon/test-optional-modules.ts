@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,13 +7,10 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 import { type FakeModule } from "../modules/testing.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -124,8 +121,7 @@ export async function prepare(options: RigOptions, port?: number) {
     dataDirectory: directory,
     drivers: [driver],
     filesystem: new MemoryFilesystem(),
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink }),
     optionalModules: options.modules,
     socketPath: resolveDaemonSocketPath(directory),

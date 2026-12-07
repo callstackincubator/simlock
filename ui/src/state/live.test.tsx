@@ -47,6 +47,7 @@ describe("the live provider", () => {
       fetch: () => Promise.reject(new Error("unused")),
       notify: () => undefined,
       enrol: () => Promise.resolve(),
+      setting: () => Promise.resolve(),
       preferences: {} as never,
       session: { lost: () => undefined } as never,
     };

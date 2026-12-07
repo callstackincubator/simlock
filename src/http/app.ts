@@ -2,7 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { etag } from "hono/etag";
 
-import type { SessionOutcome } from "../ports/index.js";
+import type { SessionOutcome } from "../ports/link/index.js";
 
 import type { Identity } from "../auth/index.js";
 import { eventsPageQuery, OPERATIONS, usageWindow } from "../contract/index.js";
@@ -31,10 +31,13 @@ import {
   componentListRoute,
   componentRemoveRoute,
   configRoute,
+  settingsPatchRoute,
+  settingsRoute,
   eventsRoute,
   eventsStreamRoute,
   inboxRoute,
   tokenListRoute,
+  restartRoute,
   updateRoute,
   workerDrainRoute,
   workerListRoute,
@@ -280,6 +283,23 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     c.json(await deps.dispatch("config.get", {}, buildHttpSession(c.get("identity"))), 200),
   );
 
+  app.openapi({ ...settingsRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("settings.get", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
+  app.openapi({ ...settingsPatchRoute, middleware: [agentAuth] }, async (c) => {
+    const set: Record<string, unknown> = {};
+    const unset: string[] = [];
+    for (const [key, value] of Object.entries(c.req.valid("json"))) {
+      if (value === null) unset.push(key);
+      else set[key] = value;
+    }
+    return c.json(
+      await deps.dispatch("settings.set", { set, unset }, buildHttpSession(c.get("identity"))),
+      200,
+    );
+  });
+
   app.openapi({ ...updateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(
       "daemon.update",
@@ -288,6 +308,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
     return c.json(update, update.started ? 202 : 200);
   });
+
+  app.openapi({ ...restartRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("daemon.restart", {}, buildHttpSession(c.get("identity"))), 202),
+  );
 
   app.openapi({ ...workerUpdateRoute, middleware: [agentAuth, emptyBodyAsNone] }, async (c) => {
     const update = await deps.dispatch(

@@ -1,11 +1,10 @@
 import {
   inTransaction,
-  type Clock,
-  type IdGenerator,
   type SqliteDatabase,
   type SqliteSchemaOwner,
-  type TokenSecrets,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator, TokenSecrets } from "../ports/ids/index.js";
 import type { TokenRecord, TokenRole } from "./tokens.js";
 
 const TOKENS_V1 = `
@@ -24,10 +23,14 @@ ALTER TABLE tokens ADD COLUMN worker_id TEXT;
 CREATE UNIQUE INDEX tokens_worker_id ON tokens (worker_id);
 `;
 
+const TOKENS_V3 = `
+ALTER TABLE tokens ADD COLUMN expires_at INTEGER;
+`;
+
 export const tokensOwner: SqliteSchemaOwner = {
-  migrations: [TOKENS_V1, TOKENS_V2],
+  migrations: [TOKENS_V1, TOKENS_V2, TOKENS_V3],
   name: "tokens",
-  version: 2,
+  version: 3,
 };
 
 export interface TokenStoreOptions {
@@ -51,7 +54,11 @@ export class TokenStore {
   }
 
   // why: each call is one synchronous transaction, so two at once never see each other half done.
-  async create(role: TokenRole, label?: string): Promise<{ record: TokenRecord; secret: string }> {
+  async create(
+    role: TokenRole,
+    label?: string,
+    expiresInMs?: number,
+  ): Promise<{ record: TokenRecord; secret: string }> {
     const secret = this.#secrets.generateSecret();
     const record: TokenRecord = {
       id: `tok_${this.#idGenerator.generate()}`,
@@ -60,12 +67,22 @@ export class TokenStore {
       ...(label === undefined ? {} : { label }),
       createdAt: this.#clock.now(),
     };
+    const expiresAt = expiresInMs === undefined ? undefined : record.createdAt + expiresInMs;
     inTransaction(this.#database, () => {
       this.#database
-        .prepare("INSERT INTO tokens (id, hash, role, label, created_at) VALUES (?, ?, ?, ?, ?)")
-        .run(record.id, record.hash, record.role, record.label ?? null, record.createdAt);
+        .prepare(
+          "INSERT INTO tokens (id, hash, role, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          record.id,
+          record.hash,
+          record.role,
+          record.label ?? null,
+          record.createdAt,
+          expiresAt ?? null,
+        );
     });
-    return { record, secret };
+    return { record: expiresAt === undefined ? record : { ...record, expiresAt }, secret };
   }
 
   async list(): Promise<TokenRecord[]> {
@@ -90,6 +107,11 @@ export class TokenStore {
     });
   }
 
+  async byId(id: string): Promise<TokenRecord | undefined> {
+    const row = this.#database.prepare("SELECT * FROM tokens WHERE id = ?").get(id);
+    return row === undefined ? undefined : toRecord(row);
+  }
+
   async verify(secret: string): Promise<TokenRecord | undefined> {
     const row = this.#database
       .prepare("SELECT * FROM tokens WHERE hash = ?")
@@ -105,6 +127,7 @@ function toRecord(row: Record<string, unknown>): TokenRecord {
     role: row.role as TokenRole,
     ...(row.label === null ? {} : { label: row.label as string }),
     createdAt: Number(row.created_at),
+    ...(row.expires_at === null ? {} : { expiresAt: Number(row.expires_at) }),
     ...(row.worker_id === null ? {} : { workerId: row.worker_id as string }),
   };
 }

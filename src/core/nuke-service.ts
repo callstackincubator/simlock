@@ -1,6 +1,6 @@
 import type { LeaseRecord, Platform, VirtualDevice } from "./domain.js";
-import type { Driver } from "./driver.js";
-import { type Logger, NoopLogger } from "../ports/index.js";
+import { type Driver, virtualDriverDevice } from "./driver.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { NukeExecutor } from "./core-ports.js";
 import type { SeedSettler } from "./seed-settle/index.js";
 import { stableError } from "./stable-error.js";
@@ -39,6 +39,7 @@ export interface NukeDeviceLifecycle {
 export interface NukeReport {
   readonly releasedLeaseIds: readonly string[];
   readonly removedBaselines: readonly string[];
+  readonly deletedSeeds: readonly string[];
 }
 
 export interface NukeServiceOptions {
@@ -54,6 +55,11 @@ export interface NukeServiceOptions {
   readonly registry: NukeRegistryView;
   /** why: nuke --delete-devices also deletes the seeds the drivers keep; it names no other source (ADR 0061 §1). */
   readonly drivers: readonly Pick<Driver, "platform" | "listSources" | "destroySource">[];
+  /** why: a platform whose driver refused to start (`device-set-changed`, `invalid-device-set`) still has seeds and simulators in Simlock's own set, and nuke --delete-devices deletes them so the operator need not switch the setting back first; the second exception to safety rule 1, with `revalidateRoot` before each destroy (ADR 0001 §6). */
+  readonly refusedDrivers?: readonly Pick<
+    Driver,
+    "platform" | "listSources" | "destroySource" | "listManaged" | "destroy" | "revalidateRoot"
+  >[];
   readonly logger?: Logger;
   /** why: a nuke deletes seeds, so no settle runs or swaps a seed while it does (ADR 0090 §2). */
   readonly seedSettler: Pick<SeedSettler, "holdWhile">;
@@ -62,10 +68,9 @@ export interface NukeServiceOptions {
 }
 
 /**
- * why: Coordinates the operator reset workflow without ever addressing driver devices directly:
- * it forwards current registry records to lifecycle operations, which perform their own final
- * ownership and claim checks. The one thing it asks a driver for is its seeds (`listSources`,
- * `destroySource`), and never an orphan source, which only `doctor --purge-orphans` deletes.
+ * why: Coordinates the operator reset workflow without addressing driver devices directly, except
+ * the set of a refused driver (`refusedDrivers`): it forwards current registry records to lifecycle operations, which perform their own final
+ * ownership and claim checks. It asks a driver for its seeds (`listSources`, `destroySource`), never an orphan source, which only `doctor --purge-orphans` deletes, and for a refused driver also its simulators (`listManaged`, `destroy`), each after `revalidateRoot`.
  */
 export class NukeService implements NukeExecutor {
   #tail: Promise<void> = Promise.resolve();
@@ -84,7 +89,10 @@ export class NukeService implements NukeExecutor {
     });
     await previous;
     try {
-      return await this.options.seedSettler.holdWhile(() => this.#runNuke(deleteDevices, platform));
+      return await this.options.seedSettler.holdWhile(
+        () => this.#runNuke(deleteDevices, platform),
+        platform,
+      );
     } finally {
       release();
     }
@@ -121,10 +129,7 @@ export class NukeService implements NukeExecutor {
         }
       }
 
-      if (deleteDevices) await this.#destroySeeds(platform);
-      const removedBaselines = deleteDevices ? await this.#removeBaselines(platform) : [];
-
-      return { releasedLeaseIds, removedBaselines };
+      return { releasedLeaseIds, ...(await this.#deleteSources(deleteDevices, platform)) };
     } finally {
       try {
         if (releaseMaintenanceStarted) await this.options.leases.endMaintenance();
@@ -132,6 +137,19 @@ export class NukeService implements NukeExecutor {
         await this.options.acquisition.endMaintenance();
       }
     }
+  }
+
+  async #deleteSources(
+    deleteDevices: boolean,
+    platform?: Platform,
+  ): Promise<{
+    readonly deletedSeeds: readonly string[];
+    readonly removedBaselines: readonly string[];
+  }> {
+    if (!deleteDevices) return { deletedSeeds: [], removedBaselines: [] };
+    await this.#destroyRefusedDevices(platform);
+    const deletedSeeds = await this.#destroySeeds(platform);
+    return { deletedSeeds, removedBaselines: await this.#removeBaselines(platform) };
   }
 
   /** why: a baseline source that will not delete must not fail the reset; its row is already gone, so every name is reported, and `doctor` lists the source that stayed. */
@@ -143,22 +161,40 @@ export class NukeService implements NukeExecutor {
     return names;
   }
 
-  /** why: one unreadable or stuck seed must not stop the rest of the reset; the seed stays and `doctor` lists it. */
-  async #destroySeeds(platform?: Platform): Promise<void> {
-    for (const driver of this.options.drivers) {
+  /** why: a refused driver's simulators are not in the registry the loop above walks, so they are listed from the set itself; the root is proven ours again right before each destroy (safety 1) and a root that fails that proof ends the set, while one simulator that will not delete must not stop the rest. */
+  async #destroyRefusedDevices(platform?: Platform): Promise<void> {
+    for (const driver of this.options.refusedDrivers ?? []) {
       if (platform !== undefined && driver.platform !== platform) continue;
       try {
-        for (const source of await driver.listSources()) {
-          if (source.kind !== "seed" || source.orphan === true) continue;
+        for (const device of (await driver.listManaged()).devices) {
+          await driver.revalidateRoot();
           try {
-            await driver.destroySource(source.id);
+            await driver.destroy(virtualDriverDevice(device));
           } catch (error: unknown) {
-            this.#logger.error("nuke could not delete a seed", {
+            this.#logger.error("nuke could not delete a simulator of a refused driver", {
               platform: driver.platform,
-              sourceId: source.id,
+              deviceId: device.deviceId,
               error: stableError(error),
             });
           }
+        }
+      } catch (error: unknown) {
+        this.#logger.error("nuke could not read or prove the simulators of a refused driver", {
+          platform: driver.platform,
+          error: stableError(error),
+        });
+      }
+    }
+  }
+
+  /** why: one unreadable or stuck seed must not stop the rest of the reset; the seed stays and `doctor` lists it. */
+  async #destroySeeds(platform?: Platform): Promise<readonly string[]> {
+    const deleted: string[] = [];
+    for (const { driver, refused } of this.#seedSets(platform)) {
+      try {
+        for (const source of await driver.listSources()) {
+          if (source.kind !== "seed" || source.orphan === true) continue;
+          if (await this.#destroySeed(driver, source.id, refused)) deleted.push(source.id);
         }
       } catch (error: unknown) {
         this.#logger.error("nuke could not list the seeds", {
@@ -166,6 +202,35 @@ export class NukeService implements NukeExecutor {
           error: stableError(error),
         });
       }
+    }
+    return deleted;
+  }
+
+  /** why: a refused driver's seeds are proven ours again before each destroy; a running driver's are not. */
+  #seedSets(platform?: Platform) {
+    const sets = [
+      ...this.options.drivers.map((driver) => ({ driver, refused: undefined })),
+      ...(this.options.refusedDrivers ?? []).map((driver) => ({ driver, refused: driver })),
+    ];
+    return sets.filter(({ driver }) => platform === undefined || driver.platform === platform);
+  }
+
+  async #destroySeed(
+    driver: Pick<Driver, "platform" | "destroySource">,
+    sourceId: string,
+    refused: Pick<Driver, "revalidateRoot"> | undefined,
+  ): Promise<boolean> {
+    try {
+      await refused?.revalidateRoot();
+      await driver.destroySource(sourceId);
+      return true;
+    } catch (error: unknown) {
+      this.#logger.error("nuke could not delete a seed", {
+        platform: driver.platform,
+        sourceId,
+        error: stableError(error),
+      });
+      return false;
     }
   }
 

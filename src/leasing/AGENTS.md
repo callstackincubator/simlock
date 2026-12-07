@@ -19,7 +19,7 @@ The queue:
 
 - `LeaseRequestBook.admit` stores the request before it queues it.
 - Admit refuses a chosen lease id a live lease or a waiting request holds (`LEASE_ID_TAKEN`), then one whose lease ended within `lease.endedIdRetentionMs` (`LEASE_ENDED`, kept in the registry; ADR 0074 §4).
-- Only the head of the virtual line plans; every physical waiter plans.
+- With `warmPool.enabled: false`, every queued virtual request plans, oldest first in the order they were admitted, each against the capacity the earlier ones left; a new request plans at once and joins the back only when refused. With the pool on, only the head of the virtual line plans (ADR 0038 §6), so the pool never sees a second device made for one request. A `noWait` request is refused `behind-earlier-request` while any virtual request waits, pool on or off. Every physical waiter plans.
 - A request's queue timeout is fixed at its first enqueue.
 - A waiting reason is never stored: not in `state.db`, not in an event. The waiter keeps it in memory from its latest enqueue; `waitingRequests()` lists it on a `queued` entry, never on a `starting` one.
 - A first provisioning failure plans again at once; a second rejects the waiter with `ProvisionFailedError`, a probe included, and wakes the queue.
@@ -30,12 +30,14 @@ The queue:
 - A request naming a baseline attempts no download.
 - A request with `except` (ADR 0066) boots with the list. A ready warm device is shut down and prepared again under its `boot` claim, with no capacity reservation (plan `reboot-ready`, `ManagedDeviceLifecycle.rebootForLease`), except that at `new-devices-paused` the request waits `memory-pressure` instead; the grant is `booted`.
 - A driver requiring a reboot before grant sends ready virtual devices through the same claimed reboot path.
+- A driver with `confirmReadyBeforeGrant` (Android: adb never re-attaches an emulator it dropped, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again with no provision-failure count: only a failed reboot counts toward `PROVISION_FAILED`, and a confirmation that fails and leaves its device unretired (still `ready`) counts too, so the plans end.
 - A slim baseline's `except` names go to `driver.resolveSpec` too, so an unknown name is `BAD_REQUEST`; a full baseline refuses `except`.
 
 Ending a lease:
 
 - Every ending goes through `LeaseReleaseCoordinator`: one commit puts the device in `reclaiming`.
 - A closed connection ends no lease.
+- With `lease.idleAfterMs` set, a lease with no use for that long ends `idle`, renewed or not (ADR 0094).
 - Lease-end participants run after that commit, outside the lock, with an `AbortSignal` bounded by `lease.endWaitMs`. Reclaim waits for them.
 - Reclaim deletes a virtual device whatever `lease.identity` says (ADR 0061 §2), and quarantines on failure.
 - A leased physical device read not present for `health.stableObservations` reads ends its lease as `device-lost`, with no reclaim.
@@ -53,7 +55,7 @@ Holds, stop and start:
 Boundaries:
 
 - Every lease rule lives here. Core reaches leasing only through the ports `createLeasing` builds.
-- `createLeasing` takes `LeasingConfig` (`lease`, `health`), never the whole config.
+- `createLeasing` takes `LeasingConfig` (`lease`, `health`, `warmPool.enabled`), never the whole config.
 
 ## Known gaps
 

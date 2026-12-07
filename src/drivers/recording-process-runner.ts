@@ -4,14 +4,14 @@ import { join } from "node:path/posix";
 
 import type {
   BoundedRunOptions,
-  Filesystem,
   ProcessHandle,
   ProcessResult,
   ProcessRunner,
   ProcessRunOptions,
   ProcessStreamOptions,
   StreamingProcessHandle,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 
 export interface RecordedCall {
   readonly argv: readonly string[];

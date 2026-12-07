@@ -5,6 +5,7 @@ export {
   type AlertEventName,
   type AlertFormatName,
   type Config,
+  type ConfigLayerOptions,
   type ConfigOverrides,
   type DaemonMode,
   driverConfig,
@@ -14,9 +15,27 @@ export {
   loadConfigWithDefaults,
   type MaxPerRequester,
   type ModuleConfigEntry,
+  configFromLayers,
+  readConfigFile,
   REDACTED_VALUE,
   redactConfig,
 } from "./config.js";
+export {
+  applyConfigChange,
+  checkChangeKeys,
+  checkConfigFile,
+  type ConfigChange,
+  createLiveSettings,
+  type LiveSettings,
+  isLiveChange,
+} from "./config-change.js";
+export {
+  isPlain,
+  PROGRAM_SETTING_KEYS,
+  SECRET_SETTING_KEYS,
+  settingsRows,
+  valueAt,
+} from "./settings-rows.js";
 export {
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet
   type DownloadPolicy,
@@ -49,7 +68,7 @@ export {
   plannedCapacityDevice,
 } from "./capacity/index.js";
 export { automaticCleanupRules, type CleanupRule, type RegistryView } from "./cleanup/index.js";
-export { IdleWatch } from "./idle-watch.js";
+export { IdleWatch, type SignalReading } from "./idle-watch.js";
 export { CleanupReaper } from "./reaper.js";
 export {
   booleanValue,

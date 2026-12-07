@@ -279,7 +279,7 @@ function queueOf(
   };
 }
 
-// why: the same rule the Leases filter and the Inbox use, against the daemon's clock, soonest first.
+// why: the Leases filter's rule, by the TTL deadline alone and against the daemon's clock, soonest first.
 function endingOf(
   leases: readonly LeaseRecord[],
   workers: readonly WorkerView[],

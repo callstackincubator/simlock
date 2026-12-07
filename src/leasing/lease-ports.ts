@@ -17,7 +17,27 @@ export interface RunRelease {
   readonly requestIds: readonly string[];
 }
 
+/** why: ADR 0094 §2: the one way a call that acts on a leased device tells leasing so; nothing else keeps a lease from going idle. */
+export interface LeaseUseState {
+  readonly lastUsedAt?: number;
+  readonly idleDeadline?: number;
+  readonly inUse?: true;
+}
+
+/** why: what a lease record shows (ADR 0094 §4); `undefined` for a lease the worker holds no clock for. */
+export interface LeaseUseReader {
+  read(leaseId: string): LeaseUseState | undefined;
+}
+
+export interface LeaseUse {
+  /** why: the call is over or instant: the idle clock restarts now. */
+  touch(leaseId: string): void;
+  /** why: a command that runs for a while: the lease is in use until the returned function is called. */
+  hold(leaseId: string): () => void;
+}
+
 export interface LeaseCommands {
+  readonly use: LeaseUse & LeaseUseReader;
   request(request: DeviceRequest, options: LeaseRequestOptions): Promise<LeaseGrant>;
   /** why: a read outside the decision lock: the handler skips its capability check when the request is a replay (ADR 0091 §3). */
   hasRequest(requesterId: string, idempotencyKey: string | undefined): boolean;
@@ -45,7 +65,7 @@ export interface EndedLease {
   readonly platform: Platform;
   // why: with the lease id it names the grant, so a file folder of an earlier lease with the same id is never touched.
   readonly grantedAt: number;
-  readonly reason: "explicit" | "killed" | "expired" | "device-lost";
+  readonly reason: "explicit" | "killed" | "expired" | "device-lost" | "idle";
 }
 
 export interface LeaseEndParticipant {

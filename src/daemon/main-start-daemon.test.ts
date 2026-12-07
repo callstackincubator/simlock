@@ -8,22 +8,23 @@ import { createServer as createHttpServer, type IncomingHttpHeaders } from "node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config, type DriverToolVersion, REDACTED_VALUE } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHostInfo } from "../ports/host/index.js";
 import {
-  FakeClock,
-  FakeHostInfo,
   daemonDataDirectory,
   FakeServiceManager,
   serviceDefinition,
   type ServiceDefinition,
   type ServiceManager,
   type ServiceState,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
   TaskSchedulerServiceManager,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { productionServiceCheck } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import { start, stopDaemons, temporaryDirectories } from "./test-main.js";
+import { start, stopDaemons } from "./test-main.js";
+import { temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
 

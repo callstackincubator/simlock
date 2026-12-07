@@ -3,7 +3,8 @@ import type { DeviceRecord, LeaseRecord } from "../core/index.js";
 import { FakeDeviceTcp } from "../core/testing.js";
 import type { WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";
-import { type FakeClock, MemoryLeaseSocket } from "../ports/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import { MemoryLeaseSocket } from "../ports/link/index.js";
 import { tunnelModule } from "./index.js";
 
 export const IDENTITY = { principal: "tok_holder", role: "agent" } as const;
@@ -47,9 +48,12 @@ export async function setup(
   readonly worker: WorkerModule;
   readonly deviceTcp: FakeDeviceTcp;
   readonly clock: FakeClock;
+  /** why: the lease ids the worker told the host a call acted on the device of, in order. */
+  readonly touched: string[];
 }> {
   const { clock, ctx } = await fakeWorkerContext("tunnel", {});
   const deviceTcp = new FakeDeviceTcp();
+  const touched: string[] = [];
   const registry = {
     snapshot: {
       devices: [{ id: "dev_1", physical, spec: { platform } } as unknown as DeviceRecord],
@@ -62,6 +66,7 @@ export async function setup(
   const loaded = await tunnelModule.loadWorker();
   const worker = loaded.createWorker({
     ...ctx,
+    leaseUse: { hold: () => () => undefined, touch: (leaseId) => void touched.push(leaseId) },
     deviceTcp: {
       connect: (_platform, device, port, signal) => deviceTcp.connect(device, port, signal),
       supports: (named) => named === "android",
@@ -72,7 +77,7 @@ export async function setup(
     },
     registry,
   });
-  return { clock, deviceTcp, worker };
+  return { clock, deviceTcp, touched, worker };
 }
 
 export async function attach(worker: WorkerModule, leaseId = "L-1"): Promise<MemoryLeaseSocket> {

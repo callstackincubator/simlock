@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
-import { NodeFilesystem } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { agentAuth, buildHarness, operatorAuth, otherAgentAuth } from "./test-app.js";
 import { makeLease, sequenceIdGenerator } from "./test-fakes.js";
 
@@ -29,7 +29,7 @@ async function filesRig(
       createLeaseFiles({
         clock,
         dataDirectory,
-        diskPressureThreshold: options.diskPressureThreshold ?? 0,
+        diskPressureThreshold: () => options.diskPressureThreshold ?? 0,
         filesystem: options.filesystem ?? new NodeFilesystem(),
         findGrant: (leaseId) =>
           leaseId === "lse_1" ? { grantedAt: 1_000, id: leaseId, platform: "ios" } : undefined,

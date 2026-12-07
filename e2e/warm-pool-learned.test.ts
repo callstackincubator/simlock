@@ -58,6 +58,7 @@ describe("a worker with no targets keeps the kinds it has leased", () => {
     const env = await withDaemon({
       configOverrides: {
         limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } },
+        warmPool: { enabled: true },
       },
       driverScript: { ios: IOS },
     });
@@ -82,7 +83,10 @@ describe("a worker with no targets keeps the kinds it has leased", () => {
   });
   it("shuts the device down when the pool is off and boots it again from the record when the pool is back on, before any lease", async () => {
     const env = await withDaemon({
-      configOverrides: { limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } } },
+      configOverrides: {
+        limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } },
+        warmPool: { enabled: true },
+      },
       driverScript: { ios: IOS },
     });
     const first = await lease(env, "a1");
@@ -103,7 +107,10 @@ describe("a worker with no targets keeps the kinds it has leased", () => {
 
   it("boots nothing after simlock nuke --yes and a restart", async () => {
     const env = await withDaemon({
-      configOverrides: { limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } } },
+      configOverrides: {
+        limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } },
+        warmPool: { enabled: true },
+      },
       driverScript: { ios: IOS },
     });
     const first = await lease(env, "a1");

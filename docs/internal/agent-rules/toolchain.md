@@ -1,8 +1,10 @@
 # Agent rules: toolchain
 
 This project's commands and project-only checks. Agents and skills name no
-command of their own: they take every command from here. `implementer.md`
-copies "Tests agents run"; change both together (a repo test compares them).
+command of their own: they take every command from here. The
+`write-tests` skill copies "Tests agents run", and the implementer and the
+bug triager start with that skill loaded; change the copy with the section
+(`src/tests-agents-run.repo.test.ts` holds both).
 A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
@@ -18,6 +20,11 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | Console specs the diff touched, Chromium only (1) | `pnpm test:console --project=chromium <spec files>` |
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`              |
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+
+`pnpm test:changed` waits its turn behind another such run by this user on
+the machine, in any checkout, and prints whose pid and directory it waits
+for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header
+gives the bound and the off switch).
 
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
 `src/contract/`, and only the spec files it changed or whose page it
@@ -63,6 +70,11 @@ each measured on this repo:
 - `.ts` files parse as `ts` and `.tsx` as `tsx`; a JSX kind in a `ts` rule
   is an error.
 
+A shape that is a rule of this repository is a file under
+`.agents/test-shapes/`, which the test lint runs (the header of
+`.agents/scripts/test-shapes.mjs`); `src/test-shapes.test.ts` holds a
+fixture for each.
+
 ## Checks agents never run
 
 Hooks and CI run these. Never run them by hand, and never the tools behind
@@ -79,7 +91,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
+  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
@@ -146,6 +160,7 @@ kind gets and the merge gate:
 | Test hardening     | `harden-tests`      | weekly |
 | Test audit         | `audit-tests`       | weekly |
 | Comment gardening  | `garden-comments`   | weekly |
+| Note gardening     | `garden-notes`      | weekly |
 | Recurring findings | `recurring-findings` | weekly |
 | Refactor           | `refactor`          | weekly |
 | Upstream check     | `check-upstream`    | weekly |
@@ -350,6 +365,17 @@ the tool's docs alone.
   no bump, or a bump with no shape change, fails. A contract edit that
   changes no wire shape (a refactor, a client-only error code) carries the
   commit trailer `Protocol-bump: none (<reason>)`.
+
+- **Two unit groups.** `vitest.unit.config.ts` is the `unit` project. A
+  file that calls `vi.mock` or `vi.doMock` runs in a worker of its own;
+  every other unit test file shares its worker with other files, so a
+  module it loads is not loaded again for the next file. `--project unit`
+  runs both groups, `--project 'unit (shared)'` or `'unit (isolated)'` one.
+  Between files vitest restores spies and module mocks, and
+  `src/test-support/shared-worker.ts` puts back fake timers, stubbed
+  globals and environment variables. State a helper module keeps outlives
+  the file; a helper registers no hook when it loads
+  (`src/unit-lane.test.ts`).
 
 ## Review measurement
 

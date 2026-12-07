@@ -11,7 +11,7 @@ import {
   type Role,
 } from "../contract/index.js";
 import type { RequestFrame } from "../daemon-protocol/index.js";
-import type { Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { classifyError } from "./error-code.js";
 import { type Connection, parseOutput, respondError, writeFrame } from "./server-connection.js";
 import { errorMessage } from "../shared/index.js";

@@ -19,7 +19,9 @@ import {
   LeaseRequestBook,
   requesterLimitDecision,
 } from "../leasing/index.js";
-import type { Clock, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import type { FleetDispatch } from "./fleet-dispatch.js";
 import type { FleetFacts } from "./fleet-facts.js";

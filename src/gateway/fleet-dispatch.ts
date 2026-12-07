@@ -1,7 +1,8 @@
 import type { LeaseGrant } from "../admin/index.js";
 import { isSimlockError, requestedDevice } from "../contract/index.js";
 import { DispatchError } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";

@@ -28,18 +28,17 @@ import {
   type MemoryPressureReader,
   type PassthroughResolver,
 } from "../core/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 type MemoryPressureStep = "none" | "warming-paused" | "new-devices-paused";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeSystemStats,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
-  NoopLogger,
-  type ProcessRunner,
-} from "../ports/index.js";
-import { createAuth, tokensOwner } from "../auth/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import { createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import type { DispatcherOptions, DispatchSession } from "./dispatcher.js";
 import { Dispatcher } from "./dispatcher.js";
@@ -193,6 +192,8 @@ export async function buildDispatcher(
     readonly passthroughTool?: string;
     readonly lease?: Partial<Config["lease"]>;
     readonly processRunner?: ProcessRunner;
+    /** why: the lease's device input `device.rotate` writes to. */
+    readonly inputs?: DispatcherOptions["inputs"];
     readonly leaseFiles?: DispatcherOptions["leaseFiles"];
     readonly exec?: Partial<Config["exec"]>;
     readonly passthroughContextSink?: unknown[];
@@ -389,11 +390,11 @@ export async function buildDispatcher(
     quarantine: engine.core.quarantine,
     registry,
   });
-  const { tokens } = createAuth({
+  const { handovers, tokens } = createAuth({
     clock,
     config: { enabled: false, host: "127.0.0.1", port: 4700 },
     dataDirectory: "/",
-    database: (await openMemoryStateDatabase([tokensOwner])).database,
+    database: (await openMemoryStateDatabase([tokensOwner, handoversOwner])).database,
     filesystem,
     idGenerator: sequence(),
     keySetFetcher: new FakeKeySetFetcher(),
@@ -431,6 +432,7 @@ export async function buildDispatcher(
     ...(overrides.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
     passthrough: resolvePassthroughOverride(engine, overrides.passthroughOverride),
     ...(overrides.processRunner === undefined ? {} : { processRunner: overrides.processRunner }),
+    ...(overrides.inputs === undefined ? {} : { inputs: overrides.inputs }),
     leaseFiles: overrides.leaseFiles ?? testLeaseFiles,
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
@@ -438,7 +440,7 @@ export async function buildDispatcher(
     reaper,
     registry,
     stalls: stallOptions(engine, driver, overrides),
-    ...(overrides.withoutTokens === true ? {} : { tokens }),
+    ...(overrides.withoutTokens === true ? {} : { handovers, tokens }),
     version: "1.2.3",
   });
   return {
@@ -456,6 +458,7 @@ export async function buildDispatcher(
       pressureStep = step;
     },
     state,
+    handovers,
     tokens,
   };
 }
@@ -485,15 +488,16 @@ export async function seedSlimDevice(
   await built.registry.transitionDevice(
     registered.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: registered.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
     readyTransitionUpdate(ready),
   );
   if (state === "ready") return registered;
   await built.driver.shutdown(driverDevice);
-  await built.registry.transitionDevice(registered.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: registered.id, initiator: "test" },
-  });
+  await built.registry.transitionDevice(
+    registered.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "test" }),
+  );
   return registered;
 }
 

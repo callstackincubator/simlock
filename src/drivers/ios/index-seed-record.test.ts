@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeSqliteOpener,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type SqliteDatabase,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
 import { memorySourceDatabase, plantBytes } from "./testing.js";
 import { deviceRoot, driverData, sourcesSetPath, plantManagedDevice, simctl } from "./test-slim.js";
 import {
@@ -15,12 +12,14 @@ import {
   listFixture,
   listInvocation,
   logsRoot,
+  plantLanguageSettings,
   scopedRunners,
   seedUdid,
   sourcesSimctl,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -87,6 +86,7 @@ async function provisionNewSeed(options: {
   await plantManagedDevice(filesystem);
   await filesystem.mkdirp(join(logsRoot, throwawayUdid));
   await options.plant(filesystem);
+  await plantLanguageSettings(filesystem);
   // why: `simctl clone` gives the copy what the seed holds, and the scripted runner cannot.
   await filesystem.mkdirp(seedFolder);
   await filesystem.copyTree(seedFolder, `${deviceRoot}/${copyUdid}`, { timeoutMs: 1 });
@@ -101,7 +101,7 @@ async function provisionNewSeed(options: {
     { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
     ...throwawaySeedSteps(),
     {
-      match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     },
     ...[sourcesSimctl("shutdown", seedUdid), sourcesSimctl("delete", seedUdid)].map((match) => ({

@@ -24,6 +24,7 @@ export type GrantingPlanKind =
   | "grant-physical"
   | "boot-shutdown"
   | "reboot-ready"
+  | "confirm-ready"
   | "provision";
 
 export const GRANT_SOURCE: Readonly<Record<GrantingPlanKind, EventMap["lease.granted"]["source"]>> =
@@ -33,6 +34,7 @@ export const GRANT_SOURCE: Readonly<Record<GrantingPlanKind, EventMap["lease.gra
     "grant-ready": "warm",
     provision: "provisioned",
     "reboot-ready": "booted",
+    "confirm-ready": "warm",
   };
 
 export type OperationPlan = Exclude<

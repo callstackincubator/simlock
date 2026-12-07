@@ -15,7 +15,10 @@ const SCRIPT = join(
 );
 
 function call(input: object): { status: number | null; stderr: string } {
-  const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
+  const result = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+  });
   return { status: result.status, stderr: result.stderr };
 }
 
@@ -44,7 +47,10 @@ function answered(input: object): {
   updatedInput?: Record<string, unknown> | undefined;
   additionalContext?: string;
 } {
-  const result = spawnSync("node", [SCRIPT], { input: JSON.stringify(input), encoding: "utf8" });
+  const result = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+  });
   const output = result.stdout === "" ? {} : JSON.parse(result.stdout).hookSpecificOutput;
   return {
     status: result.status,
@@ -70,7 +76,10 @@ function unmarked(input: object, updated?: Record<string, unknown>) {
 function checkout(branch: string, config: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "tool-guard-repo-"));
   execFileSync("git", ["init", "-q", "-b", branch, dir]);
-  for (const [key, value] of Object.entries({ "push.default": "simple", ...config }))
+  for (const [key, value] of Object.entries({
+    "push.default": "simple",
+    ...config,
+  }))
     execFileSync("git", ["-C", dir, "config", key, value]);
   return slashed(dir);
 }
@@ -86,7 +95,11 @@ function tracksMain(branch: string, pushDefault = "upstream"): string {
 }
 
 function agent(toolInput: object, agentId: string | null = null) {
-  return call({ tool_name: "Agent", tool_input: toolInput, ...(agentId && { agent_id: agentId }) });
+  return call({
+    tool_name: "Agent",
+    tool_input: toolInput,
+    ...(agentId && { agent_id: agentId }),
+  });
 }
 
 // why: a command line names a path with "/" on every host, as a shell does; the guard reads "\\"
@@ -226,7 +239,10 @@ describe("tool-guard.mjs", () => {
   });
 
   it("lets the main session run a check, as a routine does", () => {
-    expect(bash("pnpm mutate origin/main", null)).toEqual({ status: 0, stderr: "" });
+    expect(bash("pnpm mutate origin/main", null)).toEqual({
+      status: 0,
+      stderr: "",
+    });
   });
 
   it.each(["implementer", "reviewer", "hardware-verifier"])(
@@ -234,7 +250,11 @@ describe("tool-guard.mjs", () => {
     (agent) => {
       const result = call({
         tool_name: "Agent",
-        tool_input: { subagent_type: agent, isolation: "worktree", prompt: "issue: 1" },
+        tool_input: {
+          subagent_type: agent,
+          isolation: "worktree",
+          prompt: "issue: 1",
+        },
       });
 
       expect(result.status).toBe(2);
@@ -243,10 +263,19 @@ describe("tool-guard.mjs", () => {
   );
 
   it("starts a stage agent without isolation, and another agent with it", () => {
-    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
-    expect(agent({ subagent_type: "general-purpose", isolation: "worktree", prompt: "x" })).toEqual(
-      OK,
-    );
+    expect(
+      agent({
+        subagent_type: "hardware-verifier",
+        prompt: `${LEDGER}\npr: 975`,
+      }),
+    ).toEqual(OK);
+    expect(
+      agent({
+        subagent_type: "general-purpose",
+        isolation: "worktree",
+        prompt: "x",
+      }),
+    ).toEqual(OK);
   });
 
   it.each([
@@ -256,7 +285,11 @@ describe("tool-guard.mjs", () => {
   ])("gives a sub-agent's test run the long timeout, and says so: %s", (command, given) => {
     const toolInput = { command, description: "run the test", ...given };
 
-    const result = answered({ tool_name: "Bash", tool_input: toolInput, agent_id: "a1" });
+    const result = answered({
+      tool_name: "Bash",
+      tool_input: toolInput,
+      agent_id: "a1",
+    });
 
     expect(result.status).toBe(0);
     expect(result.updatedInput).toEqual({ ...toolInput, timeout: 600000 });
@@ -269,7 +302,12 @@ describe("tool-guard.mjs", () => {
     expect(answered({ tool_name: "Bash", tool_input: toolInput, agent_id: "a1" })).toEqual({
       status: 0,
     });
-    expect(answered({ tool_name: "Bash", tool_input: { command: "pnpm test:changed" } })).toEqual({
+    expect(
+      answered({
+        tool_name: "Bash",
+        tool_input: { command: "pnpm test:changed" },
+      }),
+    ).toEqual({
       status: 0,
     });
   });
@@ -340,7 +378,10 @@ describe("tool-guard.mjs", () => {
       cwd: slashed(ROOT),
     });
 
-    expect(result.updatedInput).toEqual({ command: "pnpm typecheck", timeout: 600000 });
+    expect(result.updatedInput).toEqual({
+      command: "pnpm typecheck",
+      timeout: 600000,
+    });
   });
 
   // why: each row is the nearest call to an accepted form that runs tsc somewhere else, with
@@ -627,7 +668,9 @@ describe("tool-guard.mjs", () => {
         .stderr,
     ).toContain("opens no pull request");
     expect(
-      bash(`gh pr create --draft --body-file ${body}`, "a1", "bug-triager", { cwd: repro }).stderr,
+      bash(`gh pr create --draft --body-file ${body}`, "a1", "bug-triager", {
+        cwd: repro,
+      }).stderr,
     ).toContain("opens no pull request");
 
     expect(bash(`gh pr create --draft --title x --body-file ${body}`, "a1", "implementer")).toEqual(
@@ -683,6 +726,7 @@ describe("tool-guard.mjs", () => {
 
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("runs only through `scripts/slow-e2e.sh");
+    expect(result.stderr).toContain("The `run-slow-lane` skill holds the steps.");
   });
 
   it("refuses fast-track.mjs to the agents whose report or fix it checks, and lets the others run it", () => {
@@ -874,8 +918,14 @@ describe("tool-guard.mjs", () => {
         const out = spawnSync("node", [SCRIPT], {
           input: JSON.stringify({
             tool_name: "Bash",
-            tool_input: { command: "gh label delete fast-track --yes", timeout: 600000 },
-            ...(agentId !== null && { agent_id: agentId, agent_type: "implementer" }),
+            tool_input: {
+              command: "gh label delete fast-track --yes",
+              timeout: 600000,
+            },
+            ...(agentId !== null && {
+              agent_id: agentId,
+              agent_type: "implementer",
+            }),
           }),
           encoding: "utf8",
         }).stdout;
@@ -901,9 +951,9 @@ describe("tool-guard.mjs", () => {
   );
 
   it("refuses the slow lane's pnpm scripts in a sub-agent, and slow-e2e.sh outside its two agents", () => {
-    expect(bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr).toContain(
-      "runs only through `scripts/slow-e2e.sh",
-    );
+    const script = bash("pnpm test:e2e:slow e2e/slow-ios.test.ts", "a1", "implementer").stderr;
+    expect(script).toContain("runs only through `scripts/slow-e2e.sh");
+    expect(script).toContain("(the `run-slow-lane` skill holds the steps)");
     expect(bash("scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "bug-triager").stderr).toContain(
       "only the hardware verifier and the implementer run the slow lane",
     );
@@ -928,7 +978,11 @@ describe("tool-guard.mjs", () => {
   it("refuses a sub-agent's helper agent unless it runs in the foreground", () => {
     for (const background of [undefined, true]) {
       const result = agent(
-        { subagent_type: "Explore", prompt: "x", run_in_background: background },
+        {
+          subagent_type: "Explore",
+          prompt: "x",
+          run_in_background: background,
+        },
         "a1",
       );
       expect(result.status).toBe(2);
@@ -943,7 +997,11 @@ describe("tool-guard.mjs", () => {
   it.each(["implementer", "reviewer", "hardware-verifier"])(
     "refuses a model on the %s from any session",
     (type) => {
-      const result = agent({ subagent_type: type, model: "opus", prompt: LEDGER });
+      const result = agent({
+        subagent_type: type,
+        model: "opus",
+        prompt: LEDGER,
+      });
 
       expect(result.status).toBe(2);
       expect(result.stderr).toContain(`pass no \`model\` to the ${type}`);
@@ -1050,7 +1108,10 @@ describe("tool-guard.mjs", () => {
 
     const result = answered({
       tool_name: "Agent",
-      tool_input: { subagent_type: "implementer", prompt: `${first}\n${rest}` },
+      tool_input: {
+        subagent_type: "implementer",
+        prompt: `${first}\n${rest}`,
+      },
     });
 
     expect(result.status).toBe(0);
@@ -1070,10 +1131,6 @@ describe("tool-guard.mjs", () => {
     expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
       "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
     );
-  });
-
-  it("leaves a prompt alone whose first line is the tag", () => {
-    expect(agent({ subagent_type: "hardware-verifier", prompt: `${LEDGER}\npr: 975` })).toEqual(OK);
   });
 
   it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {
@@ -1154,15 +1211,18 @@ describe("tool-guard.mjs", () => {
       join(ROOT, "docs", "internal", "agent-rules", "delivery.md"),
       "utf8",
     );
+    const testing = readFileSync(
+      join(ROOT, "docs", "internal", "agent-rules", "testing.md"),
+      "utf8",
+    );
+    const rule10 = testing.slice(testing.indexOf("\n10. **") + 1).trim();
     const rule = (from: string, to: string) =>
       delivery.slice(delivery.indexOf(`\n${from}. **`) + 1, delivery.indexOf(`\n${to}. **`)).trim();
 
     const prompt = sent("bug-triager", "issue: 1790") as string;
 
     expect(prompt).toContain(`=== toolchain.md, "Tests agents run", in full ===\n${tests}\n`);
-    expect(prompt).toMatch(
-      /=== testing\.md, rule 10, in full ===\n10\. \*\*[^\n]+\n[\s\S]+\n=== delivery/,
-    );
+    expect(prompt).toContain(`=== testing.md, rule 10, in full ===\n${rule10}\n`);
     expect(prompt).toContain(`=== delivery.md, rule 8, in full ===\n${rule("8", "9")}\n`);
     expect(prompt).toContain(`=== delivery.md, rule 17, in full ===\n${rule("17", "18")}\n`);
   });

@@ -20,6 +20,7 @@ import {
   cleanupAgents,
   failureText,
   freeLoopbackPort,
+  handOverLease,
   hasIosRuntime,
   listDevices,
   listLeases,
@@ -147,6 +148,7 @@ function defineSuite(target: Target): void {
         capacity: {
           config: { limits: { [platform]: { maxDevices: 1, maxRunning: 1 } } },
         },
+        warmPool: { enabled: true },
       },
     });
     sharedEnvs.add(worker);
@@ -203,6 +205,26 @@ function defineSuite(target: Target): void {
         interval: 1_000,
         label: "the lease is gone from the gateway's simlock list",
       });
+    },
+  );
+
+  it(
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    { timeout: 900_000 },
+    async () => {
+      const { leaseId, secret } = await handOverLease(gateway, platform);
+      const a = await makeAgent(gateway, "handed", { token: { id: "handover", secret } });
+      ok(await open(a));
+      expect((await listLeases(gateway)).map((lease) => lease.id)).toEqual([leaseId]);
+      const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
+      onTestFinished(() => rm(dir, { force: true, recursive: true }));
+      const png = join(dir, "shot.png");
+      ok(await a.run(["screenshot", png]));
+      expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      ok(await a.run(["close"]));
+      expect(await listLeases(gateway)).toEqual([]);
+      const after = await a.run(["snapshot"]);
+      expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
     },
   );
 

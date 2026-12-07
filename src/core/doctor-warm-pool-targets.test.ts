@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { type Config } from "./config.js";
 import { Doctor, type DoctorFinding } from "./doctor.js";
 import { FakeDriver } from "./fake-driver.js";

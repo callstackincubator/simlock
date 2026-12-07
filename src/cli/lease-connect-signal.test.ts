@@ -3,16 +3,16 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
 import { SimlockError } from "../contract/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeHttpJsonClient,
   FakeHttpStreamClient,
-  FakeParentWatch,
   FakeTcpListenerFactory,
   FakeTcpStreamConnector,
   FakeWebSocketClientConnector,
-  MemoryFilesystem,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { SimlockAdminClient } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
 
@@ -73,6 +73,7 @@ describe("CLI: simlock lease while it connects", () => {
       },
       connectExistingAdmin: async () => client,
       daemonEndpointPresent: async () => false,
+      isDaemonAbsent: async () => false,
       readAdminTokenFile: async () => undefined,
       sleep: async () => {},
       readConfigFile: async () => ({}),

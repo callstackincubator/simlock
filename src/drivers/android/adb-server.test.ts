@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  MemoryFilesystem,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { AdbServerSupervisor, AdbServerUnavailableError } from "./adb-server.js";
 
 const adb = "/android-sdk/platform-tools/adb";

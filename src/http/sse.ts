@@ -1,12 +1,10 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 
-import type { Clock } from "../ports/index.js";
+import { setTimerAt, type Clock } from "../ports/clock/index.js";
 
 /** why: ~15s per the issue spec, so idle tunnels don't close the stream. */
 const KEEPALIVE_MS = 15_000;
-
-const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface SseEvent {
   readonly event: string;
@@ -83,16 +81,12 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
 
     stream.onAbort(() => finish());
 
-    // why: a timer delay over 2^31-1 ms fires at once, so a far `endsAt` ends the stream at the cap and the client reconnects.
-    const endTimer =
-      endsAt === undefined
-        ? undefined
-        : clock.setTimer(Math.min(Math.max(0, endsAt - clock.now()), MAX_TIMER_MS), finish);
+    const cancelEnd = endsAt === undefined ? undefined : setTimerAt(clock, endsAt, finish);
 
     const unsubscribe = source.subscribe(send, finish);
     await done;
     clock.cancel(keepaliveTimer);
-    if (endTimer !== undefined) clock.cancel(endTimer);
+    cancelEnd?.();
     await writeChain;
     unsubscribe();
   });

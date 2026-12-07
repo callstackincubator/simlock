@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, type TestContext } from "vitest";
 
 import { SLIM_CATEGORIES, labelsFor } from "../src/drivers/ios/index.js";
 import { waitFor, withDaemon } from "./helpers/index.js";
@@ -97,6 +97,8 @@ async function catalogModelAndOs(env: TestEnv): Promise<{ model: string; os: str
 /** why: a runtime is picked by version, not by being the newest installed (ADR 0066): the first model the catalog pairs with a runtime `pick` accepts. */
 async function catalogModelWithOs(
   env: TestEnv,
+  context: TestContext,
+  runtime: string,
   pick: (versions: readonly string[]) => string | undefined,
 ): Promise<{ model: string; os: string }> {
   const catalog = await env.cli(["catalog", "--json", "--platform", "ios"]);
@@ -108,7 +110,8 @@ async function catalogModelWithOs(
     const os = pick([...(iosCatalog?.modelRuntimes[model] ?? [])].sort(compareVersionsDescending));
     if (os !== undefined) return { model, os };
   }
-  throw new Error("simlock catalog pairs no iOS model with the runtime this case needs");
+  // why: the lane installs no runtime, so a worker without this one skips the case, as the other slow files do.
+  return context.skip(`simlock catalog pairs no iOS model with ${runtime}`);
 }
 
 async function leaseDetached(
@@ -313,7 +316,7 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
 
-    it.each([
+    it.for<[string, (versions: readonly string[]) => string | undefined]>([
       ["iOS 18.5", (versions: readonly string[]) => versions.find((v) => v === "18.5")],
       [
         "the newest iOS 26.x",
@@ -322,9 +325,9 @@ describe.skipIf(process.platform !== "darwin")(
     ])(
       "a lease of --mode slim --except store,other on %s finds every store and other label enabled",
       { timeout: 900_000 },
-      async (_label, pick) => {
+      async ([label, pick], context) => {
         const env = await withRealDaemon();
-        const { model, os } = await catalogModelWithOs(env, pick);
+        const { model, os } = await catalogModelWithOs(env, context, label, pick);
         const except = ["store", "other"];
 
         const grant = await leaseDetached(env, model, os, "slim-except", [
@@ -351,10 +354,13 @@ describe.skipIf(process.platform !== "darwin")(
     it(
       "on the newest iOS 26.x, excepting each category in turn finds its labels enabled",
       { timeout: 7_200_000 },
-      async () => {
+      async (context) => {
         const env = await withRealDaemon();
-        const { model, os } = await catalogModelWithOs(env, (versions) =>
-          versions.find((version) => version.startsWith("26.")),
+        const { model, os } = await catalogModelWithOs(
+          env,
+          context,
+          "the newest iOS 26.x",
+          (versions) => versions.find((version) => version.startsWith("26.")),
         );
         for (const category of SLIM_CATEGORIES) {
           const grant = await leaseDetached(env, model, os, `slim-except-${category.name}`, [
@@ -383,10 +389,16 @@ describe.skipIf(process.platform !== "darwin")(
     it(
       "a warm slim device is rebooted with the smaller list and granted",
       { timeout: 1_200_000 },
-      async () => {
-        const env = await withRealDaemon({ ios: { defaultMode: "slim" } });
-        const { model, os } = await catalogModelWithOs(env, (versions) =>
-          versions.find((version) => version.startsWith("26.")),
+      async (context) => {
+        const env = await withRealDaemon({
+          ios: { defaultMode: "slim" },
+          warmPool: { enabled: true },
+        });
+        const { model, os } = await catalogModelWithOs(
+          env,
+          context,
+          "the newest iOS 26.x",
+          (versions) => versions.find((version) => version.startsWith("26.")),
         );
         // why: the pool learns the kind of a lease and boots a warm replacement once it is released.
         const taught = await leaseDetached(env, model, os, "slim-teach");
@@ -427,13 +439,16 @@ describe.skipIf(process.platform !== "darwin")(
     it(
       "a worker's exclude turns off a service no category holds, and its include keeps a category's service running",
       { timeout: 1_800_000 },
-      async () => {
+      async (context) => {
         const diagnosticd = "com.apple.diagnosticd";
         const apsd = "com.apple.apsd";
         // why: one lane home serves one env at a time (keepSeeds), so one daemon runs both configs in turn.
         const env = await withRealDaemon({ ios: { defaultMode: "slim" } });
-        const { model, os } = await catalogModelWithOs(env, (versions) =>
-          versions.find((version) => Number(version.split(".")[0]) >= 26),
+        const { model, os } = await catalogModelWithOs(
+          env,
+          context,
+          "iOS 26 or newer",
+          (versions) => versions.find((version) => Number(version.split(".")[0]) >= 26),
         );
         await env.withConfig(
           { ios: { slim: { categories: [], exclude: [diagnosticd] } } },
@@ -442,7 +457,7 @@ describe.skipIf(process.platform !== "darwin")(
             await expectSlim(env, excluded.mode, "a worker with only an exclude must grant slim");
             expect((await printDisabled(excluded)).has(diagnosticd)).toBe(true);
             expect(
-              await runtimeRootProcesses("diagnosticd"),
+              await runtimeRootProcesses("diagnosticd", excluded),
               "no diagnosticd runs while the excluding worker's device is booted",
             ).toEqual([]);
             await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });

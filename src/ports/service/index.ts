@@ -1,0 +1,42 @@
+export {
+  DATA_DIRECTORY_MODE,
+  daemonDataDirectory,
+  type DaemonRole,
+  type DaemonFlag,
+  type DaemonHome,
+  isPipeEndpoint,
+  resolveDaemonHome,
+  resolveDaemonSocketPath,
+  resolveSimlockHome,
+  SocketPathTooLongError,
+} from "./paths.js";
+export {
+  DAEMON_STARTUP_TIMEOUT_MS,
+  type DaemonExit,
+  type DaemonLauncher,
+  FakeDaemonLauncher,
+  type LaunchedDaemon,
+  NodeDaemonLauncher,
+  startErrorFrom,
+  startTimeoutMessage,
+} from "./daemon-launcher.js";
+export { launcherFor } from "./service-launcher.js";
+export {
+  FakeServiceManager,
+  LaunchdServiceManager,
+  productionServiceManager,
+  ServiceFailedError,
+  type ServiceDefinition,
+  type ServiceManager,
+  serviceDefinition,
+  type ServiceManagerName,
+  type ServiceState,
+  TaskSchedulerServiceManager,
+} from "./service-manager.js";
+export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
+export {
+  FakeUpdaterLauncher,
+  type LaunchedUpdater,
+  NodeUpdaterLauncher,
+  type UpdaterLauncher,
+} from "./updater-launcher.js";

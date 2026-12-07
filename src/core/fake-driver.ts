@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
   DeviceClass,
   DeviceMode,
@@ -245,6 +245,12 @@ export class FakeDriver implements Driver {
     this.#scriptedPhysicalDevices = options.physicalDevices;
     this.#install = options;
     this.#receipts = preinstalledReceipts(this.#availableOsVersions);
+  }
+
+  /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
+  get confirmReadyBeforeGrant(): boolean {
+    return this.platform === "android";
   }
 
   get componentFootprint(): { readonly path: string; readonly bytes: number } {
@@ -527,7 +533,7 @@ export class FakeDriver implements Driver {
   async makeReady(
     device: DriverDevice,
     options: {
-      readonly purpose: "prepare" | "recover";
+      readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
       readonly label?: string;
@@ -557,7 +563,10 @@ export class FakeDriver implements Driver {
     };
   }
 
-  #reportedMode(options: { readonly purpose: "prepare" | "recover"; readonly mode: DeviceMode }): {
+  #reportedMode(options: {
+    readonly purpose: "prepare" | "recover" | "confirm";
+    readonly mode: DeviceMode;
+  }): {
     readonly mode?: DeviceMode;
   } {
     if (this.#mode !== undefined) return { mode: this.#mode };

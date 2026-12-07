@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { MemoryFilesystem, FakeSystemStats } from "../ports/index.js";
-import { loadConfig } from "./index.js";
+import { describe, expect, it, vi } from "vitest";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { loadConfig, type ConfigOverrides } from "./index.js";
 import { configPath, gibibyte, createStats } from "./test-config.js";
+import { testConfig } from "./testing.js";
 
 describe("loadConfig", () => {
   it("applies a file-level warm-pool quarantine override", async () => {
@@ -21,18 +23,78 @@ describe("loadConfig", () => {
     });
   });
 
-  it("keeps the warm pool on by default and applies a file-level warmPool.enabled override", async () => {
+  it("keeps the warm pool off by default and applies a file-level warmPool.enabled override", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/home/agent/.simlock");
+    const enabledWith = async (file: unknown): Promise<boolean> => {
+      await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
+      const config = await loadConfig({ configPath, filesystem, systemStats: createStats() });
+      return config.warmPool.enabled;
+    };
+
     expect(
-      (await loadConfig({ configPath, filesystem, systemStats: createStats() })).warmPool.enabled,
-    ).toBe(true);
+      [
+        await enabledWith({}),
+        await enabledWith({ warmPool: { enabled: true } }),
+        await enabledWith({ warmPool: { enabled: false } }),
+      ],
+      "no key, enabled true, enabled false",
+    ).toEqual([false, true, false]);
+    expect(testConfig().warmPool.enabled).toBe(false);
+    expect(
+      (await loadConfig({ configPath, filesystem, systemStats: createStats() })).warmPool.quarantine
+        .maxRetries,
+    ).toBe(3);
+  });
 
-    await filesystem.writeFileAtomic(configPath, JSON.stringify({ warmPool: { enabled: false } }));
+  it("warns once at load that warmPool.targets is ignored while no layer sets warmPool.enabled, and leaves the pool off", async () => {
+    const target = { count: 1, model: "iPhone 17", platform: "ios" } as const;
+    const warning =
+      "warmPool.targets is ignored: the warm pool is off by default and deprecated, and a later release removes it. Set warmPool.enabled to true to keep these targets until then.";
+    const warnings = async (
+      file: unknown,
+      overrides: ConfigOverrides = {},
+      role: "worker" | "gateway" = "worker",
+    ) => {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp("/home/agent/.simlock");
+      await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
+      const warn = vi.fn();
+      const config = await loadConfig({
+        configPath,
+        filesystem,
+        overrides,
+        role,
+        systemStats: createStats(),
+        warn,
+      });
+      return { enabled: config.warmPool.enabled, warned: warn.mock.calls.map(([text]) => text) };
+    };
 
-    const config = await loadConfig({ configPath, filesystem, systemStats: createStats() });
-    expect(config.warmPool.enabled).toBe(false);
-    expect(config.warmPool.quarantine.maxRetries).toBe(3);
+    const cases: ReadonlyArray<readonly [string, Awaited<ReturnType<typeof warnings>>, string[]]> =
+      [
+        ["one target, no enabled", await warnings({ warmPool: { targets: [target] } }), [warning]],
+        [
+          "targets in the overrides layer only",
+          await warnings({}, { warmPool: { targets: [target] } }),
+          [warning],
+        ],
+        [
+          "targets in the file, enabled true in the overrides",
+          await warnings({ warmPool: { targets: [target] } }, { warmPool: { enabled: true } }),
+          [],
+        ],
+        ["enabled true", await warnings({ warmPool: { enabled: true, targets: [target] } }), []],
+        ["enabled false", await warnings({ warmPool: { enabled: false, targets: [target] } }), []],
+        ["targets: []", await warnings({ warmPool: { targets: [] } }), []],
+      ];
+    for (const [name, result, expected] of cases) {
+      expect(result.warned, name).toEqual(expected);
+    }
+    expect(cases[0]?.[1].enabled).toBe(false);
+    expect((await warnings({ warmPool: { targets: [target] } }, {}, "gateway")).warned).toEqual([
+      'Ignoring "warmPool": it configures a worker, and this daemon runs in gateway mode.',
+    ]);
   });
 
   it("rejects a warmPool.enabled that is not a boolean", async () => {
@@ -269,7 +331,7 @@ describe("loadConfig", () => {
     });
 
     it("rejects more targets than status.get reports, and takes exactly that many", async () => {
-      const target = { count: 1, model: "iPhone 17", platform: "ios" };
+      const target = { count: 1, model: "iPhone 17", platform: "ios" } as const;
       await expect(load({ targets: Array.from({ length: 257 }, () => target) })).rejects.toThrow(
         'Invalid config value for "warmPool.targets": expected an array of at most 256 targets',
       );

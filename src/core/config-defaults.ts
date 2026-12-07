@@ -1,5 +1,5 @@
 import type { AuthStrategyDefinition } from "../auth/index.js";
-import type { SystemStats } from "../ports/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import {
   defaultCapacityOptions,
   type CapacityConfig,
@@ -32,6 +32,8 @@ export const ADMISSION_COMMAND_MAX_ENTRIES = 64;
 export const ADMISSION_ARGUMENT_MAX_LENGTH = 4096;
 
 const DEFAULT_LEASE_MAX_PER_REQUESTER = 1;
+/** why: the idle limit is opt in (ADR 0094 §3): `0` is off, and an operator turns it on with `lease.idleAfterMs`. */
+const DEFAULT_LEASE_IDLE_AFTER_MS = 0;
 
 export const DEFAULT_LEASE_MAX_REQUEST_RECORDS = 10_000;
 
@@ -114,6 +116,7 @@ export function defaultConfig(
       maxRequestRecords: DEFAULT_LEASE_MAX_REQUEST_RECORDS,
       maxPerRequester: DEFAULT_LEASE_MAX_PER_REQUESTER,
       endWaitMs: DEFAULT_EXEC_TIMEOUT_MS,
+      idleAfterMs: DEFAULT_LEASE_IDLE_AFTER_MS,
     },
     exec: { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS },
     diskPressure: { freeBytesThreshold: 10 * 1024 ** 3 },

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { RegistryEventError, RegistryLoadError, UnknownDeviceError } from "./index.js";
 import { spec } from "./test-registry.js";
 import { loadAfterCorruptingDevice } from "./test-registry-corrupt-row.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry", () => {
   it("enters quarantine from reclaiming, tracking attempts and the next retry deadline", async () => {
@@ -20,10 +21,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -84,10 +86,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -121,10 +124,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -152,10 +156,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -191,10 +196,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -241,10 +247,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -273,10 +280,11 @@ describe("Registry", () => {
       UnknownDeviceError,
     );
     await expect(
-      registry.transitionDevice("dev_missing", "deleted", {
-        event: "device.deleted",
-        payload: { deviceId: "dev_missing", initiator: "test" },
-      }),
+      registry.transitionDevice(
+        "dev_missing",
+        "deleted",
+        businessEvent("device.deleted", { deviceId: "dev_missing", initiator: "test" }),
+      ),
     ).rejects.toThrow(UnknownDeviceError);
   });
 
@@ -338,16 +346,18 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 5, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 5, deviceId: device.id }),
+    );
 
     clock.advance(5_000);
-    await registry.transitionDevice(device.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: device.id, initiator: "test" },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+    );
     const reloaded = await loadTestRegistry(options);
 
     expect(reloaded.snapshot.devices[0]?.readyAt).toBe(1_000);
@@ -399,10 +409,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -438,10 +449,11 @@ describe("Registry", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       const lease = await registry.createLease({
         deviceId: device.id,
         requesterId: "agent-1",
