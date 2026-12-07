@@ -4,7 +4,11 @@ import { asRecord } from "../shared/selectors.js";
 const WORKER_PATH_KEYS = ["eventLogPath", "requestLogPath", "runnerLogPath", "sessionStateDir"];
 
 function dropPaths(record: Record<string, unknown> | undefined): void {
-  if (record !== undefined) for (const key of WORKER_PATH_KEYS) delete record[key];
+  if (record === undefined) return;
+  for (const key of WORKER_PATH_KEYS) delete record[key];
+  const results = record["results"];
+  if (Array.isArray(results))
+    for (const step of results) dropPaths(asRecord(asRecord(step)?.["data"]));
 }
 
 function parseLine(line: string): unknown {
