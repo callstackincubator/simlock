@@ -227,6 +227,16 @@ describe("NukeService", () => {
     expect((await swapped.listManaged()).devices.map((device) => device.deviceId)).toEqual([
       "user-own",
     ]);
+
+    const swappedSeeds = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    swappedSeeds.setSources([stuck]);
+    swappedSeeds.failOn("revalidateRoot", 1, new Error("root is not Simlock's any more"));
+
+    await expect(
+      createHarness([], () => undefined, [], undefined, [swappedSeeds]).service.nuke(true),
+    ).resolves.toMatchObject({ deletedSeeds: [] });
+
+    expect((await swappedSeeds.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
   });
 
   it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went", async () => {
