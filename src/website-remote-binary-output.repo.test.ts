@@ -27,7 +27,7 @@ describe("the website's remote binary output caveat", () => {
     expect(start).toBeGreaterThan(-1);
     expect(check).not.toBe("");
     expect({
-      corruption: /binary/i.test(section) && /corrupt/i.test(section),
+      corruption: /`simlock adb` and `simlock simctl` corrupt binary stdout/.test(section),
       android: section.includes(
         'simlock adb shell "screencap -p /sdcard/s.png && base64 /sdcard/s.png" | base64 -d > home.png',
       ),
