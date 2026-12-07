@@ -564,9 +564,13 @@ describe("Dispatcher: device.exec", () => {
     expect(runner.calls).toEqual([]);
   });
 
-  it("tells the driver there is no terminal, so it can refuse what needs one", async () => {
+  it("tells the driver there is no terminal, so it can refuse what needs one, and where the lease's folder is", async () => {
     const seen: unknown[] = [];
     const { dispatcher, leaseId } = await withLease({
+      leaseFiles: {
+        folderOf: () => Promise.resolve("/lease-folder"),
+        openFile: () => Promise.reject(new Error("unused")),
+      },
       passthroughContextSink: seen,
       processRunner: new ScriptedProcessRunner([{ match: command }]),
     });
@@ -582,7 +586,10 @@ describe("Dispatcher: device.exec", () => {
       session({ principal: "tok_agent" }),
     );
 
-    expect(seen).toEqual([{ hasTerminal: false, platform: "ios" }, undefined]);
+    expect(seen).toEqual([
+      { hasTerminal: false, leaseFolder: "/lease-folder", platform: "ios" },
+      undefined,
+    ]);
   });
 
   it("escalates to SIGKILL when a timed-out command ignores SIGTERM", async () => {
