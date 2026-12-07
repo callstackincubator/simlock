@@ -45,7 +45,8 @@ export class JailGrants {
   readonly #options: JailGrantsOptions;
   // why: two lines appended at once would take one number; each append reads the file's last number and writes the next after the one before it.
   #appending: Promise<unknown> = Promise.resolve();
-  readonly #open = new Map<string, Set<number>>();
+  // why: two tunnels of one lease may hold the same port; the port's release line is written when the last holder lets go, so a refused tunnel never closes the port another one holds.
+  readonly #open = new Map<string, Map<number, number>>();
 
   constructor(options: JailGrantsOptions) {
     this.#options = options;
@@ -57,6 +58,12 @@ export class JailGrants {
 
   /** why: opens a loopback port for the simulator's root `launchd_sim` and answers when the library says it applied the line. */
   async grantPort(udid: string, port: number): Promise<void> {
+    await this.#grant(udid, port);
+    const holders = this.#opened(udid);
+    holders.set(port, (holders.get(port) ?? 0) + 1);
+  }
+
+  async #grant(udid: string, port: number): Promise<void> {
     const loopback = `${PORT_CLASS}${udid}.${String(port)}`;
     const root = this.#options.rootPid(udid);
     if (root === undefined) {
@@ -71,13 +78,18 @@ export class JailGrants {
       (number) => `${String(number)} grant ${loopback} ${token}`,
     );
     await this.#acknowledged(udid, line);
-    this.#opened(udid).add(port);
   }
 
-  /** why: closes the port again; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
+  /** why: lets go of the port for one holder and closes it when no holder is left; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
   async releasePort(udid: string, port: number): Promise<void> {
     const loopback = `${PORT_CLASS}${udid}.${String(port)}`;
-    this.#opened(udid).delete(port);
+    const holders = this.#opened(udid);
+    const left = (holders.get(port) ?? 1) - 1;
+    if (left > 0) {
+      holders.set(port, left);
+      return;
+    }
+    holders.delete(port);
     await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
   }
 
@@ -86,9 +98,9 @@ export class JailGrants {
     udid: string,
   ): Promise<readonly { readonly port: number; readonly error: unknown }[]> {
     const failures: { readonly port: number; readonly error: unknown }[] = [];
-    for (const port of this.#opened(udid)) {
+    for (const port of this.#opened(udid).keys()) {
       try {
-        await this.grantPort(udid, port);
+        await this.#grant(udid, port);
       } catch (error: unknown) {
         failures.push({ port, error });
       }
@@ -96,10 +108,10 @@ export class JailGrants {
     return failures;
   }
 
-  #opened(udid: string): Set<number> {
+  #opened(udid: string): Map<number, number> {
     let ports = this.#open.get(udid);
     if (ports === undefined) {
-      ports = new Set();
+      ports = new Map();
       this.#open.set(udid, ports);
     }
     return ports;

@@ -592,6 +592,31 @@ describe("iOS deviceTcp sandboxed reverse", () => {
     }
   });
 
+  it("keeps a port open to the simulator while one tunnel holds it, whichever other tunnel of that port is refused or closed", async () => {
+    const listeners = new FakeTcpListenerFactory();
+    const world = setup(new FakeTcpStreamConnector(), listeners, new FakeTcpProbe(), [PORT]);
+    const first = await openSandboxedTunnel(world);
+    listeners.busy.add(PORT);
+    const second = world.reverse().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await untilGranted(world.clock, world.filesystem, 2);
+    await acknowledge(world.filesystem);
+    world.clock.advance(100);
+    expect(await second).toMatchObject({ code: "TUNNEL_PORT_IN_USE" });
+    expect(await grantsOf(world.filesystem)).toBe(
+      `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n`,
+    );
+
+    const closing = first.close();
+    await untilGranted(world.clock, world.filesystem, 3);
+    await closing;
+    expect(await grantsOf(world.filesystem)).toBe(
+      `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n3 release ${GRANT_CLASS}\n`,
+    );
+  });
+
   it("appends no grant on a worker without the sandbox", async () => {
     const { filesystem, reverse, runner } = setup();
     await reverse();
