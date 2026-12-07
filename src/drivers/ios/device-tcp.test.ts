@@ -56,12 +56,20 @@ class MachineRunner implements ProcessRunner {
   readonly environments = new Map<number, string>();
   readonly issued: (readonly string[])[] = [];
   issue: ProcessResult = { code: 0, stderr: "", stdout: "TOKEN1\n" };
+  // why: `lsof -nP -a -iTCP:<port> -Fpn`, which names the sockets of one connection, and `ps -axo pid=,ppid=`, which names every process's parent.
+  peerLookup: ProcessResult = { code: 1, stderr: "", stdout: "" };
+  readonly parents = new Map<number, number>();
 
   async run(command: string, args: readonly string[]): Promise<ProcessResult> {
     if (command === `${JAIL_DIRECTORY}/simlock-jail`) {
       this.issued.push(args);
       return this.issue;
     }
+    if (command === "ps" && args[0] === "-axo") {
+      const lines = [...this.parents].map(([pid, ppid]) => `${String(pid)} ${String(ppid)}`);
+      return ok(`${lines.join("\n")}\n`);
+    }
+    if (command === "lsof" && args.includes("-a")) return this.peerLookup;
     if (command === "lsof") {
       if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
       if (this.lookup instanceof Error) throw this.lookup;
@@ -130,6 +138,7 @@ function setup(
             rootPid: () => ROOT_PID,
           }),
           reversePorts: sandboxPorts,
+          rootPid: () => ROOT_PID,
         };
   const deviceTcp = createIosDeviceTcp({
     clock,
@@ -544,6 +553,92 @@ describe("iOS deviceTcp sandboxed reverse", () => {
     await reverse();
     expect(runner.issued).toEqual([]);
     expect(await grantsOf(filesystem)).toBe("");
+  });
+});
+
+async function openSandboxedTunnel(world: ReturnType<typeof setup>) {
+  await world.filesystem.mkdirp(JAIL_FOLDER);
+  await world.filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+  const opening = world.reverse();
+  await untilGranted(world.clock, world.filesystem, 1);
+  await acknowledge(world.filesystem);
+  world.clock.advance(100);
+  return await opening;
+}
+
+// why: what `lsof -nP -a -iTCP:<port> -Fpn` printed for one connection: the client's socket and the worker's own end of it.
+function connectionOf(clientPid: number, address: string, port: number): ProcessResult {
+  const shown = address === "::1" ? "[::1]" : address;
+  return ok(
+    [
+      `p${String(clientPid)}`,
+      "f9",
+      `n${shown}:${String(port)}->${shown}:${String(PORT)}`,
+      "p999",
+      "f12",
+      `n${shown}:${String(PORT)}->${shown}:${String(port)}`,
+      "",
+    ].join("\n"),
+  );
+}
+
+describe("iOS deviceTcp sandboxed connections", () => {
+  it("hands a reverse connection on only from a process under the lease's root launchd_sim", async () => {
+    const simulatorTree: [number, number][] = [
+      [ROOT_PID, 1],
+      [501, ROOT_PID],
+      [700, 501],
+      [600, 1],
+      [800, 600],
+      [900, 1],
+      [999, 1],
+    ];
+    const cases: {
+      readonly name: string;
+      readonly handed: boolean;
+      readonly address?: "127.0.0.1" | "::1";
+      readonly peer?: boolean;
+      readonly lookup?: ProcessResult;
+      readonly client?: number;
+    }[] = [
+      { client: 700, handed: true, name: "an app of the lease" },
+      { address: "::1", client: 700, handed: true, name: "an app of the lease on ::1" },
+      {
+        client: 800,
+        handed: false,
+        name: "an app of another simulator, or under a decoy launchd_sim naming the lease's folder",
+      },
+      { client: 900, handed: false, name: "a worker process" },
+      {
+        handed: false,
+        lookup: { code: 1, stderr: "", stdout: "" },
+        name: "a peer that exited before lsof",
+      },
+      {
+        handed: false,
+        lookup: { code: 2, stderr: "lsof: failed\n", stdout: "" },
+        name: "an lsof that fails",
+      },
+      { client: 700, handed: false, name: "a connection that names no peer", peer: false },
+    ];
+    for (const row of cases) {
+      const listeners = new FakeTcpListenerFactory();
+      const world = setup(new FakeTcpStreamConnector(), listeners, new FakeTcpProbe(), [PORT]);
+      world.runner.environments.set(900, environmentOf(UDID));
+      for (const [pid, ppid] of simulatorTree) world.runner.parents.set(pid, ppid);
+      const address = row.address ?? "127.0.0.1";
+      world.runner.peerLookup = row.lookup ?? connectionOf(row.client ?? 0, address, 50_001);
+      const tunnel = await openSandboxedTunnel(world);
+      const arrived: TcpStream[] = [];
+      tunnel.onConnection((stream) => arrived.push(stream));
+      const listener = listeners.listeners.find((candidate) => candidate.address === address);
+      const peer = listener?.connect(row.peer === false ? undefined : { address, port: 50_001 });
+      await settle();
+      expect({ closed: peer?.closed, handed: arrived.length === 1 }, row.name).toEqual({
+        closed: !row.handed,
+        handed: row.handed,
+      });
+    }
   });
 });
 

@@ -73,8 +73,8 @@ class FakeTcpListener implements TcpListener {
     return Promise.resolve();
   }
 
-  connect(): FakeTcpPeer {
-    const peer = new FakeTcpPeer();
+  connect(from?: { readonly address: string; readonly port: number }): FakeTcpPeer {
+    const peer = new FakeTcpPeer(from);
     for (const listener of this.#listeners) listener(peer.stream);
     return peer;
   }

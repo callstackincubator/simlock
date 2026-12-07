@@ -23,6 +23,7 @@ import { JailGrantError, type JailGrants } from "./jail-grants.js";
 interface SandboxTunnels {
   readonly grants: JailGrants;
   readonly reversePorts: readonly number[];
+  readonly rootPid: (udid: string) => number | undefined;
 }
 
 export interface IosDeviceTcpOptions {

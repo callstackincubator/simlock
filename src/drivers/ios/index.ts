@@ -271,6 +271,7 @@ export class IosSimctlDriver implements Driver {
         rootPid: (udid) => this.#jailBoot?.rootPid(udid),
       }),
       reversePorts: sandbox.reversePorts,
+      rootPid: (udid: string) => this.#jailBoot?.rootPid(udid),
     };
   }
 

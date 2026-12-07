@@ -10,6 +10,8 @@ export interface TcpStreamConnector {
 }
 
 export interface TcpStream {
+  // why: the other end's loopback address and port, from the socket; absent when the socket has none. A sandboxed worker finds the process behind a connection by it.
+  readonly peer?: { readonly address: string; readonly port: number };
   readonly readable: ReadableStream<Uint8Array>;
   write(bytes: Uint8Array | string): Promise<void>;
   // why: half-close, so the peer sees this side's bytes end while it can still write back; `close` ends both.
@@ -104,7 +106,7 @@ export class FakeTcpPeer {
   #controller!: ReadableStreamDefaultController<Uint8Array>;
   readonly stream: TcpStream;
 
-  constructor() {
+  constructor(peer?: { readonly address: string; readonly port: number }) {
     const readable = new ReadableStream<Uint8Array>({
       cancel: () => {
         this.closed = true;
@@ -114,6 +116,7 @@ export class FakeTcpPeer {
       },
     });
     this.stream = {
+      ...(peer === undefined ? {} : { peer }),
       close: () => {
         if (this.closed) return;
         this.closed = true;
