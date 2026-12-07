@@ -3,22 +3,29 @@ import { asRecord } from "../shared/selectors.js";
 // why: these four name folders and files on the worker, which a lease holder on another machine can neither open nor should learn the worker's user and layout from.
 const WORKER_PATH_KEYS = ["eventLogPath", "requestLogPath", "runnerLogPath", "sessionStateDir"];
 
+function dropPaths(record: Record<string, unknown> | undefined): void {
+  if (record !== undefined) for (const key of WORKER_PATH_KEYS) delete record[key];
+}
+
+function parseLine(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
 function withoutKeys(line: string): string {
   if (!WORKER_PATH_KEYS.some((key) => line.includes(key))) return line;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return line;
-  }
+  const parsed = parseLine(line);
   const top = asRecord(parsed);
   const reply = top?.["type"] === "response" ? asRecord(top["response"]) : top;
   const data = asRecord(asRecord(reply?.["result"])?.["data"]);
   if (data === undefined) return line;
-  const results = Array.isArray(data["results"]) ? data["results"] : [];
-  for (const target of [data, ...results.map((step) => asRecord(asRecord(step)?.["data"]))]) {
-    if (target !== undefined) for (const key of WORKER_PATH_KEYS) delete target[key];
-  }
+  dropPaths(data);
+  const results = data["results"];
+  if (Array.isArray(results))
+    for (const step of results) dropPaths(asRecord(asRecord(step)?.["data"]));
   return JSON.stringify(parsed);
 }
 
