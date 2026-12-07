@@ -5,7 +5,6 @@ import {
   DiskSpaceGuard,
   DriverCrashError,
   IdleWatch,
-  SignalPoll,
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
@@ -669,13 +668,13 @@ export class Seeds {
       idleCores: ANDROID_IDLE_CORES,
       readyAt,
       root: (processes) => processes.find((entry) => entry.pid === rootPid),
-    });
-    const jobs = new SignalPoll({
-      everyMs: JOBS_POLL_MS,
-      onUnread: (reason) =>
-        this.#logger?.warn(`could not read a settling copy's running jobs: ${reason}`),
-      read: () => this.#runningJob(serial),
-      unreadIsWork: true,
+      signal: {
+        everyMs: JOBS_POLL_MS,
+        onUnread: (reason) =>
+          this.#logger?.warn(`could not read a settling copy's running jobs: ${reason}`),
+        read: () => this.#runningJob(serial),
+        unreadIsWork: true,
+      },
     });
     for (;;) {
       signal.throwIfAborted();
@@ -683,10 +682,10 @@ export class Seeds {
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
-      await jobs.poll(this.#clock.now());
+      await watch.readSignal(this.#clock.now());
       const state = watch.state(this.#clock.now());
       if (state === "cap") return state;
-      if (state === "idle" && jobs.quiet(this.#clock.now()) && (await hasDefaultNetwork())) {
+      if (state === "idle" && (await hasDefaultNetwork())) {
         return state;
       }
       await this.#adbTools.delay(this.#idlePollMs);

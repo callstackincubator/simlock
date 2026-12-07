@@ -100,6 +100,35 @@ describe("IdleWatch", () => {
   });
 });
 
+describe("IdleWatch with a signal", () => {
+  it("is idle only once the tree is under the idle cores and the signal has been quiet for 30 s, and the cap ends the wait either way", async () => {
+    let reading: SignalReading = "work";
+    const w = new IdleWatch({
+      idleCores: 0.5,
+      readyAt: 0,
+      root: (processes) => processes.find((entry) => entry.pid === 100),
+      signal: {
+        everyMs: 5 * SECOND,
+        onUnread: () => undefined,
+        read: () => Promise.resolve(reading),
+        unreadIsWork: false,
+      },
+    });
+    const states: Record<number, IdleState> = {};
+    for (let at = 0; at <= 900 * SECOND; at += 30 * SECOND) {
+      if (at === 120 * SECOND) reading = "none";
+      w.observe([proc(100, 1, 0)], at);
+      await w.readSignal(at);
+      states[at / SECOND] = w.state(at);
+    }
+
+    expect(states[30], "the tree is idle, the signal is not").toBe("busy");
+    expect(states[90], "the last reading that showed work").toBe("busy");
+    expect(states[120], "30 s after it").toBe("idle");
+    expect(states[900]).toBe("cap");
+  });
+});
+
 describe("SignalPoll", () => {
   /** why: steps a made-up clock by 2 s and answers each reading from `at`, by the time of the step that read. */
   async function polled(

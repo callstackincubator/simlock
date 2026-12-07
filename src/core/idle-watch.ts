@@ -9,6 +9,8 @@ export interface IdleWatchOptions {
   readonly readyAt: number;
   readonly windowMs?: number;
   readonly capAfterReadyMs?: number;
+  /** why: ADR 0107 §2 and §3: the driver's own signal of work; with one, the tree is idle only while it is quiet too. */
+  readonly signal?: SignalPollOptions;
 }
 
 export type IdleState = "busy" | "idle" | "cap";
@@ -33,11 +35,18 @@ export class IdleWatch {
   readonly #capAfterReadyMs: number;
   readonly #peak = new Map<number, number>();
   #samples: Sample[] = [];
+  readonly #signal: SignalPoll | undefined;
   #rootFound = false;
 
   constructor(private readonly options: IdleWatchOptions) {
     this.#windowMs = options.windowMs ?? IDLE_WINDOW_MS;
     this.#capAfterReadyMs = options.capAfterReadyMs ?? CAP_AFTER_READY_MS;
+    this.#signal = options.signal === undefined ? undefined : new SignalPoll(options.signal);
+  }
+
+  /** why: every step of a wait calls this beside `observe`; the signal is read only when its last reading is old enough. */
+  async readSignal(now: number): Promise<void> {
+    await this.#signal?.poll(now);
   }
 
   observe(processes: readonly ProcessEntry[], now: number): void {
@@ -65,7 +74,8 @@ export class IdleWatch {
     const baseline = this.#samples.findLast((sample) => sample.at <= latest.at - this.#windowMs);
     if (baseline === undefined) return "busy";
     const cores = (latest.cpuSeconds - baseline.cpuSeconds) / ((latest.at - baseline.at) / 1_000);
-    return cores < this.options.idleCores ? "idle" : "busy";
+    if (cores >= this.options.idleCores) return "busy";
+    return this.#signal?.quiet(now) === false ? "busy" : "idle";
   }
 }
 

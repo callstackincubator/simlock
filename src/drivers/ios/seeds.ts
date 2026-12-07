@@ -7,7 +7,6 @@ import {
   DriverCrashError,
   type VirtualDriverDevice,
   IdleWatch,
-  SignalPoll,
   type SignalReading,
   ensureOwnedRoot,
 } from "../../core/index.js";
@@ -393,6 +392,7 @@ export class Seeds {
     signal: AbortSignal,
   ): Promise<"idle" | "cap"> {
     const folder = `${join(this.#deviceRoot, copy)}/`;
+    const labels = new Set<string>();
     const watch = new IdleWatch({
       idleCores: IOS_IDLE_CORES,
       readyAt,
@@ -400,24 +400,22 @@ export class Seeds {
         processes.find(
           (entry) => entry.command.includes("launchd_sim") && entry.command.includes(folder),
         ),
-    });
-    const labels = new Set<string>();
-    const jobs = new SignalPoll({
-      everyMs: LAUNCHD_POLL_MS,
-      onUnread: (reason) =>
-        this.#logger?.warn(`could not list a settling copy's launchd jobs: ${reason}`),
-      read: () => this.#newJobs(copy, labels),
-      unreadIsWork: false,
+      signal: {
+        everyMs: LAUNCHD_POLL_MS,
+        onUnread: (reason) =>
+          this.#logger?.warn(`could not list a settling copy's launchd jobs: ${reason}`),
+        read: () => this.#newJobs(copy, labels),
+        unreadIsWork: false,
+      },
     });
     for (;;) {
       signal.throwIfAborted();
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
-      await jobs.poll(this.#clock.now());
+      await watch.readSignal(this.#clock.now());
       const state = watch.state(this.#clock.now());
-      if (state === "cap") return state;
-      if (state === "idle" && jobs.quiet(this.#clock.now())) return state;
+      if (state !== "busy") return state;
       await new Promise<void>((resolve) => {
         this.#clock.setTimer(IDLE_POLL_MS, resolve);
       });
