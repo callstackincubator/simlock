@@ -34,6 +34,7 @@ case "consume": _ = consume(a[2]); print(reach(UInt16(a[3])!))
 case "kill": print(kill(pid_t(a[2])!, Int32(a[3])!) == 0 ? "sent" : "refused")
 case "killall": print(kill(-1, SIGKILL) == 0 ? "sent" : "refused")
 case "exec": execv(a[2], [a[2], nil]); print("refused")
+case "wait": sleep(300); print("survived")
 default: print("usage")
 }
 `;
@@ -60,4 +61,13 @@ export async function installProbe(scratch: string, deviceData: string): Promise
   await chmod(installed, 0o755);
   await execFileAsync("codesign", ["-s", "-", "-f", installed]);
   return installed;
+}
+
+/** why: a copy of the probe signed ad hoc with the identifier launchd carries, so the profile's refusal to signal "launchd" is shown to depend on Apple's signature too, not on the name alone. */
+export async function installLaunchdLookalike(probe: string): Promise<string> {
+  const lookalike = `${probe}-launchd`;
+  await copyFile(probe, lookalike);
+  await chmod(lookalike, 0o755);
+  await execFileAsync("codesign", ["-s", "-", "-f", "-i", "com.apple.xpc.launchd", lookalike]);
+  return lookalike;
 }

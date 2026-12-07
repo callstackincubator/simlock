@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { assertPinnedAgentDevice, withDaemon } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
-import { installProbe } from "./helpers/sandbox-probe.js";
+import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
 
 const execFileAsync = promisify(execFile);
 const JAIL_PROGRAM = join(import.meta.dirname, "..", "dist", "jail", "simlock-jail");
@@ -97,7 +97,7 @@ describe.skipIf(
   );
 
   it(
-    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim, and after its launchctl reboot agent-device's boot is sandboxed",
+    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim but can kill a program that only carries its name, and after its launchctl reboot agent-device's boot is sandboxed and a token bound to the old launchd_sim is skipped",
     { timeout: 900_000 },
     async () => {
       await sweepStaleDeviceSets();
@@ -168,6 +168,25 @@ describe.skipIf(
           "the root launchd_sim after kill(-1)",
         ).toBe(String(root));
 
+        // why: the profile refuses a signal to a process by launchd's signing identifier and Apple's signature together, so an ad-hoc program that only carries the name stays killable.
+        const lookalike = await installLaunchdLookalike(probe);
+        const waiting = simctlInSet(deviceSet, ["spawn", udid, lookalike, "wait"]).catch(
+          () => undefined,
+        );
+        let lookalikePid = "";
+        for (let attempt = 0; attempt < 50 && lookalikePid === ""; attempt++) {
+          const lines = (await output("ps", ["-axo", "pid=,command="])).split("\n");
+          lookalikePid =
+            lines
+              .find((line) => line.includes(`${lookalike} wait`))
+              ?.trim()
+              .split(/\s+/)[0] ?? "";
+          if (lookalikePid === "") await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect(lookalikePid, "the lookalike program is running in the simulator").not.toBe("");
+        expect(await ask("kill", lookalikePid, "9"), "a kill of the lookalike").toBe("sent");
+        await waiting;
+
         await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
           () => undefined,
         );
@@ -187,6 +206,22 @@ describe.skipIf(
           (error: { code?: number }) => error.code ?? 1,
         );
         expect(checked, "simlock-jail check on the root launchd_sim agent-device booted").toBe(0);
+
+        // why: the grants file outlives a boot simlock did not make, and the token copied before it is bound to the old root, so its line fails; the line after it still applies.
+        await appendFile(join(folder, "grants"), `3 grant ${loopback} ${token}\n`);
+        await acknowledged(3);
+        expect(
+          await ask("connect", String(port)),
+          "after a token bound to the old launchd_sim",
+        ).toBe("refused");
+        const renewed = (
+          await execFileAsync(JAIL_PROGRAM, ["issue", "generic", loopback, String(rebooted)])
+        ).stdout.trim();
+        await appendFile(join(folder, "grants"), `4 grant ${loopback} ${renewed}\n`);
+        await acknowledged(4);
+        expect(await ask("connect", String(port)), "after a token for the new launchd_sim").toBe(
+          "open",
+        );
       } finally {
         server.close();
         await env.cli(["release", grant.lease.id]);
