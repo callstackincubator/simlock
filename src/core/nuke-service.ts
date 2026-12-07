@@ -182,15 +182,8 @@ export class NukeService implements NukeExecutor {
       if (platform !== undefined && driver.platform !== platform) continue;
       try {
         for (const source of await driver.listSources()) {
-          if (source.kind !== "seed" || source.orphan === true) continue;
-          try {
-            await driver.destroySource(source.id);
-          } catch (error: unknown) {
-            this.#logger.error("nuke could not delete a seed", {
-              platform: driver.platform,
-              sourceId: source.id,
-              error: stableError(error),
-            });
+          if (source.kind === "seed" && source.orphan !== true) {
+            await this.#destroySeed(driver, source.id);
           }
         }
       } catch (error: unknown) {
@@ -199,6 +192,21 @@ export class NukeService implements NukeExecutor {
           error: stableError(error),
         });
       }
+    }
+  }
+
+  async #destroySeed(
+    driver: Pick<Driver, "platform" | "destroySource">,
+    sourceId: string,
+  ): Promise<void> {
+    try {
+      await driver.destroySource(sourceId);
+    } catch (error: unknown) {
+      this.#logger.error("nuke could not delete a seed", {
+        platform: driver.platform,
+        sourceId,
+        error: stableError(error),
+      });
     }
   }
 
