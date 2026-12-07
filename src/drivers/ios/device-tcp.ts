@@ -18,7 +18,7 @@ import {
   type TcpStreamConnector,
 } from "../../ports/index.js";
 import { errorMessage } from "../../shared/index.js";
-import type { JailGrants } from "./jail-grants.js";
+import { JailGrantError, type JailGrants } from "./jail-grants.js";
 
 interface SandboxTunnels {
   readonly grants: JailGrants;
@@ -107,6 +107,17 @@ function parseListeners(output: string): Listener[] | undefined {
   return listeners.length === 0 || listeners.some(({ pid }) => !Number.isInteger(pid))
     ? undefined
     : listeners;
+}
+
+// why: a grant the jail did not apply is a failed tunnel; a late one is released, so a library that applies it afterwards leaves no port open for a tunnel that was refused.
+async function grantOrRefuse(grants: JailGrants, udid: string, port: number): Promise<void> {
+  try {
+    await grants.grantPort(udid, port);
+  } catch (error) {
+    if (!(error instanceof JailGrantError)) throw error;
+    if (error.appended) await grants.releasePort(udid, port).catch(() => undefined);
+    throw new DeviceTcpError("TUNNEL_FAILED", `reverse ${String(port)}: ${cut(error.message)}`);
+  }
 }
 
 export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
@@ -205,12 +216,19 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
         "TUNNEL_PORT_IN_USE",
         `${named}: port ${String(devicePort)} is already in use on the worker; pick another port`,
       );
+      const sandbox = options.sandbox;
+      if (sandbox !== undefined && !sandbox.reversePorts.includes(devicePort)) {
+        throw new DeviceTcpError(
+          "TUNNEL_PORT_NOT_ALLOWED",
+          `${named}: this worker's sandbox opens only the ports in ios.sandbox.reversePorts (${sandbox.reversePorts.join(", ")})`,
+        );
+      }
       for (const host of LOOPBACKS) {
         if (await options.probe.isListening(devicePort, undefined, host)) throw inUse;
       }
-      const udid = options.sandbox === undefined ? undefined : udidOf(device);
-      if (options.sandbox !== undefined && udid !== undefined) {
-        await options.sandbox.grants.grantPort(udid, devicePort);
+      const udid = sandbox === undefined ? undefined : udidOf(device);
+      if (sandbox !== undefined && udid !== undefined) {
+        await grantOrRefuse(sandbox.grants, udid, devicePort);
       }
       const bound: TcpListener[] = [];
       try {

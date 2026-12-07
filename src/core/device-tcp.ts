@@ -4,7 +4,11 @@ import type { PhysicalDriverDevice, VirtualDriverDevice } from "./driver.js";
 // why: the refusals a driver or the catalog can name; the tunnel module passes the code on to the holder.
 export class DeviceTcpError extends Error {
   constructor(
-    readonly code: "TUNNEL_PORT_IN_USE" | "TUNNEL_FAILED" | "TUNNEL_UNSUPPORTED",
+    readonly code:
+      | "TUNNEL_PORT_IN_USE"
+      | "TUNNEL_PORT_NOT_ALLOWED"
+      | "TUNNEL_FAILED"
+      | "TUNNEL_UNSUPPORTED",
     message: string,
   ) {
     super(message);

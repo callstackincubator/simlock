@@ -12,9 +12,12 @@ export interface JailGrantsOptions {
   readonly rootPid: (udid: string) => number | undefined;
 }
 
-/** why: a grant that was not applied: the reason is worded for the caller's message. */
+/** why: a grant that was not applied: the reason is worded for the caller's message, and `appended` says whether a line for it is in the grants file, which the caller then releases. */
 export class JailGrantError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly appended: boolean,
+  ) {
     super(message);
     this.name = "JailGrantError";
   }
@@ -52,7 +55,12 @@ export class JailGrants {
   async grantPort(udid: string, port: number): Promise<void> {
     const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
     const root = this.#options.rootPid(udid);
-    if (root === undefined) throw new JailGrantError("the simulator's sandbox root is not known");
+    if (root === undefined) {
+      throw new JailGrantError(
+        "the sandbox could not issue the grant: the simulator's sandbox root is not known",
+        false,
+      );
+    }
     const token = await this.#issue(["generic", loopback, String(root)]);
     const line = await this.#append(
       udid,
@@ -73,11 +81,17 @@ export class JailGrants {
         timeoutMs: ISSUE_TIMEOUT_MS,
       })
       .catch((error: unknown) => {
-        throw new JailGrantError(errorMessage(error));
+        throw new JailGrantError(
+          `the sandbox could not issue the grant: ${errorMessage(error)}`,
+          false,
+        );
       });
     const token = result.stdout.trim();
     if (result.code !== 0 || token === "") {
-      throw new JailGrantError(result.stderr.trim().split("\n")[0] ?? "");
+      throw new JailGrantError(
+        `the sandbox could not issue the grant: ${result.stderr.trim().split("\n")[0] ?? ""}`,
+        false,
+      );
     }
     return token;
   }
@@ -106,7 +120,7 @@ export class JailGrants {
       );
       if (text !== undefined && Number(text.trim()) >= line) return;
       if (clock.now() >= deadline) {
-        throw new JailGrantError("the sandbox did not open the port within 2 s");
+        throw new JailGrantError("the sandbox did not open the port within 2 s", true);
       }
       await new Promise<void>((resolve) => clock.setTimer(ACK_POLL_MS, resolve));
     }

@@ -124,6 +124,7 @@ export interface ErrorDetailsMap {
   BASELINE_IN_USE: { readonly name: string; readonly leaseId: string };
   TUNNEL_UNSUPPORTED: Record<string, never>;
   TUNNEL_PORT_IN_USE: Record<string, never>;
+  TUNNEL_PORT_NOT_ALLOWED: Record<string, never>;
   TUNNEL_BAD_PORT: Record<string, never>;
   TUNNEL_LIMIT: Record<string, never>;
   TUNNEL_FAILED: Record<string, never>;
@@ -446,6 +447,12 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
     kind: "domain",
     cliExitCode: 1,
     httpStatus: 409,
+  },
+  TUNNEL_PORT_NOT_ALLOWED: {
+    code: "TUNNEL_PORT_NOT_ALLOWED",
+    kind: "domain",
+    cliExitCode: 1,
+    httpStatus: 422,
   },
   TUNNEL_BAD_PORT: { code: "TUNNEL_BAD_PORT", kind: "domain", cliExitCode: 1, httpStatus: 422 },
   TUNNEL_LIMIT: { code: "TUNNEL_LIMIT", kind: "domain", cliExitCode: 1, httpStatus: 409 },

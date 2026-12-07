@@ -479,7 +479,7 @@ describe("iOS deviceTcp sandboxed reverse", () => {
       {
         arrange: async ({ filesystem }) => {
           await filesystem.writeFileAtomic(`${JAIL_FOLDER}/elsewhere`, "1\n");
-          await filesystem.replaceSymlink(`${JAIL_FOLDER}/ack`, `${JAIL_FOLDER}/elsewhere`);
+          filesystem.defineSymlink(`${JAIL_FOLDER}/ack`, `${JAIL_FOLDER}/elsewhere`);
         },
         code: "TUNNEL_FAILED",
         grants: released,
