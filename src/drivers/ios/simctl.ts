@@ -120,6 +120,14 @@ export class Simctl {
     return this.checked(args, timeoutMs, await this.invoke(args, timeoutMs, set));
   }
 
+  async delete(udid: string, set?: string): Promise<void> {
+    const args = ["delete", udid];
+    const outcome = await this.invoke(args, COMMAND_TIMEOUT_MS, set);
+    // why: a simulator deleted by hand is already gone, and its record must still be dropped.
+    if (outcome.kind === "finished" && unknownDevice(outcome.result)) return;
+    this.checked(args, COMMAND_TIMEOUT_MS, outcome);
+  }
+
   async runLegacy(args: readonly string[], timeoutMs: number): Promise<ProcessResult> {
     return this.checked(args, timeoutMs, await this.invokeLegacy(args, timeoutMs));
   }
