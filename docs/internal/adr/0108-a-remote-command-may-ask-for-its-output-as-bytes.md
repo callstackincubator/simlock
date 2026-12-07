@@ -1,6 +1,6 @@
 # 0108. A remote command may ask for its output as bytes
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-07
 - **Issue:** [#2178](https://github.com/callstackincubator/simlock/issues/2178) (bug [#2108](https://github.com/callstackincubator/simlock/issues/2108))
 - **Narrows:** [ADR 0005](0005-gateway-and-worker-modes.md) §19a ("chunks
