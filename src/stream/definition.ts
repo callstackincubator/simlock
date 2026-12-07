@@ -79,7 +79,7 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
         method: "get",
         path: "/v1/leases/{id}/stream",
         description:
-          "Watch the screen of a lease's device: the lease's holder or an operator. A lease the caller does not own answers 404, as an unknown one does. The last frame of a stream a lease end stopped is a 0x07 frame holding JSON {\"reason\"}: explicit, killed, expired or device-lost. Served only when capabilities.stream.enabled is true on the daemon that answers; through a gateway the lease's worker needs it too.",
+          "Watch the screen of a lease's device: the lease's holder or an operator. A lease the caller does not own answers 404, as an unknown one does. The last frame of a stream a lease end stopped is a 0x07 frame holding JSON {\"reason\"}: explicit, killed, expired, idle or device-lost. Served only when capabilities.stream.enabled is true on the daemon that answers; through a gateway the lease's worker needs it too.",
         statuses: {
           200: {
             description: "The picture, as a binary body of frames; its codec and size are headers.",

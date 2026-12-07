@@ -8,7 +8,8 @@ import {
   testComponentWiring,
 } from "../core/testing.js";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { createTestEngine } from "./testing.js";
 import { gibibyte, request, config, createHarness, flush } from "./test-create-leasing.js";
 

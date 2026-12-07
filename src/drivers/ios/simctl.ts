@@ -1,6 +1,8 @@
 import type { ProcessOutcome } from "./boot-courtesies.js";
 import { DriverCrashError } from "../../core/index.js";
-import type { Clock, Logger, ProcessResult, ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { deleteLateSimulator, runCommand, type LateAnswer } from "./command-run.js";
 import type { SeedTurns } from "./seed-turns.js";
 import { parseCatalog, type SimctlCatalog } from "./simctl-parse.js";
@@ -118,6 +120,14 @@ export class Simctl {
     return this.checked(args, timeoutMs, await this.invoke(args, timeoutMs, set));
   }
 
+  async delete(udid: string, set?: string): Promise<void> {
+    const args = ["delete", udid];
+    const outcome = await this.invoke(args, COMMAND_TIMEOUT_MS, set);
+    // why: a simulator deleted by hand is already gone, and its record must still be dropped.
+    if (outcome.kind === "finished" && unknownDevice(outcome.result)) return;
+    this.checked(args, COMMAND_TIMEOUT_MS, outcome);
+  }
+
   async runLegacy(args: readonly string[], timeoutMs: number): Promise<ProcessResult> {
     return this.checked(args, timeoutMs, await this.invokeLegacy(args, timeoutMs));
   }
@@ -187,7 +197,7 @@ function alreadyShutdown(stderr: string): boolean {
   return /Unable to shutdown.*current state:\s*Shutdown/i.test(stderr);
 }
 
-export function unknownDevice(result: ProcessResult): boolean {
+function unknownDevice(result: ProcessResult): boolean {
   return /^Invalid device:/m.test(result.stderr);
 }
 

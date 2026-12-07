@@ -6,17 +6,13 @@ import { androidDriverConfig } from "../drivers/android/index.js";
 import { binaries, installedImage } from "../drivers/android/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  CryptoIdGenerator,
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  ScriptedProcessRunner,
-  type IdGenerator,
-} from "../ports/index.js";
+import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { FakeTcpProbe } from "../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { memorySourceDatabase } from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";
@@ -113,6 +109,105 @@ describe("discoverDrivers", () => {
       reason: "wrong-instance",
       summary: refusal.message,
     });
+  });
+
+  it("offers a cleanup driver for Simlock's own iOS set when the driver refuses with device-set-changed or invalid-device-set, only while that set is owned by this instance", async () => {
+    const ownedBy = async (instanceId: string | undefined, root = IOS_ROOT) => {
+      const filesystem = new MemoryFilesystem();
+      if (instanceId === undefined) return filesystem;
+      await filesystem.mkdirp(root);
+      await filesystem.writeFileAtomic(
+        join(root, OWNED_ROOT_MARKER_FILE),
+        JSON.stringify({ instanceId, owner: "simlock", platform: "ios", schemaVersion: 1 }),
+      );
+      return filesystem;
+    };
+    const headlessFalse = {
+      ...iosDriverConfig.defaults,
+      simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
+    };
+    const leftover = async () => {
+      const filesystem = await ownedBy(INSTANCE_ID);
+      await filesystem.mkdirp(join(IOS_ROOT, "00000000-0000-0000-0000-000000000001"));
+      return filesystem;
+    };
+    const unreadable = await ownedBy(INSTANCE_ID);
+    unreadable.defineFailure(IOS_ROOT, "EACCES");
+    const cases: readonly [
+      string,
+      MemoryFilesystem,
+      Parameters<typeof discoverIos>[0],
+      string,
+      string | undefined,
+    ][] = [
+      [
+        "headless false, set owned",
+        await ownedBy(INSTANCE_ID),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        IOS_ROOT,
+      ],
+      [
+        "leftovers after a switch to default",
+        await leftover(),
+        { driversConfig: { ios: { deviceSet: "default" } } },
+        "device-set-changed",
+        IOS_ROOT,
+      ],
+      [
+        "headless false, set owned at the configured deviceRoot",
+        await ownedBy(INSTANCE_ID, CUSTOM_IOS_ROOT),
+        { driversConfig: { ios: { deviceRoot: CUSTOM_IOS_ROOT } }, iosConfig: headlessFalse },
+        "invalid-device-set",
+        CUSTOM_IOS_ROOT,
+      ],
+      [
+        "default, set owned but unreadable",
+        unreadable,
+        { driversConfig: { ios: { deviceSet: "default" } } },
+        "unreadable",
+        undefined,
+      ],
+      [
+        "headless false, no set on disk",
+        await ownedBy(undefined),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        undefined,
+      ],
+      [
+        "headless false, set owned by another",
+        await ownedBy("someone-else"),
+        { iosConfig: headlessFalse },
+        "invalid-device-set",
+        undefined,
+      ],
+    ];
+
+    for (const [name, filesystem, overrides, reason, offeredRoot] of cases) {
+      const { cleanupDrivers, drivers, rejections } = await discoverIos({
+        ...overrides,
+        filesystem,
+      });
+
+      expect(
+        rejections.map((rejection) => rejection.platform),
+        name,
+      ).toContain("ios");
+      expect(rejections.find((rejection) => rejection.platform === "ios")?.reason, name).toBe(
+        reason,
+      );
+      expect(
+        drivers.some((driver) => driver.platform === "ios"),
+        name,
+      ).toBe(false);
+      expect(
+        cleanupDrivers.map((driver) => [driver.platform, driver.deviceRoot]),
+        name,
+      ).toEqual(offeredRoot === undefined ? [] : [["ios", offeredRoot]]);
+      // why: a refused start that finds no set must not leave one behind.
+      if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
+    }
   });
 
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
@@ -565,6 +660,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
 
 // why: `ensureOwnedRoot` resolves the configured root, so on Windows the driver reads `D:\home\...`.
 const IOS_ROOT = resolve(SIMLOCK_HOME, "devices", "ios");
+const CUSTOM_IOS_ROOT = resolve(SIMLOCK_HOME, "elsewhere", "ios-devices");
 const ANDROID_ROOT = resolve(SIMLOCK_HOME, "devices", "android");
 
 const INSTANCE_ID = "instance-1";
@@ -609,6 +705,7 @@ async function discoverIos(
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
     readonly iosConfig?: DriverDiscoveryContext["iosConfig"];
+    readonly driversConfig?: DriverDiscoveryContext["driversConfig"];
     readonly processRunner?: ScriptedProcessRunner;
     readonly sink?: MemoryLogSink;
   } = {},
@@ -617,7 +714,7 @@ async function discoverIos(
     database: await memorySourceDatabase(),
     clock: overrides.clock ?? new FakeClock(),
     ...(overrides.iosConfig === undefined ? {} : { iosConfig: overrides.iosConfig }),
-    driversConfig: {},
+    driversConfig: overrides.driversConfig ?? {},
     eventBus: new EventBus(new FakeClock()),
     filesystem: overrides.filesystem ?? new MemoryFilesystem(),
     hostArch: "arm64",
@@ -944,6 +1041,7 @@ describe("discoverDrivers with SIMLOCK_DRIVERS_MODULE", () => {
     );
 
     await expect(discover(new MemoryLogSink())).resolves.toEqual({
+      cleanupDrivers: [],
       drivers: [],
       prerequisiteChecks: [],
       rejections: [],

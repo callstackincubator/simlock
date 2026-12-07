@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { PhysicalDevice, PhysicalSpec, VirtualDevice } from "./domain.js";
 import {
   DiskSpaceGuard,

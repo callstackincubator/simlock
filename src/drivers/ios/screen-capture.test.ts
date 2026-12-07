@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ScreenUnavailableError } from "../../core/index.js";
-import { FakeBytePipeLauncher, FakeClock, MemoryFilesystem } from "../../ports/index.js";
+import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { createIosScreenCapture } from "./screen-capture.js";
 
 const settings = { bitrateKbps: 1500, fps: 30, maxDimension: 720 };

@@ -1,7 +1,11 @@
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
 import type { HttpMount } from "../../http/app.js";
-import type { Clock, Logger } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ModuleLeaseUse } from "../../modules/index.js";
+import { AttachedMap } from "./attached-map.js";
 import { FrontMap } from "./front-map.js";
+import type { IdleEndedLeases } from "./idle-ended.js";
 import { createFront } from "./front.js";
 import type { HostLink } from "./host-link.js";
 import { RelayHostLink, type FleetPort } from "./relay-host-link.js";
@@ -10,9 +14,12 @@ import { Renewals } from "./renewals.js";
 export type { FleetPort, FleetWorker } from "./relay-host-link.js";
 
 export interface AgentDeviceFrontParts {
+  readonly attached: AttachedMap;
   readonly link: HostLink;
   readonly map: FrontMap;
   readonly renewals: Renewals;
+  readonly leaseUse?: ModuleLeaseUse;
+  readonly idleEnded?: IdleEndedLeases;
 }
 
 export function createGatewayAgentDeviceFrontParts(
@@ -21,6 +28,7 @@ export function createGatewayAgentDeviceFrontParts(
   leaseMaxTtlMs: number,
 ): AgentDeviceFrontParts {
   return {
+    attached: new AttachedMap(),
     link: new RelayHostLink({ clock, fleet, leaseMaxTtlMs }),
     map: new FrontMap(clock),
     renewals: new Renewals(clock),
@@ -51,5 +59,13 @@ export function createAgentDeviceFront(
     readonly maxRunMs: number;
   },
 ): HttpMount {
-  return createFront({ ...deps, link: parts.link, map: parts.map, renewals: parts.renewals });
+  return createFront({
+    ...deps,
+    attached: parts.attached,
+    link: parts.link,
+    map: parts.map,
+    renewals: parts.renewals,
+    ...(parts.leaseUse === undefined ? {} : { leaseUse: parts.leaseUse }),
+    ...(parts.idleEnded === undefined ? {} : { idleEnded: parts.idleEnded }),
+  });
 }

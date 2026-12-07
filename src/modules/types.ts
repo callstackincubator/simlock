@@ -22,16 +22,13 @@ import type {
   ScreenSettings,
   VirtualDriverDevice,
 } from "../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  LeaseSocketAccept,
-  Logger,
-  ProcessRunner,
-  ProcessSupervisor,
-  TcpProbe,
-  TcpStream,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { LeaseSocketAccept } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { ProcessSupervisor } from "../ports/supervision/index.js";
+import type { TcpProbe, TcpStream } from "../ports/net/index.js";
 
 export interface ModuleConfig<C> {
   readonly validator: (value: unknown, path: string, warn: (message: string) => void) => unknown;
@@ -47,13 +44,19 @@ export interface ModuleFinding {
   readonly advisory?: true;
 }
 
+// why: the one way a module tells the worker that a call acted on a leased device (ADR 0094 §2); a by-shape copy of leasing's `LeaseUse`.
+export interface ModuleLeaseUse {
+  touch(leaseId: string): void;
+  hold(leaseId: string): () => void;
+}
+
 export interface ModuleEndedLease {
   readonly leaseId: string;
   readonly ownerId: string;
   readonly deviceId: string;
   readonly platform: Platform;
   readonly grantedAt: number;
-  readonly reason: "explicit" | "killed" | "expired" | "device-lost";
+  readonly reason: "explicit" | "killed" | "expired" | "device-lost" | "idle";
 }
 
 export interface ModuleLeaseEndParticipant {
@@ -95,7 +98,12 @@ export interface ModuleDispatchSession {
   readonly principal: string;
   readonly role: Role;
   readonly name?: string;
-  readonly via: "token" | "proxy" | "socket" | "uplink";
+  readonly via: "token" | "proxy" | "handover" | "socket" | "uplink";
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly manageEventSubscription: (subscribe: boolean) => string | undefined;
 }
 
@@ -257,6 +265,7 @@ export interface WorkerContext<C> {
   readonly registry: ModuleRegistryView;
   readonly screens: ModuleScreens;
   readonly inputs: ModuleInputs;
+  readonly leaseUse: ModuleLeaseUse;
   readonly deviceTcp: ModuleDeviceTcp;
   cancelPending(requesterId: string): Promise<unknown>;
   readonly events: {

@@ -12,7 +12,7 @@ import {
 } from "../shared/replies.js";
 import type { RpcRead } from "../shared/rpc.js";
 import { asRecord, commandName } from "../shared/selectors.js";
-import type { FrontContext } from "./context.js";
+import { simlockIdOf, type FrontContext } from "./context.js";
 import { errorMessage } from "../../shared/index.js";
 
 // why: these say the lease is not one Simlock can rotate (or no longer knows), so agent-device answers as it does for any other lease.
@@ -76,7 +76,7 @@ export async function answerOrientation(
   try {
     await context.dispatch(
       "device.rotate",
-      { leaseId, orientation: parsed.orientation },
+      { leaseId: simlockIdOf(context, leaseId), orientation: parsed.orientation },
       buildHttpSession(identity),
     );
   } catch (error) {

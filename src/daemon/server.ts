@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { redactConfig } from "../core/index.js";
-import {
-  type IpcConnection,
-  type Logger,
-  NoopLogger,
-  type SessionConnection,
-} from "../ports/index.js";
+import type { IpcConnection, SessionConnection } from "../ports/link/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { parseRequestFrame, type RequestFrame } from "../daemon-protocol/index.js";
 import {
   normalizeProtocolVersion,
@@ -287,10 +283,21 @@ export class DaemonServer {
       this.#ownerRoutedFacts.subscribe((fact) => {
         switch (fact.type) {
           case "lease-lost":
-            this.#pushes.notifyLeaseLost(fact.leaseId, fact.deviceId, fact.reason, fact.ownerId);
+            this.#pushes.notifyLeaseLost(
+              fact.leaseId,
+              fact.deviceId,
+              fact.reason,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-unhealthy":
-            this.#pushes.notifyDeviceUnhealthy(fact.leaseId, fact.deviceId, fact.ownerId);
+            this.#pushes.notifyDeviceUnhealthy(
+              fact.leaseId,
+              fact.deviceId,
+              fact.ownerId,
+              fact.grantedAt,
+            );
             return;
           case "device-recovered":
             this.#pushes.notifyDeviceRecovered(
@@ -298,6 +305,7 @@ export class DaemonServer {
               fact.deviceId,
               fact.attempts,
               fact.ownerId,
+              fact.grantedAt,
             );
             return;
         }
@@ -305,7 +313,7 @@ export class DaemonServer {
     );
 
     // why: redacted because the payload lands in the ring and `history.db`, and the log line in `daemon.log`, none of which is as guarded as `config.json`; `this.options.config` stays whole for `config.get`.
-    const configSnapshot = redactConfig(this.options.config);
+    const configSnapshot = structuredClone(redactConfig(this.options.config));
     this.options.eventBus.emit(
       "daemon.started",
       { configSnapshot, version: this.options.version },
@@ -489,7 +497,8 @@ export class DaemonServer {
       identity: {
         close: (code, reason) => socket.closeWith(code, reason),
         name: session.name ?? session.principal,
-        via: session.via === "proxy" ? "proxy" : "token",
+        via: session.via === "proxy" || session.via === "handover" ? session.via : "token",
+        ...(session.scope === undefined ? {} : { scope: session.scope }),
         ...(session.signOutUrl === undefined ? {} : { signOutUrl: session.signOutUrl }),
       },
       principal: session.principal,
@@ -502,8 +511,11 @@ export class DaemonServer {
    */
   closeSessionsForToken(tokenId: string): void {
     for (const connection of this.#connections) {
-      if (connection.session?.via === "token" && connection.principal === tokenId) {
-        connection.session.close(4003, "token revoked");
+      // why: a handover session carries its owner's principal, so it ends with the owner's token.
+      const session = connection.session;
+      const ofToken = session?.via === "token" || session?.via === "handover";
+      if (session !== undefined && ofToken && connection.principal === tokenId) {
+        session.close(4003, "token revoked");
       }
     }
   }
@@ -522,6 +534,7 @@ export class DaemonServer {
     const connection: Connection = {
       buffer: "",
       closed: false,
+      closedSignal: new AbortController(),
       forcedRole,
       helloReceived: false,
       isGatewayUplink: link !== undefined,
@@ -688,6 +701,10 @@ export class DaemonServer {
         this.#requests.describeError(error),
         error instanceof DispatchError ? error.details : undefined,
       );
+      // why: a handover session whose lease ended is refused with the unknown-token words and then closed, as its credential is now unknown (ADR 0098 §3).
+      if (code === "UNAUTHENTICATED" && connection.session?.via === "handover") {
+        connection.session.close(4003, "lease ended");
+      }
     }
   }
 
@@ -696,6 +713,7 @@ export class DaemonServer {
       return;
     }
     connection.closed = true;
+    connection.closedSignal.abort();
     if (connection.helloReceived) {
       // why: ADR 0004 §3: closing a connection is not a lease event. Whatever this principal held
       // is still granted, still counting down its TTL, and still renewable by whatever

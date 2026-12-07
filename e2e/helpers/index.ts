@@ -2,6 +2,7 @@ export { setGatewayPort, withDaemon, withSharedDaemon } from "./env.js";
 export {
   assertPinnedAgentDevice,
   cleanupAgents,
+  handOverLease,
   makeAgent,
   makeProfileAgent,
   leaseClient,
@@ -12,7 +13,7 @@ export {
 export type { Agent, AgentDeviceResult } from "./agent-device.js";
 export { freeLoopbackPort, holdLoopbackPort, startOnFreePort } from "./port.js";
 export { expectClipboardIsolated, writeClipboard } from "./clipboard.js";
-export { selectedInDeviceHub } from "./devicehub-selection.js";
+export { assertDeviceHubReadable, selectedInDeviceHub } from "./devicehub-selection.js";
 export { deviceStreamUrl } from "./device-stream.js";
 export { withHttpDaemon } from "./http-daemon.js";
 export { mintJoinToken } from "./join-token.js";

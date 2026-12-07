@@ -2,7 +2,9 @@
 // default startup deadline it shares with the CLI's own loop (#663).
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, FakeDaemonLauncher, IpcError, MemoryIpcTransport } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
 import { connectWithAutoLaunch } from "./connect.js";
 
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

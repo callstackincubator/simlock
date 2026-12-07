@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { Registry, UnknownLeaseError } from "./index.js";
 import { seededWorld, spec, totalChanges } from "./test-registry.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry", () => {
   it("reloads a lease written for a request with the request granted, holding the leased device, environment, lease and timing it was written with", async () => {
@@ -23,10 +24,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLeaseRequest({
       id: "req_1",
       ownerId: "agent-1",
@@ -80,10 +82,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLeaseRequest({
       id: "req_1",
       ownerId: "agent-1",
@@ -133,10 +136,11 @@ describe("Registry", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       await registry.markRecoveryAttempt(device.id, 1_500);
       if (viaLease) {
         const lease = await registry.createLease({
@@ -188,10 +192,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLeaseRequest({
       id: "req_1",
       leaseId: "ad-7f3a",
@@ -244,10 +249,11 @@ describe("Registry", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device.id;
     };
     const base = { ownerId: "agent-1", requesterId: "agent-1", ttlDeadline: 2_000, ttlMs: 60_000 };
@@ -286,10 +292,11 @@ describe("Registry", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -345,10 +352,11 @@ describe("Registry", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       leases.push(
         await registry.createLease({
           deviceId: device.id,

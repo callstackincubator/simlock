@@ -328,6 +328,8 @@ the provision-then-register window, an automatic reaper firing mid-provision
 would delete a device being provisioned for a live request. Explicit opt-in
 keeps marker validation off every unattended destruction path.
 
+One more explicit command may destroy inside a validly-marked root without a registry record (#2118): `simlock nuke --delete-devices` over the Simlock set of an iOS driver that refused to start. The registry holds no record of those devices either, because the driver that would own them is down. It re-proves the root (`revalidateRoot`) before each destroy and stays an explicit, operator-run command, never reachable from the reaper, a cleanup rule, an idle tier or `doctor --fix`.
+
 `--purge-orphans` is its own flag rather than part of `--fix`, so anyone
 already running `doctor --fix` unattended does not acquire a destructive
 behaviour on upgrade.

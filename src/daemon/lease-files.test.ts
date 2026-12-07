@@ -5,14 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FakeDriver } from "../core/testing.js";
 import { createLeaseFiles } from "../lease-files/index.js";
-import {
-  CryptoIdGenerator,
-  FakeClock,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NoopLogger,
-} from "../ports/index.js";
-import { start, runningDaemons } from "./test-main.js";
+import { CryptoIdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { start } from "./test-main.js";
+import { runningDaemons } from "./test-server.js";
 
 afterEach(async () => {
   await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test").catch(() => {})));
@@ -27,12 +25,15 @@ const admin = {
 const ios = { model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 
 // why: a real daemon with HTTP on, a real data folder, and a lease its token holds, so lease end reaches the lease-files participant through the same path production uses.
-async function rig(filesystem: NodeFilesystem = new NodeFilesystem()) {
+async function rig(
+  filesystem: NodeFilesystem = new NodeFilesystem(),
+  configOverrides: Record<string, unknown> = { diskPressure: { freeBytesThreshold: 0 } },
+) {
   const clock = new FakeClock(1_000);
   const drivers = [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })];
   const started = await start({
     clock,
-    configOverrides: { diskPressure: { freeBytesThreshold: 0 } },
+    configOverrides,
     drivers,
     filesystem,
     withHttp: true,
@@ -83,6 +84,30 @@ describe("the lease-files rig", () => {
 
     expect(answer.status).toBe(201);
     expect(await answer.json()).toEqual({ name: "fixture.bin", size: 5 });
+  });
+});
+
+describe("a lease's files and the disk-pressure threshold", () => {
+  it("refuses an upload once diskPressure.freeBytesThreshold, saved while the daemon runs, is over the free disk", async () => {
+    const r = await rig(new LowDiskFilesystem(), { diskPressure: {} });
+    const id = await r.lease();
+    const save = (bytes: number) =>
+      r.daemon.dispatch(
+        "settings.set",
+        { set: { "diskPressure.freeBytesThreshold": bytes }, unset: [] },
+        admin,
+      );
+
+    await save(0);
+    expect((await r.put(id, "first.bin", "bytes")).status).toBe(201);
+
+    await save(6 * 1024 ** 3);
+    const refused = await r.put(id, "second.bin", "bytes");
+
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "INSUFFICIENT_DISK_SPACE", requiredBytes: 6 * 1024 ** 3 },
+    });
   });
 });
 
@@ -203,7 +228,7 @@ function leaseFilesOver(filesystem: GatedFilesystem) {
   return createLeaseFiles({
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
-    diskPressureThreshold: 0,
+    diskPressureThreshold: () => 0,
     filesystem,
     findGrant: (id) => ({ grantedAt: 1, id, platform: "ios" }),
     idGenerator: new CryptoIdGenerator(),

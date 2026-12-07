@@ -15,8 +15,8 @@ const RULES_FOR_EVERY_AGENT = `## Rules for every agent
 
 const AGENT_DEVICE = `## agent-device
 
+- Name your session first: set \`AGENT_DEVICE_SESSION\` to a name of your own, or pass your own \`--session <name>\` on every command, \`connect\` included. agent-device refuses \`connect\` without one.
 - Get a token and the URL from the operator. Set \`AGENT_DEVICE_DAEMON_AUTH_TOKEN\` to the token, then run \`agent-device connect proxy --daemon-base-url <url>/v1/agent-device\` once. Through a gateway, the URL is the gateway's.
-- When other agents run on the same machine, pass your own \`--session <name>\` on every command, or set \`AGENT_DEVICE_SESSION\`.
 - \`agent-device open --platform <ios|android> --device <model>\` leases a device. It may wait in a queue.
 - \`agent-device install <app> <path>\` uploads the app from your machine.
 - \`agent-device close\` gives the device back.

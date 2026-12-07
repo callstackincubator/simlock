@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { WebSocketRefusedError } from "../ports/index.js";
+import { WebSocketRefusedError } from "../ports/net/index.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, fakeClient, outputCapture } from "./test-index.js";
 import { FakeFarm } from "./test-remote.js";
@@ -157,7 +157,7 @@ describe("CLI: remote mode selection", () => {
       error: {
         code: "UNAUTHENTICATED",
         message:
-          "https://farm.example.com refused the token: create one with `simlock token create` on the worker or gateway",
+          "https://farm.example.com refused the token: create one with `simlock token create` on the worker or gateway, or ask the owner of the lease for a new handover credential if this one was handed over",
       },
     });
     expect(rejected.launched()).toBe(0);

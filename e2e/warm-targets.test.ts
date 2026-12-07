@@ -64,7 +64,7 @@ describe("warm pool targets", () => {
   it("with a target of two iPhone 17 and no devices, keeps two ready one boot after the other, and grants the first lease without a boot", async () => {
     const env = await withDaemon({
       configOverrides: {
-        warmPool: { maxConcurrentBoots: 1, targets: [{ ...IPHONE_17, count: 2 }] },
+        warmPool: { enabled: true, maxConcurrentBoots: 1, targets: [{ ...IPHONE_17, count: 2 }] },
       },
       driverScript: { ios: { ...IOS, latencyMs: { makeReady: 300 } } },
     });
@@ -105,7 +105,7 @@ describe("warm pool targets", () => {
     const env = await withDaemon({
       configOverrides: {
         downloads: { policy: "always" },
-        warmPool: { targets: [{ ...IPHONE_17, osVersion: "27.0" }] },
+        warmPool: { enabled: true, targets: [{ ...IPHONE_17, osVersion: "27.0" }] },
       },
       driverScript: { ios: IOS },
     });
@@ -123,7 +123,7 @@ describe("warm pool targets", () => {
 
   it("a cleanup run leaves a targeted device and the new device of a released non-targeted kind ready", async () => {
     const env = await withDaemon({
-      configOverrides: { warmPool: { targets: [IPHONE_17] } },
+      configOverrides: { warmPool: { enabled: true, targets: [IPHONE_17] } },
       driverScript: { ios: IOS },
     });
     await untilDevices(env, (rows) => rows.some((row) => row.state === "ready"), "one ready");
@@ -147,7 +147,7 @@ describe("warm pool targets", () => {
 
   it("with a driver that fails every boot, logs the target short with boot-failed after the first creation and holds the next one back", async () => {
     const env = await withDaemon({
-      configOverrides: { warmPool: { targets: [IPHONE_17] } },
+      configOverrides: { warmPool: { enabled: true, targets: [IPHONE_17] } },
       driverScript: {
         ios: { ...IOS, failures: { makeReady: { message: "no boot", type: "generic" } } },
       },
@@ -182,7 +182,7 @@ describe("warm pool targets", () => {
       configOverrides: {
         lease: { identity: { ios: "fresh" } },
         limits: { ios: { maxDevices: 1, maxRunning: 2 }, maxRunning: 2 },
-        warmPool: { targets: [IPHONE_17] },
+        warmPool: { enabled: true, targets: [IPHONE_17] },
       },
       driverScript: { ios: IOS },
     });

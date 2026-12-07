@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
+import { registryLiveLeases } from "./live-leases.js";
 import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
@@ -32,7 +33,7 @@ import {
   sweepWriteLeftovers,
   toDriverDevice,
 } from "../core/index.js";
-import { createLeasing } from "../leasing/index.js";
+import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
@@ -43,30 +44,30 @@ import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
-  type Clock,
-  type Filesystem,
+  type ProcessSupervisor,
+  NodeProcessTable,
+} from "../ports/supervision/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import {
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  type LogLevel,
-  type NpmCli,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type UplinkConnector,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
-  NodeProcessTable,
-} from "../ports/index.js";
+} from "../ports/host/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
+import type { Logger, LogLevel } from "../ports/logging/index.js";
+import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { TcpProbe } from "../ports/net/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
+import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -92,6 +93,12 @@ export interface WorkerOptions {
   readonly relayTargets?: RelayTargets;
   readonly relayTwoWayTargets?: TwoWayRelayTargets;
   readonly serviceCheck?: ServiceCheck;
+  /** why: test-only, replaces the launcher, package root and shared-install check of either role's update coordinator. */
+  readonly updater?: {
+    readonly launcher: UpdaterLauncher;
+    readonly otherRoleRunning: () => Promise<boolean>;
+    readonly packageRoot: string;
+  };
   /** why: test-only, moves the worker lock (never decides whether it is taken). */
   readonly workerLockPath?: string;
 }
@@ -116,11 +123,12 @@ export interface SharedParts {
   readonly processRunner: ProcessRunner;
   readonly processSupervisor: ProcessSupervisor;
   readonly role: "worker";
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
   readonly tcpProbe: TcpProbe;
-  /** why: the WebSocket adapters sit past the ports index, so only `main.ts` imports them. */
+  /** why: the WebSocket adapters sit in their own `ws-uplink` family, so only `main.ts` imports them. */
   readonly upgradeRouter: (options: {
     readonly clock: Clock;
     readonly leaseSocket: ReturnType<typeof createHttpApp>["leaseSocket"];
@@ -156,6 +164,7 @@ export async function composeWorker(
     processRunner,
     processSupervisor,
     role,
+    settings,
     socketPath,
     state,
     systemStats,
@@ -179,6 +188,7 @@ export async function composeWorker(
     },
     state,
   });
+  await auth.bindLiveLeases(registryLiveLeases(registry));
   // why: Before discovery, because every root a driver validates is checked against it, and it
   // is written exactly once per home and never regenerated (ADR 0001, decision 2).
   const instanceId = await loadInstanceId({
@@ -203,7 +213,7 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const { drivers, prerequisiteChecks, rejections } =
+  const { cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
@@ -230,6 +240,7 @@ export async function composeWorker(
           tcpProbe,
         })
       : {
+          cleanupDrivers: [],
           drivers: options.drivers,
           prerequisiteChecks: options.prerequisiteChecks ?? [],
           rejections: [],
@@ -243,7 +254,11 @@ export async function composeWorker(
   void hostFacts.refresh();
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner,
+        })
       : options.hostLoadProbe;
   const memoryPressure =
     hostLoadProbe === null
@@ -286,6 +301,7 @@ export async function composeWorker(
     decisions,
     drivers,
     driverRejections: rejections,
+    refusedDrivers: cleanupDrivers,
     diskPath: dataDirectory,
     eventBus,
     filesystem,
@@ -304,6 +320,8 @@ export async function composeWorker(
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
+  // why: the same delay for the use port: a module holds it from its creation, and a call before leasing exists acted on no lease.
+  let leaseUseOf: LeaseUse | undefined;
   const catalog = new DriverCatalog(drivers);
   const leaseInputs = createLeaseInputs({
     openInput: (platform, device, signal) => catalog.openInput(platform, device, signal),
@@ -343,6 +361,10 @@ export async function composeWorker(
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
       inputs: leaseInputs,
+      leaseUse: {
+        hold: (leaseId) => leaseUseOf?.hold(leaseId) ?? (() => undefined),
+        touch: (leaseId) => leaseUseOf?.touch(leaseId),
+      },
       screens: catalog,
       tcpProbe,
     },
@@ -354,7 +376,7 @@ export async function composeWorker(
   const leaseFiles = createLeaseFiles({
     clock,
     dataDirectory,
-    diskPressureThreshold: config.diskPressure.freeBytesThreshold,
+    diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
     filesystem,
     findGrant: (leaseId) => {
       const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
@@ -389,6 +411,7 @@ export async function composeWorker(
     modelPreferences,
   });
   cancelPendingRequest = (requesterId) => leasing.cancelPending(requesterId);
+  leaseUseOf = leasing.use;
   // why: Core declared ports only leasing can implement; this is the one place they are handed over,
   // before any request is admitted (ADR 0018 §2).
   core.connect(leasing.corePorts);
@@ -527,6 +550,7 @@ export async function composeWorker(
     // why: the server only shows `drivers` (`config.get`, `daemon.started`), so it shows the values in use; the drivers above read config.json's own keys.
     config: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
     doctor: core.doctor,
+    settings,
     driverRejections: rejections,
     defaultRequesterId:
       options.defaultRequesterId ?? process.env.SIMLOCK_AGENT_ID ?? String(process.pid),
@@ -593,6 +617,7 @@ export async function composeWorker(
     resolveRole: { resolve: (hello) => auth.resolveHelloRole(hello) },
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
+    handovers: auth.handovers,
     update: createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
@@ -602,9 +627,11 @@ export async function composeWorker(
         ipc,
         npm,
         role,
+        settings,
         version,
         versionCheck,
       }),
+      ...options.updater,
       leasing,
       registry,
     }),
@@ -633,11 +660,12 @@ export async function composeWorker(
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
-      const disposals = await Promise.allSettled(drivers.map((driver) => driver.dispose?.()));
+      const disposed = [...drivers, ...cleanupDrivers];
+      const disposals = await Promise.allSettled(disposed.map((driver) => driver.dispose?.()));
       for (const [index, disposal] of disposals.entries()) {
         if (disposal.status === "rejected") {
           logger.error("Driver disposal failed", {
-            platform: drivers[index]?.platform,
+            platform: disposed[index]?.platform,
             reason: disposal.reason instanceof Error ? disposal.reason.message : "unknown",
           });
         }

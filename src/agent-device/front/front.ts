@@ -1,13 +1,16 @@
 import type { HttpMount } from "../../http/app.js";
 import type { Identity } from "../../auth/index.js";
-import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER } from "../shared/paths.js";
+import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER, RESTORE_HEADER } from "../shared/paths.js";
 import {
   failure,
   frontReply,
   isUnreachableAnswer,
+  leaseEndedIdle,
+  leaseNotOpen,
   notAvailable,
   refusal,
   workerUnreachable,
+  type FrontReply,
 } from "../shared/replies.js";
 import { isKnownRoute } from "../shared/routes.js";
 import { commandName, asRecord } from "../shared/selectors.js";
@@ -22,8 +25,11 @@ import {
   type RpcRead,
 } from "../shared/rpc.js";
 import { allocate } from "./allocate.js";
-import { relay, type FrontContext } from "./context.js";
+import { attach, attachedEntry } from "./attach.js";
+import { relay, simlockIdOf, type FrontContext } from "./context.js";
+import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
+import { withoutWorkerPaths } from "./worker-paths.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
@@ -52,6 +58,33 @@ function leaseOf(
     return leaseIdOf(leaseCallFields(read.params).leaseId);
   }
   return kind === "command" ? commandLeaseId(read.params) : undefined;
+}
+
+// why: under a handover identity a command that names no lease belongs to the attached one, as every call is held to it.
+function heldLease(
+  context: FrontContext,
+  kind: CallClass,
+  read: RpcRead & { readonly kind: "request" },
+): string | undefined {
+  return (
+    leaseOf(kind, read) ?? (kind === "command" ? context.scoped?.agentDeviceLeaseId : undefined)
+  );
+}
+
+// why: a handover identity is held to the lease it opened agent-device on: another lease, the owner's included, is refused, and until an open there is nothing to call but `devices` (X34).
+function scopedRefusal(
+  context: FrontContext,
+  kind: CallClass,
+  read: RpcRead & { readonly kind: "request" },
+): FrontReply | undefined {
+  const view = context.scoped;
+  if (view === undefined || kind === "allocate") return undefined;
+  if (view.agentDeviceLeaseId === undefined)
+    return isDevicesCall(read) ? undefined : leaseNotOpen();
+  const named = leaseOf(kind, read);
+  return named === undefined || named === view.agentDeviceLeaseId
+    ? undefined
+    : refusal(`refused: lease ${named} is not one of yours`, 403);
 }
 
 const AGENT_TOKEN_ONLY = "refused: agent-device through simlock needs an agent token";
@@ -115,12 +148,20 @@ async function handleRpc(
     return frontReply(refusal("refused: send one JSON-RPC request"), { id: null });
   }
   const kind = classifyCall(read.method, read.params);
-  const status = await context.link.status(leaseOf(kind, read), identity);
+  const scopedRefused = scopedRefusal(context, kind, read);
+  if (scopedRefused !== undefined) return frontReply(scopedRefused, read);
+  const status = await context.link.status(heldLease(context, kind, read), identity);
   if (status.state !== "running") return notRunning(context, identity, read, status);
   if (kind === "wrapped-lease") {
     return frontReply(refusal("refused: send lease calls as lease RPCs"), read);
   }
-  const refused = await checkBootLease(context, identity, read, kind, leaseOf(kind, read));
+  const refused = await checkBootLease(
+    context,
+    identity,
+    read,
+    kind,
+    heldLease(context, kind, read),
+  );
   if (refused !== undefined) return refused;
   const checked = await checkRequest(context, identity, read, status.platforms, request);
   if (checked.kind === "refused") return frontReply(checked.reply, read);
@@ -138,7 +179,8 @@ async function routeCall(
   { identity, kind, leaseMaxTtlMs, read, request }: Routed,
 ): Promise<Response> {
   if (kind === "allocate") {
-    const work = allocate(context, { call: read, identity, request }).catch((error: unknown) => {
+    const open = identity.scope === undefined ? allocate : attach;
+    const work = open(context, { call: read, identity, request }).catch((error: unknown) => {
       context.logger.error("agent-device allocate failed", {
         message: errorMessage(error),
       });
@@ -146,14 +188,19 @@ async function routeCall(
     });
     return untilHangUp(request.signal, work);
   }
-  if (isBootCall(kind, read)) return answerBoot(context, identity, read, leaseOf(kind, read));
+  if (isBootCall(kind, read)) {
+    return answerBoot(context, identity, read, heldLease(context, kind, read));
+  }
   const forwarded = carry(request, read.text);
   if (kind === "heartbeat") {
     return heartbeat(context, { call: read, identity, leaseMaxTtlMs, request: forwarded });
   }
   if (kind === "release") return release(context, identity, read, forwarded);
-  const leaseId = leaseOf(kind, read);
+  const leaseId = heldLease(context, kind, read);
   if (leaseId === undefined) return forwardCommand(context, forwarded, identity, read, leaseId);
+  if (context.idleEnded?.has(simlockIdOf(context, leaseId)) === true) {
+    return frontReply(leaseEndedIdle(), read);
+  }
   return runCommand(context, request, identity, read, leaseId);
 }
 
@@ -164,7 +211,17 @@ async function runCommand(
   read: RpcRequest,
   leaseId: string,
 ): Promise<Response> {
-  const end = context.renewals.begin(context, leaseId, identity.principal, context.maxRunMs);
+  const endRenewals = context.renewals.begin(
+    context,
+    leaseId,
+    identity.principal,
+    context.maxRunMs,
+  );
+  const endUse = context.leaseUse?.hold(simlockIdOf(context, leaseId)) ?? (() => undefined);
+  const end = (): void => {
+    endRenewals();
+    endUse();
+  };
   request.signal.addEventListener("abort", end, { once: true });
   let response: Response;
   try {
@@ -182,7 +239,7 @@ async function runCommand(
 }
 
 // why: a command counts as running until its body has gone out, since the stream is what the CLI waits on.
-function untilBodyEnds(response: Response, end: () => void): Response {
+export function untilBodyEnds(response: Response, end: () => void): Response {
   if (response.body === null) {
     end();
     return response;
@@ -213,17 +270,25 @@ function untilBodyEnds(response: Response, end: () => void): Response {
   });
 }
 
-function closesSession(read: RpcRequest): boolean {
+function runs(read: RpcRequest, wanted: string): boolean {
   if (methodName(read.method) !== "command") return false;
   const params = asRecord(read.params);
   const name = commandName(params?.["command"]);
-  if (name === "close") return true;
+  if (name === wanted) return true;
   const steps = asRecord(params?.["flags"])?.["batchSteps"];
   return (
     name === "batch" &&
     Array.isArray(steps) &&
-    steps.some((step) => commandName(asRecord(step)?.["command"]) === "close")
+    steps.some((step) => commandName(asRecord(step)?.["command"]) === wanted)
   );
+}
+
+function closesSession(read: RpcRequest): boolean {
+  return runs(read, "close");
+}
+
+function isOpenCall(read: RpcRequest): boolean {
+  return runs(read, "open");
 }
 
 function isDevicesCall(read: RpcRequest): boolean {
@@ -255,7 +320,8 @@ async function forwardCommand(
     });
   }
   const response = await passThrough(context, request, identity, read, leaseId);
-  return isDevices ? filterDevices(context, identity, response, read) : response;
+  if (isDevices) return filterDevices(context, identity, response, read);
+  return isOpenCall(read) ? withoutWorkerPaths(response) : response;
 }
 
 // why: a 5xx from agent-device reaches the CLI as it is, so the reason is only in the body; a copy is read in the background and cut short, so the stream the CLI waits on is not held.
@@ -344,11 +410,27 @@ function refuseForeignLease(
   identity: Identity,
   leaseId: string,
 ): Response | undefined {
-  if (context.link.stillHeld !== undefined) return undefined;
+  if (context.scoped === undefined && context.link.stillHeld !== undefined) return undefined;
   if (context.map.get(leaseId)?.identity.principal === identity.principal) return undefined;
   return frontReply(refusal(`refused: lease ${leaseId} is not one of yours`, 403), undefined);
 }
 
+// why: a lease the token does not hold, or whose worker cannot serve now, is answered before anything is relayed.
+async function refuseLease(
+  context: FrontContext,
+  identity: Identity,
+  leaseId: string,
+): Promise<Response | undefined> {
+  const foreign = refuseForeignLease(context, identity, leaseId);
+  if (foreign !== undefined) return foreign;
+  const status = await context.link.status(leaseId, identity);
+  if (status.state === "unavailable")
+    return frontReply(notAvailable(status.reason, status.retriable), undefined);
+  if (status.state === "unreachable") return frontReply(workerUnreachable(), undefined);
+  return undefined;
+}
+
+// why: a call naming no lease counts as naming the attached one under a handover identity, so its upload ticket carries the caller's credentials as a named one's does.
 async function routeByHeader(
   context: FrontContext,
   request: Request,
@@ -357,17 +439,13 @@ async function routeByHeader(
   const read = readLeaseHeader(request);
   if ("refused" in read) return read.refused;
   const { leaseId } = read;
-  if (leaseId === undefined) return passThrough(context, request, identity, undefined);
-  const foreign = refuseForeignLease(context, identity, leaseId);
-  if (foreign !== undefined) return foreign;
-  const status = await context.link.status(leaseId, identity);
-  if (status.state === "unavailable")
-    return frontReply(notAvailable(status.reason, status.retriable), undefined);
-  if (status.state === "unreachable") return frontReply(workerUnreachable(), undefined);
+  const refused = leaseId === undefined ? undefined : await refuseLease(context, identity, leaseId);
+  if (refused !== undefined) return refused;
   const response = await passThrough(context, request, identity, undefined, leaseId);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const preflight = request.method === "POST" && path === "/upload/preflight";
-  return preflight && response.ok ? withCallerCredentials(request, response) : response;
+  const named = leaseId !== undefined || identity.scope !== undefined;
+  return preflight && named && response.ok ? withCallerCredentials(request, response) : response;
 }
 
 // why: a request naming a lease is judged by that lease's worker, which may be the one that is gone.
@@ -377,21 +455,41 @@ function namesLease(context: FrontContext, request: Request, probe: boolean): bo
   );
 }
 
+function unavailableReply(
+  context: FrontContext,
+  request: Request,
+  status: LinkStatus,
+  probe: boolean,
+): Response | undefined {
+  // why: a handover identity's status is its lease's worker's, so a probe whose worker is gone is answered as a probe is when no worker serves, not with the relay's 503.
+  if (status.state === "unreachable" && probe) {
+    return frontReply({ ...workerUnreachable(), status: HEALTH_STATUS }, undefined);
+  }
+  if (status.state !== "unavailable" || namesLease(context, request, probe)) return undefined;
+  const reply = notAvailable(status.reason, status.retriable);
+  return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, undefined);
+}
+
+function beforeOpen(context: FrontContext): boolean {
+  return context.scoped !== undefined && context.scoped.agentDeviceLeaseId === undefined;
+}
+
 async function handlePlain(
   context: FrontContext,
   request: Request,
   identity: Identity,
 ): Promise<Response> {
-  const status = await context.link.status();
+  // why: a handover identity's status is its lease's daemon's, so a phone lease's upload is not refused for the simulator daemon being down.
+  const status = await context.link.status(undefined, identity);
   const path = new URL(request.url).pathname.slice(FRONT_PREFIX.length);
   const probe = request.method === "GET" && path === "/health";
-  if (status.state === "unavailable" && !namesLease(context, request, probe)) {
-    const reply = notAvailable(status.reason, status.retriable);
-    return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, undefined);
-  }
+  const down = unavailableReply(context, request, status, probe);
+  if (down !== undefined) return down;
   if (!isKnownRoute(request.method, path)) {
     return frontReply(refusal(`refused: unknown route ${request.method} ${path}`, 404), undefined);
   }
+  // why: until an open there is nothing for an upload or an artifact to belong to, as for an RPC call (X34).
+  if (!probe && beforeOpen(context)) return frontReply(leaseNotOpen(), undefined);
   if (probe || !context.link.readsLeaseHeader) {
     return passThrough(context, request, identity, undefined, undefined, probe);
   }
@@ -417,17 +515,33 @@ function adoptLeases(context: FrontContext, identity: Identity): void {
   }
 }
 
+// why: a handover identity's calls run against the attached lease's own map; until an open it holds the lease's device alone, which is all `devices` may show (X34), and never the owner's entries.
+function scopedContext(context: FrontContext, identity: Identity): FrontContext {
+  const scope = identity.scope as NonNullable<Identity["scope"]>;
+  // why: while an open waits, the attached entry's own map is still empty, so a call is held as before the open.
+  const attachment = context.attached.get(scope);
+  if (attachment?.state === "open") return attachment.context;
+  const map = new FrontMap(context.clock);
+  const facts = context.link.attachedLease?.(identity);
+  if (facts !== undefined) map.add(scope.leaseId, attachedEntry(facts, identity));
+  return { ...context, map, scoped: { leaseId: scope.leaseId, ownerMap: context.map } };
+}
+
 export function createFront(context: FrontContext): HttpMount {
   return {
     handle: async (request, identity) => {
+      // why: only the front marks a re-allocate, so a client's copy of the mark never reaches the host.
+      request.headers.delete(RESTORE_HEADER);
       const isRpc =
         request.method === "POST" && new URL(request.url).pathname === `${FRONT_PREFIX}/rpc`;
       if (identity.role !== "agent") {
         return frontReply(refusal(AGENT_TOKEN_ONLY, 403), isRpc ? { id: null } : undefined);
       }
-      adoptLeases(context, identity);
-      if (isRpc) return handleRpc(context, request, identity);
-      return handlePlain(context, request, identity);
+      const held = identity.scope === undefined ? context : scopedContext(context, identity);
+      // why: a handover identity holds only its own lease, so the owner's leases are never rebuilt into its map.
+      if (identity.scope === undefined) adoptLeases(held, identity);
+      if (isRpc) return handleRpc(held, request, identity);
+      return handlePlain(held, request, identity);
     },
     prefix: FRONT_MOUNT,
   };

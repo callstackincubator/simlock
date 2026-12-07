@@ -23,6 +23,8 @@ export type LeaseRenewInput = OpInput<"lease.renew">;
 /** Also `lease.renew`'s output, and the element type of `lease.list`'s array -- one shape,
  * reused wherever the contract reuses `leaseRecordSchema`. */
 export type LeaseRecord = OpOutput<"lease.renew">;
+export type LeaseHandoverInput = OpInput<"lease.handover">;
+export type LeaseHandoverOutput = OpOutput<"lease.handover">;
 export type LeaseReleaseInput = OpInput<"lease.release">;
 export type LeaseReleaseOutput = OpOutput<"lease.release">;
 export type LeaseReleaseRunInput = OpInput<"lease.release-run">;
@@ -52,6 +54,10 @@ export type ConfigGetInput = OpInput<"config.get">;
 export type WarmForgetInput = OpInput<"warm.forget">;
 export type WarmForgetOutput = OpOutput<"warm.forget">;
 export type SimlockConfig = OpOutput<"config.get">;
+export type SimlockSettings = OpOutput<"settings.get">;
+export type SettingsSetInput = OpInput<"settings.set">;
+export type SettingsSetOutput = OpOutput<"settings.set">;
+export type DaemonRestartOutput = OpOutput<"daemon.restart">;
 export type DaemonStopOutput = OpOutput<"daemon.stop">;
 export type DaemonUpdateInput = OpInput<"daemon.update">;
 export type DaemonUpdateOutput = OpOutput<"daemon.update">;
@@ -133,8 +139,8 @@ export interface LeaseLostPush {
   readonly leaseId: string;
   readonly deviceId: string;
   /**
-   * why: Why the daemon ended this lease: `"expired"`, `"explicit"`, `"killed"`, or
-   * `"device-lost"`. Always server-reported -- ADR 0004 §3 removed the client-synthesized
+   * why: Why the daemon ended this lease: `"expired"`, `"explicit"`, `"killed"`,
+   * `"idle"` or `"device-lost"`. Always server-reported -- ADR 0004 §3 removed the client-synthesized
    * `"daemon-connection-lost"`, because a dead connection ends no lease, and `"closed"` left
    * the daemon's own vocabulary with it. Not a closed enum on the wire, so kept as `string`
    * here rather than invented.

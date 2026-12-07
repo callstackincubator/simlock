@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,9 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 import { encodeScreenFrame, encodeScreenMeta, SCREEN_FRAME_TAG } from "../core/index.js";
 import type { ScreenCapture } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import { MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
 import type { DispatchSession } from "./dispatch.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
@@ -79,8 +81,7 @@ describe("a screen stream through a gateway", () => {
     directories.push(gatewayDirectory);
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
           capabilities: { stream: { enabled: true } },
@@ -102,8 +103,7 @@ describe("a screen stream through a gateway", () => {
     directories.push(workerDirectory);
     const screen = paintingScreen();
     const worker = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         gateway: { label: "w", token, url: `ws://127.0.0.1:${String(port)}` },
         capabilities: { stream: { enabled: workerStreams } },
@@ -278,8 +278,7 @@ describe("a lease stream on a standalone worker", () => {
     directories.push(directory);
     const { port, started: worker } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { stream: { enabled: streamEnabled } },
           http: { enabled: true, host: "127.0.0.1", port },

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, openTestState } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { createHarness, flush, seedReady } from "./test-create-leasing.js";
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;

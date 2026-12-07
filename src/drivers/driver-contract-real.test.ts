@@ -6,17 +6,13 @@ import { describe } from "vitest";
 
 import type { Driver, Platform } from "../core/index.js";
 import { driverContract, type DriverContractSubject } from "../core/testing.js";
-import {
-  CryptoIdGenerator,
-  NodeFilesystem,
-  NodeProcessRunner,
-  NodeProcessSupervisor,
-  NodeSqliteOpener,
-  NodeTcpProbe,
-  type ProcessRunner,
-  type SqliteDatabase,
-  SystemClock,
-} from "../ports/index.js";
+import { CryptoIdGenerator } from "../ports/ids/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
+import { NodeProcessSupervisor } from "../ports/supervision/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js";
+import { NodeTcpProbe } from "../ports/net/index.js";
+import { SystemClock } from "../ports/clock/index.js";
 import { AndroidDriver, androidSourceDataOwner, hostAbiFor } from "./android/index.js";
 import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";

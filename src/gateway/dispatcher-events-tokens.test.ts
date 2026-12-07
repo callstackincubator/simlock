@@ -2,20 +2,21 @@ import { describe, expect, it } from "vitest";
 import { type EventEnvelope } from "../bus/index.js";
 import { fixedEventHistory, usageRig } from "../history/testing.js";
 import { harness, session } from "./test-dispatcher.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("GatewayDispatcher", () => {
   it("replays and subscribes to its own bus, which carries the fleet's events", async () => {
     const { dispatcher, eventBus } = harness();
     eventBus.emit(
       "lease.granted",
-      {
+      eventPayload("lease.granted", {
         deviceId: "dev_1",
         leaseId: "l1",
         platform: "ios",
         requester: "a",
         requestId: "req_1",
         source: "warm",
-      },
+      }),
       "worker",
     );
 
@@ -60,7 +61,7 @@ describe("GatewayDispatcher", () => {
   it("events.replay with beforeId returns a worker's relayed event with payload.workerId", async () => {
     const rig = await usageRig({ fleet: true });
     rig.relay("w-1", "daemon.stopping", { reason: "from-worker" });
-    rig.emit("daemon.stopping", { reason: "local" });
+    rig.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "local" }));
     const newest = rig.bus.replay().at(-1) as { id: string };
     const { dispatcher } = harness({ eventHistory: rig.history });
 
@@ -77,7 +78,8 @@ describe("GatewayDispatcher", () => {
 
   it("events.replay with limit alone returns the newest n events, oldest first, through the gateway dispatcher", async () => {
     const rig = await usageRig({ fleet: true });
-    for (const reason of ["a", "b", "c"]) rig.emit("daemon.stopping", { reason });
+    for (const reason of ["a", "b", "c"])
+      rig.emit("daemon.stopping", eventPayload("daemon.stopping", { reason }));
     const { dispatcher } = harness({ eventHistory: rig.history });
 
     const page = await dispatcher.dispatch("events.replay", { limit: 2 }, session());
@@ -87,7 +89,8 @@ describe("GatewayDispatcher", () => {
 
   it("events.replay with beforeId and no limit returns at most 100 events through the gateway dispatcher", async () => {
     const rig = await usageRig({ fleet: true });
-    for (let n = 0; n < 130; n += 1) rig.emit("daemon.stopping", { reason: `r${n}` });
+    for (let n = 0; n < 130; n += 1)
+      rig.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: `r${n}` }));
     const newest = rig.bus.replay().at(-1) as { id: string };
     const { dispatcher } = harness({ eventHistory: rig.history });
 
@@ -129,6 +132,16 @@ describe("GatewayDispatcher", () => {
       dispatcher.dispatch("token.create", { role: "worker", label: "mac-mini-1" }, session()),
     ).resolves.toMatchObject({ secret: "slk_secret", token: { role: "worker" } });
     expect(tokens.created).toEqual(["worker"]);
+  });
+
+  it("token.create with expiresInMs answers the token with its expiresAt, as a worker does", async () => {
+    const { dispatcher } = harness();
+
+    await expect(
+      dispatcher.dispatch("token.create", { expiresInMs: 604_800_000, role: "agent" }, session()),
+    ).resolves.toMatchObject({ token: { expiresAt: 604_800_001, role: "agent" } });
+    const plain = await dispatcher.dispatch("token.create", { role: "agent" }, session());
+    expect(plain.token).not.toHaveProperty("expiresAt");
   });
 
   it("closes the uplink a revoked token authorized, not merely the store entry (C-2)", async () => {

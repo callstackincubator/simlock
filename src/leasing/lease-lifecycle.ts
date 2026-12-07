@@ -1,5 +1,5 @@
 import type { EventBus, EventMap } from "../bus/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   type AbsentReason,
   type DeviceRecord,
@@ -8,6 +8,7 @@ import {
   type ReleasedLease,
 } from "../core/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
+import { LeaseIdleClock } from "./lease-idle-clock.js";
 
 export interface LeaseLifecycleRegistry {
   readonly snapshot: {
@@ -47,12 +48,14 @@ export interface LeaseLifecycleRegistry {
   ): Promise<ReleasedLease>;
 }
 
-type LeaseEndReason = "explicit" | "killed" | "expired" | "device-lost";
+type LeaseEndReason = "explicit" | "killed" | "expired" | "device-lost" | "idle";
 
 export interface LeaseLifecycleOptions {
   readonly clock: Clock;
   readonly eventBus: EventBus;
   readonly expiryScheduler: LeaseExpiryScheduler;
+  /** why: absent in a test that builds the lifecycle alone, with no idle limit. */
+  readonly idleClock?: LeaseIdleClock;
   readonly registry: LeaseLifecycleRegistry;
   readonly ttl: { readonly defaultMs: number };
 }
@@ -115,6 +118,7 @@ export class LeaseLifecycle {
       "lease-lifecycle",
     );
     this.options.expiryScheduler.arm(lease);
+    this.options.idleClock?.start(lease.id);
     return { device, environment, lease, timing };
   }
 
@@ -174,11 +178,13 @@ export class LeaseLifecycle {
 
   #announceEnd(released: ReleasedLease, reason: LeaseEndReason): void {
     this.options.expiryScheduler.cancel(released.lease.id);
+    this.options.idleClock?.stop(released.lease.id);
     if (reason === "expired") {
       this.options.eventBus.emit(
         "lease.expired",
         {
           deviceId: released.lease.deviceId,
+          grantedAt: released.lease.grantedAt,
           leaseId: released.lease.id,
           ownerId: released.lease.ownerId,
         },
@@ -189,6 +195,7 @@ export class LeaseLifecycle {
         "lease.released",
         {
           deviceId: released.lease.deviceId,
+          grantedAt: released.lease.grantedAt,
           leaseId: released.lease.id,
           ownerId: released.lease.ownerId,
           reason,
@@ -203,6 +210,7 @@ export class LeaseLifecycle {
    * prove a holder is dead, so a lease whose device is running is kept, and one whose deadline
    * passed while no daemon ran expires here. */
   restoreExpiryTimers(): Promise<void> {
+    this.options.idleClock?.restore(this.options.registry.snapshot.leases);
     return this.options.expiryScheduler.restore(this.options.registry.snapshot.leases);
   }
 }

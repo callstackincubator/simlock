@@ -1,5 +1,5 @@
 import type { ScreenFeed, ScreenMeta } from "../core/index.js";
-import type { Clock, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { MetaFrameScanner } from "./framing.js";
 
 export interface CapturedStream {

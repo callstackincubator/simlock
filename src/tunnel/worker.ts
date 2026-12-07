@@ -14,6 +14,7 @@ export function createWorker(ctx: WorkerContext<TunnelModuleConfig>): WorkerModu
   const sessions = createTunnelSessions({
     clock: ctx.clock,
     deviceTcp: ctx.deviceTcp,
+    leaseUse: ctx.leaseUse,
     logger: ctx.logger,
   });
   return {

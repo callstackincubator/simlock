@@ -13,6 +13,8 @@ import {
 } from "../history/index.js";
 import {
   type Config,
+  type ConfigLayerOptions,
+  createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
   type DeviceDataTable,
@@ -24,60 +26,61 @@ import {
   warmPoolOwner,
   baselinesOwner,
 } from "../core/index.js";
+import { driversWithDefaults } from "../driver-registry/index.js";
+import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
-import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
+import { indexLiveLeases } from "./live-leases.js";
+import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { HttpGateway } from "../http/server.js";
+import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
+import { type Clock, SystemClock } from "../ports/clock/index.js";
+import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  CryptoIdGenerator,
-  CryptoTokenSecrets,
-  JsonLinesLogger,
-  NodeFileLogSink,
-  type Clock,
-  type Filesystem,
   type HostInfo,
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  NodeFilesystem,
   PowerShellDirectoryAccessReader,
   type DirectoryAccessReader,
+  NodeHostInfo,
+  readPackageVersion,
+  type WorkerLockHandle,
+} from "../ports/host/index.js";
+import {
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
   filterSqliteExperimentalWarning,
   NodeSqliteOpener,
-  NodeHostInfo,
-  NodeIpcTransport,
-  NodeProcessRunner,
+  type SqliteSchemaOwner,
+} from "../ports/storage/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
+import {
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
   type NpmCli,
-  NodeProcessSupervisor,
-  NodeSystemStats,
-  type UpdaterLauncher,
-  NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
-  readPackageVersion,
   resolveSimlockHome,
-  NodeKeySetFetcher,
-  SystemClock,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
+} from "../ports/service/index.js";
+import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
+import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
+import {
+  NodeTcpProbe,
   type TcpProbe,
   FetchWebhookPoster,
   type WebhookPoster,
-  type WorkerLockHandle,
-  type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
   StateDrainStore,
@@ -86,6 +89,7 @@ import {
   StateEndedLeaseIds,
   FleetLeaseCoordinator,
   FleetLeaseIndex,
+  REBUILD_WINDOW_MS,
   GatewayDispatcher,
   GatewayOwnerRoutedFacts,
   GatewayRelay,
@@ -96,7 +100,7 @@ import {
   createUpgradeRouter,
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
-} from "../ports/uplink-websocket.js";
+} from "../ports/ws-uplink/index.js";
 import { classifyError } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { driverConfigEntries } from "../driver-registry/index.js";
@@ -148,12 +152,6 @@ export interface StartDaemonOptions extends WorkerOptions {
   /** why: test-only, replaces the npm CLI the version check and the update coordinator run. */
   readonly npm?: NpmCli;
   readonly processRunner?: ProcessRunner;
-  /** why: test-only, replaces the launcher, package root and shared-install check of the gateway's update coordinator. */
-  readonly updater?: {
-    readonly launcher: UpdaterLauncher;
-    readonly otherRoleRunning: () => Promise<boolean>;
-    readonly packageRoot: string;
-  };
   readonly processSupervisor?: ProcessSupervisor;
   readonly socketPath?: string;
   readonly systemStats?: SystemStats;
@@ -197,12 +195,13 @@ export function stateOwners(
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
-    ? [tokensOwner, drainedWorkersOwner, endedLeaseIdsOwner]
+    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner]
     : [
         registryOwner,
         warmPoolOwner,
         baselinesOwner,
         tokensOwner,
+        handoversOwner,
         iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
@@ -235,9 +234,8 @@ async function composeDaemon(
   });
   const configWarnings: string[] = [];
   const moduleDefinitions = options.optionalModules ?? optionalModules;
-  const { config, defaulted } = await loadConfigWithDefaults({
-    configPath,
-    filesystem,
+  // why: kept whole, so a later read of the file (`settings.get`) loads it as this start did (ADR 0099).
+  const layerOptions: ConfigLayerOptions = {
     modules: moduleDefinitions.map(({ config: moduleConfig, enabledByDefault, name }) => ({
       name,
       ...moduleConfig,
@@ -248,8 +246,16 @@ async function composeDaemon(
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
+  };
+  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
+    ...layerOptions,
+    configPath,
+    filesystem,
     warn: (message) => configWarnings.push(message),
   });
+  // why: ADR 0099 §3: everything below reads `idle` and `diskPressure` through these objects, so a saved live key reaches it with no restart.
+  const live = createLiveSettings(loadedConfig);
+  const config: Config = { ...loadedConfig, idle: live.idle, diskPressure: live.diskPressure };
   const logger =
     options.logger ??
     new JsonLinesLogger({
@@ -278,6 +284,16 @@ async function composeDaemon(
     eventBusLogger(logger),
     idGenerator,
   );
+  const settings = createConfigSettings({
+    configPath,
+    dataDirectory,
+    eventBus,
+    filesystem,
+    layerOptions,
+    live,
+    role,
+    running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
+  });
   const eventHistory = openEventHistory({
     clock,
     config,
@@ -340,6 +356,7 @@ async function composeDaemon(
       npm,
       optionalModules: moduleDefinitions,
       processRunner,
+      settings,
       socketPath,
       state,
       ...(options.updater === undefined ? {} : { updater: options.updater }),
@@ -368,6 +385,7 @@ async function composeDaemon(
       processRunner,
       processSupervisor,
       role,
+      settings,
       socketPath,
       state,
       systemStats,
@@ -403,6 +421,7 @@ interface GatewayDaemonOptions {
   readonly optionalModules: readonly OptionalModuleDefinition<unknown>[];
   /** why: runs the gateway's admission command (ADR 0074 §1). */
   readonly processRunner: ProcessRunner;
+  readonly settings: Settings;
   readonly socketPath: string;
   readonly state: StateDatabase;
   readonly updater?: StartDaemonOptions["updater"];
@@ -432,6 +451,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   });
   const gatewayRequesterPrefix = `gw:${instanceId}:`;
   const leaseIndex = new FleetLeaseIndex(gatewayRequesterPrefix, logger.child("lease-index"));
+  const liveLeases = indexLiveLeases(leaseIndex, clock, clock.now(), REBUILD_WINDOW_MS);
+  await auth.bindLiveLeases(liveLeases);
   // why: `src/gateway` cannot see `core`'s `Config` (ADR 0005 §33), so the two lists of policy names
   // are separate declarations. This call is where they meet: a name `loadConfig` accepts that
   // the gateway's registry lacks fails `pnpm typecheck` here, not a daemon start.
@@ -528,7 +549,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner: options.processRunner,
+        })
       : options.hostLoadProbe;
   const hostLoad =
     hostLoadProbe === null
@@ -547,6 +572,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ipc: options.ipc,
       npm: options.npm,
       role: "gateway",
+      settings: options.settings,
       version: options.version,
       versionCheck: options.versionCheck,
     }),
@@ -572,11 +598,14 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
+    settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
       ? {}
       : { testDestination: (destination: string) => (alerts as Alerts).test(destination) }),
     tokens: auth.tokens,
+    handovers: auth.handovers,
+    liveLeases,
     workers: gatewayService.workers,
     historyPath: join(dataDirectory, HISTORY_DB_NAME),
   });

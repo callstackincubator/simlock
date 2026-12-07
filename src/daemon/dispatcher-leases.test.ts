@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { type Config, UnknownLeaseError } from "../core/index.js";
 import { RequestCancelledError } from "../leasing/index.js";
 import { checkedFarmUrl } from "../simlock-client/farm-url.js";
@@ -716,7 +716,7 @@ function roomFor(devices: number): Config["capacity"] {
 }
 
 describe("Dispatcher: lease.release-run", () => {
-  it("ends the leases of the run the caller holds, with reason explicit, and answers their ids", async () => {
+  it("ends the leases of the run the caller holds, with reason explicit, answers their ids, reaches every owner's for an admin, answers empty lists when nothing matches and refuses a bad run id", async () => {
     const { dispatcher, eventBus, registry } = await buildDispatcher({ capacity: roomFor(4) });
     const lease = async (principal: string, requesterId: string, runId: string) =>
       (
@@ -729,6 +729,7 @@ describe("Dispatcher: lease.release-run", () => {
     const first = await lease("tok_ci", "job-a", "nightly-7");
     const second = await lease("tok_ci", "job-b", "nightly-7");
     const otherRun = await lease("tok_ci", "job-c", "nightly-8");
+    const theirs = await lease("tok_other", "job-d", "nightly-7");
 
     const result = await dispatcher.dispatch(
       "lease.release-run",
@@ -738,13 +739,38 @@ describe("Dispatcher: lease.release-run", () => {
 
     expect(new Set(result.leaseIds)).toEqual(new Set([first, second]));
     expect(result.requestIds).toEqual([]);
-    expect(registry.snapshot.leases.map((held) => held.id)).toEqual([otherRun]);
+    expect(registry.snapshot.leases.map((held) => held.id).sort()).toEqual(
+      [otherRun, theirs].sort(),
+    );
     expect(
       eventBus
         .replay()
         .filter((event) => event.event === "lease.released")
         .map((event) => (event.payload as { reason: string }).reason),
     ).toEqual(["explicit", "explicit"]);
+
+    const nothing = await dispatcher.dispatch(
+      "lease.release-run",
+      { runId: "nightly-7" },
+      session({ principal: "tok_ci", role: "agent" }),
+    );
+    expect(nothing).toEqual({ leaseIds: [], requestIds: [] });
+
+    const admin = await dispatcher.dispatch(
+      "lease.release-run",
+      { runId: "nightly-7" },
+      session({ principal: "tok_admin", role: "admin" }),
+    );
+    expect(admin).toEqual({ leaseIds: [theirs], requestIds: [] });
+    expect(registry.snapshot.leases.map((held) => held.id)).toEqual([otherRun]);
+
+    await expect(
+      dispatcher.dispatch(
+        "lease.release-run",
+        { runId: "run 1" },
+        session({ principal: "tok_ci" }),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("cancels the queued requests of the run the caller holds, rejects them cancelled and lists their ids", async () => {
@@ -852,52 +878,4 @@ describe("Dispatcher: lease.release-run", () => {
       ).toMatchObject([{ leaseId: granted.lease.id, reason: "explicit" }]);
     },
   );
-
-  it("reaches only the caller's own leases for an agent and every owner's for an admin, answers empty lists when nothing matches, and refuses a bad run id", async () => {
-    const { dispatcher, registry } = await buildDispatcher({ capacity: roomFor(4) });
-    const lease = async (principal: string, requesterId: string, runId: string) =>
-      (
-        await dispatcher.dispatch(
-          "lease.request",
-          { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios", requesterId, runId },
-          session({ principal }),
-        )
-      ).lease.id;
-    const mine = await lease("tok_ci", "job-a", "nightly-7");
-    const keptOtherRun = await lease("tok_ci", "job-b", "nightly-8");
-    const theirs = await lease("tok_other", "job-c", "nightly-7");
-
-    const agent = await dispatcher.dispatch(
-      "lease.release-run",
-      { runId: "nightly-7" },
-      session({ principal: "tok_ci", role: "agent" }),
-    );
-    expect(agent).toEqual({ leaseIds: [mine], requestIds: [] });
-    expect(registry.snapshot.leases.map((held) => held.id).sort()).toEqual(
-      [keptOtherRun, theirs].sort(),
-    );
-
-    const nothing = await dispatcher.dispatch(
-      "lease.release-run",
-      { runId: "nightly-7" },
-      session({ principal: "tok_ci", role: "agent" }),
-    );
-    expect(nothing).toEqual({ leaseIds: [], requestIds: [] });
-
-    const admin = await dispatcher.dispatch(
-      "lease.release-run",
-      { runId: "nightly-7" },
-      session({ principal: "tok_admin", role: "admin" }),
-    );
-    expect(admin).toEqual({ leaseIds: [theirs], requestIds: [] });
-    expect(registry.snapshot.leases.map((held) => held.id)).toEqual([keptOtherRun]);
-
-    await expect(
-      dispatcher.dispatch(
-        "lease.release-run",
-        { runId: "run 1" },
-        session({ principal: "tok_ci" }),
-      ),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-  });
 });

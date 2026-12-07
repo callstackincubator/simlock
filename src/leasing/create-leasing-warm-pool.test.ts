@@ -1,16 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { CleanupReaper, DriverCrashError } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink, MemoryFilesystem } from "../ports/index.js";
+import { ProvisionFailedError } from "./index.js";
+import { FakeDriver, testConfig } from "../core/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   gibibyte,
   request,
+  androidRequest,
   config,
   createHarness,
   seedReady,
   flush,
   settledOrPending,
 } from "./test-create-leasing.js";
+import { businessEvent, eventPayload } from "../test-support/events.js";
 
 describe("createLeasing warm pool", () => {
   const androidSpec = {
@@ -19,6 +24,124 @@ describe("createLeasing warm pool", () => {
     osVersion: "36",
     platform: "android",
   } as const;
+
+  it("grants a ready Android device only while its driver reads it running: one that stopped behind its ready record is confirmed with no shutdown and handed out as a warm grant that costs no boot (#2112)", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock,
+      estimateMs: { boot: 20, provision: 10, reclaim: 34 },
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const attached = await seedReady(harness, androidSpec);
+    const detached = await seedReady(harness, androidSpec);
+    // why: what the Android driver reads for an emulator adb no longer lists: the record stays `ready`, the driver reads it `stopped`.
+    await driver.shutdown({
+      address: "",
+      deviceId: detached.driverDeviceId,
+      driverData: detached.driverData,
+    });
+    const runStates = async () =>
+      Object.fromEntries(
+        (await driver.listManaged()).devices.map((device) => [device.deviceId, device.runState]),
+      );
+    expect(await runStates()).toEqual({
+      [attached.driverDeviceId]: "running",
+      [detached.driverDeviceId]: "stopped",
+    });
+
+    const callsBefore = driver.calls.length;
+
+    const first = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+    const second = await harness.engine.request(androidRequest, { ownerId: "b", requesterId: "b" });
+
+    const after = await runStates();
+    expect([first, second].map((grant) => after[grant.device.driverDeviceId])).toEqual([
+      "running",
+      "running",
+    ]);
+    const calls = driver.calls.slice(callsBefore);
+    expect(calls.filter((call) => call.operation === "shutdown")).toEqual([]);
+    expect(
+      calls
+        .filter((call) => call.operation === "makeReady")
+        .map((call) => (call.arguments[1] as { readonly purpose: string }).purpose),
+    ).toEqual(["confirm", "confirm"]);
+    expect(
+      harness.bus
+        .replay()
+        .filter((event) => event.event === "lease.granted")
+        .map((event) => (event.payload as { readonly source: string }).source),
+    ).toEqual(["warm", "warm"]);
+    expect(first.timing).toEqual({
+      estimatedBootMs: 0,
+      estimatedProvisionMs: 0,
+      estimatedReadyMs: 0,
+      estimatedReclaimMs: 34,
+    });
+  });
+
+  it("destroys every ready Android device that does not answer its confirmation before the grant, however many, and grants the request another device (#2112)", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 4, maxRunning: 4 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 4,
+      },
+    });
+    const dead = [await seedReady(harness, androidSpec), await seedReady(harness, androidSpec)];
+    // why: the first two `makeReady` calls were the seeds' own boots; the next two are the grant's confirmations.
+    const noAnswer = new DriverCrashError("the emulator does not answer");
+    driver.failOn("makeReady", 3, noAnswer);
+    driver.failOn("makeReady", 4, noAnswer);
+
+    const grant = await harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" });
+
+    expect(dead.map((device) => device.driverDeviceId)).not.toContain(grant.device.driverDeviceId);
+    const destroyed = driver.calls
+      .filter((call) => call.operation === "destroy")
+      .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
+    expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
+  });
+
+  it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
+    const harness = await createHarness({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 1,
+      },
+      driver: new FakeDriver({
+        availableOsVersions: ["36"],
+        clock: new FakeClock(1_000),
+        platform: "android",
+      }),
+    });
+    await seedReady(harness, androidSpec);
+    const record = vi
+      .spyOn(harness.registry, "recordRebootedDevice")
+      .mockRejectedValue(new Error("state.db is read-only"));
+
+    await expect(
+      harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" }),
+    ).rejects.toBeInstanceOf(ProvisionFailedError);
+
+    expect(record).toHaveBeenCalledTimes(2);
+  });
 
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {
     const harness = await createHarness({
@@ -33,7 +156,11 @@ describe("createLeasing warm pool", () => {
     await seedReady(harness);
 
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     const states = harness.registry.snapshot.devices.map((item) => item.state);
@@ -65,7 +192,11 @@ describe("createLeasing warm pool", () => {
     await seedReady(harness);
 
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     expect(sink.records.filter((record) => record.level === "warn")).toMatchObject([
@@ -103,7 +234,7 @@ describe("createLeasing warm pool", () => {
 
     harness.bus.emit(
       "device.deleted",
-      { deviceId: "x", initiator: "test", physical: false },
+      eventPayload("device.deleted", { deviceId: "x", initiator: "test", physical: false }),
       "test",
     );
     await harness.engine.settle();
@@ -111,7 +242,11 @@ describe("createLeasing warm pool", () => {
 
     await harness.engine.convergeRunningCapacity();
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await harness.engine.settle();
 
     expect(harness.registry.snapshot.devices.map((item) => item.state).sort()).toEqual([
@@ -146,7 +281,12 @@ describe("createLeasing warm pool", () => {
     // why: Still inside idle.shutdownAfterMs of the forced release, and a fact that triggers a pass.
     harness.bus.emit(
       "cleanup.executed",
-      { action: "shutdown", reason: "test", ruleName: "test", target: held.device.id },
+      eventPayload("cleanup.executed", {
+        action: "shutdown",
+        reason: "test",
+        ruleName: "test",
+        target: held.device.id,
+      }),
       "test",
     );
     await harness.engine.settle();
@@ -197,13 +337,18 @@ describe("createLeasing warm pool", () => {
     await flush();
     clock.advance(50);
     const seeded = await seeding;
-    await harness.registry.transitionDevice(seeded.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: seeded.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      seeded.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: seeded.id, initiator: "test" }),
+    );
     if (failBoot) driver.failOn("makeReady", 2, new Error("boom"));
     await harness.engine.convergeRunningCapacity();
-    harness.bus.emit("daemon.started", { configSnapshot: {}, version: "test" }, "test");
+    harness.bus.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "test" }),
+      "test",
+    );
     await vi.waitFor(() =>
       expect(driver.calls.filter((call) => call.operation === "makeReady")).toHaveLength(2),
     );
@@ -293,10 +438,11 @@ describe("createLeasing warm pool", () => {
       await flush();
       clock.advance(50);
       const held = await seeding;
-      await harness.registry.transitionDevice(held.id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: held.id, initiator: "test" },
-      });
+      await harness.registry.transitionDevice(
+        held.id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: held.id, initiator: "test" }),
+      );
 
       const booting = harness.engine.request(request, { ownerId: "b", requesterId: "b" });
       await vi.waitFor(() =>
@@ -467,6 +613,32 @@ describe("createLeasing warm pool", () => {
   });
 });
 
+describe("createLeasing at the default warm pool setting", () => {
+  it("learns no kind from a lease granted and released with no warmPool config, and boots no device after it ends", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["26.5"],
+      clock: new FakeClock(1_000),
+      knownModels: [request.model],
+      platform: "ios",
+    });
+    const harness = await createHarness({
+      driver,
+      startPool: true,
+      warmPoolEnabled: testConfig().warmPool.enabled,
+    });
+    const granted = await harness.engine.request(request, { ownerId: "a", requesterId: "a" });
+    await harness.engine.release(granted.lease.id, "explicit");
+    await flush();
+    await harness.engine.core.passWarmPool();
+    await harness.engine.settle();
+
+    expect({
+      learned: harness.engine.figures().targets,
+      states: harness.registry.snapshot.devices.map((item) => item.state),
+    }).toEqual({ learned: [], states: ["deleted"] });
+  });
+});
+
 describe("createLeasing queued device cleanup", () => {
   it("keeps an old shut-down device ready across reaper passes while its requester waits behind the queue head", async () => {
     const driver = new FakeDriver({
@@ -497,10 +669,11 @@ describe("createLeasing queued device cleanup", () => {
     });
     // why: a released virtual device is destroyed, so the old shut-down device is seeded.
     const previous = await seedReady(harness, { ...other, physical: false }, "full", android);
-    await harness.registry.transitionDevice(previous.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: previous.id, initiator: "test" },
-    });
+    await harness.registry.transitionDevice(
+      previous.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: previous.id, initiator: "test" }),
+    );
     harness.clock.advance(10_001);
     await harness.engine.convergeRunningCapacity();
     const pending = ["head", "behind"].map((requesterId, index) =>

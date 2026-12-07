@@ -19,7 +19,7 @@ Shapes:
 
 Operations:
 
-- A call runs in a dispatcher, not here: parse input → role check → `authorize` → park on readiness → handler → parse output.
+- A call runs in a dispatcher, not here: parse input → role check → `authorize` → park on readiness → recheck a scoped session's lease → handler → parse output.
 - An `authorize` hook lets an id nothing knows pass, so the handler's own not-found answers.
 - `effect` (`read` | `write`) sets the daemon log level only. Never on the wire.
 - `operations.test.ts` holds the role and effect matrices; an operation missing from either fails.

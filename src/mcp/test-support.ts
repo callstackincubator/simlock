@@ -24,6 +24,8 @@ import {
   type LeaseReleaseOutput,
   type LeaseReleaseRunInput,
   type LeaseReleaseRunOutput,
+  type LeaseHandoverInput,
+  type LeaseHandoverOutput,
   type LeaseRenewInput,
   type LeaseRecord,
   type LeaseRequestInput,
@@ -68,6 +70,8 @@ export class FakeSimlockClient implements SimlockClient {
   cancelLeaseImpl: (input: LeaseCancelInput) => Promise<LeaseCancelOutput> =
     notStubbed("cancelLease");
   renewLeaseImpl: (input: LeaseRenewInput) => Promise<LeaseRecord> = notStubbed("renewLease");
+  handoverLeaseImpl: (input: LeaseHandoverInput) => Promise<LeaseHandoverOutput> =
+    notStubbed("handoverLease");
   releaseLeaseImpl: (input: LeaseReleaseInput) => Promise<LeaseReleaseOutput> =
     notStubbed("releaseLease");
   releaseRunLeasesImpl: (input: LeaseReleaseRunInput) => Promise<LeaseReleaseRunOutput> =
@@ -124,6 +128,11 @@ export class FakeSimlockClient implements SimlockClient {
   renewLease(input: LeaseRenewInput): Promise<LeaseRecord> {
     this.calls.push({ input, method: "renewLease" });
     return this.#dead ? this.#deadConnection() : this.renewLeaseImpl(input);
+  }
+
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput> {
+    this.calls.push({ input, method: "handoverLease" });
+    return this.#dead ? this.#deadConnection() : this.handoverLeaseImpl(input);
   }
 
   releaseLease(input: LeaseReleaseInput): Promise<LeaseReleaseOutput> {

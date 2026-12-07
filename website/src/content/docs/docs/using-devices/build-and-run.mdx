@@ -51,7 +51,7 @@ simlock adb -s "$SERIAL" shell am start -n com.example.myapp/.MainActivity
   </TabItem>
 </Tabs>
 
-**Check:** `simlock simctl io "$UDID" screenshot home.png` (iOS) or `simlock adb -s "$SERIAL" exec-out screencap -p > home.png` (Android) shows your app.
+**Check:** `simlock simctl io "$UDID" screenshot home.png` (iOS) or `simlock adb -s "$SERIAL" exec-out screencap -p > home.png` (Android) shows your app. The `> home.png` form works on the worker's own machine only, for now. Through a gateway or a farm URL, use [the remote route to the file](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
 
 `simlock simctl` and `simlock adb` take the same arguments as the real tools. Why they exist and what they refuse: [Run simctl or adb on a device](/simlock/docs/using-devices/run-commands).
 
@@ -87,6 +87,8 @@ xcodebuild build -destination "platform=iOS Simulator,id=$UDID"
 ```
 
 The React Native CLI, Detox and agent-device's test runner work the same way. Name your UDID every time: Xcode also lists your own simulators and other agents'.
+
+Simlock does not see these tools use the device. On a worker whose operator turned on the idle limit with `lease.idleAfterMs`, a lease ends as `idle` when nothing runs through Simlock (`simlock simctl`, `simlock adb`, input, rotation) for that long, even while you renew it, so a test run longer than the limit loses its lease. Ask the operator to raise `lease.idleAfterMs` or set it to `0`: [The idle limit](/simlock/docs/concepts/leases#the-idle-limit).
 
 <Aside type="caution">
 With the `default` set, `xcrun simctl shutdown all` stops every leased simulator. Simlock starts each one again under its lease, but its holder loses the apps it had running. A simulator erased while stopped ends its lease.

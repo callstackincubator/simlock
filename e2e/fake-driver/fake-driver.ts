@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,7 +42,7 @@ import {
   ScreenNotSupportedError,
   ScreenUnavailableError,
 } from "../../dist/core/index.js";
-import { NodeBytePipeLauncher } from "../../dist/ports/index.js";
+import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import type {
   FakeDriverErrorSpec,
   FakeDriverOperation,
@@ -249,6 +250,8 @@ export class OutOfProcessFakeDriver implements Driver {
   #lastKnownEstimateMs: FakeDriverPlatformScript["estimateMs"];
   #lastKnownLeaseEnvironment: FakeDriverPlatformScript["leaseEnvironment"];
   #nextDeviceNumber = 1;
+  // why: each daemon process builds a new fake; real drivers never reuse an id across restarts.
+  readonly #process = randomUUID().slice(0, 8);
 
   constructor(options: OutOfProcessFakeDriverOptions) {
     this.platform = options.platform;
@@ -488,7 +491,7 @@ export class OutOfProcessFakeDriver implements Driver {
 
   async provision(spec: VirtualSpec): Promise<DriverDevice> {
     await this.#beforeCall("provision", [spec]);
-    const deviceId = `fake-${this.platform}-${this.#nextDeviceNumber}`;
+    const deviceId = `fake-${this.platform}-${this.#process}-${this.#nextDeviceNumber}`;
     this.#nextDeviceNumber += 1;
     this.#devices.set(deviceId, "provisioned");
     this.#specs.set(deviceId, spec);

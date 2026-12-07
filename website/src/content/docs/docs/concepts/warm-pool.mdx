@@ -5,7 +5,11 @@ sidebar:
   order: 3
 ---
 
-The **warm pool** keeps idle devices booted, so a lease starts without waiting for a boot. It is on by default and learns from your leases; you can also name devices to keep ready.
+The **warm pool** keeps idle devices booted, so a lease starts without waiting for a boot. It learns from your leases, and you can also name devices to keep ready.
+
+:::caution[Off by default and deprecated]
+The warm pool is off by default and deprecated. A later release removes it. To keep it until then, set `warmPool.enabled` to `true`. `warmPool.targets` needs `enabled: true`: a config that sets targets without it starts with the pool off and logs a warning.
+:::
 
 ## Why it matters
 

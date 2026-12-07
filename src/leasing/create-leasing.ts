@@ -1,5 +1,7 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   type ComponentInstaller,
   type Config,
@@ -28,6 +30,7 @@ import type {
   LeaseEndParticipant,
   QueueControl,
 } from "./lease-ports.js";
+import { LeaseIdleClock } from "./lease-idle-clock.js";
 import { LeaseReleaseCoordinator } from "./lease-release-coordinator.js";
 import { LeaseRequestBook, type WaitingRequest } from "./lease-request-book.js";
 import { LeaseReconciler } from "./lease-reconciler.js";
@@ -37,7 +40,9 @@ import { PhysicalDeviceWatcher } from "./physical-device-watcher.js";
 import { type LeaseRequestOptions, WaitQueue } from "./wait-queue.js";
 import { errorMessage } from "../shared/index.js";
 
-export type LeasingConfig = Pick<Config, "health" | "lease">;
+export type LeasingConfig = Pick<Config, "health" | "lease"> & {
+  readonly warmPool: Pick<Config["warmPool"], "enabled">;
+};
 
 export interface LeasingOptions {
   readonly clock: Clock;
@@ -119,10 +124,19 @@ export function createLeasing(options: LeasingOptions): Leasing {
     },
     options.logger,
   );
+  const idleClock = new LeaseIdleClock(
+    options.clock,
+    options.config.lease.idleAfterMs,
+    async (leaseId, isDue) => {
+      await releaseCoordinator.releaseIdle(leaseId, isDue);
+    },
+    options.logger,
+  );
   const leases = new LeaseLifecycle({
     clock: options.clock,
     eventBus: options.eventBus,
     expiryScheduler: expiry,
+    idleClock,
     registry,
     ttl: { defaultMs: options.config.lease.defaultTtlMs },
   });
@@ -156,6 +170,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
     store: registry,
   });
   const acquisition: LeaseAcquisitionCoordinator = new LeaseAcquisitionCoordinator({
+    warmPoolEnabled: options.config.warmPool.enabled,
     baselines: core.baselines,
     catalog: core.drivers,
     claims: core.claims,
@@ -261,6 +276,11 @@ export function createLeasing(options: LeasingOptions): Leasing {
       },
     },
     requests,
+    use: {
+      hold: (leaseId) => idleClock.hold(leaseId),
+      read: (leaseId) => idleClock.read(leaseId),
+      touch: (leaseId) => idleClock.touch(leaseId),
+    },
     healthMonitor,
     physicalDeviceWatcher,
     request: async (
@@ -303,6 +323,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
       releaseCoordinator.dispose();
       physicalDeviceWatcher.dispose();
       expiry.dispose();
+      idleClock.dispose();
     },
     get queueDepth(): number {
       return acquisition.queueDepth;

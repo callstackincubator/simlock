@@ -37,7 +37,7 @@ async function streamingHost(
   let host: RunningDaemon | undefined;
   try {
     host = await startDaemon("worker", {
-      config: { capabilities: { stream: { enabled: true, fps: 5 } } },
+      config: { capabilities: { stream: { enabled: true, fps: 5 } }, warmPool: { enabled: true } },
       driverScript: { ios: { ...IOS, screenCaptureCommand: command } },
     });
     return { command, dir, host };
@@ -156,7 +156,10 @@ test.describe("the device's streaming page", () => {
       fleet = await startFleet(
         [
           {
-            config: { capabilities: { stream: { enabled: true, fps: 5 } } },
+            config: {
+              capabilities: { stream: { enabled: true, fps: 5 } },
+              warmPool: { enabled: true },
+            },
             driverScript: { ios: { ...IOS, screenCaptureCommand: gatewayCommand } },
             label: "worker-a",
           },

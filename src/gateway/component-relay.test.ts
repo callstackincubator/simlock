@@ -4,7 +4,8 @@ import type { ComponentInstallOutput, InstallComponentOptions } from "../admin/i
 import { SimlockError } from "../admin/index.js";
 import { EventBus } from "../bus/index.js";
 import { WORKER_RESULT_MESSAGE_MAX_LENGTH, type ComponentProgress } from "../contract/index.js";
-import { FakeClock, MemoryUplinkTransport } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryUplinkTransport } from "../ports/link/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import {
   INSTALL_BACKSTOP_MARGIN_MS,

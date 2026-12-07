@@ -23,6 +23,10 @@ Connect and auto-launch:
 - A pre-existing daemon is never probed or reclassified.
 - `daemon start` that still sees `starting` at its limit fails with `DAEMON_STARTUP_FAILED` and leaves the daemon running.
 
+Settings:
+
+- `config set` connects with no launch. Only an absent endpoint (`isDaemonAbsent`) lets the CLI write the file itself; any other failure is printed and nothing is written.
+
 Holding a lease:
 
 - The connection holds nothing: a lease ends by release or TTL. A lost connection is `DAEMON_CONNECTION_LOST`, and the lease runs to its deadline.
@@ -32,7 +36,7 @@ Holding a lease:
 
 Passthrough and tunnel:
 
-- `simctl` and `adb`: on a worker the scoped command runs here (`spawnPassthrough`). Through a gateway it is `device.exec`: the worker's driver fills the lease's device in and refuses another (ADR 0047).
+- `simctl` and `adb`: on a worker the scoped command runs here (`spawnPassthrough`), with the daemon connection open until it exits and the requester sent with the call unless it is this process, so the worker counts the command as use of the requester's leases (ADR 0094 §2). Through a gateway it is `device.exec`: the worker's driver fills the lease's device in and refuses another (ADR 0047).
 - Without `--stdin`, stdin is never read and `stdin: ""` is sent (ADR 0058). A worker ignores `--stdin`.
 - `files`: a failure of this machine's disk (`LOCAL_FILE_ERRORS` in `commands/files.ts`) surfaces as it is, never as `REMOTE_UNREACHABLE`.
 - `tunnel` talks to a worker or gateway over HTTP and a WebSocket, never the local daemon. `ws` loads on the first connect, for this command only.

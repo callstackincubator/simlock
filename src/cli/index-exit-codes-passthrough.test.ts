@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { FakeParentWatch } from "../ports/index.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
 import { SimlockError } from "../contract/index.js";
 import type { LeaseGrant } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
@@ -316,7 +316,9 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["shell", "getprop"], tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["shell", "getprop"], requesterId: "test-requester", tool: "adb" },
+      ]);
       expect(ran).toHaveLength(1);
     });
 
@@ -534,7 +536,7 @@ describe("CLI: exit codes", () => {
             }),
           ),
         ).resolves.toBe(0);
-        expect(seen).toEqual([{ args, tool: "adb" }]);
+        expect(seen).toEqual([{ args, requesterId: "test-requester", tool: "adb" }]);
       }
     });
 

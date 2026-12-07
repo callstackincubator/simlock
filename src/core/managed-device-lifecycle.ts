@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   type DeviceOperation,
@@ -109,18 +109,19 @@ export class ManagedDeviceLifecycle {
     claim: DeviceOperationClaim,
     except: readonly string[],
     label?: string,
+    restart = true,
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, ["ready"], "boot", claim);
     if (claimed === undefined) return undefined;
     const driver = this.catalog.get(claimed.device.spec.platform);
     let ready: DriverDevice;
     try {
-      await driver.shutdown(toDriverDevice(claimed.device));
+      if (restart) await driver.shutdown(toDriverDevice(claimed.device));
       ready = await driver.makeReady(toDriverDevice(claimed.device), {
         except,
         ...(label === undefined ? {} : { label }),
         mode: specMode(claimed.device.spec),
-        purpose: "prepare",
+        purpose: restart ? "prepare" : "confirm",
       });
     } catch (error: unknown) {
       // why: the device is half way between two boots, so it is recorded as shut down for the caller to destroy; the claim ends either way.

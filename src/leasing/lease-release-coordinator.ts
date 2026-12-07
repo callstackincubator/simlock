@@ -1,4 +1,5 @@
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import {
   type AbsentReason,
   type DeviceRecord,
@@ -44,7 +45,7 @@ export interface StartupLeaseEnder {
 export interface LeaseReleaseLifecycle {
   beginRelease(
     leaseId: string,
-    reason: LeaseReleaseReason | "expired",
+    reason: LeaseReleaseReason | "expired" | "idle",
     options?: { readonly deferReclaim?: boolean },
   ): Promise<ReleasedLease>;
   endForMissingDevice(leaseId: string, reason: "expired" | "device-lost"): Promise<ReleasedLease>;
@@ -162,6 +163,11 @@ export class LeaseReleaseCoordinator
    */
   async releaseDeviceLost(leaseId: string): Promise<void> {
     await this.#runNormal(() => this.#release(leaseId, "device-lost", { reclaim: "background" }));
+  }
+
+  /** why: ADR 0094 §4: an idle end is a release like any other, with its own reason; `isDue` is read under the lock. */
+  async releaseIdle(leaseId: string, isDue: () => boolean): Promise<void> {
+    await this.#runNormal(() => this.#release(leaseId, "idle", { isDue, reclaim: "background" }));
   }
 
   async expire(leaseId: string, expectedDeadline?: number): Promise<void> {
@@ -308,11 +314,16 @@ export class LeaseReleaseCoordinator
 
   async #release(
     leaseId: string,
-    reason: LeaseReleaseReason | "expired",
-    options: { readonly expectedDeadline?: number; readonly reclaim: ReclaimMode },
+    reason: LeaseReleaseReason | "expired" | "idle",
+    options: {
+      readonly expectedDeadline?: number;
+      readonly isDue?: () => boolean;
+      readonly reclaim: ReclaimMode;
+    },
   ): Promise<void> {
     const { expectedDeadline } = options;
     const released = await this.options.decisions.run(() => {
+      if (options.isDue?.() === false) return undefined;
       if (expectedDeadline !== undefined) {
         const current = this.options.registry.snapshot.leases.find((lease) => lease.id === leaseId);
         if (current?.ttlDeadline !== expectedDeadline) return undefined;

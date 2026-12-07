@@ -7,19 +7,19 @@ import { errorMessage } from "../shared/index.js";
 
 export { UsageError, withHelpHint } from "./usage-error.js";
 
-/** why: resolved on first use -- loading the ports barrel for its one error class at CLI start
+/** why: resolved on first use -- loading a ports family for its one error class at CLI start
  * is exactly what the lazy command tree exists to avoid. A name check picks the candidate;
  * `instanceof` against the real class proves it. */
 async function isSocketPathTooLong(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== "SocketPathTooLongError") return false;
-  const { SocketPathTooLongError } = await import("../ports/index.js");
+  const { SocketPathTooLongError } = await import("../ports/service/index.js");
   return error instanceof SocketPathTooLongError;
 }
 
 /** why: same lazy check as the socket path error above; `instanceof` proves what the name suggests. */
 async function isServiceFailed(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== "ServiceFailedError") return false;
-  const { ServiceFailedError } = await import("../ports/index.js");
+  const { ServiceFailedError } = await import("../ports/service/index.js");
   return error instanceof ServiceFailedError;
 }
 

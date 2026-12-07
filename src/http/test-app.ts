@@ -1,7 +1,8 @@
 import { EventBus } from "../bus/index.js";
 import { UnknownLeaseError } from "../core/index.js";
 import { OwnerRoutedFactBus } from "../daemon/owner-routed-facts.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { Auth, Identity } from "../auth/index.js";
 import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp, type HttpGatewayDeps } from "./app.js";

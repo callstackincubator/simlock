@@ -96,3 +96,36 @@ grounds for rejecting a change even if the prose reads well.
     ask whether a check could hold the rule instead. Once a check holds
     it, the prose is one line that names the check, not a description of
     what the check does.
+11. **The steps of a task are a skill.** What an agent does for a task it
+    can name before it starts (add an event, write a test, run the slow
+    lane) lives in `.claude/skills/<name>/SKILL.md`: the steps in the
+    order the agent acts, each citing the rule that binds it by file and
+    number. Its `description` says what the skill does and when to load
+    it, because the description is all an agent sees before it loads the
+    skill. A rule file says what must hold and a manual what a change in
+    its module must not break; steps that stay inside one module stay in
+    that module's manual, and the skill names the section. A lesson
+    learned while following a skill is an edit to that skill in the same
+    change. A skill copies no rule in full and no value (rule 8). No doc lists the skills: the
+    harness shows an agent each one's description, and a second list
+    would only drift from it. `.agents/skills` is a link to the same
+    folder, for a harness that reads skills there. For the paths in
+    `.agents/scripts/skill-paths.mjs`, a hook names the skill to an agent
+    that edits one. `src/skills.repo.test.ts` holds the shape.
+12. **What a later session must know goes in the repository, never in
+    one machine's memory.** The harness's own memory stays on the machine
+    that wrote it and reaches no sub-agent, so `.claude/settings.json`
+    turns it off. A fact worth keeping goes in the strongest place that
+    can hold it (rule 10): a check, a `why:` comment, the module's manual,
+    the skill of the task it belongs to, a rule file; something that
+    waits is a labelled issue. What none of those holds is a note,
+    `.agents/memory/<name>.md`: one dated fact, how it was established,
+    and what would show it no longer holds. A note names no person,
+    customer, competitor, credential or machine: this repository is
+    public. A session starts with one line per note that has no `paths`;
+    a note with `paths` is sent to an agent that edits a matching file.
+    A note is a holding place: the weekly `garden-notes` routine moves
+    one into a stronger place when one can hold it, and deletes one that
+    is false. The `remember` skill holds the steps, and
+    `node .agents/scripts/notes.mjs --check` the shape
+    (`src/memory.repo.test.ts`).

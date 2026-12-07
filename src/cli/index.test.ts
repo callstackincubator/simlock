@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MemoryFilesystem } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { SimlockError } from "../contract/index.js";
 import type { DoctorReport, LeaseGrant, SimlockAdminClient } from "../simlock-client/client.js";
 import type { ToolOutcome } from "../instructions/index.js";
@@ -573,6 +573,55 @@ describe("CLI: exit codes", () => {
     expect(output.stderr).toContain("no environment");
   });
 
+  it("a local lease taken under a process requester with the idle limit on prints a notice that a local simctl or adb will not count as use", async () => {
+    const lease = async (
+      args: readonly string[],
+      options: {
+        readonly requesterIsProcess: boolean;
+        readonly idleDeadline?: number;
+        readonly gateway?: true;
+      },
+    ) => {
+      const output = outputCapture();
+      const grant: LeaseGrant = {
+        ...detachedGrant,
+        lease: { ...detachedGrant.lease, idleDeadline: options.idleDeadline },
+      };
+      await runCli(
+        ["lease", "--platform", "ios", "--detach", ...args],
+        output.environmentWith({
+          connectAdmin: async () => fakeClient({ requestLease: () => Promise.resolve(grant) }),
+          requesterIsProcess: options.requesterIsProcess,
+          ...(options.gateway === undefined
+            ? {}
+            : {
+                daemonHome: {
+                  role: "gateway",
+                  dataDirectory: "/simlock/gateway",
+                  gatewayPresent: true,
+                } as const,
+              }),
+        }),
+      );
+      return output.stderr.split("\n").filter((line) => line.includes("SIMLOCK_AGENT_ID"));
+    };
+
+    expect(await lease([], { idleDeadline: 1_800_000, requesterIsProcess: true })).toEqual([
+      JSON.stringify({
+        notice:
+          "no SIMLOCK_AGENT_ID or agent session: a local simlock simctl or simlock adb will not count as use of this lease, and the idle limit ends it when nothing else uses it; set SIMLOCK_AGENT_ID, or pass --agent-id, for it to count",
+      }),
+    ]);
+    expect(await lease([], { requesterIsProcess: true })).toEqual([]);
+    expect(
+      await lease([], { idleDeadline: 1_800_000, requesterIsProcess: true, gateway: true }),
+    ).toEqual([]);
+    expect(await lease([], { idleDeadline: 1_800_000, requesterIsProcess: false })).toEqual([]);
+    expect(
+      await lease(["--agent-id", "x"], { idleDeadline: 1_800_000, requesterIsProcess: true }),
+    ).toEqual([]);
+  });
+
   it("fails loudly rather than exporting a key that would change what eval runs", async () => {
     const output = outputCapture();
     const grant: LeaseGrant = {
@@ -598,38 +647,55 @@ describe("CLI: exit codes", () => {
   it.each([
     ["simctl", ["install", "booted", "./MyApp.app"]],
     ["adb", ["shell", "input", "tap", "100", "200"]],
-  ])("asks the daemon to scope a %s passthrough and runs it locally", async (tool, args) => {
-    const output = outputCapture();
-    const resolved = {
-      args: ["-P", "5038", ...args],
-      command: "/sdk/adb",
-      env: { ANDROID_ADB_SERVER_PORT: "5038" },
-    };
-    const seen: unknown[] = [];
-    const ran: unknown[] = [];
-
-    await expect(
-      runCli(
-        [tool, ...args],
-        output.environmentWith({
-          connectAdmin: async () =>
-            fakeClient({
-              resolvePassthrough: (input) => {
-                seen.push(input);
-                return Promise.resolve(resolved);
+  ])(
+    "asks the daemon to scope a %s passthrough with its requester, runs it locally and keeps the daemon connection until the command exits",
+    async (tool, args) => {
+      const resolved = {
+        args: ["-P", "5038", ...args],
+        command: "/sdk/adb",
+        env: { ANDROID_ADB_SERVER_PORT: "5038" },
+      };
+      const run = async (requesterIsProcess: boolean) => {
+        const output = outputCapture();
+        const seen: unknown[] = [];
+        const ran: unknown[] = [];
+        const order: string[] = [];
+        await expect(
+          runCli(
+            [tool, ...args],
+            output.environmentWith({
+              connectAdmin: async () =>
+                fakeClient({
+                  close: () => {
+                    order.push("close");
+                    return Promise.resolve();
+                  },
+                  resolvePassthrough: (input) => {
+                    seen.push(input);
+                    order.push("resolve");
+                    return Promise.resolve(resolved);
+                  },
+                }),
+              requesterIsProcess,
+              runPassthrough: async (command) => {
+                ran.push(command);
+                order.push("run");
+                return 0;
               },
             }),
-          runPassthrough: async (command) => {
-            ran.push(command);
-            return 0;
-          },
-        }),
-      ),
-    ).resolves.toBe(0);
-    expect(seen).toEqual([{ args, tool }]);
-    expect(ran).toEqual([resolved]);
-    expect(output.stdout).toBe("");
-  });
+          ),
+        ).resolves.toBe(0);
+        expect(ran).toEqual([resolved]);
+        expect(output.stdout).toBe("");
+        expect(order).toEqual(["resolve", "run", "close"]);
+        return seen;
+      };
+
+      await expect(run(false)).resolves.toEqual([{ args, requesterId: "test-requester", tool }]);
+      // why: with no agent session the requester is this process, which no later command shares, so none is sent.
+      await expect(run(true)).resolves.toEqual([{ args, tool }]);
+    },
+  );
 
   it("propagates the passthrough's own exit code rather than reporting success", async () => {
     const output = outputCapture();
@@ -704,7 +770,7 @@ describe("CLI: exit codes", () => {
         }),
       ),
     ).resolves.toBe(0);
-    expect(seen).toEqual([{ args: ["--help"], tool: "adb" }]);
+    expect(seen).toEqual([{ args: ["--help"], requesterId: "test-requester", tool: "adb" }]);
   });
 });
 

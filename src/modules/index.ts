@@ -11,6 +11,7 @@ export type {
   ModuleDeviceTcp,
   ModuleDispatch,
   ModuleEndedLease,
+  ModuleLeaseUse,
   ModuleFinding,
   ModuleHttpResponse,
   LeaseInputHandle,

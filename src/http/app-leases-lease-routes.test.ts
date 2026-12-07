@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
+import { tokenIdentity } from "../auth/testing.js";
 import { DispatchError } from "../daemon/dispatcher.js";
 import {
   agentAuth,
@@ -12,6 +13,7 @@ import {
   settle,
 } from "./test-app.js";
 import { makeDevice, makeGrant, makeLease, waitForDispatch } from "./test-fakes.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("lease routes", () => {
   it("GET /v1/leases/:id returns the acquisition-shaped lease object", async () => {
@@ -174,7 +176,7 @@ describe("lease routes", () => {
     registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
     dispatcher.handlers["lease.renew"] = (input) => ({
       deviceId: "dev_1",
-      grantedAt: 1_000,
+      grantedAt: registry.leases[0]?.grantedAt,
       id: (input as { leaseId: string }).leaseId,
       ownerId: "tok_agent",
       requesterId: "tok_agent",
@@ -183,12 +185,23 @@ describe("lease routes", () => {
 
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -204,6 +217,130 @@ describe("lease routes", () => {
       { event: "device_unhealthy" },
       { attempts: 1, event: "device_recovered" },
     ]);
+  });
+
+  it("POST /v1/leases/:id/renew drains only the notices of the lease's own grant, not those of an earlier lease with the same id", async () => {
+    const { app, dispatcher, eventBus, registry } = buildHarness();
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    let renewedGrant = 2_000;
+    dispatcher.handlers["lease.renew"] = (input) => ({
+      deviceId: "dev_1",
+      grantedAt: renewedGrant,
+      id: (input as { leaseId: string }).leaseId,
+      ownerId: "tok_agent",
+      requesterId: "tok_agent",
+      ttlDeadline: 9_000,
+    });
+    const crash = {
+      deviceId: "dev_1",
+      leaseId: "lse_1",
+      observed: "x",
+      platform: "ios" as const,
+    };
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 1_000, id: "lse_1", ownerId: "tok_other" }),
+    ];
+    eventBus.emit("device.crash-detected", crash, "test");
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 2_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.recovered",
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
+      "test",
+    );
+
+    const response = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(((await response.json()) as { notices: unknown[] }).notices).toEqual([
+      { attempts: 1, event: "device_recovered" },
+    ]);
+
+    // why: the first renew took only its own grant's notice; the earlier grant's stays buffered for that grant's own renew.
+    renewedGrant = 1_000;
+    const earlier = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(((await earlier.json()) as { notices: unknown[] }).notices).toEqual([
+      { event: "device_unhealthy" },
+    ]);
+  });
+
+  it("POST /v1/leases/:id/handovers answers 201 with the secret and the handover of the dispatcher, and an unknown lease 404", async () => {
+    const { app, dispatcher } = buildHarness();
+    const made = {
+      secret: "slk_handed",
+      handover: { id: "hov_1", leaseId: "lse_1", createdAt: 5 },
+    };
+    dispatcher.handlers["lease.handover"] = (input) => {
+      if ((input as { leaseId: string }).leaseId !== "lse_1") throw new UnknownLeaseError("lse_x");
+      return made;
+    };
+
+    const response = await app.request("/v1/leases/lse_1/handovers", {
+      headers: agentAuth,
+      method: "POST",
+    });
+    const missing = await app.request("/v1/leases/lse_x/handovers", {
+      headers: agentAuth,
+      method: "POST",
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual(made);
+    expect(dispatcher.calls.filter((call) => call.operation === "lease.handover")[0]).toMatchObject(
+      { input: { leaseId: "lse_1" } },
+    );
+    expect(missing.status).toBe(404);
+  });
+
+  it("a handover credential through the app reaches its own lease with its scope on the dispatched session, and a mounted /v1/agent-device route reaches its handler", async () => {
+    let mounted = 0;
+    const { app, dispatcher, registry } = buildHarness({
+      mounts: [
+        {
+          prefix: "agent-device",
+          handle: async () => {
+            mounted += 1;
+            return Response.json({ reached: true });
+          },
+        },
+      ],
+      identities: {
+        slk_handover: {
+          ...tokenIdentity("tok_agent"),
+          via: "handover",
+          scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1 },
+        },
+      },
+    });
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    registry.leases = [makeLease({ deviceId: "dev_1", id: "lse_1", ownerId: "tok_agent" })];
+    const headers = { authorization: "Bearer slk_handover" };
+
+    const own = await app.request("/v1/leases/lse_1", { headers });
+    const device = await app.request("/v1/agent-device/rpc", { headers });
+
+    expect(own.status).toBe(200);
+    expect(dispatcher.calls.at(-1)?.session).toMatchObject({
+      via: "handover",
+      scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1 },
+    });
+    expect(device.status).toBe(200);
+    expect(mounted).toBe(1);
   });
 
   it.each([
@@ -379,17 +516,115 @@ describe("lease routes", () => {
     await Promise.resolve();
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "lease.expired",
-      { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" },
+      eventPayload("lease.expired", { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" }),
       "test",
     );
     const frames = await framesPromise;
 
     expect(frames.map((frame) => frame.event)).toEqual(["device_unhealthy", "lease_lost"]);
+  });
+
+  it("streams a handover credential only the notices of its own grant, buffered or live, and leaves a later lease's with the same id for its renew", async () => {
+    const { app, dispatcher, eventBus, registry } = buildHarness({
+      identities: {
+        slk_handover: {
+          ...tokenIdentity("tok_agent"),
+          via: "handover",
+          scope: { leaseId: "lse_1", handoverId: "hov_1", grantedAt: 1_000 },
+        },
+      },
+    });
+    registry.devices = [makeDevice({ id: "dev_1" })];
+    dispatcher.handlers["lease.renew"] = (input) => ({
+      deviceId: "dev_1",
+      grantedAt: 2_000,
+      id: (input as { leaseId: string }).leaseId,
+      ownerId: "tok_agent",
+      requesterId: "tok_agent",
+      ttlDeadline: 9_000,
+    });
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 2_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.crash-detected",
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
+      "test",
+    );
+    registry.leases = [
+      makeLease({ deviceId: "dev_1", grantedAt: 1_000, id: "lse_1", ownerId: "tok_agent" }),
+    ];
+    eventBus.emit(
+      "device.recovered",
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
+      "test",
+    );
+
+    const streamResponse = await app.request("/v1/leases/lse_1/events", {
+      headers: { authorization: "Bearer slk_handover" },
+    });
+    const framesPromise = readSseFrames(streamResponse, 2);
+    await Promise.resolve();
+    const later = await app.request("/v1/leases/lse_1/renew", {
+      body: "{}",
+      headers: { ...agentAuth, "content-type": "application/json" },
+      method: "POST",
+    });
+    eventBus.emit(
+      "lease.released",
+      eventPayload("lease.released", {
+        deviceId: "dev_2",
+        grantedAt: 2_000,
+        leaseId: "lse_1",
+        ownerId: "tok_agent",
+        reason: "killed",
+      }),
+      "test",
+    );
+    eventBus.emit(
+      "lease.expired",
+      eventPayload("lease.expired", {
+        deviceId: "dev_1",
+        grantedAt: 1_000,
+        leaseId: "lse_1",
+        ownerId: "tok_agent",
+      }),
+      "test",
+    );
+    // why: a notice the stream wrongly drops would leave `readSseFrames` waiting; the race turns that into the assertion below.
+    const frames = await Promise.race([
+      framesPromise,
+      new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 500)),
+    ]);
+
+    expect(frames).toEqual([
+      { data: { attempts: 1, event: "device_recovered" }, event: "device_recovered" },
+      { data: { event: "lease_lost", reason: "expired" }, event: "lease_lost" },
+    ]);
+    expect(((await later.json()) as { notices: unknown[] }).notices).toEqual([
+      { event: "device_unhealthy" },
+    ]);
   });
 
   describe("POST /v1/leases/:id/exec", () => {

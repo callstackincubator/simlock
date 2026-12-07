@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  MemoryFilesystem,
   ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunOptions,
   type ProcessRunner,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { AndroidDriver, SdkMissingError } from "./index.js";
 import {
   androidFilesystem,
@@ -699,6 +700,50 @@ describe("AndroidDriver", () => {
       );
       await failed;
       expect(kills).toContain("SIGKILL");
+    }
+  });
+
+  it("an Android boot that times out fails naming the last lines of the emulator's log", async () => {
+    const harness = await provisionedHarness({ bootCompleted: "0\n" });
+    const logPath = join(avdDirectory, "simlock_one", "simlock.avd", "emulator.log");
+    // why: what an emulator that hangs on its boot leaves in its log, which the boot's failure is the place to read.
+    const logged = [
+      "INFO         | Android emulator version 36.1.9.0 (build_id 13823996) (CL:N/A)",
+      "WARNING      | hostapd: unable to bind the Wi-Fi socket",
+      "ERROR        | gfxstream: the host GPU did not answer",
+    ];
+    // why: the script answers one poll; a boot that outlasts minutes keeps being told it is not done.
+    const scripted = harness.runner.run.bind(harness.runner);
+    vi.spyOn(harness.runner, "run").mockImplementation((command, args, options) =>
+      args.slice(3).join(" ") === "getprop sys.boot_completed"
+        ? Promise.resolve({ code: 0, stderr: "", stdout: "0\n" })
+        : scripted(command, args, options),
+    );
+
+    const launches = () =>
+      harness.runner.calls.filter(
+        (call) => call.command === binaries.emulator && call.args.includes("-avd"),
+      ).length;
+    const launchedBefore = launches();
+    const ready = harness.driver.makeReady(harness.device);
+    const state = promiseState(ready);
+    ready.catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(launches(), "the emulator was started").toBeGreaterThan(launchedBefore),
+    );
+    await harness.filesystem.writeFileInPlace(logPath, `${logged.join("\n")}\n`, { mode: 0o600 });
+    await advanceUntil(harness.clock, () => state.state !== "pending", {
+      stepMs: 1_000,
+      withinMs: 301_000,
+    });
+
+    const error: unknown = await ready.then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+    expect(error).toMatchObject({ name: "BootTimeoutError" });
+    for (const line of logged) {
+      expect((error as Error).message, `the error names the log line "${line}"`).toContain(line);
     }
   });
 

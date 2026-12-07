@@ -12,6 +12,14 @@ export {
   type Enroller,
   type Enrolling,
 } from "./enrol-dialog";
+export {
+  createSettler,
+  SettingDialog,
+  type SettingEdit,
+  type SettingInput,
+  type SettingResult,
+  type Settler,
+} from "./setting-dialog";
 export { Drawer } from "./drawer";
 export { Bars, ChartPanel, MinuteChart, MinuteTable } from "./chart";
 export { ChoiceChips, Tabs } from "./choice";

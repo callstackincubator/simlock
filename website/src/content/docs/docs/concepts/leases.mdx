@@ -33,7 +33,7 @@ The **grant** names the lease id, the deadline, the device, and the environment 
 
 ## Time to live and renewing
 
-Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, unless someone renews it first. Only renewing keeps a lease alive.
+Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, unless someone renews it first. Renewing keeps a lease alive. If the operator sets `lease.idleAfterMs`, the worker also ends a lease whose device goes unused for that long (see [The idle limit](#the-idle-limit)).
 
 | | Default | Key |
 | --- | --- | --- |
@@ -44,7 +44,21 @@ Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, 
 - **A renew moves the deadline to now plus the lease's TTL**, however much time was left. A 2-hour lease stays a 2-hour lease, unless the renew names a new TTL.
 - **Some tools renew for you.** A held `simlock lease` (without `--detach`) and the MCP server renew while they run. With `--detach`, the HTTP API or the Node client, you renew yourself.
 - **A held `simlock lease` releases the lease when it stops**: on a normal exit, on Ctrl-C or `SIGTERM`, and when its parent process (or the process `--bind-pid` names) exits.
-- **Nothing else releases a lease.** A closed connection or a killed process leaves the lease running until its TTL runs out. If your agent crashes, the device comes back one TTL after the last renew.
+- **A closed connection or a killed process leaves the lease running** until its TTL runs out. If your agent crashes, the device comes back one TTL after the last renew, or sooner when the operator has turned on [the idle limit](#the-idle-limit) and it passes first.
+
+## The idle limit
+
+The idle limit is off unless the operator sets `lease.idleAfterMs` on the worker, to `60000` or more. With it set, the worker ends a lease whose device has not been used for that long, even while its holder renews it. `0`, the default, means off. The lease ends with reason `idle`, like any other end: the device is cleaned up, the holder gets the lease-lost notice and the next request in the queue is served.
+
+These count as use, and each one restarts the clock:
+
+- a command run through Simlock (`device.exec`, and a local `simlock simctl` or `simlock adb`), for as long as it runs. A local command counts for every lease of its requester: `SIMLOCK_AGENT_ID`, else the agent session's id. A lease taken with no session id and no `SIMLOCK_AGENT_ID` or `--agent-id` has this process as requester, which no later command shares, so a local `simctl` or `adb` does not count as use of it, and `simlock lease` prints a notice saying so;
+- a rotation, and input sent to the device;
+- the bytes you send through an `emulator` tunnel to an Android emulator's adb port (bytes the device sends back do not count).
+
+Renewing, reading status or lists, watching the screen stream, port tunnels and lease files do not count. A tool that drives the device without Simlock (`xcodebuild test`, Detox or Maestro run straight on the device's id) is not seen, so its lease ends at the limit while it works: raise the limit or set `0` on a worker that serves such tools.
+
+A lease record shows `lastUsedAt` once a first use has happened, `idleDeadline` (when the clock ends the lease) unless a command holds the lease or the limit is off, and `inUse: true` while a command holds it and the limit is on. A field that does not apply is absent. A daemon restart gives every lease a full limit again.
 
 ## How a lease ends
 
@@ -54,7 +68,7 @@ Every lease has a **time to live (TTL)**. The lease ends when its TTL runs out, 
 | Expired | Nobody renewed it before its deadline. |
 | Lost | An operator ran `simlock release --all` or `simlock nuke`, or the device stopped and could not be brought back, or a phone was unplugged for too long. |
 
-A held `simlock lease` reports the end on stderr as a `lease-lost` line and exits with code 14. Its `reason` is `expired`, `killed` (an operator ended it) or `device-lost`. Stop using the device and request a new lease.
+A held `simlock lease` reports the end on stderr as a `lease-lost` line and exits with code 14. Its `reason` is `expired`, `killed` (an operator ended it), `idle` (its device went unused) or `device-lost`. Stop using the device and request a new lease.
 
 ## What happens to the device afterwards
 
