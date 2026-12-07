@@ -10,10 +10,15 @@ import {
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   bootScript,
+  checkCall,
+  deviceFolder,
   done,
   jailDirectory,
   jailFolder,
+  launchdProgram,
+  lsofCalls,
   plantBootFiles,
+  platformCalls,
   plantProcesses,
   startSandboxed,
   udid,
@@ -52,7 +57,7 @@ describe.skipIf(process.platform === "win32")(
       const runner = new ScriptedProcessRunner([...bootScript(), ...afterwards(filesystem)]);
       const driver = await startSandboxed(runner, { processTable: table }, filesystem);
       await driver.makeReady(device, { mode: "full", purpose: "prepare" });
-      return { driver, filesystem, runner };
+      return { driver, filesystem, runner, table };
     }
 
     const install = (driver: Awaited<ReturnType<typeof booted>>["driver"]) =>
@@ -70,6 +75,34 @@ describe.skipIf(process.platform === "win32")(
       expect(await filesystem.readFile(join(jailFolder, "grants"))).toBe(
         `1 grant ${readClass} READ\n`,
       );
+    });
+
+    it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot grants again", async () => {
+      const { driver, filesystem, table } = await booted((fs) => [
+        issueFileCall(fs, "FIRST"),
+        ...bootScript({ renames: false, lsof: "none" }).slice(platformCalls().length),
+        lsofCalls(510),
+        checkCall(0, "", 510, 511),
+        issueFileCall(fs, "AFTER"),
+      ]);
+      const grants = () => filesystem.readFile(join(jailFolder, "grants"));
+
+      await install(driver);
+      await install(driver);
+      expect(await grants()).toBe(`1 grant ${readClass} FIRST\n`);
+
+      table.set([
+        {
+          command: `${launchdProgram} ${join(deviceFolder, "data/var/run/launchd_bootstrap.plist")}`,
+          cpuSeconds: 0,
+          pid: 510,
+          ppid: 1,
+        },
+        { command: "/System/backboardd", cpuSeconds: 0, pid: 511, ppid: 510 },
+      ]);
+      await driver.makeReady(device, { mode: "full", purpose: "recover" });
+      await install(driver);
+      expect(await grants()).toBe(`1 grant ${readClass} AFTER\n`);
     });
   },
 );
