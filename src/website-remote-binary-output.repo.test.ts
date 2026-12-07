@@ -33,7 +33,9 @@ describe("the website's remote binary output caveat", () => {
       ),
       iosScreenshot: section.includes('simlock simctl io "$UDID" screenshot home.png'),
       iosFetch: section.includes("simlock files get home.png -o home.png"),
-      env: section.includes("SIMLOCK_URL") && section.includes("SIMLOCK_TOKEN"),
+      env: /`SIMLOCK_URL`[^.]*`SIMLOCK_TOKEN`[^.]*`simlock files get`/.test(
+        paragraph(section, "If you use `--gateway`"),
+      ),
       checkLimitsToWorker: /worker's own machine only/.test(check),
       checkLinks: check.includes(
         "(/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url)",
