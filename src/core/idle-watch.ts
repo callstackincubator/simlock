@@ -69,28 +69,49 @@ export class IdleWatch {
   }
 }
 
+/** why: one reading of a driver's signal: it showed work, it showed none, or it could not be taken. */
+export type SignalReading = "work" | "none" | { readonly unread: string };
+
+export interface SignalPollOptions {
+  readonly everyMs: number;
+  readonly read: () => Promise<SignalReading>;
+  /** why: true when a reading that could not be taken may hide work, so it counts as work; false when it is no reading at all. */
+  readonly unreadIsWork: boolean;
+  /** why: called once, with the first reading that could not be taken. */
+  readonly onUnread: (reason: string) => void;
+}
+
 /**
- * why: ADR 0107 §2 and §3: a driver's signal of work (a new launchd job, a running job) counts as quiet once
- * none has been seen for a span. The span counts from the first reading, so a wait that has read
- * nothing yet is never quiet.
+ * why: ADR 0107 §2 and §3: a driver's signal of work (a new launchd job, a running job) is read
+ * beside the CPU samples, no sooner than `everyMs` after the reading before, and counts as quiet
+ * once no reading has shown work for 30 s. The span counts from the first reading, so a wait that
+ * has read nothing yet is never quiet.
  */
-export class QuietWatch {
-  #lastSeenAt: number | undefined;
+export class SignalPoll {
+  #readAt: number | undefined;
+  #lastWorkAt: number | undefined;
+  #reported = false;
 
-  constructor(private readonly quietMs: number = IDLE_WINDOW_MS) {}
+  constructor(private readonly options: SignalPollOptions) {}
 
-  /** why: a reading that showed work, or the first reading, which starts the span. */
-  saw(now: number): void {
-    this.#lastSeenAt = now;
-  }
-
-  /** why: a reading that showed no work; only the first one starts the span. */
-  read(now: number): void {
-    this.#lastSeenAt ??= now;
+  /** why: every step of a wait calls this; it reads only when the reading before is old enough. */
+  async poll(now: number): Promise<void> {
+    if (this.#readAt !== undefined && now - this.#readAt < this.options.everyMs) return;
+    this.#readAt = now;
+    const reading = await this.options.read();
+    if (reading === "none") {
+      // why: a reading that showed no work starts the span only when it is the first.
+      this.#lastWorkAt ??= now;
+      return;
+    }
+    if (reading === "work" || this.options.unreadIsWork) this.#lastWorkAt = now;
+    if (reading === "work" || this.#reported) return;
+    this.#reported = true;
+    this.options.onUnread(reading.unread);
   }
 
   quiet(now: number): boolean {
-    return this.#lastSeenAt !== undefined && now - this.#lastSeenAt >= this.quietMs;
+    return this.#lastWorkAt !== undefined && now - this.#lastWorkAt >= IDLE_WINDOW_MS;
   }
 }
 

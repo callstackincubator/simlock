@@ -5,10 +5,11 @@ import {
   DiskSpaceGuard,
   DriverCrashError,
   IdleWatch,
-  QuietWatch,
+  SignalPoll,
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
+  type SignalReading,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../core/index.js";
@@ -669,26 +670,20 @@ export class Seeds {
       readyAt,
       root: (processes) => processes.find((entry) => entry.pid === rootPid),
     });
-    const jobs = new QuietWatch();
-    let jobsReadAt: number | undefined;
-    let warned = false;
+    const jobs = new SignalPoll({
+      everyMs: JOBS_POLL_MS,
+      onUnread: (reason) =>
+        this.#logger?.warn(`could not read a settling copy's running jobs: ${reason}`),
+      read: () => this.#runningJob(serial),
+      unreadIsWork: true,
+    });
     for (;;) {
       signal.throwIfAborted();
       throwIfExited();
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
-      const now = this.#clock.now();
-      if (jobsReadAt === undefined || now - jobsReadAt >= JOBS_POLL_MS) {
-        jobsReadAt = now;
-        const running = await this.#runningJob(serial);
-        if (running === "none") jobs.read(now);
-        else jobs.saw(now);
-        if (running !== "none" && running !== "running" && !warned) {
-          warned = true;
-          this.#logger?.warn(`could not read a settling copy's running jobs: ${running.unread}`);
-        }
-      }
+      await jobs.poll(this.#clock.now());
       const state = watch.state(this.#clock.now());
       if (state === "cap") return state;
       if (state === "idle" && jobs.quiet(this.#clock.now()) && (await hasDefaultNetwork())) {
@@ -702,7 +697,7 @@ export class Seeds {
    * why: ADR 0107 §3: reads the `Active jobs:` section of `dumpsys jobscheduler`, cut on the device
    * since the whole dump is large. Anything but its two known forms counts as a job running.
    */
-  async #runningJob(serial: string): Promise<"none" | "running" | { readonly unread: string }> {
+  async #runningJob(serial: string): Promise<SignalReading> {
     const read = await this.#processRunner
       .run(
         this.#adb,
@@ -1256,12 +1251,12 @@ export class Seeds {
 }
 
 /** why: under `Active jobs:` a running job is a `Slot #` line naming its job, and none is `N/A`; the only two forms seen (API 35, API 36.1). */
-function activeJobs(stdout: string): "none" | "running" | undefined {
+function activeJobs(stdout: string): "none" | "work" | undefined {
   const lines = stdout.split("\n").map((line) => line.trim());
   const header = lines.indexOf("Active jobs:");
   if (header === -1) return undefined;
   const first = lines.slice(header + 1).find((line) => line !== "" && line !== "--");
   if (first === "N/A") return "none";
-  if (first !== undefined && /^Slot #\d+.*ID=/.test(first)) return "running";
+  if (first !== undefined && /^Slot #\d+.*ID=/.test(first)) return "work";
   return undefined;
 }

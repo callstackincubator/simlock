@@ -68,7 +68,7 @@ export {
   plannedCapacityDevice,
 } from "./capacity/index.js";
 export { automaticCleanupRules, type CleanupRule, type RegistryView } from "./cleanup/index.js";
-export { IdleWatch, QuietWatch } from "./idle-watch.js";
+export { IdleWatch, SignalPoll, type SignalReading } from "./idle-watch.js";
 export { CleanupReaper } from "./reaper.js";
 export {
   booleanValue,

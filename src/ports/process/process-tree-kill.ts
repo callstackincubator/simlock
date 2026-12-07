@@ -138,20 +138,25 @@ export function killProcessTree(
 
   // why: a `killChildren` child is signalled alone: the process group also holds what its child
   // started for others to use (the host's one `netsimd`, in the first emulator's group).
-  const target = windowsKill === "children" ? pid : -pid;
+  if (windowsKill === "children") {
+    signalUnlessGone(pid, signal);
+    return;
+  }
   try {
-    process.kill(target, signal);
+    process.kill(-pid, signal);
   } catch (error: unknown) {
-    if (isNoSuchProcessError(error)) {
-      return;
-    }
+    if (isNoSuchProcessError(error)) return;
     // why: macOS answers EPERM, not ESRCH, for a group whose every member has exited and waits to be reaped: a child that ended by itself a moment before the kill. The child alone still takes the signal then, so only a process that is not ours to signal throws.
-    if (target === pid || !hasErrorCode(error, "EPERM")) throw error;
-    try {
-      process.kill(pid, signal);
-    } catch (alone: unknown) {
-      if (!isNoSuchProcessError(alone)) throw alone;
-    }
+    if (!hasErrorCode(error, "EPERM")) throw error;
+    signalUnlessGone(pid, signal);
+  }
+}
+
+function signalUnlessGone(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
+  } catch (error: unknown) {
+    if (!isNoSuchProcessError(error)) throw error;
   }
 }
 

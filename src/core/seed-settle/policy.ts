@@ -2,9 +2,9 @@ import type { Platform } from "../domain.js";
 
 export const CHECK_INTERVAL_MS = 5 * 60_000;
 /** why: ADR 0107 §1: a lease's boot or a deleted device leaves the host busy for a short while; this long after the last one the worker counts as quiet. */
-export const QUIET_AFTER_ACTIVITY_MS = 60_000;
+const QUIET_AFTER_ACTIVITY_MS = 60_000;
 /** why: ADR 0107 §1: a device that booted this recently is still settling itself, and a settle beside it would compete with it. */
-export const QUIET_AFTER_BOOT_MS = 5 * 60_000;
+const QUIET_AFTER_BOOT_MS = 5 * 60_000;
 
 export interface SettleCandidate {
   readonly platform: Platform;

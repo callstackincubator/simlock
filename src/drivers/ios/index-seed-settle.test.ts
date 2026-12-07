@@ -271,94 +271,116 @@ async function plantSettleDatabases(
   return databaseBytes;
 }
 
+/** why: one case's world: the quick seed on disk and in the table, the `simctl` calls a settle makes, and what the test reads back from them. */
+async function settleWorld({ world, noDatabase, launchctl }: SettleCase) {
+  const hub = (command: string) =>
+    world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
+  const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
+  const inSources = (...args: string[]) => simctlIn(world, world.sourcesSet, ...args);
+  const database = plantReadySeed(await memorySourceDatabase(), {
+    deviceTypeId: driverData.deviceTypeId,
+    files: noDatabase === true ? [] : [{ kind: "file", relativePath: csstore }],
+    lineage: [lineageUdid],
+    runtimeId: driverData.runtimeId,
+    udid: seedUdid,
+  });
+  const filesystem = new MemoryFilesystem();
+  if (!world.isDefault) await plantManagedDevice(filesystem);
+  await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
+  await filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
+  await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
+  await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
+  const databaseBytes = await plantSettleDatabases(filesystem, world, noDatabase === true);
+  await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
+  const rowsAtBoot: unknown[] = [];
+  const rowsAtOldDelete: unknown[] = [];
+  const markedAtBoot: Promise<boolean>[] = [];
+  const databaseAtBoot: Promise<boolean>[] = [];
+  const clock = new FakeClock();
+  const runner = new LaunchctlRunner(
+    [
+      {
+        match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
+        result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
+      },
+      ...(world.isDefault ? deviceHubDisable(copyUdid) : []),
+      {
+        match: inSet("boot", copyUdid),
+        onSpawn: () => {
+          rowsAtBoot.push(...selectRows(database));
+          markedAtBoot.push(filesystem.exists(`${world.devicesDir}/${copyUdid}/simlock-mark.json`));
+          databaseAtBoot.push(filesystem.exists(`${world.devicesDir}/${copyUdid}/${csstore}`));
+        },
+      },
+      { match: inSet("bootstatus", copyUdid, "-b") },
+      { match: inSet("listapps", copyUdid) },
+      { match: inSet("shutdown", copyUdid) },
+      {
+        match: inSet("clone", copyUdid, "simlock-seed-device-1", world.sourcesSet),
+        result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
+      },
+      {
+        match: inSources("shutdown", seedUdid),
+        onSpawn: () => void rowsAtOldDelete.push(...selectRows(database)),
+      },
+      { match: inSources("delete", seedUdid) },
+      { match: inSet("delete", copyUdid) },
+      ...hub(`Delete :DevicePreferences:${copyUdid}`),
+    ],
+    clock,
+  );
+  if (launchctl !== undefined) runner.launchctl = () => launchctl(clock.now());
+  const table = new FakeProcessTable();
+  const logger = new RecordingLogger();
+  const driver = await IosSimctlDriver.create({
+    clock,
+    coreSimulatorRoot,
+    database,
+    driverConfig: world.config,
+    filesystem,
+    idGenerator: { generate: () => "device-1" },
+    instanceId,
+    logger,
+    logsRoot,
+    processRunner: runner,
+    processTable: table,
+    simlockHome,
+  });
+  return {
+    clock,
+    database,
+    databaseAtBoot,
+    databaseBytes,
+    driver,
+    filesystem,
+    logger,
+    markedAtBoot,
+    rowsAtBoot,
+    rowsAtOldDelete,
+    runner,
+    table,
+  };
+}
+
 describe("IosSimctlDriver settleSeed", () => {
   it("replaces a quick seed with its settled copy: cloned as a provision clones, booted, read until idle, saved as the new seed, the quick seed deleted in its turn", async () => {
-    for (const {
-      name,
-      world,
-      copyCpu,
-      reason,
-      settledAfterMs,
-      readsFail,
-      noDatabase,
-      launchctl,
-      warns,
-    } of settleCases) {
-      const hub = (command: string) =>
-        world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
-      const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
-      const inSources = (...args: string[]) => simctlIn(world, world.sourcesSet, ...args);
-      const database = plantReadySeed(await memorySourceDatabase(), {
-        deviceTypeId: driverData.deviceTypeId,
-        files: noDatabase === true ? [] : [{ kind: "file", relativePath: csstore }],
-        lineage: [lineageUdid],
-        runtimeId: driverData.runtimeId,
-        udid: seedUdid,
-      });
-      const filesystem = new MemoryFilesystem();
-      if (!world.isDefault) await plantManagedDevice(filesystem);
-      await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
-      await filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
-      await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
-      await filesystem.writeFileAtomic(`${world.sourcesSet}/${settledUdid}/data/state`, "12345");
-      const databaseBytes = await plantSettleDatabases(filesystem, world, noDatabase === true);
-      await filesystem.mkdirp(`${logsRoot}/${copyUdid}`);
-      const rowsAtBoot: unknown[] = [];
-      const rowsAtOldDelete: unknown[] = [];
-      const markedAtBoot: Promise<boolean>[] = [];
-      const databaseAtBoot: Promise<boolean>[] = [];
-      const clock = new FakeClock();
-      const runner = new LaunchctlRunner(
-        [
-          {
-            match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
-            result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
-          },
-          ...(world.isDefault ? deviceHubDisable(copyUdid) : []),
-          {
-            match: inSet("boot", copyUdid),
-            onSpawn: () => {
-              rowsAtBoot.push(...selectRows(database));
-              markedAtBoot.push(
-                filesystem.exists(`${world.devicesDir}/${copyUdid}/simlock-mark.json`),
-              );
-              databaseAtBoot.push(filesystem.exists(`${world.devicesDir}/${copyUdid}/${csstore}`));
-            },
-          },
-          { match: inSet("bootstatus", copyUdid, "-b") },
-          { match: inSet("listapps", copyUdid) },
-          { match: inSet("shutdown", copyUdid) },
-          {
-            match: inSet("clone", copyUdid, "simlock-seed-device-1", world.sourcesSet),
-            result: { code: 0, stderr: "", stdout: `${settledUdid}\n` },
-          },
-          {
-            match: inSources("shutdown", seedUdid),
-            onSpawn: () => void rowsAtOldDelete.push(...selectRows(database)),
-          },
-          { match: inSources("delete", seedUdid) },
-          { match: inSet("delete", copyUdid) },
-          ...hub(`Delete :DevicePreferences:${copyUdid}`),
-        ],
+    for (const settleCase of settleCases) {
+      const { name, world, copyCpu, reason, settledAfterMs, readsFail, noDatabase, warns } =
+        settleCase;
+      const {
         clock,
-      );
-      if (launchctl !== undefined) runner.launchctl = () => launchctl(clock.now());
-      const table = new FakeProcessTable();
-      const logger = new RecordingLogger();
-      const driver = await IosSimctlDriver.create({
-        clock,
-        coreSimulatorRoot,
         database,
-        driverConfig: world.config,
+        databaseAtBoot,
+        databaseBytes,
+        driver,
         filesystem,
-        idGenerator: { generate: () => "device-1" },
-        instanceId,
         logger,
-        logsRoot,
-        processRunner: runner,
-        processTable: table,
-        simlockHome,
-      });
+        markedAtBoot,
+        rowsAtBoot,
+        rowsAtOldDelete,
+        runner,
+        table,
+      } = await settleWorld(settleCase);
       const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
       expect(settle, "an iOS driver given a process table settles seeds").toBeDefined();
 

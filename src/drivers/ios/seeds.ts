@@ -7,7 +7,8 @@ import {
   DriverCrashError,
   type VirtualDriverDevice,
   IdleWatch,
-  QuietWatch,
+  SignalPoll,
+  type SignalReading,
   ensureOwnedRoot,
 } from "../../core/index.js";
 import type { Clock } from "../../ports/clock/index.js";
@@ -400,30 +401,20 @@ export class Seeds {
           (entry) => entry.command.includes("launchd_sim") && entry.command.includes(folder),
         ),
     });
-    const jobs = new QuietWatch();
     const labels = new Set<string>();
-    let listedAt: number | undefined;
-    let warned = false;
+    const jobs = new SignalPoll({
+      everyMs: LAUNCHD_POLL_MS,
+      onUnread: (reason) =>
+        this.#logger?.warn(`could not list a settling copy's launchd jobs: ${reason}`),
+      read: () => this.#newJobs(copy, labels),
+      unreadIsWork: false,
+    });
     for (;;) {
       signal.throwIfAborted();
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
-      const now = this.#clock.now();
-      if (listedAt === undefined || now - listedAt >= LAUNCHD_POLL_MS) {
-        listedAt = now;
-        const running = await this.#runningJobs(copy);
-        if (typeof running === "string") {
-          if (!warned)
-            this.#logger?.warn(`could not list a settling copy's launchd jobs: ${running}`);
-          warned = true;
-        } else {
-          const before = labels.size;
-          for (const label of running) labels.add(label);
-          if (labels.size > before) jobs.saw(now);
-          else jobs.read(now);
-        }
-      }
+      await jobs.poll(this.#clock.now());
       const state = watch.state(this.#clock.now());
       if (state === "cap") return state;
       if (state === "idle" && jobs.quiet(this.#clock.now())) return state;
@@ -431,6 +422,15 @@ export class Seeds {
         this.#clock.setTimer(IDLE_POLL_MS, resolve);
       });
     }
+  }
+
+  /** why: work is a running job whose label no listing before named; `labels` keeps every label seen. */
+  async #newJobs(copy: string, labels: Set<string>): Promise<SignalReading> {
+    const running = await this.#runningJobs(copy);
+    if (typeof running === "string") return { unread: running };
+    const before = labels.size;
+    for (const label of running) labels.add(label);
+    return labels.size > before ? "work" : "none";
   }
 
   /** why: the labels of the copy's running launchd jobs, or why they could not be read. */

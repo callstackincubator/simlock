@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProcessEntry } from "../ports/supervision/index.js";
-import { IdleWatch, QuietWatch, type IdleState } from "./idle-watch.js";
+import { IdleWatch, SignalPoll, type IdleState, type SignalReading } from "./idle-watch.js";
 
 const SECOND = 1_000;
 const proc = (pid: number, ppid: number, cpuSeconds: number): ProcessEntry => ({
@@ -100,17 +100,60 @@ describe("IdleWatch", () => {
   });
 });
 
-describe("QuietWatch", () => {
-  it("is quiet 30 s after the first reading, and 30 s after the last reading that showed work", () => {
-    const q = new QuietWatch();
-    expect(q.quiet(60 * SECOND), "no reading yet").toBe(false);
-    q.read(10 * SECOND);
-    q.read(20 * SECOND);
-    expect(q.quiet(39 * SECOND), "29 s after the first reading").toBe(false);
-    expect(q.quiet(40 * SECOND), "30 s after the first reading").toBe(true);
-    q.saw(45 * SECOND);
-    q.read(50 * SECOND);
-    expect(q.quiet(74 * SECOND), "a later quiet reading does not restart the span").toBe(false);
-    expect(q.quiet(75 * SECOND), "30 s after the work").toBe(true);
+describe("SignalPoll", () => {
+  /** why: steps a made-up clock by 2 s and answers each reading from `at`, by the time of the step that read. */
+  async function polled(
+    at: (now: number) => SignalReading,
+    unreadIsWork: boolean,
+    untilSeconds: number,
+  ) {
+    const readAt: number[] = [];
+    const unread: string[] = [];
+    const quietAt: number[] = [];
+    let stepAt = 0;
+    const poll = new SignalPoll({
+      everyMs: 5 * SECOND,
+      onUnread: (reason) => unread.push(reason),
+      read: (): Promise<SignalReading> => {
+        readAt.push(stepAt);
+        return Promise.resolve(at(stepAt));
+      },
+      unreadIsWork,
+    });
+    for (let now = 0; now <= untilSeconds * SECOND; now += 2 * SECOND) {
+      stepAt = now;
+      await poll.poll(now);
+      if (poll.quiet(now)) quietAt.push(now);
+    }
+    return { firstQuietAt: quietAt[0], readAt, unread };
+  }
+
+  it("reads on the first step 5 s after the reading before, and is quiet 30 s after the first reading or the last one that showed work", async () => {
+    const none = await polled(() => "none", false, 60);
+    expect(none.readAt.slice(0, 4), "a 2 s step reads every 6 s").toEqual([
+      0, 6_000, 12_000, 18_000,
+    ]);
+    expect(none.firstQuietAt, "30 s after the first reading").toBe(30 * SECOND);
+
+    const work = await polled((now) => (now === 0 || now === 12_000 ? "work" : "none"), false, 60);
+    expect(work.firstQuietAt, "30 s after the work read at 12 s").toBe(42 * SECOND);
+  });
+
+  it("a reading that could not be taken is reported once, and restarts the 30 s only when it may hide work", async () => {
+    const failsAt12 = (now: number): SignalReading =>
+      now === 12_000 || now === 18_000 ? { unread: `failed at ${String(now)}` } : "none";
+
+    const ignored = await polled(failsAt12, false, 60);
+    expect(ignored.unread, "only the first is reported").toEqual(["failed at 12000"]);
+    expect(ignored.firstQuietAt, "no reading: the span still counts from the first").toBe(
+      30 * SECOND,
+    );
+
+    const asWork = await polled(failsAt12, true, 60);
+    expect(asWork.unread).toEqual(["failed at 12000"]);
+    expect(asWork.firstQuietAt, "30 s after the unread reading at 18 s").toBe(48 * SECOND);
+
+    const never = await polled(() => ({ unread: "no" }), false, 120);
+    expect(never.firstQuietAt, "nothing was ever read").toBeUndefined();
   });
 });
