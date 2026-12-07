@@ -145,8 +145,13 @@ export function killProcessTree(
     if (isNoSuchProcessError(error)) {
       return;
     }
-
-    throw error;
+    // why: macOS answers EPERM, not ESRCH, for a group whose every member has exited and waits to be reaped: a child that ended by itself a moment before the kill. The child alone still takes the signal then, so only a process that is not ours to signal throws.
+    if (target === pid || !hasErrorCode(error, "EPERM")) throw error;
+    try {
+      process.kill(pid, signal);
+    } catch (alone: unknown) {
+      if (!isNoSuchProcessError(alone)) throw alone;
+    }
   }
 }
 
@@ -163,5 +168,9 @@ export function isRunning(child: ChildProcess): boolean {
 }
 
 function isNoSuchProcessError(error: unknown): error is NodeJS.ErrnoException {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH";
+  return hasErrorCode(error, "ESRCH");
+}
+
+function hasErrorCode(error: unknown, code: string): error is NodeJS.ErrnoException {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
