@@ -592,28 +592,43 @@ describe("iOS deviceTcp sandboxed reverse", () => {
     }
   });
 
-  it("keeps a port open to the simulator while one tunnel holds it, whichever other tunnel of that port is refused or closed", async () => {
+  it("keeps a port open to the simulator while one tunnel holds it, whichever other tunnel of that port is refused by its listen, times out waiting for the jail, or closes while another waits", async () => {
     const listeners = new FakeTcpListenerFactory();
     const world = setup(new FakeTcpStreamConnector(), listeners, new FakeTcpProbe(), [PORT]);
     const first = await openSandboxedTunnel(world);
+    const attempt = () =>
+      world.reverse().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
     listeners.busy.add(PORT);
-    const second = world.reverse().then(
-      () => undefined,
-      (error: unknown) => error,
-    );
+    const refused = attempt();
     await untilGranted(world.clock, world.filesystem, 2);
     await acknowledge(world.filesystem);
     world.clock.advance(100);
-    expect(await second).toMatchObject({ code: "TUNNEL_PORT_IN_USE" });
-    expect(await grantsOf(world.filesystem)).toBe(
-      `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n`,
-    );
+    expect(await refused).toMatchObject({ code: "TUNNEL_PORT_IN_USE" });
 
-    const closing = first.close();
+    const unacknowledged = attempt();
     await untilGranted(world.clock, world.filesystem, 3);
+    await advanceUntil(world.clock, unacknowledged, { withinMs: 4_000, stepMs: 100 });
+    expect(await unacknowledged).toMatchObject({ code: "TUNNEL_FAILED" });
+    const grants = `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n3 grant ${GRANT_CLASS} TOKEN1\n`;
+    expect(await grantsOf(world.filesystem)).toBe(grants);
+
+    listeners.busy.delete(PORT);
+    const waiting = world.reverse();
+    await untilGranted(world.clock, world.filesystem, 4);
+    const closing = first.close();
     await closing;
+    expect(await grantsOf(world.filesystem)).toBe(`${grants}4 grant ${GRANT_CLASS} TOKEN1\n`);
+    await acknowledge(world.filesystem);
+    world.clock.advance(100);
+    const last = await waiting;
+
+    await last.close();
     expect(await grantsOf(world.filesystem)).toBe(
-      `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n3 release ${GRANT_CLASS}\n`,
+      `${grants}4 grant ${GRANT_CLASS} TOKEN1\n5 release ${GRANT_CLASS}\n`,
     );
   });
 

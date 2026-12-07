@@ -14,12 +14,9 @@ export interface JailGrantsOptions {
   readonly rootPid: (udid: string) => number | undefined;
 }
 
-/** why: a grant that was not applied: the reason is worded for the caller's message, and `appended` says whether a line for it is in the grants file, which the caller then releases. */
+/** why: a grant that was not applied; the reason is worded for the caller's message, and the grant has already taken back its own hold on the port. */
 export class JailGrantError extends Error {
-  constructor(
-    message: string,
-    readonly appended: boolean,
-  ) {
+  constructor(message: string) {
     super(message);
     this.name = "JailGrantError";
   }
@@ -45,7 +42,7 @@ export class JailGrants {
   readonly #options: JailGrantsOptions;
   // why: two lines appended at once would take one number; each append reads the file's last number and writes the next after the one before it.
   #appending: Promise<unknown> = Promise.resolve();
-  // why: two tunnels of one lease may hold the same port; the port's release line is written when the last holder lets go, so a refused tunnel never closes the port another one holds.
+  // why: a holder is counted from the moment its grant line is queued, before the library acknowledges it, and leaves by exactly one of: its ack failing, its listen refused, its close; the release line is written only when the count reaches zero, so no tunnel's exit closes a port another holds or is about to hold.
   readonly #open = new Map<string, Map<number, number>>();
 
   constructor(options: JailGrantsOptions) {
@@ -58,26 +55,33 @@ export class JailGrants {
 
   /** why: opens a loopback port for the simulator's root `launchd_sim` and answers when the library says it applied the line. */
   async grantPort(udid: string, port: number): Promise<void> {
-    await this.#grant(udid, port);
+    const line = await this.#grantLine(udid, port);
+    // why: counted before the line is queued, so a close that runs while it waits sees this holder and writes no release after it.
     const holders = this.#opened(udid);
     holders.set(port, (holders.get(port) ?? 0) + 1);
+    try {
+      await this.#acknowledged(udid, await this.#append(udid, line));
+    } catch (error) {
+      await this.releasePort(udid, port).catch(() => undefined);
+      throw error;
+    }
   }
 
   async #grant(udid: string, port: number): Promise<void> {
+    const line = await this.#grantLine(udid, port);
+    await this.#acknowledged(udid, await this.#append(udid, line));
+  }
+
+  async #grantLine(udid: string, port: number): Promise<(number: number) => string> {
     const loopback = `${PORT_CLASS}${udid}.${String(port)}`;
     const root = this.#options.rootPid(udid);
     if (root === undefined) {
       throw new JailGrantError(
         "the sandbox could not issue the grant: the simulator's sandbox root is not known",
-        false,
       );
     }
     const token = await this.#issue(["generic", loopback, String(root)]);
-    const line = await this.#append(
-      udid,
-      (number) => `${String(number)} grant ${loopback} ${token}`,
-    );
-    await this.#acknowledged(udid, line);
+    return (number) => `${String(number)} grant ${loopback} ${token}`;
   }
 
   /** why: lets go of the port for one holder and closes it when no holder is left; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
@@ -142,16 +146,12 @@ export class JailGrants {
         timeoutMs: ISSUE_TIMEOUT_MS,
       })
       .catch((error: unknown) => {
-        throw new JailGrantError(
-          `the sandbox could not issue the grant: ${errorMessage(error)}`,
-          false,
-        );
+        throw new JailGrantError(`the sandbox could not issue the grant: ${errorMessage(error)}`);
       });
     const token = result.stdout.trim();
     if (result.code !== 0 || token === "") {
       throw new JailGrantError(
         `the sandbox could not issue the grant: ${result.stderr.trim().split("\n")[0] ?? ""}`,
-        false,
       );
     }
     return token;
@@ -181,7 +181,7 @@ export class JailGrants {
       );
       if (text !== undefined && Number(text.trim()) >= line) return;
       if (clock.now() >= deadline) {
-        throw new JailGrantError("the sandbox did not open the port within 2 s", true);
+        throw new JailGrantError("the sandbox did not open the port within 2 s");
       }
       await new Promise<void>((resolve) => clock.setTimer(ACK_POLL_MS, resolve));
     }

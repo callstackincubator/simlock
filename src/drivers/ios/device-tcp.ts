@@ -108,13 +108,12 @@ function parseListeners(output: string): Listener[] | undefined {
     : listeners;
 }
 
-// why: a grant the jail did not apply is a failed tunnel; a late one is released, so a library that applies it afterwards leaves no port open for a tunnel that was refused.
+// why: a grant the jail did not apply is a failed tunnel; the grants have already let go of its hold, so a late one leaves no port open for a tunnel that was refused.
 async function grantOrRefuse(grants: JailGrants, udid: string, port: number): Promise<void> {
   try {
     await grants.grantPort(udid, port);
   } catch (error) {
     if (!(error instanceof JailGrantError)) throw error;
-    if (error.appended) await grants.releasePort(udid, port).catch(() => undefined);
     throw new DeviceTcpError("TUNNEL_FAILED", `reverse ${String(port)}: ${cut(error.message)}`);
   }
 }
