@@ -86,7 +86,7 @@ Every command runs on the farm with the token's role and starts no daemon on you
 - **Paths are on the worker.** `simlock adb install app-debug.apk` installs a file on the worker. Upload it first: see [Copy files to and from a device](/simlock/docs/using-devices/copy-files).
 - **A dropped connection does not end the lease.** A held `simlock lease` (without `--detach`) reconnects and keeps renewing until the lease's deadline.
 - **A worker machine may refuse local leases.** On a machine that also runs a worker, `simlock lease` without `SIMLOCK_URL` can fail with `LOCAL_LEASES_DENIED` (exit 16) if its operator set `gateway.localLeases` to `deny`. Set `SIMLOCK_URL` to the address the message prints and `SIMLOCK_TOKEN` to an agent token of the farm. The worker refuses while its gateway is down too. Behind a gateway served under a path, such as `https://example.com/simlock`, `SIMLOCK_URL` takes no path, and the message sends you to the gateway's HTTP API instead. The lease may land on another worker, so paths to files on this machine may not exist there. See [A worker can refuse local leases](/simlock/docs/concepts/workers-and-gateways#a-worker-can-refuse-local-leases).
-- **Some commands act on this machine only.** `daemon start`, `daemon stop`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup` exit 2 with `SIMLOCK_URL` set. Unset it to run them.
+- **Some commands act on this machine only.** `daemon start`, `daemon stop`, `daemon restart`, `daemon status`, `daemon logs`, `daemon install`, `daemon uninstall`, `config set` and `setup` exit 2 with `SIMLOCK_URL` set. Unset it to run them.
 
 For an agent that uses MCP, give the server the same URL and token: see [Give your agent the MCP server](/simlock/docs/getting-started/mcp-server#use-a-farms-devices). For test runners, see [Run e2e tests from CI](/simlock/docs/using-devices/ci).
 
@@ -95,7 +95,7 @@ For an agent that uses MCP, give the server the same URL and token: see [Give yo
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `No token: pass --token or set SIMLOCK_TOKEN` (`USAGE`) | 2 | A farm URL with no token. | Set `SIMLOCK_TOKEN`. |
-| `UNAUTHENTICATED` | 1 | The farm does not know the token: a typo, a revoked token, or a worker's token sent to the gateway. | Ask the operator for a token made on this farm. |
+| `UNAUTHENTICATED` | 1 | The farm does not know the token: a typo, a revoked or expired token, or a worker's token sent to the gateway. | Ask the operator for a token made on this farm. |
 | `REMOTE_UNREACHABLE` | 1 | The farm does not answer. | Check `SIMLOCK_URL` and that the farm is reachable from your machine. |
 | `REQUESTER_ALREADY_LEASED` | 13 | This requester already holds a lease. | Release it, or give each agent its own `SIMLOCK_AGENT_ID`. |
 | `` `simlock <command>` acts on this machine `` | 2 | A local-only command with `SIMLOCK_URL` set. | Run it on the daemon's machine, or unset `SIMLOCK_URL`. |

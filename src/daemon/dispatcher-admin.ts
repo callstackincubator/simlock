@@ -31,6 +31,29 @@ export class AdminHandlers {
     };
   };
 
+  readonly daemonRestart: Handler<"daemon.restart"> = async () => {
+    const update = this.options.update;
+    if (update === undefined) {
+      throw new DispatchError("UNKNOWN_REQUEST", "This daemon does not update itself");
+    }
+    await update.restart();
+    return { restarting: true };
+  };
+
+  readonly settingsGet: Handler<"settings.get"> = async () => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.get();
+  };
+
+  readonly settingsSet: Handler<"settings.set"> = async (input, session) => {
+    if (this.options.settings === undefined) {
+      throw new DispatchError("INTERNAL", "Settings are unavailable");
+    }
+    return this.options.settings.set(input, session);
+  };
+
   readonly doctorRun: Handler<"doctor.run"> = async (input) => {
     if (this.options.doctor === undefined) throw new DoctorUnavailableError();
     // why: `purgeOrphans` travels as its own flag all the way down, never folded into `fix`:
@@ -58,7 +81,11 @@ export class AdminHandlers {
   };
 
   readonly tokenCreate: Handler<"token.create"> = async (input) => {
-    const { record, secret } = await requireTokens(this.options).create(input.role, input.label);
+    const { record, secret } = await requireTokens(this.options).create(
+      input.role,
+      input.label,
+      input.expiresInMs,
+    );
     return { secret, token: record };
   };
 

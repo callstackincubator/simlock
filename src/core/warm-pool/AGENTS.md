@@ -7,6 +7,8 @@ Flows: [startup](../../../docs/internal/flows/startup.md). Parent: [core](../AGE
 
 Warm means virtual, `ready` and unleased.
 
+Off by default and deprecated (ADR 0101). Everything below describes the pool once it is on.
+
 Boundaries:
 
 - `policy.ts` is pure. The converger revalidates every proposal (same state, no lease, no claim) before it acts.

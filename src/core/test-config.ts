@@ -1,6 +1,6 @@
 import type { Config } from "./index.js";
 import type { ResourceStrategyOptions } from "./capacity/index.js";
-import { FakeSystemStats } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 
 export function resourceOptions(config: Config): ResourceStrategyOptions {
   if (config.capacity.strategy !== "resource") throw new Error("expected the resource strategy");

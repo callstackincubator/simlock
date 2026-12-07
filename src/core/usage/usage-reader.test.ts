@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../ports/index.js";
+import { NodeSqliteOpener } from "../../ports/storage/index.js";
 import { createUsageReader, type UsageReader, type UsageReaderDeps } from "./index.js";
 import {
   capacity,
@@ -18,6 +18,7 @@ import {
   type UsageRig,
   type UsageRigOptions,
 } from "../../history/testing.js";
+import { eventPayload } from "../../test-support/events.js";
 
 const readers: UsageReader[] = [];
 const rigs: UsageRig[] = [];
@@ -199,13 +200,16 @@ describe("usage reader: requests, grants and samples", () => {
     rig.at(T0 + 300);
     rig.emit("lease.granted", granted("LP", "P1", { requester: gateway, source: "booted" }));
     rig.at(T0 + 600);
-    rig.emit("lease.declined", {
-      fleetRequestId: "F2",
-      reason: "no-wait",
-      requestId: "P2",
-      requestSpec: { platform: "ios" },
-      requester: "gw:gw-1:tok_b",
-    });
+    rig.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F2",
+        reason: "no-wait",
+        requestId: "P2",
+        requestSpec: { platform: "ios" },
+        requester: "gw:gw-1:tok_b",
+      }),
+    );
     rig.at(T0 + 700);
     rig.emit("lease.released", released("LQ"));
     rig.at(T0 + 1_300);
@@ -234,12 +238,15 @@ describe("usage reader: requests, grants and samples", () => {
     rig.emit("lease.requested", requested("G1", { requester: "tok_a" }));
     rig.relay("w1", "lease.granted", granted("WL1", "G1", { source: "booted" }), T0 + 2_000);
     rig.at(T0 + 3_000);
-    rig.emit("request.granted", {
-      leaseId: "G-G1",
-      requestId: "G1",
-      worker: "w1",
-      workerLeaseId: "WL1",
-    });
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "G-G1",
+        requestId: "G1",
+        worker: "w1",
+        workerLeaseId: "WL1",
+      }),
+    );
     rig.relay("w1", "lease.released", released("WL1", "gw:gw-1:tok_a"), T0 + 10_000);
 
     const answer = await usage(T0, T0 + HOUR);
@@ -256,12 +263,15 @@ describe("usage reader: requests, grants and samples", () => {
     const fleet = await setup({ deps: { workers: () => [{ id: "w1" }] }, fleet: true });
     fleet.rig.emit("lease.requested", requested("G1", { requester: "tok_a" }));
     fleet.rig.at(T0 + 1_000);
-    fleet.rig.emit("request.granted", {
-      leaseId: "G-G1",
-      requestId: "G1",
-      worker: "w1",
-      workerLeaseId: "WL1",
-    });
+    fleet.rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "G-G1",
+        requestId: "G1",
+        worker: "w1",
+        workerLeaseId: "WL1",
+      }),
+    );
     const worker = await setup();
     worker.rig.emit("lease.requested", requested("R1"));
     worker.rig.emit("lease.granted", granted("L1", "R1"));
@@ -338,61 +348,91 @@ describe("usage reader: requests, grants and samples", () => {
 describe("usage reader: device facts", () => {
   it("reports provisioning and boot p50, p95 and max from device.provisioned and device.ready, and counts quarantined, crashRecovered, quarantineRecovered, lost (each of its three events), declined and failures.byEvent[device.recovery-failed], one event of each", async () => {
     const { rig, usage } = await setup();
-    rig.emit("device.provisioned", {
-      deviceId: "d1",
-      driver: "fake",
-      duration: 90_000,
-      spec: { platform: "ios" },
-    });
-    rig.emit("device.provisioned", {
-      deviceId: "d2",
-      driver: "fake",
-      duration: 30_000,
-      spec: { platform: "ios" },
-    });
-    rig.emit("device.ready", { bootDuration: 20_000, deviceId: "d1", platform: "ios" });
-    rig.emit("device.quarantined", {
-      deviceId: "d3",
-      kind: "purge-failed",
-      maxRetries: 3,
-      nextRetryAt: T0 + MIN,
-      platform: "ios",
-    });
-    rig.emit("device.recovered", {
-      attempts: 1,
-      deviceId: "d4",
-      duration: 5_000,
-      leaseId: "L4",
-      platform: "ios",
-    });
-    rig.emit("device.quarantine-recovered", {
-      attempts: 2,
-      deviceId: "d3",
-      platform: "ios",
-      strategy: "erase",
-    });
-    rig.emit("device.recovery-failed", {
-      attempts: 3,
-      deviceId: "d5",
-      error: "boom",
-      leaseId: "L5",
-      platform: "ios",
-      reason: "crash",
-    });
-    rig.emit("device.quarantine-abandoned", { attempts: 3, deviceId: "d6", platform: "ios" });
-    rig.emit("device.quarantine-stranded", {
-      attempts: 3,
-      deviceId: "d7",
-      error: "gone",
-      platform: "ios",
-    });
-    rig.emit("lease.declined", {
-      fleetRequestId: "F1",
-      reason: "no-wait",
-      requestId: "P1",
-      requestSpec: { platform: "ios" },
-      requester: "gw:gw-1:tok_a",
-    });
+    rig.emit(
+      "device.provisioned",
+      eventPayload("device.provisioned", {
+        deviceId: "d1",
+        driver: "fake",
+        duration: 90_000,
+        spec: { platform: "ios" },
+      }),
+    );
+    rig.emit(
+      "device.provisioned",
+      eventPayload("device.provisioned", {
+        deviceId: "d2",
+        driver: "fake",
+        duration: 30_000,
+        spec: { platform: "ios" },
+      }),
+    );
+    rig.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 20_000, deviceId: "d1", platform: "ios" }),
+    );
+    rig.emit(
+      "device.quarantined",
+      eventPayload("device.quarantined", {
+        deviceId: "d3",
+        kind: "purge-failed",
+        maxRetries: 3,
+        nextRetryAt: T0 + MIN,
+        platform: "ios",
+      }),
+    );
+    rig.emit(
+      "device.recovered",
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "d4",
+        duration: 5_000,
+        leaseId: "L4",
+        platform: "ios",
+      }),
+    );
+    rig.emit(
+      "device.quarantine-recovered",
+      eventPayload("device.quarantine-recovered", {
+        attempts: 2,
+        deviceId: "d3",
+        platform: "ios",
+        strategy: "erase",
+      }),
+    );
+    rig.emit(
+      "device.recovery-failed",
+      eventPayload("device.recovery-failed", {
+        attempts: 3,
+        deviceId: "d5",
+        error: "boom",
+        leaseId: "L5",
+        platform: "ios",
+        reason: "crash",
+      }),
+    );
+    rig.emit(
+      "device.quarantine-abandoned",
+      eventPayload("device.quarantine-abandoned", { attempts: 3, deviceId: "d6", platform: "ios" }),
+    );
+    rig.emit(
+      "device.quarantine-stranded",
+      eventPayload("device.quarantine-stranded", {
+        attempts: 3,
+        deviceId: "d7",
+        error: "gone",
+        platform: "ios",
+      }),
+    );
+    rig.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F1",
+        reason: "no-wait",
+        requestId: "P1",
+        requestSpec: { platform: "ios" },
+        requester: "gw:gw-1:tok_a",
+      }),
+    );
 
     const { totals } = await usage(T0, T0 + HOUR);
 
@@ -413,10 +453,19 @@ describe("usage reader: scopes", () => {
   it("leaves a device fact stamped before from out of the incidents and the samples", async () => {
     const { rig, usage } = await setup({ at: T0 - 10 * MIN });
     rig.at(T0 - 5 * MIN);
-    rig.emit("device.ready", { bootDuration: 20_000, deviceId: "d1", platform: "ios" });
-    rig.emit("device.quarantine-abandoned", { attempts: 3, deviceId: "d6", platform: "ios" });
+    rig.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 20_000, deviceId: "d1", platform: "ios" }),
+    );
+    rig.emit(
+      "device.quarantine-abandoned",
+      eventPayload("device.quarantine-abandoned", { attempts: 3, deviceId: "d6", platform: "ios" }),
+    );
     rig.at(T0 + MIN);
-    rig.emit("device.ready", { bootDuration: 10_000, deviceId: "d2", platform: "ios" });
+    rig.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 10_000, deviceId: "d2", platform: "ios" }),
+    );
 
     const { totals } = await usage(T0, T0 + HOUR);
 
@@ -486,20 +535,26 @@ describe("usage reader: scopes", () => {
     rig.emit("lease.requested", requested("G3"));
     rig.relay("w1", "lease.granted", granted("WL1", "G1"), T0 + 1_000);
     rig.at(T0 + 2_000);
-    rig.emit("request.granted", {
-      leaseId: "G-G1",
-      requestId: "G1",
-      worker: "w1",
-      workerLeaseId: "WL1",
-    });
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "G-G1",
+        requestId: "G1",
+        worker: "w1",
+        workerLeaseId: "WL1",
+      }),
+    );
     rig.relay("w9", "lease.granted", granted("WL9", "G3"), T0 + 3_000);
     rig.at(T0 + 4_000);
-    rig.emit("request.granted", {
-      leaseId: "G-G3",
-      requestId: "G3",
-      worker: "w9",
-      workerLeaseId: "WL9",
-    });
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "G-G3",
+        requestId: "G3",
+        worker: "w9",
+        workerLeaseId: "WL9",
+      }),
+    );
 
     const answer = await usage(T0, T0 + HOUR);
 
@@ -602,7 +657,7 @@ describe("usage reader: minute figures", () => {
     rig.at(A + 2 * MIN);
     rig.emit("capacity.changed", capacity({ global: [3, 0, 8], ram: [100, 1_000] }));
     rig.at(A + 40 * MIN);
-    rig.emit("daemon.stopping", { reason: "test" });
+    rig.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "test" }));
     const to = A + 24 * HOUR - 7 * MIN;
 
     const answer = await usage(A, to);
@@ -651,9 +706,9 @@ describe("usage reader: minute figures", () => {
   it("reports a time-weighted slots, RAM and queue mean from the integrals (1 slot for 45 s, 3 for 15 s -> 1.5), ram.limitBytes from ramLimitBytes, and leaves utilisation.ram out when no row in the window has ramUsedBytes", async () => {
     const { rig, usage } = await setup({ at: A });
     rig.emit("capacity.changed", capacity({ global: [1, 0, 8] }));
-    rig.emit("queue.changed", { depth: 2 });
+    rig.emit("queue.changed", eventPayload("queue.changed", { depth: 2 }));
     rig.at(A + 30_000);
-    rig.emit("queue.changed", { depth: 0 });
+    rig.emit("queue.changed", eventPayload("queue.changed", { depth: 0 }));
     rig.at(A + 45_000);
     rig.emit("capacity.changed", capacity({ global: [3, 0, 8] }));
     rig.at(A + 10 * MIN);
@@ -753,13 +808,16 @@ describe("usage reader: the ledger", () => {
       "lease.requested",
       requested("PROBE", { fleetRequestId: "F1", requester: "gw:gw-1:tok_a" }),
     );
-    rig.emit("lease.declined", {
-      fleetRequestId: "F1",
-      reason: "no-wait",
-      requestId: "PROBE",
-      requestSpec: { platform: "ios" },
-      requester: "gw:gw-1:tok_a",
-    });
+    rig.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F1",
+        reason: "no-wait",
+        requestId: "PROBE",
+        requestSpec: { platform: "ios" },
+        requester: "gw:gw-1:tok_a",
+      }),
+    );
     rig.at(T0 + 10 * MIN);
     rig.emit("lease.requested", requested("HELD"));
     rig.emit("lease.granted", granted("L-HELD", "HELD"));

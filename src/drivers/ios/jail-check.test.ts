@@ -75,6 +75,7 @@ function check(...pids: readonly number[]): { code: number | null; stderr: strin
 describe.skipIf(process.platform !== "darwin")(
   "simlock-jail check (ADR 0103 section 2, I15)",
   () => {
+    // why: the case starts real sandboxed and free processes and waits for each to run, which on a loaded Mac takes longer than the lane's 20 s.
     it("exits 0 when every live process is sandboxed, skips a process gone after the root, and exits 1 for a free process or a gone root", async () => {
       const sandboxed = await sandboxedProcess();
       const free = freeProcess();

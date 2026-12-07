@@ -1,4 +1,6 @@
 {
+  "autoMemoryEnabled": false,
+  "skillListingBudgetFraction": 0.03,
   "permissions": {
     "allow": [
       "Bash(pnpm *)",
@@ -34,6 +36,7 @@
       "Bash(gh pr ready *)",
       "Bash(gh run list *)",
       "Bash(gh run view *)",
+      "Bash(gh run rerun *)",
       "Bash(gh label list *)",
       "Bash(gh stack *)",
       "Bash(.agents/scripts/worktree.sh *)",
@@ -95,6 +98,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/tool-guard.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/edit-hook.mjs"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -142,6 +154,10 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/checkout-age.mjs"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/notes.mjs"
           }
         ]
       }

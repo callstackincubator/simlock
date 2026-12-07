@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, CryptoTokenSecrets, type Filesystem } from "../ports/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
 import { AdminSecretManager } from "./admin-secret.js";
 
 describe("AdminSecretManager", () => {
@@ -70,6 +71,9 @@ describe("AdminSecretManager", () => {
         throw new Error("verify() must not touch the filesystem");
       },
       writeFileInPlace: () => {
+        throw new Error("must not touch the filesystem");
+      },
+      cloneTree: () => {
         throw new Error("must not touch the filesystem");
       },
       copyFile: () => {
@@ -172,6 +176,9 @@ describe("AdminSecretManager", () => {
         throw new Error("must not touch the filesystem");
       },
       writeFileInPlace: () => {
+        throw new Error("must not touch the filesystem");
+      },
+      cloneTree: () => {
         throw new Error("must not touch the filesystem");
       },
       copyFile: () => {

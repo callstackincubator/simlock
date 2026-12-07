@@ -1,7 +1,7 @@
 import { delimiter } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import { MemoryFilesystem } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   home,
   stateDir,

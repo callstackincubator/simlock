@@ -1,6 +1,9 @@
 import { join } from "node:path";
-import { DriverCrashError } from "../../core/index.js";
-import type { Clock, Filesystem, Logger, ProcessRunner } from "../../ports/index.js";
+import type { DriverAdvisory } from "../../core/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 
 import { runCommand } from "./command-run.js";
 
@@ -35,6 +38,7 @@ export class DeviceHubPreferences {
   readonly #logger: Logger | undefined;
   readonly #overridesRoot: string;
   readonly #processRunner: ProcessRunner;
+  #syncLeftOn = false;
 
   constructor(options: DeviceHubPreferencesOptions) {
     this.#clock = options.clock;
@@ -95,7 +99,24 @@ export class DeviceHubPreferences {
       await buddy(`Add ${path} dict`);
       return await buddy(`Add ${path}:pasteboardSyncEnabled bool false`);
     }, `${path}:pasteboardSyncEnabled`);
-    if (!done) throw new DriverCrashError(`Could not disable DeviceHub clipboard sync for ${udid}`);
+    this.#syncLeftOn = !done;
+    // why: cfprefsd can refuse writes to DeviceHub's domain.
+    if (!done) {
+      this.#logger?.warn(
+        `could not disable DeviceHub clipboard sync for ${udid}; the boot goes on, and the Mac clipboard may sync with this simulator`,
+      );
+    }
+  }
+
+  advisories(): readonly DriverAdvisory[] {
+    if (!this.#syncLeftOn) return [];
+    return [
+      {
+        code: "devicehub-clipboard-sync",
+        message:
+          "The daemon could not turn DeviceHub's clipboard sync off, so the Mac clipboard may sync with iOS simulators; drivers.ios.deviceSet \"simlock\" does not need DeviceHub's preferences.",
+      },
+    ];
   }
 
   async removePasteboardPreference(udid: string): Promise<void> {

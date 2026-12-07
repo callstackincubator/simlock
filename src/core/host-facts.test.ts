@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { DriverToolVersion } from "./driver.js";
 import { HOST_FACTS_MAX_AGE_MS, HostFactsReader } from "./host-facts.js";
 

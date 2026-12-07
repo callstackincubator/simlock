@@ -59,7 +59,7 @@ describe("warm pool reserve and requests that wait for a booting device", () => 
     const env = await withDaemon({
       configOverrides: {
         limits: { maxRunning: 3, ios: { maxDevices: 3, maxRunning: 3 } },
-        warmPool: { reserveRunning: { ios: 1 } },
+        warmPool: { enabled: true, reserveRunning: { ios: 1 } },
       },
       driverScript: { ios: IOS },
     });
@@ -100,7 +100,7 @@ describe("warm pool reserve and requests that wait for a booting device", () => 
     const env = await withDaemon({
       configOverrides: {
         limits: { maxRunning: 10, ios: { maxDevices: 10, maxRunning: 10 } },
-        warmPool: { maxConcurrentBoots: 3 },
+        warmPool: { enabled: true, maxConcurrentBoots: 3 },
       },
       driverScript: { ios: IOS },
     });
@@ -155,6 +155,7 @@ describe("warm pool reserve and requests that wait for a booting device", () => 
 
     it("a lease for that spare is granted it when it is ready, and the spare is the second device provisioned, not one the lease provisioned itself", async () => {
       const env = await withDaemon({
+        configOverrides: { warmPool: { enabled: true } },
         driverScript: { ios: IOS },
       });
       const first = await releasedAndReplacing(env);
@@ -172,6 +173,7 @@ describe("warm pool reserve and requests that wait for a booting device", () => 
 
     it("the same lease with --no-wait provisions its own device", async () => {
       const env = await withDaemon({
+        configOverrides: { warmPool: { enabled: true } },
         driverScript: { ios: IOS },
       });
       const first = await releasedAndReplacing(env);

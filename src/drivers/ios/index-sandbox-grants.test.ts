@@ -2,15 +2,17 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeProcessTable,
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-  MemoryFilesystem,
+} from "../../ports/net/index.js";
+import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   bootScript,
   catalogListed,

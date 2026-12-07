@@ -1,19 +1,22 @@
 import { describe, expect, it } from "vitest";
 
 import { DeviceTcpError, type VirtualDriverDevice } from "../../core/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
   FakeTcpPeer,
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type LoopbackHost,
-  MemoryFilesystem,
+  type TcpStream,
+} from "../../ports/net/index.js";
+import {
   type ProcessResult,
   ProcessSpawnError,
   type ProcessRunner,
-  type TcpStream,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { createIosDeviceTcp } from "./device-tcp.js";
 import { JailGrants } from "./jail-grants.js";
@@ -555,12 +558,7 @@ describe("iOS deviceTcp sandboxed reverse", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      const state = promiseState(refused);
-      for (let step = 0; step < 40 && state.state === "pending"; step++) {
-        await settle();
-        world.clock.advance(100);
-      }
-      expect(state.state, row.name).toBe("fulfilled");
+      await advanceUntil(world.clock, refused, { withinMs: 4_000, stepMs: 100 });
       if (row.waitsTwoSeconds === true) {
         expect(world.clock.now() - started, row.name).toBeGreaterThanOrEqual(2_000);
         expect(world.clock.now() - started, row.name).toBeLessThanOrEqual(2_200);

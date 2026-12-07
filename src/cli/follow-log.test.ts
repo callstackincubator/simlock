@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { followLog } from "./follow-log.js";
 
 const LOG = "/simlock/daemon.log";

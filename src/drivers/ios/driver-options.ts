@@ -2,19 +2,16 @@ import { join } from "node:path";
 import { OwnedRootError, type ScreenCapture } from "../../core/index.js";
 import type {
   BytePipeLauncher,
-  Clock,
-  Filesystem,
-  IdGenerator,
-  Logger,
-  ProcessRunner,
   ProcessSupervisor,
   ProcessTable,
-  SqliteDatabase,
-  SqliteOpener,
-  TcpListenerFactory,
-  TcpProbe,
-  TcpStreamConnector,
-} from "../../ports/index.js";
+} from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
 import type { DeviceInputFactory } from "../../core/index.js";
 import type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";
@@ -89,22 +86,12 @@ export function createInputFor(
   return createIosDeviceInput({
     baseEnvironment: options.screenCapture.baseEnvironment,
     clock: options.clock,
-    command: configuredScreenCaptureCommand(options) ?? options.screenCapture.command,
+    command: options.screenCapture.command,
     ...(ownedRoot ? { deviceSet: deviceRoot } : {}),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     launcher: options.screenCapture.launcher,
     processRunner: options.processRunner,
   });
-}
-
-function configuredScreenCaptureCommand(options: IosSimctlDriverOptions): string | undefined {
-  const configured = options.driverConfig["screenCaptureCommand"];
-  return typeof configured === "string" && configured !== "" ? configured : undefined;
-}
-
-function configuredDeviceCaptureCommand(options: IosSimctlDriverOptions): string | undefined {
-  const configured = options.driverConfig["deviceCaptureCommand"];
-  return typeof configured === "string" && configured !== "" ? configured : undefined;
 }
 
 export function configuredDeviceSet(options: IosSimctlDriverOptions): "simlock" | "default" {
@@ -166,11 +153,11 @@ export function createScreenCaptureFor(
 ): ScreenCapture | undefined {
   const capture = options.screenCapture;
   if (capture === undefined) return undefined;
-  const deviceCommand = configuredDeviceCaptureCommand(options) ?? capture.deviceCommand;
+  const { deviceCommand } = capture;
   return createIosScreenCapture({
     baseEnvironment: capture.baseEnvironment,
     clock: options.clock,
-    command: configuredScreenCaptureCommand(options) ?? capture.command,
+    command: capture.command,
     ...(deviceCommand === undefined ? {} : { deviceCommand }),
     deviceOsVersion,
     ...(ownsDeviceSet ? { deviceSet: deviceRoot } : {}),

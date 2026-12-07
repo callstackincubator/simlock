@@ -1,4 +1,5 @@
 import type { SimlockAdminClient } from "../../admin/index.js";
+import { parseDurationMs } from "../../contract/index.js";
 import { connectDaemonClient } from "../connect.js";
 import {
   commandArgs,
@@ -11,7 +12,7 @@ import {
 import type { CommandContext } from "../tree.js";
 
 const TOKEN_USAGE =
-  "Usage: simlock token create --role <agent|operator|worker> [--label <text>]\n" +
+  "Usage: simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]\n" +
   "       simlock token list\n" +
   "       simlock token revoke <token-id>\n";
 
@@ -38,21 +39,27 @@ async function runTokenCreate(
 ): Promise<number> {
   const values = commandArgs(argv, {
     help: { type: "boolean", short: "h" },
+    "expires-in": { type: "string" },
     label: { type: "string" },
     role: { type: "string" },
   });
   if (values.help) {
     environment.stdout.write(
-      "Usage: simlock token create --role <agent|operator|worker> [--label <text>]\n",
+      "Usage: simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]\n",
     );
     return 0;
   }
   const role = parseTokenRole(values.role);
   const label = typeof values.label === "string" ? values.label : undefined;
   if (label === "") throw new UsageError("token create --label must not be empty");
+  const expiresInMs = parseExpiresIn(values["expires-in"]);
   writeResult(
     (value) => environment.stdout.write(value),
-    await client.createToken({ role, ...(label === undefined ? {} : { label }) }),
+    await client.createToken({
+      role,
+      ...(label === undefined ? {} : { label }),
+      ...(expiresInMs === undefined ? {} : { expiresInMs }),
+    }),
   );
   return 0;
 }
@@ -84,6 +91,15 @@ async function runTokenRevoke(
   const id = requiredPositional(values.positionals, "token-id");
   writeResult((value) => environment.stdout.write(value), await client.revokeToken({ id }));
   return 0;
+}
+
+function parseExpiresIn(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const milliseconds = parseDurationMs(value);
+  if (milliseconds === undefined) {
+    throw new UsageError("--expires-in takes a duration such as 30m, 12h or 7d");
+  }
+  return milliseconds;
 }
 
 function parseTokenRole(value: unknown): "agent" | "operator" | "worker" {

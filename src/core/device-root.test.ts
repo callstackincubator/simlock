@@ -4,12 +4,8 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  CryptoIdGenerator,
-  type Filesystem,
-  MemoryFilesystem,
-  NodeFilesystem,
-} from "../ports/index.js";
+import { CryptoIdGenerator } from "../ports/ids/index.js";
+import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import type { Platform } from "./domain.js";
 import { ensureOwnedRoot, OWNED_ROOT_MARKER_FILE, OwnedRootError } from "./index.js";
 

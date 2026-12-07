@@ -17,8 +17,8 @@ import type { z } from "zod";
 
 import type { EventEnvelope } from "../bus/index.js";
 import type { EventsPageRead } from "../history/index.js";
-import type { Clock } from "../ports/clock.js";
-import type { Logger } from "../ports/logger.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { LinkChannel } from "../link/index.js";
 import type { RelayConnection } from "./relay.js";
 import {
@@ -36,6 +36,8 @@ import {
   type leaseProgressSchema,
 } from "../contract/index.js";
 import { errorMessage } from "../shared/index.js";
+import type { LiveLeases } from "../auth/index.js";
+import { scopeRefusal } from "./dispatch-scope.js";
 
 /**
  * Request-scoped progress, as the contract declares it. Structurally identical to `core`'s own
@@ -74,11 +76,19 @@ export interface DispatchSession {
    */
   readonly isGatewayUplink?: boolean;
   readonly name?: string;
-  readonly via: "token" | "proxy" | "socket" | "uplink";
+  readonly via: "token" | "proxy" | "handover" | "socket" | "uplink";
+  // why: set only for a handover credential: the one lease it is held to (ADR 0098 §2).
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
   readonly signOutUrl?: string;
   /** Called for each progress update while this specific `lease.request` call is in flight.
    * Ignored by every other operation. */
   readonly onProgress?: (progress: DispatchProgress) => void;
+  // why: ADR 0094 §2: aborts when the connection this call came in on closes; set by the socket transport only.
+  readonly connectionClosed?: AbortSignal;
   /** Called with the stored request's id once this `lease.request` is admitted, or once a repeat
    * of it finds the stored one (`replayed`) -- how the HTTP request resource learns the id it is
    * named by, and that a repeat already has a resource to answer with.
@@ -213,6 +223,8 @@ export interface DispatchPipeline {
   /** ADR 0003 §2 step 4: every operation but `status.get` parks here before its handler runs.
    * Omitted when there is nothing to wait for. */
   readonly awaitReady?: () => Promise<void>;
+  // why: a handover identity is read against its lease's own state at every call, so a lease that ended cuts a session opened before (ADR 0098 §3).
+  readonly liveLeases?: LiveLeases;
   /** Called when a handler's result fails its contract output schema -- always a daemon-side
    * bug, so both implementations log it before the caller sees a generic `INTERNAL`. */
   readonly onOutputMismatch?: (operation: string, issues: readonly unknown[]) => void;
@@ -348,6 +360,8 @@ async function dispatchSteps<Op extends OperationName>(
   const isQuery = operation === "daemon.update" && (input as { query?: boolean }).query === true;
   if (operation !== "status.get" && !isQuery) {
     await pipeline.awaitReady?.();
+    // why: the wait can outlast the scope's lease, and renew and release forward only the lease id, so the grant is checked again once the daemon is ready.
+    refuseEndedScope(session, pipeline);
   }
 
   const output = await handler(input as never, session);
@@ -367,6 +381,12 @@ function checkAccess(
   session: DispatchSession,
   pipeline: DispatchPipeline,
 ): void {
+  refuseEndedScope(session, pipeline);
+  const refusal =
+    session.scope === undefined
+      ? undefined
+      : scopeRefusal(operation as OperationName, input, session.scope);
+  if (refusal !== undefined) throw new DispatchError("FORBIDDEN", refusal);
   const requiredRole: Role =
     typeof definition.role === "function" ? definition.role(input) : definition.role;
   if (!roleSatisfies(session.role, requiredRole)) {
@@ -379,6 +399,21 @@ function checkAccess(
   if (authorize !== undefined && !authorize(input, authorizeContext(session, pipeline))) {
     throw new DispatchError("FORBIDDEN", `Not authorized for ${operation}`);
   }
+}
+
+// why: a session held open past its lease's end must not reach a later lease the same owner takes under the same chosen id, so the lease's `grantedAt` the credential was made for is compared on every call (ADR 0098 §3).
+function refuseEndedScope(session: DispatchSession, pipeline: DispatchPipeline): void {
+  const scope = session.scope;
+  if (scope === undefined || pipeline.liveLeases === undefined) return;
+  const lease = pipeline.liveLeases.liveLease(scope.leaseId);
+  if (
+    lease.state === "live" &&
+    lease.ownerId === session.principal &&
+    lease.grantedAt === scope.grantedAt
+  ) {
+    return;
+  }
+  throw new DispatchError("UNAUTHENTICATED", "Unknown bearer token");
 }
 
 /** An absent lookup answers `undefined`, which every hook treats as authorized on purpose (see

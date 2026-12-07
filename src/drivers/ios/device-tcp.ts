@@ -5,18 +5,16 @@ import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
 } from "../../core/index.js";
-import {
-  type Clock,
-  type TimerHandle,
-  type LoopbackHost,
-  type ProcessResult,
-  type ProcessRunner,
-  type TcpListener,
-  type TcpListenerFactory,
-  type TcpProbe,
-  type TcpStream,
-  type TcpStreamConnector,
-} from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import type {
+  LoopbackHost,
+  TcpListener,
+  TcpListenerFactory,
+  TcpProbe,
+  TcpStream,
+  TcpStreamConnector,
+} from "../../ports/net/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
 import { JailGrantError, type JailGrants } from "./jail-grants.js";
 

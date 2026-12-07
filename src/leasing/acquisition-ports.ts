@@ -18,7 +18,8 @@ import {
   type SerializedDecision,
   type VirtualDevice,
 } from "../core/index.js";
-import { type IdGenerator, type Logger } from "../ports/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionPlanner } from "./acquisition-planner.js";
 import { type LeaseLifecycle } from "./lease-lifecycle.js";
 import { type LeaseRequestBook } from "./lease-request-book.js";
@@ -52,6 +53,7 @@ export type AcquisitionQueue = Pick<
   | "markProcessing"
   | "notifyProgress"
   | "pending"
+  | "positionOf"
   | "physicalDepth"
   | "reject"
   | "resolve"
@@ -88,4 +90,6 @@ export interface LeaseAcquisitionCoordinatorOptions {
   readonly logger?: Logger;
   readonly requests: Pick<LeaseRequestBook<LeaseGrant>, "admit" | "holdsLeaseId" | "replay">;
   readonly maxPerRequester?: MaxPerRequester;
+  /** why: with the pool on only the head of the virtual line plans; with it off every waiting request does (ADR 0101 §3). */
+  readonly warmPoolEnabled: boolean;
 }

@@ -1,11 +1,7 @@
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  type Filesystem,
-  type Logger,
-  MemoryFilesystem,
-  type TimerHandle,
-} from "../ports/index.js";
+import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
+import { type Filesystem, MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { ComponentInstaller, type ComponentInstallRequest } from "./component-installer.js";
 import { DiskSpaceGuard } from "./driver.js";
 import { DriverCatalog } from "./driver-catalog.js";

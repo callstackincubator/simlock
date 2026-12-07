@@ -8,7 +8,7 @@ import {
 import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
 import { DispatchError, principalAsRequester } from "./dispatch.js";
 import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
-import { leasesFor } from "./dispatcher-device-views.js";
+import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
@@ -94,6 +94,7 @@ export class LeaseHandlers {
         const { device } = grant;
         return {
           ...grant,
+          lease: withUse(this.options, grant.lease),
           device: device.physical ? { ...device, class: device.spec.class } : device,
         };
       } catch (error: unknown) {
@@ -128,7 +129,7 @@ export class LeaseHandlers {
 
   readonly leaseRenew: Handler<"lease.renew"> = async (input) => {
     this.#requireTtlWithinCap(input.ttlMs);
-    return this.options.leases.renew(input.leaseId, input.ttlMs);
+    return withUse(this.options, await this.options.leases.renew(input.leaseId, input.ttlMs));
   };
 
   #requireTtlWithinCap(ttlMs: number | undefined): void {
@@ -140,6 +141,25 @@ export class LeaseHandlers {
       );
     }
   }
+
+  readonly leaseHandover: Handler<"lease.handover"> = async (input) => {
+    const lease = this.options.registry.snapshot.leases.find(
+      (candidate) => candidate.id === input.leaseId,
+    );
+    if (lease === undefined) throw new UnknownLeaseError(input.leaseId);
+    const handovers = this.options.handovers;
+    if (handovers === undefined)
+      throw new DispatchError("INTERNAL", "Handover store is unavailable");
+    const { record, secret } = await handovers.create({
+      leaseId: lease.id,
+      grantedAt: lease.grantedAt,
+      ownerId: lease.ownerId,
+    });
+    return {
+      secret,
+      handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },
+    };
+  };
 
   readonly leaseRelease: Handler<"lease.release"> = async (input) => {
     await this.options.leases.release(input.leaseId, "explicit");
@@ -166,7 +186,7 @@ export class LeaseHandlers {
     if (lease === undefined || (session.role !== "admin" && lease.ownerId !== session.principal)) {
       throw new UnknownLeaseError(input.leaseId);
     }
-    return { lease };
+    return { lease: withUse(this.options, lease) };
   };
 
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({

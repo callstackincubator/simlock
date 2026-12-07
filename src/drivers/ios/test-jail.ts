@@ -1,14 +1,13 @@
 import { resolve, join } from "node:path";
 
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessTable,
-  MemoryFilesystem,
   ScriptedProcessRunner,
-  type Filesystem,
   type ProcessResult,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { FakeProcessTable } from "../../ports/supervision/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, driverData, instanceId, plantManagedDevice, simctl } from "./test-slim.js";

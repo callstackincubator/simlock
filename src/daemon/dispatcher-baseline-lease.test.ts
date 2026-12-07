@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DispatchError } from "./dispatcher.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, gibibyte, session } from "./test-dispatcher.js";
@@ -279,7 +280,7 @@ describe("Dispatcher: a baseline the driver calls stale", () => {
       clock,
       driverOptions: { knownModels: ["iPhone 17 Pro"] },
       ...(logger === undefined ? {} : { engine: { logger } }),
-      warmPool: { baselineLearnAfter: 1, refillDelayMs: 0 },
+      warmPool: { baselineLearnAfter: 1, enabled: true, refillDelayMs: 0 },
     });
     const real = harness.driver.listSources.bind(harness.driver);
     return {

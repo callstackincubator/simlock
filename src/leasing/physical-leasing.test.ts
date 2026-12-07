@@ -8,15 +8,24 @@ import {
   type PhysicalDevice,
   UnknownModelError,
 } from "../core/index.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "../core/testing.js";
+import {
+  FakeDriver,
+  loadTestRegistry,
+  testComponentWiring,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
+} from "../core/testing.js";
 import { EventBus, type EventMap } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import {
   NoCapacityError,
   PhysicalCapabilityMissingError,
 } from "./lease-acquisition-coordinator.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
 import { QueueTimeoutError, RequestCancelledError } from "./wait-queue.js";
+import { businessEvent } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -32,56 +41,31 @@ const virtualRequest = {
   platform: "ios",
 } as const satisfies DeviceRequest;
 
-function config(leaseOverrides: object = {}): TestEngineConfig {
+function config(leaseOverrides: object = {}, warmPoolEnabled = false): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 3_600_000,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
       ...leaseOverrides,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 2,
-        },
-        ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
     warmPool: {
-      enabled: false,
+      ...base.warmPool,
+      enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
     },
   };
 }
@@ -89,6 +73,7 @@ function config(leaseOverrides: object = {}): TestEngineConfig {
 async function createHarness(
   options: {
     readonly reclaimEstimateMs?: number;
+    readonly warmPoolEnabled?: boolean;
     readonly lease?: { readonly maxPerRequester?: MaxPerRequester };
   } = {},
 ) {
@@ -108,17 +93,25 @@ async function createHarness(
     eventBus: bus,
     idGenerator: { generate: () => `${nextId++}` },
   });
-  const wiring = testComponentWiring({ clock, drivers: [driver], eventBus: bus, registry });
+  const wiring = testComponentWiring({
+    clock,
+    drivers: [driver],
+    eventBus: bus,
+    registry,
+  });
   const engine = createTestEngine({
     ...wiring,
     clock,
-    config: config(options.lease),
+    config: config(options.lease, options.warmPoolEnabled),
     drivers: [driver],
     eventBus: bus,
     idGenerator: { generate: () => `request-${nextId++}` },
     registry,
     state: testStateOf(registry),
-    systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+    systemStats: new FakeSystemStats({
+      cpuCount: 8,
+      totalRamBytes: 32 * gibibyte,
+    }),
   });
   return { bus, clock, decisions: wiring.decisions, driver, engine, registry };
 }
@@ -168,10 +161,11 @@ async function startReclaiming(harness: Harness, device: PhysicalDevice): Promis
 }
 
 async function finishReclaim(harness: Harness, device: PhysicalDevice): Promise<void> {
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.reclaimed",
-    payload: { deviceId: device.id, duration: 0, strategy: "uninstall" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "uninstall" }),
+  );
 }
 
 function asking(requesterId: string, extra: object = {}) {
@@ -213,10 +207,6 @@ function presenceReads(harness: Harness): unknown[] {
   );
 }
 
-function claimKind(harness: Harness, device: PhysicalDevice): string | undefined {
-  return harness.engine.core.claims.claim(device.id)?.kind;
-}
-
 async function waiterMidPresenceRead(
   options: { readonly timeoutMs?: number; readonly runId?: string } = {},
 ) {
@@ -255,7 +245,12 @@ describe("createLeasing with physical devices", () => {
 
     expect(result).toBeInstanceOf(NoDriverError);
     expect(eventsNamed(harness, "lease.rejected")).toMatchObject([
-      { payload: { reason: "unresolvable-spec", requestSpec: { physical: true } } },
+      {
+        payload: {
+          reason: "unresolvable-spec",
+          requestSpec: { physical: true },
+        },
+      },
     ]);
   });
 
@@ -305,8 +300,11 @@ describe("createLeasing with physical devices", () => {
 
     expect(result).toBeInstanceOf(NoCapacityError);
     expect(presenceReads(harness)).toEqual([["UDID-A"]]);
-    expect(harness.engine.core.claims.isClaimed(device.id)).toBe(false);
     expect(stateOf(harness, device)).toBe("ready");
+    const next = await outcome(
+      harness.engine.request(physicalRequest, asking("next", { noWait: true })),
+    );
+    expect(next).toMatchObject({ device: { id: device.id } });
   });
 
   it("does not grant a device whose state changed during its presence read, and plans the waiter again", async () => {
@@ -317,7 +315,7 @@ describe("createLeasing with physical devices", () => {
 
     const promise = harness.engine.request(physicalRequest, asking("agent"));
     await flush();
-    expect(claimKind(harness, first)).toBe("grant");
+    expect(harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     await harness.registry.transitionDevice(first.id, "leased");
     harness.driver.releasePresenceReads();
     const result = await outcome(promise);
@@ -325,7 +323,12 @@ describe("createLeasing with physical devices", () => {
     expect(result).toMatchObject({ device: { id: second.id } });
     expect(presenceReads(harness)).toEqual([["UDID-A"], ["UDID-B"]]);
     expect(stateOf(harness, first)).toBe("leased");
-    expect(harness.engine.core.claims.isClaimed(first.id)).toBe(false);
+    await harness.registry.transitionDevice(first.id, "reclaiming");
+    await finishReclaim(harness, first);
+    const next = await outcome(
+      harness.engine.request(physicalRequest, asking("next", { noWait: true })),
+    );
+    expect(next).toMatchObject({ device: { id: first.id } });
   });
 
   it("grants a physical request with device tags only a fitting phone that holds every one, else CAPABILITY_MISSING, and UNKNOWN_MODEL when no phone fits the model", async () => {
@@ -337,7 +340,11 @@ describe("createLeasing with physical devices", () => {
       { expected: "tagged", model: "iPhone 15 Pro", names: ["public-net"] },
       { expected: "missing", model: "iPhone 14", names: ["public-net"] },
       { expected: "missing", model: "iPhone 15 Pro", names: ["bank-network"] },
-      { expected: "missing", model: "iPhone 15 Pro", names: ["public-net", "eu-west"] },
+      {
+        expected: "missing",
+        model: "iPhone 15 Pro",
+        names: ["public-net", "eu-west"],
+      },
       { expected: "unknown", model: "iPhone 9", names: ["public-net"] },
     ];
 
@@ -374,14 +381,17 @@ describe("createLeasing with physical devices", () => {
       asking("agent", { deviceTags: ["public-net"] }),
     );
     await flush();
-    expect(claimKind(harness, first)).toBe("grant");
+    expect(harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     await harness.registry.setPhysicalTags(first.id, []);
     harness.driver.releasePresenceReads();
     const result = await outcome(promise);
 
     expect(result).toMatchObject({ device: { id: second.id } });
     expect(stateOf(harness, first)).toBe("ready");
-    expect(harness.engine.core.claims.isClaimed(first.id)).toBe(false);
+    const plain = await outcome(
+      harness.engine.request(physicalRequest, asking("plain", { noWait: true })),
+    );
+    expect(plain).toMatchObject({ device: { id: first.id } });
   });
 
   it("grants a tagged waiter the only phone whose tags were cleared at the grant check and restored after it, without another event", async () => {
@@ -471,7 +481,7 @@ describe("createLeasing with physical devices", () => {
     harness.driver.holdPresenceReads("UDID-A");
     const older = harness.engine.request(physicalRequest, asking("older"));
     await flush();
-    expect(claimKind(harness, first)).toBe("grant");
+    expect(harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
 
     const newer = await outcome(harness.engine.request(physicalRequest, asking("newer")));
     harness.driver.releasePresenceReads();
@@ -489,7 +499,9 @@ describe("createLeasing with physical devices", () => {
     const result = await outcome(
       harness.engine.request(
         physicalRequest,
-        asking("agent", { onProgress: (update: LeaseProgress) => progress.push(update) }),
+        asking("agent", {
+          onProgress: (update: LeaseProgress) => progress.push(update),
+        }),
       ),
     );
 
@@ -517,36 +529,48 @@ describe("createLeasing with physical devices", () => {
   });
 
   it("does not grant a waiter that times out, is cancelled, or is killed by nuke during its presence read: the device stays ready and the grant claim is released", async () => {
+    const grantsNext = async ({
+      device,
+      harness,
+    }: Awaited<ReturnType<typeof waiterMidPresenceRead>>) => {
+      expect(stateOf(harness, device)).toBe("ready");
+      const next = await outcome(
+        harness.engine.request(physicalRequest, asking("next", { noWait: true })),
+      );
+      expect(next).toMatchObject({ device: { id: device.id } });
+    };
+
     const timedOut = await waiterMidPresenceRead({ timeoutMs: 1_000 });
-    expect(claimKind(timedOut.harness, timedOut.device)).toBe("grant");
+    expect(timedOut.harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     timedOut.harness.clock.advance(1_000);
     timedOut.harness.driver.releasePresenceReads();
     expect(await outcome(timedOut.promise)).toBeInstanceOf(QueueTimeoutError);
-    expect(stateOf(timedOut.harness, timedOut.device)).toBe("ready");
-    expect(timedOut.harness.engine.core.claims.isClaimed(timedOut.device.id)).toBe(false);
+    await grantsNext(timedOut);
 
     const cancelled = await waiterMidPresenceRead();
-    expect(claimKind(cancelled.harness, cancelled.device)).toBe("grant");
+    expect(cancelled.harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     expect(await cancelled.harness.engine.cancelPending("agent")).toBe("cancelled");
     cancelled.harness.driver.releasePresenceReads();
     expect(await outcome(cancelled.promise)).toBeInstanceOf(RequestCancelledError);
-    expect(stateOf(cancelled.harness, cancelled.device)).toBe("ready");
-    expect(cancelled.harness.engine.core.claims.isClaimed(cancelled.device.id)).toBe(false);
+    await grantsNext(cancelled);
 
     const killed = await waiterMidPresenceRead();
-    expect(claimKind(killed.harness, killed.device)).toBe("grant");
+    expect(killed.harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     const nuking = killed.harness.engine.nuke(false);
-    expect(await outcome(killed.promise)).toMatchObject({ name: "NukeCancelledError" });
+    expect(await outcome(killed.promise)).toMatchObject({
+      name: "NukeCancelledError",
+    });
     killed.harness.driver.releasePresenceReads();
     await nuking;
     expect(killed.harness.registry.snapshot.leases).toEqual([]);
-    expect(stateOf(killed.harness, killed.device)).toBe("ready");
-    expect(killed.harness.engine.core.claims.isClaimed(killed.device.id)).toBe(false);
+    await grantsNext(killed);
   });
 
   it("cancels a physical request of the run during its presence read: it is not granted, its id is listed, the device stays ready", async () => {
-    const { device, harness, promise } = await waiterMidPresenceRead({ runId: "nightly-7" });
-    expect(claimKind(harness, device)).toBe("grant");
+    const { device, harness, promise } = await waiterMidPresenceRead({
+      runId: "nightly-7",
+    });
+    expect(harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     const requestId = harness.engine.waitingRequests()[0]?.id;
 
     const released = await harness.engine.releaseRun("nightly-7", "agent");
@@ -555,7 +579,10 @@ describe("createLeasing with physical devices", () => {
     expect(released).toEqual({ leaseIds: [], requestIds: [requestId] });
     expect(await outcome(promise)).toBeInstanceOf(RequestCancelledError);
     expect(stateOf(harness, device)).toBe("ready");
-    expect(harness.engine.core.claims.isClaimed(device.id)).toBe(false);
+    const next = await outcome(
+      harness.engine.request(physicalRequest, asking("next", { noWait: true })),
+    );
+    expect(next).toMatchObject({ device: { id: device.id } });
   });
 
   it("wakes the queue after a grant: a queued physical request that no wake reached since a second device became ready is granted it", async () => {
@@ -613,7 +640,7 @@ describe("createLeasing with physical devices", () => {
     harness.driver.holdPresenceReads("UDID-A");
     const cancelled = harness.engine.request(physicalRequest, asking("cancelled"));
     await flush();
-    expect(claimKind(harness, device)).toBe("grant");
+    expect(harness.engine.waitingRequests()).toMatchObject([{ stage: "starting" }]);
     const next = harness.engine.request(physicalRequest, asking("next"));
     await flush();
 
@@ -634,7 +661,11 @@ describe("createLeasing with physical devices", () => {
     await flush();
     expect(harness.engine.waitingRequests()).toMatchObject([
       { reason: "no-free-physical", requesterId: "older", stage: "queued" },
-      { reason: "behind-earlier-request", requesterId: "newer", stage: "queued" },
+      {
+        reason: "behind-earlier-request",
+        requesterId: "newer",
+        stage: "queued",
+      },
     ]);
 
     expect(await harness.engine.cancelPending("older")).toBe("cancelled");
@@ -662,18 +693,20 @@ describe("createLeasing with physical devices", () => {
       .spyOn(harness.registry, "createLease")
       .mockRejectedValueOnce(new Error("disk full"));
 
-    const result = await outcome(harness.engine.request(physicalRequest, asking("agent")));
+    const pending = harness.engine.request(physicalRequest, asking("agent"));
+    const result = await outcome(pending);
     await flush();
 
     expect(createLease).toHaveBeenCalledWith(expect.objectContaining({ deviceId: device.id }));
     expect(result).toBe("pending");
     expect(harness.engine.physicalQueueDepth).toBe(1);
-    expect(harness.engine.core.claims.isClaimed(device.id)).toBe(false);
     expect(stateOf(harness, device)).toBe("ready");
     expect(harness.registry.snapshot.leases).toEqual([]);
     expect(harness.engine.waitingRequests()).toMatchObject([
       { reason: "no-free-physical", requesterId: "agent", stage: "queued" },
     ]);
+    harness.engine.leasing.corePorts.notifyAvailability();
+    expect(await outcome(pending)).toMatchObject({ device: { id: device.id } });
   });
 
   it("a physical lease counts toward lease.maxPerRequester like a virtual one", async () => {
@@ -692,7 +725,9 @@ describe("createLeasing with physical devices", () => {
   });
 
   it("a physical iPhone lease counts against the iOS limit of a per-platform lease.maxPerRequester", async () => {
-    const harness = await createHarness({ lease: { maxPerRequester: { ios: 1, android: 1 } } });
+    const harness = await createHarness({
+      lease: { maxPerRequester: { ios: 1, android: 1 } },
+    });
     await enrollIphone(harness, "UDID-A");
     const phone = await harness.engine.request(physicalRequest, asking("agent-1"));
 
@@ -738,7 +773,11 @@ describe("createLeasing with physical devices", () => {
     expect(leased).toBeInstanceOf(NoCapacityError);
     expect(eventsNamed(busy, "lease.declined")).toMatchObject([
       {
-        payload: { fleetRequestId: "fleet_2", reason: "no-wait", requestSpec: { physical: true } },
+        payload: {
+          fleetRequestId: "fleet_2",
+          reason: "no-wait",
+          requestSpec: { physical: true },
+        },
       },
     ]);
   });
@@ -793,8 +832,16 @@ describe("createLeasing with a physical and a virtual line", () => {
       { model: "iPhone 16", osVersion: "26.5", platform: "ios" },
     ]);
     expect(harness.engine.waitingRequests()).toMatchObject([
-      { requesterId: "physical-1", reason: "no-free-physical", stage: "queued" },
-      { requesterId: "physical-2", reason: "no-free-physical", stage: "queued" },
+      {
+        requesterId: "physical-1",
+        reason: "no-free-physical",
+        stage: "queued",
+      },
+      {
+        requesterId: "physical-2",
+        reason: "no-free-physical",
+        stage: "queued",
+      },
       { requesterId: "virtual-1", reason: "device-limit", stage: "queued" },
     ]);
   });
@@ -843,42 +890,39 @@ describe("createLeasing: which physical device a request is granted", () => {
     expect(result).toMatchObject({ device: { id: second.id } });
   });
 
-  it("refuses a physical request whose os version no enrolled device has, and grants it with the version one has", async () => {
-    const accepted = await createHarness();
-    const device = await enrollPhone(accepted, "UDID-A", "iPhone 15 Pro", "18.4");
-    const refused = await createHarness();
-    await enrollPhone(refused, "UDID-A", "iPhone 15 Pro", "18.4");
+  it.each([
+    {
+      field: "os version",
+      accepted: { osVersion: "18.4" },
+      refused: { osVersion: "17.0" },
+    },
+    {
+      field: "class",
+      accepted: { class: "phone" },
+      refused: { class: "tablet" },
+    },
+  ] as const)(
+    "refuses a physical request whose $field no enrolled device has, and grants it with the $field one has",
+    async ({ accepted, refused }) => {
+      const granting = await createHarness();
+      const device = await enrollPhone(granting, "UDID-A", "iPhone 15 Pro", "18.4");
+      const refusing = await createHarness();
+      await enrollPhone(refusing, "UDID-A", "iPhone 15 Pro", "18.4");
 
-    const granted = await outcome(
-      accepted.engine.request({ ...physicalRequest, osVersion: "18.4" }, asking("a")),
-    );
-    const result = await outcome(
-      refused.engine.request({ ...physicalRequest, osVersion: "17.0" }, asking("a")),
-    );
+      const granted = await outcome(
+        granting.engine.request({ physical: true, platform: "ios", ...accepted }, asking("a")),
+      );
+      const result = await outcome(
+        refusing.engine.request({ physical: true, platform: "ios", ...refused }, asking("a")),
+      );
 
-    expect(granted).toMatchObject({ device: { id: device.id } });
-    expect(result).toBeInstanceOf(UnknownModelError);
-    expect(eventsNamed(refused, "lease.rejected")).toMatchObject([
-      { payload: { reason: "unresolvable-spec" } },
-    ]);
-  });
-
-  it("refuses a physical request for a class no enrolled device has, and grants one for the class a device has", async () => {
-    const accepted = await createHarness();
-    const device = await enrollPhone(accepted, "UDID-A", "iPhone 15 Pro");
-    const refused = await createHarness();
-    await enrollPhone(refused, "UDID-A", "iPhone 15 Pro");
-
-    const granted = await outcome(
-      accepted.engine.request({ class: "phone", physical: true, platform: "ios" }, asking("a")),
-    );
-    const result = await outcome(
-      refused.engine.request({ class: "tablet", physical: true, platform: "ios" }, asking("a")),
-    );
-
-    expect(granted).toMatchObject({ device: { id: device.id } });
-    expect(result).toBeInstanceOf(UnknownModelError);
-  });
+      expect(granted).toMatchObject({ device: { id: device.id } });
+      expect(result).toBeInstanceOf(UnknownModelError);
+      expect(eventsNamed(refusing, "lease.rejected")).toMatchObject([
+        { payload: { reason: "unresolvable-spec" } },
+      ]);
+    },
+  );
 
   it("names the class on the error of a class request and the model on the error of a model request", async () => {
     const harness = await createHarness();
@@ -935,7 +979,6 @@ describe("createLeasing: which physical device a request is granted", () => {
 
     expect(hold).toBeDefined();
     expect(result).toMatchObject({ device: { id: free.id } });
-    expect(claimKind(harness, busy)).toBe("cleanup");
   });
 
   it("does not hold a ready physical device for an older virtual waiter that asks for the same model", async () => {
@@ -967,8 +1010,8 @@ function holdDecisions(harness: Harness): () => Promise<void> {
 }
 
 describe("createLeasing: waking the queue", () => {
-  it("drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
-    const harness = await createHarness({ reclaimEstimateMs: 34_000 });
+  it("with the pool on drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
+    const harness = await createHarness({ reclaimEstimateMs: 34_000, warmPoolEnabled: true });
     await harness.engine.request(virtualRequest, asking("holder"));
     const holding = harness.registry.snapshot.devices[0];
     if (holding === undefined) throw new Error("no device");
@@ -977,11 +1020,15 @@ describe("createLeasing: waking the queue", () => {
     const head: LeaseProgress[] = [];
     void harness.engine.request(
       virtualRequest,
-      asking("head", { onProgress: (update: LeaseProgress) => head.push(update) }),
+      asking("head", {
+        onProgress: (update: LeaseProgress) => head.push(update),
+      }),
     );
     void harness.engine.request(
       virtualRequest,
-      asking("behind", { onProgress: (update: LeaseProgress) => behind.push(update) }),
+      asking("behind", {
+        onProgress: (update: LeaseProgress) => behind.push(update),
+      }),
     );
     await flush();
     const headBefore = head.length;
@@ -1024,8 +1071,15 @@ describe("createLeasing: a physical grant that goes wrong", () => {
     const result = await outcome(promise);
 
     expect(result).toBeInstanceOf(QueueTimeoutError);
-    expect(harness.engine.core.claims.isClaimed(spare.id)).toBe(false);
     expect(presenceReads(harness)).toEqual([["UDID-A"], ["UDID-B"], ["UDID-A"]]);
+    harness.driver.setPhysicalPresence("UDID-B", true);
+    const next = await outcome(
+      harness.engine.request(
+        { class: "phone", physical: true, platform: "ios" },
+        asking("next", { noWait: true }),
+      ),
+    );
+    expect(next).toMatchObject({ device: { id: spare.id } });
   });
 
   it("does not read the presence of a device again for a queued waiter when an older waiter finds it absent", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   type ObservedDevice,
@@ -16,6 +16,7 @@ import {
 import { FakeDriver, loadTestRegistry } from "../core/testing.js";
 import type { DeviceLostReleaser } from "./lease-health-monitor.js";
 import { LeaseHealthMonitor } from "./lease-health-monitor.js";
+import { businessEvent } from "../test-support/events.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 const androidSpec = {
@@ -114,10 +115,11 @@ async function seedLeased(
     provisionDuration: 0,
     spec: options.spec ?? spec,
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const lease = await harness.registry.createLease({
     deviceId: device.id,
     requesterId: options.requesterId ?? "agent-1",
@@ -197,10 +199,11 @@ describe("LeaseHealthMonitor", () => {
       provisionDuration: 0,
       spec,
     });
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     harness.driver.setManagedReality({
       devices: [observedDevice("simlock-idle", "stopped")],
       processes: [],

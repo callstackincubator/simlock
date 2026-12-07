@@ -91,7 +91,11 @@ export function releaseEndedLeases(
     .text()
     .then(async (text) => {
       const ended = endedLeaseIds(text);
-      for (const leaseId of new Set([...ended, ...closedLease(context, closing, text, ended)])) {
+      const ids = new Set([...ended, ...closedLease(context, closing, text, ended)]);
+      for (const leaseId of ids) {
+        // why: a handed-over lease is ended only by the id agent-device's lease on it carries, never by another id a reply names (X24).
+        if (identity.scope !== undefined && leaseId !== context.scoped?.agentDeviceLeaseId)
+          continue;
         await endSimlockLease(context, identity, leaseId);
       }
     })

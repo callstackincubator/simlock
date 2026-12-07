@@ -99,15 +99,36 @@ export async function sweepStaleDeviceSets(): Promise<void> {
   }
 }
 
-// why: a simulator's daemons run from the runtime's own root, not from the device set, so a service
-// is found by its binary's name under a `RuntimeRoot`.
-export async function runtimeRootProcesses(binary: string): Promise<string[]> {
-  const { stdout } = await execFileAsync("ps", ["-axo", "command="], {
+// why: a simulator's daemons run from the runtime's own root, shared by every booted simulator of
+// that runtime on the Mac, so the binary's path cannot tell whose it is. The device's `launchd_sim`
+// names its own directory, and its daemons are its children: keep only those.
+export async function runtimeRootProcesses(
+  binary: string,
+  device: { readonly deviceSet: string; readonly udid: string },
+): Promise<string[]> {
+  const { stdout } = await execFileAsync("ps", ["-axo", "pid=,ppid=,command="], {
     maxBuffer: 16 * 1024 * 1024,
   });
-  return stdout
-    .split("\n")
-    .filter((line) => line.includes("RuntimeRoot") && line.includes(`/usr/libexec/${binary}`));
+  const needle = `${device.deviceSet.replace(/^\/private(?=\/)/, "")}/${device.udid}/`;
+  const rows = stdout.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    return match === null
+      ? []
+      : [{ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] ?? "" }];
+  });
+  const launchds = new Set(
+    rows
+      .filter((row) => row.command.includes("launchd_sim") && row.command.includes(needle))
+      .map((row) => row.pid),
+  );
+  return rows
+    .filter(
+      (row) =>
+        launchds.has(row.ppid) &&
+        row.command.includes("RuntimeRoot") &&
+        row.command.includes(`/usr/libexec/${binary}`),
+    )
+    .map((row) => row.command);
 }
 
 /**

@@ -1,8 +1,9 @@
+import { registryLiveLeases } from "./live-leases.js";
 import type { z } from "zod";
 
 import type { OPERATIONS, OperationName } from "../contract/index.js";
-import type { Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { identityGet, runDispatch, type DispatchSession, type ErasedHandler } from "./dispatch.js";
 import { AdminHandlers } from "./dispatcher-admin.js";
 import { ComponentHandlers } from "./dispatcher-components.js";
@@ -72,6 +73,7 @@ export class Dispatcher {
       "lease.cancel": this.#leases.leaseCancel,
       "lease.renew": this.#leases.leaseRenew,
       "lease.release": this.#leases.leaseRelease,
+      "lease.handover": this.#leases.leaseHandover,
       "lease.list": this.#leases.leaseList,
       "lease.get": this.#leases.leaseGet,
       "driver.passthrough": this.#exec.driverPassthrough,
@@ -90,6 +92,8 @@ export class Dispatcher {
       "baseline.list": this.#components.baselineList,
       "baseline.remove": this.#components.baselineRemove,
       "config.get": this.#status.configGet,
+      "settings.get": this.#admin.settingsGet,
+      "settings.set": this.#admin.settingsSet,
       "events.replay": this.#events.eventsReplay,
       "usage.get": this.#events.usageGet,
       "events.subscribe": this.#events.eventsSubscribe,
@@ -107,6 +111,7 @@ export class Dispatcher {
       "device.attached": this.#devices.deviceAttached,
       "device.remove": this.#devices.deviceRemove,
       "device.tag": this.#devices.deviceTag,
+      "daemon.restart": this.#admin.daemonRestart,
       "daemon.update": this.#admin.daemonUpdate,
       "worker.list": this.#fleet.workerList,
       "worker.drain": unsupportedOnWorker("worker.drain"),
@@ -145,6 +150,7 @@ export class Dispatcher {
           this.options.queue.pendingRequestOwner(requesterId, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      liveLeases: registryLiveLeases(this.options.registry),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,

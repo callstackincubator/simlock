@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { fromWireError, SimlockError } from "../contract/index.js";
 import type { SimlockAdminClient } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";

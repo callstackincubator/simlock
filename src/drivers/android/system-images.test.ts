@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
-import type { ProcessRunner } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js";
 import {
   ANDROID_HOME_DIRECTORY as home,

@@ -1,28 +1,6 @@
 [
   {
     "type": "dependency",
-    "from": "src/agent-device/dispose.test.ts",
-    "to": "src/ports/clock.ts",
-    "unresolvedTo": "../ports/clock.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/agent-device/test-gateway.ts",
-    "to": "src/ports/uplink-websocket.ts",
-    "unresolvedTo": "../ports/uplink-websocket.js",
-    "dependencyTypes": ["local", "type-only", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/core/capacity/coordinator.test.ts",
     "to": "src/core/capacity/strategies/resource/index.ts",
     "unresolvedTo": "./strategies/resource/index.js",
@@ -82,50 +60,6 @@
     "to": "src/contract/schemas.ts",
     "unresolvedTo": "../../contract/schemas.js",
     "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/daemon/dispatch.ts",
-    "to": "src/ports/clock.ts",
-    "unresolvedTo": "../ports/clock.js",
-    "dependencyTypes": ["local", "type-only", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/daemon/dispatch.ts",
-    "to": "src/ports/logger.ts",
-    "unresolvedTo": "../ports/logger.js",
-    "dependencyTypes": ["local", "type-only", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/daemon/main.ts",
-    "to": "src/ports/uplink-websocket.ts",
-    "unresolvedTo": "../ports/uplink-websocket.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/auth/token-store.test.ts",
-    "to": "src/ports/token-secrets.ts",
-    "unresolvedTo": "../ports/token-secrets.js",
-    "dependencyTypes": ["local", "type-only", "import"],
     "rule": {
       "severity": "error",
       "name": "past-index"

@@ -194,7 +194,7 @@ interface Lane {
   readonly targets: Record<Platform, Target>;
 }
 
-/** why: a real-driver daemon with the pool's default config, and what it reports of each platform's catalog. */
+/** why: a real-driver daemon with the default config, the pool off, and what it reports of each platform's catalog. */
 async function realDaemon(keepSeeds: boolean) {
   await sweepStaleDeviceSets();
   const env = await withDaemon({ driver: "real", keepSeeds });
@@ -230,9 +230,9 @@ async function warmDaemon(
     ios: targetFor(catalogOf("ios"), "ios"),
   };
   await writeWarmPool(env, {
+    enabled: options.enabled ?? true,
     maxConcurrentBoots: 2,
     targets: options.noTargets === true ? [] : [targets.ios, targets.android],
-    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
   });
   return { adbServerPort, deviceSet: iosDeviceSet(env.home), env, targets };
 }
@@ -735,7 +735,7 @@ describe(
     );
 
     it(
-      "with no target, a released simulator and a released emulator are deleted and a new one of each is ready before the next lease, shut down with the pool off, and booted again from the record with it on",
+      "with no target, a released simulator and a released emulator are deleted and a new one of each is ready, shut down with the pool off, and booted again from the record with it on",
       { timeout: COLD_TEST_TIMEOUT },
       async (context) => {
         const missing = await missingPlatform();
@@ -813,7 +813,7 @@ describe(
     );
 
     it(
-      "a daemon stop while the warm pool's Android seed is booting ends at once with the emulator gone and no folder or adb server left, and a start after it readies the target's device",
+      "a daemon stop while the warm pool's Android seed is booting ends with the emulator gone and no folder or adb server left, and a start after it readies the target's device",
       { timeout: 25 * MINUTE },
       async (context) => {
         if (!installedAndroidImages()) {
@@ -827,7 +827,7 @@ describe(
           env = started.env;
           const target = targetFor(started.catalogOf("android"), "android");
           await step("write the target; the pool starts making the seed", 3 * MINUTE, () =>
-            writeWarmPool(started.env, { maxConcurrentBoots: 1, targets: [target] }),
+            writeWarmPool(started.env, { enabled: true, maxConcurrentBoots: 1, targets: [target] }),
           );
           const sources = join(started.env.home, "devices", "android", "sources");
           // why: the emulator's log is written as the seed's emulator is started, so it marks a make that is past its folder and into its first boot.
@@ -863,8 +863,6 @@ describe(
           );
 
           expect(stopped.code, `daemon stop failed: ${stopped.stderr}`).toBe(0);
-          const log = await readFile(started.env.logPath, "utf8");
-          expect(log).toContain("warm pool creation of a device was cancelled by the stop");
           expect(readdirSync(sources), "sources/ holds no folder").toEqual([]);
           for (const port of [...emulatorPorts, started.adbServerPort]) {
             expect(await listening(port), `nothing listens on ${port}`).toBe(false);

@@ -3,18 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { promiseState } from "../test-support/promise-state.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeNpmCli,
-  FakeProcessSupervisor,
-  MemoryFilesystem,
-  MemoryIpcTransport,
   resolveDaemonSocketPath,
-  NodeFilesystem,
-  ScriptedProcessRunner,
   type DaemonRole,
   type NpmOutcome,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import {
   checkInstall,
   createDaemonProbe,
@@ -111,7 +110,11 @@ interface Scenario {
   };
 }
 
-const started = (...extra: string[]): readonly string[] => [CLI, "daemon", "start", ...extra];
+// why: a worker's start is local, so a `SIMLOCK_URL` left in the daemon's environment cannot make it remote; a gateway's is not.
+const started = (...extra: string[]): readonly string[] =>
+  extra.includes("--gateway")
+    ? [CLI, "daemon", "start", ...extra]
+    : [CLI, "--local", "daemon", "start", ...extra];
 
 const SCENARIOS: readonly Scenario[] = [
   {
@@ -755,6 +758,157 @@ describe("runUpdater", () => {
   });
 });
 
+describe("runUpdater in restart mode", () => {
+  const restart = async (spec: {
+    readonly role: DaemonRole;
+    readonly oldDaemonStaysUp?: boolean;
+    readonly running?: { health: string; version: string } | undefined;
+    readonly start?: { code: number; stderr: string };
+    readonly hangs?: boolean;
+  }) => {
+    const clock = new FakeClock(EPOCH);
+    const filesystem = new MemoryFilesystem();
+    const dataDirectory = spec.role === "gateway" ? "/home/.simlock/gateway" : "/home/.simlock";
+    await filesystem.mkdirp(dataDirectory);
+    await filesystem.writeFileAtomic(`${dataDirectory}/state.db`, "original");
+    const npm = new StopRecordingNpm();
+    const probe = new FakeProbe(spec.oldDaemonStaysUp);
+    const supervisor = new FakeProcessSupervisor([PID]);
+    probe.drain = () => {
+      probe.oldDaemonListening = false;
+      supervisor.markDead(PID);
+    };
+    const processes = new ScriptedProcessRunner([
+      {
+        match: {
+          command: process.execPath,
+          args: started(...(spec.role === "gateway" ? ["--gateway"] : [])),
+        },
+        result: { stdout: "", ...(spec.start ?? { code: 0, stderr: "" }) },
+        ...(spec.hangs === true ? { hangs: true } : {}),
+        onSpawn: () => {
+          probe.newDaemon =
+            "running" in spec ? spec.running : { health: "running", version: "0.9.9" };
+        },
+      },
+    ]);
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const exit = await settle(
+      runUpdater({
+        restart: true,
+        role: spec.role,
+        pid: PID,
+        npm,
+        probe,
+        processes,
+        supervisor,
+        filesystem,
+        clock,
+        packageRoot: PACKAGE_ROOT,
+        dataDirectory,
+        stdout: { write: (chunk) => lines.push(chunk) },
+        stderr: { write: (chunk) => errors.push(chunk) },
+      }),
+      clock,
+    );
+    return {
+      exit,
+      stdout: lines,
+      stderr: errors,
+      installs: npm.calls.filter((call) => call.method === "install").length,
+      stops: probe.stops,
+      starts: processes.calls.map((call) => call.args),
+      signals: supervisor.signals.map((sent) => `${sent.pid}:${sent.signal}`),
+      waitedMs: clock.now() - EPOCH,
+      backup: await filesystem.exists(`${dataDirectory}/update-backup`),
+      resultFile: await filesystem.exists(`${dataDirectory}/update-result.json`),
+    };
+  };
+
+  it("stops the daemon and starts it again at any version with no install, backup or result file, and kills the old pid still alive after 10 minutes", async () => {
+    const worker = await restart({ role: "worker" });
+    const gateway = await restart({ role: "gateway" });
+    const stuck = await restart({ role: "worker", oldDaemonStaysUp: true });
+
+    const unchanged = {
+      exit: 0,
+      stdout: [],
+      stderr: [],
+      installs: 0,
+      stops: 1,
+      backup: false,
+      resultFile: false,
+    };
+    expect([worker, gateway, stuck]).toEqual([
+      {
+        ...unchanged,
+        starts: [started()],
+        signals: [],
+        waitedMs: expect.any(Number),
+      },
+      {
+        ...unchanged,
+        starts: [started("--gateway")],
+        signals: [],
+        waitedMs: expect.any(Number),
+      },
+      {
+        ...unchanged,
+        starts: [started()],
+        signals: [`${PID}:SIGKILL`],
+        waitedMs: expect.any(Number),
+      },
+    ]);
+    expect(stuck.waitedMs).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("a start that fails ends with one stderr line and exit 1, and reinstalls nothing", async () => {
+    const outcomes = [];
+    for (const [name, spec] of [
+      ["daemon start exits non-zero", { start: { code: 1, stderr: "port 4701 is taken\n" } }],
+      ["daemon start never exits", { hangs: true }],
+      ["the daemon never answers", { running: undefined }],
+      ["the daemon health failed", { running: { health: "failed", version: "0.9.9" } }],
+    ] as const) {
+      const result = await restart({ role: "worker", ...spec });
+      outcomes.push({
+        name,
+        exit: result.exit,
+        stderr: result.stderr,
+        stdout: result.stdout,
+        installs: result.installs,
+        resultFile: result.resultFile,
+        backup: result.backup,
+      });
+    }
+
+    const none = { exit: 1, stdout: [], installs: 0, resultFile: false, backup: false };
+    expect(outcomes).toEqual([
+      {
+        name: "daemon start exits non-zero",
+        ...none,
+        stderr: ["restart failed: daemon start: port 4701 is taken\n"],
+      },
+      {
+        name: "daemon start never exits",
+        ...none,
+        stderr: ["restart failed: daemon start: did not exit within 2 minutes\n"],
+      },
+      {
+        name: "the daemon never answers",
+        ...none,
+        stderr: ["restart failed: did not answer within 2 minutes\n"],
+      },
+      {
+        name: "the daemon health failed",
+        ...none,
+        stderr: ["restart failed: health failed\n"],
+      },
+    ]);
+  });
+});
+
 describe("createDaemonProbe", () => {
   const dataDirectory = "/home/.simlock";
   const endpoint = resolveDaemonSocketPath(dataDirectory);
@@ -861,6 +1015,27 @@ describe("parseUpdaterArgs", () => {
       argv: ["--from", "0.3.0", "--to", "1".repeat(64), "--pid", "7"],
       parsed: { from: "0.3.0", to: "1".repeat(64), pid: 7, role: "worker" },
     },
+    {
+      name: "a worker's restart",
+      argv: ["--restart", "--pid", "4242"],
+      parsed: { restart: true, pid: 4242, role: "worker" },
+    },
+    {
+      name: "a gateway's restart",
+      argv: ["--restart", "--pid", "7", "--gateway"],
+      parsed: { restart: true, pid: 7, role: "gateway" },
+    },
+    {
+      name: "a restart with --from",
+      argv: ["--restart", "--from", "0.3.0", "--pid", "7"],
+      parsed: undefined,
+    },
+    {
+      name: "a restart with --to",
+      argv: ["--restart", "--to", "0.4.0", "--pid", "7"],
+      parsed: undefined,
+    },
+    { name: "a restart with no pid", argv: ["--restart"], parsed: undefined },
     {
       name: "an argument it does not know",
       argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--force"],

@@ -41,7 +41,8 @@ For each line, one cycle:
    duration, a throughput or a frame time without a fake clock: a bound on
    real time belongs in a `*.timing.test.ts` file or the slow lane, never
    in a unit or e2e assertion; it is the cause of most `flaky-test`
-   issues. The commit hook typechecks the whole project, so a test that
+   issues, with the four shapes the same rule lists, which the commit
+   hook's test lint fails. The commit hook typechecks the whole project, so a test that
    calls code not yet written cannot commit: add only the stub it calls,
    its real signature returning the type's emptiest value (`[]`, `0`,
    `undefined`, or doing nothing), never the logic. Run its file: it fails
@@ -88,7 +89,7 @@ per gap); the line `*Written by an agent.*`. Keep it current as you go.
   trailing `&`, no loop that sleeps, no bare `cat > file`. The tool guard
   refuses each; a background job would hold your report until it ends or
   hits its 30-minute cap, which stalls the whole delivery.
-- Run only the commands under "Tests agents run" in `implementer.md`. Never
+- Run only the commands under "Tests agents run" in the `write-tests` skill. Never
   run a check listed under "Checks agents never run", nor a tool behind
   it, from any path. A type or lint error shows in the commit hook's
   output.

@@ -26,10 +26,16 @@ pre-commit:
       run: node .agents/scripts/comment-lint.mjs --base HEAD {staged_files}
       fail_text: "Delete the comment, or start it with 'why:' when it says why the code does something unexpected."
     # A test line the commit adds keeps testing rules 5, 6 and 10, and a contract line bounds wire input (always-in-scope 8).
+    # A staged test file or test helper holds none of the shapes in .agents/test-shapes/ (testing rule 5).
     tests:
       glob:
         - "*.test.{ts,tsx}"
         - "src/contract/*.ts"
+        - "*/test-*.ts"
+        - "*/testing.ts"
+        - "src/test-support/*"
+        - "e2e/helpers/*"
+        - ".agents/test-shapes/*"
       run: node .agents/scripts/test-lint.mjs --base HEAD {staged_files}
       fail_text: "Each line names the rule it breaks and what to write instead."
     # A change can break the files that call it, so this checks the whole project; it takes seconds.

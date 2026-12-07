@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -8,22 +8,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { OptionalModuleDefinition, WorkerHooks } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
-import {
-  FakeClock,
-  IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { IpcError } from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { settleWithin } from "./test-relay-support.js";
 import {
   admin,
+  agent,
   daemons,
   definitions,
   directories,
+  ios,
   leaseAndRelease,
   prepare,
   servers,
@@ -241,8 +240,7 @@ describe("optional modules: afterSocketClaimed", () => {
         ipc?: StartDaemonOptions["ipc"],
       ) =>
         ({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           clock: new FakeClock(1_000),
           configOverrides: { capabilities: { alpha: { enabled: true } }, http: { enabled: false } },
           dataDirectory: directory,
@@ -353,5 +351,36 @@ describe("optional modules: beforeDeviceReclaim", () => {
     await vi.waitFor(() => expect(notes).toContain("driver destroy"));
 
     expect(notes).toEqual(["lease gone", "hook done", "driver destroy"]);
+  });
+});
+
+describe("optional modules: the lease use a worker module reports", () => {
+  it("reaches the lease's idle clock: a module's touch shows as lastUsedAt and its hold as inUse until it ends", async () => {
+    const alpha = fakeModule({ name: "alpha" });
+    const { clock, daemon } = await start({
+      modules: definitions(alpha),
+      on: ["alpha"],
+      overrides: { lease: { idleAfterMs: 600_000 } },
+    });
+    const grant = (await daemon.dispatch("lease.request", ios, agent)) as {
+      lease: { id: string };
+    };
+    const record = async () =>
+      (
+        (await daemon.dispatch("lease.get", { leaseId: grant.lease.id }, agent)) as {
+          lease: { inUse?: true; lastUsedAt?: number };
+        }
+      ).lease;
+    const { leaseUse } = alpha.contexts[0]!;
+    expect((await record()).lastUsedAt).toBeUndefined();
+
+    clock.advance(5_000);
+    leaseUse.touch(grant.lease.id);
+    expect((await record()).lastUsedAt).toBe(clock.now());
+
+    const end = leaseUse.hold(grant.lease.id);
+    expect((await record()).inUse).toBe(true);
+    end();
+    expect((await record()).inUse).toBeUndefined();
   });
 });

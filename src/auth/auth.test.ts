@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { OPERATIONS } from "../contract/index.js";
-import {
-  FakeClock,
-  FakeKeySetFetcher,
-  MemoryFilesystem,
-  NoopLogger,
-  type TokenSecrets,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { TokenSecrets } from "../ports/ids/index.js";
 import { AdminAuthenticationFailedError, AuthError, createAuth, type TokenRole } from "./index.js";
 import { tokensOwner } from "./token-store.js";
 import { authStrategies } from "./strategies/index.js";
@@ -129,6 +127,41 @@ describe("authenticateRequest with the token strategy", () => {
   });
 });
 
+describe("a token with an expiry", () => {
+  async function expiringAuth() {
+    const opts = await options();
+    const insert = opts.database.prepare(
+      "INSERT INTO tokens (id, hash, role, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    insert.run("tok_day", opts.secrets.hash("slk_day"), "agent", "day", 1, 2_000);
+    insert.run("tok_op_day", opts.secrets.hash("slk_op_day"), "operator", null, 1, 2_000);
+    return { auth: createAuth(opts), clock: opts.clock };
+  }
+
+  it("is identified with expiresAt until that time and refused as expired from it, over HTTP and at hello", async () => {
+    const { auth, clock } = await expiringAuth();
+
+    clock.advance(999);
+    await expect(auth.authenticateRequest(headers("Bearer slk_day"))).resolves.toMatchObject({
+      expiresAt: 2_000,
+      principal: "tok_day",
+    });
+    await expect(auth.resolveHelloRole({ credential: "slk_op_day" })).resolves.toBe("admin");
+
+    clock.advance(1);
+    await expect(auth.authenticateRequest(headers("Bearer slk_day"))).rejects.toMatchObject({
+      message: "Token tok_day expired at 1970-01-01T00:00:02.000Z",
+      status: 401,
+    });
+    await expect(auth.resolveHelloRole({ credential: "slk_op_day" })).rejects.toBeInstanceOf(
+      AdminAuthenticationFailedError,
+    );
+    await expect(auth.authenticateRequest(headers("Bearer slk_agent"))).resolves.not.toHaveProperty(
+      "expiresAt",
+    );
+  });
+});
+
 describe("authenticateRequest over several strategies", () => {
   const identity = {
     principal: "p",
@@ -245,7 +278,11 @@ describe("the registry", () => {
       ],
     };
 
-    expect(authStrategies.map((definition) => definition.name)).toEqual(["token", "proxy"]);
+    expect(authStrategies.map((definition) => definition.name)).toEqual([
+      "handover",
+      "token",
+      "proxy",
+    ]);
     expect(owning.map(({ key }) => key)).toContain("proxyAuth");
     for (const { key, schema, defaults } of owning) {
       const mirrored = contractHttp[key];

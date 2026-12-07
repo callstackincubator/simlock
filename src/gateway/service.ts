@@ -1,15 +1,15 @@
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
 import type {
   AcceptedUplink,
-  Clock,
-  Logger,
-  TimerHandle,
   UplinkAuthResult,
   UplinkListener,
   UplinkListenerFactory,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/index.js";
-import { NoopLogger, uplinkOutcome } from "../ports/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";
 import { createLink } from "../link/index.js";
 import { WorkerLink, type WorkerClientFactory } from "./worker-link.js";

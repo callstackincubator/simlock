@@ -175,7 +175,7 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
 
     const released = await envelopeOf(await release(rig, 1));
 
-    expect(released.result).toMatchObject({ ok: true, released: true });
+    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
     expect(heldAtDaemonRelease).toHaveLength(1);
     expect(await workerLeases(member)).toEqual([]);
     await expect.poll(() => deviceStates(member)).toEqual(["ready"]);

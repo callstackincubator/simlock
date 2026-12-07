@@ -6,11 +6,26 @@ const LEASES: readonly StaleKey[] = [["leases"], ["workers"], ["lease"], ["inbox
 const REQUESTS: readonly StaleKey[] = [["lease-requests"], ["inbox"]];
 const WORKERS: readonly StaleKey[] = [["workers"], ["inbox"]];
 const BASELINES: readonly StaleKey[] = [["baselines"]];
+const SETTINGS: readonly StaleKey[] = [["settings"]];
 const NONE: readonly StaleKey[] = [];
 
 function hasLeaseId(payload: unknown): boolean {
   if (typeof payload !== "object" || payload === null) return false;
   return typeof (payload as { readonly leaseId?: unknown }).leaseId === "string";
+}
+
+function staleKeysByPrefix(name: string, payload: unknown): readonly StaleKey[] {
+  if (name.startsWith("request.")) return REQUESTS;
+  if (name.startsWith("device."))
+    return hasLeaseId(payload) ? [["workers"], ["lease"], ["inbox"]] : WORKERS;
+  if (
+    name.startsWith("worker.") ||
+    name.startsWith("component.") ||
+    name.startsWith("daemon.update-")
+  ) {
+    return WORKERS;
+  }
+  return NONE;
 }
 
 // why: the data an event changes is stale from then on; a renewal changes only a deadline, which
@@ -30,21 +45,13 @@ export function staleKeys(name: string, payload: unknown): readonly StaleKey[] {
     case "capacity.changed":
     case "memory.pressure-changed":
       return WORKERS;
+    case "config.changed":
+      return SETTINGS;
     case "baseline.saved":
     case "baseline.removed":
     case "baseline.stale":
       return BASELINES;
     default:
+      return staleKeysByPrefix(name, payload);
   }
-  if (name.startsWith("request.")) return REQUESTS;
-  if (name.startsWith("device."))
-    return hasLeaseId(payload) ? [["workers"], ["lease"], ["inbox"]] : WORKERS;
-  if (
-    name.startsWith("worker.") ||
-    name.startsWith("component.") ||
-    name.startsWith("daemon.update-")
-  ) {
-    return WORKERS;
-  }
-  return NONE;
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
   DeviceOperationClaims,
   type DeviceRecord,
@@ -14,6 +15,7 @@ import { loadTestRegistry } from "../core/testing.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { LeaseReleaseCoordinator } from "./lease-release-coordinator.js";
+import { businessEvent } from "../test-support/events.js";
 
 const noTiming = {
   estimatedBootMs: 0,
@@ -92,10 +94,11 @@ async function grant(
     provisionDuration: 0,
     spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const result = await harness.lifecycle.grant({
     environment: {},
     timing: noTiming,
@@ -113,6 +116,7 @@ describe("LeaseReleaseCoordinator", () => {
     ["explicit", "lease.released"],
     ["killed", "lease.released"],
     ["expired", "lease.expired"],
+    ["idle", "lease.released"],
   ] as const)("commits %s release attribution before warm reclaim", async (reason, event) => {
     const harness = await createHarness();
     const granted = await grant(harness);
@@ -122,6 +126,7 @@ describe("LeaseReleaseCoordinator", () => {
     });
 
     if (reason === "expired") await harness.coordinator.expire(granted.lease.id);
+    else if (reason === "idle") await harness.coordinator.releaseIdle(granted.lease.id, () => true);
     else await harness.coordinator.release(granted.lease.id, reason);
     await harness.coordinator.settleBackgroundReclaims();
 

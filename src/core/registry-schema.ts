@@ -1,4 +1,4 @@
-import type { SqliteSchemaOwner } from "../ports/index.js";
+import type { SqliteSchemaOwner } from "../ports/storage/index.js";
 
 const REGISTRY_V1 = `
 CREATE TABLE devices (

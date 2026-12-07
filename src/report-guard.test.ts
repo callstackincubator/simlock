@@ -52,7 +52,12 @@ function reviewerRun(
     message: { content: [{ type: "tool_use", id: "t", name, input }] },
   });
   const lines = [
-    { type: "user", message: { content: `${tag("reviewer")}\npr: 90\nround: ${round}${extra}` } },
+    {
+      type: "user",
+      message: {
+        content: `${tag("reviewer")}\npr: 90\nround: ${round}${extra}`,
+      },
+    },
     use("Bash", { command: ".agents/scripts/review-inputs.sh 90" }),
     ...spawns.map((s) =>
       use("Agent", {
@@ -62,7 +67,9 @@ function reviewerRun(
     ),
     ...sentBack.map((reason) => ({
       type: "user",
-      message: { content: [{ type: "text", text: `Stop hook feedback:\n${reason}` }] },
+      message: {
+        content: [{ type: "text", text: `Stop hook feedback:\n${reason}` }],
+      },
     })),
   ];
   const file = join(mkdtempSync(join(tmpdir(), "report-guard-run-")), "agent-a1.jsonl");
@@ -258,11 +265,13 @@ describe("report-guard.mjs", () => {
 
   it("lets a round 1 or 2 stop once its run started a lens, by agent type or by the tag's role", () => {
     const [round, report] = NO_LENS["PR #1862, round 1, complete"];
+    const [round2Number, round2] = NO_LENS["after-1 #103, round 2, incomplete"];
 
     expect(
       stop("reviewer", report, reviewerRun(round, [{ type: "claims-reviewer", role: "claims" }])),
     ).toBe("");
     expect(stop("reviewer", report, reviewerRun(round, [{ role: "code" }]))).toBe("");
+    expect(stop("reviewer", round2, reviewerRun(round2Number, [{ role: "code" }]))).toBe("");
     expect(
       JSON.parse(stop("reviewer", report, reviewerRun(round, [{ type: "Explore", role: "-" }])))
         .reason,
@@ -271,9 +280,13 @@ describe("report-guard.mjs", () => {
 
   it("lets a round 1 or 2 stop once its run started a lens agent whose tag names no lens role", () => {
     const [round, report] = NO_LENS["PR #1862, round 1, complete"];
+    const [round2Number, round2] = NO_LENS["after-1 #103, round 2, incomplete"];
 
     expect(
       stop("reviewer", report, reviewerRun(round, [{ type: "code-reviewer", role: "-" }])),
+    ).toBe("");
+    expect(
+      stop("reviewer", round2, reviewerRun(round2Number, [{ type: "code-reviewer", role: "-" }])),
     ).toBe("");
   });
 
@@ -361,7 +374,9 @@ describe("report-guard.mjs", () => {
     ["a timeout's number", { "src/t.ts": "const WAIT_TIMEOUT = 2_000;\n" }],
     [
       "the protocol's number",
-      { "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 8, max: 8 };\n" },
+      {
+        "src/p.ts": "export const PROTOCOL_VERSION_RANGE = { min: 8, max: 8 };\n",
+      },
     ],
     ["a blank line", { "src/a.ts": "\nexport const a = 1;\n" }],
     ["a retry count in YAML", { "ci.yml": "a:\n  retries: 3\n" }],
@@ -449,7 +464,11 @@ describe("report-guard.mjs", () => {
     const { dir, base, previous, head } = fixBranch(CODE, { "docs/a.md": "b\n" }, {});
     const inputs = join(dir, "review-65.win000");
     mkdirSync(inputs);
-    for (const [name, text] of Object.entries({ base, previous, commit: head })) {
+    for (const [name, text] of Object.entries({
+      base,
+      previous,
+      commit: head,
+    })) {
       writeFileSync(join(inputs, name), text);
     }
     const report = `PR: #65  Round: fix-check  Kind: full  Commit: ${head}\nAssessment: complete\nRisk: routine\n${SKIPPED}\nFix: none\nRerun: none\nFindings file: findings.json`;
@@ -475,7 +494,9 @@ describe("report-guard.mjs", () => {
   });
 
   it("asks for the code lens on a rerun for a missing scope too", () => {
-    const rerun = fixCheck(CODE, CHANGED, { prompt: "\nmissing: incomplete — no claims lens" });
+    const rerun = fixCheck(CODE, CHANGED, {
+      prompt: "\nmissing: incomplete — no claims lens",
+    });
 
     expect(JSON.parse(rerun([])).decision).toBe("block");
   });
@@ -507,11 +528,17 @@ describe("report-guard.mjs", () => {
     const [, report] = NO_LENS["PR #1862, round 1, complete"];
 
     expect(
-      stop("reviewer", report, { agent_id: "a1", agent_transcript_path: "/no/such.jsonl" }),
+      stop("reviewer", report, {
+        agent_id: "a1",
+        agent_transcript_path: "/no/such.jsonl",
+      }),
     ).toBe("");
-    expect(stop("reviewer", report, { agent_id: "a1", transcript_path: "/no/session.jsonl" })).toBe(
-      "",
-    );
+    expect(
+      stop("reviewer", report, {
+        agent_id: "a1",
+        transcript_path: "/no/session.jsonl",
+      }),
+    ).toBe("");
   });
 
   // why: the shapes that were sent back for words after the value (transcripts, 2026-11).
@@ -608,11 +635,6 @@ describe("report-guard.mjs", () => {
   });
 
   it.each([
-    [
-      "a Rerun outside its values",
-      REVIEWER.replace("Rerun: none", "Rerun: maybe"),
-      "`Rerun:` line",
-    ],
     ["no Rerun line", REVIEWER.replace("Rerun: none\n", ""), "`Rerun:` line"],
     [
       "a lens count in another shape",

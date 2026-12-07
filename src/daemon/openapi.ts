@@ -1,6 +1,6 @@
 import { buildOpenApiDocument, type OpenApiDocument } from "../http/openapi.js";
 import { optionalModules } from "../module-registry/index.js";
-import { NodeFilesystem } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
 
 export function openApiDocument(): OpenApiDocument {
   return buildOpenApiDocument(optionalModules);

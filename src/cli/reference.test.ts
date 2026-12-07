@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { OPERATIONS } from "../contract/index.js";
 import { type CommandNode, COMMANDS } from "./tree.js";
 
 const PAGE = join(
@@ -11,6 +12,12 @@ const PAGE = join(
   "..",
   "..",
   "website/src/content/docs/docs/reference/cli.mdx",
+);
+const FREE_DISK = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "website/src/content/docs/docs/worker/free-disk.mdx",
 );
 
 function paths(nodes: readonly CommandNode[], parent = ""): string[] {
@@ -52,5 +59,30 @@ describe("the website's CLI reference", () => {
       { command: "simctl", code: ["USAGE", "2"] },
       { command: "adb", code: ["USAGE", "2"] },
     ]);
+  });
+
+  it("names each field `simlock nuke` prints, and shows them all in the free-disk example", () => {
+    const fields = Object.keys(OPERATIONS["nuke.run"].output.shape);
+    const section =
+      readFileSync(PAGE, "utf8")
+        .split(/^## /m)
+        .find((part) => part.startsWith("simlock nuke\n")) ?? "";
+    const outputParagraph = section
+      .split(/\n\n/)
+      .find((paragraph) => paragraph.includes("`deletedDevices`"));
+    const example = readFileSync(FREE_DISK, "utf8")
+      .split("\n")
+      .find((line) => line.startsWith('{"deletedDevices"'));
+
+    expect(fields).toEqual([
+      "deletedDevices",
+      "releasedLeaseIds",
+      "removedBaselines",
+      "deletedSeeds",
+    ]);
+    expect({
+      named: fields.filter((field) => outputParagraph?.includes(`\`${field}\``) === true),
+      exampleFields: Object.keys(JSON.parse(example ?? "{}") as object),
+    }).toEqual({ named: fields, exampleFields: fields });
   });
 });

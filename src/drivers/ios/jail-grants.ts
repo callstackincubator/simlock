@@ -1,6 +1,8 @@
 import { join } from "node:path";
 
-import type { Clock, Filesystem, ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 export interface JailGrantsOptions {

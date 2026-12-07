@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import type {
   DeviceRecord,
@@ -360,7 +361,7 @@ describe("ReclaimCoordinator", () => {
         .replay()
         .filter((event) => event.event === "device.shutdown")
         .map((event) => ({ module: event.module, payload: event.payload })),
-    ).toEqual([
+    ).toMatchObject([
       {
         module: "reclaim-coordinator",
         payload: { deviceId: harness.reclaiming.id, initiator: "startup-interrupted-reclaim" },

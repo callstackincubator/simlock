@@ -34,7 +34,7 @@ agents:              lease --baseline checkout
 - **Every lease gets a new copy.** Agents never share a device, and a copy never changes the baseline.
 - **Changes are thrown away.** A copy is deleted when its lease ends, like any simulator or emulator. Nothing an agent does reaches the next lease.
 - **The baseline fixes the device.** Platform, model, OS version, iOS mode and Android image tag come from the baseline. A lease cannot change them.
-- **Busy baselines start faster.** A baseline leased several times within a day is kept booted and ready in the [warm pool](/simlock/docs/concepts/warm-pool), like any other device kind.
+- **Busy baselines start faster with the warm pool on.** The warm pool is off by default and deprecated. With `warmPool.enabled` set to `true`, a baseline leased several times within a day is kept booted and ready in the [warm pool](/simlock/docs/concepts/warm-pool), like any other device kind.
 
 ## Versions
 

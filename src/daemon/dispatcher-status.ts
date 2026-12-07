@@ -5,7 +5,7 @@ import {
   withoutQuarantineMessages,
 } from "../contract/index.js";
 import { readCapabilities } from "./dispatcher-capabilities.js";
-import { decorateDevice, leasesFor, waitingFor } from "./dispatcher-device-views.js";
+import { decorateDevice, leasesFor, waitingFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import type { UpdateProgress } from "./update-coordinator.js";
 
@@ -114,7 +114,7 @@ export class StatusHandlers {
     const snapshot = this.options.registry.snapshot;
     switch (input.kind) {
       case "leases":
-        return [...snapshot.leases];
+        return snapshot.leases.map((lease) => withUse(this.options, lease));
       case "rules":
         return this.options.reaper.rules;
       case "requests":
