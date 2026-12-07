@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Config, BootTimeoutError, DriverCrashError } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { DispatcherOptions } from "./dispatcher.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, flush, gibibyte, seedSlimDevice, session } from "./test-dispatcher.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("Dispatcher: lease.request requires", () => {
   const IOS = { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" } as const;
@@ -373,7 +374,7 @@ describe("Dispatcher: lease.request at new-devices-paused", () => {
       built.setMemoryPressure(lifted);
       built.eventBus.emit(
         "memory.pressure-changed",
-        { from: "new-devices-paused", to: lifted },
+        eventPayload("memory.pressure-changed", { from: "new-devices-paused", to: lifted }),
         "test",
       );
 

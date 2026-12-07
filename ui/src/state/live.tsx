@@ -88,6 +88,20 @@ export function useRouteQuery<T>(path: ApiPath): ResourceState<T> {
   return resourceOf(useQuery(queries.options<T>(path), queries.client));
 }
 
+// why: a write's answer that is the route's new state replaces what the page holds, so the page
+// shows it at once; the next read of the route is the daemon's again.
+// why: used by the action runner, which also runs where no page reads a route, so outside the live
+// data it writes nothing.
+export function useRouteWriter(): (path: ApiPath, data: unknown) => void {
+  const queries = useContext(LiveContext)?.queries;
+  return useCallback(
+    (path, data) => {
+      queries?.write(path, data);
+    },
+    [queries],
+  );
+}
+
 // why: `undefined` until a read of `GET /v1/status` has said which kind of daemon this is.
 export function useDaemonMode(): DaemonMode | undefined {
   const { mode } = useLive();

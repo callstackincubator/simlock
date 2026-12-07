@@ -18,6 +18,7 @@ export function inConsole(node: ReactNode, mode?: Partial<Live["mode"]>): string
     fetch: (() => Promise.reject(new Error("unused"))) as unknown as Fetch,
     notify: () => undefined,
     enrol: () => Promise.resolve(),
+    setting: () => Promise.resolve(),
     preferences: createPreferences(() => ({ getItem: () => null, setItem: () => undefined })),
     session: {} as unknown as Session,
   };

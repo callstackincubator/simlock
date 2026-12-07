@@ -23,7 +23,7 @@ import {
   type LeaseRenewal,
   type Reconnect,
 } from "../lease-policy/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
   LeaseSimulatorInput,
   LeaseSimulatorOutput,
@@ -152,6 +152,8 @@ export class McpSession {
    * can run for minutes, so `runOnDevice`/`rotateDevice` stay off it -- see their own comments. */
   #mutations: Promise<void> = Promise.resolve();
   #heldLeaseId: string | undefined;
+  /** why: The lease this session last lost to the idle limit, so the next tool that needs a lease says why it has none; a new lease clears it. */
+  #idleEndedLeaseId: string | undefined;
   /**
    * why: ADR 0004 §2, the session's half of "held is a client policy" -- one renew timer per lease
    * this session obtained, keyed by lease id. Keyed rather than single because nothing here
@@ -204,6 +206,7 @@ export class McpSession {
         this.#throwIfClosed();
       }
       this.#heldLeaseId = grant.lease.id;
+      this.#idleEndedLeaseId = undefined;
       this.#startRenewal(grant.lease);
       const hint = await slimLeaseHint({ clock: this.#clock, client, grant, frontend: "mcp" });
       return hint === undefined ? grant : { ...grant, hint };
@@ -370,13 +373,23 @@ export class McpSession {
     this.#throwIfClosed();
     const leaseId = this.#heldLeaseId;
     if (leaseId === undefined) {
-      throw new McpSessionError(
-        "NO_LEASE",
-        "This MCP session holds no lease. Call lease_simulator first.",
-      );
+      throw this.#noLeaseError();
     }
     const client = await this.#clientForUse();
     return client.exec({ ...input, leaseId }, { onOutput });
+  }
+
+  #noLeaseError(): McpSessionError {
+    if (this.#idleEndedLeaseId !== undefined) {
+      return new McpSessionError(
+        "NO_LEASE",
+        `Lease ${this.#idleEndedLeaseId} ended: its device was not used for the worker's idle limit. Call lease_simulator to lease a device again.`,
+      );
+    }
+    return new McpSessionError(
+      "NO_LEASE",
+      "This MCP session holds no lease. Call lease_simulator first.",
+    );
   }
 
   // why: not on `#mutate`, like `runOnDevice`; the parse is first so a bad spelling never reaches the daemon.
@@ -386,10 +399,7 @@ export class McpSession {
     if (!parsed.ok) throw new McpSessionError("BAD_REQUEST", parsed.message);
     const leaseId = this.#heldLeaseId;
     if (leaseId === undefined) {
-      throw new McpSessionError(
-        "NO_LEASE",
-        "This MCP session holds no lease. Call lease_simulator first.",
-      );
+      throw this.#noLeaseError();
     }
     const client = await this.#clientForUse();
     return client.rotate(leaseId, parsed.orientation);
@@ -555,7 +565,13 @@ export class McpSession {
     if (!this.#renewals.has(notice.leaseId)) return;
     this.#stopRenewal(notice.leaseId);
     if (this.#heldLeaseId === notice.leaseId) this.#heldLeaseId = undefined;
+    this.#rememberIdleEnd(notice);
     this.#announceLeaseLost(notice);
+  }
+
+  /** why: only this session's own lease ending idle is what its next tool says; a push for a lease it never held (a CLI `--detach` lease) is not. */
+  #rememberIdleEnd(notice: LeaseLostNotice): void {
+    if (notice.reason === "idle") this.#idleEndedLeaseId = notice.leaseId;
   }
 
   /**
@@ -738,8 +754,10 @@ export class McpSession {
         // why: Nothing left to renew for that lease: the daemon ended it (expiry, or a
         // force-release). A dead connection is not one of those any more -- ADR 0004 §3, which
         // is why the client no longer synthesizes a push for it.
+        const own = this.#renewals.has(push.leaseId) || this.#heldLeaseId === push.leaseId;
         this.#stopRenewal(push.leaseId);
         if (this.#heldLeaseId === push.leaseId) this.#heldLeaseId = undefined;
+        if (own) this.#rememberIdleEnd(push);
         this.#announceLeaseLost(push);
       }),
       client.onDeviceUnhealthy((push) => {

@@ -6,7 +6,7 @@ import {
   type ScreenSettings,
   ScreenUnavailableError,
 } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StreamCaller } from "./caller.js";
 import { createCaptureRegistry } from "./captures.js";
 import type { CapturedStream } from "./feed.js";

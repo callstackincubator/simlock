@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
-import {
-  FakeClock,
-  FakeTcpProbe,
-  MemoryFilesystem,
-  NoopLogger,
-  type Logger,
-  type ProcessHandle,
-  type ProcessResult,
-  type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeTcpProbe } from "../../ports/net/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { NoopLogger, type Logger } from "../../ports/logging/index.js";
+import type {
+  ProcessHandle,
+  ProcessResult,
+  ScriptedProcessExpectation,
+} from "../../ports/process/index.js";
 
 import { portAllocatorFor } from "./console-ports.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
@@ -490,6 +489,59 @@ describe("Seeds", () => {
         await expect(harness.seeds.listSources()).resolves.toEqual([]);
         expect(harness.database.prepare("SELECT 1 FROM android_source_data").all()).toEqual([]);
       }
+    });
+
+    it("a seed make whose first boot times out fails naming the last lines of the emulator's log, which the removal of the seed's folder deletes", async () => {
+      const stage = seedStages();
+      const serial = "emulator-5586";
+      const logPath = join(seedHome, "simlock.avd", "emulator.log");
+      // why: what an emulator that hangs on its first boot leaves in its log; the make's failure is the only place left to read it.
+      const logged = [
+        "INFO         | Android emulator version 36.1.9.0 (build_id 13823996) (CL:N/A)",
+        "WARNING      | hostapd: unable to bind the Wi-Fi socket",
+        "ERROR        | gfxstream: the host GPU did not answer",
+      ];
+      const clock = new FakeClock();
+      const harness = await seedHarness(
+        [
+          stage.version,
+          stage.create,
+          stage.devices,
+          bootingAt(seedHome, ["-no-snapshot-load"], true)[0],
+          processResult(
+            binaries.adb,
+            ["-s", serial, "shell", "getprop", "sys.boot_completed"],
+            "0\n",
+          ),
+        ] as ScriptedProcessExpectation[],
+        { clock },
+      );
+      const provisioning = harness.seeds.provision(harness.spec);
+      provisioning.catch(() => undefined);
+      await vi.waitFor(() =>
+        expect(harness.runner.calls.some((call) => call.args.includes("sys.boot_completed"))).toBe(
+          true,
+        ),
+      );
+      await harness.filesystem.writeFileInPlace(logPath, `${logged.join("\n")}\n`, { mode: 0o600 });
+      clock.advance(300_000);
+
+      const error: unknown = await provisioning.then(
+        () => undefined,
+        (rejection: unknown) => rejection,
+      );
+      expect(error).toMatchObject({
+        name: "BootTimeoutError",
+        message: expect.stringContaining(
+          "Device failed to boot: seed_two: the first boot did not finish within 300000 ms",
+        ),
+      });
+      for (const line of logged) {
+        expect((error as Error).message, `the error names the log line "${line}"`).toContain(line);
+      }
+      expect(await harness.filesystem.exists(logPath), "the log outlived the failed make").toBe(
+        false,
+      );
     });
 
     it("rejects with the signal's reason, with the emulator gone, folder and row removed, the port free and no command started after, when a caller aborts provision during the make", async () => {
@@ -1653,6 +1705,9 @@ describe("Seeds", () => {
       ]);
       await expect(restarted.seeds.listSources()).resolves.toEqual([]);
       expect(await harness.filesystem.exists(seedHome)).toBe(false);
+      const restartedArgs = restarted.runner.calls.map((call) => call.args.join(" "));
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu avd path`))).toBe(true);
+      expect(restartedArgs.some((args) => args.endsWith(`-s ${serial} emu kill`))).toBe(true);
       clock.advance(300_000);
       await failed;
 

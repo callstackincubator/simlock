@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 /** why: the paths a sandboxed worker's `xcrun` and `xcodebuild` scripts are written with (ADR 0103 §2, I17). */
 export interface JailScriptPaths {

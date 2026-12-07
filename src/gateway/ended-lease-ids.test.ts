@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { openMemoryStateDatabase } from "../auth/testing.js";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { endedLeaseIdsOwner, MemoryEndedLeaseIds, StateEndedLeaseIds } from "./ended-lease-ids.js";
 
 const RETENTION_MS = 10_000;

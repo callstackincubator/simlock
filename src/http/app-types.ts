@@ -5,14 +5,10 @@ import type { EventBus } from "../bus/index.js";
 import type { DeviceRecord } from "../core/index.js";
 import type { DispatchSession } from "../daemon/dispatch.js";
 import type { OwnerRoutedFacts } from "../daemon/owner-routed-facts.js";
-import type {
-  Clock,
-  IdGenerator,
-  LeaseSocketAccept,
-  Logger,
-  SessionConnection,
-  SessionOutcome,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { LeaseSocketAccept, SessionConnection, SessionOutcome } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { AuthEnv } from "./auth.js";
 import type { HttpDispatch } from "./dispatcher-session.js";
 import type { LeaseNoticeBuffer } from "./notices.js";

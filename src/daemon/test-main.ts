@@ -1,30 +1,22 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:net";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import {
-  FakeClock,
-  FakeDirectoryAccessReader,
-  FakeNpmCli,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeNpmCli } from "../ports/service/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { DaemonServer } from "./server.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
 
 // why: a daemon without `npm` builds the real CLI and its version check runs `npm view simlock@latest` against the registry at every start (#1885); this answers "no registry" the way a memory-filesystem rig already gets.
 export function noRegistry(): FakeNpmCli {
   return new FakeNpmCli({ view: [{ ok: false, message: "no registry in tests" }] });
 }
-
-export const runningDaemons: DaemonServer[] = [];
-
-export const temporaryDirectories: string[] = [];
 
 // why: a standalone worker serves HTTP and agent-device by default (ADR 0046), and a macOS worker checks fseventsd (ADR 0088); a test that asks for neither pins them off, and two daemons would clash on port 4701.
 export const STANDALONE_OFF = {
@@ -52,10 +44,8 @@ export async function start(
       dataDirectory: directory,
       drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
       deviceDataTables: fakeDeviceDataTables,
-      // why: on Windows the real reader would start PowerShell for every test daemon.
-      directoryAccess: new FakeDirectoryAccessReader({ user: "S-1-5-21-1-2-3-1001", entries: [] }),
+      ...hostFakes(),
       filesystem: new MemoryFilesystem(),
-      hostLoadProbe: null,
       logger,
       npm: noRegistry(),
       version: "1.2.3",
@@ -205,8 +195,7 @@ export async function startGateway(
   const clock = new FakeClock(1_000);
   const { started: daemon } = await startOnFreePort((port) =>
     startDaemon({
-      directoryAccess: fakeDirectoryAccess(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       clock,
       configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
       role: "gateway",

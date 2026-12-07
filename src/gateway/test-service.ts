@@ -1,11 +1,11 @@
 import { EventBus, type EventEnvelope } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   MemoryUplinkTransport,
-  type Logger,
   type UplinkAuthOutcome,
   type UplinkAuthResult,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { GatewayService } from "./service.js";
 import { ScriptedWorkerClient } from "./test-support.js";

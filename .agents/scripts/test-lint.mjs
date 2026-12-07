@@ -46,6 +46,14 @@
 //   identity    calls git directly with `commit`, `merge`, `cherry-pick`, `rebase`, `am` or
 //               `revert` and no `user.name`/`user.email` (or `GIT_AUTHOR_NAME`) in the call
 //
+// Four more shapes of testing rule 5 are judged on whole files, test helpers included, by the
+// ast-grep rules under `.agents/test-shapes/` (`test-shapes.mjs` runs them; its header says how a
+// finding is excused and how the list of known ones shrinks): a sleep on the real clock right
+// before an `expect`; a `freeLoopbackPort()` call, whose port is bound later; a loop that steps a
+// fake clock a fixed number of turns at a time until something settles; a test timeout above the
+// unit lane's 20 s. They read the working tree, so a run with `--head` skips them. When ast-grep
+// fails, the exit code is 2 and stderr says why.
+//
 // A pin (`*.pin.test.ts`) is skipped: only testing rule 2 binds it, and its PR deletes it
 // (delivery rule 18).
 // Strings and comments are never read as code, so a fixture in a string is no finding.
@@ -55,6 +63,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { changedFiles } from "./comments.mjs";
+import { shapeFindings } from "./test-shapes.mjs";
 
 const MESSAGES = {
   time: "a bound on real time goes in a *.timing.test.ts file or the slow lane; here drive a fake clock and assert the exact value (testing 5)",
@@ -838,9 +847,10 @@ for (const file of changedFiles({ base, head, files: files.length > 0 ? files : 
   }
 }
 const seen = new Set();
-const unique = findings
-  .map((f) => `${f.path}:${f.line}: ${MESSAGES[f.rule]}`)
-  .filter((line) => !seen.has(line) && seen.add(line));
+const unique = [
+  ...findings.map((f) => `${f.path}:${f.line}: ${MESSAGES[f.rule]}`),
+  ...(head === undefined ? shapeFindings({ base, files }) : []),
+].filter((line) => !seen.has(line) && seen.add(line));
 for (const line of unique) console.log(line);
 if (unique.length > 0) {
   console.error(`test-lint: ${unique.length} finding${unique.length === 1 ? "" : "s"}`);

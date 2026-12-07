@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import { type VirtualDriverDevice } from "../../core/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import {
-  FakeClock,
   FakeTcpPeer,
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type LoopbackHost,
+  type TcpStream,
+} from "../../ports/net/index.js";
+import {
   type ProcessResult,
   ProcessSpawnError,
   type ProcessRunner,
-  type TcpStream,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { createIosDeviceTcp } from "./device-tcp.js";
 

@@ -23,6 +23,7 @@ export type { WorkerDirectory } from "./fleet-ports.js";
 export type { WorkerDispatchTarget } from "./fleet-ports.js";
 export { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 export { FleetLeaseIndex } from "./lease-index.js";
+export { REBUILD_WINDOW_MS } from "./fleet-forwarding.js";
 export type { FleetLeaseEntry } from "./lease-index.js";
 export { createRoutingPolicy } from "./routing.js";
 // fallow-ignore-next-line unused-type -- public shape for a caller implementing its own routing policy; no current one exists outside routing.ts.

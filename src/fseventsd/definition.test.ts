@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { loadConfig, type ConfigOverrides } from "../core/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";
-import { FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { fseventsdModule } from "./index.js";
 
 async function enabledOn(

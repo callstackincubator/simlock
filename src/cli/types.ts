@@ -4,24 +4,26 @@ import type { SimlockAdminClient } from "../admin/index.js";
 import type { EventEnvelope } from "../bus/index.js";
 import type { PassthroughCommand } from "../client/index.js";
 import type { RunTool } from "../instructions/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
-  Clock,
   DaemonFlag,
   DaemonHome,
   DaemonLauncher,
-  Filesystem,
-  HttpJsonClient,
-  HttpStreamClient,
-  IpcConnector,
-  ParentWatch,
-  ProcessRunner,
   ServiceDefinition,
   ServiceManager,
-  SystemStats,
+} from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type {
+  HttpJsonClient,
+  HttpStreamClient,
   TcpListenerFactory,
   TcpStreamConnector,
   WebSocketClientConnector,
-} from "../ports/index.js";
+} from "../ports/net/index.js";
+import type { IpcConnector } from "../ports/link/index.js";
+import type { ParentWatch } from "../ports/supervision/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 
 export interface Signals {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -98,7 +100,11 @@ export interface CliEnvironment {
   ) => Promise<SimlockAdminClient>;
   readonly connectExistingAdmin: (
     resolveCredential: () => Promise<string | undefined>,
+    // why: aborting closes a connection that never finished its hello, so the process can end.
+    options?: { readonly signal?: AbortSignal },
   ) => Promise<SimlockAdminClient>;
+  /** why: only a refused or missing endpoint proves no daemon is there; `config set` then writes the file itself (ADR 0099 §1). */
+  readonly isDaemonAbsent: (error: unknown) => Promise<boolean>;
   /** why: a daemon stopping refuses connections while it still holds its socket; the endpoint going away is the proof it is gone. */
   readonly daemonEndpointPresent: () => Promise<boolean>;
   readonly adminTokenFromEnv?: string;
@@ -110,7 +116,7 @@ export interface CliEnvironment {
   readonly githubRunFromEnv?: string;
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
-  readonly readConfigFile: () => Promise<Record<string, unknown>>;
+  readonly readConfigFile: () => Promise<unknown>;
   readonly writeConfigFile: (contents: Record<string, unknown>) => Promise<void>;
   readonly validateConfig: (merged: Record<string, unknown>) => Promise<void>;
   readonly service?: CliServiceAccess;

@@ -1,4 +1,4 @@
-import type { UplinkTransportConnection } from "../ports/index.js";
+import type { UplinkTransportConnection } from "../ports/link/index.js";
 import { KIB, utf8Length } from "./envelope.js";
 
 const UNSENT_MARK = 256 * KIB;

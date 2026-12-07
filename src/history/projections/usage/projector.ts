@@ -1,5 +1,5 @@
 import type { EventEnvelope } from "../../../bus/index.js";
-import type { SqliteDatabase } from "../../../ports/index.js";
+import type { SqliteDatabase } from "../../../ports/storage/index.js";
 import type { HistoryProjectionOptions, ProjectionHandle } from "../../index.js";
 import { Ledger } from "./ledger.js";
 import { MinuteRecorder } from "./minutes.js";

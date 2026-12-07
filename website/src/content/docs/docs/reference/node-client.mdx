@@ -127,7 +127,10 @@ On `simlock/admin` only, with an admin session.
 | `runNuke({ deleteDevices?, platform? })` | `simlock nuke` | The nuke report. |
 | `forgetWarmKind({ platform, model, osVersion?, mode?, imageTag? })` | `simlock warm forget` | `{ forgotten: [{ platform, model, osVersion, mode, imageTag?, baseline? }] }`. A gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`. |
 | `getConfig({ showSecrets? })` | `simlock config` | The effective configuration. |
+| `getSettings()` | `GET /v1/settings` | `{ rows, fileProblem?, consoleUrl }`: one row per setting with its running, saved and default value and whether a change applies live or on restart. A secret row says only whether it is set. See [Read every setting over HTTP](/simlock/docs/worker/change-a-setting#read-every-setting-over-http). |
+| `setSettings({ set, unset })` | `PATCH /v1/settings`, `simlock config set` | `{ rows, fileProblem?, consoleUrl, removed }`: `getSettings()`'s answer after the write, and the retired keys it dropped. `set` maps dotted keys to values, `unset` lists keys to remove; 1 to 50 keys in all. A key that names a program is refused with `FORBIDDEN` from any client but the daemon's local socket. See [Change settings over HTTP](/simlock/docs/worker/change-a-setting#change-settings-over-http). |
 | `stopDaemon()` | `simlock daemon stop` | `{ stopping: true }`. Works across protocol versions. |
+| `restartDaemon()` | `simlock daemon restart`, `POST /v1/restart` | `{ restarting: true }`, once the daemon has launched the updater, not once it is back. Refused with `DAEMON_UPDATING` while an update runs and `BAD_REQUEST` while `config.json` does not load. |
 | `updateDaemon({ version?, force?, query? })` | `simlock update` | See [Update the daemon](#update-the-daemon). |
 | `replayEvents({ sinceTs?, beforeId?, limit?, workerId? })` | `simlock events --since` | An array of events. `limit` is 1 to 500; `beforeId` and `limit` don't go with `sinceTs`. |
 | `subscribeEvents(listener)` | `simlock events --follow` | A function that unsubscribes. |

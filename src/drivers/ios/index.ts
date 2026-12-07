@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { AppDatabaseWatch } from "./app-database.js";
 import {
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -38,7 +39,10 @@ import {
   type VirtualSpec,
   type ScreenCapture,
 } from "../../core/index.js";
-import type { Clock, Logger, ProcessRunner, ProcessTable } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -115,6 +119,11 @@ const IOS_DEFAULT_MODELS: Readonly<Partial<Record<DeviceClass, readonly string[]
 /** why: a rename is cosmetic, so a hung `simctl rename` must not hold a lease's boot for as long as other commands get. */
 const RENAME_TIMEOUT_MS = 5_000;
 
+/** why: `simctl create` and the clone of a copy's data wait the same `ios.simulator.createTimeoutMs`. */
+function createTimeoutOf(options: IosSimctlDriverOptions): number {
+  return options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS;
+}
+
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
   readonly rebootReadyBeforeGrant: boolean;
@@ -132,6 +141,7 @@ export class IosSimctlDriver implements Driver {
   readonly #catalog: SimulatorCatalog;
   readonly #components: RuntimeComponents;
   readonly #seeds: Seeds;
+  readonly #appDatabase: AppDatabaseWatch;
   readonly #deviceRoot: string;
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
@@ -157,7 +167,7 @@ export class IosSimctlDriver implements Driver {
     this.#processRunner = options.processRunner;
     this.#simctl = new Simctl({
       clock: options.clock,
-      createTimeoutMs: options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS,
+      createTimeoutMs: createTimeoutOf(options),
       deviceRoot,
       logger: options.logger,
       ownsDeviceSet: rootOptions !== undefined,
@@ -198,6 +208,11 @@ export class IosSimctlDriver implements Driver {
       simlockHome: options.simlockHome,
     });
     this.#deviceRoot = deviceRoot;
+    this.#appDatabase = new AppDatabaseWatch({
+      deviceRoot,
+      filesystem: options.filesystem,
+      logger: options.logger,
+    });
     this.#rootOptions = rootOptions;
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
@@ -224,6 +239,7 @@ export class IosSimctlDriver implements Driver {
     this.#seeds = new Seeds({
       boot: this.#boot,
       clock: options.clock,
+      createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
       database: options.database,
       deviceHub: this.#deviceHub,
@@ -442,6 +458,8 @@ export class IosSimctlDriver implements Driver {
         : undefined;
 
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
+    const databases =
+      options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
     await this.#boot.bootAndWait(
       data.udid,
       device.deviceId,
@@ -451,6 +469,7 @@ export class IosSimctlDriver implements Driver {
       jailed?.environment,
     );
     if (jailed !== undefined) await this.#verifyJailed(data.udid, jailed);
+    await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
   }
@@ -510,7 +529,7 @@ export class IosSimctlDriver implements Driver {
     const data = iosDriverData(device);
     const strays = await this.#jailBoot?.programsInFolder(data.udid);
     await this.#simctl.bestEffortShutdown(data.udid);
-    await this.#simctl.run(["delete", data.udid], COMMAND_TIMEOUT_MS);
+    await this.#simctl.delete(data.udid);
     if (strays !== undefined) this.#jailBoot?.killRunning(strays);
     await this.#forgetJail(data.udid);
     if (this.#rootOptions === undefined)
@@ -645,6 +664,7 @@ export class IosSimctlDriver implements Driver {
       ...(await this.#components.cacheAdvisories()),
       ...(await this.#catalog.slimAdvisories()),
       ...(await this.#simulatorAppAdvisories()),
+      ...this.#deviceHub.advisories(),
     ];
   }
 
@@ -701,7 +721,7 @@ export { iosRuntimeVersionFromId };
 export type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
-export { type IosDriverConfig, iosDriverConfig } from "./definition.js";
+export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
 export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";

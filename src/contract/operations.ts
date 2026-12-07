@@ -7,9 +7,12 @@ import {
   baselineSave,
   cleanupRun,
   configGet,
+  daemonRestart,
   daemonStop,
   daemonUpdate,
   doctorRun,
+  settingsGet,
+  settingsSet,
   eventsReplay,
   eventsSubscribe,
   eventsUnsubscribe,
@@ -49,6 +52,7 @@ import {
   driverPassthrough,
   leaseCancel,
   leaseGet,
+  leaseHandover,
   leaseList,
   leaseRelease,
   leaseReleaseAll,
@@ -95,6 +99,8 @@ export {
   leaseRenew,
   leaseRelease,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  leaseHandover,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   driverPassthrough,
   LEASE_FILE_NAME_PATTERN,
   EXEC_STDIN_MAX_LENGTH,
@@ -129,6 +135,12 @@ export {
   baselineRemove,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   configGet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  settingsGet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  settingsSet,
+  // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
+  daemonRestart,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
   daemonStop,
   // fallow-ignore-next-line unused-export -- consumed only through the OPERATIONS registry, not by name; still public contract surface.
@@ -235,6 +247,7 @@ export const OPERATIONS = {
   "lease.cancel": leaseCancel,
   "lease.renew": leaseRenew,
   "lease.release": leaseRelease,
+  "lease.handover": leaseHandover,
   "lease.list": leaseList,
   "lease.get": leaseGet,
   "driver.passthrough": driverPassthrough,
@@ -251,6 +264,9 @@ export const OPERATIONS = {
   "baseline.list": baselineList,
   "baseline.remove": baselineRemove,
   "config.get": configGet,
+  "settings.get": settingsGet,
+  "settings.set": settingsSet,
+  "daemon.restart": daemonRestart,
   "daemon.stop": daemonStop,
   "daemon.update": daemonUpdate,
   "events.replay": eventsReplay,

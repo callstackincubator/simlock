@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { type ModelPreferences, RuntimeMissingError, type VirtualSpec } from "../core/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { IdempotencyConflictError } from "./lease-request-book.js";

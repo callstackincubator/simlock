@@ -9,14 +9,14 @@ import {
 } from "../core/index.js";
 import {
   ExecOutputDeliveryStalledError,
-  FakeClock,
   NodeProcessRunner,
-  NodeProcessSupervisor,
   ProcessSpawnError,
   ScriptedProcessRunner,
   type ProcessRunner,
   type StreamingProcessHandle,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
 import { FakeDriver } from "../core/testing.js";
@@ -253,7 +253,7 @@ describe("Dispatcher: device.exec", () => {
     }
   });
 
-  it("answers 404 for a lease that ended, a folder that vanished before the spawn or a stdinFile deleted before the open", async () => {
+  it("answers UNKNOWN_LEASE for a lease that ended or a folder that vanished before the spawn, and UNKNOWN_FILE for a stdinFile deleted before the open", async () => {
     const ended = () =>
       Promise.reject(new LeaseFilesError("UNKNOWN_LEASE", "Unknown lease: x", { leaseId: "x" }));
     const cases: readonly [string, LeaseFilesOverride, boolean, string][] = [

@@ -3,6 +3,7 @@ import { NoCapacityError } from "./lease-acquisition-coordinator.js";
 import { IdempotencyConflictError, LeaseRequestForbiddenError } from "./lease-request-book.js";
 import { request, createHarness, flush } from "./test-lease-acquisition.js";
 import { inspectCommits } from "./test-lease-acquisition-commits.js";
+import { businessEvent } from "../test-support/events.js";
 
 // why: drives the coordinator on its own, so a test can interleave its lifecycle, queue and clock in orders the leasing surface cannot force.
 describe("LeaseAcquisitionCoordinator stored requests", () => {
@@ -15,10 +16,15 @@ describe("LeaseAcquisitionCoordinator stored requests", () => {
     });
     return async () => {
       await harness.registry.beginRelease(held.lease.id);
-      await harness.registry.transitionDevice(held.device.id, "ready", {
-        event: "device.reclaimed",
-        payload: { deviceId: held.device.id, duration: 0, strategy: "wipe" },
-      });
+      await harness.registry.transitionDevice(
+        held.device.id,
+        "ready",
+        businessEvent("device.reclaimed", {
+          deviceId: held.device.id,
+          duration: 0,
+          strategy: "wipe",
+        }),
+      );
       harness.coordinator.kick();
       await flush();
     };

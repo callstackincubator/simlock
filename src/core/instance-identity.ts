@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 
-import type { Filesystem, IdGenerator } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import { errorMessage } from "../shared/index.js";
 
 /** why: Owner-only, like the other files that hold secrets or state (`config.json`,

@@ -1,6 +1,8 @@
 import { afterEach, expect, describe, it, vi } from "vitest";
 import { ComponentInUseError, ComponentNotOwnedError, DriverCrashError } from "../../core/index.js";
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import {
@@ -31,6 +33,7 @@ import {
   seededDatabase,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -194,7 +197,7 @@ describe("IosSimctlDriver listComponents()", () => {
       const runtimeDelete = simctl("runtime", "delete", live.id);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-        { hangs: true, match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot) },
+        { hangs: true, match: copyCreate() },
         imagesListed([live]),
         defaultSetListed({}),
         { match: sourcesSimctl("shutdown", seedUdid) },

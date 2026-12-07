@@ -1,18 +1,15 @@
 import { delimiter } from "node:path";
 
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import {
-  type Clock,
   type Filesystem,
   isMissingPathError,
-  type Logger,
   type PathDetails,
-  type ProcessHandle,
-  type ProcessResult,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type TimerHandle,
-} from "../../ports/index.js";
+} from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessSupervisor } from "../../ports/supervision/index.js";
+import type { TcpProbe } from "../../ports/net/index.js";
 import {
   AGENT_DEVICE_RPC_PROTOCOL_VERSION,
   isVersionAtLeast,

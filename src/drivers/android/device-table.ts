@@ -7,7 +7,7 @@ import type {
   ObservedDevice,
   ObservedMark,
 } from "../../core/index.js";
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 import { AVDMANAGER_TIMEOUT_MS, SEED_AVD_NAME, type AdbTools } from "./adb-tools.js";
 import {
   ERASABLE_MARK_PATH,

@@ -1,14 +1,11 @@
 import { dirname, join, sep } from "node:path";
 
 import { DriverCrashError } from "../../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  IdGenerator,
-  ProcessRunner,
-  ProcessSupervisor,
-  ProcessTable,
-} from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
 import { runCommand } from "./command-run.js";
 import type { IosSimctlDriverOptions } from "./driver-options.js";
 import { descendantsOf, programsOf, rootCandidates } from "./jail-root.js";

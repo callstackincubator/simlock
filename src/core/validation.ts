@@ -35,7 +35,8 @@ export function objectValidator(shape: Record<string, Validator>): Validator {
 
     for (const [key, child] of Object.entries(object)) {
       const childPath = `${path}.${key}`;
-      const validator = shape[key];
+      // why: `Object.hasOwn`, so a key such as `__proto__` is unknown, not the inherited accessor.
+      const validator = Object.hasOwn(shape, key) ? shape[key] : undefined;
 
       if (validator === undefined) {
         warn(`Unknown config key: "${childPath}"`);

@@ -41,9 +41,14 @@ With no daemon running, `stop` prints `Daemon not running` and exits 0. It never
 To restart, for example after `simlock config set`:
 
 ```sh
-simlock daemon stop
-simlock daemon start
+simlock daemon restart
 ```
+
+```text
+Daemon restarting
+```
+
+The daemon hands the restart to the updater, which stops it and starts it again with no install. Leases are kept, as for any restart. The command returns once the daemon has answered, not once it is back: run `simlock daemon status` to see it running again. An admin can also restart it with `POST /v1/restart`, or `restartDaemon()` in the [Node client](/simlock/docs/reference/node-client). With no daemon running, `restart` prints `Daemon not running` and exits 0. It is refused while an update runs (`DAEMON_UPDATING`) and while `config.json` does not load, because the daemon would stop and not come back. A daemon that did not start again within two minutes leaves one line, `restart failed: <reason>`, in `daemon.log`; run `simlock daemon start` to see why.
 
 **Check:** `simlock daemon status` prints `Daemon: running (worker)`.
 

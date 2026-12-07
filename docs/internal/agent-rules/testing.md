@@ -81,6 +81,16 @@ here and moves into its module's test file.
    an idle machine and fails on a loaded runner. A bound on real time
    belongs in a `*.timing.test.ts` file or the slow lane, never in a unit
    or e2e assertion.
+   Four more shapes are written the same way, and the test lint fails
+   each one in a test file or a test helper (`.agents/test-shapes/`): a
+   sleep on the real clock right before an assertion (wait for the event
+   itself), a port picked with `freeLoopbackPort()` and bound later
+   (`startOnFreePort`, `withHttpDaemon`), a loop that steps a fake clock
+   a fixed number of turns at a time until something settles
+   (`advanceUntil` in `src/test-support/`), and a test timeout above the
+   unit lane's 20 s with no `why:` above it. Where the shape is right (a
+   port wanted closed, a wait that proves nothing happened), a `why:`
+   comment directly above it says so.
    Once a failure has reproduced on a base commit, it is recorded so nobody
    proves it again: an open issue labelled `flaky-test` names the test by
    file and title. A failure that matches an open `flaky-test` issue skips

@@ -1,7 +1,10 @@
 import type { Identity } from "../auth/index.js";
 import type { Platform } from "../contract/index.js";
 import type { LeaseEndParticipant } from "../leasing/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 
 /** why: the live grant a lease folder belongs to; `grantedAt` keeps two grants of one lease id apart. */
 export interface LeaseFilesGrant {
@@ -27,7 +30,8 @@ export interface LeaseFilesLimits {
 export interface LeaseFilesDeps {
   readonly filesystem: Filesystem;
   readonly dataDirectory: string;
-  readonly diskPressureThreshold: number;
+  // why: a function, so a threshold saved while the daemon runs (ADR 0099 §3) is the one the next upload meets.
+  readonly diskPressureThreshold: () => number;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly idGenerator: IdGenerator;

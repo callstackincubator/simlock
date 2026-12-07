@@ -18,6 +18,7 @@ import {
   rejected,
   figure,
 } from "./test-usage.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -26,6 +27,23 @@ afterEach(async () => {
 });
 
 describe("usage projection: request rows", () => {
+  it("lease.released with reason idle gives endReason idle, and a reason the projection does not know leaves endReason out", async () => {
+    const r = await rig();
+    r.emit("lease.requested", requested("R1"));
+    r.emit("lease.granted", granted("L1", "R1"));
+    r.at(T0 + 1_800_000);
+    r.emit("lease.released", released("L1", "idle"));
+    r.emit("lease.requested", requested("R2"));
+    r.emit("lease.granted", granted("L2", "R2"));
+    r.emit("lease.released", { ...released("L2"), reason: "from-a-newer-worker" } as never);
+
+    const rows = await rowsOf(r);
+
+    expect(row(rows, "R1")).toMatchObject({ endReason: "idle" });
+    expect(row(rows, "R2").endReason).toBeUndefined();
+    await r.history.stop();
+  });
+
   it("a request granted, held and released gives one row with requestedAt, grantedAt, source, leaseId, endedAt, heldMs and endReason explicit; an expired lease gives endReason expired", async () => {
     const r = await rig();
     r.emit("lease.requested", requested("R1"));
@@ -36,7 +54,10 @@ describe("usage projection: request rows", () => {
     r.emit("lease.requested", requested("R2"));
     r.emit("lease.granted", granted("L2", "R2"));
     r.at(T0 + 200_000);
-    r.emit("lease.expired", { deviceId: "dev-L2", leaseId: "L2", ownerId: "alice" });
+    r.emit(
+      "lease.expired",
+      eventPayload("lease.expired", { deviceId: "dev-L2", leaseId: "L2", ownerId: "alice" }),
+    );
 
     const rows = await rowsOf(r);
 
@@ -177,13 +198,16 @@ describe("usage projection: request rows", () => {
     r.at(T0 + 10_000);
     r.emit("lease.requested", requested("Q1"));
     r.at(T0 + 20_000);
-    r.emit("lease.declined", {
-      fleetRequestId: "F1",
-      reason: "no-wait",
-      requestId: "P1",
-      requestSpec: { platform: "ios" },
-      requester: "alice",
-    });
+    r.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F1",
+        reason: "no-wait",
+        requestId: "P1",
+        requestSpec: { platform: "ios" },
+        requester: "alice",
+      }),
+    );
 
     const rows = await rowsOf(r);
     const waiting = await buckets(r, { from: T0, platform: "ios", to: T0 + MIN });
@@ -204,7 +228,15 @@ describe("usage projection: request rows", () => {
 describe("usage projection: a gateway", () => {
   const dispatch = async (r: Rig, id: string, workerLeaseId: string, grantAt: number) => {
     r.at(grantAt);
-    r.emit("request.granted", { leaseId: `G-${id}`, requestId: id, worker: "w1", workerLeaseId });
+    r.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: `G-${id}`,
+        requestId: id,
+        worker: "w1",
+        workerLeaseId,
+      }),
+    );
   };
 
   it("a row takes its grant, worker and workerLeaseId from the own request.granted, ignoring relayed lease.requested, lease.queued, lease.rejected, lease.declined and an earlier relayed lease.granted; a worker-failed rejection sets the worker and a timeout one none", async () => {
@@ -326,7 +358,10 @@ describe("usage projection: a gateway", () => {
     const second = await rig({ at: T0 + 5 * MIN, directory: first.directory, fleet: true });
     second.relay("w1", "daemon.started", { configSnapshot: {}, version: "1" });
     const open = await rowsOf(second);
-    second.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    second.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+    );
     const closed = await rowsOf(second);
 
     expect(row(open, "G1").rejectedAt).toBeUndefined();

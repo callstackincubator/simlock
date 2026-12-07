@@ -1,10 +1,7 @@
 import { DriverCrashError } from "../../core/index.js";
-import {
-  isMissingPathError,
-  type Filesystem,
-  type Logger,
-  type SqliteOpener,
-} from "../../ports/index.js";
+import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { SqliteOpener } from "../../ports/storage/index.js";
 import type { SourceFile } from "./source-data.js";
 import { SWAP_OVERLAP_BYTES, namesLineage, swapLineage, type LineageSwap } from "./udid-swap.js";
 import { errorMessage } from "../../shared/index.js";
@@ -201,7 +198,7 @@ async function eachWindow(
   return false;
 }
 
-async function readRange(
+export async function readRange(
   filesystem: Filesystem,
   path: string,
   start: number,

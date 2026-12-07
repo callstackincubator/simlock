@@ -1,4 +1,4 @@
-import type { ProcessEntry } from "../../ports/index.js";
+import type { ProcessEntry } from "../../ports/supervision/index.js";
 
 /** why: the processes whose command names a simulator's folder and `launchd_sim`; only one of them can be its root, and a tenant may start more by that name. */
 export function rootCandidates(

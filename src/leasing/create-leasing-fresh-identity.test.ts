@@ -8,9 +8,18 @@ import {
   testComponentWiring,
 } from "../core/testing.js";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { createTestEngine } from "./testing.js";
-import { gibibyte, request, config, createHarness, flush } from "./test-create-leasing.js";
+import {
+  PROBE_MS,
+  gibibyte,
+  request,
+  config,
+  createHarness,
+  flush,
+} from "./test-create-leasing.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing fresh lease identity (#75)", () => {
   const freshIos = { android: "reusable", ios: "fresh" } as const;
@@ -94,7 +103,7 @@ describe("createLeasing fresh lease identity (#75)", () => {
     );
 
     harness.engine.healthMonitor.start();
-    harness.clock.advance(30_000);
+    harness.clock.advance(PROBE_MS);
     await flush();
     expect(harness.registry.snapshot.devices[0]?.recoveringSince).toBeDefined();
     open();
@@ -115,7 +124,7 @@ describe("createLeasing fresh lease identity (#75)", () => {
 
     harness.engine.healthMonitor.start();
     for (let tick = 0; tick < 3; tick += 1) {
-      harness.clock.advance(30_000);
+      harness.clock.advance(PROBE_MS);
       await flush();
     }
     await harness.engine.settle();
@@ -289,10 +298,11 @@ describe("createLeasing fresh lease identity (#75)", () => {
       provisionDuration: 0,
       spec: { ...request, physical: false },
     });
-    await crashed.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await crashed.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await crashed.createLease({
       deviceId: device.id,
       ownerId: "gone",

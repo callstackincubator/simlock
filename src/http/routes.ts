@@ -115,7 +115,7 @@ interface Declaration<
   Also extends SuccessStatus,
   Own extends Partial<Record<ErrorStatus, readonly string[]>>,
 > {
-  readonly method: "get" | "post" | "put" | "delete";
+  readonly method: "get" | "post" | "put" | "patch" | "delete";
   readonly path: Path;
   readonly tag: RouteTag;
   readonly summary: string;

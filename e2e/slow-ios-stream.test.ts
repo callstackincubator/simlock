@@ -217,7 +217,10 @@ describe.skipIf(process.platform !== "darwin")(
             capabilities: {
               stream: { bitrateKbps: 1500, enabled: true, fps: 30, maxDimension: 720 },
             },
-            warmPool: { targets: [{ count: 1, model: WARM_MODEL, platform: "ios" }] },
+            warmPool: {
+              enabled: true,
+              targets: [{ count: 1, model: WARM_MODEL, platform: "ios" }],
+            },
           },
           driver: "real",
         }));

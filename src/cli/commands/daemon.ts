@@ -1,12 +1,15 @@
 import { asDaemonRefusal, UsageError } from "../errors.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl, escapeControlLines } from "../escape.js";
+import { callRunningDaemon } from "../daemon-call.js";
 import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import type { StatusGetOutput } from "../../admin/index.js";
-import type { ServiceDefinition, ServiceManager } from "../../ports/index.js";
+import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
+
+const RESTART_LOST_MESSAGE = "The daemon did not answer in 30 s. It may still restart.";
 
 function serviceAccess(
   environment: CommandContext["environment"],
@@ -128,7 +131,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   });
   if (command === undefined || isHelp(command) || values.help) {
     environment.stdout.write(
-      "Usage: simlock daemon <start|stop|status|logs [--follow]|install|uninstall>\n",
+      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install|uninstall>\n",
     );
     return 0;
   }
@@ -208,6 +211,18 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
     else environment.stdout.write(stopped ? "Daemon stopping\n" : "Daemon not running\n");
+    return 0;
+  }
+  if (command === "restart") {
+    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) =>
+      client.restartDaemon(),
+    );
+    const status = answer === undefined ? "not-running" : "restarting";
+    if (values.json) writeResult((value) => environment.stdout.write(value), { status });
+    else
+      environment.stdout.write(
+        answer === undefined ? "Daemon not running\n" : "Daemon restarting\n",
+      );
     return 0;
   }
   if (command === "status") return daemonStatus(context, values.json === true);

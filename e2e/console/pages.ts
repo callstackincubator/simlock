@@ -192,6 +192,31 @@ async function openActionSurfaces(
   await page.unroute("**/v1/leases/*");
 }
 
+// why: a setting's dialog, and the confirm a lock-out key opens over it: Keep must give the dialog
+// back, which only a real browser's focus handling shows.
+async function openSettingSurfaces(
+  page: Page,
+  host: RunningDaemon,
+  check: (state: string) => Promise<void>,
+): Promise<void> {
+  await visit(page, host, "/settings");
+  await page.getByRole("button", { exact: true, name: "Edit http.port" }).click();
+  const edit = page.getByRole("dialog", { name: "http.port" });
+  await expect(edit).toBeVisible();
+  await settled(page);
+  await check("setting dialog");
+  await edit.getByRole("button", { name: "Save" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Change http.port?" });
+  await expect(confirm).toBeVisible();
+  await settled(page);
+  await check("lock-out confirm");
+  await confirm.getByRole("button", { name: "Keep" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(edit).toBeVisible();
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await expect(edit).toHaveCount(0);
+}
+
 async function openSearch(
   page: Page,
   host: RunningDaemon,
@@ -286,6 +311,7 @@ export async function eachState(
   await page.unrouteAll({ behavior: "wait" });
 
   await openActionSurfaces(page, host, check);
+  await openSettingSurfaces(page, host, check);
   await openSearch(page, host, check);
   await openPhoneMenu(page, host, check, viewport);
 }

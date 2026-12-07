@@ -1,13 +1,12 @@
+import { dirname } from "node:path";
+
 import { describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { FakeTcpProbe } from "../ports/net/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/index.js";
 import { AGENT_DEVICE_RPC_PROTOCOL_VERSION } from "./shared/compatibility.js";
 import { FakeAgentDevice, FakeAgentDeviceHealth } from "./testing.js";
 import { AgentDeviceSupervisor } from "./host/agent-device-supervisor.js";
@@ -29,6 +28,8 @@ import {
   granted,
   command,
   leases,
+  leaseTenant,
+  principals,
   refusal,
 } from "./test-support.js";
 import { waiting } from "./test-edge-front.js";
@@ -229,6 +230,117 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await held.promise.catch(() => undefined);
 
     await expect.poll(() => rig.fake.abortedCommands).toEqual(["snapshot"]);
+  });
+
+  it("an `open` reply, plain JSON and the progress stream the terminal CLI asks for, reaches the lease holder without its four session paths under the worker's agent-device state folder, and with every other field and progress line as agent-device sent them, a `batch` with an `open` step has its step replies cut the same way, a batch that fails after its `open` step has its partial results cut too, and any other command's reply passes with its keys", async () => {
+    const rig = await setUp();
+    await granted(rig, 1);
+    const folder = `${dirname(rig.stateDbPath)}/agent-device/sessions/${leaseTenant(principals.one, 1)}_default`;
+    const kept = { appBundleId: "com.apple.Preferences", session: "default", surface: "app" };
+    const opened = (id: unknown) => ({
+      id,
+      jsonrpc: "2.0",
+      result: {
+        data: {
+          ...kept,
+          eventLogPath: `${folder}/events.ndjson`,
+          requestLogPath: `${folder}/requests/req-1.ndjson`,
+          runnerLogPath: `${folder}/runner.log`,
+          sessionStateDir: folder,
+        },
+        ok: true,
+      },
+    });
+    const open = (meta: Record<string, unknown>) =>
+      command(
+        rig,
+        "open",
+        1,
+        {},
+        { meta: { leaseId: hex(1), ...meta }, positionals: ["Settings"] },
+      );
+
+    rig.fake.failNextCommandWithStatus(200, JSON.stringify(opened(1)));
+    const plain = await envelopeOf(await open({}));
+
+    const progress = '{"type":"progress","event":{"kind":"command","message":"opening"}}';
+    rig.fake.streamNextCommand([
+      `${progress}\n`,
+      `${JSON.stringify({ response: opened("x"), type: "response" })}\n`,
+    ]);
+    const lines = (await (await open({ requestProgress: "command" })).text()).trimEnd().split("\n");
+
+    rig.fake.failNextCommandWithStatus(200, JSON.stringify(opened(2)));
+    const other = await envelopeOf(
+      await command(rig, "snapshot", 1, {}, { meta: { leaseId: hex(1) } }),
+    );
+
+    rig.fake.failNextCommandWithStatus(
+      200,
+      JSON.stringify({
+        id: 3,
+        jsonrpc: "2.0",
+        result: {
+          data: { results: [{ data: opened(3).result.data, ok: true, step: 1 }] },
+          ok: true,
+        },
+      }),
+    );
+    const batched = await envelopeOf(
+      await command(
+        rig,
+        "batch",
+        1,
+        {},
+        {
+          flags: { batchSteps: [{ command: "open", positionals: ["Settings"] }] },
+          meta: { leaseId: hex(1) },
+        },
+      ),
+    );
+
+    rig.fake.failNextCommandWithStatus(
+      200,
+      JSON.stringify({
+        error: {
+          code: "COMMAND_FAILED",
+          data: {
+            details: {
+              partialResults: [{ data: opened(4).result.data, ok: true, step: 1 }],
+              step: 2,
+            },
+          },
+        },
+        id: 4,
+        jsonrpc: "2.0",
+      }),
+    );
+    const failed = await envelopeOf(
+      await command(
+        rig,
+        "batch",
+        1,
+        {},
+        {
+          flags: { batchSteps: [{ command: "open", positionals: ["Settings"] }] },
+          meta: { leaseId: hex(1) },
+        },
+      ),
+    );
+
+    expect(failed.error?.data).toEqual({
+      details: { partialResults: [{ data: kept, ok: true, step: 1 }], step: 2 },
+    });
+    expect(batched.result).toEqual({
+      data: { results: [{ data: kept, ok: true, step: 1 }] },
+      ok: true,
+    });
+    expect(other.result).toEqual(opened(2).result);
+    expect(plain.result).toEqual({ data: kept, ok: true });
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      JSON.parse(progress),
+      { response: { id: "x", jsonrpc: "2.0", result: { data: kept, ok: true } }, type: "response" },
+    ]);
   });
 
   it("an upload preflight answers a ticket URL under `/v1/agent-device/upload/direct/` on simlock's own origin (`https` when the request carries `x-forwarded-proto: https`), carrying the agent's own simlock token, and a `PUT` to it reaches the agent-device daemon", async () => {

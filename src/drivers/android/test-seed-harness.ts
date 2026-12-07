@@ -6,15 +6,15 @@ import {
   OWNED_ROOT_MARKER_FILE,
   type VirtualSpec,
 } from "../../core/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  MemoryFilesystem,
   ScriptedProcessRunner,
   type ProcessHandle,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
 import { recorded } from "../test-recordings.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
