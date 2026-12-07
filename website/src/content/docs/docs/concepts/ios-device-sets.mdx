@@ -56,7 +56,7 @@ Windows need `default`. With `simlock`, DeviceHub cannot see the simulators.
 
 The setting is read when the daemon starts. iOS stays off, and `simlock doctor` says why, when:
 
-- **`device-set-changed`**: simulators from the old setting are still there. Clear them before you switch; the message names any that remain, with the `xcrun simctl delete` command for each.
+- **`device-set-changed`**: simulators from the old setting are still there. When they sit in Simlock's own set (you switched to `default`), `simlock nuke --delete-devices --platform ios` deletes them while iOS is off. Otherwise set the key back and clear them before you switch. The message says which, and names any that remain, with the `xcrun simctl delete` command for each.
 - **`invalid-device-set`**: the value is not exactly `simlock` or `default`, or it clashes: `default` with `drivers.ios.deviceRoot` set, or `ios.simulator.headless: false` with `simlock`.
 
 <Aside type="caution">
