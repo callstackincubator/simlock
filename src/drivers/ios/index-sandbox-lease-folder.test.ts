@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
@@ -25,6 +26,7 @@ import {
   udid,
 } from "./test-jail.js";
 import { createDriver } from "./test-index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { driverData, simctl } from "./test-slim.js";
 
 const device = { address: udid, deviceId: udid, driverData, physical: false } as const;
@@ -64,13 +66,14 @@ describe.skipIf(process.platform === "win32")(
   () => {
     async function booted(
       afterwards: (filesystem: MemoryFilesystem) => ScriptedProcessExpectation[],
+      clock = new FakeClock(),
     ) {
       const filesystem = new MemoryFilesystem();
       await plantBootFiles(filesystem);
       const table = new FakeProcessTable();
       plantProcesses(table);
       const runner = new ScriptedProcessRunner([...bootScript(), ...afterwards(filesystem)]);
-      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+      const driver = await startSandboxed(runner, { clock, processTable: table }, filesystem);
       await driver.makeReady(device, { mode: "full", purpose: "prepare" });
       return { driver, filesystem, runner, table };
     }
@@ -117,6 +120,37 @@ describe.skipIf(process.platform === "win32")(
       ).resolves.toMatchObject({
         command: "xcrun",
       });
+    });
+
+    it("refuses an install whose grant the simulator does not acknowledge within 2 s, and does not count it as granted", async () => {
+      const clock = new FakeClock();
+      const unanswered: ScriptedProcessExpectation = {
+        match: {
+          command: join(jailDirectory, "simlock-jail"),
+          args: ["issue", "file", readClass, leaseFolder],
+        },
+        result: done("LATE\n"),
+      };
+      const { driver, filesystem } = await booted(
+        (fs) => [unanswered, issueFileCall(fs, "AGAIN")],
+        clock,
+      );
+
+      const refused = install(driver).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await advanceUntil(clock, refused, { withinMs: 4_000, stepMs: 100 });
+
+      expect(await refused).toMatchObject({
+        message:
+          "Refusing `simctl install`: the sandbox did not open the lease's folder within 2 s",
+        tool: "simctl",
+      });
+      await expect(install(driver)).resolves.toMatchObject({ command: "xcrun" });
+      expect(await filesystem.readFile(join(jailFolder, "grants"))).toBe(
+        `1 grant ${readClass} LATE\n2 grant ${readClass} AGAIN\n`,
+      );
     });
 
     it("grants once per boot of the simulator: a second install asks for nothing, and an install after a recovery boot or a boot simlock did not make grants again", async () => {
