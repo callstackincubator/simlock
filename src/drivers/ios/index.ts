@@ -498,8 +498,7 @@ export class IosSimctlDriver implements Driver {
       options.purpose === "prepare",
       jailed?.environment,
     );
-    if (jailed !== undefined) await this.#verifyJailed(data.udid, jailed);
-    if (jailed !== undefined && options.purpose === "recover") await this.#regrant(data.udid);
+    await this.#afterJailedBoot(data.udid, jailed, options.purpose);
     await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
@@ -519,6 +518,17 @@ export class IosSimctlDriver implements Driver {
         `could not grant the open tunnels of ${udid} again: ${errorMessage(error)}`,
       );
     }
+  }
+
+  /** why: a sandboxed boot is checked at once, and only a recovery boot gives its tunnels their grants back: a preparation boot has none open. */
+  async #afterJailedBoot(
+    udid: string,
+    jailed: JailedBoot | undefined,
+    purpose: "prepare" | "recover",
+  ): Promise<void> {
+    if (jailed === undefined) return;
+    await this.#verifyJailed(udid, jailed);
+    if (purpose === "recover") await this.#regrant(udid);
   }
 
   /** why: a simulator the sandbox did not take is shut down before the boot fails, so no booted simulator is left without it (ADR 0103 §2). */
