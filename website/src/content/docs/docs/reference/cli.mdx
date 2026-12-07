@@ -643,6 +643,8 @@ simlock nuke [--delete-devices] [--platform <ios|android>] [--yes]
 | `--platform` | Reset one platform, `ios` or `android`: end its leases, stop its devices, and make the warm pool forget its kinds; with `--delete-devices` it also deletes its devices, seeds and baselines. The other platform is left as it is. Any other value is a usage error. | Both platforms |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
 
+It prints one JSON line with four fields: `deletedDevices`, the ids of the devices it deleted; `releasedLeaseIds`, the leases it ended; `removedBaselines`, the names of the baselines it deleted; and `deletedSeeds`, the ids of the seeds it deleted. The last two stay empty without `--delete-devices`. A seed is never in `deletedDevices`, so read `deletedSeeds` to see which seeds went.
+
 A gateway refuses `nuke` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2).
 
 ## simlock seed
