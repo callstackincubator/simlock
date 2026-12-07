@@ -101,6 +101,8 @@ export {
 } from "./passthrough-rules.js";
 
 const DEFAULT_BOOT_TIMEOUT_MS = 300_000;
+// why: how long a lease waits for a ready emulator to answer adb before its grant (#2112); an emulator that dropped off adb is announced again and answers in seconds, so the boot timeout would only stall the request.
+const CONFIRM_TIMEOUT_MS = 20_000;
 // why: the reclaim estimates below price the two strategies `virtualReclaimStrategy` still names; the Android driver
 // reclaims no virtual device (a released one is deleted), so they were measured on an M3 Pro against Pixel 8 / API 35
 // when it did: 2.4-5.1s for the snapshot strategy.
@@ -172,6 +174,8 @@ type AndroidTargetFor = (
 
 export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
+  /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
+  readonly confirmReadyBeforeGrant = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
   readonly #adbServerPort: number;
@@ -641,9 +645,17 @@ export class AndroidDriver implements Driver {
     const data = this.#adbTools.dataFor(device);
     return this.#deviceTable.withLock(this.#adbTools.avdFolder(data), async () => {
       const state = this.#deviceTable.get(data);
-      if (state.handle !== undefined) {
+      const confirming = options?.purpose === "confirm";
+      // why: a ready emulator the driver holds no process for (after a daemon restart) is only probed and announced again, never started a second time.
+      if (state.handle !== undefined || confirming) {
         const running = this.#consolePorts.onReservedPort(data, state);
-        await this.#emulator.waitForReadiness(running, this.#clock.now());
+        await this.#emulator.waitForReadiness(
+          running,
+          this.#clock.now(),
+          undefined,
+          undefined,
+          confirming ? CONFIRM_TIMEOUT_MS : undefined,
+        );
         // why: The device was already running (or booting) under this driver instance, so its mark
         // can't have gone stale. Re-mark anyway: this is the
         // single readiness transition that lets a caller re-lease an already-ready device

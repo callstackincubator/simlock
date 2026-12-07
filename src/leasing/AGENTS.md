@@ -30,6 +30,7 @@ The queue:
 - A request naming a baseline attempts no download.
 - A request with `except` (ADR 0066) boots with the list. A ready warm device is shut down and prepared again under its `boot` claim, with no capacity reservation (plan `reboot-ready`, `ManagedDeviceLifecycle.rebootForLease`), except that at `new-devices-paused` the request waits `memory-pressure` instead; the grant is `booted`.
 - A driver requiring a reboot before grant sends ready virtual devices through the same claimed reboot path.
+- A driver with `confirmReadyBeforeGrant` (Android: adb never re-attaches an emulator it dropped, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again.
 - A slim baseline's `except` names go to `driver.resolveSpec` too, so an unknown name is `BAD_REQUEST`; a full baseline refuses `except`.
 
 Ending a lease:

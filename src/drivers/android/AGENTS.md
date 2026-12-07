@@ -40,6 +40,7 @@ Boot:
 - `-grpc` always goes with `-port` (else no gRPC endpoint and no `avd/running` file), so a console port claims three ports: itself, the adb port above it and the gRPC port (`GRPC_PORT_OFFSET`).
 - `-crash-report-mode never` (a stale dump opens a boot-blocking dialog) is passed only when `emulator -help` lists it: 36.1.9 exits on it (#1297). It deletes the dumps in the database the emulator reads, so `ANDROID_EMU_CRASH_REPORTING_DATABASE` names a file in the root.
 - `-feature -WiFiPacketStream` is on every launch (#1586): copies share their seed's Wi-Fi MAC, so on netsim's one Wi-Fi network all but one are dropped. A seed made without it is stale.
+- `makeReady` with purpose `confirm` (a lease's check of a ready emulator before the grant, #2112) only probes: it announces the serial to adb again when it does not answer, starts no emulator even when the driver holds no process for it, and gives up with `BootTimeoutError` after 20 s.
 - Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer, since after a snapshot load the boot properties pass before `pm` does.
 - `android.emulator.cores` goes into `config.ini`, never `-cores`: a snapshot does not load under another count.
 - No slim: `resolveSpec` ignores `mode`.
