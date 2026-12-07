@@ -43,6 +43,7 @@ export class JailGrants {
   readonly #options: JailGrantsOptions;
   // why: two lines appended at once would take one number; each append reads the file's last number and writes the next after the one before it.
   #appending: Promise<unknown> = Promise.resolve();
+  readonly #open = new Map<string, Set<number>>();
 
   constructor(options: JailGrantsOptions) {
     this.#options = options;
@@ -68,12 +69,28 @@ export class JailGrants {
       (number) => `${String(number)} grant ${loopback} ${token}`,
     );
     await this.#acknowledged(udid, line);
+    this.#opened(udid).add(port);
   }
 
   /** why: closes the port again; nothing waits, because a release that is late only leaves a port open for the lease's own simulator. */
   async releasePort(udid: string, port: number): Promise<void> {
     const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+    this.#opened(udid).delete(port);
     await this.#append(udid, (number) => `${String(number)} release ${loopback}`);
+  }
+
+  /** why: a simulator that booted again has an empty grants file and a new root `launchd_sim`, so each port its tunnels hold open is granted once more, bound to the new root. */
+  async reissue(udid: string): Promise<void> {
+    for (const port of this.#opened(udid)) await this.grantPort(udid, port);
+  }
+
+  #opened(udid: string): Set<number> {
+    let ports = this.#open.get(udid);
+    if (ports === undefined) {
+      ports = new Set();
+      this.#open.set(udid, ports);
+    }
+    return ports;
   }
 
   /** why: a crash leaves the lines of the tunnels it ended, and a daemon that starts again holds no tunnel, so every port grant still in a simulator's file is released; a lease-folder grant is another task's and stays. */

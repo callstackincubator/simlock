@@ -481,8 +481,20 @@ export class IosSimctlDriver implements Driver {
       jailed?.environment,
     );
     if (jailed !== undefined) await this.#verifyJailed(data.udid, jailed);
+    if (jailed !== undefined && options.purpose === "recover") await this.#regrant(data.udid);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: the tunnels a lease holds open outlive its simulator's boot, so the grants come back after the boot; a grant the library does not apply costs that tunnel its port and is logged, not the boot. */
+  async #regrant(udid: string): Promise<void> {
+    try {
+      await this.#jailGrants?.reissue(udid);
+    } catch (error: unknown) {
+      this.#logger?.warn(
+        `could not grant the open tunnels of ${udid} again: ${errorMessage(error)}`,
+      );
+    }
   }
 
   /** why: a simulator the sandbox did not take is shut down before the boot fails, so no booted simulator is left without it (ADR 0103 §2). */

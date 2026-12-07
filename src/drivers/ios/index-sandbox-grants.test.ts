@@ -13,9 +13,14 @@ import {
 } from "../../ports/index.js";
 import {
   bootScript,
+  catalogListed,
+  checkCall,
+  deviceFolder,
   done,
   jailDirectory,
   jailFolder,
+  launchdProgram,
+  lsofCalls,
   plantBootFiles,
   plantJailFiles,
   plantProcesses,
@@ -23,10 +28,18 @@ import {
   startSandboxed,
   udid,
 } from "./test-jail.js";
-import { driverData } from "./test-slim.js";
+import { driverData, simctl } from "./test-slim.js";
 
 const loopback = (port: number) => `com.simlock.loopback.${udid}.${String(port)}`;
 const device = { address: udid, deviceId: udid, driverData, physical: false } as const;
+const listed = {
+  match: simctl("list", "-j", "devices"),
+  result: done(
+    JSON.stringify({
+      devices: { [driverData.runtimeId]: [{ name: "one", state: "Booted", udid }] },
+    }),
+  ),
+};
 const recover = { mode: "full", purpose: "recover" } as const;
 
 // why: the jail's `issue` as the daemon runs it, and the library in the simulator answering at once by writing the acknowledgement the driver reads.
@@ -110,4 +123,99 @@ describe("a sandboxed worker's port grants (ADR 0103 section 3a)", () => {
     );
     await first?.close();
   });
+
+  // why: a boot simlock did not make (`launchctl reboot` from inside the simulator, agent-device's own boot) gives the simulator a new root `launchd_sim`; the health monitor's next `listManaged` is where the driver finds it.
+  function rootsAt(...pids: readonly number[]) {
+    return pids.map((pid) => ({
+      command: `${launchdProgram} ${join(deviceFolder, "data/var/run/launchd_bootstrap.plist")}`,
+      cpuSeconds: 0,
+      pid,
+      ppid: 1,
+    }));
+  }
+
+  async function booted(
+    open: boolean,
+    afterwards: (filesystem: MemoryFilesystem) => readonly ScriptedProcessExpectation[],
+  ) {
+    const filesystem = new MemoryFilesystem();
+    await plantBootFiles(filesystem);
+    const table = new FakeProcessTable();
+    plantProcesses(table);
+    const runner = new ScriptedProcessRunner([
+      ...bootScript(),
+      ...(open ? [issueCall(filesystem, 8081, 500, "FIRST")] : []),
+      ...afterwards(filesystem),
+    ]);
+    const driver = await startSandboxed(
+      runner,
+      {
+        processTable: table,
+        tcpListener: new FakeTcpListenerFactory(),
+        tcpProbe: new FakeTcpProbe(),
+        tcpStreamConnector: new FakeTcpStreamConnector(),
+      },
+      filesystem,
+    );
+    await driver.makeReady(device, { mode: "full", purpose: "prepare" });
+    if (open) await driver.deviceTcp?.reverse(device, 8081, new AbortController().signal);
+    const restart = (pid: number) =>
+      table.set([
+        ...rootsAt(pid),
+        { command: "/System/backboardd", cpuSeconds: 0, pid: pid + 1, ppid: pid },
+      ]);
+    return { driver, filesystem, restart };
+  }
+
+  const tick = (pid: number, check = checkCall(0, "", pid, pid + 1)) => [
+    listed,
+    catalogListed(),
+    lsofCalls(pid),
+    check,
+  ];
+
+  it("when listManaged finds a new root launchd_sim that passes the check, it records its pid and grants each open reverse tunnel again, once", async () => {
+    const world = await booted(true, (filesystem) => [
+      ...tick(500, checkCall()),
+      ...tick(510),
+      issueCall(filesystem, 8081, 510, "NEW"),
+      ...tick(510),
+    ]);
+    const grants = () => world.filesystem.readFile(join(jailFolder, "grants"));
+    const before = await grants();
+
+    await world.driver.listManaged();
+    expect(await grants()).toBe(before);
+    expect(world.driver.jailRootPid(udid)).toBe(500);
+
+    world.restart(510);
+    await world.driver.listManaged();
+    expect(world.driver.jailRootPid(udid)).toBe(510);
+    expect(await grants()).toBe(`${before}2 grant ${loopback(8081)} NEW\n`);
+
+    await world.driver.listManaged();
+    expect(await grants()).toBe(`${before}2 grant ${loopback(8081)} NEW\n`);
+  });
+
+  it.each([
+    {
+      name: "its check fails",
+      open: true,
+      check: checkCall(1, "simlock-jail: not sandboxed: 511\n", 510, 511),
+      pid: 500,
+    },
+    { name: "no tunnel is open", open: false, check: checkCall(0, "", 510, 511), pid: 510 },
+  ])(
+    "a new root launchd_sim whose $name: no grant line, and a failed check keeps the old pid",
+    async ({ check, open, pid }) => {
+      const world = await booted(open, () => tick(510, check));
+      const before = await world.filesystem.readFile(join(jailFolder, "grants"));
+
+      world.restart(510);
+      await world.driver.listManaged();
+
+      expect(await world.filesystem.readFile(join(jailFolder, "grants"))).toBe(before);
+      expect(world.driver.jailRootPid(udid)).toBe(pid);
+    },
+  );
 });
