@@ -1,3 +1,5 @@
+import { dirname } from "node:path";
+
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
@@ -26,6 +28,8 @@ import {
   granted,
   command,
   leases,
+  leaseTenant,
+  principals,
   refusal,
 } from "./test-support.js";
 import { waiting } from "./test-edge-front.js";
@@ -226,6 +230,139 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await held.promise.catch(() => undefined);
 
     await expect.poll(() => rig.fake.abortedCommands).toEqual(["snapshot"]);
+  });
+
+  it("a `session list` reply, a `record` start reply, a `record` stop reply in the progress stream the terminal CLI asks for, and a failed command's error reach the lease holder without the paths under the worker's agent-device state folder that agent-device puts in them, and with every other field, the client's own `outPath` and the progress line as agent-device sent them", async () => {
+    const rig = await setUp();
+    await granted(rig, 1);
+    const sessions = `${dirname(rig.stateDbPath)}/agent-device/sessions`;
+    const folder = `${sessions}/${leaseTenant(principals.one, 1)}_default`;
+    const reply = (id: unknown, data: Record<string, unknown>) =>
+      JSON.stringify({ id, jsonrpc: "2.0", result: { data, ok: true } });
+
+    rig.fake.failNextCommandWithStatus(
+      200,
+      reply(1, {
+        sessions: [
+          {
+            name: "default",
+            platform: "ios",
+            runnerLogPath: `${sessions}/tok_5f_one_default/runner.log`,
+            sessionStateDir: `${sessions}/tok_5f_one_default`,
+          },
+          {
+            name: "second",
+            platform: "android",
+            runnerLogPath: `${sessions}/tok_5f_one_second/runner.log`,
+            sessionStateDir: `${sessions}/tok_5f_one_second`,
+          },
+        ],
+      }),
+    );
+    const listed = await envelopeOf(
+      await command(rig, "session", undefined, {}, { positionals: ["list"] }),
+    );
+
+    const clientPath = "/Users/agent/project/recording.mp4";
+    const startKept = {
+      outPath: clientPath,
+      recording: "started",
+      recordingBackend: "simctl",
+      recordingScope: "device",
+      showTouches: false,
+    };
+    rig.fake.failNextCommandWithStatus(200, reply(2, { ...startKept, sessionStateDir: folder }));
+    const started = await envelopeOf(
+      await command(
+        rig,
+        "record",
+        1,
+        {},
+        {
+          meta: { clientArtifactPaths: { outPath: clientPath }, leaseId: hex(1) },
+          positionals: ["start"],
+        },
+      ),
+    );
+
+    const stopKept = {
+      artifacts: [
+        {
+          artifactId: "art-1",
+          artifactType: "screen-recording",
+          field: "outPath",
+          fileName: "recording.mp4",
+          localPath: clientPath,
+        },
+      ],
+      durationMs: 1200,
+      recording: "stopped",
+      recordingBackend: "simctl",
+    };
+    const progress = '{"type":"progress","event":{"kind":"command","message":"stopping"}}';
+    rig.fake.streamNextCommand([
+      `${progress}\n`,
+      `${JSON.stringify({
+        response: JSON.parse(
+          reply("x", {
+            ...stopKept,
+            outPath: `${folder}/recording-1.mp4`,
+            telemetryPath: `${folder}/recording-1.gesture-telemetry.json`,
+          }),
+        ) as unknown,
+        type: "response",
+      })}\n`,
+    ]);
+    const stopped = await command(
+      rig,
+      "record",
+      1,
+      {},
+      { meta: { leaseId: hex(1), requestProgress: "command" }, positionals: ["stop"] },
+    );
+    const lines = (await stopped.text()).trimEnd().split("\n");
+
+    const errorKept = {
+      code: "COMMAND_FAILED",
+      details: { reason: "app_not_running" },
+      diagnosticId: "diag-1",
+      hint: "Read the diagnostics log for the failing step.",
+      message: "tap failed",
+    };
+    rig.fake.failNextCommandWithStatus(
+      500,
+      JSON.stringify({
+        error: {
+          code: -32000,
+          data: { ...errorKept, logPath: `${folder}/requests/req-9.ndjson` },
+          message: "tap failed",
+        },
+        id: 4,
+        jsonrpc: "2.0",
+      }),
+    );
+    const failed = await envelopeOf(
+      await command(rig, "click", 1, {}, { meta: { leaseId: hex(1) }, positionals: ["@e1"] }),
+    );
+
+    expect(listed.result).toEqual({
+      data: {
+        sessions: [
+          { name: "default", platform: "ios" },
+          { name: "second", platform: "android" },
+        ],
+      },
+      ok: true,
+    });
+    expect(started.result).toEqual({ data: startKept, ok: true });
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual([
+      JSON.parse(progress),
+      {
+        response: { id: "x", jsonrpc: "2.0", result: { data: stopKept, ok: true } },
+        type: "response",
+      },
+    ]);
+    expect(failed.error?.data).toEqual(errorKept);
   });
 
   it("an upload preflight answers a ticket URL under `/v1/agent-device/upload/direct/` on simlock's own origin (`https` when the request carries `x-forwarded-proto: https`), carrying the agent's own simlock token, and a `PUT` to it reaches the agent-device daemon", async () => {
