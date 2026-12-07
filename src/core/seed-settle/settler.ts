@@ -63,6 +63,7 @@ interface Target {
 }
 
 interface Running {
+  readonly platform: Platform;
   readonly controller: AbortController;
   abortReason?: AbortReason;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
@@ -137,11 +138,14 @@ class SeedSettlerImpl implements SeedSettler {
     await this.#running?.done;
   }
 
-  async holdWhile<Result>(work: () => Promise<Result>): Promise<Result> {
+  async holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result> {
     this.#holds += 1;
     try {
-      this.#abort("nuke");
-      await this.#running?.done;
+      const running = this.#running;
+      if (running !== undefined && (platform === undefined || running.platform === platform)) {
+        this.#abort("nuke");
+        await running.done;
+      }
       return await work();
     } finally {
       this.#holds -= 1;
@@ -485,7 +489,11 @@ class SeedSettlerImpl implements SeedSettler {
       held.release();
       return false;
     }
-    const running: Running = { controller: new AbortController(), done: Promise.resolve() };
+    const running: Running = {
+      platform: target.platform,
+      controller: new AbortController(),
+      done: Promise.resolve(),
+    };
     this.#running = running;
     running.done = this.#execute(target, running, held);
     return true;
