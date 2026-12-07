@@ -118,14 +118,16 @@ describe("NukeService", () => {
     driver.setSources([seed, baseline, orphan]);
     const harness = createHarness([], () => undefined, [driver]);
 
-    await harness.service.nuke(false);
+    const plain = await harness.service.nuke(false);
+    expect(plain.deletedSeeds).toEqual([]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual([
       "seed-1",
       "base-1",
       "orphan-1",
     ]);
 
-    await harness.service.nuke(true);
+    const full = await harness.service.nuke(true);
+    expect(full.deletedSeeds).toEqual(["seed-1"]);
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
   });
 
@@ -142,6 +144,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: ["seed-other"],
     });
 
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
@@ -158,6 +161,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: ["checkout"],
+      deletedSeeds: [],
     });
     expect(harness.calls.at(-1)).toBe("maintenance:end");
   });
@@ -168,6 +172,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     expect(harness.calls).toEqual([
@@ -343,6 +348,7 @@ describe("NukeService", () => {
     await expect(harness.service.nuke(false)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
     expect(harness.calls).toEqual([
       "maintenance:begin",
@@ -460,6 +466,7 @@ describe("NukeService", () => {
     await expect(service.nuke(true)).resolves.toEqual({
       releasedLeaseIds: [],
       removedBaselines: [],
+      deletedSeeds: [],
     });
 
     const stateOf = (deviceId: string) =>

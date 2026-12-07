@@ -39,6 +39,7 @@ export interface NukeDeviceLifecycle {
 export interface NukeReport {
   readonly releasedLeaseIds: readonly string[];
   readonly removedBaselines: readonly string[];
+  readonly deletedSeeds: readonly string[];
 }
 
 export interface NukeServiceOptions {
@@ -124,7 +125,7 @@ export class NukeService implements NukeExecutor {
       if (deleteDevices) await this.#destroySeeds(platform);
       const removedBaselines = deleteDevices ? await this.#removeBaselines(platform) : [];
 
-      return { releasedLeaseIds, removedBaselines };
+      return { releasedLeaseIds, removedBaselines, deletedSeeds: [] };
     } finally {
       try {
         if (releaseMaintenanceStarted) await this.options.leases.endMaintenance();
