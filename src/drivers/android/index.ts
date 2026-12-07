@@ -175,6 +175,7 @@ type AndroidTargetFor = (
 export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   readonly confirmReadyBeforeGrant = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;

@@ -248,6 +248,7 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
