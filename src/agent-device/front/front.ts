@@ -29,6 +29,7 @@ import { attach, attachedEntry } from "./attach.js";
 import { relay, simlockIdOf, type FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
+import { withoutWorkerPaths } from "./worker-paths.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
@@ -282,6 +283,13 @@ function closesSession(read: RpcRequest): boolean {
   );
 }
 
+function isOpenCall(read: RpcRequest): boolean {
+  return (
+    methodName(read.method) === "command" &&
+    commandName(asRecord(read.params)?.["command"]) === "open"
+  );
+}
+
 function isDevicesCall(read: RpcRequest): boolean {
   return (
     methodName(read.method) === "command" &&
@@ -311,7 +319,8 @@ async function forwardCommand(
     });
   }
   const response = await passThrough(context, request, identity, read, leaseId);
-  return isDevices ? filterDevices(context, identity, response, read) : response;
+  if (isDevices) return filterDevices(context, identity, response, read);
+  return isOpenCall(read) ? withoutWorkerPaths(response) : response;
 }
 
 // why: a 5xx from agent-device reaches the CLI as it is, so the reason is only in the body; a copy is read in the background and cut short, so the stream the CLI waits on is not held.
