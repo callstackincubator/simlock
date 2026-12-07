@@ -3,7 +3,7 @@ import type { Clock, Filesystem, Logger } from "../../ports/index.js";
 import type { CapacityCoordinator } from "../capacity/index.js";
 import type { ComponentInstaller } from "../component-installer.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { Platform, VirtualDevice, VirtualSpec } from "../domain.js";
 import type { Driver } from "../driver.js";
 import type { SerializedDecision } from "../serialized-decision.js";
 
@@ -46,8 +46,8 @@ export interface SeedSettler {
   /** why: starts no settle from now on and refuses new operator calls; the running settle goes on until `stop`. */
   beginStop(): void;
   stop(): Promise<void>;
-  /** why: nuke runs inside it: a running settle is aborted and awaited first, and none starts until `work` ends. */
-  holdWhile<Result>(work: () => Promise<Result>): Promise<Result>;
+  /** why: nuke runs inside it: a running settle of `platform` (any, when undefined) is aborted and awaited first, one of another platform goes on, and none starts until `work` ends. */
+  holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result>;
   settle(
     spec: VirtualSpec,
     options: { readonly onProgress: (progress: SeedSettleProgress) => void },

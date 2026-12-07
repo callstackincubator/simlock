@@ -84,7 +84,10 @@ export class NukeService implements NukeExecutor {
     });
     await previous;
     try {
-      return await this.options.seedSettler.holdWhile(() => this.#runNuke(deleteDevices, platform));
+      return await this.options.seedSettler.holdWhile(
+        () => this.#runNuke(deleteDevices, platform),
+        platform,
+      );
     } finally {
       release();
     }
