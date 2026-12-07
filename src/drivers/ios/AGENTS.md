@@ -48,9 +48,9 @@ Physical, passthrough, screen:
 
 Tunnels (`device-tcp.ts`):
 
-- A simulator has no network of its own: its sockets are the worker's. Unsandboxed, a listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`.
-- On a sandboxed worker (ADR 0103) the lease's processes are those under its root `launchd_sim`, by parent chain, never by environment: a forward dials only such a listener, and a `reverse` hands on only a connection opened by one.
-- On a sandboxed worker `reverse` opens only `ios.sandbox.reversePorts` (`TUNNEL_PORT_NOT_ALLOWED`), after the jail library acknowledges the grant (`jail-grants.ts`). A start releases the grants a crash left; a recovery boot, or a root `launchd_sim` simlock did not boot, grants the open tunnels again.
+- A simulator has no network of its own: its sockets are the worker's. Unsandboxed, a listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`, checked on every connection; sandboxed, ADR 0103 §3a.
+- `reverse` listens on the device port itself on both loopbacks, and is refused `TUNNEL_PORT_IN_USE` when anything answers on either, a wildcard listener included.
+- No rule sits on a simulator: `sweep` does nothing, and a `reverse`'s `close` sets `holdsDeviceRule: false`, so a lease end with an aborted signal runs it.
 
 ## Known gaps
 
