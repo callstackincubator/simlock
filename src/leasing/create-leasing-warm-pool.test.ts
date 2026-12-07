@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CleanupReaper, DriverCrashError } from "../core/index.js";
+import { ProvisionFailedError } from "./index.js";
 import { FakeDriver, testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
@@ -115,6 +116,31 @@ describe("createLeasing warm pool", () => {
       .filter((call) => call.operation === "destroy")
       .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
     expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
+  });
+
+  it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
+    const harness = await createHarness({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 1,
+      },
+      driver: new FakeDriver({
+        availableOsVersions: ["36"],
+        clock: new FakeClock(1_000),
+        platform: "android",
+      }),
+    });
+    await seedReady(harness, androidSpec);
+    const record = vi
+      .spyOn(harness.registry, "recordRebootedDevice")
+      .mockRejectedValue(new Error("state.db is read-only"));
+
+    await expect(
+      harness.engine.request(androidRequest, { ownerId: "a", requesterId: "a" }),
+    ).rejects.toBeInstanceOf(ProvisionFailedError);
+
+    expect(record).toHaveBeenCalledTimes(2);
   });
 
   it("shuts down one of three ready devices with initiator warm-pool after daemon.started when maxRunning is 2", async () => {

@@ -529,23 +529,28 @@ export class AcquisitionWorkflow {
         "reboot",
         error,
       );
-      await this.destroyFailedBoot(waiter, device, "shutdown");
-      // why: a confirmation that fails provisioned nothing for the request, and each failure retires one device, so the plans end; only a reboot counts toward `PROVISION_FAILED` (ADR 0066 §3).
-      await (restart ? this.countFailure(waiter, error) : this.planAgain(waiter));
+      const retired = await this.destroyFailedBoot(waiter, device, "shutdown");
+      // why: a confirmation that fails provisioned nothing for the request, and each failure that retires its device ends the plans, so it does not count toward `PROVISION_FAILED`; a reboot counts (ADR 0066 §3), and so does a confirmation whose device stayed `ready` (a failed registry write), which would be confirmed again forever.
+      await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
     await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
   }
 
-  /** why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below). */
+  /**
+   * why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below).
+   * `false` when it was neither: `destroy` answers `undefined` for a record that is no longer in a destroyable state.
+   */
   async destroyFailedBoot(
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     state: VirtualDevice["state"],
-  ): Promise<void> {
+  ): Promise<boolean> {
     let destroyed = true;
+    let retired = false;
     try {
-      await this.options.lifecycle.destroy(device, "lease-engine", "cleanup");
+      retired =
+        (await this.options.lifecycle.destroy(device, "lease-engine", "cleanup")) !== undefined;
     } catch (destroyError: unknown) {
       this.options.outcomes.logFailure(
         "destroying a device that failed to boot failed",
@@ -566,6 +571,7 @@ export class AcquisitionWorkflow {
           device.id,
           state,
         );
+        retired = quarantined;
         if (!quarantined) {
           this.options.log.warn(
             "a device that failed to be destroyed was not quarantined: something else owns it now",
@@ -582,6 +588,7 @@ export class AcquisitionWorkflow {
         );
       }
     }
+    return retired;
   }
 
   async planAgain(waiter: AcquisitionWaiter): Promise<void> {
