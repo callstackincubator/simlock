@@ -428,7 +428,8 @@ async function untilGranted(
   }
 }
 
-describe("iOS deviceTcp sandboxed reverse", () => {
+// why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
+describe.skipIf(process.platform === "win32")("iOS deviceTcp sandboxed reverse", () => {
   it("opens a listed port after the jail acknowledges its grant, and releases it on close", async () => {
     const listeners = new FakeTcpListenerFactory();
     const { clock, filesystem, reverse, runner } = setup(
@@ -666,7 +667,8 @@ function connectionOf(clientPid: number, address: string, port: number): Process
   );
 }
 
-describe("iOS deviceTcp sandboxed connections", () => {
+// why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
+describe.skipIf(process.platform === "win32")("iOS deviceTcp sandboxed connections", () => {
   it("hands a reverse connection on only from a process under the lease's root launchd_sim", async () => {
     const simulatorTree: [number, number][] = [
       [ROOT_PID, 1],

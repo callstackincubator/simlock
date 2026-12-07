@@ -132,7 +132,10 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     await expect(read("ack", 3)).resolves.toBe("12\n");
     await expect(read("ack", 2)).resolves.toBeUndefined();
     await expect(read("gone", 32)).resolves.toBeUndefined();
-    await expect(read("linked", 32)).resolves.toBeUndefined();
+    // why: Windows has no `O_NOFOLLOW`, so the adapter follows a link there; a sandboxed macOS simulator is the only writer of these files.
+    if (process.platform !== "win32") {
+      await expect(read("linked", 32)).resolves.toBeUndefined();
+    }
     await expect(read("folder", 32)).resolves.toBeUndefined();
   });
 

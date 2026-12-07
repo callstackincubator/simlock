@@ -229,9 +229,17 @@ describe.skipIf(
         expect(await ask("kill", lookalikePid, "9"), "a kill of the lookalike").toBe("sent");
         await waiting;
 
-        await simctlInSet(deviceSet, ["spawn", udid, "/bin/launchctl", "reboot", "system"]).catch(
-          () => undefined,
+        const refusal = await simctlInSet(deviceSet, [
+          "spawn",
+          udid,
+          "/bin/launchctl",
+          "reboot",
+          "system",
+        ]).then(
+          () => "accepted",
+          (error: Error & { stderr?: string }) => `${error.message}\n${error.stderr ?? ""}`,
         );
+        expect(refusal, "the app's launchctl reboot").toContain("Input/output error");
         expect(
           await rootLaunchd(udid),
           "the root launchd_sim after the app's launchctl reboot",
