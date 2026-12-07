@@ -80,5 +80,5 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 ## Known gaps
 
 - **A call on a phone lease drops the client's instance pins too.**
-- **Only an `open`, or a `batch` with an `open` step, has its reply cut of worker paths** (#2190): other replies keep theirs.
+- **Only `open` and a batch with one are cut of worker paths** (#2190): others keep theirs.
 - **Calls that name no lease share the token's tenant**: `session list` and an upload with no lease header see every run's leftovers.
