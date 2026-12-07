@@ -224,7 +224,14 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
     const udid = udidOf(device);
     const listeners = await listenersOn(devicePort);
     const leasePids = new Set<number>();
-    for (const { pid } of listeners) if (await holdsUdid(pid, udid)) leasePids.add(pid);
+    const root = options.sandbox?.rootPid(udid);
+    for (const { pid } of listeners) {
+      const owned =
+        options.sandbox === undefined
+          ? await holdsUdid(pid, udid)
+          : root !== undefined && (await underRoot([pid], root));
+      if (owned) leasePids.add(pid);
+    }
     for (const host of dialAddresses(listeners, leasePids)) {
       try {
         return await options.connector.connect(devicePort, CONNECT_TIMEOUT_MS, host);
