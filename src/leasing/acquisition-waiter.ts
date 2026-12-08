@@ -1,6 +1,7 @@
 import { type EventMap } from "../bus/index.js";
 import {
   type DeviceClass,
+  type Driver,
   type DeviceRequirement,
   type LeaseTiming,
   type VirtualSpec,
@@ -50,9 +51,14 @@ export const noTiming: LeaseTiming = {
   estimatedReadyMs: 0,
 };
 
-/** why: only an `except` list sends a ready device through the claimed reboot; every other ready device is granted as it is. */
-export function rebootsBeforeGrant(waiter: AcquisitionWaiter): boolean {
-  return exceptOption(waiter).except !== undefined;
+/** why: an `except` list, or a need the worker turns off (ADR 0105 §4), sends a ready device through the claimed reboot; every other ready device is granted as it is. */
+export function rebootsBeforeGrant(
+  waiter: AcquisitionWaiter,
+  driver: Pick<Driver, "slimTurnsOff">,
+): boolean {
+  if (exceptOption(waiter).except !== undefined) return true;
+  const { needs } = needsOption(waiter);
+  return needs !== undefined && driver.slimTurnsOff?.(needs) === true;
 }
 
 /** why: a request's `except` reaches the driver and the device only when the resolved spec is slim; on a runtime that cannot be slimmed the lease is granted full with no `except` (ADR 0066 §1). */

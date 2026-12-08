@@ -412,7 +412,7 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter),
+      rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
       nameReady:
         waiter.options.label !== undefined &&
@@ -531,6 +531,7 @@ export class AcquisitionWorkflow {
         except,
         waiter.options.label,
         restart,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -686,6 +687,7 @@ export class AcquisitionWorkflow {
         claim,
         exceptOption(waiter).except,
         waiter.options.label,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Boot target is no longer safe: ${device.id}`);
       handoff = ready;

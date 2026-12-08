@@ -111,6 +111,7 @@ export class ManagedDeviceLifecycle {
     except: readonly string[],
     label?: string,
     restart = true,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, ["ready"], "boot", claim);
     if (claimed === undefined) return undefined;
@@ -120,6 +121,7 @@ export class ManagedDeviceLifecycle {
       if (restart) await driver.shutdown(toDriverDevice(claimed.device));
       ready = await driver.makeReady(toDriverDevice(claimed.device), {
         except,
+        ...(needs === undefined ? {} : { needs }),
         ...(label === undefined ? {} : { label }),
         mode: specMode(claimed.device.spec),
         purpose: restart ? "prepare" : "confirm",
