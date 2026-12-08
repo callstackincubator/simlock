@@ -5,7 +5,7 @@
 // one without the other prints the surfaces it changed and the exit code is 1. The surface is:
 //
 //   cli        src/cli/tree.ts, the command tree
-//   config     src/core/config.ts and the parts it re-exports (config-types.ts, -defaults.ts,
+//   config     src/core/config/config.ts and the parts it re-exports (config-types.ts, -defaults.ts,
 //              -validators.ts, -role-checks.ts, -helpers.ts, -alerts.ts): the config type, defaults
 //              and validator
 //   errors     the ERROR_TABLE object in src/contract/errors/errors.ts
@@ -55,7 +55,7 @@ const SURFACES = [
   {
     name: "config",
     files: ["", "-types", "-defaults", "-validators", "-role-checks", "-helpers", "-alerts"].map(
-      (part) => `src/core/config${part}.ts`,
+      (part) => `src/core/config/config${part}.ts`,
     ),
     parts: whole,
   },

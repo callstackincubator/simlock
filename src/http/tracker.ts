@@ -389,7 +389,7 @@ interface DownloadingProgress {
   readonly percent?: number | undefined;
 }
 
-/** why: Structural subset of `LeaseProgress` (`src/core/domain.ts`) -- this module only ever
+/** why: Structural subset of `LeaseProgress` (`src/core/domain/domain.ts`) -- this module only ever
  * receives it through a dispatched `lease.request`'s session `onProgress` override, never
  * imports the core type directly. */
 type HttpLeaseProgress =

@@ -36,7 +36,7 @@ function isWebUrlTemplate(value: string): boolean {
   return isWebUrl(value.split("{path}").join(encodeURIComponent("/leases/lease_1?tab=all")));
 }
 
-// why: each message is the text after "expected" in the config error, so core/config.ts prints it as written.
+// why: each message is the text after "expected" in the config error, so core/config/config.ts prints it as written.
 const proxyAuthSchema = z.object({
   header: z
     .string(required("an HTTP header name"))
