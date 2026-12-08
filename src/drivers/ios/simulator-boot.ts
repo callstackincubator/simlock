@@ -4,6 +4,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import { COMMAND_TIMEOUT_MS, Simctl, alreadyBooted } from "./simctl.js";
 
 const INSTALLER_POLL_MS = 1_000;
+const BOOT_RETRY_MS = 1_000;
 
 interface SimulatorBootOptions {
   readonly clock: Clock;
@@ -28,13 +29,12 @@ export class SimulatorBoot {
     bootEnvironment?: NodeJS.ProcessEnv,
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
-    const boot = await this.#simctl.invoke(
-      ["boot", udid],
-      this.#left(deadline),
-      set,
-      undefined,
-      bootEnvironment,
-    );
+    let boot = await this.#boot(udid, deadline, set, bootEnvironment);
+    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, while the deadline lasts.
+    while (boot.kind === "finished" && interrupted(boot.result) && this.#clock.now() < deadline) {
+      await this.#pause(Math.min(BOOT_RETRY_MS, this.#left(deadline)));
+      boot = await this.#boot(udid, deadline, set, bootEnvironment);
+    }
     if (boot.kind === "timed-out") {
       throw new BootTimeoutError(deviceId);
     }
@@ -55,6 +55,22 @@ export class SimulatorBoot {
     throw new BootTimeoutError(deviceId);
   }
 
+  #boot(udid: string, deadline: number, set?: string, bootEnvironment?: NodeJS.ProcessEnv) {
+    return this.#simctl.invoke(
+      ["boot", udid],
+      this.#left(deadline),
+      set,
+      undefined,
+      bootEnvironment,
+    );
+  }
+
+  async #pause(ms: number): Promise<void> {
+    await new Promise<void>((resolve) => {
+      this.#clock.setTimer(ms, resolve);
+    });
+  }
+
   #left(deadline: number): number {
     return Math.max(0, deadline - this.#clock.now());
   }
@@ -72,10 +88,12 @@ export class SimulatorBoot {
       }
       const remainingMs = deadline - this.#clock.now();
       if (remainingMs <= 0) break;
-      await new Promise<void>((resolve) => {
-        this.#clock.setTimer(Math.min(INSTALLER_POLL_MS, remainingMs), resolve);
-      });
+      await this.#pause(Math.min(INSTALLER_POLL_MS, remainingMs));
     }
     return false;
   }
+}
+
+function interrupted(result: { readonly code: number | null; readonly stderr: string }): boolean {
+  return result.code === 4 && /Interrupted system call/i.test(result.stderr);
 }
