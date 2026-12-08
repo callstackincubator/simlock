@@ -22,14 +22,14 @@ Checked on two leases on one worker, an app in one lease's simulator:
 
 - is refused the worker's home folder, the other lease's simulator data and the other lease's folder of uploaded files;
 - is refused a loopback port that no lease opened with `reverse`, and a port opened for the other lease;
-- is refused a program of the Mac and a service of the Mac it asks for by name;
+- is refused a program of the Mac;
 - reaches its own simulator's data, a `reverse` port its lease opened and its own lease's folder.
 
 `simctl install` and `addmedia` read from your lease's folder, and a path elsewhere on the worker is refused. agent-device opens, takes a snapshot and taps through its XCTest runner. See [Copy files](/simlock/docs/using-devices/copy-files#on-a-sandboxed-ios-worker) and [Tunnels](/simlock/docs/using-devices/tunnels).
 
 ## What it does not cover
 
-- **Services of the Mac shared by every simulator.** The Mac services CoreSimulator forwards into each simulator stay shared. A probe in one lease's simulator tried one of them against another lease's simulator: a pasteboard value written in one lease's simulator **was not read** in the other's on this run.
+- **Services of the Mac shared by every simulator.** The sandbox does not cover the Mac services CoreSimulator forwards into each simulator. A probe in one lease's simulator tried one of them against another lease's simulator: a pasteboard value written in one lease's simulator **was not read** in the other's on this run.
 
   Nothing else about the shared services has been measured, so nothing else is claimed.
 - **Shared memory names.** POSIX shared-memory names are global to the worker.
