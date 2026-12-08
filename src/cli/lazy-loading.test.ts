@@ -21,6 +21,10 @@ vi.mock("../core/index.js", async (importOriginal) => {
   loaded.add("core");
   return await importOriginal();
 });
+vi.mock("../core/config/index.js", async (importOriginal) => {
+  loaded.add("core");
+  return await importOriginal();
+});
 vi.mock("../module-registry/index.js", async (importOriginal) => {
   loaded.add("module-registry");
   return await importOriginal();
