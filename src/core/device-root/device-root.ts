@@ -1,26 +1,13 @@
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import type { Filesystem, PathDetails } from "../ports/filesystem/index.js";
-import type { IdGenerator } from "../ports/ids/index.js";
-import type { Platform } from "./domain.js";
-import { errorMessage } from "../shared/index.js";
+import type { Filesystem, PathDetails } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Platform, RootRejectionReason } from "../../driver-api/index.js";
+import { errorMessage } from "../../shared/index.js";
 
 export const OWNED_ROOT_MARKER_FILE = ".simlock-owned.json";
 
 const ROOT_MODE = 0o700;
-
-export type RootRejectionReason =
-  | "not-absolute"
-  | "missing-marker"
-  | "invalid-marker"
-  | "wrong-instance"
-  | "symlink"
-  | "wrong-owner"
-  | "wrong-permissions"
-  | "non-empty-unowned-root"
-  | "unreadable"
-  | "invalid-device-set"
-  | "device-set-changed";
 
 export interface OwnedRootMarker {
   readonly schemaVersion: 1;

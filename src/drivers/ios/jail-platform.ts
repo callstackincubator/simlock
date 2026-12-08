@@ -1,4 +1,4 @@
-import { SandboxRejectedError, type SandboxRejectionReason } from "../../core/index.js";
+import { SandboxRejectedError, type SandboxRejectionReason } from "../../driver-api/index.js";
 import { runCommand } from "./command-run.js";
 import type { IosSimctlDriverOptions } from "./driver-options.js";
 

@@ -1,10 +1,5 @@
-import type {
-  DeviceRecord,
-  DeviceState,
-  LeaseRecord,
-  LeaseRequestRecord,
-  VirtualDevice,
-} from "./domain.js";
+import type { DeviceRecord, DeviceState, VirtualDevice } from "../driver-api/index.js";
+import type { LeaseRecord, LeaseRequestRecord } from "./domain.js";
 import { RegistryEventError } from "./registry-errors.js";
 import type { ComponentRecord, RegistryDeviceEvent } from "./registry-types.js";
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { RuntimeMissingError, DriverCrashError } from "../../core/index.js";
+import { RuntimeMissingError, DriverCrashError } from "../../driver-api/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";

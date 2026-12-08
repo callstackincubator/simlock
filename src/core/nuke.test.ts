@@ -10,7 +10,7 @@ import {
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { Nuke } from "./nuke.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
 import { businessEvent } from "../test-support/events.js";

@@ -13,7 +13,11 @@
           {
             "patterns": [
               {
-                "group": ["**/core/index.js"],
+                "group": [
+                  "**/core/index.js",
+                  "**/driver-api/index.js",
+                  "**/driver-api/io/index.js"
+                ],
                 "allowImportNames": [
                   "DeviceClass",
                   "DeviceRequest",

@@ -1,12 +1,14 @@
 import {
   isUnavailableInput,
   type DeviceInput,
-  type PhysicalDriverDevice,
   type UnavailableDeviceInput,
+} from "../driver-api/io/index.js";
+import {
+  type PhysicalDriverDevice,
   type VirtualDriverDevice,
-} from "../core/index.js";
+  type Platform,
+} from "../driver-api/index.js";
 import type { ModuleInputs, ModuleLeaseEndParticipant } from "../modules/index.js";
-import type { Platform } from "../core/index.js";
 
 interface Entry {
   readonly opening: Promise<DeviceInput | UnavailableDeviceInput>;

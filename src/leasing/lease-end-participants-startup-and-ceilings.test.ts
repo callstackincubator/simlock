@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type DeviceRequest, UnknownLeaseError } from "../core/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
+import { UnknownLeaseError } from "../core/index.js";
 import {
   END_WAIT_MS,
   type Harness,

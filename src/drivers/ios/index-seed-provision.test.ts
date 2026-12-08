@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { afterEach, expect, it, vi, describe } from "vitest";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import {
   type ProcessResult,
   type ProcessRunner,

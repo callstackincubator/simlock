@@ -1,12 +1,7 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import {
-  type DeviceRequest,
-  type LeaseGrant,
-  type LeaseProgress,
-  type MaxPerRequester,
-  type Platform,
-} from "../core/index.js";
+import { type DeviceRequest, type Platform } from "../driver-api/index.js";
+import { type LeaseGrant, type LeaseProgress, type MaxPerRequester } from "../core/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 
 export interface LeaseRequestOptions {

@@ -1,4 +1,5 @@
-import { type DeviceRecord, sameSpec, stableError, toDriverDevice } from "../core/index.js";
+import { type DeviceRecord, toDriverDevice } from "../driver-api/index.js";
+import { sameSpec, stableError } from "../core/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoCapacityError, ProvisionFailedError } from "./acquisition-errors.js";
 import { boundFailureMessage, LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "../shared/index.js";

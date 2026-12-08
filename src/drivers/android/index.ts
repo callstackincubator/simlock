@@ -3,11 +3,11 @@ import { join } from "node:path";
 import {
   ensureOwnedRoot,
   type EnsureOwnedRootOptions,
-  type LegacyDevice,
   OwnedRootError,
-  type DeviceSpec,
+} from "../../core/device-root/index.js";
+import {
+  type LegacyDevice,
   type DriverAdvisory,
-  type VirtualSpec,
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
@@ -33,10 +33,14 @@ import {
   type PassthroughContext,
   type ReclaimResult,
   removeListedComponent,
+  type DeviceSpec,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
+import {
   type DeviceInputFactory,
   type ScreenCapture,
   ScreenUnavailableError,
-} from "../../core/index.js";
+} from "../../driver-api/io/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";

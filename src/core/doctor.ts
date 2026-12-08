@@ -1,14 +1,17 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { mayBeGranted, type DeviceRecord, type Platform, type VirtualDevice } from "./domain.js";
+import { mayBeGranted } from "./domain.js";
 import {
+  type DeviceRecord,
+  type Platform,
+  type VirtualDevice,
   type Driver,
   type DriverCatalogEntry,
   type DriverReality,
   type DriverSource,
   type MissingPrerequisite,
   type ObservedDevice,
-  virtualDriverDevice,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { virtualDriverDevice } from "./driver-devices.js";
 import {
   type DoctorFinding,
   type DoctorOptions,

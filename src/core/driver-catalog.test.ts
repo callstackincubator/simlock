@@ -6,10 +6,10 @@ import {
   PassthroughRefusedError,
   type PassthroughCommand,
   type PassthroughContext,
-} from "./driver.js";
-import type { DeviceTcp } from "./device-tcp.js";
-import { FakeDeviceTcp } from "./fake-device-tcp.js";
-import { FakeDriver } from "./fake-driver.js";
+} from "../driver-api/index.js";
+import type { DeviceTcp } from "../driver-api/io/index.js";
+import { FakeDeviceTcp } from "../driver-api/io/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { DriverCatalog, NoDriverError, UnknownPassthroughToolError } from "./driver-catalog.js";
 
 type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];

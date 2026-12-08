@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { encodeScreenFrame, encodeScreenMeta, SCREEN_FRAME_TAG } from "../core/index.js";
+import { encodeScreenFrame, encodeScreenMeta, SCREEN_FRAME_TAG } from "../driver-api/io/index.js";
 import type { StreamCaller } from "./caller.js";
 import type { CapturedStream } from "./feed.js";
 import { createGatewayStreamLink, type FleetPort } from "./gateway-link.js";

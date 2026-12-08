@@ -1,4 +1,4 @@
-import { PassthroughRefusedError } from "../../core/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 
 const COME_BACK =
   "it would let the simulator come back without its sandbox. Release the lease for a fresh device instead.";

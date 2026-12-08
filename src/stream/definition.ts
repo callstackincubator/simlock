@@ -1,4 +1,4 @@
-import { integerInRange, objectValidator } from "../core/index.js";
+import { integerInRange, objectValidator } from "../shared/index.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 
 export interface StreamModuleConfig {

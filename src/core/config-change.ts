@@ -1,6 +1,6 @@
 import { type Config, type ConfigLayerOptions, configFromLayers } from "./config.js";
 import { isPlain, LIVE_SETTING_KEYS, valueAt } from "./settings-rows.js";
-import { ConfigError } from "./validation.js";
+import { ConfigError } from "../shared/index.js";
 
 export interface ConfigChange {
   readonly set: Readonly<Record<string, unknown>>;

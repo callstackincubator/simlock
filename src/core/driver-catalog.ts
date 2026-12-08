@@ -1,24 +1,30 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
 import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
-import { DEVICE_CLASSES, type DeviceClass, type VirtualSpec, type Platform } from "./domain.js";
-import type {
-  ExactDeviceRequest,
-  Driver,
-  DriverCatalogEntry,
-  PassthroughCommand,
-  PassthroughContext,
-  PhysicalDriverDevice,
-  VirtualDriverDevice,
-} from "./driver.js";
+import {
+  DEVICE_CLASSES,
+  type DeviceClass,
+  type VirtualSpec,
+  type Platform,
+  type ExactDeviceRequest,
+  type Driver,
+  type DriverCatalogEntry,
+  type PassthroughCommand,
+  type PassthroughContext,
+  type PhysicalDriverDevice,
+  type VirtualDriverDevice,
+} from "../driver-api/index.js";
 import {
   DeviceTcpError,
   unsupportedEmulatorPortMessage,
   unsupportedTunnelMessage,
   type DeviceReverse,
-} from "./device-tcp.js";
-import type { DeviceInput, UnavailableDeviceInput } from "./input.js";
-import { type ScreenFeed, ScreenNotSupportedError, type ScreenSettings } from "./screen.js";
+  type DeviceInput,
+  type UnavailableDeviceInput,
+  type ScreenFeed,
+  ScreenNotSupportedError,
+  type ScreenSettings,
+} from "../driver-api/io/index.js";
 import { stableError } from "./stable-error.js";
 
 export class NoDriverError extends Error {

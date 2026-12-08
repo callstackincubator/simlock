@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { VirtualDevice } from "../domain.js";
+import type { VirtualDevice } from "../../driver-api/index.js";
 import {
   device,
   fakeMemoryPressure,

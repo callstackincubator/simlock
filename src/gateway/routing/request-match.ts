@@ -7,13 +7,13 @@ import {
 import { requestedClass } from "../../contract/index.js";
 import {
   baselineMismatch,
-  type DeviceClass,
   type DeviceRequirement,
   type FittableSpec,
   fits,
   fitsPhysical,
   unmetNames,
 } from "../../core/index.js";
+import { type DeviceClass } from "../../driver-api/index.js";
 import { findCatalogModel, modelClass, pairedRuntimes } from "../../contract/catalog/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";

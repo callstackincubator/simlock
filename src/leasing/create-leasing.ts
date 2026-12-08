@@ -7,17 +7,19 @@ import {
   type Config,
   type Core,
   type CorePorts,
-  type DeviceMode,
-  type DeviceRequest,
-  type DeviceSpec,
   type LeaseGrant,
   type LeaseRecord,
   type LeaseRequestFailure,
   type ModelPreferences,
-  type Platform,
   type StartupRead,
-  type VirtualSpec,
 } from "../core/index.js";
+import {
+  type DeviceMode,
+  type DeviceSpec,
+  type Platform,
+  type VirtualSpec,
+  type DeviceRequest,
+} from "../driver-api/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
 import { LeaseAcquisitionCoordinator } from "./lease-acquisition-coordinator.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";

@@ -1,9 +1,5 @@
-import {
-  RuntimeMissingError,
-  SeedSettleFailedError,
-  type SeedSettler,
-  type VirtualSpec,
-} from "../core/index.js";
+import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
+import { SeedSettleFailedError, type SeedSettler } from "../core/index.js";
 import { parseOsConstraint } from "../contract/grammar/index.js";
 import { DispatchError, type SeedKind } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
 

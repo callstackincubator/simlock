@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { encodeScreenMeta } from "../core/index.js";
+import { encodeScreenMeta } from "../driver-api/io/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { readScreenFeed } from "./feed.js";
 import { ScriptedFeed } from "./test-fixtures.js";

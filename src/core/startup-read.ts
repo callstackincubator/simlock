@@ -1,7 +1,6 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import type { Platform } from "./domain.js";
-import type { Driver, DriverReality } from "./driver.js";
+import type { Platform, Driver, DriverReality } from "../driver-api/index.js";
 import { stableError } from "./stable-error.js";
 
 /** The fixed limit on one platform's startup read. A constant, not a config key. */

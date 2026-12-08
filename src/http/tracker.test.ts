@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { tokenIdentity } from "../auth/testing.js";
-import { type VirtualDevice } from "../core/index.js";
+import { type VirtualDevice } from "../driver-api/index.js";
 import {
   NoCapacityError,
   RequesterAlreadyLeasedError,

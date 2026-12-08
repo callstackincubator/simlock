@@ -3,8 +3,13 @@ import type { BaselineEntry } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { StateDatabase } from "../state/index.js";
-import { assertVirtual, type Platform, type VirtualDevice } from "./domain.js";
-import type { Driver, DriverSource } from "./driver.js";
+import { assertVirtual } from "./domain.js";
+import {
+  type Platform,
+  type VirtualDevice,
+  type Driver,
+  type DriverSource,
+} from "../driver-api/index.js";
 import { NoDriverError } from "./driver-catalog.js";
 import type { ReclaimCoordinator, SavedSource } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";

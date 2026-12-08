@@ -1,8 +1,5 @@
-import {
-  type PhysicalDriverDevice,
-  ScreenUnavailableError,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { type ProcessResult } from "../../../ports/process/index.js";

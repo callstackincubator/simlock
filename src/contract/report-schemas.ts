@@ -19,7 +19,7 @@ export const proposalSchema = z.object({
 
 export const cleanupRuleSummarySchema = z.object({ name: z.string() });
 
-/** why: Mirrors `DriverDevice` (src/core/driver.ts) -- `driverData` stays opaque `unknown` on
+/** why: Mirrors `DriverDevice` (src/driver-api/driver.ts) -- `driverData` stays opaque `unknown` on
  * purpose, exactly as the core treats it. */
 const driverDeviceSchema = z.object({
   deviceId: z.string(),

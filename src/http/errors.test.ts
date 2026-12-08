@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
+import { ComponentInstallTimeoutError, NoDriverError, UnknownLeaseError } from "../core/index.js";
 import {
-  ComponentInstallTimeoutError,
+  BootTimeoutError,
+  DriverCrashError,
   InsufficientDiskSpaceError,
   LicenseNotAcceptedError,
-  NoDriverError,
   RuntimeMissingError,
-  UnknownLeaseError,
   UnknownModelError,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   LeaseIdTakenError,
   NoCapacityError,
@@ -86,6 +86,16 @@ describe("mapError", () => {
     expect(mapError(new NoDriverError("android"), classifyError)).toMatchObject({
       code: "NO_DRIVER",
       status: 422,
+    });
+  });
+
+  it("classifies a driver's BootTimeoutError as PROVISION_FAILED, and answers its DriverCrashError as INTERNAL without the crash's message", () => {
+    expect(classifyError(new BootTimeoutError("dev-1"))).toBe("PROVISION_FAILED");
+    expect(classifyError(new DriverCrashError("simctl exited 9"))).toBeUndefined();
+    expect(mapError(new DriverCrashError("simctl exited 9"), classifyError)).toEqual({
+      code: "INTERNAL",
+      message: "Internal error",
+      status: 500,
     });
   });
 

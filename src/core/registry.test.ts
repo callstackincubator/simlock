@@ -8,17 +8,15 @@ import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { type StateDatabase, openStateDatabase } from "../state/index.js";
-import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
 import {
   type DeviceDataTable,
   type DeviceTransitionUpdate,
   type Platform,
   type VirtualSpec,
-  Registry,
-  registryOwner,
-  RegistryEventError,
-  RegistryLoadError,
-} from "./index.js";
+} from "../driver-api/index.js";
+import { Registry, registryOwner, RegistryEventError, RegistryLoadError } from "./index.js";
 import { spec } from "./test-registry.js";
 import { loadAfterCorruptingDevice } from "./test-registry-corrupt-row.js";
 import { businessEvent } from "../test-support/events.js";

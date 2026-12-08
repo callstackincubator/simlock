@@ -7,13 +7,15 @@ import {
 import {
   type ComponentInstallerProgress,
   type LeaseProgress,
-  type DeviceRequest,
   type DeviceRequirement,
-  type DriverCatalogEntry,
   type PhysicalRequest,
+} from "../core/index.js";
+import {
+  type DeviceRequest,
+  type DriverCatalogEntry,
   RuntimeMissingError,
   type VirtualSpec,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import { pairedRuntimes } from "../contract/catalog/index.js";
 
 export function physicalRequestOf(

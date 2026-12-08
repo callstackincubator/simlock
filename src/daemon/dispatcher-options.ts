@@ -10,10 +10,7 @@ import type {
   CleanupReaper,
   ComponentInstaller,
   Config,
-  PhysicalDevice,
-  Platform,
   Doctor,
-  Driver,
   HostFacts,
   LatestPresence,
   Nuke,
@@ -24,6 +21,7 @@ import type {
   WarmKindForgetter,
   WarmPoolReader,
 } from "../core/index.js";
+import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";

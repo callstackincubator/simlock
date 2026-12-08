@@ -1,6 +1,6 @@
 import type { IdGenerator } from "../ports/ids/index.js";
 import { isSettled, type LeaseRequestFailure, type LeaseRequestRecord } from "./domain.js";
-import type { DeviceRequest } from "./driver.js";
+import type { DeviceRequest } from "../driver-api/index.js";
 import { presentFields } from "./present-fields.js";
 
 export interface LeaseRequestLimits {

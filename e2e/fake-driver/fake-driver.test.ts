@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { VirtualSpec } from "../../dist/core/index.js";
+import type { VirtualSpec } from "../../dist/driver-api/index.js";
 import { OutOfProcessFakeDriver, type FakeDriverClock } from "./fake-driver.js";
 
 const CLOCK: FakeDriverClock = {

@@ -1,4 +1,4 @@
-import { BadDeviceRequestError, KeptCategoriesError } from "../../core/index.js";
+import { BadDeviceRequestError, KeptCategoriesError } from "../../driver-api/index.js";
 import { SLIM_CATEGORIES, type resolveSlimCategories, type SlimCategory } from "./slim-labels.js";
 
 type ResolvedCategories = ReturnType<typeof resolveSlimCategories>;

@@ -12,7 +12,7 @@ import {
   type DriverComponent,
   type DriverToolVersion,
   type InstalledComponent,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";

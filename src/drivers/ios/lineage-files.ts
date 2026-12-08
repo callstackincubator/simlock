@@ -1,4 +1,4 @@
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { SqliteOpener } from "../../ports/storage/index.js";
