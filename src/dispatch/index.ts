@@ -7,16 +7,10 @@ export {
   runDispatch,
   usageAnswer,
   type ContractDispatcher,
-  type DispatchObserver,
   type DispatchPipeline,
-  type DispatchProgress,
   type DispatchSession,
   type ErasedHandler,
   type SeedKind,
   type SessionRelays,
 } from "./dispatch.js";
-export {
-  OwnerRoutedFactBus,
-  type OwnerRoutedFact,
-  type OwnerRoutedFacts,
-} from "./owner-routed-facts.js";
+export { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
