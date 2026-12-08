@@ -30,6 +30,32 @@ export class SimulatorBoot {
     bootEnvironment?: NodeJS.ProcessEnv,
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
+    const boot = await this.#bootWithRetry(udid, deviceId, deadline, set, bootEnvironment);
+    if (boot.result.code !== 0 && !alreadyBooted(boot.result.stderr)) {
+      this.#simctl.assertSuccessful(["boot", udid], boot.result);
+    }
+    const outcome = await this.#simctl.invoke(
+      ["bootstatus", udid, "-b"],
+      this.#left(deadline),
+      set,
+    );
+    if (outcome.kind === "finished") {
+      this.#simctl.assertSuccessful(["bootstatus", udid, "-b"], outcome.result);
+      if (await this.#waitForInstaller(udid, deadline, set)) return;
+    }
+
+    await this.#simctl.bestEffortShutdown(udid, set);
+    throw new BootTimeoutError(deviceId);
+  }
+
+  /** why: throws when the boot timed out, so the caller reads a finished boot. */
+  async #bootWithRetry(
+    udid: string,
+    deviceId: string,
+    deadline: number,
+    set?: string,
+    bootEnvironment?: NodeJS.ProcessEnv,
+  ): Promise<{ readonly result: ProcessResult }> {
     let boot = await this.#boot(udid, deadline, set, bootEnvironment);
     let lastInterrupted: ProcessResult | undefined;
     // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, and only while the pause and a boot still fit the deadline.
@@ -47,21 +73,7 @@ export class SimulatorBoot {
       if (lastInterrupted) this.#simctl.assertSuccessful(["boot", udid], lastInterrupted);
       throw new BootTimeoutError(deviceId);
     }
-    if (boot.result.code !== 0 && !alreadyBooted(boot.result.stderr)) {
-      this.#simctl.assertSuccessful(["boot", udid], boot.result);
-    }
-    const outcome = await this.#simctl.invoke(
-      ["bootstatus", udid, "-b"],
-      this.#left(deadline),
-      set,
-    );
-    if (outcome.kind === "finished") {
-      this.#simctl.assertSuccessful(["bootstatus", udid, "-b"], outcome.result);
-      if (await this.#waitForInstaller(udid, deadline, set)) return;
-    }
-
-    await this.#simctl.bestEffortShutdown(udid, set);
-    throw new BootTimeoutError(deviceId);
+    return boot;
   }
 
   #boot(udid: string, deadline: number, set?: string, bootEnvironment?: NodeJS.ProcessEnv) {
