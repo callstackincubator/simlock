@@ -43,11 +43,6 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | leasing | Every lease rule: admit, queue, plan, grant, renew, end | [leasing](../../src/leasing/AGENTS.md) |
 | core | Registry, device lifecycle, reclaim, quarantine, cleanup, components, baselines, doctor | [core](../../src/core/AGENTS.md) |
 | drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
-| core/domain | Pure lease and device decisions, the lock | [domain](../../src/core/domain/AGENTS.md) |
-| core/config | Config loading, validation, live settings | [config](../../src/core/config/AGENTS.md) |
-| core/errors | Core's error classes | [errors](../../src/core/errors/AGENTS.md) |
-| core/presence | Latest physical presence reads | [presence](../../src/core/presence/AGENTS.md) |
-| leasing/errors | Leasing's error classes | [errors](../../src/leasing/errors/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |

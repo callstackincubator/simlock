@@ -9,6 +9,7 @@ Wiring:
 
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
 - Core never imports daemon or gateway, and only `usage/` imports history. Leasing and drivers are kept out by the dependency rules `core-not-leasing` and `core-not-drivers`. The `Driver` contract, the device records and the driver errors are `driver-api`, below core.
+- The role comes from the daemon, never from a config key; a `mode` key is refused.
 - A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds only that slice, or `testConfig` when it needs a whole config; it never writes a whole `Config` by hand.
 
 Lock, claims and commits:
@@ -25,7 +26,7 @@ Lock, claims and commits:
 
 Devices:
 
-- The state machine is `transition` in `domain/domain.ts`. `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
+- The state machine is `transition` (`domain/`). `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
 - Destroy only what the registry holds. Two exceptions, both opt-in: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes the simulators and seeds that set holds, after `revalidateRoot` before each destroy.
 - Nothing in core acts on a leased device, except `recoverLeased`, under the lease: it reboots with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
