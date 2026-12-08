@@ -1,5 +1,5 @@
 import { type DriverRejection } from "../driver-api/index.js";
-import { NoDriverError, UnknownPassthroughToolError } from "../core/index.js";
+import { NoDriverError, UnknownPassthroughToolError } from "../core/errors/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type RequestFrame, type RequestId } from "../daemon-protocol/index.js";

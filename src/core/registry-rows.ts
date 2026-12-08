@@ -21,18 +21,12 @@ import {
   type LeaseRequestRecord,
   type LeaseRequestState,
   type LeaseTiming,
-} from "./domain.js";
+} from "./domain/index.js";
 import type { ComponentRecord } from "./registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import { RegistryLoadError } from "./errors/index.js";
 
 type Row = Record<string, unknown>;
-
-export class RegistryLoadError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RegistryLoadError";
-  }
-}
 
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 const VIRTUAL_STATES: readonly VirtualState[] = [

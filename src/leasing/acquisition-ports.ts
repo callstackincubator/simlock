@@ -7,13 +7,15 @@ import {
   type DeviceOperationClaims,
   type DeviceProvisioner,
   type DriverCatalog,
+  type ManagedDeviceLifecycle,
+  type ModelPreferences,
+} from "../core/index.js";
+import {
   type LeaseGrant,
   type LeaseRecord,
-  type ManagedDeviceLifecycle,
-  type MaxPerRequester,
-  type ModelPreferences,
   type SerializedDecision,
-} from "../core/index.js";
+} from "../core/domain/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
 import {
   type DeviceMode,
   type DeviceRecord,

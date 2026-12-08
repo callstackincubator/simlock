@@ -5,7 +5,12 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { openMemoryState } from "../state/testing.js";
 import { ComponentInstaller } from "./component-installer.js";
-import { type Config, configFromLayers, type ConfigOverrides, type DaemonMode } from "./config.js";
+import {
+  type Config,
+  configFromLayers,
+  type ConfigOverrides,
+  type DaemonMode,
+} from "./config/index.js";
 import {
   type DeviceDataTable,
   DiskSpaceGuard,
@@ -18,7 +23,7 @@ import { Registry, type RegistryOptions } from "./registry.js";
 import { baselinesOwner } from "./baselines-schema.js";
 import { registryOwner } from "./registry-schema.js";
 import { warmPoolOwner } from "./warm-pool/index.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import type { CapacityLimits, ResourceStrategyOptions } from "./capacity/index.js";
 
 /**

@@ -1,5 +1,5 @@
 import type { EventEnvelope } from "../bus/index.js";
-import type { AlertDestination } from "../core/index.js";
+import type { AlertDestination } from "../core/config/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";

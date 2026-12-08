@@ -3,7 +3,11 @@ import { DriverCrashError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
-import { DaemonUpdatingError, ProvisionFailedError, RequestCancelledError } from "./index.js";
+import {
+  DaemonUpdatingError,
+  ProvisionFailedError,
+  RequestCancelledError,
+} from "./errors/index.js";
 
 describe("createLeasing: a waiting request says why it is not placed (#636)", () => {
   const runningLimit = {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
@@ -365,7 +365,7 @@ export function buildCliEnvironment(
   const checkConfig = async (): Promise<void> => {
     // why: the daemon refuses to boot on a config `loadConfig` rejects and only its log says so;
     // loading the same file before the launch puts the `ConfigError` on the CLI's stderr.
-    const { loadConfig } = await import("../core/index.js");
+    const { loadConfig } = await import("../core/config/index.js");
     try {
       await loadConfig({
         configPath,
@@ -478,7 +478,7 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      const { readConfigFile } = await import("../core/index.js");
+      const { readConfigFile } = await import("../core/config/index.js");
       return readConfigFile(filesystem, configPath);
     },
     runPassthrough:
@@ -514,7 +514,7 @@ export function buildCliEnvironment(
       });
     },
     validateConfig: async (merged) => {
-      const { checkConfigFile } = await import("../core/index.js");
+      const { checkConfigFile } = await import("../core/config/index.js");
       checkConfigFile(merged, {
         ...(await configSections()),
         role: daemonHome.role,

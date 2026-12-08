@@ -10,7 +10,8 @@ import {
 import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
 import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
-import { DriverCatalog, NoDriverError, UnknownPassthroughToolError } from "./driver-catalog.js";
+import { DriverCatalog } from "./driver-catalog.js";
+import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
 

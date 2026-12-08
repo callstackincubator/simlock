@@ -9,10 +9,10 @@ import { type DeviceRequest } from "../driver-api/index.js";
 import {
   type LeaseRequestFailure,
   type LeaseRequestLimits,
-  type MaxPerRequester,
   newLeaseRequestId,
   SerializedDecision,
-} from "../core/index.js";
+} from "../core/domain/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import {
   InMemoryLeaseRequestStore,

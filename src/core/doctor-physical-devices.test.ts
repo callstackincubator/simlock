@@ -7,7 +7,7 @@ import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
 import { type Registry } from "./registry.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { loadTestRegistry } from "./testing.js";
 import { config, sequence } from "./test-doctor.js";
 import { businessEvent } from "../test-support/events.js";

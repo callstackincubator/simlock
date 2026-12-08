@@ -7,7 +7,7 @@ import {
   positiveInteger,
   positiveNumber,
 } from "../../shared/validation/index.js";
-import { type DriverConfigEntry } from "../../core/index.js";
+import { type DriverConfigEntry } from "../../core/config/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it

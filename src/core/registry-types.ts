@@ -12,8 +12,8 @@ import type {
   VirtualDevice,
   VirtualSpec,
 } from "../driver-api/index.js";
-import type { LeaseRequestLimits } from "./lease-request-store.js";
-import type { LeaseGrant, LeaseRecord } from "./domain.js";
+import type { LeaseRequestLimits } from "./domain/index.js";
+import type { LeaseGrant, LeaseRecord } from "./domain/index.js";
 
 export interface RegistryOptions {
   readonly clock: Clock;

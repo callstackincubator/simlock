@@ -1,6 +1,6 @@
 import type { DeviceRecord, DeviceState, VirtualDevice } from "../driver-api/index.js";
-import type { LeaseRecord, LeaseRequestRecord } from "./domain.js";
-import { RegistryEventError } from "./registry-errors.js";
+import type { LeaseRecord, LeaseRequestRecord } from "./domain/index.js";
+import { RegistryEventError } from "./errors/index.js";
 import type { ComponentRecord, RegistryDeviceEvent } from "./registry-types.js";
 
 export function isExpired(device: DeviceRecord, now: number, retentionMs: number): boolean {

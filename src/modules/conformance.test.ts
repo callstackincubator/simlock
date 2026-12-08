@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { loadConfig } from "../core/index.js";
+import { loadConfig } from "../core/config/index.js";
 import { optionalModuleDescriptors } from "../module-registry/index.js";
 import { optionalModules } from "../module-registry/loaders/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";

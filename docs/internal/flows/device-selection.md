@@ -78,7 +78,7 @@ Warm targets go through the same steps (`resolve`) with `allowDownload: false`; 
 ## Spec → device
 
 `AcquisitionPlanner.plan` (`leasing/acquisition-planner.ts`), under the lock. A device serves
-when `mayBeGranted`, same pool mode, and `fits(requirement, spec, classOf)` (`core/domain.ts`):
+when `mayBeGranted`, same pool mode, and `fits(requirement, spec, classOf)` (`core/domain/domain.ts`):
 same platform, same image tag, model equal or `classOf(model)` equal to the class, OS satisfied.
 `classOf` reads the catalog entry read during resolution; a device record stores no class.
 

@@ -1,7 +1,9 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
-import { effectiveAllowDownload, UnknownLeaseError } from "../core/index.js";
+import { effectiveAllowDownload } from "../core/config/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import { RuntimeMissingError, type DeviceRequest } from "../driver-api/index.js";
-import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
+import { capacityReasonOf } from "../leasing/index.js";
+import { NoCapacityError } from "../leasing/errors/index.js";
 import { DispatchError, principalAsRequester } from "../dispatch/index.js";
 import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";

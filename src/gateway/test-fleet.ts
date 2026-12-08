@@ -2,7 +2,7 @@ import type { AdmissionOptions } from "./admission.js";
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
-import type { MaxPerRequester } from "../core/index.js";
+import type { MaxPerRequester } from "../core/config/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type ProcessResult, type ProcessRunOptions } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";

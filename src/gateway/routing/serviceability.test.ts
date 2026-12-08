@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { noPhysicalMatch } from "../../core/index.js";
+import { noPhysicalMatch } from "../../core/domain/index.js";
 import { catalogFixture, physicalDeviceFixture, statusFixture } from "../test-support.js";
 import type { WorkerView } from "../worker-registry.js";
 import { assess } from "./serviceability.js";

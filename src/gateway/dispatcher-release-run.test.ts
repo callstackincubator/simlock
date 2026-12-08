@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SimlockError } from "../contract/errors/index.js";
-import { RequestCancelledError } from "../leasing/index.js";
+import { RequestCancelledError } from "../leasing/errors/index.js";
 import { grantFixture, leaseFixture, ScriptedWorkerClient } from "./test-support.js";
 import { harness, session } from "./test-dispatcher.js";
 import { connectWorker, GatedRunner, saturatedIos, tick } from "./test-fleet.js";

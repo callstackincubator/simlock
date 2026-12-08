@@ -1,6 +1,6 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { type LeaseRecord } from "../core/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
 export type LeaseExpiryHandler = (

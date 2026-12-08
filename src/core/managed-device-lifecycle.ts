@@ -4,7 +4,7 @@ import {
   type DeviceOperation,
   type DeviceOperationClaim,
 } from "./device-operation-claims.js";
-import { assertVirtual, type LeaseRecord, specMode } from "./domain.js";
+import { assertVirtual, type LeaseRecord, specMode } from "./domain/index.js";
 import {
   type DeviceRecord,
   type DeviceState,
@@ -15,7 +15,7 @@ import {
 } from "../driver-api/index.js";
 import { readyTransitionUpdate } from "./driver-devices.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export interface ManagedDeviceRegistry {
   readonly snapshot: {

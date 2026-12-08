@@ -1,7 +1,7 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/index.js";
+import type { AlertDestination } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";

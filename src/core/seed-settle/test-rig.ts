@@ -6,7 +6,7 @@ import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.j
 import type { MemoryPressureReader } from "../core-ports.js";
 import type { VirtualSpec, DriverSettleResult, DriverSource } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
-import { SerializedDecision } from "../serialized-decision.js";
+import { SerializedDecision } from "../domain/index.js";
 import { flush, createHarness } from "../test-component-installer.js";
 import { testConfig } from "../testing.js";
 import { createSeedSettler } from "./index.js";

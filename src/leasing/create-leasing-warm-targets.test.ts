@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError } from "../driver-api/index.js";
-import { type LeaseProgress } from "../core/index.js";
+import { type LeaseProgress } from "../core/domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {

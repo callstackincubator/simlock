@@ -5,8 +5,9 @@ import {
   type CapacityCoordinator,
   type CapacityRefusalReason,
   type CapacityReservation,
-  type DeviceOperationClaim,
-  type DeviceOperationClaims,
+} from "../core/capacity/index.js";
+import { type DeviceOperationClaim, type DeviceOperationClaims } from "../core/index.js";
+import {
   type DeviceRequirement,
   exactRequirement,
   fits,
@@ -18,7 +19,7 @@ import {
   selectIdleRunningVictim,
   selectManagedVictim,
   type IdleVictimScope,
-} from "../core/index.js";
+} from "../core/domain/index.js";
 import {
   type DeviceClass,
   type DeviceRecord,

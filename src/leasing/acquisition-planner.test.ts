@@ -2,12 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
-import {
-  CapacityCoordinator,
-  type Config,
-  DeviceOperationClaims,
-  type LeaseRecord,
-} from "../core/index.js";
+import { CapacityCoordinator } from "../core/capacity/index.js";
+import { DeviceOperationClaims } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { type PhysicalDevice, type VirtualDevice, type VirtualSpec } from "../driver-api/index.js";
 import { createCapacityStrategy } from "../core/testing.js";
 

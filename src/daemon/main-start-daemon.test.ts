@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Config, REDACTED_VALUE } from "../core/index.js";
+import { type Config, REDACTED_VALUE } from "../core/config/index.js";
 import { type DriverToolVersion } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";

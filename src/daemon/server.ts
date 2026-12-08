@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { redactConfig } from "../core/index.js";
+import { redactConfig } from "../core/config/index.js";
 import type { IpcConnection, SessionConnection } from "../ports/link/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { parseRequestFrame, type RequestFrame } from "../daemon-protocol/index.js";

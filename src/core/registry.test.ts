@@ -16,7 +16,8 @@ import {
   type Platform,
   type VirtualSpec,
 } from "../driver-api/index.js";
-import { Registry, registryOwner, RegistryEventError, RegistryLoadError } from "./index.js";
+import { Registry, registryOwner } from "./index.js";
+import { RegistryEventError, RegistryLoadError } from "./errors/index.js";
 import { spec } from "./test-registry.js";
 import { loadAfterCorruptingDevice } from "./test-registry-corrupt-row.js";
 import { businessEvent } from "../test-support/events.js";

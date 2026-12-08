@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import {
-  ComponentBeingRemovedError,
-  ComponentInstaller,
-  ComponentInstallerClosedError,
-  type ComponentInstallerProgress,
-} from "./component-installer.js";
+import { ComponentInstaller, type ComponentInstallerProgress } from "./component-installer.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 import {
   ComponentInUseError,
   ComponentNotOwnedError,
@@ -14,10 +10,10 @@ import {
   DriverCrashError,
   type DeviceRecord,
 } from "../driver-api/index.js";
-import { ComponentBusyError } from "./index.js";
+import { ComponentBusyError } from "./errors/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import {
   timeoutMs,
   createHarness,

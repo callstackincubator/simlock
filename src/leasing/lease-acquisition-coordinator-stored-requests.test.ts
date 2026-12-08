@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { NoCapacityError } from "./lease-acquisition-coordinator.js";
-import { IdempotencyConflictError, LeaseRequestForbiddenError } from "./lease-request-book.js";
+import { NoCapacityError } from "./errors/index.js";
+import { IdempotencyConflictError, LeaseRequestForbiddenError } from "./errors/index.js";
 import { request, createHarness, flush } from "./test-lease-acquisition.js";
 import { inspectCommits } from "./test-lease-acquisition-commits.js";
 import { businessEvent } from "../test-support/events.js";

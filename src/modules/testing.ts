@@ -1,5 +1,5 @@
 import { EventBus } from "../bus/index.js";
-import { loadConfig, type Config } from "../core/index.js";
+import { loadConfig, type Config } from "../core/config/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";

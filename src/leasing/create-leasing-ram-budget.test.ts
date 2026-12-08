@@ -3,7 +3,7 @@ import { type CapacityLimits } from "../core/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { gibibyte, request, createHarness, seedReady } from "./test-create-leasing.js";
-import { NoCapacityError } from "./index.js";
+import { NoCapacityError } from "./errors/index.js";
 
 describe("createLeasing RAM budget by mode", () => {
   const slimRequest = { ...request, mode: "slim" } as const;

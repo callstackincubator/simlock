@@ -1,5 +1,5 @@
 import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
-import { createUsageReader, type UsageReader } from "../core/index.js";
+import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { DispatchError, eventsPageAnswer, usageAnswer } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 

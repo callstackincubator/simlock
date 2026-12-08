@@ -2,12 +2,8 @@ import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../driver-api/testing.js";
 import { EventBus } from "../bus/index.js";
 import { fixedEventHistory } from "../history/testing.js";
-import {
-  ComponentInstaller,
-  DriverCatalog,
-  HostFactsReader,
-  SerializedDecision,
-} from "../core/index.js";
+import { ComponentInstaller, DriverCatalog, HostFactsReader } from "../core/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
 import { DiskSpaceGuard } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

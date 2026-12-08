@@ -7,7 +7,7 @@ import { Doctor, isStalledTransition } from "./doctor.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { StartupRead } from "./startup-read.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { config, loadRegistry, readyDevice, sequence } from "./test-doctor.js";

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { BadDeviceRequestError, UnsupportedRequestOptionError } from "../driver-api/index.js";
-import { ComponentInstallerClosedError } from "../core/index.js";
+import { ComponentInstallerClosedError } from "../core/errors/index.js";
 import {
   NoCapacityError,
   ProvisionFailedError,
   ReplayedLeaseRequestError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 
 describe("describeLeaseRequestFailure", () => {

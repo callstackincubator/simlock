@@ -9,10 +9,8 @@ import type {
   CatalogReader,
   CleanupReaper,
   ComponentInstaller,
-  Config,
   Doctor,
   HostFacts,
-  LatestPresence,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -21,6 +19,8 @@ import type {
   WarmKindForgetter,
   WarmPoolReader,
 } from "../core/index.js";
+import type { Config } from "../core/config/index.js";
+import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
 import type { LeaseFiles } from "../lease-files/index.js";

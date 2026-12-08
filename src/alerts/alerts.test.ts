@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus, type EventMap, type EventName } from "../bus/index.js";
-import { type AlertDestination } from "../core/index.js";
+import { type AlertDestination } from "../core/config/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FetchWebhookPoster } from "../ports/http/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";

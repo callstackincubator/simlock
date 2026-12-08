@@ -1,5 +1,7 @@
 import { readsEveryLease } from "../contract/index.js";
-import { isStalledTransition, transitionEnteredAt, type LatestPresence } from "../core/index.js";
+import { isStalledTransition } from "../core/index.js";
+import { transitionEnteredAt } from "../core/domain/index.js";
+import { type LatestPresence } from "../core/presence/index.js";
 import { type DeviceRecord, type PhysicalClass } from "../driver-api/index.js";
 import type { LeaseUseState } from "../leasing/index.js";
 import type { DispatchSession } from "../dispatch/index.js";

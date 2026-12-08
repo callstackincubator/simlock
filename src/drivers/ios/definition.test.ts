@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { driverConfig, loadConfig } from "../../core/index.js";
+import { driverConfig, loadConfig } from "../../core/config/index.js";
 import { FakeSystemStats } from "../../ports/stats/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { iosDriverConfig } from "./definition.js";

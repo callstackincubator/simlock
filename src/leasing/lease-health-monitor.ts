@@ -1,12 +1,9 @@
 import type { EventBus } from "../bus/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import {
-  type Config,
-  type LeaseRecord,
-  type DriverCatalog,
-  type SerializedDecision,
-} from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseRecord, type SerializedDecision } from "../core/domain/index.js";
+import { type DriverCatalog } from "../core/index.js";
 import {
   type DeviceRecord,
   type Platform,

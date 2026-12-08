@@ -14,14 +14,14 @@ import {
   type DiskSpaceGuard,
   type Driver,
   type DriverComponent,
-  RuntimeMissingError,
   sameReceipt,
 } from "../driver-api/index.js";
-import { ComponentBusyError, ComponentInstallTimeoutError } from "./core-errors.js";
+import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { stableError } from "../shared/stable-error/index.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 
 export type ComponentInstallerProgress =
   | ComponentInstallProgress
@@ -102,14 +102,6 @@ export interface ComponentRemoveOutcome {
   readonly residue?: string;
 }
 
-export class ComponentBeingRemovedError extends RuntimeMissingError {
-  constructor(platform: Platform, version: string) {
-    super(platform, version);
-    this.message = `${platform} ${version} is being removed; no new device is created on it`;
-    this.name = "ComponentBeingRemovedError";
-  }
-}
-
 interface Removal {
   readonly abort: AbortController;
   readonly version: string;
@@ -117,13 +109,6 @@ interface Removal {
 }
 
 const MAX_LISTED_INSTALLS = 16;
-
-export class ComponentInstallerClosedError extends Error {
-  constructor(operation: "install" | "removal" = "install") {
-    super(`The daemon is stopping; the component ${operation} was ended`);
-    this.name = "ComponentInstallerClosedError";
-  }
-}
 
 /**
  * why: Where one install is. `waiting`: behind another install on its platform. `front`: at the head

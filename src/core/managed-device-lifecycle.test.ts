@@ -4,7 +4,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
-import { assertVirtual } from "./domain.js";
+import { assertVirtual } from "./domain/index.js";
 import {
   type DeviceState,
   type DeviceTransitionUpdate,
@@ -17,7 +17,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 /** The registry's transition, narrowed to the virtual device every test here acts on. */

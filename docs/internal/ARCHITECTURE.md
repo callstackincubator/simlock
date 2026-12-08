@@ -47,6 +47,11 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |
 | core/usage | Usage figures from the history rows, read on a thread | [usage](../../src/core/usage/AGENTS.md) |
+| core/domain | The pure decision functions: the state machine, matching, unmet names, the lease request store | [core](../../src/core/AGENTS.md) |
+| core/config | Config loading, validation, defaults, live settings and settings rows | [core](../../src/core/AGENTS.md) |
+| core/errors | A leaf holding every core error class | [core](../../src/core/AGENTS.md) |
+| core/presence | Which physical devices are present now | [core](../../src/core/AGENTS.md) |
+| leasing/errors | A leaf holding every leasing error class | [leasing](../../src/leasing/AGENTS.md) |
 | driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
 | driver-api/io/{input,screen,tcp} | The wire of a device's live channels, one family each: input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
 | drivers | The `Driver` port's two implementations | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |

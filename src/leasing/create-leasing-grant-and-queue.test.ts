@@ -14,7 +14,7 @@ import {
   flush,
   settledOrPending,
 } from "./test-create-leasing.js";
-import { NoCapacityError, QueueTimeoutError, RequestCancelledError } from "./index.js";
+import { NoCapacityError, QueueTimeoutError, RequestCancelledError } from "./errors/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing", () => {

@@ -15,17 +15,19 @@ import {
 } from "../driver-api/index.js";
 import {
   baselineMismatch,
-  BaselineMismatchError,
-  BaselineStaleError,
-  type CurrentBaseline,
   type DeviceRequirement,
   exactRequirement,
   specMode,
   type TargetResolution,
+} from "../core/domain/index.js";
+import {
+  BaselineMismatchError,
+  BaselineStaleError,
   UnknownBaselineError,
-} from "../core/index.js";
+} from "../core/errors/index.js";
+import { type CurrentBaseline } from "../core/index.js";
 import { classCandidates, findCatalogModel, modelClass } from "../contract/catalog/index.js";
-import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./acquisition-errors.js";
+import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./errors/index.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import {
   downloadingProgress,

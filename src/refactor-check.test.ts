@@ -364,6 +364,11 @@ describe("refactor-check.mjs --static", () => {
       "refactor-check: touches a surface file (src/bus/index.ts); a refactor leaves it as it is",
     ],
     [
+      "a config file",
+      [{ "src/core/config/config-defaults.ts": "export const X = 1;\n" }],
+      "refactor-check: touches a surface file (src/core/config/config-defaults.ts); a refactor leaves it as it is",
+    ],
+    [
       "an ADR",
       [{ "docs/internal/adr/0099-x.md": "# 99\n" }],
       "refactor-check: touches an ADR (docs/internal/adr/0099-x.md); a refactor leaves it as it is",

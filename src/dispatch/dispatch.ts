@@ -40,7 +40,7 @@ import { scopeRefusal } from "./dispatch-scope.js";
 
 /**
  * why: Request-scoped progress, as the contract declares it. Structurally identical to `core`'s own
- * `LeaseProgress` (src/core/domain.ts) -- the worker's dispatcher passes one straight
+ * `LeaseProgress` (src/core/domain/domain.ts) -- the worker's dispatcher passes one straight
  * through to the other -- but named from the contract here so this module stays core-free.
  */
 export type DispatchProgress = z.infer<typeof leaseProgressSchema>;

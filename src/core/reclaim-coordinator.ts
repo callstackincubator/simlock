@@ -12,11 +12,11 @@ import {
   type Driver,
   toDriverDevice,
 } from "../driver-api/index.js";
-import { assertVirtual, type LeaseRecord, mayBeGranted } from "./domain.js";
-import { readPhysicalPresenceDetail } from "./physical-presence.js";
+import { assertVirtual, type LeaseRecord, mayBeGranted } from "./domain/index.js";
+import { readPhysicalPresenceDetail } from "./presence/index.js";
 import type { QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 

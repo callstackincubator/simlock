@@ -3,7 +3,7 @@ import {
   DEFAULT_LEASE_ENDED_ID_RETENTION_MS,
   DEFAULT_LEASE_MAX_REQUEST_RECORDS,
   DEFAULT_LEASE_REQUEST_RETENTION_MS,
-} from "./config.js";
+} from "./config/index.js";
 import {
   type AbsentReason,
   type DeviceRecord,
@@ -15,14 +15,14 @@ import {
   type VirtualDevice,
 } from "../driver-api/index.js";
 import {
-  IllegalTransition,
   isSettled,
   type LeaseGrant,
   type LeaseRecord,
   type LeaseRequestFailure,
   type LeaseRequestRecord,
   transition,
-} from "./domain.js";
+} from "./domain/index.js";
+import { IllegalTransition } from "./errors/index.js";
 import {
   type LeaseRequestOutcome,
   type LeaseRequestStore,
@@ -32,7 +32,7 @@ import {
   retainedLeaseRequests,
   withNewLeaseRequest,
   withSettledLeaseRequest,
-} from "./lease-request-store.js";
+} from "./domain/index.js";
 import {
   deleteComponentRows,
   deleteLease,
@@ -47,8 +47,8 @@ import {
   writeLease,
   writeLeaseRequest,
 } from "./registry-rows.js";
-import { presentFields } from "./present-fields.js";
-import { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./registry-errors.js";
+import { presentFields } from "./domain/index.js";
+import { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./errors/index.js";
 import type {
   ComponentRecord,
   CreateLeaseInput,
@@ -82,7 +82,6 @@ export type {
   RegistrySnapshot,
   ReleasedLease,
 } from "./registry-types.js";
-export { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./registry-errors.js";
 
 /** why: no tags is an absent field, never an empty list, so a phone with none reads as it did before ADR 0092. */
 function tagsField(tags: readonly string[] | undefined): { tags?: readonly string[] } {

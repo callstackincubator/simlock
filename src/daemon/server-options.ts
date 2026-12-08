@@ -2,7 +2,6 @@ import { type EventBus } from "../bus/index.js";
 import { type EventHistoryHandle } from "../history/index.js";
 import {
   type ComponentInstaller,
-  type Config,
   type Registry,
   type CleanupReaper,
   type Doctor,
@@ -16,6 +15,7 @@ import {
   type PassthroughResolver,
   type PhysicalAutoEnrollment,
 } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
 import { type DriverRejection } from "../driver-api/index.js";
 import {
   type LeaseHealthMonitor,

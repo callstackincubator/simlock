@@ -106,7 +106,7 @@ const STRICT_AREAS = [
   /^src\/contract\//,
   /^src\/core\/cleanup\//,
   /^src\/drivers\/device-root\//,
-  /^src\/core\/(?:registry|serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|physical-enrollment|startup-converger)\.ts$/,
+  /^src\/core\/(?:registry|domain\/serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|physical-enrollment|startup-converger)\.ts$/,
 ];
 // why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
 // implementer's stage is its mode, and a refactor is tagged as a build.

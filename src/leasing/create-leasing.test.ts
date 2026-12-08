@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DriverCrashError } from "../driver-api/index.js";
-import { type LeaseProgress } from "../core/index.js";
+import { type LeaseProgress } from "../core/domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";
-import { NoCapacityError, type LeaseEndParticipant } from "./index.js";
+import { type LeaseEndParticipant } from "./index.js";
+import { NoCapacityError } from "./errors/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing", () => {

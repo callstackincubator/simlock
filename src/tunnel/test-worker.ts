@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 import type { DeviceRecord } from "../driver-api/index.js";
-import type { LeaseRecord } from "../core/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
 import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import type { WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";

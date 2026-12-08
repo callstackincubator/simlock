@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VirtualDevice } from "../../driver-api/index.js";
-import type { WaitingDemand } from "../domain.js";
+import type { WaitingDemand } from "../domain/index.js";
 import { evaluate as plan, type WarmPolicyView } from "./policy.js";
 import {
   proposalsOf,

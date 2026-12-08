@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { type DeviceMode, type VirtualSpec } from "../driver-api/index.js";
-import { specMode } from "../core/index.js";
+import { specMode } from "../core/domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { request, createHarness, seedReady } from "./test-lease-acquisition.js";
 

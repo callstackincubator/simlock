@@ -14,7 +14,7 @@ import {
   type ScreenSettings,
   ScreenUnavailableError,
 } from "../driver-api/io/screen/index.js";
-import { type LeaseRecord } from "../core/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { type Broadcast, createBroadcast } from "./broadcast.js";
 import type { CaptureRegistry, CaptureSlot } from "./captures.js";
 import type { StreamCaller } from "./caller.js";

@@ -4,8 +4,8 @@ import { promiseState } from "../test-support/promise-state.js";
 import { DriverCrashError } from "../driver-api/index.js";
 import { type ManagedDeviceLifecycle } from "../core/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
-import { NoCapacityError } from "./lease-acquisition-coordinator.js";
-import { RequesterAlreadyLeasedError } from "./wait-queue.js";
+import { NoCapacityError } from "./errors/index.js";
+import { RequesterAlreadyLeasedError } from "./errors/index.js";
 import {
   request,
   createHarness,

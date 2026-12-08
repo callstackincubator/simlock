@@ -1,5 +1,5 @@
 import { type VirtualSpec } from "../../driver-api/index.js";
-import { sameSpec } from "../domain.js";
+import { sameSpec } from "../domain/index.js";
 
 export const RETRY_FIRST_MS = 60_000;
 export const RETRY_MAX_MS = 600_000;

@@ -1,6 +1,6 @@
 import { boundDriverSummary, DRIVER_DETAIL_MAX } from "../contract/index.js";
 import { parseOsConstraint } from "../contract/grammar/index.js";
-import type { Config } from "./config.js";
+import type { Config } from "./config/index.js";
 import {
   type DeviceMode,
   type DeviceRecord,
@@ -12,7 +12,7 @@ import {
   type DriverRejection,
   type MissingPrerequisite,
 } from "../driver-api/index.js";
-import { transitionEnteredAt } from "./domain.js";
+import { transitionEnteredAt } from "./domain/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
 import { type DoctorFinding, key } from "./doctor-types.js";
 import type { WarmTargetFigures } from "./warm-pool/index.js";

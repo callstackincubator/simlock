@@ -1,4 +1,4 @@
-import type { LeaseRecord } from "./domain.js";
+import type { LeaseRecord } from "./domain/index.js";
 import { type Platform, type VirtualDevice, type Driver } from "../driver-api/index.js";
 import { virtualDriverDevice } from "./driver-devices.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";

@@ -1,6 +1,6 @@
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import type { Config } from "./config.js";
+import type { Config } from "./config/index.js";
 import type { DriverRejection } from "../driver-api/index.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, testConfig, testResourceCapacity } from "./testing.js";

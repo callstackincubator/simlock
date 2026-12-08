@@ -1,8 +1,14 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import { type DeviceRequest, type Platform } from "../driver-api/index.js";
-import { type LeaseGrant, type LeaseProgress, type MaxPerRequester } from "../core/index.js";
+import { type LeaseGrant, type LeaseProgress } from "../core/domain/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
+import {
+  ForeignWaiterError,
+  QueueTimeoutError,
+  RequesterAlreadyLeasedError,
+} from "./errors/index.js";
 
 export interface LeaseRequestOptions {
   readonly requesterId: string;
@@ -46,57 +52,6 @@ export interface LeaseRequestOptions {
    * why: ADR 0097: the caller's refusal of any request that is not a replay of a stored one. It runs inside the decision lock, after the replay check and before anything is stored, so a record evicted between the caller's own look and admission cannot start a new lease.
    */
   readonly refuseNew?: () => Error;
-}
-
-export class QueueTimeoutError extends Error {
-  constructor(readonly requestId: string) {
-    super(`Timed out waiting for a device: ${requestId}`);
-    this.name = "QueueTimeoutError";
-  }
-}
-
-export class RequestCancelledError extends Error {
-  constructor(readonly requestId: string) {
-    super(`Lease request cancelled: ${requestId}`);
-    this.name = "RequestCancelledError";
-  }
-}
-
-export interface RequesterLimitContext {
-  readonly limit: number;
-  readonly held: number;
-  readonly waiting: boolean;
-  readonly platform?: Platform;
-}
-
-export class RequesterAlreadyLeasedError extends Error {
-  constructor(
-    readonly requesterId: string,
-    readonly existingLeaseId?: string,
-    context?: RequesterLimitContext,
-  ) {
-    super(requesterRefusalMessage(requesterId, existingLeaseId, context));
-    this.name = "RequesterAlreadyLeasedError";
-  }
-}
-
-function requesterRefusalMessage(
-  requesterId: string,
-  existingLeaseId: string | undefined,
-  context: RequesterLimitContext | undefined,
-): string {
-  if (context?.platform !== undefined) {
-    return platformRefusalMessage(requesterId, existingLeaseId, context, context.platform);
-  }
-  if (context !== undefined && context.limit > 1) {
-    if (context.waiting) {
-      return `Requester ${requesterId} already has a waiting request; wait for it to be granted or cancel it before requesting another device`;
-    }
-    return `Requester ${requesterId} already holds ${String(context.held)} leases and lease.maxPerRequester is ${String(context.limit)}; release one (\`simlock release ${String(existingLeaseId)}\`) before requesting another device`;
-  }
-  return existingLeaseId === undefined
-    ? `Requester already has a lease or pending request: ${requesterId}`
-    : `Requester ${requesterId} already holds lease ${existingLeaseId}; release it (\`simlock release ${existingLeaseId}\`) before requesting another device`;
 }
 
 export interface HeldLease {
@@ -153,37 +108,6 @@ function earliestGranted(leases: readonly HeldLease[]): HeldLease | undefined {
     if (earliest === undefined || lease.grantedAt < earliest.grantedAt) earliest = lease;
   }
   return earliest;
-}
-
-function platformRefusalMessage(
-  requesterId: string,
-  existingLeaseId: string | undefined,
-  context: RequesterLimitContext,
-  platform: Platform,
-): string {
-  const label = platform === "ios" ? "iOS" : "Android";
-  if (context.waiting) {
-    return `Requester ${requesterId} already has a waiting ${label} request; wait for it to be granted or cancel it before requesting another ${label} device`;
-  }
-  const release = `release it (\`simlock release ${String(existingLeaseId)}\`)`;
-  if (context.limit === 1) {
-    return `Requester ${requesterId} already holds ${label} lease ${String(existingLeaseId)}; ${release} before requesting another ${label} device`;
-  }
-  return `Requester ${requesterId} already holds ${String(context.held)} ${label} leases and lease.maxPerRequester.${platform} is ${String(context.limit)}; release one (\`simlock release ${String(existingLeaseId)}\`) before requesting another ${label} device`;
-}
-
-export class LeaseIdTakenError extends Error {
-  constructor(readonly leaseId: string) {
-    super(`lease ID ${leaseId} is already in use`);
-    this.name = "LeaseIdTakenError";
-  }
-}
-
-export class ForeignWaiterError extends Error {
-  constructor() {
-    super("Waiter does not belong to this queue");
-    this.name = "ForeignWaiterError";
-  }
 }
 
 export type WaiterState = "new" | "queued" | "processing" | "granted" | "rejected";

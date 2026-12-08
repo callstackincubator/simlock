@@ -9,8 +9,10 @@ import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/in
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { sourceFilesRecursive, srcDir, stripComments } from "../test-support/imports.js";
 import { type CapacityReservation } from "./capacity/index.js";
-import { UnknownBaselineError, type CurrentBaseline } from "./index.js";
-import { ComponentBeingRemovedError, ComponentInstaller } from "./component-installer.js";
+import { UnknownBaselineError } from "./errors/index.js";
+import { type CurrentBaseline } from "./index.js";
+import { ComponentInstaller } from "./component-installer.js";
+import { ComponentBeingRemovedError } from "./errors/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceProvisioner, type DeviceProvisionerOptions } from "./device-provisioner.js";
 import { DriverCatalog } from "./driver-catalog.js";
@@ -18,7 +20,7 @@ import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "../driver-ap
 import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 

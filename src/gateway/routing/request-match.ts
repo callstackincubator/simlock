@@ -12,7 +12,7 @@ import {
   fits,
   fitsPhysical,
   unmetNames,
-} from "../../core/index.js";
+} from "../../core/domain/index.js";
 import { type DeviceClass } from "../../driver-api/index.js";
 import { findCatalogModel, modelClass, pairedRuntimes } from "../../contract/catalog/index.js";
 import type { WorkerView } from "../worker-registry.js";

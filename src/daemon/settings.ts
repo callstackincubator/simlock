@@ -18,7 +18,7 @@ import {
   SECRET_SETTING_KEYS,
   settingsRows,
   valueAt,
-} from "../core/index.js";
+} from "../core/config/index.js";
 import { ConfigError } from "../shared/validation/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { EventBus } from "../bus/index.js";

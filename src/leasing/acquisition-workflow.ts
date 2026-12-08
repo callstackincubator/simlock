@@ -1,15 +1,9 @@
 import { BootTimeoutError, type PhysicalDevice, type VirtualDevice } from "../driver-api/index.js";
-import {
-  type CapacityReservation,
-  ComponentBeingRemovedError,
-  type DeviceOperationClaim,
-  exactRequirement,
-  fitsPhysical,
-  type PhysicalRequest,
-  readPhysicalPresence,
-  type ReadyDeviceHandoff,
-  UnknownBaselineError,
-} from "../core/index.js";
+import { type CapacityReservation } from "../core/capacity/index.js";
+import { type DeviceOperationClaim, type ReadyDeviceHandoff } from "../core/index.js";
+import { ComponentBeingRemovedError, UnknownBaselineError } from "../core/errors/index.js";
+import { exactRequirement, fitsPhysical, type PhysicalRequest } from "../core/domain/index.js";
+import { readPhysicalPresence } from "../core/presence/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
@@ -18,7 +12,7 @@ import {
   PhysicalCapabilityMissingError,
   PhysicalUnknownModelError,
   ProvisionFailedError,
-} from "./acquisition-errors.js";
+} from "./errors/index.js";
 import { type AcquisitionGates } from "./acquisition-gates.js";
 import {
   type AcquisitionPlan,
