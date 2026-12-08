@@ -500,7 +500,10 @@ export class IosSimctlDriver implements Driver {
     return this.#slimBoot.settle(device, data, plan, write);
   }
 
-  async nameForLease(_device: DriverDevice, _label: string): Promise<void> {}
+  /** why: a warm lease's simulator is named in place, with no boot (#2079). */
+  async nameForLease(device: DriverDevice, label: string): Promise<void> {
+    await this.#rename(iosDriverData(device).udid, label);
+  }
 
   /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */
   async #releaseLeftoverGrants(): Promise<void> {
