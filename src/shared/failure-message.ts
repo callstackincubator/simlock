@@ -1,3 +1,6 @@
+// why: the most of a failure text a `lease.failed` event carries; the worker's leasing and the gateway bound it alike.
+export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;
+
 const ANSI_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
 const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029]/gu;
 const CUT = "\n…\n";

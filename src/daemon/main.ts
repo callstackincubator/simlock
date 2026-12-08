@@ -35,6 +35,7 @@ import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
@@ -470,6 +471,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
     retentionMs: config.gateway.disconnectedRetentionMs,
+    uplinkSession: gatewayUplinkSession,
     uplinks,
   } satisfies GatewayServiceOptions);
 
@@ -510,6 +512,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   const gatewayRelay = new GatewayRelay({
     clock,
     directory: gatewayService,
+    uplinkSession: gatewayUplinkSession,
     ...(config.http.proxyAuth === undefined
       ? {}
       : { proxyAuthHeader: config.http.proxyAuth.header }),
