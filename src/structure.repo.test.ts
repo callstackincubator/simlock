@@ -608,23 +608,29 @@ describe("structure check: the share of tests a change reruns", () => {
     });
     expect(reachPercent(hand)).toBe(43.75);
 
-    const reachLine = (shown: string, direction: "rise" | "fall"): string =>
+    const reachLine = (shown: string, recorded: string, direction: "rise" | "fall"): string =>
       direction === "rise"
-        ? `a change to one code file reruns ${shown}% of the test files on average; 22.40% is recorded and it may rise by at most 0.2. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0111 §1).`
-        : `a change to one code file reruns ${shown}% of the test files on average, more than 0.2 under the recorded 22.40%: set reachPercent in .structure-known.json to ${shown}.`;
-    const cases: [number, string[]][] = [
-      [226, []],
-      [227, [reachLine("22.70", "rise")]],
-      [222, []],
-      [221, [reachLine("22.10", "fall")]],
+        ? `a change to one code file reruns ${shown}% of the test files on average; ${recorded}% is recorded and it may rise by at most 0.2. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0111 §1).`
+        : `a change to one code file reruns ${shown}% of the test files on average, more than 0.2 under the recorded ${recorded}%: set reachPercent in .structure-known.json to ${shown}.`;
+    const cases: [number, number, string[]][] = [
+      [226, 22.4, []],
+      [227, 22.4, [reachLine("22.70", "22.40", "rise")]],
+      [222, 22.4, []],
+      [221, 22.4, [reachLine("22.10", "22.40", "fall")]],
+      // why: the slack is counted in hundredths, so a move of 0.21 fails where 0.20 passes.
+      [226, 22.39, [reachLine("22.60", "22.39", "rise")]],
+      [226, 22.8, []],
+      [226, 22.81, [reachLine("22.60", "22.81", "fall")]],
     ];
-    for (const [reaching, expected] of cases) {
+    for (const [reaching, recorded, expected] of cases) {
       const sources = reachSources(reaching);
       const graph = readRuntimeGraph(Object.keys(sources), (file) => sources[file] ?? "", {
         isTestFile: isUnitTest,
       });
-      const known = { ...NOTHING_LISTED, reachPercent: 22.4 };
-      expect(structureFailures(graph, known), `${reaching / 10} against 22.4`).toEqual(expected);
+      const known = { ...NOTHING_LISTED, reachPercent: recorded };
+      expect(structureFailures(graph, known), `${reaching / 10} against ${recorded}`).toEqual(
+        expected,
+      );
     }
 
     const none = graphOf({ "src/lib/c.ts": "export const c = 1;\n" });
