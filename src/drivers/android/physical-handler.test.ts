@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PassthroughRefusedError } from "../../core/index.js";
-import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";
 import {
   type ProcessHandle,
   type ProcessResult,

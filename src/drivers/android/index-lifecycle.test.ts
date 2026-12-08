@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { FakeClock } from "../../ports/clock/index.js";
-import { FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import {

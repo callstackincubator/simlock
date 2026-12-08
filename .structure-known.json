@@ -1,12 +1,11 @@
 {
-  "reachPercent": 20.55,
+  "reachPercent": 19.89,
   "wideIndexes": {
     "src/contract": 153,
-    "src/core": 147
+    "src/core": 148
   },
   "busyModules": {
-    "src/gateway": 9,
-    "src/mcp": 7
+    "src/gateway": 9
   },
   "indexLoads": {
     "src/admin": [
@@ -16,7 +15,7 @@
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
-      "src/ports/net",
+      "src/ports/websocket",
       "src/shared",
       "src/simlock-client"
     ],
@@ -61,13 +60,7 @@
       "src/ports/storage",
       "src/shared"
     ],
-    "src/history": [
-      "src/contract",
-      "src/ports/filesystem",
-      "src/ports/process",
-      "src/ports/storage",
-      "src/shared"
-    ],
+    "src/history": ["src/contract", "src/ports/filesystem", "src/ports/storage", "src/shared"],
     "src/modules": [
       "src/auth",
       "src/auth/strategies",
@@ -91,7 +84,6 @@
       "src/ports/storage",
       "src/shared"
     ],
-    "src/ports/filesystem": ["src/ports/process"],
     "src/ports/link": ["src/shared"],
     "src/ports/service": ["src/shared"],
     "src/ports/storage": ["src/shared"],

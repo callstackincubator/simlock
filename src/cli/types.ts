@@ -13,13 +13,9 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import type {
-  HttpJsonClient,
-  HttpStreamClient,
-  TcpListenerFactory,
-  TcpStreamConnector,
-  WebSocketClientConnector,
-} from "../ports/net/index.js";
+import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
+import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
@@ -39,6 +35,7 @@ export interface Output {
  * this one is named for what the CLI holds rather than shared, which would couple the two. */
 export type McpStdioLauncher = (options: {
   readonly daemonFlag: DaemonFlag;
+  readonly requesterId: string;
   readonly remote?: {
     readonly url: string;
     readonly token: string;
@@ -84,6 +81,8 @@ export interface CliEnvironment {
   readonly configPath: string;
   readonly daemonHome: DaemonHome;
   readonly requesterId: string;
+  /** why: the MCP server's requester differs from the CLI's own in the fallback it takes when no agent names itself. */
+  readonly mcpRequesterId: string;
   /** why: with no `SIMLOCK_AGENT_ID` and no agent session the requester is this process, which no later command of a shell can name. */
   readonly requesterIsProcess?: boolean;
   readonly homeDirectory: string;

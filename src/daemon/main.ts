@@ -36,6 +36,7 @@ import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/inde
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
 import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
@@ -74,12 +75,8 @@ import {
 } from "../ports/service/index.js";
 import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
 import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
-import {
-  NodeTcpProbe,
-  type TcpProbe,
-  FetchWebhookPoster,
-  type WebhookPoster,
-} from "../ports/net/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
+import { NodeTcpProbe, type TcpProbe } from "../ports/tcp/index.js";
 import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
@@ -218,7 +215,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
@@ -703,7 +701,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ classifyError, dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

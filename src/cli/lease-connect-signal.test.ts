@@ -4,13 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { SimlockError } from "../contract/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import {
-  FakeHttpJsonClient,
-  FakeHttpStreamClient,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-} from "../ports/net/index.js";
+import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
 import { FakeParentWatch } from "../ports/supervision/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { SimlockAdminClient } from "../simlock-client/client.js";
@@ -61,6 +57,7 @@ describe("CLI: simlock lease while it connects", () => {
       configPath: "/simlock/config.json",
       daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
       requesterId: "test-requester",
+      mcpRequesterId: "test-requester",
       homeDirectory: "/home/operator",
       workingDirectory: "/work/project",
       hostPlatform: "linux",

@@ -16,6 +16,7 @@ import {
   memorySourceDatabase,
 } from "./testing.js";
 import { IosSimctlDriver } from "./index.js";
+import { jail, platformCalls, plantJailFiles, sandboxedConfig } from "./test-jail.js";
 import {
   deviceHubDisable,
   deviceHubEdit,
@@ -164,6 +165,8 @@ interface SettleCase {
   readonly launchctl?: (nowMs: number) => ProcessResult;
   /** why: the one warning the case logs. */
   readonly warns?: string;
+  /** why: the worker has `ios.sandbox` on: a settle's copy still boots with no jail key and no check (ADR 0103 section 1). */
+  readonly sandboxed?: true;
 }
 
 const quiet = () => 3;
@@ -181,6 +184,11 @@ const settleCases: readonly SettleCase[] = [
   {
     ...quietCase("idle at 30 s, the copy marked and its clipboard sync off"),
     world: defaultWorld,
+  },
+  {
+    ...quietCase("idle at 30 s on a sandboxed worker: the copy boots with no jail key"),
+    sandboxed: true,
+    world: simlockWorld,
   },
   {
     copyCpu: (nowMs) => (Math.min(nowMs, 100_000) / 1_000) * 8,
@@ -272,7 +280,7 @@ async function plantSettleDatabases(
 }
 
 /** why: one case's world: the quick seed on disk and in the table, the `simctl` calls a settle makes, and what the test reads back from them. */
-async function settleWorld({ world, noDatabase, launchctl }: SettleCase) {
+async function settleWorld({ world, noDatabase, launchctl, sandboxed }: SettleCase) {
   const hub = (command: string) =>
     world.isDefault ? deviceHubEdit(command).map((match) => ({ match })) : [];
   const inSet = (...args: string[]) => simctlIn(world, undefined, ...args);
@@ -286,6 +294,7 @@ async function settleWorld({ world, noDatabase, launchctl }: SettleCase) {
   });
   const filesystem = new MemoryFilesystem();
   if (!world.isDefault) await plantManagedDevice(filesystem);
+  if (sandboxed === true) await plantJailFiles(filesystem);
   await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
   await filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
   await filesystem.mkdirp(`${world.sourcesSet}/${settledUdid}/data`);
@@ -299,6 +308,7 @@ async function settleWorld({ world, noDatabase, launchctl }: SettleCase) {
   const clock = new FakeClock();
   const runner = new LaunchctlRunner(
     [
+      ...(sandboxed === true ? platformCalls() : []),
       {
         match: inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
         result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
@@ -334,6 +344,7 @@ async function settleWorld({ world, noDatabase, launchctl }: SettleCase) {
   const logger = new RecordingLogger();
   const driver = await IosSimctlDriver.create({
     clock,
+    ...(sandboxed === true ? { config: sandboxedConfig, jail } : {}),
     coreSimulatorRoot,
     database,
     driverConfig: world.config,
@@ -398,6 +409,17 @@ describe("IosSimctlDriver settleSeed", () => {
       );
 
       const label = `${world.label}, ${name}`;
+      const copyBoot = runner.calls.find((call) => call.args.includes("boot"));
+      expect(
+        copyBoot?.options.env,
+        `${label}: the copy's boot carries no jail key`,
+      ).toBeUndefined();
+      expect(
+        runner.calls
+          .map((call) => call.command)
+          .filter((command) => command.endsWith("simlock-jail")),
+        `${label}: nothing compiles or checks the copy`,
+      ).toEqual([]);
       expect(
         logger.warnings.filter((line) => line.includes("launchd jobs")),
         `${label}: a listing that fails is logged once`,

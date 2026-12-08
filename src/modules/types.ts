@@ -1,12 +1,7 @@
 import type { z } from "zod";
 
 import type { EventHandler, EventName } from "../bus/index.js";
-import type {
-  Role,
-  SimlockErrorCode,
-  grantedDeviceSchema,
-  workerViewSchema,
-} from "../contract/index.js";
+import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type {
   Config,
@@ -28,7 +23,7 @@ import type { LeaseSocketAccept } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
-import type { TcpProbe, TcpStream } from "../ports/net/index.js";
+import type { TcpProbe, TcpStream } from "../ports/tcp/index.js";
 
 export interface ModuleConfig<C> {
   readonly validator: (value: unknown, path: string, warn: (message: string) => void) => unknown;
@@ -105,6 +100,7 @@ export interface ModuleDispatchSession {
     readonly grantedAt: number;
   };
   readonly manageEventSubscription: (subscribe: boolean) => string | undefined;
+  readonly onRequestAdmitted?: (requestId: string, replayed: boolean) => void;
 }
 
 export type ModuleDispatch = <Op extends OperationName>(
@@ -113,9 +109,18 @@ export type ModuleDispatch = <Op extends OperationName>(
   session: ModuleDispatchSession,
 ) => Promise<z.infer<(typeof OPERATIONS)[Op]["output"]>>;
 
+// why: the optional fields are what HTTP's identity carries and `sessionOf` copies into a dispatch session; a by-shape copy, with its type test in `src/daemon/module-shapes.test.ts`.
 export interface ModuleIdentity {
   readonly principal: string;
   readonly role: "agent" | "viewer" | "operator" | "worker";
+  readonly name?: string;
+  readonly via?: string;
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
+  readonly signOutUrl?: string;
 }
 
 export type ModuleHandler = (request: Request, identity: ModuleIdentity) => Promise<Response>;
@@ -162,8 +167,13 @@ export interface ModuleLeaseRoute {
 
 export interface MountDeps {
   readonly dispatch: ModuleDispatch;
-  // why: the daemon's one error classifier, so a mount reads a refusal as every transport does and imports no daemon file.
-  readonly classifyError: (error: unknown) => SimlockErrorCode | undefined;
+  // why: the host builds a dispatch session from the caller's identity, so a mount imports neither `http` nor `daemon`.
+  readonly sessionOf: (
+    identity: ModuleIdentity,
+    extra?: { readonly onRequestAdmitted?: (requestId: string, replayed: boolean) => void },
+  ) => ModuleDispatchSession;
+  // why: the host's reading of a refusal, the one every transport gives; a mount never classifies a thrown error itself.
+  readonly readError: (error: unknown) => { readonly code: string; readonly message: string };
 }
 
 export interface WorkerHooks {

@@ -1,4 +1,4 @@
-import type { HttpMount } from "../../http/app.js";
+import type { ModuleMount } from "../../modules/index.js";
 import type { Identity } from "../../auth/index.js";
 import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER, RESTORE_HEADER } from "../shared/paths.js";
 import {
@@ -527,9 +527,9 @@ function scopedContext(context: FrontContext, identity: Identity): FrontContext 
   return { ...context, map, scoped: { leaseId: scope.leaseId, ownerMap: context.map } };
 }
 
-export function createFront(context: FrontContext): HttpMount {
+export function createFront(context: FrontContext): ModuleMount {
   return {
-    handle: async (request, identity) => {
+    handle: async (request, identity: Identity) => {
       // why: only the front marks a re-allocate, so a client's copy of the mark never reaches the host.
       request.headers.delete(RESTORE_HEADER);
       const isRpc =

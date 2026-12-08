@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 
 import { FakeClock } from "../../ports/clock/index.js";
-import { FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { NoopLogger, type Logger } from "../../ports/logging/index.js";
 import type {

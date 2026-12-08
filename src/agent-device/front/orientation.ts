@@ -1,7 +1,5 @@
 import type { Identity } from "../../auth/index.js";
 import { isRotatableModel, parseOrientation } from "../../contract/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError } from "../../http/errors.js";
 import {
   failure,
   frontReply,
@@ -77,10 +75,10 @@ export async function answerOrientation(
     await context.dispatch(
       "device.rotate",
       { leaseId: simlockIdOf(context, leaseId), orientation: parsed.orientation },
-      buildHttpSession(identity),
+      context.sessionOf(identity),
     );
   } catch (error) {
-    const code = mapError(error, context.classifyError).code;
+    const code = context.readError(error).code;
     if (FORWARDED_CODES.has(code)) return undefined;
     if (code === "WORKER_UNREACHABLE") {
       return markUnreachableAnswer(frontReply(workerUnreachable(), read));

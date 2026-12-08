@@ -11,7 +11,7 @@ import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
 import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js";
-import { NodeTcpProbe } from "../ports/net/index.js";
+import { NodeTcpProbe } from "../ports/tcp/index.js";
 import { SystemClock } from "../ports/clock/index.js";
 import { AndroidDriver, androidSourceDataOwner, hostAbiFor } from "./android/index.js";
 import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
@@ -63,7 +63,7 @@ async function realDriver(
   const common = {
     clock: new SystemClock(),
     database: await sourceDatabase(),
-    filesystem: new NodeFilesystem(),
+    filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
     idGenerator: new CryptoIdGenerator(),
     instanceId: "simlock-driver-contract",
     processRunner: runner,

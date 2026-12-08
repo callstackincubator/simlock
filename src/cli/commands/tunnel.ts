@@ -10,12 +10,8 @@ import {
   TUNNEL_WINDOW_BYTES,
 } from "../../contract/index.js";
 import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index.js";
-import {
-  type TcpListener,
-  type TcpStream,
-  type WebSocketClient,
-  WebSocketRefusedError,
-} from "../../ports/net/index.js";
+import { type TcpListener, type TcpStream } from "../../ports/tcp/index.js";
+import { type WebSocketClient, WebSocketRefusedError } from "../../ports/websocket/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";

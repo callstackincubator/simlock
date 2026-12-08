@@ -19,13 +19,9 @@ import { isEndpointAbsent, MemoryIpcTransport } from "../ports/link/index.js";
 import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import {
-  FakeHttpJsonClient,
-  FakeHttpStreamClient,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-} from "../ports/net/index.js";
+import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
@@ -387,6 +383,7 @@ export function outputCapture(
           configPath: "/simlock/config.json",
           daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
           requesterId: "test-requester",
+          mcpRequesterId: "test-requester",
           homeDirectory: "/home/operator",
           workingDirectory: "/work/project",
           hostPlatform: "linux",

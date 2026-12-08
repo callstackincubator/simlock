@@ -7,7 +7,7 @@ import {
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type TcpStream,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/index.js";
 import {
   androidFilesystem,

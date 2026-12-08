@@ -48,7 +48,7 @@ import { NodeIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index.js";
 import { SystemClock } from "../ports/clock/index.js";
-import { FakeWebhookPoster } from "../ports/net/testing.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";

@@ -1,7 +1,7 @@
 import { ScreenUnavailableError } from "../../../core/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessHandle } from "../../../ports/process/index.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import { ChunkReader, openDeviceSocket } from "./adb-socket.js";
 import type { ScreenTarget } from "./session.js";
 import { errorMessage } from "../../../shared/index.js";

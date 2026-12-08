@@ -1,18 +1,21 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { TokenOperations } from "../auth/index.js";
+import type { Identity, TokenOperations } from "../auth/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { EndedLease, LeaseEndParticipant, LeaseUse } from "../leasing/index.js";
 import type { HttpMount } from "../http/app.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type {
   ModuleCapabilitySource,
   ModuleDispatch,
+  ModuleIdentity,
   ModuleEndedLease,
   ModuleLeaseEndParticipant,
   ModuleLeaseUse,
   ModuleMount,
   ModuleRelayTarget,
   ModuleTokens,
+  MountDeps,
 } from "../modules/index.js";
 import type { CapabilitySource } from "./dispatcher.js";
 import type { RelayTarget } from "./relay.js";
@@ -33,6 +36,8 @@ describe("the shapes src/modules declares by shape", () => {
     expectTypeOf<LeaseUse>().toExtend<ModuleLeaseUse>();
     expectTypeOf<ModuleDispatch>().toExtend<HttpDispatch>();
     expectTypeOf<HttpDispatch>().toExtend<ModuleDispatch>();
+    expectTypeOf<Identity>().toExtend<ModuleIdentity>();
+    expectTypeOf<DispatchSession>().toExtend<ReturnType<MountDeps["sessionOf"]>>();
     expectTypeOf<ModuleMount>().toExtend<HttpMount>();
     expectTypeOf<HttpMount>().toExtend<ModuleMount>();
   });

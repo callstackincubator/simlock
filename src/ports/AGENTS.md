@@ -14,6 +14,7 @@ Does: one interface per external API, each with a Node adapter and a fake.
   (`TcpProbe.send` knows nothing of adb).
 - Every wait an adapter makes is bounded (architecture rule 11). One is not: `copyTree`'s
   fallback that runs no child process, where `timeoutMs` bounds nothing.
+- Each composition root that copies or clones a tree hands `NodeFilesystem` its own `ProcessRunner`.
 - `cloneTree` (ADR 0104) runs `/usr/bin/perl` for one `clonefileat` call, macOS only; elsewhere it
   rejects. Its caller falls back to a slower copy, never to `copyTree`.
 - `ProcessRunner.run` requires `timeoutMs` on every call (`BoundedRunOptions`); there is no
@@ -21,12 +22,12 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `ids`, `keys`, `link`, `logging`, `net`, `process`, `service`, `stats`, `storage`, `supervision`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `net/testing.ts` (`FakeWebhookPoster`) is the one other entry.
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) is the one other entry.
 - A file imports a file of another family through that family's index, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
 
 Lazy loading:
 
-- Only `ws-uplink/uplink-websocket.ts`, `ws-uplink/upgrade-router.ts` and `net/websocket-client.ts` name `ws`. The router also holds the session path's adapter (`SessionConnection`, `link/session-socket.ts`): one text message is one line, a binary one closes the socket, and it has its own `WebSocketServer` with a larger payload bound than the lease sockets'. The first two
+- Only `ws-uplink/uplink-websocket.ts`, `ws-uplink/upgrade-router.ts` and `websocket/websocket-client.ts` name `ws`. The router also holds the session path's adapter (`SessionConnection`, `link/session-socket.ts`): one text message is one line, a binary one closes the socket, and it has its own `WebSocketServer` with a larger payload bound than the lease sockets'. The first two
   load it statically, so they sit in the `ws-uplink` family, which the CLI and the MCP server never
   import; `src/cli/lazy-loading.test.ts` watches every family for that. The last loads it with `import()` on its first `connect`, so in the CLI and
   the MCP server only `simlock tunnel` and a remote typed client (`url` and `token`) load it.

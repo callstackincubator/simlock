@@ -30,7 +30,10 @@ Runs the command on the machine that owns the device and streams its output back
      lease's `requesterId`.
    - An unknown lease passes; the handler answers `UNKNOWN_LEASE`.
 3. Lease and device from the `Registry` snapshot (`Dispatcher` `device.exec`).
-4. Resolve — `DriverCatalog.passthrough(tool, device, args, { hasTerminal: false, platform })`.
+4. Resolve — `DriverCatalog.passthrough(tool, device, args, { hasTerminal: false, leaseFolder, platform })`,
+   the lease's folder (`LeaseFiles.folderOf`) resolved first. On a sandboxed iOS worker the driver
+   grants the simulator read access to it before `simctl install` and `addmedia`, once per boot
+   (ADR 0103 §7).
    The first driver whose `passthroughTools` lists the tool answers; none →
    `UNKNOWN_PASSTHROUGH_TOOL`. A refusal → `PASSTHROUGH_REFUSED`.
    The driver fills the lease's device into the command, and refuses one that names
@@ -38,7 +41,7 @@ Runs the command on the machine that owns the device and streams its output back
 5. Env — `execBaseEnvironment(process.env)` (`src/daemon/exec-env.ts`, the allowlisted
    keys, read once at start) + the command's `env`, minus its `unsetEnv`.
 6. Spawn — `ProcessRunner.spawnStreaming`, pipes only, with the lease's folder
-   (`LeaseFiles.folderOf`) as `cwd`. `stdin` (at most 8 MiB of characters, refused
+   (resolved in step 4) as `cwd`. `stdin` (at most 8 MiB of characters, refused
    `BAD_REQUEST` by the contract before any dispatcher forwards or spawns) is written
    once, then closed. `stdinFile` instead names a file of that folder, opened first
    (`UNKNOWN_FILE` before anything starts) and piped as `inputStream`; both together
@@ -55,7 +58,7 @@ Runs the command on the machine that owns the device and streams its output back
 
 | Tool | Device | Command | Refused |
 |---|---|---|---|
-| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`); the lease's UDID goes first among the operands of a device verb (`src/drivers/ios/simctl-device.ts`) | another UDID or `booted` on a device verb, `simctl` on a non-iOS lease, `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, any flag before the subcommand, a physical device |
+| `simctl` | iOS simulator | `xcrun simctl --set <device root> <args>` (no `--set` under `drivers.ios.deviceSet: default`); the lease's UDID goes first among the operands of a device verb (`src/drivers/ios/simctl-device.ts`) | another UDID or `booted` on a device verb, `simctl` on a non-iOS lease, `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, any flag before the subcommand, a physical device; on a sandboxed worker (`ios.sandbox.enabled`) every verb or option off the allow-list in `src/drivers/ios/sandbox-simctl.ts` (`boot`, `shutdown`, `bootstatus -b`, `spawn -s`, `io`, `launch --stdout`; words after the bundle id or program path pass) |
 | `devicectl` | iOS physical | `xcrun devicectl <cmd> --device <udid> <rest>`; `--device` added unless the args name one; a `--device` / `-d` that is not the lease's UDID is refused | a command not on the allowed list (`src/drivers/ios/devicectl-exec.ts`), an option off it, host-path options (`--json-output`, `--log-output`, `--destination`, `--file`, `--filter`), a simulator |
 | `adb` | Android emulator | `adb -P <simlock port> -s <serial> <args>`, `ANDROID_ADB_SERVER_PORT` set; no `-s` for a no-device subcommand (`devices`, `version`, `forward --list`, …) or an empty address | `-s` other than the lease's serial, `-t` whatever it names, `-e`, `-d`, `adb` on a non-Android lease, bare `adb shell`, `kill-server`, `disconnect`, `emu kill`, `emu avd stop`, every `emu avd snapshot` except `list`, globals other than `-s`/`-t`/`-d`/`-e` |
 | `adb` | Android physical | `adb -P <default port> -s <serial> <args>`; strips `ANDROID_ADB_SERVER_ADDRESS`, `ADB_SERVER_SOCKET`, `ANDROID_SERIAL` | bare `adb shell`, any leading flag, server and transport verbs (`kill-server`, `connect`, `tcpip`, `usb`, …), `reboot bootloader`/`sideload`, a closed default-server gate |
@@ -94,7 +97,8 @@ gateway that gives up the same way leaves the worker's command running.
 - **An `agent` token on a worker is a host-level credential.** Commands run as the
   daemon's uid (`simctl spawn` runs any program on the host); `adb pull <device path>
   <host path>` writes any path the daemon can. Arguments are an accident boundary, not
-  a security boundary. Only the env is trimmed to the allowlist.
+  a security boundary. Only the env is trimmed to the allowlist. On a worker with `ios.sandbox`
+  (ADR 0103) an iOS app is boxed in, but the token is still shell access through other tools.
 - **No files.** Paths resolve on the worker: `simctl install /tmp/App.app` fails
   with the tool's own "no such file". Ship artifacts out of band; `device.upload`
   is an idea, not built.

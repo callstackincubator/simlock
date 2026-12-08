@@ -1,6 +1,6 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentDeviceModule } from "../agent-device/definition.js";
 import { agentDeviceModuleWith, FakeAgentDeviceHealth } from "../agent-device/testing.js";
@@ -9,7 +9,7 @@ import { fakeModule, type FakeModule } from "../modules/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
-import { FakeTcpProbe } from "../ports/net/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/index.js";
@@ -353,6 +353,19 @@ describe("startDaemon with the agent-device edge", () => {
 
     expect(env["SIMLOCK_TEST_MARKER"]).toBe("kept");
     expect(env["AGENT_DEVICE_IOS_SIMULATOR_DEVICE_SET"]).toBe("/sets/ios");
+  });
+
+  it("puts the folder a driver names for agent-device in front of the simulator daemon's PATH", async () => {
+    const env = await spawnedEnvironment((clock) => [
+      new FakeDriver({
+        agentDeviceEnvironment: { SIMLOCK_IOS_XCRUN_DIR: "/home/.simlock/jail/bin" },
+        availableOsVersions: ["26.5"],
+        clock,
+        platform: "ios",
+      }),
+    ]);
+
+    expect(env["PATH"]?.split(delimiter)[0]).toBe("/home/.simlock/jail/bin");
   });
 
   it("hides a platform whose driver is off from the agent-device daemon, and only that one", async () => {
