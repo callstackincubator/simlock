@@ -156,7 +156,7 @@ export const leaseHandoverRoute = declareRoute({
   errors: { 403: ["FORBIDDEN"], 404: ["UNKNOWN_LEASE"] },
 });
 
-// why: `stdin` and `requesterId` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
+// why: `stdin`, `requesterId` and `output` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
 const execBodySchema = z
   .object({
     tool: z.string().min(1),
@@ -172,13 +172,21 @@ const execBodySchema = z
       .nullish()
       .transform((value) => value ?? undefined),
     requesterId: requesterIdSchema.nullish().transform((value) => value ?? undefined),
+    output: z
+      .enum(["text", "bytes"])
+      .nullish()
+      .transform((value) => value ?? undefined),
   })
   .strict();
 
 const execMessageSchema = sseMessage({
   error: z.object({ error: z.object({ code: z.string(), message: z.string() }) }),
   exit: z.object({ exitCode: z.number() }),
-  output: z.object({ chunk: z.string(), stream: z.enum(["stdout", "stderr"]) }),
+  output: z.object({
+    chunk: z.string(),
+    stream: z.enum(["stdout", "stderr"]),
+    encoding: z.literal("base64").optional(),
+  }),
 });
 
 export const leaseExecRoute = declareRoute({
@@ -188,7 +196,7 @@ export const leaseExecRoute = declareRoute({
   summary: "Run a tool against the lease's device",
   role: "agent",
   notes:
-    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error.",
+    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error. With `output` set to `bytes`, each output message carries the chunk as base64 and `encoding` is `base64`; otherwise the chunk is UTF-8 text and there is no `encoding`.",
   request: { params: leaseParamsSchema, json: execBodySchema },
   stream: execMessageSchema,
   errors: {

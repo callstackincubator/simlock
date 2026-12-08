@@ -39,11 +39,14 @@ function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient 
   );
 }
 
-// why: a real stdout takes the bytes as they are; a stdout a test or a host supplied is a text sink, so the bytes go to it as text.
-function stdoutBytesOf(stdout: Output | undefined): (bytes: Uint8Array) => unknown {
-  return stdout === undefined
-    ? (bytes) => process.stdout.write(bytes)
-    : (bytes) => stdout.write(Buffer.from(bytes).toString("utf8"));
+// why: a real stream takes the bytes as they are; a sink a test or a host supplied is a text sink, so the bytes go to it as text.
+function bytesSinkOf(
+  real: NodeJS.WriteStream,
+  supplied: Output | undefined,
+): (bytes: Uint8Array) => unknown {
+  return supplied === undefined
+    ? (bytes) => real.write(bytes)
+    : (bytes) => supplied.write(Buffer.from(bytes).toString("utf8"));
 }
 
 class AutoLaunchAdminConnector {
@@ -541,7 +544,8 @@ export function buildCliEnvironment(
     signals: ports.signals ?? process,
     stderr: ports.stderr ?? process.stderr,
     stdout: ports.stdout ?? process.stdout,
-    stdoutBytes: stdoutBytesOf(ports.stdout),
+    stdoutBytes: bytesSinkOf(process.stdout, ports.stdout),
+    stderrBytes: bytesSinkOf(process.stderr, ports.stderr),
     confirm: ports.confirm ?? confirmTerminal,
   };
 }

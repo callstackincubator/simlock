@@ -13,6 +13,7 @@ import {
   InputStreamFailedError,
   ProcessSpawnError,
   type ProcessRunner,
+  type ProcessStreamOptions,
   type StreamingProcessHandle,
   type StreamingProcessResult,
 } from "../ports/process/index.js";
@@ -160,12 +161,9 @@ export class ExecHandlers {
         ? undefined
         : await this.#openStdinFile(files, grant, input.stdinFile);
     try {
-      const handle = processRunner.spawnStreaming(command.command, command.args, {
+      const handle = spawnForExec(processRunner, command, input.output, session, {
         cwd,
         env: execEnv,
-        // why: Returned, not fired and forgotten: whatever the transport hands back is what pauses
-        // the child until the chunk has actually gone somewhere (ADR 0005 §19e).
-        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
         ...(input.stdin === undefined ? {} : { input: input.stdin }),
         ...(file === undefined ? {} : { inputStream: file.read() }),
       });
@@ -287,4 +285,24 @@ function killQuietly(handle: StreamingProcessHandle, signal: NodeJS.Signals): vo
   } catch {
     // why: Already gone.
   }
+}
+
+// why: `onChunk`'s result is returned, not fired and forgotten: whatever the transport hands back is what pauses the child until the chunk has actually gone somewhere (ADR 0005 §19e). The two spawns differ only in the chunk type the option names (ADR 0108).
+function spawnForExec(
+  processRunner: ProcessRunner,
+  command: PassthroughCommand,
+  output: "text" | "bytes" | undefined,
+  session: DispatchSession,
+  options: Pick<ProcessStreamOptions, "cwd" | "env" | "input" | "inputStream">,
+): StreamingProcessHandle {
+  return output === "bytes"
+    ? processRunner.spawnStreaming(command.command, command.args, {
+        ...options,
+        output: "bytes",
+        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
+      })
+    : processRunner.spawnStreaming(command.command, command.args, {
+        ...options,
+        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
+      });
 }

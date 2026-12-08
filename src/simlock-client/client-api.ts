@@ -129,7 +129,12 @@ export interface SimlockClient {
    * does not. `stdin` is written once and closed -- there is no pseudo-terminal, so
    * line-oriented commands work and full-screen ones do not (§19c).
    */
-  exec(input: ExecInput, options?: ExecOptions): Promise<ExecOutput>;
+  exec(
+    input: ExecInput & { readonly output: "bytes" },
+    options?: ExecOptions<Uint8Array>,
+  ): Promise<ExecOutput>;
+  exec(input: ExecInput & { readonly output?: "text" }, options?: ExecOptions): Promise<ExecOutput>;
+  exec(input: ExecInput, options?: ExecOptions<string | Uint8Array>): Promise<ExecOutput>;
   /**
    * why: turns the lease's iOS phone or tablet simulator (not a foldable) to `orientation`, whether or not the daemon's input module is on. `requesterId` is for an operator that acts for the lease's requester, as `exec`'s is.
    */

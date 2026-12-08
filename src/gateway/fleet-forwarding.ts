@@ -21,6 +21,7 @@ export interface FleetExecInput {
   readonly args: readonly string[];
   readonly stdin?: string;
   readonly stdinFile?: string;
+  readonly output?: "text" | "bytes";
 }
 
 export interface FleetRotateInput {
@@ -184,6 +185,7 @@ export class FleetForwarding {
             args: [...input.args],
             ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
             ...(input.stdinFile === undefined ? {} : { stdinFile: input.stdinFile }),
+            ...(input.output === undefined ? {} : { output: input.output }),
             requesterId: namespacedRequesterId,
           },
           {

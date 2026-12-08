@@ -904,6 +904,7 @@ export class GatewayDispatcher {
         args: input.args,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.stdinFile === undefined ? {} : { stdinFile: input.stdinFile }),
+        ...(input.output === undefined ? {} : { output: input.output }),
       },
       session,
     );
