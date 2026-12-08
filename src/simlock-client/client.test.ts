@@ -135,6 +135,33 @@ describe("connectSimlock: handshake", () => {
     expect(connection.sent).toHaveLength(before);
   });
 
+  it("sends a lease request's needs on the wire, and refuses one that names no feature without a frame", async () => {
+    const connection = new ScriptedConnection();
+    const connectPromise = connectSimlock({ connection });
+    await flushMicrotasks();
+    completeHello(connection);
+    const client = await connectPromise;
+
+    const refusal = client.requestLease({
+      model: "iPhone 17",
+      needs: ["location"],
+      platform: "ios",
+    });
+    await expect(refusal).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(connection.lastSentOf("lease.request")).toBeUndefined();
+
+    const grantPromise = client.requestLease({
+      model: "iPhone 17",
+      needs: ["push", "contacts"],
+      platform: "ios",
+    });
+    await flushMicrotasks();
+    const sent = connection.lastSentOf("lease.request");
+    expect(sent?.payload).toMatchObject({ needs: ["push", "contacts"] });
+    connection.reply(sent!.id, sampleGrant({ leaseId: "lease_needs" }));
+    await grantPromise;
+  });
+
   it.each([
     {
       name: "component.list from an agent client",
