@@ -17,7 +17,8 @@ valid UTF-8 becomes U+FFFD (`ef bf bd`). Under that ADR, a caller that
 wanted binary output wrote a file on the worker and fetched it some other
 way.
 
-That was acceptable when only `simlock --gateway` reached `device.exec`.
+That was acceptable while the callers were scripts and the MCP
+`run_on_device` tool, which read text.
 Since ADR 0081, every remote `simlock adb` and `simlock simctl` (a farm
 URL, `SIMLOCK_URL`, or a gateway) runs through it. So the command the
 website tells users to run, `simlock adb exec-out screencap -p >
