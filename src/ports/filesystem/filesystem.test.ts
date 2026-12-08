@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { allowRealProcesses } from "../../test-support/real-processes.js";
 import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "./index.js";
-import { type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
+import { NodeProcessRunner, type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
 
 // why: lets one test make a listed file vanish before it is sized, and see the options a delete is given; every other call goes to the real `lstat` and `rm`.
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -528,6 +528,14 @@ describe("Filesystem.copyTree", () => {
       }),
     ).rejects.toThrow("cp: /from: No such file or directory");
 
+    for (const platform of ["darwin", "linux"] as const) {
+      await expect(
+        new NodeFilesystem({ platform }).copyTree("/from", "/to", { timeoutMs: 600_000 }),
+      ).rejects.toThrow(
+        new Error("cp needs a processRunner: this NodeFilesystem was built without one"),
+      );
+    }
+
     const modifiedAt = new Date("2026-01-02T03:04:05Z");
     const source = `${temporaryDirectory}/copy-tree/source`;
     // why: this host's own copy command is what the test runs, on a real folder.
@@ -538,7 +546,13 @@ describe("Filesystem.copyTree", () => {
     await utimes(`${source}/disk.img`, modifiedAt, modifiedAt);
     for (const platform of new Set(["win32", process.platform] as const)) {
       const target = `${temporaryDirectory}/copy-tree/${platform}`;
-      await new NodeFilesystem({ platform }).copyTree(source, target, { timeoutMs: 600_000 });
+      // why: Windows copies in process, so it is the one platform that needs no runner.
+      const processRunner = platform === "win32" ? undefined : new NodeProcessRunner();
+      await new NodeFilesystem({ platform, ...(processRunner && { processRunner }) }).copyTree(
+        source,
+        target,
+        { timeoutMs: 600_000 },
+      );
       await expect(real.readFile(`${target}/disk.img`)).resolves.toBe("image");
       expect((await stat(`${target}/disk.img`)).mtimeMs).toBe(modifiedAt.getTime());
     }
@@ -619,6 +633,14 @@ describe("Filesystem.cloneTree", () => {
       ),
     ).rejects.toThrow(new Error("cloneTree is not supported on linux"));
     expect(elsewhere.calls).toEqual([]);
+    await expect(
+      new NodeFilesystem({ platform: "linux" }).cloneTree("/from", "/to", { timeoutMs: 30_000 }),
+    ).rejects.toThrow(new Error("cloneTree is not supported on linux"));
+    await expect(
+      new NodeFilesystem({ platform: "darwin" }).cloneTree("/from", "/to", { timeoutMs: 30_000 }),
+    ).rejects.toThrow(
+      new Error("/usr/bin/perl needs a processRunner: this NodeFilesystem was built without one"),
+    );
 
     const missing: ProcessRunner = {
       ...runnerFor(0),
