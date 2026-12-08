@@ -15,7 +15,7 @@ import {
 } from "./errors.js";
 
 const TABLE: Readonly<Record<string, unknown>> = ERROR_TABLE;
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 // why: the error table is read here as a whole, row by row, which the index exposes only in part.
 describe("SimlockError", () => {
