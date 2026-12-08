@@ -420,12 +420,25 @@ describe.skipIf(
   }
 
   async function lease(name: string, httpPort: number): Promise<Side> {
-    const granted = await env.cli(["lease", "--platform", "ios", "--agent-id", name, "--detach"], {
+    // why: the lease's own commands (files put, simctl, tunnel) run as an agent token's requester, since a handover credential may not call device.exec; only agent-device takes the handover.
+    const created = await env.cli(["token", "create", "--role", "agent"]);
+    expect(created.code, created.stderr).toBe(0);
+    const token = (created.json as { secret: string }).secret;
+    const requester = {
+      SIMLOCK_AGENT_ID: name,
+      SIMLOCK_TOKEN: token,
+      SIMLOCK_URL: `http://127.0.0.1:${String(httpPort)}`,
+    };
+    const granted = await env.cli(["lease", "--platform", "ios", "--detach"], {
+      env: requester,
       timeout: DEVICE_READY_MS,
     });
     expect(granted.code, `lease ${name} failed: ${granted.stdout} ${granted.stderr}`).toBe(0);
     const body = granted.json as { device: { driverDeviceId: string }; lease: { id: string } };
-    const handed = await env.cli(["lease", "handover", body.lease.id], { timeout: 60_000 });
+    const handed = await env.cli(["lease", "handover", body.lease.id], {
+      env: requester,
+      timeout: 60_000,
+    });
     expect(handed.code, `handover of ${name} failed: ${handed.stderr}`).toBe(0);
     const secret = (handed.json as { secret: string }).secret;
     const home = await mkdtemp(join(tmpdir(), `simlock-sandbox-${name}-`));
@@ -438,12 +451,7 @@ describe.skipIf(
       leaseId: body.lease.id,
       probe: await installProbe(join(home, "probe"), data),
       remote: {
-        env: {
-          SIMLOCK_AGENT_ID: name,
-          SIMLOCK_HOME: home,
-          SIMLOCK_TOKEN: secret,
-          SIMLOCK_URL: `http://127.0.0.1:${String(httpPort)}`,
-        },
+        env: { ...requester, SIMLOCK_HOME: home },
       },
       udid,
     };
@@ -506,14 +514,13 @@ describe.skipIf(
         const folder = (await readdir(leaseFiles)).find((name) => name.startsWith(`${hex}-`));
         expect(folder, "the lease's folder on the worker").toBeDefined();
         folders.set(side.leaseId, join(leaseFiles, folder as string, "photo.png"));
-        // why: the file is not an image, so addmedia may fail; the grant is made before it runs. A handover credential may not call device.exec, so the call runs as the lease's requester with the worker's own token.
-        const { SIMLOCK_TOKEN: _handover, ...requester } = side.remote.env;
+        // why: the file is not an image, so addmedia may fail on the device; the grant is made before it runs, and only a refusal by simlock itself (an `{"error":` line) means it never got there.
         const added = await env.cli(["simctl", "addmedia", "photo.png"], {
-          env: requester,
+          ...side.remote,
           timeout: 120_000,
         });
         expect(`${added.stdout} ${added.stderr}`, "addmedia reached the device").not.toContain(
-          "FORBIDDEN",
+          '{"error":',
         );
       }
 
