@@ -7,6 +7,7 @@ import { completeHello, ScriptedConnection } from "../simlock-client/test-suppor
 import type { SentFrame } from "../simlock-client/test-support.js";
 import type { WorkerDirectory } from "./fleet-ports.js";
 import { GatewayRelay, type TwoWayRelay } from "./index.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { errorMessage } from "../shared/index.js";
@@ -148,7 +149,7 @@ export async function setup(
     connection,
     relay: new GatewayRelay({
       directory,
-      ...(options.uplinkSession === undefined ? {} : { uplinkSession: options.uplinkSession }),
+      uplinkSession: options.uplinkSession ?? gatewayUplinkSession,
       ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
       ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
       ...(options.clock === undefined ? {} : { clock: options.clock }),

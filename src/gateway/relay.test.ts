@@ -302,14 +302,17 @@ describe("GatewayRelay on a byte channel", () => {
       await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
 
       channel.failWritableWith(end);
-      connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
-      connection.reply(request.id, {});
+      // why: a stopped direction leaves the exchange running until the worker answers; a failure ends it at once.
+      if (end.reason === "stopped") {
+        connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
+        connection.reply(request.id, {});
+      }
       return { cancelled: () => cancelled, outcome: await outcome(pending) };
     };
 
     const stopped = await run(new ChannelEnd("stopped"));
     expect(stopped.outcome).toMatchObject({ state: "fulfilled" });
-    expect(stopped.cancelled()).toBe(true);
+    await vi.waitFor(() => expect(stopped.cancelled()).toBe(true));
 
     const failed = await run(new ChannelEnd("other"));
     expect(failed.outcome).toMatchObject({ message: "channel ended: other", state: "rejected" });

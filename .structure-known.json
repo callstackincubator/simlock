@@ -5,7 +5,7 @@
     "src/core": 148
   },
   "busyModules": {
-    "src/gateway": 8
+    "src/gateway": 7
   },
   "indexLoads": {
     "src/admin": [

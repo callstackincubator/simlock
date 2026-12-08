@@ -512,6 +512,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   const gatewayRelay = new GatewayRelay({
     clock,
     directory: gatewayService,
+    uplinkSession: gatewayUplinkSession,
     ...(config.http.proxyAuth === undefined
       ? {}
       : { proxyAuthHeader: config.http.proxyAuth.header }),
