@@ -23,6 +23,7 @@ export class JailGrantError extends Error {
 }
 
 const PORT_CLASS = "com.simlock.loopback.";
+const READ_CLASS = "com.simlock.read.";
 const ISSUE_TIMEOUT_MS = 10_000;
 const ACK_WAIT_MS = 2_000;
 const ACK_POLL_MS = 100;
@@ -44,6 +45,8 @@ export class JailGrants {
   #appending: Promise<unknown> = Promise.resolve();
   // why: a holder is counted from the moment its grant line is queued, before the library acknowledges it, and leaves by exactly one of: its ack failing, its listen refused, its close; the release line is written only when the count reaches zero, so no tunnel's exit closes a port another holds or is about to hold.
   readonly #open = new Map<string, Map<number, number>>();
+  // why: the root `launchd_sim` pid is a boot's identity (X4), so the folder's grant is made again when it differs from the one it was made under.
+  readonly #folderBoot = new Map<string, number>();
 
   constructor(options: JailGrantsOptions) {
     this.#options = options;
@@ -65,6 +68,20 @@ export class JailGrants {
       await this.releasePort(udid, port).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** why: lets the simulator read the lease's folder (ADR 0103 §7) and answers when the library says it applied the line. */
+  async grantFolder(udid: string, folder: string): Promise<void> {
+    const root = this.#options.rootPid(udid);
+    if (root !== undefined && this.#folderBoot.get(udid) === root) return;
+    const read = `${READ_CLASS}${udid}`;
+    const token = await this.#issue(["file", read, folder]);
+    await this.#acknowledged(
+      udid,
+      await this.#append(udid, (number) => `${String(number)} grant ${read} ${token}`),
+      "lease's folder",
+    );
+    if (root !== undefined) this.#folderBoot.set(udid, root);
   }
 
   async #grant(udid: string, port: number): Promise<void> {
@@ -171,7 +188,7 @@ export class JailGrants {
     return await appended;
   }
 
-  async #acknowledged(udid: string, line: number): Promise<void> {
+  async #acknowledged(udid: string, line: number, opened = "port"): Promise<void> {
     const { clock, filesystem } = this.#options;
     const deadline = clock.now() + ACK_WAIT_MS;
     for (;;) {
@@ -181,7 +198,7 @@ export class JailGrants {
       );
       if (text !== undefined && Number(text.trim()) >= line) return;
       if (clock.now() >= deadline) {
-        throw new JailGrantError("the sandbox did not open the port within 2 s");
+        throw new JailGrantError(`the sandbox did not open the ${opened} within 2 s`);
       }
       await new Promise<void>((resolve) => clock.setTimer(ACK_POLL_MS, resolve));
     }

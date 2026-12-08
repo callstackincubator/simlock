@@ -39,6 +39,9 @@ export interface JailedBoot {
   readonly program: string;
 }
 
+/** why: ADR 0103 §7: the folder of a simulator's jail folder that the installer helper's staging path is redirected to (`Jail.swift` names it too). */
+const STAGING_FOLDER = "staging";
+
 /** why: ADR 0103 §2: the part of the iOS driver that makes a simulator's boot sandboxed (a profile of its own, compiled, and the jail's two keys) and checks, after it, that the sandbox took. */
 export class JailBoot {
   readonly #options: JailBootOptions;
@@ -59,6 +62,8 @@ export class JailBoot {
     const token = this.#token();
     const runtimeRoot = await this.#runtimeRoot(runtimeId);
     await filesystem.mkdirp(jail.leaseFilesRoot, { mode: 0o700 });
+    await this.#plainStaging(join(folder, STAGING_FOLDER));
+    const jailFolderReal = await filesystem.realpath(folder);
     const values = [
       `UDID=${udid}`,
       `TOKEN=${token}`,
@@ -67,8 +72,9 @@ export class JailBoot {
       `LIBRARY=${await filesystem.realpath(join(jail.directory, "libsimlock-jail.dylib"))}`,
       `HOME=${await filesystem.realpath(jail.home)}`,
       `XCODE=${await this.#xcodeContents()}`,
-      `JAIL=${await filesystem.realpath(folder)}`,
+      `JAIL=${jailFolderReal}`,
       `LEASE_FILES=${await filesystem.realpath(jail.leaseFilesRoot)}`,
+      `STAGING=${join(jailFolderReal, STAGING_FOLDER)}`,
     ];
     await this.#compile(udid, folder, values);
     await filesystem.writeFileAtomic(join(folder, "grants"), "");
@@ -82,6 +88,17 @@ export class JailBoot {
       },
       program: await filesystem.realpath(join(runtimeRoot, "sbin", "launchd_sim")),
     };
+  }
+
+  /** why: the profile grants read-write on `staging` inside the jail folder, and a tenant can replace that folder with a link; a boot removes a link or a file there and makes a folder, and `STAGING` is built from the resolved jail folder, never from resolving `staging`, so a link planted later grants only the jail folder's own `staging` name. */
+  async #plainStaging(path: string): Promise<void> {
+    const { filesystem } = this.#options;
+    const found = await filesystem.lstat(path).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (found !== undefined && found.kind !== "directory") await filesystem.rm(path);
+    await filesystem.mkdirp(path, { mode: 0o700 });
   }
 
   /** why: the token is only what tells one simulator's socket folders from another's, so six characters of a generated id are enough. */

@@ -120,6 +120,10 @@ the extension calls.
    simulator read access to that folder before the command, once per boot. The
    token is not bound to a pid: a tenant who consumes it gains only its own
    lease's folder. The grant dies with the simulator at the lease end.
+   The installer helper stages the app in a folder every simulator would share,
+   so the jail library redirects that staging path to a folder of the
+   simulator's own, in its jail folder; the profile allows that folder and
+   never the shared one, and the folder goes with the simulator.
 8. **What it does not cover, said in the docs.** The Mac services CoreSimulator
    forwards into every simulator stay shared; POSIX shared-memory names stay
    global; every terminal of the worker's user can be opened (XCTest needs

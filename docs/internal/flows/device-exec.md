@@ -30,7 +30,10 @@ Runs the command on the machine that owns the device and streams its output back
      lease's `requesterId`.
    - An unknown lease passes; the handler answers `UNKNOWN_LEASE`.
 3. Lease and device from the `Registry` snapshot (`Dispatcher` `device.exec`).
-4. Resolve — `DriverCatalog.passthrough(tool, device, args, { hasTerminal: false, platform })`.
+4. Resolve — `DriverCatalog.passthrough(tool, device, args, { hasTerminal: false, leaseFolder, platform })`,
+   the lease's folder (`LeaseFiles.folderOf`) resolved first. On a sandboxed iOS worker the driver
+   grants the simulator read access to it before `simctl install` and `addmedia`, once per boot
+   (ADR 0103 §7).
    The first driver whose `passthroughTools` lists the tool answers; none →
    `UNKNOWN_PASSTHROUGH_TOOL`. A refusal → `PASSTHROUGH_REFUSED`.
    The driver fills the lease's device into the command, and refuses one that names
@@ -38,7 +41,7 @@ Runs the command on the machine that owns the device and streams its output back
 5. Env — `execBaseEnvironment(process.env)` (`src/daemon/exec-env.ts`, the allowlisted
    keys, read once at start) + the command's `env`, minus its `unsetEnv`.
 6. Spawn — `ProcessRunner.spawnStreaming`, pipes only, with the lease's folder
-   (`LeaseFiles.folderOf`) as `cwd`. `stdin` (at most 8 MiB of characters, refused
+   (resolved in step 4) as `cwd`. `stdin` (at most 8 MiB of characters, refused
    `BAD_REQUEST` by the contract before any dispatcher forwards or spawns) is written
    once, then closed. `stdinFile` instead names a file of that folder, opened first
    (`UNKNOWN_FILE` before anything starts) and piped as `inputStream`; both together

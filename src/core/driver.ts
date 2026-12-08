@@ -451,6 +451,7 @@ export interface PassthroughCommand {
 export interface PassthroughContext {
   readonly hasTerminal: boolean;
   readonly platform?: Platform;
+  readonly leaseFolder?: string;
 }
 
 /**

@@ -78,6 +78,7 @@ describe.skipIf(process.platform === "win32")(
             seenAtBoot["grants"] = (await filesystem.readFile(join(jailFolder, "grants"))) === "";
             seenAtBoot["token"] =
               (await filesystem.readFile(join(jailFolder, "token"))) === "device";
+            seenAtBoot["staging"] = await filesystem.exists(join(jailFolder, "staging"));
           },
         },
         { match: simctl("bootstatus", udid, "-b") },
@@ -98,7 +99,7 @@ describe.skipIf(process.platform === "win32")(
       expect(profile).toContain(
         `(deny network-outbound (require-all (remote tcp "localhost:3000") (require-not (extension "com.simlock.loopback.${udid}.3000"))))`,
       );
-      expect(seenAtBoot).toEqual({ "profile.sb": true, grants: true, token: true });
+      expect(seenAtBoot).toEqual({ "profile.sb": true, grants: true, token: true, staging: true });
       expect(await filesystem.exists(join(jailFolder, "ack"))).toBe(false);
       const env = (verb: string) =>
         runner.calls.find((call) => call.args.includes(verb) && call.command === "xcrun")?.options
@@ -110,6 +111,48 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(env("bootstatus")).toBeUndefined();
       expect(driver.jailRootPid(udid)).toBe(500);
+    });
+
+    it("prepare: a staging path the tenant replaced with a link is made a plain folder again before the profile names it", async () => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      await filesystem.mkdirp("/worker-secret");
+      filesystem.defineSymlink(join(jailFolder, "staging"), "/worker-secret");
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      const runner = new ScriptedProcessRunner(bootScript());
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+
+      expect((await filesystem.lstat(join(jailFolder, "staging"))).kind).toBe("directory");
+      const compile = runner.calls.find((call) => call.args.includes("compile"));
+      expect(compile?.args).toContain(`STAGING=${join(jailFolder, "staging")}`);
+    });
+
+    it("prepare: a link the tenant plants at staging after the folder is made does not move the profile's staging path", async () => {
+      class LinkingFilesystem extends MemoryFilesystem {
+        override async mkdirp(path: string, options?: { readonly mode?: number }): Promise<void> {
+          await super.mkdirp(path, options);
+          if (path === join(jailFolder, "staging")) {
+            await this.rm(path);
+            this.defineSymlink(path, "/worker-secret");
+          }
+        }
+      }
+      const filesystem = new LinkingFilesystem();
+      await plantBootFiles(filesystem);
+      await filesystem.mkdirp("/worker-secret");
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      const runner = new ScriptedProcessRunner(bootScript());
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+
+      const compile = runner.calls.find((call) => call.args.includes("compile"));
+      expect(compile?.args).toContain(`STAGING=${join(jailFolder, "staging")}`);
+      expect(compile?.args).not.toContain("STAGING=/worker-secret");
     });
 
     it.each([
