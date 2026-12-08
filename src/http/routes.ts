@@ -1,7 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 
-import { describeSchemaIssues, type OperationRole } from "../contract/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
+import { type OperationRole } from "../contract/index.js";
 import { badRequest, errorResponse } from "./errors.js";
 
 export type RouteRole = "public" | OperationRole;

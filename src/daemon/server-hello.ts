@@ -1,7 +1,8 @@
 import type { z } from "zod";
 
 import type { SessionRoleResolver } from "../auth/index.js";
-import { describeSchemaIssues, type Role } from "../contract/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
+import { type Role } from "../contract/index.js";
 import {
   helloReplySchema,
   helloRequestSchema,

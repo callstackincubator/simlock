@@ -1,12 +1,12 @@
 import { z } from "zod";
 
+import { inboxItems } from "../contract/inbox/index.js";
+import { waitingRequestSchema } from "../contract/index.js";
 import {
-  inboxItems,
-  waitingRequestSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
   workerViewFields,
-} from "../contract/index.js";
+} from "../contract/worker-view/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,

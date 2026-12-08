@@ -1,6 +1,6 @@
 import { buildCapacityFigures, redactConfig, type DeviceMode } from "../core/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
 import {
-  consoleUrlField,
   fitPlatformCatalog,
   readsEveryLease,
   withoutQuarantineMessages,

@@ -3,13 +3,13 @@ import { z } from "zod";
 import {
   absentReasonSchema,
   deviceStateSchema,
-  INPUT_ORIENTATIONS,
   leaseRecordSchema,
   leaseRequestFields,
   physicalClassSchema,
   platformSchema,
   refuseModelWithClass,
 } from "../contract/index.js";
+import { INPUT_ORIENTATIONS } from "../contract/grammar/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 
 /**

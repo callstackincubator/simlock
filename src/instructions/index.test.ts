@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { LEASE_ENDED_MESSAGE } from "../agent-device/index.js";
-import { ERROR_TABLE, LEASE_LOST_EXIT_CODE } from "../contract/index.js";
+import { ERROR_TABLE, LEASE_LOST_EXIT_CODE } from "../contract/errors/index.js";
 import { REFUSED_ADB_SEQUENCES, REFUSED_ADB_VERB } from "../drivers/android/index.js";
 import {
   CALLER_SUPPLIED_SCOPE_FLAGS,

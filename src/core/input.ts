@@ -1,5 +1,5 @@
 import type { PhysicalDriverDevice, VirtualDriverDevice } from "./driver.js";
-import { INPUT_ORIENTATIONS, type Orientation } from "../contract/index.js";
+import { INPUT_ORIENTATIONS, type Orientation } from "../contract/grammar/index.js";
 
 // why: the one table in TypeScript for the input socket's tags, in the messages expo's serve-sim speaks
 // (ADR 0049 section 3): a client that already speaks them drives a lease with no Simlock-specific code.

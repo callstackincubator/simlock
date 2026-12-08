@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { SimlockClient } from "../client/index.js";
-import { gatewayNotPresentError } from "../contract/index.js";
+import { gatewayNotPresentError } from "../contract/errors/index.js";
 import {
   launcherFor,
   productionServiceManager,

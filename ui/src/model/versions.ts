@@ -1,4 +1,4 @@
-import { isNewerVersion } from "../../../src/contract/version-order";
+import { isNewerVersion } from "../../../src/contract/grammar/index";
 import type { WorkerView } from "./workers";
 
 // why: the facts of a worker's update that every surface reads the same way: the version it runs,

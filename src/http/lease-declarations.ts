@@ -6,7 +6,6 @@ import {
   baselineNameSchema,
   imageTagSchema,
   exceptCategoriesSchema,
-  INPUT_ORIENTATIONS,
   leaseIdSchema,
   leaseRequestFields,
   refuseBadLabel,
@@ -16,6 +15,7 @@ import {
   waitingRequestSchema,
   WARM_POOL_NAME_MAX,
 } from "../contract/index.js";
+import { INPUT_ORIENTATIONS } from "../contract/grammar/index.js";
 import {
   EXEC_STDIN_MAX_LENGTH,
   LEASE_FILE_NAME_PATTERN,

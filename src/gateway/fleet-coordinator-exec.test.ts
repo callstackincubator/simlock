@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { grantFixture, ScriptedWorkerClient } from "./test-support.js";

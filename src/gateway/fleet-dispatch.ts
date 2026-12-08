@@ -1,5 +1,6 @@
 import type { LeaseGrant } from "../admin/index.js";
-import { isSimlockError, requestedDevice } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { requestedDevice } from "../contract/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";

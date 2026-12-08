@@ -1,6 +1,10 @@
 import type { z } from "zod";
 
-import { describeRequestedDevice, leaseEndsAt, problemCount } from "../../../src/contract/inbox";
+import {
+  describeRequestedDevice,
+  leaseEndsAt,
+  problemCount,
+} from "../../../src/contract/inbox/index";
 import type { inboxItemSchema } from "../../../src/contract/index";
 import { eventSummary, eventTone } from "./activity";
 import { type ConsoleEvent, eventWorkerId, timeOfDay } from "./events";

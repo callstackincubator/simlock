@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { waitingRequestSchema } from "../../../src/contract/index";
-import { describeRequestedDevice as requestedDevice } from "../../../src/contract/inbox";
+import { describeRequestedDevice as requestedDevice } from "../../../src/contract/inbox/index";
 import { chooseWaiting, type WaitingRequest, type WaitingRow, waitingTable } from "./waiting";
 import type { WorkerView } from "./workers";
 

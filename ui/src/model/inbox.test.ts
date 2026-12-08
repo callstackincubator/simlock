@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxItems } from "../../../src/contract/inbox";
+import { inboxItems } from "../../../src/contract/inbox/index";
 import { filterInboxRows, inboxPageOf } from "./inbox";
 import type { ConsoleEvent } from "./events";
 import { filterLeaseRows, type LeaseRecord, leaseRows, type TokenRecord } from "./leases";

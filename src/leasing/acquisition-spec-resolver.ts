@@ -1,4 +1,5 @@
-import { type OsRange, requestedClass } from "../contract/index.js";
+import { type OsRange } from "../contract/grammar/index.js";
+import { requestedClass } from "../contract/index.js";
 import {
   BadDeviceRequestError,
   baselineMismatch,

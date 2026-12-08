@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   type Effect,
   type OperationRole,
-  PUSH_SCHEMAS,
   requestedDevice,
   ROLES,
   roleAllows,
   type Role,
 } from "../index.js";
+import { PUSH_SCHEMAS } from "../relay/index.js";
 import { OPERATIONS, type OperationName } from "./index.js";
 
 const ROLE_MATRIX: ReadonlyArray<{

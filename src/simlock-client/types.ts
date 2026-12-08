@@ -4,7 +4,8 @@
  */
 import type { z } from "zod";
 
-import type { leaseProgressSchema, PUSH_SCHEMAS } from "../contract/index.js";
+import type { leaseProgressSchema } from "../contract/index.js";
+import type { PUSH_SCHEMAS } from "../contract/relay/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 
 type OpInput<Name extends OperationName> = z.infer<(typeof OPERATIONS)[Name]["input"]>;

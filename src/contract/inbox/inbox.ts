@@ -9,7 +9,7 @@ import type {
   tokenRecordSchema,
   waitingRequestSchema,
   workerViewSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 type InboxItem = z.infer<typeof inboxItemSchema>;
 type InboxGroup = InboxItem["group"];

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authorizeOneLeaseCall, defineOperation } from "../operation-definition.js";
 import { refuseBadRunId } from "../operations-lease-request.js";
-import { INPUT_ORIENTATIONS } from "../orientation.js";
+import { INPUT_ORIENTATIONS } from "../grammar/index.js";
 import { ownsLease } from "../roles.js";
 import {
   leaseRecordSchema,

@@ -19,7 +19,7 @@ import { type ProcessResult } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
 import {
   fakeClient,

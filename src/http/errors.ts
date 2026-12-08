@@ -7,7 +7,7 @@ import {
   CODES_WITH_DECLARED_DETAILS,
   ERROR_TABLE,
   type SimlockErrorCode,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
 
 // why: every status this frontend ever answers with, which keeps `mapError` exhaustive by
 // construction. 501 is `UNSUPPORTED_IN_GATEWAY_MODE`'s (ADR 0005 §34) and
@@ -44,7 +44,7 @@ export type HttpStatus =
  *
  * `UNKNOWN_LEASE_REQUEST`, `REQUEST_NOT_CANCELLABLE`, and
  * `REQUEST_CANCELLED` (below) are gateway-local codes with no row in the contract's closed
- * `SimlockErrorCode` union (`src/contract/errors.ts`) -- ADR §7's "a code the client does not
+ * `SimlockErrorCode` union (`src/contract/errors/errors.ts`) -- ADR §7's "a code the client does not
  * know wraps as `UNKNOWN_DAEMON_ERROR`" applies here: a typed client built against the contract
  * cannot narrow on any of these three today, only on the raw string inside
  * `UNKNOWN_DAEMON_ERROR`'s `details`. See the known gaps in https://github.com/callstackincubator/simlock/blob/main/src/http/AGENTS.md.
@@ -72,7 +72,7 @@ export function badRequest(message: string): HttpApiError {
 /** Gateway-local code for "no such lease-*request* resource" (`POST /v1/lease-requests`, ADR
  * §11). The request itself is core state since #72, but no contract operation reads one by id,
  * so its not-found answer stays HTTP's own. Deliberately **not** `UNKNOWN_REQUEST` -- that code
- * is the contract's (`src/contract/errors.ts`), meaning "unknown operation name" at 400
+ * is the contract's (`src/contract/errors/errors.ts`), meaning "unknown operation name" at 400
  * (`DispatchError` in `dispatcher.ts`, thrown for a request naming an operation the dispatcher
  * has no handler for). Reusing it here for a different resource at a different status (404)
  * meant a client branching on `error.code` alone could not tell "no such request id" from "no

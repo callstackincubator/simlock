@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import type { waitingRequestSchema } from "../../../src/contract/schemas";
-import { describeRequestedDevice, platformName } from "../../../src/contract/inbox";
+import { describeRequestedDevice, platformName } from "../../../src/contract/inbox/index";
 import { itemPath } from "./paths";
 import { formatDuration } from "./time";
 import { type Toned, waitingStageStatus } from "./tones";

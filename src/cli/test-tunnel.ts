@@ -1,4 +1,8 @@
-import { TUNNEL_TAG, decodeTunnelFrame, encodeTunnelFrame } from "../contract/index.js";
+import {
+  TUNNEL_TAG,
+  decodeTunnelFrame,
+  encodeTunnelFrame,
+} from "../contract/tunnel-frames/index.js";
 import { buildCliEnvironment, runCli } from "./index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher } from "../ports/service/index.js";

@@ -1,4 +1,9 @@
-import { compareVersions, type OsRange, parseOsConstraint, satisfies } from "../contract/index.js";
+import {
+  compareVersions,
+  type OsRange,
+  parseOsConstraint,
+  satisfies,
+} from "../contract/grammar/index.js";
 import {
   type ComponentInstallerProgress,
   type LeaseProgress,

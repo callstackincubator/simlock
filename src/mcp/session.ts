@@ -11,7 +11,7 @@ import {
   type SimlockClient,
   type StatusGetOutput,
 } from "../client/index.js";
-import { parseOrientation } from "../contract/index.js";
+import { parseOrientation } from "../contract/grammar/index.js";
 import {
   awaitWithin,
   reconnectWhileWaiting,

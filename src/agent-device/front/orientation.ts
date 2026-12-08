@@ -1,5 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import { isRotatableModel, parseOrientation } from "../../contract/index.js";
+import { isRotatableModel, parseOrientation } from "../../contract/grammar/index.js";
 import {
   failure,
   frontReply,

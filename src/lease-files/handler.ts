@@ -1,4 +1,4 @@
-import { ERROR_TABLE } from "../contract/index.js";
+import { ERROR_TABLE } from "../contract/errors/index.js";
 import { LeaseFilesError } from "./errors.js";
 import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";

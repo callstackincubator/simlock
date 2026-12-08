@@ -16,14 +16,14 @@
  * admin, so the gateway may read it.
  */
 import type { EventBus, EventName } from "../bus/index.js";
+import { grantedDeviceSchema } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
 import {
-  grantedDeviceSchema,
-  isSimlockError,
   WORKER_VIEW_BASELINE_EVENTS,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_UPDATE_EVENTS,
   workerViewFields,
-} from "../contract/index.js";
+} from "../contract/worker-view/index.js";
 import type { StatusGetOutput } from "../admin/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import type { LinkConnection } from "../link/index.js";

@@ -8,6 +8,7 @@ function parsed(text: string) {
   return result.constraint;
 }
 
+// why: pure logic with many cases.
 describe("parseOsConstraint", () => {
   it.each([
     ["18.40"],

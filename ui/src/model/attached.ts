@@ -1,4 +1,4 @@
-import { platformName } from "../../../src/contract/inbox";
+import { platformName } from "../../../src/contract/inbox/index";
 
 // why: the console's own reading of `GET /v1/attached-phones` and of `POST /v1/devices`' answer,
 // only the fields it words a dialog and a toast from; the contract's shapes stay the daemon's.

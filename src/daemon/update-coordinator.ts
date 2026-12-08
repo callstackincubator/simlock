@@ -3,12 +3,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import {
-  isNewerVersion,
-  updateFailureSchema,
-  type UpdateFailure,
-  type UpdateState,
-} from "../contract/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
+import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "../dispatch/index.js";

@@ -1,4 +1,4 @@
-import type { DeviceClass, Platform } from "./schemas.js";
+import type { DeviceClass, Platform } from "../schemas.js";
 
 const DEVICE_NOT_ENROLLABLE_REASONS = [
   "not-connected",
@@ -304,8 +304,7 @@ export interface ErrorTableEntry<Code extends SimlockErrorCode = SimlockErrorCod
   readonly httpStatus: number;
 }
 
-// fallow-ignore-next-line complexity -- one exhaustive table is the point (ADR §7: "columns of
-// the same error table, not second mappings").
+// fallow-ignore-next-line complexity -- one exhaustive table is the point (ADR §7).
 export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry<Code> } = {
   BAD_FRAME: { code: "BAD_FRAME", kind: "protocol", cliExitCode: 2, httpStatus: 400 },
   HANDSHAKE_REQUIRED: {
