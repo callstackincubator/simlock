@@ -802,7 +802,10 @@ export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export { labelsFor, SLIM_CATEGORIES, slimSignature } from "./slim-labels.js";
-export { SLIM_FEATURES, type SlimFeature } from "./slim-features.js";
+// fallow-ignore-next-line unused-export -- the one way another module reaches the feature map; the lease field (#2104) reads it.
+export { SLIM_FEATURES } from "./slim-features.js";
+// fallow-ignore-next-line unused-type -- as `SLIM_FEATURES`.
+export type { SlimFeature } from "./slim-features.js";
 
 export { IOS_PASSTHROUGH_TOOLS } from "./passthrough-rules.js";
 export { REFUSED_SIMCTL_VERBS } from "./passthrough-rules.js";

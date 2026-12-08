@@ -270,7 +270,6 @@ export class FakeDriver implements Driver {
     };
   }
 
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   slimTurnsOff(_needs: readonly string[]): boolean {
     return this.#slimTurnsOff;
   }
