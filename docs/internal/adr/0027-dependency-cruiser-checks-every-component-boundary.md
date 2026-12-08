@@ -76,7 +76,7 @@ from leasing's index, stay in `.oxlintrc.json`, and nothing else does.
 it. Breaches that existed when the config landed are recorded, not fixed:
 24 path breaches in `.dependency-cruiser-known-violations.json`, which
 `pnpm lint` reads with `--ignore-known`, and 6 cycles in
-`.dependency-cruiser-known-cycles.json`. dependency-cruiser cannot yet
+`.dependency-cruiser-known-cycles.json` (now `[]`). dependency-cruiser cannot yet
 ignore known violations between directories, so the cycle check runs as a
 unit test that compares the cycles it finds with that file, both ways.
 Another unit test fails when either file holds more entries than it did at
@@ -94,12 +94,13 @@ untouched.
 
 - A component is guarded from its first commit. Adding one changes no lint
   config.
-- Cycles between components fail CI. The six known entries cover three
+- Cycles between components fail CI. The known entries covered three
   loops: `http` and `daemon`, `gateway` and `daemon`, and `agent-device`
-  through `http` and `daemon`. The gateway loop came from
-  `daemon/dispatch.ts`, which ADR 0018 §4 let the gateway import; moving the
-  dispatch kernel to `src/dispatch` removed it (done), and the gateway
-  imports nothing from `daemon/`.
+  through `http` and `daemon`. They came from `daemon/dispatch.ts`, which
+  ADR 0018 §4 let the gateway and HTTP import; moving the dispatch kernel to
+  `src/dispatch` and injecting the error classifier into HTTP removed them
+  (done): the known list is `[]`, and the gateway imports nothing from
+  `daemon/`.
 - Import rules live in two tools, split by kind: paths and the graph in
   dependency-cruiser, imported names in oxlint. A reader asking "may this
   file import that path" reads one config, and "may it import that name"

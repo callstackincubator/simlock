@@ -149,7 +149,7 @@ tests may import its `testing.ts`, and `pnpm lint` enforces the rule.
 Lint checks one file's own imports. Two checks follow imports further and
 stay as tests: `src/simlock-client/no-core-leak.test.ts`, which compiles the
 public package and reads the emitted declarations, and the gateway test
-that `daemon/dispatch.js` reaches no core module. Every other check in
+that `dispatch/dispatch.ts` (formerly `daemon/dispatch.ts`) reaches no core module. Every other check in
 `src/core/boundary.test.ts`, `src/gateway/boundary.test.ts` and
 `src/contract/boundary.test.ts` moves to lint, including the gateway file's
 check that daemon files do not import the gateway, and the test is deleted
