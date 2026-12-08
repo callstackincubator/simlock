@@ -63,6 +63,14 @@ function scriptedReadback(
   return { match, result: { code: readback.code, stderr: readback.stderr, stdout: "" } };
 }
 
+function definedOnly<T extends Record<string, unknown>>(
+  fields: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+}
+
 async function bootWithExcept(options: {
   readonly categories?: readonly string[];
   readonly except?: readonly string[];
@@ -95,9 +103,11 @@ async function bootWithExcept(options: {
     filesystem,
     {
       bootTimeoutMs: 300_000,
-      ...(options.categories === undefined ? {} : { categories: options.categories }),
-      ...(options.include === undefined ? {} : { include: options.include }),
-      ...(options.exclude === undefined ? {} : { exclude: options.exclude }),
+      ...definedOnly({
+        categories: options.categories,
+        exclude: options.exclude,
+        include: options.include,
+      }),
     },
     onSlimmed,
     onSlimSkipped,
@@ -108,8 +118,7 @@ async function bootWithExcept(options: {
     .makeReady(
       { address: data.udid, deviceId: data.udid, driverData: data },
       {
-        ...(options.except === undefined ? {} : { except: options.except }),
-        ...(options.needs === undefined ? {} : { needs: options.needs }),
+        ...definedOnly({ except: options.except, needs: options.needs }),
         mode: "slim",
         purpose: options.purpose ?? "prepare",
       },
