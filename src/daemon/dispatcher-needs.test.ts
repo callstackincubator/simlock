@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildDispatcher, session } from "./test-dispatcher.js";
+import { buildDispatcher, seedSlimDevice, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: lease.request with needs", () => {
   it("a client leases with needs and is granted a device reporting it", async () => {
@@ -35,5 +35,41 @@ describe("Dispatcher: lease.request with needs", () => {
     expect(
       slimmed.eventBus.replay().find((event) => event.event === "lease.requested")?.payload,
     ).toMatchObject({ requestSpec: { needs } });
+
+    // why: a ready device is booted again only when the worker turns a need off (ADR 0105 §4); each answer is one fake driver.
+    for (const slimTurnsOff of [true, false]) {
+      const warm = await buildDispatcher({
+        driverOptions: { slimTurnsOff, slimmableOsVersions: ["26.5"] },
+      });
+      const registered = await seedSlimDevice(warm, "ready");
+      const seededCalls = warm.driver.calls.length;
+      const grantedWarm = await warm.dispatcher.dispatch(
+        "lease.request",
+        { ...ask, needs },
+        session(),
+      );
+      const after = warm.driver.calls.slice(seededCalls);
+      expect(grantedWarm.device, String(slimTurnsOff)).toMatchObject({
+        id: registered.id,
+        mode: "slim",
+        needs,
+      });
+      expect(
+        after
+          .filter((call) => call.operation === "shutdown" || call.operation === "makeReady")
+          .map((call) => call.operation),
+        String(slimTurnsOff),
+      ).toEqual(slimTurnsOff ? ["shutdown", "makeReady"] : []);
+      if (slimTurnsOff) {
+        expect(after.find((call) => call.operation === "makeReady")?.arguments[1]).toMatchObject({
+          needs,
+          mode: "slim",
+          purpose: "prepare",
+        });
+      }
+      expect(
+        warm.eventBus.replay().find((event) => event.event === "lease.granted")?.payload,
+      ).toMatchObject({ source: slimTurnsOff ? "booted" : "warm" });
+    }
   });
 });
