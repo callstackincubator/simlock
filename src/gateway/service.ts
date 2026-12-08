@@ -12,6 +12,7 @@ import { NoopLogger } from "../ports/logging/index.js";
 import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";
 import { createLink } from "../link/index.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import { WorkerLink, type WorkerClientFactory } from "./worker-link.js";
 import { WorkerRegistry } from "./worker-registry.js";
 
@@ -68,6 +69,7 @@ export interface GatewayServiceOptions {
   readonly principal: string;
   readonly logger?: Logger;
   readonly refreshIntervalMs?: number;
+  readonly uplinkSession?: Pick<GatewayUplinkSession, "link" | "client">;
   readonly connect?: WorkerClientFactory;
 }
 
