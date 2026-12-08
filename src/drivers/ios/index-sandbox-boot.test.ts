@@ -113,6 +113,23 @@ describe.skipIf(process.platform === "win32")(
       expect(driver.jailRootPid(udid)).toBe(500);
     });
 
+    it("prepare: a staging path the tenant replaced with a link is made a plain folder again before the profile names it", async () => {
+      const filesystem = new MemoryFilesystem();
+      await plantBootFiles(filesystem);
+      await filesystem.mkdirp("/worker-secret");
+      filesystem.defineSymlink(join(jailFolder, "staging"), "/worker-secret");
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      const runner = new ScriptedProcessRunner(bootScript());
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+
+      expect((await filesystem.lstat(join(jailFolder, "staging"))).kind).toBe("directory");
+      const compile = runner.calls.find((call) => call.args.includes("compile"));
+      expect(compile?.args).toContain(`STAGING=${join(jailFolder, "staging")}`);
+    });
+
     it.each([
       ["recover", { mode: "full", purpose: "recover" }, [8081, 3000], false],
       ["prepare with no reversePorts", prepareFull, [], true],

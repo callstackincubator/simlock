@@ -62,7 +62,7 @@ export class JailBoot {
     const token = this.#token();
     const runtimeRoot = await this.#runtimeRoot(runtimeId);
     await filesystem.mkdirp(jail.leaseFilesRoot, { mode: 0o700 });
-    await filesystem.mkdirp(join(folder, STAGING_FOLDER), { mode: 0o700 });
+    await this.#plainStaging(join(folder, STAGING_FOLDER));
     const values = [
       `UDID=${udid}`,
       `TOKEN=${token}`,
@@ -87,6 +87,17 @@ export class JailBoot {
       },
       program: await filesystem.realpath(join(runtimeRoot, "sbin", "launchd_sim")),
     };
+  }
+
+  /** why: the profile grants read-write on this path, and a tenant can replace the empty folder with a link to a path of its choosing, so a boot compiles it only from a folder it made itself. */
+  async #plainStaging(path: string): Promise<void> {
+    const { filesystem } = this.#options;
+    const found = await filesystem.lstat(path).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (found !== undefined && found.kind !== "directory") await filesystem.rm(path);
+    await filesystem.mkdirp(path, { mode: 0o700 });
   }
 
   /** why: the token is only what tells one simulator's socket folders from another's, so six characters of a generated id are enough. */
