@@ -46,7 +46,7 @@ An admin credential lets a program release every agent's lease and stop the daem
 | Property | Holds |
 | --- | --- |
 | `principal` | The principal this connection acts as. |
-| `role` | `agent` or `admin`. |
+| `role` | `agent`, `viewer` or `admin`. |
 | `daemonVersion` | The daemon's Simlock version. |
 
 ## Agent calls
@@ -61,7 +61,7 @@ Every call returns a promise. On `simlock/client` and `simlock/admin`.
 | `releaseRunLeases({ runId })` | A run id. | `{ leaseIds, requestIds }`: the run's leases released and its waiting requests cancelled, as `simlock release --run`. |
 | `cancelLease({ requesterId?, platform? })` | | `{ result }`: `cancelled`, `not-found` or `not-cancellable`. Cancels your waiting request. |
 | `listLeases()` | | `{ leases }`: your leases. |
-| `exec({ leaseId, tool, args, stdin?, stdinFile? }, { onOutput? })` | `tool` is `simctl` or `adb`, or `devicectl` on an iPhone or iPad. `stdin` at most 8,388,608 characters; `stdinFile` names a file in the lease's folder to send instead. Give one of the two. | `{ exitCode }`. `onOutput` gets `{ stream, chunk }` as output arrives. |
+| `exec({ leaseId, tool, args, stdin?, stdinFile?, output? }, { onOutput? })` | `tool` is `simctl` or `adb`, or `devicectl` on an iPhone or iPad. `stdin` at most 8,388,608 characters; `stdinFile` names a file in the lease's folder to send instead. Give one of the two. `output` is `"text"` (the default) or `"bytes"`. | `{ exitCode }`. `onOutput` gets `{ stream, chunk }` as output arrives: `chunk` is a string, or a `Uint8Array` of the command's own bytes with `output: "bytes"`. |
 | `rotate(leaseId, orientation, { requesterId? })` | An orientation as [`simlock rotate`](/simlock/docs/reference/cli#simlock-rotate) takes it. iPhone or iPad simulator, not a foldable. | `{ leaseId, orientation }`. |
 | `getCatalog({ platform? })` | | What you can ask for, as `simlock catalog --json` prints it. |
 | `getStatus()` | | The daemon's status, as `simlock status --json` prints it. An agent sees only its own leases and waiting requests. |

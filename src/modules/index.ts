@@ -14,6 +14,7 @@ export type {
   ModuleLeaseUse,
   ModuleFinding,
   ModuleHttpResponse,
+  ModuleIdentity,
   LeaseInputHandle,
   ModuleInputs,
   ModuleLease,

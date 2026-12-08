@@ -9,7 +9,7 @@ import {
   relayChannelSchema,
 } from "../contract/index.js";
 import { type LinkChannel } from "../link/index.js";
-import { type ContractDispatcher, type DispatchSession } from "./dispatcher.js";
+import { type ContractDispatcher, type DispatchSession } from "../dispatch/index.js";
 import { type Connection } from "./server-connection.js";
 import { parseInput, ProtocolError } from "./server-hello.js";
 import { ConnectionPushes } from "./server-pushes.js";

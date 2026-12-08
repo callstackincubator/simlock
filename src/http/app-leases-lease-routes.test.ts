@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
 import { tokenIdentity } from "../auth/testing.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   agentAuth,
   type App,
@@ -669,6 +669,40 @@ describe("lease routes", () => {
       ]);
     });
 
+    it("streams base64 chunks marked encoding base64 for output bytes, text chunks otherwise", async () => {
+      const streamed = async (body: Record<string, unknown>, chunk: string | Uint8Array) => {
+        const { app, dispatcher } = buildHarness();
+        const responsePromise = postExec(app, { args: ["list"], tool: "simctl", ...body });
+        const call = await waitForDispatch(dispatcher, "device.exec");
+        call.session.onStarted?.();
+        const response = await responsePromise;
+        const framesPromise = readSseFrames(response, 2);
+        call.session.onOutput?.("stdout", chunk);
+        call.resolve({ exitCode: 0 });
+        const frames = await framesPromise;
+        return { frames, input: call.input };
+      };
+
+      const bytes = await streamed({ output: "bytes" }, new Uint8Array([0xff]));
+      expect(bytes.input).toEqual({
+        args: ["list"],
+        leaseId: "lse_1",
+        output: "bytes",
+        tool: "simctl",
+      });
+      expect(bytes.frames.map((frame) => frame.data)).toEqual([
+        { chunk: "/w==", encoding: "base64", stream: "stdout" },
+        { exitCode: 0 },
+      ]);
+      for (const body of [{}, { output: null }, { output: "text" }]) {
+        const text = await streamed(body, "ok");
+        expect(text.frames[0]?.data, JSON.stringify(body)).toStrictEqual({
+          chunk: "ok",
+          stream: "stdout",
+        });
+      }
+    });
+
     it("answers a failure that lands before any output with its own status, not a stream", async () => {
       // why: An SSE response cannot take back its status code, so ownership and the refusal list
       // have to be answered ahead of the stream -- 403 here, exactly as `renew`/`release` do.
@@ -787,6 +821,7 @@ describe("lease routes", () => {
         { args: [] },
         { args: "list", tool: "simctl" },
         { args: [], tool: "simctl", unexpected: true },
+        { args: [], output: "binary", tool: "simctl" },
         { args: [], requesterId: "a\u001b[2Jb", tool: "simctl" },
         { args: [], requesterId: "x".repeat(257), tool: "simctl" },
         { args: [], stdin: "A".repeat(8_388_609), tool: "simctl" },

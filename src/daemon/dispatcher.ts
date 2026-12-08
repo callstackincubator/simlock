@@ -4,7 +4,12 @@ import type { z } from "zod";
 import type { OPERATIONS, OperationName } from "../contract/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import { identityGet, runDispatch, type DispatchSession, type ErasedHandler } from "./dispatch.js";
+import {
+  identityGet,
+  runDispatch,
+  type DispatchSession,
+  type ErasedHandler,
+} from "../dispatch/index.js";
 import { AdminHandlers } from "./dispatcher-admin.js";
 import { ComponentHandlers } from "./dispatcher-components.js";
 import { DeviceHandlers } from "./dispatcher-devices.js";
@@ -16,7 +21,6 @@ import type { DispatcherOptions, WorkerOperationName } from "./dispatcher-option
 import { SeedHandlers } from "./dispatcher-seed.js";
 import { StatusHandlers } from "./dispatcher-status.js";
 
-export { DispatchError, type ContractDispatcher, type DispatchSession } from "./dispatch.js";
 export type { CapabilitySource, DispatcherOptions } from "./dispatcher-options.js";
 export { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher-admin.js";
 

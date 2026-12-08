@@ -218,9 +218,9 @@ export default {
     ),
     direction(
       "gateway-only-dispatch",
-      "the gateway imports only the daemon's dispatch contract",
+      "the gateway imports nothing from the daemon",
       "^src/gateway/",
-      { path: "^src/daemon/", pathNot: "^src/daemon/dispatch\\.ts$" },
+      { path: "^src/daemon/" },
     ),
     direction(
       "only-main-knows-gateway",

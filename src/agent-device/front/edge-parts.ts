@@ -1,4 +1,5 @@
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
+import type { ErrorClassifier } from "../../http/errors.js";
 import type { HttpMount } from "../../http/app.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
@@ -52,6 +53,7 @@ export async function cancelWaitingAllocates(
 export function createAgentDeviceFront(
   parts: AgentDeviceFrontParts,
   deps: {
+    readonly classifyError: ErrorClassifier;
     readonly dispatch: HttpDispatch;
     readonly clock: Clock;
     readonly logger: Logger;

@@ -541,7 +541,11 @@ export class ControllableStreamingRunner implements ProcessRunner {
     _args: readonly string[],
     options: ProcessStreamOptions,
   ): StreamingProcessHandle {
-    this.handle = new ControllableStreamingHandle(options.onChunk);
+    this.handle = new ControllableStreamingHandle(
+      options.output === "bytes"
+        ? (stream, chunk) => options.onChunk(stream, new TextEncoder().encode(chunk))
+        : options.onChunk,
+    );
     return this.handle;
   }
 }

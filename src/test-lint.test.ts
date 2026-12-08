@@ -321,6 +321,25 @@ describe("test-lint.mjs", () => {
       },
     },
     {
+      rule: "always-in-scope 8, unbounded wire input in a contract family folder",
+      before: {},
+      failing: {
+        "src/contract/leases/x.ts": file(
+          "export const a = z.object({",
+          "  name: z.string(),",
+          "});",
+        ),
+      },
+      expected: [`src/contract/leases/x.ts:2: ${BOUND}`],
+      passing: {
+        "src/contract/leases/x.ts": file(
+          "export const a = z.object({",
+          "  name: z.string().max(5),",
+          "});",
+        ),
+      },
+    },
+    {
       // why: PR #1919's first head: the script reads `pmset -g log`, and on Windows the fake
       // pmset is node, which refuses `-g` before the fake's script runs.
       rule: "Windows CI, a fake command",
@@ -448,6 +467,27 @@ describe("test-lint.mjs", () => {
       status: 1,
       lines: [`src/contract/b.ts:6: ${BOUND}`],
     });
+
+    const intoFamily = Object.fromEntries(
+      Object.entries(after).map(([path, text]) => [path.replace("b.ts", "leases/b.ts"), text]),
+    );
+    expect(lint(repo(before, intoFamily))).toEqual({
+      status: 1,
+      lines: [`src/contract/leases/b.ts:6: ${BOUND}`],
+    });
+    expect(
+      lint(
+        repo(before, {
+          "src/contract/a.ts": file("export const keep = 1;"),
+          "src/contract/leases/b.ts": file(
+            "export const a = z.object({",
+            "  name: z.string(),",
+            "  tags: z.array(z.string()),",
+            "});",
+          ),
+        }),
+      ),
+    ).toEqual({ status: 0, lines: [] });
   });
 
   it("always-in-scope 8: passes declarations moved out of a source file the split deletes, which git would pair as a rename", () => {

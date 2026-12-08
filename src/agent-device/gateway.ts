@@ -153,6 +153,7 @@ export function createGateway(ctx: Context): GatewayModule {
     mount: (deps) => {
       const front = createAgentDeviceFront(parts, {
         clock: ctx.clock,
+        classifyError: deps.classifyError,
         dispatch: deps.dispatch as HttpDispatch,
         logger: ctx.logger,
         maxRunMs: ctx.daemonConfig.lease.maxTtlMs,
