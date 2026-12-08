@@ -9,7 +9,12 @@
   on a service the worker turns off) and §3 (the one retry covers a `needs`
   boot too); [ADR 0060](0060-ios-slim-writes-launchd-overrides-while-the-simulator-is-shut-down.md)
   §1 (a needed service is written `false`); [ADR 0083](0083-a-worker-may-turn-single-slim-services-on-or-off-beside-its-categories.md)
-  §2 (a needed service wins over `exclude`, as a kept category does).
+  §2 (a needed service wins over `exclude`, as a kept category does) and §3
+  (a needed service the worker turns off keeps ADR 0066's stricter readback,
+  as `--except` does); [ADR 0060](0060-ios-slim-writes-launchd-overrides-while-the-simulator-is-shut-down.md)
+  §2 and [ADR 0007](0007-a-lease-request-chooses-the-device-mode.md) §8 (a
+  failed write, an unrunnable readback or a needed service read back
+  disabled fails the boot where they grant `slim` or `full`).
 - **Depends on:** ADR 0007, 0060, 0066, 0083.
 
 ## Context
@@ -61,7 +66,9 @@ the service: a `full` lease, a worker whose default is `full`, iOS below 18.5,
 Android, a physical device, or a slim worker that does not turn the service
 off. A full device runs every service. So a suite can send one `needs` list
 on every lease, whatever mode or worker it lands on. This is where `needs`
-differs from `except`, which refuses all of those cases.
+differs from `except`, which refuses the cases where the device is not a slim
+one the worker turns services off on (a `full` request or worker, Android, a
+physical device) and grants `full` on iOS below 18.5 (ADR 0066 §2).
 
 ### 3. A needed service is written on, and one the worker turns off must read back on
 
