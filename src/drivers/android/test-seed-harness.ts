@@ -5,7 +5,7 @@ import {
   type ExactDeviceRequest,
   type VirtualSpec,
 } from "../../driver-api/index.js";
-import { OWNED_ROOT_MARKER_FILE } from "../../core/device-root/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   type ProcessHandle,

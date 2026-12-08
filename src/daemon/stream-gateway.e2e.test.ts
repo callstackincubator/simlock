@@ -11,7 +11,7 @@ import {
   encodeScreenMeta,
   SCREEN_FRAME_TAG,
   type ScreenCapture,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

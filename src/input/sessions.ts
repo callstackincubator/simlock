@@ -7,7 +7,7 @@ import {
   type DeviceInput,
   type InputScreenConfig,
   type UnavailableDeviceInput,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/input/index.js";
 import { toDriverDevice, type DeviceRecord } from "../driver-api/index.js";
 import type { LeaseInputHandle, ModuleInputs, ModuleLeaseUse } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";

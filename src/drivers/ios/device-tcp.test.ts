@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DeviceTcpError } from "../../driver-api/io/index.js";
+import { DeviceTcpError } from "../../driver-api/io/tcp/index.js";
 import { type VirtualDriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";

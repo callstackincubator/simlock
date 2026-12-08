@@ -16,7 +16,9 @@
                 "group": [
                   "**/core/index.js",
                   "**/driver-api/index.js",
-                  "**/driver-api/io/index.js"
+                  "**/driver-api/io/input/index.js",
+                  "**/driver-api/io/screen/index.js",
+                  "**/driver-api/io/tcp/index.js"
                 ],
                 "allowImportNames": [
                   "DeviceClass",

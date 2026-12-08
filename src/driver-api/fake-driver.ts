@@ -43,7 +43,9 @@ import {
   UnknownModelError,
   uninstallPlan,
 } from "./driver.js";
-import type { DeviceTcp, DeviceInputFactory, ScreenCapture } from "./io/index.js";
+import type { DeviceTcp } from "./io/tcp/index.js";
+import type { DeviceInputFactory } from "./io/input/index.js";
+import type { ScreenCapture } from "./io/screen/index.js";
 
 export type FakeDriverOperation =
   | "resolveSpec"

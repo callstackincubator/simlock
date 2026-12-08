@@ -91,12 +91,20 @@ describe("import-name rules enforced by oxlint", () => {
     expectLintPass("src/gateway/x.ts", `import { WaitQueue } from "../leasing/index.js";\n`);
   });
 
-  it("fails a gateway file importing a name outside its allow-list from driver-api's two indexes, and passes DeviceRequest", () => {
+  it("fails a gateway file importing a name outside its allow-list from driver-api's index or any of its three io families, and passes DeviceRequest", () => {
     expectLintPass("src/gateway/x.ts", `import { DeviceRequest } from "../driver-api/index.js";\n`);
     expectLintError("src/gateway/x.ts", `import { Driver } from "../driver-api/index.js";\n`);
     expectLintError(
       "src/gateway/x.ts",
-      `import { encodeScreenFrame } from "../driver-api/io/index.js";\n`,
+      `import { encodeScreenFrame } from "../driver-api/io/screen/index.js";\n`,
+    );
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { encodeInputMessage } from "../driver-api/io/input/index.js";\n`,
+    );
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { DeviceTcpError } from "../driver-api/io/tcp/index.js";\n`,
     );
   });
 

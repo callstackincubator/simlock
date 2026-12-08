@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { ComponentInUseError, ComponentNotOwnedError } from "../../driver-api/index.js";
-import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../../core/device-root/index.js";
+import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";

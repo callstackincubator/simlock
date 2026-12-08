@@ -43,7 +43,7 @@ import {
   type ScreenCapture,
   ScreenNotSupportedError,
   ScreenUnavailableError,
-} from "../../dist/driver-api/io/index.js";
+} from "../../dist/driver-api/io/screen/index.js";
 import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import type {
   FakeDriverErrorSpec,

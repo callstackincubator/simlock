@@ -8,7 +8,8 @@ import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { encodeTunnelFrame, TUNNEL_TAG } from "../contract/tunnel-frames/index.js";
-import { FakeDeviceTcp, FakeInputFactory } from "../driver-api/io/testing.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
+import { FakeInputFactory } from "../driver-api/io/input/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
