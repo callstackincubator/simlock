@@ -233,16 +233,20 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     hub.warm = true;
     bootEnvironments.length = 0;
     await driver.makeReady(device, prepareFull);
-    expect(
-      bootEnvironments,
-      "the clipboard refresh boots the simulator twice, with no jail key",
-    ).toEqual([undefined, undefined]);
-    expect(calls.slice(0, 9)).toEqual([
+    expect(bootEnvironments, "a simulator already booted is booted once, with no jail key").toEqual(
+      [undefined],
+    );
+    expect(calls, "prepare of a booted simulator: the write, one boot, no shutdown").toEqual([
       rename,
-      ...syncOffThenBoot.slice(0, 6),
-      ["xcrun", "simctl", "shutdown", udid],
-      ["xcrun", "simctl", "boot", udid],
+      ...syncOffThenBoot,
     ]);
+
+    calls.length = 0;
+    hub.warm = true;
+    await driver.makeReady(device, { mode: "full", purpose: "recover" });
+    expect(calls, "recover of a booted simulator: the same, with no rename").toEqual(
+      syncOffThenBoot,
+    );
 
     calls.length = 0;
     hub.failing = "defaults";

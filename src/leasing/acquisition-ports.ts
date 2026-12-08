@@ -81,7 +81,7 @@ export interface LeaseAcquisitionCoordinatorOptions {
   readonly leases: Pick<LeaseLifecycle, "grant">;
   readonly lifecycle: Pick<
     ManagedDeviceLifecycle,
-    "bootForLease" | "destroy" | "dispose" | "rebootForLease" | "shutdown"
+    "bootForLease" | "destroy" | "dispose" | "nameForLease" | "rebootForLease" | "shutdown"
   >;
   readonly modelPreferences: ModelPreferences;
   readonly planner: AcquisitionPlannerPort;

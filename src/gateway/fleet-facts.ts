@@ -1,5 +1,5 @@
-import { LEASE_FAILURE_MESSAGE_MAX_LENGTH, type EventBus, type EventMap } from "../bus/index.js";
-import { boundFailureMessage } from "../shared/index.js";
+import type { EventBus, EventMap } from "../bus/index.js";
+import { boundFailureMessage, LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "../shared/index.js";
 import type { FleetQueue, FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
 

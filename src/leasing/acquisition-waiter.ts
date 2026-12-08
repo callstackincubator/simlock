@@ -1,5 +1,5 @@
 import { type EventMap } from "../bus/index.js";
-import { type DeviceClass, type VirtualSpec, type Driver } from "../driver-api/index.js";
+import { type DeviceClass, type VirtualSpec } from "../driver-api/index.js";
 import { type DeviceRequirement, type LeaseTiming } from "../core/index.js";
 import { type AcquisitionPlan, type WaitingReason } from "./acquisition-planner.js";
 import { type Waiter } from "./wait-queue.js";
@@ -20,6 +20,7 @@ export type GrantingPlanKind =
   | "boot-shutdown"
   | "reboot-ready"
   | "confirm-ready"
+  | "name-ready"
   | "provision";
 
 export const GRANT_SOURCE: Readonly<Record<GrantingPlanKind, EventMap["lease.granted"]["source"]>> =
@@ -30,6 +31,7 @@ export const GRANT_SOURCE: Readonly<Record<GrantingPlanKind, EventMap["lease.gra
     provision: "provisioned",
     "reboot-ready": "booted",
     "confirm-ready": "warm",
+    "name-ready": "warm",
   };
 
 export type OperationPlan = Exclude<
@@ -44,9 +46,9 @@ export const noTiming: LeaseTiming = {
   estimatedReadyMs: 0,
 };
 
-/** why: an `except` list, or a driver that must boot a ready device again before it can be granted, sends the device through the claimed reboot. */
-export function rebootsBeforeGrant(waiter: AcquisitionWaiter, driver: Driver): boolean {
-  return exceptOption(waiter).except !== undefined || driver.rebootReadyBeforeGrant === true;
+/** why: only an `except` list sends a ready device through the claimed reboot; every other ready device is granted as it is. */
+export function rebootsBeforeGrant(waiter: AcquisitionWaiter): boolean {
+  return exceptOption(waiter).except !== undefined;
 }
 
 /** why: a request's `except` reaches the driver and the device only when the resolved spec is slim; on a runtime that cannot be slimmed the lease is granted full with no `except` (ADR 0066 §1). */

@@ -128,7 +128,6 @@ function createTimeoutOf(options: IosSimctlDriverOptions): number {
 
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
-  readonly rebootReadyBeforeGrant: boolean;
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
@@ -161,7 +160,6 @@ export class IosSimctlDriver implements Driver {
     deviceRoot: string,
     rootOptions: EnsureOwnedRootOptions | undefined,
   ) {
-    this.rebootReadyBeforeGrant = rootOptions === undefined;
     this.#clock = options.clock;
     this.#logger = options.logger;
     this.componentFootprint = {
@@ -180,7 +178,6 @@ export class IosSimctlDriver implements Driver {
     });
     this.#boot = new SimulatorBoot({
       clock: options.clock,
-      ownsDeviceSet: rootOptions !== undefined,
       simctl: this.#simctl,
     });
     this.#marks = new DeviceMarks({
@@ -496,13 +493,17 @@ export class IosSimctlDriver implements Driver {
       device.deviceId,
       bootstatusTimeoutMs,
       undefined,
-      options.purpose === "prepare",
       jailed?.environment,
     );
     await this.#afterJailedBoot(data.udid, jailed, options.purpose);
     await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: a warm lease's simulator is named in place, with no boot (#2079). */
+  async nameForLease(device: DriverDevice, label: string): Promise<void> {
+    await this.#rename(iosDriverData(device).udid, label);
   }
 
   /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */

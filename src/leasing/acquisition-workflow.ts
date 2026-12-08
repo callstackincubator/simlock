@@ -266,6 +266,14 @@ export class AcquisitionWorkflow {
       await this.rebootReady(waiter, action.device, action.claim, false);
       return;
     }
+    if (action.kind === "name-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.nameReady(waiter, action.device, action.claim);
+      return;
+    }
     if (action.kind === "evict-running") {
       await this.evictRunning(waiter, action.device, action.claim, action.reason);
       return;
@@ -400,8 +408,11 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      rebootReady: rebootsBeforeGrant(waiter),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
+      nameReady:
+        waiter.options.label !== undefined &&
+        this.options.drivers.get(waiter.spec.platform).nameForLease !== undefined,
     });
   }
 
@@ -533,6 +544,29 @@ export class AcquisitionWorkflow {
       return;
     }
     await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
+  }
+
+  /** why: a rename is cosmetic, so a failure of it is logged and the lease is granted as it is. */
+  async nameReady(
+    waiter: AcquisitionWaiter,
+    device: VirtualDevice,
+    claim: DeviceOperationClaim,
+  ): Promise<void> {
+    const named = await this.options.lifecycle.nameForLease(device, claim, waiter.options.label!);
+    if (named === undefined) {
+      await this.planAgain(waiter);
+      return;
+    }
+    if (named.failure !== undefined) {
+      this.options.outcomes.logFailure(
+        "naming a warm device for a waiter failed",
+        waiter,
+        device,
+        "name",
+        named.failure,
+      );
+    }
+    await this.grantHandoff(waiter, named.handoff, "name-ready");
   }
 
   /**

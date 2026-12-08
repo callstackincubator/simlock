@@ -15,6 +15,7 @@ import {
 } from "./component-relay.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { GatewayService } from "./service.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { catalogFixture, protocolMismatchError, ScriptedWorkerClient } from "./test-support.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -24,6 +25,7 @@ function fleet() {
   const transport = new MemoryUplinkTransport();
   const pending: ScriptedWorkerClient[] = [];
   const service = new GatewayService({
+    uplinkSession: gatewayUplinkSession,
     authenticate: async () => "accept",
     clock,
     connect: async () => {

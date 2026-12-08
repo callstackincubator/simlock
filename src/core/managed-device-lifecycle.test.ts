@@ -31,10 +31,13 @@ async function transitionVirtual(
   return assertVirtual(await registry.transitionDevice(deviceId, to, event, update));
 }
 
-async function createHarness() {
+async function createHarness(
+  makeDriver: (clock: FakeClock) => FakeDriver = (clock) =>
+    new FakeDriver({ clock, platform: "ios" }),
+) {
   const clock = new FakeClock(1_000);
   const eventBus = new EventBus(clock);
-  const driver = new FakeDriver({ clock, platform: "ios" });
+  const driver = makeDriver(clock);
   let nextId = 0;
   const registry = await loadTestRegistry({
     clock,
@@ -316,6 +319,41 @@ describe("ManagedDeviceLifecycle", () => {
     await expect(
       harness.lifecycle.shutdown(handoff!.device, "test", "cleanup"),
     ).resolves.toMatchObject({ state: "shutdown" });
+  });
+
+  it("nameForLease calls the driver's method on the driver, and reports a rename that throws as a failure", async () => {
+    // why: a real driver keeps `this` state: a detached call would throw on every labelled warm lease.
+    class MethodDriver extends FakeDriver {
+      readonly renamed: { receiver: unknown; label: string }[] = [];
+      constructor(clock: FakeClock, failure?: Error) {
+        super({ clock, platform: "ios" });
+        Object.defineProperty(this, "nameForLease", {
+          value: function (this: MethodDriver, _device: unknown, label: string): Promise<void> {
+            this.renamed.push({ receiver: this, label });
+            return failure === undefined ? Promise.resolve() : Promise.reject(failure);
+          },
+        });
+      }
+    }
+    const rename = new Error("rename wedged");
+    const cases = [
+      { failure: undefined, expected: { handoff: { device: { state: "ready" } } } },
+      { failure: rename, expected: { failure: rename } },
+    ];
+    for (const c of cases) {
+      const harness = await createHarness((clock) => new MethodDriver(clock, c.failure));
+      const ready = await readyDevice(harness);
+      const claim = harness.claims.tryClaim(ready.id, "boot");
+      if (claim === undefined) throw new Error("expected boot claim");
+
+      const named = await harness.lifecycle.nameForLease(ready, claim, "feature-x");
+      named?.handoff.claim.release();
+
+      expect(named).toMatchObject(c.expected);
+      expect((harness.driver as MethodDriver).renamed).toEqual([
+        { receiver: harness.driver, label: "feature-x" },
+      ]);
+    }
   });
 
   it("rebootForLease ends its boot claim when recording the rebooted device throws", async () => {

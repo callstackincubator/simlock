@@ -2,8 +2,6 @@ import type { Clock } from "../ports/clock/index.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { byTimeThenSeq } from "./order.js";
 
-export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;
-
 export interface CapacityFiguresPayload {
   readonly running: number;
   readonly maxRunning: number;
