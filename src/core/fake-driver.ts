@@ -258,7 +258,6 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
