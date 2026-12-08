@@ -274,10 +274,11 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a gateway file importing the daemon server, and passes the dispatch contract",
+    "fails a gateway file importing anything from the daemon, and passes the dispatch kernel",
     [
       ["fails", "src/gateway/x.ts", "../daemon/server.js"],
-      ["passes", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["fails", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["passes", "src/gateway/x.ts", "../dispatch/index.js"],
     ],
   ],
   [
