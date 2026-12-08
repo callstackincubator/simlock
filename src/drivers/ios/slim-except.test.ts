@@ -53,7 +53,10 @@ function readbackOf(wanted: ReadonlyMap<string, boolean>): string {
 
 async function bootWithExcept(options: {
   readonly categories?: readonly string[];
-  readonly except: readonly string[];
+  readonly except?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly include?: readonly string[];
+  readonly needs?: readonly string[];
   readonly readback: string | { readonly code: number; readonly stderr: string };
   readonly writeFails?: boolean;
 }) {
@@ -77,6 +80,8 @@ async function bootWithExcept(options: {
     {
       bootTimeoutMs: 300_000,
       ...(options.categories === undefined ? {} : { categories: options.categories }),
+      ...(options.include === undefined ? {} : { include: options.include }),
+      ...(options.exclude === undefined ? {} : { exclude: options.exclude }),
     },
     onSlimmed,
     onSlimSkipped,
@@ -86,7 +91,12 @@ async function bootWithExcept(options: {
   const outcome = await driver
     .makeReady(
       { address: slim18_5.udid, deviceId: slim18_5.udid, driverData: slim18_5 },
-      { except: options.except, mode: "slim", purpose: "prepare" },
+      {
+        ...(options.except === undefined ? {} : { except: options.except }),
+        ...(options.needs === undefined ? {} : { needs: options.needs }),
+        mode: "slim",
+        purpose: "prepare",
+      },
     )
     .then(
       (result) => ({ result }) as const,
@@ -172,6 +182,116 @@ describe("IosSimctlDriver makeReady with an except list", () => {
       expect(outcome, refusal.name).toEqual({ error: new KeptCategoriesError(refusal.message) });
       expect(onSlimmed, refusal.name).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe("IosSimctlDriver makeReady with needs", () => {
+  const allNames = SLIM_CATEGORIES.map((category) => category.name);
+  const apsd = "com.apple.apsd";
+
+  function withOff(base: Map<string, boolean>, labels: readonly string[]): Map<string, boolean> {
+    return new Map([...base, ...labels.map((label) => [label, false] as const)]);
+  }
+
+  it("boots a slim device with needs and grants only when every needed service this worker would turn off reads back enabled", async () => {
+    const offCount = (wanted: ReadonlyMap<string, boolean>) =>
+      [...wanted.values()].filter(Boolean).length;
+    const plain = expectedWrite(allNames, []);
+    const unset = withOff(plain, [apsd]);
+    const grants: {
+      readonly name: string;
+      readonly run: Parameters<typeof bootWithExcept>[0];
+      readonly wanted: Map<string, boolean>;
+    }[] = [
+      { name: "push", run: { needs: ["push"], readback: readbackOf(unset) }, wanted: unset },
+      {
+        name: "push with an except list",
+        run: {
+          except: ["web"],
+          needs: ["push"],
+          readback: readbackOf(withOff(expectedWrite(allNames, ["web"]), [apsd])),
+        },
+        wanted: withOff(expectedWrite(allNames, ["web"]), [apsd]),
+      },
+      {
+        name: "a need's label in exclude",
+        run: { exclude: [apsd], needs: ["push"], readback: readbackOf(unset) },
+        wanted: unset,
+      },
+      {
+        name: "a need's label in include",
+        run: { include: [apsd], needs: ["push"], readback: readbackOf(unset) },
+        wanted: unset,
+      },
+      {
+        name: "game-center",
+        run: { needs: ["game-center"], readback: readbackOf(plain) },
+        wanted: plain,
+      },
+    ];
+    for (const grant of grants) {
+      const { onSlimmed, onSlimSkipped, outcome, written } = await bootWithExcept(grant.run);
+      expect(written, grant.name).toEqual(Object.fromEntries(grant.wanted));
+      expect(outcome, grant.name).toEqual({ result: expect.objectContaining({ mode: "slim" }) });
+      expect(onSlimSkipped, grant.name).not.toHaveBeenCalled();
+      expect(onSlimmed, grant.name).toHaveBeenCalledWith(
+        expect.objectContaining({ labelCount: offCount(grant.wanted) }),
+      );
+    }
+    const first = await bootWithExcept(grants[0]!.run);
+    expect(first.written?.[apsd]).toBe(false);
+    expect(first.written?.["com.apple.appstored"]).toBe(true);
+    expect(offCount(unset)).toBe(offCount(plain) - 1);
+    const gameCenter = await bootWithExcept(grants[4]!.run);
+    expect(gameCenter.written?.["com.apple.gamed"]).toBe(false);
+
+    const refusals = [
+      {
+        name: "a needed label reads back disabled",
+        run: { needs: ["push"], readback: readbackOf(new Map([...unset, [apsd, true]])) },
+        message: `1 kept labels are not enabled; first: ${apsd}`,
+      },
+      {
+        name: "the overrides write fails",
+        run: { needs: ["push"], readback: readbackOf(unset), writeFails: true },
+        message: "could not write the launchd overrides file: disk full",
+      },
+      {
+        name: "the readback fails",
+        run: { needs: ["push"], readback: { code: 1, stderr: "boom\n" } },
+        message: "could not read back the launchd overrides: exit 1: boom",
+      },
+    ];
+    for (const refusal of refusals) {
+      const { outcome, onSlimmed } = await bootWithExcept(refusal.run);
+      expect(outcome, refusal.name).toEqual({ error: new KeptCategoriesError(refusal.message) });
+      expect(onSlimmed, refusal.name).not.toHaveBeenCalled();
+    }
+
+    const met = await bootWithExcept({
+      categories: ["web"],
+      needs: ["push"],
+      readback: { code: 1, stderr: "boom\n" },
+    });
+    expect(met.outcome).toEqual({ result: expect.objectContaining({ mode: "slim" }) });
+
+    const nonNeed = [...labelsOf(["widgets"])].find((label) => unset.get(label) === true)!;
+    const mismatched = await bootWithExcept({
+      needs: ["push"],
+      readback: readbackOf(new Map([...unset, [nonNeed, false]])),
+    });
+    expect(mismatched.outcome).toEqual({ result: expect.objectContaining({ mode: "full" }) });
+    expect(mismatched.onSlimmed).not.toHaveBeenCalled();
+
+    const mdm = withOff(expectedWrite(["mdm"], []), ["com.apple.managedassetsd"]);
+    const nothingOff = await bootWithExcept({
+      categories: ["mdm"],
+      include: ["com.apple.managedassetsd"],
+      needs: ["mdm"],
+      readback: readbackOf(mdm),
+    });
+    expect(nothingOff.outcome).toEqual({ result: expect.objectContaining({ mode: "full" }) });
+    expect(nothingOff.onSlimmed).not.toHaveBeenCalled();
   });
 });
 

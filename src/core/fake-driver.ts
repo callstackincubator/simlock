@@ -549,6 +549,7 @@ export class FakeDriver implements Driver {
       readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
+      readonly needs?: readonly string[];
       readonly label?: string;
     },
   ): Promise<DriverDevice> {

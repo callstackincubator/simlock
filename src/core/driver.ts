@@ -374,6 +374,7 @@ export interface Driver {
       readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
+      readonly needs?: readonly string[];
       /** why: the lease's label, given on a `prepare` boot made for a lease; a driver that can name its device by it does. */
       readonly label?: string;
     },
