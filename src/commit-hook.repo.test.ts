@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LEFTHOOK = join(ROOT, "node_modules", "lefthook", "bin", "index.js");
 
 // why: the scratch repo gets the commit hook's `tests` step from lefthook.yml with its command swapped for one that
-// records the files the step was handed, so the glob is the real one and nothing is linted.
+// records the files the step was handed, so the glob and the file's top-level `glob_matcher` are the real ones and nothing is linted.
 function filesHandedToTests(staged: string[]): string[] {
   for (const name of Object.keys(process.env)) {
     if (name.startsWith("GIT_")) delete process.env[name];
@@ -26,15 +26,15 @@ function filesHandedToTests(staged: string[]): string[] {
     writeFileSync(join(repo, path), "export const x = 1;\n");
   }
   git("add", "-A");
-  const block = /^ {4}tests:\n(?: {5,}.*\n|\s*\n)*/m.exec(
-    readFileSync(join(ROOT, "lefthook.yml"), "utf8"),
-  )?.[0];
+  const real = readFileSync(join(ROOT, "lefthook.yml"), "utf8");
+  const block = /^ {4}tests:\n(?: {5,}.*\n|\s*\n)*/m.exec(real)?.[0];
   const seen = join(repo, "seen.txt");
   const step = (block ?? "").replace(
     /^( {6})run:.*$/m,
     `$1run: node -e "require('fs').appendFileSync('seen.txt', process.argv.slice(1).join('\\\\n') + '\\\\n')" {staged_files}`,
   );
-  writeFileSync(join(repo, "lefthook.yml"), `pre-commit:\n  commands:\n${step}`);
+  const settings = /^glob_matcher:.*\n/m.exec(real)?.[0] ?? "";
+  writeFileSync(join(repo, "lefthook.yml"), `${settings}pre-commit:\n  commands:\n${step}`);
   const { LEFTHOOK: _off, LEFTHOOK_EXCLUDE: _excluded, ...env } = process.env;
   spawnSync(
     process.execPath,

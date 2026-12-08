@@ -2,7 +2,7 @@
 // `node .agents/scripts/protocol-bump-check.mjs [--base <ref>] [--head <ref>]`: the mechanical
 // half of the contract-shape rule in toolchain.md. Since <head> (default HEAD) left <base>
 // (default origin/main), a code line changed in a contract shape file under src/contract/ and
-// a change to PROTOCOL_VERSION_RANGE in protocol.ts (wherever it sits under src/contract/) go
+// a change to PROTOCOL_VERSION_RANGE in protocol.ts (src/contract/protocol/protocol.ts, else src/contract/protocol.ts) go
 // together: one without the other is printed and the exit code is 1. Shape files are every .ts
 // under src/contract/, family folders included, but tests, any index.ts and the helpers in
 // NOT_SHAPES. A commit in the range with the trailer
