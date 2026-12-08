@@ -27,7 +27,7 @@ import {
 import type { DriverCatalog } from "../driver-catalog.js";
 import type { ManagedDeviceLifecycle } from "../managed-device-lifecycle.js";
 import type { SerializedDecision } from "../serialized-decision.js";
-import { stableError } from "../stable-error.js";
+import { stableError } from "../../shared/index.js";
 import type { CurrentBaseline } from "../baselines.js";
 import { DEFAULT_BASELINE_LEARN_AFTER, type WarmPoolConfig, type WarmTarget } from "./config.js";
 import {

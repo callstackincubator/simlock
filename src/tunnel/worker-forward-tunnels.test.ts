@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DeviceTcpError } from "../driver-api/io/index.js";
+import { DeviceTcpError } from "../driver-api/io/tcp/index.js";
 import { attach, ending, frame, frames, hello, setup } from "./test-worker.js";
 
 describe("a worker's tunnel socket with forward tunnels", () => {

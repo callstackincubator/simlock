@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
-import { type ScreenCapture, ScreenNotSupportedError } from "../driver-api/io/index.js";
+import { type ScreenCapture, ScreenNotSupportedError } from "../driver-api/io/screen/index.js";
 
 const settings = { bitrateKbps: 1500, fps: 30, maxDimension: 720 };
 const device = { address: "a", deviceId: "d", driverData: {}, physical: false } as const;

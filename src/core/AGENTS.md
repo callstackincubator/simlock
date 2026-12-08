@@ -9,7 +9,6 @@ Wiring:
 
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
 - Core never imports daemon or gateway, and only `usage/` imports history. Leasing and drivers are kept out by the dependency rules `core-not-leasing` and `core-not-drivers`. The `Driver` contract, the device records and the driver errors are `driver-api`, below core.
-- `device-root/` is a child component with an index of its own: the drivers take the owned root through it and load no other core file, until #2212 moves it out.
 - A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds only that slice, or `testConfig` when it needs a whole config; it never writes a whole `Config` by hand.
 - The role comes from the daemon, never from a config key; a `mode` key is refused.
 

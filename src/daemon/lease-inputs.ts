@@ -2,7 +2,7 @@ import {
   isUnavailableInput,
   type DeviceInput,
   type UnavailableDeviceInput,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/input/index.js";
 import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,

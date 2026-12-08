@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { DeviceTcp } from "../driver-api/io/index.js";
+import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
 import type { Platform } from "../driver-api/index.js";
 import type { ModuleDeviceTcp } from "./index.js";
 

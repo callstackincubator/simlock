@@ -5,7 +5,7 @@ import {
   ScreenNotSupportedError,
   type ScreenSettings,
   ScreenUnavailableError,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { StreamCaller } from "./caller.js";
 import { createCaptureRegistry } from "./captures.js";

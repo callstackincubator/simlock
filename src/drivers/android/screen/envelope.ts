@@ -2,7 +2,7 @@ import {
   encodeScreenFrame,
   encodeScreenMeta,
   SCREEN_FRAME_TAG,
-} from "../../../driver-api/io/index.js";
+} from "../../../driver-api/io/screen/index.js";
 import {
   avcDecoderConfiguration,
   H264FormatError,

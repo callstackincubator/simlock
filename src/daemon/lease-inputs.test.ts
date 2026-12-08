@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeInputFactory } from "../driver-api/io/testing.js";
+import { FakeInputFactory } from "../driver-api/io/input/testing.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 
 const device = { id: "device-1", platform: "ios" } as never;

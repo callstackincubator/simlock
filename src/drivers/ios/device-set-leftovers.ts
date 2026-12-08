@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { OwnedRootError } from "../../core/device-root/index.js";
+import { OwnedRootError } from "../device-root/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import { errorMessage } from "../../shared/index.js";
 
