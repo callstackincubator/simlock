@@ -500,6 +500,8 @@ export class IosSimctlDriver implements Driver {
     return this.#slimBoot.settle(device, data, plan, write);
   }
 
+  async nameForLease(_device: DriverDevice, _label: string): Promise<void> {}
+
   /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */
   async #releaseLeftoverGrants(): Promise<void> {
     await this.#jailGrants?.releaseLeftovers();
