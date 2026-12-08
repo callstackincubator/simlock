@@ -39,7 +39,7 @@ Protocol version:
 
 - `PROTOCOL_VERSION_RANGE` in `protocol/protocol.ts` holds it, and nothing else writes the number. `DAEMON_PROTOCOL_VERSION` (`src/daemon-protocol/`) is its `max`.
 - Every change to a contract shape bumps it by one in the same PR. Move `min` too, unless a compatibility path stays side by side.
-- `.agents/scripts/protocol-bump-check.mjs` checks it on push and in CI; it counts every file under `src/contract/`, family folders included, as a shape but tests, any `index.ts` and the helpers its `NOT_SHAPES` lists, and reads `protocol.ts` at the two paths its `PROTOCOL_PATHS` lists. A new helper that carries no wire shape goes in that list.
+- `.agents/scripts/protocol-bump-check.mjs` checks it on push and in CI; it counts every file under `src/contract/`, family folders included, as a shape but tests, any `index.ts` and the helpers its `NOT_SHAPES` lists, and reads the protocol file at the paths its `PROTOCOL_PATHS` lists. A new helper that carries no wire shape goes in that list.
 - `daemon.stop` and `daemon.update` are accepted at any version, so the upgrade path exists. Their input and answer never change shape; `operations/operations.test.ts` pins `daemon.update`'s JSON schemas.
 
 Errors and views:
