@@ -5,12 +5,12 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
   DeviceOperationClaims,
-  type DeviceRecord,
   type LeaseRecord,
   UnknownLeaseError,
   type ReleasedLease,
   SerializedDecision,
 } from "../core/index.js";
+import { type DeviceRecord } from "../driver-api/index.js";
 import { loadTestRegistry } from "../core/testing.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";

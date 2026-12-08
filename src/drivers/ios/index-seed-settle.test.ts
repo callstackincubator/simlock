@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";

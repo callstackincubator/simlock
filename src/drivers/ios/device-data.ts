@@ -1,4 +1,4 @@
-import type { DeviceDataTable } from "../../core/index.js";
+import type { DeviceDataTable } from "../../driver-api/index.js";
 import { UDID_PATTERN } from "./device-set-leftovers.js";
 
 interface IosDeviceDataRow {

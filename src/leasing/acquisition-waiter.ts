@@ -1,10 +1,6 @@
 import { type EventMap } from "../bus/index.js";
-import {
-  type DeviceClass,
-  type DeviceRequirement,
-  type LeaseTiming,
-  type VirtualSpec,
-} from "../core/index.js";
+import { type DeviceClass, type VirtualSpec } from "../driver-api/index.js";
+import { type DeviceRequirement, type LeaseTiming } from "../core/index.js";
 import { type AcquisitionPlan, type WaitingReason } from "./acquisition-planner.js";
 import { type Waiter } from "./wait-queue.js";
 

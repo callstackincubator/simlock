@@ -3,8 +3,13 @@ import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { errorMessage } from "../../shared/index.js";
 import { capacityDevices } from "../capacity/index.js";
-import type { Platform, VirtualSpec, VirtualState } from "../domain.js";
-import { type DriverSource, SeedSettleFailedError, SeedSettlerStoppedError } from "../driver.js";
+import {
+  type Platform,
+  type VirtualSpec,
+  type VirtualState,
+  type DriverSource,
+} from "../../driver-api/index.js";
+import { SeedSettleFailedError, SeedSettlerStoppedError } from "../core-errors.js";
 import { stableError } from "../stable-error.js";
 import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
 import type {

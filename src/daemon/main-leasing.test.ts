@@ -6,13 +6,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DriverCrashError, registryOwner, baselinesOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { registryOwner, baselinesOwner } from "../core/index.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";

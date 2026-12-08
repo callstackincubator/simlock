@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { BadDeviceRequestError, KeptCategoriesError } from "../../core/index.js";
+import { BadDeviceRequestError, KeptCategoriesError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";

@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 
-import type { AdbServerRejectionReason } from "../../core/index.js";
+import type { AdbServerRejectionReason } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";

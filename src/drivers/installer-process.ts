@@ -1,4 +1,4 @@
-import type { ComponentInstallProgress } from "../core/index.js";
+import type { ComponentInstallProgress } from "../driver-api/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../ports/process/index.js";
 

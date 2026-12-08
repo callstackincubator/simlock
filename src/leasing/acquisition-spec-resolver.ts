@@ -2,25 +2,27 @@ import { type OsRange } from "../contract/grammar/index.js";
 import { requestedClass } from "../contract/index.js";
 import {
   BadDeviceRequestError,
+  type DeviceRequest,
+  type Driver,
+  type DriverCatalogEntry,
+  type ExactDeviceRequest,
+  RuntimeMissingError,
+  UnknownModelError,
+  type DeviceClass,
+  type DeviceMode,
+  type Platform,
+  type VirtualSpec,
+} from "../driver-api/index.js";
+import {
   baselineMismatch,
   BaselineMismatchError,
   BaselineStaleError,
   type CurrentBaseline,
-  type DeviceClass,
-  type DeviceMode,
-  type DeviceRequest,
   type DeviceRequirement,
-  type Driver,
-  type DriverCatalogEntry,
-  type ExactDeviceRequest,
   exactRequirement,
-  type Platform,
-  RuntimeMissingError,
   specMode,
   type TargetResolution,
   UnknownBaselineError,
-  UnknownModelError,
-  type VirtualSpec,
 } from "../core/index.js";
 import { classCandidates, findCatalogModel, modelClass } from "../contract/catalog/index.js";
 import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./acquisition-errors.js";

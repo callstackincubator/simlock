@@ -1,10 +1,7 @@
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import {
-  OWNED_ROOT_MARKER_FILE,
-  OwnedRootError,
-  PassthroughRefusedError,
-} from "../../core/index.js";
+import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../../core/device-root/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";

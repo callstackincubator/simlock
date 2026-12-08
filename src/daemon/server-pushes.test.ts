@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { SessionConnection } from "../ports/link/index.js";

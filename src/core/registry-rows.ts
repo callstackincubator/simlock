@@ -5,20 +5,23 @@ import {
   type DeviceClass,
   type DeviceMode,
   type DeviceRecord,
-  type LeaseGrant,
   type LeaseIdentity,
-  type LeaseRecord,
-  type LeaseRequestRecord,
-  type LeaseRequestState,
-  type LeaseTiming,
   type PhysicalClass,
   type PhysicalState,
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
   type VirtualState,
+  type DeviceDataTable,
+  type DeviceRequest,
+} from "../driver-api/index.js";
+import {
+  type LeaseGrant,
+  type LeaseRecord,
+  type LeaseRequestRecord,
+  type LeaseRequestState,
+  type LeaseTiming,
 } from "./domain.js";
-import type { DeviceDataTable, DeviceRequest } from "./driver.js";
 import type { ComponentRecord } from "./registry.js";
 import { errorMessage } from "../shared/index.js";
 

@@ -1,27 +1,22 @@
 import { testLeaseFiles } from "./test-lease-files.js";
-import { testConfig as configWithDefaults } from "../core/testing.js";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Socket, connect } from "node:net";
-import { expect } from "vitest";
 import {
-  FakeDriver,
+  testConfig as configWithDefaults,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
   testStateOf,
 } from "../core/testing.js";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Socket, connect } from "node:net";
+import { expect } from "vitest";
+import { FakeDriver } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
-import {
-  CleanupReaper,
-  createLiveSettings,
-  type Config,
-  type DriverRejection,
-  type PassthroughCommand,
-} from "../core/index.js";
+import { CleanupReaper, createLiveSettings, type Config } from "../core/index.js";
+import { type DriverRejection, type PassthroughCommand } from "../driver-api/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { CryptoTokenSecrets } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";

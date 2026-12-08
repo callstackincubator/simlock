@@ -1,5 +1,5 @@
 /**
- * Validator primitives shared by the config loader and by capacity strategy
+ * why: validator primitives shared by the config loader and by capacity strategy
  * definitions, which validate their own options block.
  */
 
@@ -69,7 +69,7 @@ export function positiveInteger(value: unknown, path: string): number {
 }
 
 export function nonNegativeInteger(value: unknown, path: string): number {
-  // `Number.isInteger` is false for anything that is not a number.
+  // why: `Number.isInteger` is false for anything that is not a number.
   const number = value as number;
   if (!Number.isInteger(number) || number < 0) {
     throw invalidValue(path, "a non-negative integer");

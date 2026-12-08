@@ -10,8 +10,8 @@ import {
   type DoctorReport,
   type OptionalModuleFinding,
 } from "./doctor.js";
-import type { PrerequisiteCheck } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import type { PrerequisiteCheck } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { loadTestRegistry } from "./testing.js";
 import {

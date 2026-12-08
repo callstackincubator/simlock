@@ -11,15 +11,17 @@ import {
   type ConfigOverrides,
   type Core,
   createCore,
-  type DriverRejection,
-  DriverCrashError,
   loadConfig,
-  type PrerequisiteCheck,
   StartupRead,
 } from "./index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
+import {
+  type DriverRejection,
+  DriverCrashError,
+  type PrerequisiteCheck,
+} from "../driver-api/index.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { businessEvent } from "../test-support/events.js";
 

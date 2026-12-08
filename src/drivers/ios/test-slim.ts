@@ -2,11 +2,8 @@ import { join, resolve } from "node:path";
 
 import { expect, vi, type Mock } from "vitest";
 
-import {
-  OWNED_ROOT_MARKER_FILE,
-  type DriverDevice,
-  type OwnedRootMarker,
-} from "../../core/index.js";
+import { OWNED_ROOT_MARKER_FILE, type OwnedRootMarker } from "../../core/device-root/index.js";
+import { type DriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";

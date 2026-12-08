@@ -1,4 +1,4 @@
-import type { PhysicalDriverDevice, VirtualDriverDevice } from "./driver.js";
+import type { PhysicalDriverDevice, VirtualDriverDevice } from "../driver.js";
 
 // why: the one table in TypeScript for a capture's bytes: the Android driver writes it and the stream
 // module reads it. The Swift capture program, the console and the e2e tests keep their own copies;

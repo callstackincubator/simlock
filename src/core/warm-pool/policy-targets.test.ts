@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import { evaluate as plan, type ResolvedTarget, targetedDevices } from "./policy.js";
 import {
   proposalsOf,

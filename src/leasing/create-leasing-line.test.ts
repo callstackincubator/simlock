@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { NoCapacityError, RequestCancelledError } from "./index.js";
 import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";

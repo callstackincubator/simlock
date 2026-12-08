@@ -1,16 +1,14 @@
+import { BootTimeoutError, type PhysicalDevice, type VirtualDevice } from "../driver-api/index.js";
 import {
-  BootTimeoutError,
   type CapacityReservation,
   ComponentBeingRemovedError,
   type DeviceOperationClaim,
   exactRequirement,
   fitsPhysical,
-  type PhysicalDevice,
   type PhysicalRequest,
   readPhysicalPresence,
   type ReadyDeviceHandoff,
   UnknownBaselineError,
-  type VirtualDevice,
 } from "../core/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionAdmission } from "./acquisition-admission.js";

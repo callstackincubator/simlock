@@ -6,12 +6,13 @@ import { vi } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import type { Driver } from "./driver.js";
-import type { Platform } from "./domain.js";
-import { FakeDriver } from "./testing.js";
+import type { Platform } from "./device.js";
+import { FakeDriver } from "./fake-driver.js";
 import { driverContract } from "./test-driver-contract.js";
 
 // why: the out-of-process fake imports the built package, which the unit lane never builds; here it gets the source it was built from, so both fakes throw one set of classes.
-vi.mock("../../dist/core/index.js", () => import("./index.js"));
+vi.mock("../../dist/driver-api/index.js", () => import("./index.js"));
+vi.mock("../../dist/driver-api/io/index.js", () => import("./io/index.js"));
 vi.mock("../../dist/ports/supervision/index.js", () => import("../ports/supervision/index.js"));
 
 // why: listed out of order, one phone twice under two ids, and one not attached, so a driver must filter, sort and drop the repeat.

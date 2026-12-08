@@ -1,4 +1,4 @@
-import { objectValidator } from "../core/index.js";
+import { objectValidator } from "../shared/index.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 
 export type InputModuleConfig = Record<string, never>;

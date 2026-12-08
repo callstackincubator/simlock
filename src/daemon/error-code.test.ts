@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  BadDeviceRequestError,
-  ComponentInstallerClosedError,
-  UnsupportedRequestOptionError,
-} from "../core/index.js";
+import { BadDeviceRequestError, UnsupportedRequestOptionError } from "../driver-api/index.js";
+import { ComponentInstallerClosedError } from "../core/index.js";
 import {
   NoCapacityError,
   ProvisionFailedError,

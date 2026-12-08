@@ -3,12 +3,12 @@ import { join } from "node:path";
 import {
   booleanValue,
   invalidValue,
-  type DriverConfigEntry,
   objectValidator,
   positiveNumber,
   stringArray,
   type Validator,
-} from "../../core/index.js";
+} from "../../shared/index.js";
+import { type DriverConfigEntry } from "../../core/index.js";
 
 export interface IosDriverConfig {
   readonly slim: {

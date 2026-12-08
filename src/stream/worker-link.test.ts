@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { type Platform } from "../driver-api/index.js";
 import {
-  type Platform,
   ScreenNotSupportedError,
   type ScreenSettings,
   ScreenUnavailableError,
-} from "../core/index.js";
+} from "../driver-api/io/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { StreamCaller } from "./caller.js";
 import { createCaptureRegistry } from "./captures.js";

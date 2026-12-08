@@ -1,5 +1,5 @@
 import { leaseEndedError } from "../contract/errors/index.js";
-import { type DeviceRequest } from "../core/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
 import {

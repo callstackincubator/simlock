@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { OwnedRootError, type ScreenCapture } from "../../core/index.js";
+import { OwnedRootError } from "../../core/device-root/index.js";
+import { type ScreenCapture, type DeviceInputFactory } from "../../driver-api/io/index.js";
 import type {
   BytePipeLauncher,
   ProcessSupervisor,
@@ -12,7 +13,6 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
-import type { DeviceInputFactory } from "../../core/index.js";
 import type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";
 import { defaultIosDeviceRoot, type IosDriverConfig } from "./definition.js";

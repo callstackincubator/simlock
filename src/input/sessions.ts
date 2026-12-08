@@ -3,13 +3,12 @@ import {
   INPUT_TAG,
   isUnavailableInput,
   parseClientMessage,
-  toDriverDevice,
   UNAVAILABLE_INPUT_CONFIG,
   type DeviceInput,
-  type DeviceRecord,
   type InputScreenConfig,
   type UnavailableDeviceInput,
-} from "../core/index.js";
+} from "../driver-api/io/index.js";
+import { toDriverDevice, type DeviceRecord } from "../driver-api/index.js";
 import type { LeaseInputHandle, ModuleInputs, ModuleLeaseUse } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { LeaseSocket } from "../ports/link/index.js";

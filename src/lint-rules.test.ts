@@ -91,6 +91,15 @@ describe("import-name rules enforced by oxlint", () => {
     expectLintPass("src/gateway/x.ts", `import { WaitQueue } from "../leasing/index.js";\n`);
   });
 
+  it("fails a gateway file importing a name outside its allow-list from driver-api's two indexes, and passes DeviceRequest", () => {
+    expectLintPass("src/gateway/x.ts", `import { DeviceRequest } from "../driver-api/index.js";\n`);
+    expectLintError("src/gateway/x.ts", `import { Driver } from "../driver-api/index.js";\n`);
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { encodeScreenFrame } from "../driver-api/io/index.js";\n`,
+    );
+  });
+
   it("passes a gateway test file importing a name outside the allow-list", () => {
     expectLintPass("src/gateway/x.test.ts", `import { Registry } from "../core/index.js";\n`);
   });
@@ -154,13 +163,13 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     [["fails", "src/http/deep/x.ts", "../../core/capacity/limits.js"]],
   ],
   [
-    "fails a driver importing core's private driver file",
-    [["fails", "src/drivers/ios/x.ts", "../../core/driver.js"]],
+    "fails a driver importing core's private registry file",
+    [["fails", "src/drivers/ios/x.ts", "../../core/registry.js"]],
   ],
   [
     "fails a file importing a compiled private core file, and passes core's compiled index",
     [
-      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/driver.js"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/doctor.js"],
       ["passes", "e2e/fake-driver/x.ts", "../../dist/core/index.js"],
     ],
   ],
@@ -493,7 +502,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a modules file importing anything outside ports, contract and core, and passes those three",
+    "fails a modules file importing anything outside ports, contract, core and driver-api, and passes those four",
     [
       ["fails", "src/modules/x.ts", "../leasing/index.js"],
       ["fails", "src/modules/x.ts", "../gateway/index.js"],
@@ -502,6 +511,16 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/modules/x.ts", "../ports/clock/index.js"],
       ["passes", "src/modules/x.ts", "../contract/index.js"],
       ["passes", "src/modules/x.ts", "../core/index.js"],
+      ["passes", "src/modules/x.ts", "../driver-api/index.js"],
+    ],
+  ],
+  [
+    "fails a driver-api file importing core, leasing or a driver, and passes ports",
+    [
+      ["passes", "src/driver-api/x.ts", "../ports/clock/index.js"],
+      ["fails", "src/driver-api/x.ts", "../core/index.js"],
+      ["fails", "src/driver-api/x.ts", "../leasing/index.js"],
+      ["fails", "src/driver-api/x.ts", "../drivers/ios/index.js"],
     ],
   ],
   [

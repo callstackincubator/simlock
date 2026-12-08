@@ -1,7 +1,8 @@
 import { vi } from "vitest";
-import { type Config, type DeviceRequest, type PhysicalDevice, Registry } from "../core/index.js";
+import { type Config, Registry } from "../core/index.js";
+import { type DeviceRequest, type PhysicalDevice } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
-  FakeDriver,
   loadTestRegistry,
   openTestState,
   testComponentWiring,

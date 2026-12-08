@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ComponentInstallerProgress } from "./component-installer.js";
-import { DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { createHarness, installs, flush, track, ios } from "./test-component-installer.js";
 
 describe("ComponentInstaller", () => {

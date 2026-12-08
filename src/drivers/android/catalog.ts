@@ -1,12 +1,12 @@
 import {
   DriverCrashError,
-  type DeviceClass,
   type DriverCatalogEntry,
   type DriverCatalogImage,
   type DriverModelDetail,
   type ExactDeviceRequest,
+  type DeviceClass,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";

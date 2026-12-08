@@ -4,11 +4,10 @@ import {
   type DeviceInput,
   type InputScreenConfig,
   isUnavailableInput,
-  type PhysicalDriverDevice,
   ScreenUnavailableError,
   type UnavailableDeviceInput,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/io/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import { type ProcessHandle, type ProcessResult } from "../../../ports/process/index.js";

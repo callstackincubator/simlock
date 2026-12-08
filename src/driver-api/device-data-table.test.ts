@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { describeDeviceDataTable, fakeDeviceDataTable, openTestState } from "./testing.js";
+import { openMemoryState } from "../state/testing.js";
+import { describeDeviceDataTable, fakeDeviceDataTable } from "./testing.js";
 
 describeDeviceDataTable("fakeDeviceDataTable", fakeDeviceDataTable, [
   { fakeDeviceId: "fake-ios-1" },
@@ -9,7 +10,7 @@ describeDeviceDataTable("fakeDeviceDataTable", fakeDeviceDataTable, [
 
 describe("fakeDeviceDataTable", () => {
   it("refuses driver data that is not { fakeDeviceId: string }, naming the device", async () => {
-    const state = await openTestState();
+    const state = await openMemoryState([fakeDeviceDataTable]);
     for (const invalid of [
       {},
       { fakeDeviceId: 3 },

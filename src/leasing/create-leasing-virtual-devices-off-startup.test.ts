@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { toDriverDevice } from "../core/index.js";
-import { FakeDriver, openTestState } from "../core/testing.js";
+import { toDriverDevice } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { openTestState } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";

@@ -9,19 +9,11 @@ import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
 import {
   type Config,
-  type DeviceClass,
-  type DeviceDataTable,
-  type DeviceMode,
-  type Driver,
-  type Platform,
   type ModelPreferences,
-  type PrerequisiteCheck,
   type ServiceCheck,
   CleanupReaper,
   ComponentInstaller,
-  DEVICE_CLASSES,
   driverConfig,
-  DiskSpaceGuard,
   DriverCatalog,
   HostFactsReader,
   createCore,
@@ -32,8 +24,18 @@ import {
   SerializedDecision,
   stableError,
   sweepWriteLeftovers,
-  toDriverDevice,
 } from "../core/index.js";
+import {
+  type DeviceClass,
+  type DeviceMode,
+  type Platform,
+  DEVICE_CLASSES,
+  type DeviceDataTable,
+  type Driver,
+  type PrerequisiteCheck,
+  DiskSpaceGuard,
+  toDriverDevice,
+} from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";

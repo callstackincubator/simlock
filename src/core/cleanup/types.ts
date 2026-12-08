@@ -1,5 +1,6 @@
 import type { Config } from "../config.js";
-import type { VirtualDevice, LeaseRecord } from "../domain.js";
+import type { VirtualDevice } from "../../driver-api/index.js";
+import type { LeaseRecord } from "../domain.js";
 
 export type CleanupAction = "shutdown" | "destroy";
 

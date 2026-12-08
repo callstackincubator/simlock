@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { CleanupReaper, DriverCrashError } from "../core/index.js";
+import { CleanupReaper } from "../core/index.js";
+import { DriverCrashError } from "../driver-api/index.js";
 import { ProvisionFailedError } from "./index.js";
-import { FakeDriver, testConfig } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

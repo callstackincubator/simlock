@@ -4,16 +4,15 @@ import type { Logger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
   type AbsentReason,
-  assertVirtual,
   type DeviceRecord,
   type DeviceTransitionUpdate,
-  type LeaseRecord,
-  mayBeGranted,
   type PhysicalDevice,
   type Platform,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { assertVirtual, type LeaseRecord, mayBeGranted } from "./domain.js";
 import { readPhysicalPresenceDetail } from "./physical-presence.js";
 import type { QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";

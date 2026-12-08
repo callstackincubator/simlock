@@ -1,4 +1,5 @@
-import { buildCapacityFigures, redactConfig, type DeviceMode } from "../core/index.js";
+import { buildCapacityFigures, redactConfig } from "../core/index.js";
+import { type DeviceMode } from "../driver-api/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import {
   fitPlatformCatalog,
