@@ -21,7 +21,7 @@ interface RigOptions {
   readonly threshold?: number;
 }
 
-/** why: APFS and NTFS read two spellings of a name (case, composed or not, ς and σ) as one entry, in every folder of a path; a path longer than the machine's limit is refused as it is spelled, though the stored spelling is shorter. The in-memory filesystem does neither, so a test of what a link reaches there asks for both. */
+/** why: APFS and NTFS read two spellings of a name (case, composed or not, ς and σ) as one entry; the in-memory filesystem does not, so a test of a link that takes another entry's name asks for it on every call that names a path. */
 class FoldingFilesystem extends MemoryFilesystem {
   async lstat(path: string) {
     return super.lstat(await this.#spelled(path));
@@ -31,20 +31,33 @@ class FoldingFilesystem extends MemoryFilesystem {
     return super.readlink(await this.#spelled(path));
   }
 
+  async symlink(target: string, path: string) {
+    return super.symlink(target, await this.#spelled(path));
+  }
+
+  async mkdirp(path: string, options?: Parameters<MemoryFilesystem["mkdirp"]>[1]) {
+    return super.mkdirp(await this.#spelled(path), options);
+  }
+
+  async writeFileStream(
+    path: string,
+    body: ReadableStream<Uint8Array>,
+    options?: Parameters<MemoryFilesystem["writeFileStream"]>[2],
+  ) {
+    return super.writeFileStream(await this.#spelled(path), body, options);
+  }
+
+  // why: each segment that exists under another spelling is read as that spelling; what does not exist yet keeps its own.
   async #spelled(path: string): Promise<string> {
-    if (Buffer.byteLength(path) > 1_100) {
-      throw Object.assign(new Error("ENAMETOOLONG"), { code: "ENAMETOOLONG" });
-    }
     const key = (name: string) => name.normalize("NFD").toUpperCase();
     const segments = path.split("/").slice(1);
     let resolved = "";
-    for (const segment of segments) {
+    for (const [index, segment] of segments.entries()) {
       const names = await this.readdir(resolved === "" ? "/" : resolved).catch(() => undefined);
-      if (names === undefined) return path;
-      const found = names.includes(segment)
+      const found = names?.includes(segment)
         ? segment
-        : names.find((other) => key(other) === key(segment));
-      if (found === undefined) return path;
+        : names?.find((other) => key(other) === key(segment));
+      if (found === undefined) return `${resolved}/${segments.slice(index).join("/")}`;
       resolved = `${resolved}/${found}`;
     }
     return resolved;
@@ -128,14 +141,15 @@ describe("a folder put to a lease's files", () => {
       { linkname: "t", name: "l", type: "symlink" },
       { linkname: "../t", name: "d/up", type: "symlink" },
     ]);
-    const overFile = await putTar("over-file", [
-      { content: "file", name: "x" },
-      { linkname: "y", name: "x", type: "symlink" },
-      { content: "y", name: "y" },
+    // why: a target is judged by its shape alone, so one that ends at nothing, or only after more `..` than names, is stored; the empty and `.` segments are dropped before it is read.
+    const shapes = await putTar("shapes", [
+      { name: "a/b", type: "directory" },
+      { linkname: "../..", name: "a/b/root", type: "symlink" },
+      { linkname: ".//../x//./y", name: "a/b/mixed", type: "symlink" },
+      { linkname: "./a/", name: "in", type: "symlink" },
+      { linkname: ".", name: "self", type: "symlink" },
     ]);
-    // why: a name over the longest a folder can hold is stored under no spelling, so a link to it answers ENAMETOOLONG and leads nowhere.
-    const longName = "s".repeat(300);
-    filesystem.defineFailure(`${await at()}/.upload-fixed/${longName}`, "ENAMETOOLONG");
+    const longName = `${"s".repeat(300)}/`.repeat(40);
     const dangling = await putTar("dangling", [{ linkname: longName, name: "l", type: "symlink" }]);
     const colon = await putTar("colon", [
       { content: "t", name: "c:d/t" },
@@ -176,8 +190,14 @@ describe("a folder put to a lease's files", () => {
     expect(await filesystem.readlink(await at("dangling/l"))).toBe(longName);
     expect(colon.status).toBe(201);
     expect(await filesystem.readlink(await at("colon/c:d/l"))).toBe("t");
-    expect(overFile.status).toBe(201);
-    expect(await filesystem.readlink(await at("over-file/x"))).toBe("y");
+    expect(shapes.status).toBe(201);
+    expect(
+      await Promise.all(
+        ["a/b/root", "a/b/mixed", "in", "self"].map(async (link) =>
+          filesystem.readlink(await at(`shapes/${link}`)),
+        ),
+      ),
+    ).toEqual(["../..", ".//../x//./y", "./a/", "."]);
     expect(pax.status).toBe(201);
     expect(await filesystem.readFile(await at(`pax/${longPath}`))).toBe("long");
     expect(gnu.status).toBe(201);
@@ -206,13 +226,11 @@ describe("a folder put to a lease's files", () => {
       }) as const;
     const outside = "leads outside the folder";
     const linkOut = "is a link that leads outside the folder";
+    const taken = "is a link that takes the name of another entry";
     const notStorable = "is not a file, folder or link";
     const tooLong = "has a name that is too long";
     const longName = "n".repeat(256);
     const longPath = Array.from({ length: 6 }, () => "p".repeat(200)).join("/");
-    const folder = "\u00e9".repeat(85);
-    const folders = Array.from({ length: 5 }, () => folder).join("/");
-    const folded = folders.normalize("NFD");
     const cutTar = tarOf([{ content: "c".repeat(1000), name: "big" }]).subarray(0, 700);
     const rows = [
       unsafe({ content: "x", name: "../x" }, outside),
@@ -222,8 +240,12 @@ describe("a folder put to a lease's files", () => {
       unsafe({ content: "x", name: longName }, tooLong),
       unsafe({ content: "x", name: longPath }, tooLong),
       unsafe({ linkname: "../x", name: "up", type: "symlink" }, linkOut),
+      unsafe({ linkname: "../../x", name: "d/two", type: "symlink" }, linkOut),
+      unsafe({ linkname: ".//../x", name: ".//x", type: "symlink" }, linkOut),
       unsafe({ linkname: "/etc/passwd", name: "abs", type: "symlink" }, linkOut),
-      unsafe({ linkname: "d/../../x", name: "sneaky", type: "symlink" }, linkOut),
+      unsafe({ linkname: "", name: "empty", type: "symlink" }, linkOut),
+      unsafe({ linkname: "d/../x", name: "sneaky", type: "symlink" }, linkOut),
+      unsafe({ linkname: "d/..", name: "back-in", type: "symlink" }, linkOut),
       unsafe({ linkname: "..\\x", name: "back", type: "symlink" }, linkOut),
       unsafe({ linkname: "C:/x", name: "drive", type: "symlink" }, linkOut),
       {
@@ -234,79 +256,32 @@ describe("a folder put to a lease's files", () => {
         message: `x/c ${linkOut}`,
       },
       {
+        // why: a link sits in a folder of its own, made before any link, so a link of that folder's name finds the name taken.
         body: tarOf([
           { linkname: "sub", name: "a", type: "symlink" },
           { linkname: ".", name: "a/victim", type: "symlink" },
         ]),
-        message: `a/victim ${linkOut}`,
-      },
-      {
-        // why: a link can arrive before the link it goes through, so the check waits for the whole tar.
-        body: tarOf([
-          { linkname: "b/x", name: "a", type: "symlink" },
-          { linkname: "..", name: "b", type: "symlink" },
-        ]),
-        message: `a ${linkOut}`,
-      },
-      {
-        body: tarOf([
-          { linkname: "b", name: "a", type: "symlink" },
-          { linkname: "a", name: "b", type: "symlink" },
-        ]),
-        message: `a ${linkOut}`,
-      },
-      {
-        // why: the filesystem decides which spellings are one name, so a link goes through the link that another spelling names.
-        body: tarOf([
-          { linkname: "..", name: "x/B", type: "symlink" },
-          { linkname: "x/b/..", name: "A", type: "symlink" },
-        ]),
-        message: `A ${linkOut}`,
-      },
-      {
-        body: tarOf([
-          { linkname: "e\u0301", name: "a", type: "symlink" },
-          { linkname: "../x", name: "\u00e9", type: "symlink" },
-        ]),
-        message: `a ${linkOut}`,
-      },
-      {
-        body: tarOf([
-          { linkname: "..", name: "d/\u03c2", type: "symlink" },
-          { linkname: "d/\u03c3/..", name: "e", type: "symlink" },
-        ]),
-        message: `e ${linkOut}`,
-      },
-      {
-        // why: a folder's other spelling can be longer than the path the machine reads, and a path it cannot read is no proof that nothing is stored there.
-        body: tarOf([
-          { name: folders, type: "directory" },
-          { linkname: "../../../../..", name: `${folders}/x`, type: "symlink" },
-          { linkname: `${folded}/x/..`, name: "A", type: "symlink" },
-        ]),
-        message: `A ${linkOut}`,
+        message: `a ${taken}`,
       },
       ...(
         [
-          ["d/../", 800, "l62"],
-          ["./", 2_000, "l49"],
+          [{ content: "file", name: "x" }, "x", "x"],
+          [{ content: "file", name: "d/\u00e9" }, "d/e\u0301", "d/e\u0301"],
+          [{ content: "file", name: "d/\u03c2" }, "d/\u03c3", "d/\u03c3"],
+          [{ name: "Dir", type: "directory" }, "dIR", "dIR"],
         ] as const
-      ).map(([unit, times, refused]) => ({
-        // why: every segment of a target costs a step, whether the disk is asked about it or not.
-        body: tarOf(
-          Array.from({ length: 70 }, (_, index) => ({
-            linkname: unit.repeat(times),
-            name: `l${String(index)}`,
-            type: "symlink" as const,
-          })),
-        ),
-        message: `${refused} ${linkOut}`,
+      ).map(([entry, name, shown]) => ({
+        // why: the filesystem decides which spellings are one name, so a link made over another entry fails there, not in a comparison of text.
+        body: tarOf([entry, { linkname: "fine", name, type: "symlink" }]),
+        message: `${shown} ${taken}`,
       })),
-      unsafe({ linkname: "../..", name: ".//x", type: "symlink" }, linkOut),
-      unsafe(
-        { linkname: "a/".repeat(2_100), name: "long", type: "symlink" },
-        "is a link with a target that is too long",
-      ),
+      {
+        body: tarOf([
+          { linkname: "a", name: "m", type: "symlink" },
+          { linkname: "b", name: "M", type: "symlink" },
+        ]),
+        message: `M ${taken}`,
+      },
       unsafe(
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",

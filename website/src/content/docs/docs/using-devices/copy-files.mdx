@@ -32,7 +32,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
    `--name <name>` stores it under another name.
 
-   A folder goes the same way, an iOS simulator app included: `simlock files put MyApp.app` packs it as one tar stream, and the worker unpacks it into your lease's folder as it arrives. Then `simlock simctl install MyApp.app` installs it. The folder appears under its name only when every entry was accepted, so a failed upload leaves nothing. It keeps executable bits, empty folders and links that stay inside it; a link that leads out, a `\` in a name, a socket and a file that changes while it is read refuse the upload, and `._` files and the top `./` entry are left out. The reply says `"kind":"folder"` and its `size` is the sum of its files.
+   A folder goes the same way, an iOS simulator app included: `simlock files put MyApp.app` packs it as one tar stream, and the worker unpacks it into your lease's folder as it arrives. Then `simlock simctl install MyApp.app` installs it. The folder appears under its name only when every entry was accepted, so a failed upload leaves nothing. It keeps executable bits, empty folders and links whose target goes down from its own folder, or up by `..` first and then down, never past the top of the folder; a link with any other target (an absolute path, a `..` after a name, more `..` than folders above it), a link that takes the name of another entry, a `\` in a name, a socket and a file that changes while it is read refuse the upload, and `._` files and the top `./` entry are left out. The reply says `"kind":"folder"` and its `size` is the sum of its files.
 
 2. Use it by name. Every command runs with the lease's folder as its working folder, so a relative path finds the file:
 
@@ -118,6 +118,6 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |
 | `WORKER_UNREACHABLE` | 503 | 1 | Through a gateway, the lease's worker is not connected. | Retry; the lease is still yours. |
-| A usage error | — | 2 | No `SIMLOCK_URL`, a missing local file, a folder name a lease cannot hold (`.`, `my folder`), or an entry the folder cannot send (a link that leads out, a `\` in a name, a socket). | Set the farm, pass `--name`, or fix the folder. |
+| A usage error | — | 2 | No `SIMLOCK_URL`, a missing local file, a folder name a lease cannot hold (`.`, `my folder`), or an entry the folder cannot send (a link with a target it cannot keep, a `\` in a name, a socket). | Set the farm, pass `--name`, or fix the folder. |
 
 All errors: [Errors reference](/simlock/docs/reference/errors#lease-files).

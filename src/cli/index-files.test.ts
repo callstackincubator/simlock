@@ -353,7 +353,12 @@ describe("CLI: simlock files put <folder>", () => {
       },
       {
         existing: { "MyApp.app/Info.plist": "plist", "MyApp.app/bin/run": "binary" },
-        prepare: (filesystem) => filesystem.mkdirp("/work/project/MyApp.app/cache"),
+        prepare: async (filesystem) => {
+          await filesystem.mkdirp("/work/project/MyApp.app/cache");
+          // why: a link sorts before the files it comes after in the tar.
+          await filesystem.symlink("bin/run", "/work/project/MyApp.app/a-link");
+          await filesystem.symlink("../Info.plist", "/work/project/MyApp.app/bin/up");
+        },
       },
     );
     expect(result.code).toBe(0);
@@ -375,6 +380,10 @@ describe("CLI: simlock files put <folder>", () => {
     expect(await unpacked.readFile("/out/Info.plist")).toBe("plist");
     expect(await unpacked.readFile("/out/bin/run")).toBe("binary");
     expect(await unpacked.readdir("/out/cache")).toEqual([]);
+    expect(await unpacked.readlink("/out/a-link")).toBe("bin/run");
+    expect(await unpacked.readlink("/out/bin/up")).toBe("../Info.plist");
+    const names = Buffer.from(sentTar).toString("latin1");
+    expect(names.indexOf("a-link")).toBeGreaterThan(names.indexOf("bin/run"));
 
     const folderUrl = (name: string) => `${URL}/v1/leases/lse_1/files/${name}/folder`;
     const stored = async (request: HttpStreamRequest) => {
@@ -432,7 +441,7 @@ describe("CLI: simlock files put <folder>", () => {
         "bad: l is a link that leads outside the folder",
       ],
       [
-        "a link that leads out through another link",
+        "a link with a .. after a name",
         ["put", "bad"],
         {
           prepare: async (fs) => {
