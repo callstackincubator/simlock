@@ -53,6 +53,10 @@ vi.mock("../ports/filesystem/index.js", async (importOriginal) => {
   loaded.add("ports/filesystem");
   return await importOriginal();
 });
+vi.mock("../ports/http/index.js", async (importOriginal) => {
+  loaded.add("ports/http");
+  return await importOriginal();
+});
 vi.mock("../ports/host/index.js", async (importOriginal) => {
   loaded.add("ports/host");
   return await importOriginal();
@@ -73,8 +77,8 @@ vi.mock("../ports/logging/index.js", async (importOriginal) => {
   loaded.add("ports/logging");
   return await importOriginal();
 });
-vi.mock("../ports/net/index.js", async (importOriginal) => {
-  loaded.add("ports/net");
+vi.mock("../ports/tcp/index.js", async (importOriginal) => {
+  loaded.add("ports/tcp");
   return await importOriginal();
 });
 vi.mock("../ports/process/index.js", async (importOriginal) => {
@@ -97,6 +101,10 @@ vi.mock("../ports/supervision/index.js", async (importOriginal) => {
   loaded.add("ports/supervision");
   return await importOriginal();
 });
+vi.mock("../ports/websocket/index.js", async (importOriginal) => {
+  loaded.add("ports/websocket");
+  return await importOriginal();
+});
 vi.mock("../ports/ws-uplink/index.js", async (importOriginal) => {
   loaded.add("ports/ws-uplink");
   return await importOriginal();
@@ -104,7 +112,7 @@ vi.mock("../ports/ws-uplink/index.js", async (importOriginal) => {
 
 // why: the fakes above come from clock, filesystem (which loads process), link, service and stats,
 // so those six load with this file, before any command runs, and `loadsDuring` never reports them;
-// the other eight (host, ids, keys, logging, net, storage, supervision, ws-uplink) are what the
+// the other ten (host, http, ids, keys, logging, storage, supervision, tcp, websocket, ws-uplink) are what the
 // cases below prove a command does not load.
 // why: a mock records an id the first time its module loads, so the first case to run is the one
 // that sees the router's own static imports; `runCommand` imports the router inside the measured run
@@ -152,6 +160,13 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
       (family) => !source.includes(`vi.mock("../ports/${family}/index.js"`),
     );
     expect(unwatched).toEqual([]);
+  });
+
+  it("has no ports/net family: tcp, http and websocket are the families", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const families = readdirSync(join(here, "..", "ports"));
+    expect(families).toEqual(expect.arrayContaining(["tcp", "http", "websocket"]));
+    expect(families).not.toContain("net");
   });
 
   it("loads no heavy component to answer --help", async () => {
@@ -212,6 +227,7 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
       runCommand(["tunnel", "reverse", "5173", "--lease", "L1"], remote),
     );
     expect(tunnelLoads).toContain("ws");
+    expect(tunnelLoads).toContain("ports/websocket");
     expect(tunnelLoads).not.toContain("ports/ws-uplink");
   });
 });
