@@ -9,7 +9,7 @@ import {
   FakeTcpStreamConnector,
   type LoopbackHost,
   type TcpStream,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import {
   type ProcessResult,
   ProcessSpawnError,

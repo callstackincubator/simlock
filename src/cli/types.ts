@@ -13,13 +13,9 @@ import type {
   ServiceManager,
 } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import type {
-  HttpJsonClient,
-  HttpStreamClient,
-  TcpListenerFactory,
-  TcpStreamConnector,
-  WebSocketClientConnector,
-} from "../ports/net/index.js";
+import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
+import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";

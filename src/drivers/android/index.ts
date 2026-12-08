@@ -44,7 +44,7 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
-import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
 import { createAndroidDeviceTcp, type AndroidDeviceTcp } from "./device-tcp.js";
 import {
   COLD_BOOT_ESTIMATE_MS,

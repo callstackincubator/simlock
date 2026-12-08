@@ -13,7 +13,7 @@ import type {
   TcpProbe,
   TcpStream,
   TcpStreamConnector,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
 

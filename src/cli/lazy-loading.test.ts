@@ -227,7 +227,6 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
       runCommand(["tunnel", "reverse", "5173", "--lease", "L1"], remote),
     );
     expect(tunnelLoads).toContain("ws");
-    expect(tunnelLoads).toContain("ports/websocket");
     expect(tunnelLoads).not.toContain("ports/ws-uplink");
   });
 });

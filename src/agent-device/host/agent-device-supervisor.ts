@@ -7,7 +7,7 @@ import {
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor } from "../../ports/supervision/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import {
   AGENT_DEVICE_RPC_PROTOCOL_VERSION,
   isVersionAtLeast,

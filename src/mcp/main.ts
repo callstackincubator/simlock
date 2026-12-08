@@ -19,7 +19,7 @@ import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
 import { NodeProcessRunner } from "../ports/process/index.js";
 import { SystemClock, type Clock } from "../ports/clock/index.js";
-import type { WebSocketClientConnector } from "../ports/net/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import { connectToFarm, connectToRunningDaemon, connectWithAutoLaunch } from "./connect.js";
 import { McpSession } from "./session.js";
 import { createMcpServer } from "./server.js";

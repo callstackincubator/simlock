@@ -7,7 +7,7 @@ import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
-import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
 import type { DeviceInputFactory } from "../../core/index.js";
 import type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";

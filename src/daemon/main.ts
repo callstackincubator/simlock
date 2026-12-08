@@ -74,12 +74,8 @@ import {
 } from "../ports/service/index.js";
 import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
 import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
-import {
-  NodeTcpProbe,
-  type TcpProbe,
-  FetchWebhookPoster,
-  type WebhookPoster,
-} from "../ports/net/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
+import { NodeTcpProbe, type TcpProbe } from "../ports/tcp/index.js";
 import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,

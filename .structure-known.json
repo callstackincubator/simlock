@@ -1,5 +1,5 @@
 {
-  "reachPercent": 20.68,
+  "reachPercent": 20.5,
   "wideIndexes": {
     "src/contract": 216,
     "src/core": 151
@@ -14,7 +14,7 @@
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
-      "src/ports/net",
+      "src/ports/websocket",
       "src/shared",
       "src/simlock-client"
     ],

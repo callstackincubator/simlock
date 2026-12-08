@@ -5,7 +5,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor } from "../../ports/supervision/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 const START_TIMEOUT_MS = 10_000;
