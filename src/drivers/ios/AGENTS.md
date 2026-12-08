@@ -54,6 +54,7 @@ Tunnels (`device-tcp.ts`):
 
 ## Known gaps
 
+- **A sandboxed worker (ADR 0103 §8) is weaker than a VM.** The Mac services CoreSimulator forwards stay shared (`slow-ios-sandbox.test.ts` records which: a pasteboard value crosses leases); POSIX shared-memory names are global; every terminal of the worker's user can be opened, so the worker runs as its own macOS user with nobody on a terminal, and an app can read and write another lease's test-runner console; an app may listen on any port, so a lease holding a `reversePorts` port gives another lease's `reverse` on it `TUNNEL_PORT_IN_USE`; agent-device's fast accessibility snapshot stays off and it uses its XCTest path; outbound connections to any address but loopback are open (a cloud Mac's metadata service included); an Android guest reaches listeners inside a simulator through the worker's loopback, and Android's `adb` passthrough still reaches the worker's files; an agent-device install from an upload and a client's own XCTest bundle are not supported.
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim them in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.

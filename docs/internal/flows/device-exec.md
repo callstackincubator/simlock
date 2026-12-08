@@ -95,7 +95,8 @@ gateway that gives up the same way leaves the worker's command running.
 - **An `agent` token on a worker is a host-level credential.** Commands run as the
   daemon's uid (`simctl spawn` runs any program on the host); `adb pull <device path>
   <host path>` writes any path the daemon can. Arguments are an accident boundary, not
-  a security boundary. Only the env is trimmed to the allowlist.
+  a security boundary. Only the env is trimmed to the allowlist. On a worker with `ios.sandbox`
+  (ADR 0103) an iOS app is boxed in, but the token is still shell access through other tools.
 - **No files.** Paths resolve on the worker: `simctl install /tmp/App.app` fails
   with the tool's own "no such file". Ship artifacts out of band; `device.upload`
   is an idea, not built.

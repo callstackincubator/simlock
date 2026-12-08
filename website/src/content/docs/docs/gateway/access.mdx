@@ -25,7 +25,7 @@ The examples use the gateway. Tokens work the same on a standalone worker: drop 
 | `worker` | Each worker machine that joins the gateway. See [Add a worker](/simlock/docs/gateway/add-a-worker). |
 
 <Aside type="caution">
-An agent token is shell access to your workers: commands an agent runs on its device run on the worker as the daemon's user. Give one only to something you would let run commands there. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
+An agent token is shell access to your workers: commands an agent runs on its device run on the worker as the daemon's user. Give one only to something you would let run commands there. On a worker that sandboxes its iOS simulators, a lease's iOS simulator is boxed in, but the token is still shell access through other tools. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles) and [What the iOS sandbox covers](/simlock/docs/worker/ios-sandbox).
 </Aside>
 
 ## Make a token

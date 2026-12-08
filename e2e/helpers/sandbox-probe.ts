@@ -8,9 +8,18 @@ const execFileAsync = promisify(execFile);
 // why: what an app in a sandboxed simulator can try, as one program per question: it runs inside the simulator through `simctl spawn`, prints one word, and the slow test reads it. It is built for the iOS simulator and signed ad hoc, which the profile lets run from the simulator's own folder.
 const PROBE_SOURCE = `
 import Darwin
+import UIKit
 @_silgen_name("sandbox_extension_issue_generic") func issueGeneric(_ c: UnsafePointer<CChar>, _ f: UInt32) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("sandbox_extension_issue_file") func issueFile(_ c: UnsafePointer<CChar>, _ p: UnsafePointer<CChar>, _ f: UInt32) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("sandbox_extension_consume") func consume(_ t: UnsafePointer<CChar>) -> Int64
+@_silgen_name("bootstrap_look_up") func bootstrapLookUp(_ bp: mach_port_t, _ name: UnsafePointer<CChar>, _ sp: UnsafeMutablePointer<mach_port_t>) -> Int32
+
+func hostLookup(_ name: String) -> String {
+  var bootstrap = mach_port_t()
+  task_get_special_port(mach_task_self_, TASK_BOOTSTRAP_PORT, &bootstrap)
+  var service = mach_port_t()
+  return bootstrapLookUp(bootstrap, name, &service) == 0 ? "reached" : "refused"
+}
 
 func reach(_ port: UInt16) -> String {
   let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -34,6 +43,11 @@ case "consume": _ = consume(a[2]); print(reach(UInt16(a[3])!))
 case "kill": print(kill(pid_t(a[2])!, Int32(a[3])!) == 0 ? "sent" : "refused")
 case "killall": print(kill(-1, SIGKILL) == 0 ? "sent" : "refused")
 case "exec": var argv: [UnsafeMutablePointer<CChar>?] = [strdup(a[2]), nil]; execv(a[2], &argv); print("refused")
+case "read": let fd = open(a[2], O_RDONLY); print(fd < 0 ? "refused" : "reached"); if fd >= 0 { close(fd) }
+case "list": let dir = opendir(a[2]); print(dir == nil ? "refused" : "reached"); if let dir = dir { closedir(dir) }
+case "lookup": print(hostLookup(a[2]))
+case "pb-write": UIPasteboard.general.string = a[2]; print("written")
+case "pb-read": print(UIPasteboard.general.string ?? "")
 case "wait": sleep(300); print("survived")
 default: print("usage")
 }

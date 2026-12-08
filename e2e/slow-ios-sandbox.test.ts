@@ -14,14 +14,26 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   assertPinnedAgentDevice,
+  cleanupAgents,
   DEVICE_READY_MS,
+  FIRST_SNAPSHOT,
+  freeLoopbackPort,
   IOS,
+  listLeases,
+  makeAgent,
+  newAgentToken,
+  ok,
+  waitForAgentDevice,
   withDaemon,
   withHttpDaemon,
+  withSharedDaemon,
+  type Agent,
+  type SharedTestEnv,
 } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
 import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
@@ -369,6 +381,224 @@ describe.skipIf(
       } finally {
         await rm(clientHome, { force: true, recursive: true });
       }
+    },
+  );
+});
+
+/**
+ * why: what the probe reports when it tries a Mac service from lease A, as the website's page
+ * "What the iOS sandbox covers" states it. The test fails when a measurement differs, so the page
+ * and the lane cannot drift: change both together.
+ */
+const SHARED_SERVICE_RESULTS = {
+  input: "refused",
+  pasteboard: "reached",
+  rendering: "refused",
+} as const;
+
+interface Side {
+  readonly agent: Agent;
+  readonly data: string;
+  readonly leaseId: string;
+  readonly probe: string;
+  readonly remote: { readonly env: Record<string, string> };
+  readonly udid: string;
+}
+
+describe.skipIf(
+  process.platform !== "darwin" || process.env.SIMLOCK_E2E_AGENT_DEVICE === undefined,
+)("two leases on one sandboxed worker (real simulators)", { tags: ["slow", "ios"] }, () => {
+  const REVERSE_PORT = 49_331;
+  const UNOPENED_PORT = 49_332;
+  let env: SharedTestEnv;
+  let deviceSet: string;
+  let a: Side;
+  let b: Side;
+  const servers: ReturnType<typeof createServer>[] = [];
+  const scratch: string[] = [];
+
+  async function listen(port: number): Promise<void> {
+    const server = createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+    servers.push(server);
+  }
+
+  async function lease(name: string, httpPort: number): Promise<Side> {
+    const granted = await env.cli(["lease", "--platform", "ios", "--agent-id", name, "--detach"], {
+      timeout: DEVICE_READY_MS,
+    });
+    expect(granted.code, `lease ${name} failed: ${granted.stdout} ${granted.stderr}`).toBe(0);
+    const body = granted.json as { device: { driverDeviceId: string }; lease: { id: string } };
+    const handed = await env.cli(["lease", "handover", body.lease.id], { timeout: 60_000 });
+    expect(handed.code, `handover of ${name} failed: ${handed.stderr}`).toBe(0);
+    const secret = (handed.json as { secret: string }).secret;
+    const home = await mkdtemp(join(tmpdir(), `simlock-sandbox-${name}-`));
+    scratch.push(home);
+    const udid = body.device.driverDeviceId;
+    const data = join(deviceSet, udid, "data");
+    return {
+      agent: await makeAgent(env, name, { token: { id: `handover-${name}`, secret } }),
+      data,
+      leaseId: body.lease.id,
+      probe: await installProbe(join(home, "probe"), data),
+      remote: {
+        env: {
+          SIMLOCK_HOME: home,
+          SIMLOCK_TOKEN: secret,
+          SIMLOCK_URL: `http://127.0.0.1:${String(httpPort)}`,
+        },
+      },
+      udid,
+    };
+  }
+
+  const ask = async (side: Side, ...args: string[]): Promise<string> =>
+    (await simctlInSet(deviceSet, ["spawn", side.udid, side.probe, ...args])).stdout.trim();
+
+  beforeAll(async () => {
+    await sweepStaleDeviceSets();
+    const pinned = await assertPinnedAgentDevice("ios");
+    // why: withSharedDaemon needs the HTTP port in its config before the daemon starts, and no other process of this lane binds loopback ports at random.
+    const httpPort = await freeLoopbackPort();
+    env = await withSharedDaemon({
+      configOverrides: {
+        capabilities: { "agent-device": { command: pinned, enabled: true } },
+        capacity: { config: { limits: { ios: { maxDevices: 2, maxRunning: 2 } } } },
+        http: { enabled: true, host: "127.0.0.1", port: httpPort },
+        ios: { sandbox: { enabled: true, reversePorts: [REVERSE_PORT] } },
+      },
+      driver: "real",
+    });
+    deviceSet = iosDeviceSet(env.home);
+    await waitForAgentDevice(env, (await newAgentToken(env)).secret);
+    a = await lease("sandbox-a", httpPort);
+    b = await lease("sandbox-b", httpPort);
+    await listen(UNOPENED_PORT);
+  }, 1_200_000);
+
+  afterAll(async () => {
+    for (const server of servers) server.close();
+    await cleanupAgents();
+    if (env !== undefined) {
+      await env.cli(["release", "--all", "--yes"], { timeout: 120_000 }).catch(() => undefined);
+      await env.teardown();
+    }
+    await Promise.all(scratch.map((path) => rm(path, { force: true, recursive: true })));
+  }, 600_000);
+
+  it(
+    "an app in lease A's simulator is refused the worker's home, lease B's simulator data and lease folder, an unopened loopback port, a Mac program and a Mac service, and reaches its own data, a port its lease opened with reverse and its lease folder; agent-device opens, snapshots and taps through its XCTest runner",
+    { timeout: 900_000 },
+    async () => {
+      const marker = (side: Side) => join(side.data, "tmp", "marker");
+      await writeFile(marker(a), "a");
+      await writeFile(marker(b), "b");
+
+      // why: a photo in each lease's folder, and an addmedia of it, is what makes the worker grant that simulator read access to its own folder, and no other simulator's.
+      const folders = new Map<string, string>();
+      const leaseFiles = join(env.dataDirectory, "lease-files");
+      for (const side of [a, b]) {
+        const photo = join(side.remote.env.SIMLOCK_HOME ?? "", "photo.png");
+        await writeFile(photo, "not a real photo, the grant is what is read");
+        const put = await env.cli(["files", "put", photo], { ...side.remote, timeout: 120_000 });
+        expect(put.code, `files put failed: ${put.stdout} ${put.stderr}`).toBe(0);
+        const hex = Buffer.from(side.leaseId).toString("hex");
+        const folder = (await readdir(leaseFiles)).find((name) => name.startsWith(`${hex}-`));
+        expect(folder, "the lease's folder on the worker").toBeDefined();
+        folders.set(side.leaseId, join(leaseFiles, folder as string, "photo.png"));
+        // why: the file is not an image, so addmedia may fail; the grant is made before it runs.
+        await env.cli(["simctl", "addmedia", "photo.png"], { ...side.remote, timeout: 120_000 });
+      }
+
+      // why: the tunnel makes the worker listen on the port and issues lease A's simulator the grant for it.
+      const tunnel = env.cliBackground([
+        "--token",
+        a.remote.env.SIMLOCK_TOKEN ?? "",
+        "tunnel",
+        "reverse",
+        `${String(REVERSE_PORT)}:${String(REVERSE_PORT + 100)}`,
+        "--url",
+        a.remote.env.SIMLOCK_URL ?? "",
+        "--lease",
+        a.leaseId,
+      ]);
+      try {
+        await tunnel.firstStdoutLine(60_000);
+        const attempts: readonly {
+          readonly expected: string;
+          readonly label: string;
+          readonly side: Side;
+          readonly args: readonly string[];
+        }[] = [
+          { args: ["list", homedir()], expected: "refused", label: "the worker's home", side: a },
+          { args: ["list", env.home], expected: "refused", label: "the simlock home", side: a },
+          { args: ["read", marker(b)], expected: "refused", label: "B's data", side: a },
+          { args: ["list", b.data], expected: "refused", label: "B's data folder", side: a },
+          {
+            args: ["read", folders.get(b.leaseId) ?? ""],
+            expected: "refused",
+            label: "B's lease folder",
+            side: a,
+          },
+          {
+            args: ["connect", String(UNOPENED_PORT)],
+            expected: "refused",
+            label: "an unopened loopback port",
+            side: a,
+          },
+          { args: ["exec", "/usr/bin/id"], expected: "refused", label: "a Mac program", side: a },
+          {
+            args: ["lookup", "com.apple.system.logger"],
+            expected: "refused",
+            label: "a Mac service",
+            side: a,
+          },
+          { args: ["read", marker(a)], expected: "reached", label: "its own data", side: a },
+          {
+            args: ["connect", String(REVERSE_PORT)],
+            expected: "open",
+            label: "its reverse port",
+            side: a,
+          },
+          {
+            args: ["read", folders.get(a.leaseId) ?? ""],
+            expected: "reached",
+            label: "its lease folder",
+            side: a,
+          },
+          {
+            args: ["connect", String(REVERSE_PORT)],
+            expected: "refused",
+            label: "the port lease A opened, from B",
+            side: b,
+          },
+        ];
+        for (const attempt of attempts) {
+          expect(await ask(attempt.side, ...attempt.args), attempt.label).toBe(attempt.expected);
+        }
+      } finally {
+        tunnel.kill("SIGINT");
+        await tunnel.waitForExit(10_000).catch(() => undefined);
+      }
+
+      // why: agent-device falls back to its XCTest path under the sandbox, and its test runner is the one program of the worker's the profile lets run.
+      ok(await a.agent.run(["open"], { timeout: 330_000 }));
+      ok(await a.agent.run(["snapshot"], FIRST_SNAPSHOT));
+      ok(await a.agent.run(["click", "100", "300"]));
+      expect((await listLeases(env)).map((row) => row.id)).toContain(a.leaseId);
+    },
+  );
+
+  it(
+    "the probe in lease A's simulator tries the shared Mac services, a pasteboard written by A read by B, input sent at B and B's screen read, and each result is the one the website page states",
+    { timeout: 300_000 },
+    async () => {
+      const written = `lease-a-${randomUUID()}`;
+      await ask(a, "pb-write", written);
+      const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
+      const input = await ask(a, "lookup", `com.apple.CoreSimulator.SimDevice.${b.udid}`);
+      const rendering = await ask(a, "lookup", `com.apple.CoreSimulator.SimFramebuffer.${b.udid}`);
+      expect({ input, pasteboard, rendering }).toEqual(SHARED_SERVICE_RESULTS);
     },
   );
 });
