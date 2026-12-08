@@ -77,7 +77,7 @@ async function serveRemoteMcp(
         ...options,
         clock,
         createTransport: () => serverTransport,
-        env: { SIMLOCK_AGENT_ID: "agent-a" },
+        requesterId: "agent-a",
         signals: new EventEmitter(),
         stdin,
         webSocket: farm,

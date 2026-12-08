@@ -61,6 +61,10 @@ import {
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
+import { JailBoot, type JailedBoot } from "./jail-boot.js";
+import { JailGrants } from "./jail-grants.js";
+import { assertSandboxPlatform } from "./jail-platform.js";
+import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
 import { IosPhysicalHandler } from "./physical.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 import { sourcesSetFor } from "./source-data.js";
@@ -143,9 +147,13 @@ export class IosSimctlDriver implements Driver {
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
   readonly #fullBootTimeoutMs: number;
+  readonly #config: IosSimctlDriverOptions["config"];
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
+  readonly #jailBoot: JailBoot | undefined;
+  readonly #jailGrants: JailGrants | undefined;
+  readonly #simlockHome: string;
 
   private constructor(
     options: IosSimctlDriverOptions,
@@ -211,6 +219,10 @@ export class IosSimctlDriver implements Driver {
     this.#rootOptions = rootOptions;
     this.#slim = options.config?.slim;
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
+    this.#config = options.config;
+    this.#jailBoot = this.#jailBootFor(options, deviceRoot);
+    this.#jailGrants = this.#jailGrantsFor(options);
+    this.#simlockHome = options.simlockHome;
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
     this.#catalog = new SimulatorCatalog({
@@ -258,7 +270,18 @@ export class IosSimctlDriver implements Driver {
     );
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
-    this.deviceTcp = createIosDeviceTcpFor(options);
+    this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
+  }
+
+  /** why: ADR 0103 §6: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
+  #sandboxTunnelsFor(options: IosSimctlDriverOptions) {
+    const sandbox = options.config?.sandbox;
+    if (this.#jailGrants === undefined || sandbox === undefined) return undefined;
+    return {
+      grants: this.#jailGrants,
+      reversePorts: sandbox.reversePorts,
+      rootPid: (udid: string) => this.#jailBoot?.rootPid(udid),
+    };
   }
 
   /** why: a settle judges its copy from the process table; a driver given none offers no `settleSeed`, so core never asks it. */
@@ -266,6 +289,36 @@ export class IosSimctlDriver implements Driver {
     if (processTable === undefined) return;
     this.settleSeed = (sourceId, settleOptions) =>
       this.#seeds.settleSeed(processTable, sourceId, settleOptions);
+  }
+
+  #jailGrantsFor(options: IosSimctlDriverOptions): JailGrants | undefined {
+    if (this.#jailBoot === undefined || options.jail === undefined) return undefined;
+    return new JailGrants({
+      clock: options.clock,
+      filesystem: options.filesystem,
+      jailDirectory: options.jail.directory,
+      jailRoot: join(options.simlockHome, "jail"),
+      processRunner: options.processRunner,
+      rootPid: (udid) => this.#jailBoot?.rootPid(udid),
+    });
+  }
+
+  #jailBootFor(options: IosSimctlDriverOptions, deviceRoot: string): JailBoot | undefined {
+    const sandbox = options.config?.sandbox;
+    if (sandbox?.enabled !== true || options.jail === undefined) return undefined;
+    return new JailBoot({
+      clock: options.clock,
+      deviceRoot,
+      filesystem: options.filesystem,
+      idGenerator: options.idGenerator,
+      jail: options.jail,
+      processRunner: options.processRunner,
+      processSupervisor: options.processSupervisor,
+      processTable: options.processTable,
+      reversePorts: sandbox.reversePorts,
+      simctl: this.#simctl,
+      simlockHome: options.simlockHome,
+    });
   }
 
   #afterBootFor(options: IosSimctlDriverOptions): AfterBoot {
@@ -297,6 +350,13 @@ export class IosSimctlDriver implements Driver {
    */
   static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
+    if (options.config?.sandbox?.enabled === true) {
+      await assertSandboxPlatform(options, deviceSet);
+      await writeJailScripts(options.filesystem, {
+        jailDirectory: options.jail?.directory ?? "",
+        simlockHome: options.simlockHome,
+      });
+    }
     if (deviceSet === "default") {
       await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
       return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
@@ -323,7 +383,9 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    return new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    await driver.#releaseLeftoverGrants();
+    return driver;
   }
 
   get deviceRoot(): string {
@@ -425,6 +487,7 @@ export class IosSimctlDriver implements Driver {
         ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except)
         : undefined;
 
+    const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     const databases =
       options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
     await this.#boot.bootAndWait(
@@ -433,10 +496,47 @@ export class IosSimctlDriver implements Driver {
       bootstatusTimeoutMs,
       undefined,
       options.purpose === "prepare",
+      jailed?.environment,
     );
+    await this.#afterJailedBoot(data.udid, jailed, options.purpose);
     await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */
+  async #releaseLeftoverGrants(): Promise<void> {
+    await this.#jailGrants?.releaseLeftovers();
+  }
+
+  /** why: the tunnels a lease holds open outlive its simulator's boot, so the grants come back after the boot; a grant the library does not apply costs that tunnel its port and is logged, not the boot. */
+  async #regrant(udid: string): Promise<void> {
+    for (const { port, error } of (await this.#jailGrants?.reissue(udid)) ?? []) {
+      this.#logger?.warn(
+        `could not grant port ${String(port)} of the open tunnels of ${udid} again: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  /** why: a sandboxed boot is checked at once, and only a recovery boot gives its tunnels their grants back: a preparation boot has none open. */
+  async #afterJailedBoot(
+    udid: string,
+    jailed: JailedBoot | undefined,
+    purpose: "prepare" | "recover",
+  ): Promise<void> {
+    if (jailed === undefined) return;
+    await this.#verifyJailed(udid, jailed);
+    if (purpose === "recover") await this.#regrant(udid);
+  }
+
+  /** why: a simulator the sandbox did not take is shut down before the boot fails, so no booted simulator is left without it (ADR 0103 §2). */
+  async #verifyJailed(udid: string, jailed: JailedBoot): Promise<void> {
+    try {
+      await this.#jailBoot?.verify(udid, jailed);
+    } catch (error: unknown) {
+      await this.#simctl.bestEffortShutdown(udid);
+      throw error;
+    }
   }
 
   /**
@@ -482,11 +582,28 @@ export class IosSimctlDriver implements Driver {
 
   async destroy(device: DriverDevice): Promise<void> {
     const data = iosDriverData(device);
+    const strays = await this.#jailBoot?.programsInFolder(data.udid);
     await this.#simctl.bestEffortShutdown(data.udid);
     await this.#simctl.delete(data.udid);
+    if (strays !== undefined) this.#jailBoot?.killRunning(strays);
+    await this.#forgetJail(data.udid);
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
+  }
+
+  /** why: the jail folder (S1-S3) outlives `simctl delete` like the overrides folder, so a failed removal is logged and never fails a destroy that already deleted the simulator. */
+  async #forgetJail(udid: string): Promise<void> {
+    try {
+      await this.#jailBoot?.forget(udid);
+    } catch (error: unknown) {
+      this.#logger?.warn(`could not remove the jail folder of ${udid}: ${errorMessage(error)}`);
+    }
+  }
+
+  /** why: ADR 0103 §2 (X4): the pid of the root `launchd_sim` the last passing sandbox check of a simulator found, the identity of its boot; `undefined` on a worker without the sandbox. */
+  jailRootPid(udid: string): number | undefined {
+    return this.#jailBoot?.rootPid(udid);
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {
@@ -556,6 +673,11 @@ export class IosSimctlDriver implements Driver {
               ),
             )
           ).flat();
+    const inspected = await this.#jailBoot?.inspect(
+      parsed.filter((device) => device.runState === "running"),
+    );
+    const verdicts = inspected?.verdicts ?? new Map<string, boolean>();
+    for (const rebooted of inspected?.rebooted ?? []) await this.#regrant(rebooted);
     const devices: ObservedDevice[] = await Promise.all(
       parsed.map(async (device) => {
         const mark = await this.#marks.readMark(device.udid);
@@ -570,6 +692,7 @@ export class IosSimctlDriver implements Driver {
           } satisfies IosDriverData,
           runState: device.runState,
           ...(mark !== undefined ? { mark } : {}),
+          ...(verdicts.has(device.udid) ? { sandboxed: verdicts.get(device.udid) === true } : {}),
         };
       }),
     );
@@ -627,6 +750,12 @@ export class IosSimctlDriver implements Driver {
     return this.#rootOptions === undefined ? {} : { SIMLOCK_IOS_DEVICE_SET: this.#deviceRoot };
   }
 
+  agentDeviceEnvironment(): Readonly<Record<string, string>> {
+    return this.#jailBoot === undefined
+      ? {}
+      : { SIMLOCK_IOS_XCRUN_DIR: jailBinDirectory(this.#simlockHome) };
+  }
+
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {
     if (isPhysicalDriverDevice(device)) return { SIMLOCK_DEVICE_UDID: device.deviceId };
     return this.virtualLeaseEnvironment();
@@ -640,7 +769,20 @@ export class IosSimctlDriver implements Driver {
     args: readonly string[],
     context?: PassthroughContext,
   ): Promise<PassthroughCommand> {
-    return passthroughCommand(tool, device, args, context, (a) => this.#simctl.scopedArgv(a));
+    return passthroughCommand(
+      tool,
+      device,
+      args,
+      context,
+      (a) => this.#simctl.scopedArgv(a),
+      this.#config?.sandbox?.enabled === true
+        ? {
+            grantFolder: async (udid, folder) => {
+              await this.#jailGrants?.grantFolder(udid, folder);
+            },
+          }
+        : undefined,
+    );
   }
 }
 

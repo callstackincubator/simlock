@@ -14,6 +14,7 @@ import { createFront } from "./front.js";
 import type { HostLink } from "./host-link.js";
 import { Renewals } from "./renewals.js";
 import { classifyError } from "../../daemon/error-code.js";
+import { moduleMountDeps } from "../../http/module-mount.js";
 
 const agent = tokenIdentity("tok_a");
 const leaseId = "a".repeat(32);
@@ -76,9 +77,8 @@ function rig(options: RigOptions): Rig {
   }) as unknown as HttpDispatch;
   const context: FrontContext = {
     attached: new AttachedMap(),
-    classifyError,
     clock,
-    dispatch,
+    ...moduleMountDeps(dispatch, classifyError),
     link,
     logger: new NoopLogger(),
     map,

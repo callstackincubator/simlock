@@ -67,6 +67,36 @@ describe("the iOS driver's keys of the ios config section", () => {
     await expect(load({ ios })).rejects.toThrow(`Invalid config value for "${key}"`);
   });
 
+  it("load ios.sandbox with the sandbox off and the dev-server ports by default, and take what a config file sets, keeping a repeated port once", async () => {
+    const defaulted = await load({});
+    const set = await load({
+      ios: { sandbox: { enabled: true, reversePorts: [8081, 3000, 8081, 65535, 1] } },
+    });
+
+    expect(defaulted.section.sandbox).toEqual({
+      enabled: false,
+      reversePorts: [3000, 4200, 5173, 8080, 8081, 8097, 19000, 19001, 19002, 19006],
+    });
+    expect(set.section.sandbox).toEqual({ enabled: true, reversePorts: [8081, 3000, 65535, 1] });
+  });
+
+  it.each([
+    ["ios.sandbox.enabled", { sandbox: { enabled: "yes" } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [0] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [70000] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [65536] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [80.5] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: ["8081"] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: 8081 } }],
+    [
+      "ios.sandbox.reversePorts",
+      { sandbox: { reversePorts: Array.from({ length: 101 }, (_, index) => index + 1) } },
+    ],
+  ])("refuse a bad %s, naming the key: %j", async (key, ios) => {
+    await expect(load({ ios })).rejects.toThrow(`Invalid config value for "${key}"`);
+  });
+
   it.each([
     ["ios.slim.enabled", { slim: { enabled: true } }],
     ["ios.slim.turboMode", { slim: { turboMode: true } }],

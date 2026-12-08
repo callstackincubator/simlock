@@ -10,6 +10,7 @@ The device set:
 - Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, and never act on a device whose durable mark does not name this instance. `listManaged` lists only those, and `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
+- `ios.sandbox` sandboxes each leased simulator (ADR 0103).
 - The erasable mark is written before the durable one, never both at once. Under `default` a failed mark write deletes the new simulator first.
 
 Resolve and boot:
@@ -18,13 +19,13 @@ Resolve and boot:
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the device type's range, an installed runtime not paired with the type, and anything below iOS 16 are refused instead.
 - A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps` until it succeeds, on one deadline: bootstatus can finish before the installer is ready.
 - Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. Nothing written off and no kept category: `full`, no readback.
-- Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. A baseline saved before it keeps a dropped name off; `include` it.
+- Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off; `include` it.
 - Slim `except` (ADR 0066): an excepted category's labels are written `false`; an unknown name is `BAD_REQUEST`; a kept label not read back throws `KeptCategoriesError`.
-- A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns. Ready default-set simulators reboot under the claim first.
+- A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns. Ready default-set simulators reboot first.
 - `launchdOverridesRoot` is outside the device set: `destroy` and each seed deletion remove their folder after `simctl delete`.
 - After every boot and before the readback, `runAfterBoot` (`boot-courtesies.ts`) runs the volume step, then the window step.
 - Volume (`ios.simulator.audio: false`): apps play at volume 0. A baseline is not silenced.
-- Window (`ios.simulator.headless: false`): DeviceHub is opened in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing: Simulator.app is then opened, detached. It overrides clipboard isolation.
+- Window (`ios.simulator.headless: false`): DeviceHub is opened in the background and leaves started devices running when it quits. Only a non-zero exit of that open means it is missing; Simulator.app is then opened, detached. It overrides clipboard isolation.
 
 Seeds (ADR 0061):
 
@@ -47,7 +48,7 @@ Physical, passthrough, screen:
 
 Tunnels (`device-tcp.ts`):
 
-- A simulator has no network of its own: its sockets are the worker's loopback sockets. A listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`, checked on every connection.
+- A simulator has no network of its own: its sockets are the worker's. Unsandboxed, a listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`; sandboxed, ADR 0103.
 - `reverse` listens on the device port itself on both loopbacks, and is refused `TUNNEL_PORT_IN_USE` when anything answers on either, a wildcard listener included.
 - No rule sits on a simulator: `sweep` does nothing, and a `reverse`'s `close` sets `holdsDeviceRule: false`, so a lease end with an aborted signal runs it.
 
@@ -61,7 +62,7 @@ Tunnels (`device-tcp.ts`):
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
 - **A screen stream can freeze after a reboot under its lease:** reopen the Screen tab.
 - **An iPhone's rotation has not run on hardware**; a Duo's panel switch is.
-- **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording leaves it on the panel picked at open.
+- **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording keeps the panel picked at open.
 - **A capture killed by SIGKILL cannot stop its CoreDevice stream**.
 - **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
-- **Untested on an iPhone:** DeviceHub or Xcode showing the same device during a stream; the holder's `devicectl` commands during one; `stop()` ending it.
+- **Untested on an iPhone:** DeviceHub or Xcode showing the device during a stream; the holder's `devicectl` commands then; `stop()` ending it.

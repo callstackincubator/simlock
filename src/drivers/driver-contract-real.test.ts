@@ -63,7 +63,7 @@ async function realDriver(
   const common = {
     clock: new SystemClock(),
     database: await sourceDatabase(),
-    filesystem: new NodeFilesystem(),
+    filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
     idGenerator: new CryptoIdGenerator(),
     instanceId: "simlock-driver-contract",
     processRunner: runner,

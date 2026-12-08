@@ -1,10 +1,12 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lstat, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { allowRealProcesses } from "../../test-support/real-processes.js";
 import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "./index.js";
-import { type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
+import { NodeProcessRunner, type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
 
 // why: lets one test make a listed file vanish before it is sized, and see the options a delete is given; every other call goes to the real `lstat` and `rm`.
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -116,6 +118,25 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     await expect(filesystem.readFileFrom(file, 0)).resolves.toBe("é line one\nline two\n");
     await expect(filesystem.readFileFrom(file, 21)).resolves.toBe("");
     await expect(filesystem.readFileFrom(file, 500)).resolves.toBe("");
+  });
+
+  it("reads a small regular file, and refuses a missing one, a larger one, a link and a folder", async () => {
+    const filesystem = create();
+    await filesystem.mkdirp(`${temporaryDirectory}/folder`);
+    await filesystem.writeFileAtomic(`${temporaryDirectory}/ack`, "12\n");
+    await link(filesystem, `${temporaryDirectory}/linked`, `${temporaryDirectory}/ack`);
+
+    const read = (name: string, limit: number) =>
+      filesystem.readSmallRegularFile(`${temporaryDirectory}/${name}`, limit);
+    await expect(read("ack", 32)).resolves.toBe("12\n");
+    await expect(read("ack", 3)).resolves.toBe("12\n");
+    await expect(read("ack", 2)).resolves.toBeUndefined();
+    await expect(read("gone", 32)).resolves.toBeUndefined();
+    // why: Windows has no `O_NOFOLLOW`, so the adapter follows a link there; a sandboxed macOS simulator is the only writer of these files.
+    if (process.platform !== "win32") {
+      await expect(read("linked", 32)).resolves.toBeUndefined();
+    }
+    await expect(read("folder", 32)).resolves.toBeUndefined();
   });
 
   it("keeps a file's identity across a rename and gives a new file at the same path another", async () => {
@@ -401,6 +422,21 @@ describe.each(implementations)("Filesystem ownership contract: $name", ({ name, 
   });
 });
 
+describe("NodeFilesystem.readSmallRegularFile", () => {
+  it.skipIf(process.platform === "win32")(
+    "answers undefined for a pipe at once, without waiting for a writer",
+    async () => {
+      const filesystem = new NodeFilesystem();
+      await filesystem.mkdirp(temporaryDirectory);
+      await promisify(execFile)("mkfifo", [`${temporaryDirectory}/pipe`]);
+
+      await expect(
+        filesystem.readSmallRegularFile(`${temporaryDirectory}/pipe`, 32),
+      ).resolves.toBeUndefined();
+    },
+  );
+});
+
 describe("NodeFilesystem.rm", () => {
   it("retries a delete that hits a file another process still holds, and removes the folder once it is free (#1765)", async () => {
     const filesystem = new NodeFilesystem();
@@ -528,6 +564,14 @@ describe("Filesystem.copyTree", () => {
       }),
     ).rejects.toThrow("cp: /from: No such file or directory");
 
+    for (const platform of ["darwin", "linux"] as const) {
+      await expect(
+        new NodeFilesystem({ platform }).copyTree("/from", "/to", { timeoutMs: 600_000 }),
+      ).rejects.toThrow(
+        new Error("cp needs a processRunner: this NodeFilesystem was built without one"),
+      );
+    }
+
     const modifiedAt = new Date("2026-01-02T03:04:05Z");
     const source = `${temporaryDirectory}/copy-tree/source`;
     // why: this host's own copy command is what the test runs, on a real folder.
@@ -538,7 +582,13 @@ describe("Filesystem.copyTree", () => {
     await utimes(`${source}/disk.img`, modifiedAt, modifiedAt);
     for (const platform of new Set(["win32", process.platform] as const)) {
       const target = `${temporaryDirectory}/copy-tree/${platform}`;
-      await new NodeFilesystem({ platform }).copyTree(source, target, { timeoutMs: 600_000 });
+      // why: Windows copies in process, so it is the one platform that needs no runner.
+      const processRunner = platform === "win32" ? undefined : new NodeProcessRunner();
+      await new NodeFilesystem({ platform, ...(processRunner && { processRunner }) }).copyTree(
+        source,
+        target,
+        { timeoutMs: 600_000 },
+      );
       await expect(real.readFile(`${target}/disk.img`)).resolves.toBe("image");
       expect((await stat(`${target}/disk.img`)).mtimeMs).toBe(modifiedAt.getTime());
     }
@@ -619,6 +669,14 @@ describe("Filesystem.cloneTree", () => {
       ),
     ).rejects.toThrow(new Error("cloneTree is not supported on linux"));
     expect(elsewhere.calls).toEqual([]);
+    await expect(
+      new NodeFilesystem({ platform: "linux" }).cloneTree("/from", "/to", { timeoutMs: 30_000 }),
+    ).rejects.toThrow(new Error("cloneTree is not supported on linux"));
+    await expect(
+      new NodeFilesystem({ platform: "darwin" }).cloneTree("/from", "/to", { timeoutMs: 30_000 }),
+    ).rejects.toThrow(
+      new Error("/usr/bin/perl needs a processRunner: this NodeFilesystem was built without one"),
+    );
 
     const missing: ProcessRunner = {
       ...runnerFor(0),

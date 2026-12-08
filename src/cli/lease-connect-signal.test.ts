@@ -57,6 +57,7 @@ describe("CLI: simlock lease while it connects", () => {
       configPath: "/simlock/config.json",
       daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
       requesterId: "test-requester",
+      mcpRequesterId: "test-requester",
       homeDirectory: "/home/operator",
       workingDirectory: "/work/project",
       hostPlatform: "linux",

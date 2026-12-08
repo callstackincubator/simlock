@@ -38,6 +38,8 @@ Over HTTP, the token is the [requester](/simlock/docs/concepts/leases#requesters
 
 <Aside type="caution">
 Treat an agent token like shell access to your workers. Commands an agent runs on its device, such as `adb pull` or `simctl` commands, run on the worker as the user who runs the daemon, and can read and write any file that user can. `simctl spawn` alone starts any program on the worker. Through a gateway, the command runs on the worker that holds the lease. Give an agent token only to something you would let run commands on your workers.
+
+On a worker that sandboxes its iOS simulators, an iOS lease's simulator is boxed in: an app in it cannot reach the worker's files. The token is still shell access through other tools. See [What the iOS sandbox covers](/simlock/docs/worker/ios-sandbox).
 </Aside>
 
 A command gets only a short, fixed list of the daemon's environment variables. That does not keep a secret safe: the command runs as the same user as the daemon, so it can still read the daemon's environment and files.

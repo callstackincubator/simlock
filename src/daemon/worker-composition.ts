@@ -41,6 +41,7 @@ import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
@@ -314,9 +315,11 @@ export async function composeWorker(
     state,
     systemStats,
   });
+  // why: what agent-device's daemon needs of the worker (a driver's `agentDeviceEnvironment`) reaches it as `driverEnvironment` and no lease's grant, which `virtualLeaseEnvironment` fills.
   const leaseEnvironment: Record<string, string> = Object.assign(
     {},
     ...drivers.map((driver) => driver.virtualLeaseEnvironment()),
+    ...drivers.map((driver) => driver.agentDeviceEnvironment?.() ?? {}),
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
@@ -752,7 +755,7 @@ export async function composeWorker(
       leaseRequests: leasing.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ classifyError, dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,

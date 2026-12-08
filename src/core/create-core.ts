@@ -458,6 +458,23 @@ export function createCore(options: CoreOptions): Core {
     },
     quarantineRestore: { restore: (include) => quarantine.restore(include) },
     registry,
+    unsandboxedDeletion: {
+      // why: a failed shutdown or delete must not stop the daemon from starting; the next start finds the device unsandboxed again (ADR 0103 §3).
+      deleteUnsandboxed: async (device) => {
+        try {
+          const stopped = await deviceLifecycle.shutdown(device, "unsandboxed", "cleanup");
+          if (stopped !== undefined) {
+            await deviceLifecycle.destroy(stopped, "unsandboxed", "cleanup");
+          }
+        } catch (error: unknown) {
+          options.logger?.warn("Could not delete an unsandboxed device at start", {
+            deviceId: device.id,
+            error: stableError(error),
+            platform: device.spec.platform,
+          });
+        }
+      },
+    },
     spentDeviceDeletion: {
       // why: A failed delete must not stop the daemon from starting: the device stays `shutdown`
       // and ungrantable, and the next start (or the idle delete rule) tries again.

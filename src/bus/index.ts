@@ -428,6 +428,11 @@ export interface EventMap {
     readonly root: string;
     readonly reason: string;
   };
+  "driver.sandbox-rejected": {
+    readonly platform: "ios";
+    readonly reason: string;
+    readonly detail: string;
+  };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
 }
 
