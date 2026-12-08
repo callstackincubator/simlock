@@ -171,6 +171,11 @@ export class ReleaseScopeRecord {
     }
   }
 
+  // fallow-ignore-next-line unused-class-member -- called by the allocate in this file.
+  ended(leaseId: string): boolean {
+    return this.#ended.has(leaseId);
+  }
+
   // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   drop(leaseId: string): void {
     this.#scopes.delete(leaseId);
@@ -202,8 +207,21 @@ export function recordingFetch(
   };
 }
 
-// why: a session of an ended lease that agent-device never retired still claims the device, and refuses it to every later lease on that serial, so its close is retried and the allocate sent once more.
-async function allocate(
+// why: a session of an ended lease that agent-device never retired still claims the device, and refuses it to every later lease on that serial, so its close is retried and the allocate sent once more. The record tracks the whole of it, so a lease end arriving during the close waits for its last answer.
+function allocate(
+  upstream: AgentDeviceUpstream,
+  record: ReleaseScopeRecord,
+  leaseId: string,
+  forwarded: Request,
+  signal: AbortSignal,
+): Promise<Response> {
+  return record.trackAllocate(
+    leaseId,
+    allocateOnceMore(upstream, record, leaseId, forwarded, signal),
+  );
+}
+
+async function allocateOnceMore(
   upstream: AgentDeviceUpstream,
   record: ReleaseScopeRecord,
   leaseId: string,
@@ -212,10 +230,12 @@ async function allocate(
 ): Promise<Response> {
   const stale = record.staleLeases();
   const spare = stale.length > 0 ? forwarded.clone() : undefined;
-  const answered = await record.trackAllocate(leaseId, upstream.fetch(forwarded));
+  const answered = await upstream.fetch(forwarded);
   if (spare === undefined || !(await deviceInUse(answered))) return answered;
   if (!(await retireStale(upstream, record, stale, signal))) return answered;
-  return record.trackAllocate(leaseId, upstream.fetch(spare));
+  // why: a lease that ended during the close has nothing left to allocate for.
+  if (record.ended(leaseId)) return answered;
+  return upstream.fetch(spare);
 }
 
 async function deviceInUse(response: Response): Promise<boolean> {
