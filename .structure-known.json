@@ -1,5 +1,5 @@
 {
-  "reachPercent": 21.0,
+  "reachPercent": 20.82,
   "wideIndexes": {
     "src/contract": 216,
     "src/core": 151
@@ -7,5 +7,86 @@
   "busyModules": {
     "src/gateway": 9,
     "src/mcp": 7
+  },
+  "indexLoads": {
+    "src/admin": [
+      "src/contract",
+      "src/daemon-protocol",
+      "src/ports/clock",
+      "src/ports/link",
+      "src/ports/net",
+      "src/shared",
+      "src/simlock-client"
+    ],
+    "src/bus": ["src/ports/ids"],
+    "src/core": [
+      "src/auth",
+      "src/auth/strategies",
+      "src/auth/strategies/handover",
+      "src/auth/strategies/proxy-jwt",
+      "src/auth/strategies/token",
+      "src/contract",
+      "src/ports/keys",
+      "src/ports/logging",
+      "src/ports/storage",
+      "src/shared"
+    ],
+    "src/core/capacity": ["src/core"],
+    "src/core/capacity/strategies/resource": ["src/core", "src/core/capacity"],
+    "src/drivers/android/screen": [
+      "src/auth",
+      "src/auth/strategies",
+      "src/auth/strategies/handover",
+      "src/auth/strategies/proxy-jwt",
+      "src/auth/strategies/token",
+      "src/contract",
+      "src/core",
+      "src/core/capacity",
+      "src/core/capacity/strategies",
+      "src/core/capacity/strategies/fixed",
+      "src/core/capacity/strategies/resource",
+      "src/core/cleanup",
+      "src/core/seed-settle",
+      "src/core/usage",
+      "src/core/warm-pool",
+      "src/drivers/android",
+      "src/ports/keys",
+      "src/ports/logging",
+      "src/ports/storage",
+      "src/shared"
+    ],
+    "src/history": [
+      "src/contract",
+      "src/ports/filesystem",
+      "src/ports/process",
+      "src/ports/storage",
+      "src/shared"
+    ],
+    "src/modules": [
+      "src/auth",
+      "src/auth/strategies",
+      "src/auth/strategies/handover",
+      "src/auth/strategies/proxy-jwt",
+      "src/auth/strategies/token",
+      "src/contract",
+      "src/core",
+      "src/core/capacity",
+      "src/core/capacity/strategies",
+      "src/core/capacity/strategies/fixed",
+      "src/core/capacity/strategies/resource",
+      "src/core/cleanup",
+      "src/core/seed-settle",
+      "src/core/usage",
+      "src/core/warm-pool",
+      "src/ports/keys",
+      "src/ports/logging",
+      "src/ports/storage",
+      "src/shared"
+    ],
+    "src/ports/filesystem": ["src/ports/process"],
+    "src/ports/link": ["src/shared"],
+    "src/ports/service": ["src/shared"],
+    "src/ports/storage": ["src/shared"],
+    "src/ports/supervision": ["src/ports/process", "src/shared"]
   }
 }
