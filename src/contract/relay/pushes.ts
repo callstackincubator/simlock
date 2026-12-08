@@ -20,7 +20,7 @@ import {
   imageTagSchema,
   leaseProgressSchema,
   platformSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 /**
  * why: Per-kind schemas are intentionally not exported individually -- `PUSH_SCHEMAS` (below) is the
@@ -107,7 +107,6 @@ const componentProgressPushSchema = z.object({
   ]),
 });
 
-/** One `component-progress` push's `progress`, as a `component.install` caller sees it. */
 export type ComponentProgress = z.infer<typeof componentProgressPushSchema>["progress"];
 
 /** why: ADR 0090 §4: what a running `seed.make` call hears, keyed by the originating request's frame id like `progress`; `kind` names the seed the call is about. */
@@ -120,7 +119,6 @@ const seedProgressSchema = z.discriminatedUnion("stage", [
   z.object({ stage: z.literal("settling") }),
 ]);
 
-/** One `seed-progress` push's `progress`, as a `seed.make` caller sees it. */
 export type SeedProgress = z.infer<typeof seedProgressSchema>;
 
 const seedProgressPushSchema = z.object({

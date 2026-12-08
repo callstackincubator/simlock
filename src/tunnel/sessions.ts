@@ -11,7 +11,7 @@ import {
   TUNNEL_WINDOW_BYTES,
   TUNNEL_WINDOW_LIMIT,
   type TunnelFrame,
-} from "../contract/index.js";
+} from "../contract/tunnel-frames/index.js";
 import {
   DeviceTcpError,
   stableError,

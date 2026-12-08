@@ -15,8 +15,9 @@ import {
 } from "./errors.js";
 
 const TABLE: Readonly<Record<string, unknown>> = ERROR_TABLE;
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
+// why: the table's own unit test, so it imports `errors.ts` directly rather than through the family index.
 describe("SimlockError", () => {
   it("narrows details by code", () => {
     const error = fromWireError("REQUESTER_ALREADY_LEASED", "already leased", {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineOperation } from "./operation-definition.js";
-import { parseOsConstraint } from "./os-range.js";
+import { parseOsConstraint } from "./grammar/index.js";
 import {
   baselineNameSchema,
   capabilityNameSchema,

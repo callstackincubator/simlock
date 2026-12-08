@@ -40,7 +40,7 @@ import {
   ReplayedLeaseRequestError,
 } from "../leasing/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
-import { ERROR_TABLE, type SimlockErrorCode } from "../contract/index.js";
+import { ERROR_TABLE, type SimlockErrorCode } from "../contract/errors/index.js";
 import { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";
 import { DispatchError } from "../dispatch/index.js";
 import { AdminAuthenticationFailedError } from "../auth/index.js";
@@ -61,7 +61,7 @@ export class StartupFailedError extends Error {
 
 /**
  * why: Classifies a thrown error into the contract's closed `SimlockErrorCode` set. Every branch
- * here has a matching row in `ERROR_TABLE` (`src/contract/errors.ts`) by construction; a caller
+ * here has a matching row in `ERROR_TABLE` (`src/contract/errors/errors.ts`) by construction; a caller
  * that needs a transport-specific column (HTTP status, CLI exit code) looks the returned code
  * up in that table itself rather than this function guessing a transport's own representation.
  *

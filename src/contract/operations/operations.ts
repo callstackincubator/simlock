@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONSOLE_URL_MAX_LENGTH } from "../console-url.js";
+import { CONSOLE_URL_MAX_LENGTH } from "../grammar/index.js";
 import { defineOperation } from "../operation-definition.js";
 import {
   baselineList,

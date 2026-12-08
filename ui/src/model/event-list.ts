@@ -1,5 +1,5 @@
 import { eventSummary, eventTone, squareTone, summaryParts } from "./activity";
-import { inboxItems } from "../../../src/contract/inbox";
+import { inboxItems } from "../../../src/contract/inbox/index";
 import {
   type ConsoleEvent,
   eventWorkerId,

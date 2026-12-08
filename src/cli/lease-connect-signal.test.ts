@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
 import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";

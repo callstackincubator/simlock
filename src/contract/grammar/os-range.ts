@@ -100,10 +100,6 @@ function segments(version: string): readonly number[] {
   return version.split(".").map(Number);
 }
 
-/**
- * Whether a device OS satisfies a constraint; a bare version is string equality. A version that is
- * not dotted integers (`Baklava`) reads as NaN, which every bound refuses, so it satisfies no range.
- */
 export function satisfies(version: string, constraint: OsConstraint): boolean {
   if (constraint.kind === "exact") return constraint.version === version;
   const parts = segments(version);
@@ -114,7 +110,6 @@ export function satisfies(version: string, constraint: OsConstraint): boolean {
   );
 }
 
-/** Orders dotted integers, a missing segment reading as 0: negative when `left` is older. */
 export function compareVersions(left: string, right: string): number {
   return compareSegments(segments(left), segments(right));
 }

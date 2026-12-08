@@ -17,7 +17,7 @@ const SCRIPT = join(
 const BASE: Record<string, string> = {
   "src/cli/tree.ts": 'export const tree = { lease: "lease" };\n',
   "src/core/config.ts": "export const defaults = { ttl: 1 };\n",
-  "src/contract/errors.ts":
+  "src/contract/errors/errors.ts":
     "export const helper = 1;\nexport const ERROR_TABLE: Table = {\n  BAD_REQUEST: { exit: 2 },\n};\n",
   "src/mcp/server.ts":
     'server.registerTool(\n  "list_devices",\n  { title: "List devices" },\n  async () => {\n    return run();\n  },\n);\n',
@@ -76,7 +76,7 @@ describe("docs-surface-check.mjs", { timeout: 90_000 }, () => {
     ["config", edit("src/core/config.ts", "ttl: 1", "ttl: 2")],
     ["config", { "src/core/config-defaults.ts": "export const DEFAULT_TTL = 2;\n" }],
     ["config", { "src/core/config-alerts.ts": "export const ALERT_EVENTS = [];\n" }],
-    ["errors", edit("src/contract/errors.ts", "exit: 2", "exit: 3")],
+    ["errors", edit("src/contract/errors/errors.ts", "exit: 2", "exit: 3")],
     ["mcp", edit("src/mcp/server.ts", '"List devices"', '"List the devices"')],
     ["mcp", edit("src/mcp/contracts.ts", "z.object({})", "z.object({ id: z.string() })")],
     [
@@ -115,7 +115,7 @@ describe("docs-surface-check.mjs", { timeout: 90_000 }, () => {
     const cases = [
       edit("src/cli/tree.ts", "export", "// why: one tree\nexport"),
       edit("src/mcp/server.ts", "return run();", "return runAll();"),
-      edit("src/contract/errors.ts", "helper = 1", "helper = 2"),
+      edit("src/contract/errors/errors.ts", "helper = 1", "helper = 2"),
       edit("src/http/route-declarations.ts", "internal = 1", "internal = 2"),
       edit("src/bus/index.ts", "bus = 1", "bus = 2"),
     ].map((files) => check(repo(files)).status);

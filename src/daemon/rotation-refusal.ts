@@ -1,4 +1,4 @@
-import { FOLDABLE_MODELS, isRotatableModel, modelFamily } from "../contract/index.js";
+import { FOLDABLE_MODELS, isRotatableModel, modelFamily } from "../contract/grammar/index.js";
 import type { DeviceSpec } from "../core/index.js";
 import { DispatchError } from "../dispatch/index.js";
 

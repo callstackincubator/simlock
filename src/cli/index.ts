@@ -296,7 +296,7 @@ async function gatewayHintFor(
   if (environment.daemonHome.role !== "worker" || !environment.daemonHome.gatewayPresent) {
     return undefined;
   }
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE"
     ? GATEWAY_ALSO_HERE_HINT
     : undefined;
@@ -312,7 +312,7 @@ async function refuseWhenNoGateway(
   // why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
   const passthrough = path[0] === "adb" || path[0] === "simctl";
   if (!passthrough && rest.some(isHelp)) return;
-  const { gatewayNotPresentError } = await import("../contract/index.js");
+  const { gatewayNotPresentError } = await import("../contract/errors/index.js");
   throw gatewayNotPresentError();
 }
 

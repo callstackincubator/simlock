@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import type { ConnectionPhase } from "../data/live/connection";
-import { problemCount } from "../../../src/contract/inbox";
+import { problemCount } from "../../../src/contract/inbox/index";
 import type { InboxList } from "../model/inbox";
 import { formatDuration } from "../model/time";
 import type { Toned } from "../model/tones";

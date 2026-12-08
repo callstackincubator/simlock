@@ -3,7 +3,7 @@ import {
   fromWireError,
   isSimlockError,
   SimlockError,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
 import { WireCallError } from "./wire.js";
 import { errorMessage } from "../shared/index.js";
 

@@ -18,7 +18,7 @@ import {
 import { classifyError, StartupFailedError } from "../daemon/error-code.js";
 import { DispatchError } from "../dispatch/index.js";
 import { DoctorUnavailableError, NukeUnavailableError } from "../daemon/dispatcher.js";
-import { ERROR_TABLE } from "../contract/index.js";
+import { ERROR_TABLE } from "../contract/errors/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
 import {
   errorResponse,

@@ -43,7 +43,7 @@ State and reads:
 Relay:
 
 - `relay.*` runs only on a worker's uplink session. A gateway refuses them from everyone.
-- A worker never holds a gateway credential: `relayHeaderPairs` (`../contract/relay.ts`) drops the credential headers and the configured `http.proxyAuth.header`.
+- A worker never holds a gateway credential: `relayHeaderPairs` (`../contract/relay/relay.ts`) drops the credential headers and the configured `http.proxyAuth.header`.
 - Every wait is bounded on the `Clock`: a deadline for the channel and head, then a silence bound on the body. At either limit: `WORKER_UNREACHABLE`, and `relay.cancel` to the worker.
 - A file upload (`upload` on the call) is bounded by `UPLOAD_STALLED` silence of the caller instead; its head deadline starts at the body's end.
 - A two-way relay keeps both directions open after a 2xx head; ending one ends only that one.

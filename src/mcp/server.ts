@@ -3,7 +3,7 @@ import type { ProgressNotification } from "@modelcontextprotocol/sdk/types.js";
 
 import { SimlockError } from "../client/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
-import { describeSchemaIssues } from "../contract/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
 import { AGENT_INSTRUCTIONS, MCP_SERVER_INSTRUCTIONS } from "../instructions/index.js";
 import {
   leaseSimulatorCheckedInputSchema,

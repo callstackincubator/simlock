@@ -8,7 +8,7 @@ import {
   withHelpHint,
 } from "../args.js";
 import { connectDaemonClient, checkedFarm } from "../connect.js";
-import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/index.js";
+import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/errors/index.js";
 import type { HttpStreamAnswer, HttpStreamRequest } from "../../ports/http/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";

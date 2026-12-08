@@ -95,7 +95,7 @@ class AutoLaunchAdminConnector {
       }
     }
     const output = await launched.readOutput().catch(() => "");
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const { startTimeoutMessage } = await import("../ports/service/index.js");
     throw new SimlockError(
       "DAEMON_STARTUP_FAILED",
@@ -110,7 +110,7 @@ class AutoLaunchAdminConnector {
     client: SimlockAdminClient,
     launched: LaunchedDaemon,
   ): Promise<SimlockAdminClient> {
-    const { isSimlockError, SimlockError } = await import("../contract/index.js");
+    const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     const { STARTUP_READ_LIMIT_MS } = await import("../core/index.js");
     const giveUpAt = this.clock.now() + STARTUP_READ_LIMIT_MS + STARTING_WAIT_EXTRA_MS;
     for (;;) {
@@ -151,7 +151,7 @@ class AutoLaunchAdminConnector {
 
   /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way. */
   private async failedStart(launched: LaunchedDaemon): Promise<Error> {
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const exit = await Promise.race([
       launched.exited,
       new Promise<DaemonExit>((resolve) =>
@@ -174,7 +174,7 @@ class AutoLaunchAdminConnector {
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const { startErrorFrom } = await import("../ports/service/index.js");
     throw new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
   }
@@ -182,7 +182,7 @@ class AutoLaunchAdminConnector {
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
   ): Promise<SimlockAdminClient> {
-    const { isSimlockError, SimlockError } = await import("../contract/index.js");
+    const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     let client: SimlockAdminClient | undefined;
     let timer: ReturnType<Clock["setTimer"]> | undefined;
     let timedOut = false;
@@ -231,7 +231,7 @@ class AutoLaunchAdminConnector {
 }
 
 async function isStoppingRefusal(error: unknown): Promise<boolean> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "DAEMON_STOPPING";
 }
 

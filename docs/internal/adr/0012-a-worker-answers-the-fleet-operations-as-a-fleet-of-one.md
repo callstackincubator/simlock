@@ -93,7 +93,7 @@ instead of `2`.
   from a gateway breaks. `status`'s daemon `mode` is, and stays, the way to
   tell them apart.
 - The task that makes this true updates:
-  - `src/contract/errors.ts`: `ErrorDetailsMap`, `ERROR_TABLE` and the
+  - `src/contract/errors/errors.ts`: `ErrorDetailsMap`, `ERROR_TABLE` and the
     declared-details table.
   - `HTTP-API.md`: the paragraph that says a worker answers these routes
     with `404`, and the `501` row of the error table.

@@ -1,5 +1,6 @@
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
-import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
+import { SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
   applyConfigChange,
   checkChangeKeys,

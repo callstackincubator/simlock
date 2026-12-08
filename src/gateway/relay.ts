@@ -2,12 +2,8 @@
 // channel wait and the wait for the head (a file upload's counts from its body's end, and its body is bounded by silence),
 // and an idle bound covers the response body, which may be a live stream that runs as long as someone reads it; the link bounds the channels open to a worker (ADR 0028).
 
-import {
-  isRelayFramingHeader,
-  isSimlockError,
-  relayHeaderPairs,
-  type AnySimlockError,
-} from "../contract/index.js";
+import { isRelayFramingHeader, relayHeaderPairs } from "../contract/relay/index.js";
+import { isSimlockError, type AnySimlockError } from "../contract/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { LinkChannel } from "../link/index.js";
 import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";

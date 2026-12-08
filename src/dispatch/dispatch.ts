@@ -20,13 +20,11 @@ import type { EventsPageRead } from "../history/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { LinkChannel } from "../link/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
 import {
-  describeSchemaIssues,
   requesterIdSchema,
   roleAllows,
   type AuthorizeContext,
-  type ComponentProgress,
-  type SeedProgress,
   type Effect,
   type OperationDefinition,
   type OperationRole,
@@ -34,6 +32,7 @@ import {
   type UsageOutput,
   type leaseProgressSchema,
 } from "../contract/index.js";
+import { type ComponentProgress, type SeedProgress } from "../contract/relay/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import { errorMessage } from "../shared/index.js";
 import type { LiveLeases } from "../auth/index.js";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { eventsPageQuery } from "./events-page.js";
 
+// why: a pure parser with many cases.
 describe("eventsPageQuery", () => {
   it("accepts 5, 500 and an id evt_a-B_9, and refuses 0, 501, 05, +5, ' 5', 5.0, 1e2, x, an id not-an-id, before with since, and limit with since, each with its message", () => {
     expect(eventsPageQuery({ limit: "5" })).toEqual({ page: { limit: 5 } });

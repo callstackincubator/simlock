@@ -5,6 +5,7 @@ import { usageWindow } from "./usage-window.js";
 const NOW = Date.parse("2026-10-16T13:04:12.345Z");
 const HOUR = 3_600_000;
 
+// why: pure logic with many cases.
 describe("usageWindow", () => {
   it("answers the last 24 hours with no field, since back from now, from to to, and from to now", () => {
     expect(usageWindow({}, NOW)).toEqual({ window: { from: NOW - 24 * HOUR, to: NOW } });

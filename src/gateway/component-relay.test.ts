@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComponentInstallOutput, InstallComponentOptions } from "../admin/index.js";
 import { SimlockError } from "../admin/index.js";
 import { EventBus } from "../bus/index.js";
-import { type ComponentProgress } from "../contract/index.js";
+import { type ComponentProgress } from "../contract/relay/index.js";
 import { WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryUplinkTransport } from "../ports/link/index.js";

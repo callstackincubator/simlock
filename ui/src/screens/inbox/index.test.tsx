@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { inboxItems } from "../../../../src/contract/inbox";
+import { inboxItems } from "../../../../src/contract/inbox/index";
 import { inboxPageOf } from "../../model/inbox";
 import type { WorkerView } from "../../model/workers";
 import { InboxBody } from ".";

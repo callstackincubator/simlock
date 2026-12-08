@@ -112,7 +112,7 @@ changes only on the gateway's own 30 s refresh, so it shows within about
 - **`workerLeaseId`.** On a gateway, a lease record carries the worker's own
   lease id, so a relayed event can be matched to it.
 - **`GET /v1/inbox`.** The Inbox rules move from the console
-  (`ui/src/model/inbox.ts`) to `src/contract/inbox.ts`, and a new
+  (`ui/src/model/inbox.ts`) to `src/contract/inbox/inbox.ts` (the console enters it through `src/contract/inbox/index.ts`, which imports no zod at run time), and a new
   `inbox.get` operation answers them in both modes. Each item embeds a small
   copy of its subject: the worker's own fields (no devices, catalog, leases or
   downloads), or the device, the lease with its holder, or the request. Its

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { SimlockError } from "../errors.js";
+import { SimlockError } from "../errors/index.js";
 import { ROLES } from "../roles.js";
 
 export interface ProtocolRange {

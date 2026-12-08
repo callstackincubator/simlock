@@ -1,15 +1,19 @@
 {
-  "reachPercent": 19.77,
+  "reachPercent": 19.59,
   "wideIndexes": {
-    "src/contract": 153,
+    "src/contract": 87,
     "src/core": 148
   },
   "busyModules": {},
   "indexLoads": {
     "src/admin": [
       "src/contract",
+      "src/contract/errors",
+      "src/contract/events-page",
+      "src/contract/grammar",
       "src/contract/operations",
       "src/contract/protocol",
+      "src/contract/relay",
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
@@ -17,8 +21,15 @@
       "src/shared",
       "src/simlock-client"
     ],
-    "src/contract/operations": ["src/contract"],
-    "src/contract/protocol": ["src/contract"],
+    "src/contract/events-page": ["src/contract", "src/contract/grammar"],
+    "src/contract/operations": [
+      "src/contract",
+      "src/contract/events-page",
+      "src/contract/grammar",
+      "src/contract/relay"
+    ],
+    "src/contract/protocol": ["src/contract", "src/contract/errors"],
+    "src/contract/relay": ["src/contract", "src/contract/grammar"],
     "src/core": [
       "src/auth",
       "src/auth/strategies",
@@ -27,6 +38,7 @@
       "src/auth/strategies/token",
       "src/contract",
       "src/contract/catalog",
+      "src/contract/grammar",
       "src/ports/keys",
       "src/ports/logging",
       "src/ports/storage",
@@ -42,6 +54,7 @@
       "src/auth/strategies/token",
       "src/contract",
       "src/contract/catalog",
+      "src/contract/grammar",
       "src/core",
       "src/core/capacity",
       "src/core/capacity/strategies",
@@ -57,7 +70,13 @@
       "src/ports/storage",
       "src/shared"
     ],
-    "src/history": ["src/contract", "src/ports/filesystem", "src/ports/storage", "src/shared"],
+    "src/history": [
+      "src/contract",
+      "src/contract/grammar",
+      "src/ports/filesystem",
+      "src/ports/storage",
+      "src/shared"
+    ],
     "src/modules": [
       "src/auth",
       "src/auth/strategies",
@@ -66,6 +85,8 @@
       "src/auth/strategies/token",
       "src/contract",
       "src/contract/catalog",
+      "src/contract/errors",
+      "src/contract/grammar",
       "src/contract/protocol",
       "src/core",
       "src/core/capacity",

@@ -3,7 +3,8 @@ import type { z } from "zod";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { LeaseProgress } from "../core/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
-import type { ComponentProgress, Role } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
+import type { Role } from "../contract/index.js";
 import type { OperationName } from "../contract/operations/index.js";
 import type { Identity } from "../auth/index.js";
 

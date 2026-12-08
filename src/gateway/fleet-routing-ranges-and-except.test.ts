@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromWireError, SimlockError } from "../contract/index.js";
+import { fromWireError, SimlockError } from "../contract/errors/index.js";
 import {
   catalogFixture,
   deviceFixture,

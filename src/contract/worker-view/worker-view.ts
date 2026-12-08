@@ -11,24 +11,11 @@
  */
 import { z } from "zod";
 
-import type { OPERATIONS } from "./operations/index.js";
-import { statusDeviceSchema, type workerViewSchema } from "./schemas.js";
+import type { OPERATIONS } from "../operations/index.js";
+import { statusDeviceSchema, type workerViewSchema } from "../schemas.js";
 
-/**
- * How often a worker view is re-read in full, catalog and config included, when no event asks
- * for it sooner. A gateway refreshes every view on this tick (ADR 0005 §7's backstop), and a
- * worker answering `worker.list` about itself re-reads its catalog no more often, so an open
- * console polling `GET /v1/workers` does not run a driver's catalog read on every poll. Both
- * re-read the catalog at once after a component install.
- */
 export const WORKER_VIEW_REFRESH_INTERVAL_MS = 30_000;
 
-/**
- * The events after which a worker view's catalog is read again at once, rather than on the
- * interval above. One list, read by a gateway's `WorkerLink` and by a worker answering
- * `worker.list`, so both re-read on the same events (architecture rule 10). An installed
- * component is a new catalog entry (ADR 0010 §7); a removal shows on the next interval.
- */
 export const WORKER_VIEW_CATALOG_EVENTS = ["component.installed"] as const;
 
 // why: the events after which a gateway reads a worker's baselines again at once (ADR 0061 §6): they change what `baseline.list` answers.
@@ -44,9 +31,6 @@ export const WORKER_VIEW_UPDATE_EVENTS = ["daemon.update-started", "daemon.updat
 type Output<Name extends keyof typeof OPERATIONS> = z.infer<(typeof OPERATIONS)[Name]["output"]>;
 type WorkerView = z.infer<typeof workerViewSchema>;
 
-/** The answers a view is built from. `catalog` and `config` are optional because a gateway's
- * per-event refresh re-reads only status and devices; a field left out stays as it was.
- * `devices` is optional because a starting worker is not asked for them. */
 export interface WorkerReads {
   readonly status: Output<"status.get">;
   readonly devices?: Output<"list.get">;

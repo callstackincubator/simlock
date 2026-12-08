@@ -1,4 +1,4 @@
-import { parseOrientation } from "../../contract/index.js";
+import { parseOrientation } from "../../contract/grammar/index.js";
 import { commandArgs, requiredPositional, UsageError } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";

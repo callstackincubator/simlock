@@ -2,11 +2,11 @@ import type { IpcConnection } from "../ports/link/index.js";
 import {
   fromWireError,
   isSimlockError,
-  PUSH_SCHEMAS,
   SimlockError,
   type AnySimlockError,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
+import { PUSH_SCHEMAS } from "../contract/relay/index.js";
+import { type Role } from "../contract/index.js";
 import {
   mapLegacyProtocolMismatch,
   normalizeProtocolVersion,

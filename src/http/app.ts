@@ -5,7 +5,8 @@ import { etag } from "hono/etag";
 import type { SessionOutcome } from "../ports/link/index.js";
 
 import type { Identity } from "../auth/index.js";
-import { eventsPageQuery, usageWindow } from "../contract/index.js";
+import { eventsPageQuery } from "../contract/events-page/index.js";
+import { usageWindow } from "../contract/grammar/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { registerLeaseRequestRoutes } from "./app-lease-request-routes.js";
 import { registerLeaseRoutes } from "./app-lease-routes.js";

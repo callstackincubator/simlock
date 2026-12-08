@@ -7,7 +7,7 @@ import {
   holderOf,
   isExpiring,
   workerOfLease,
-} from "../../../src/contract/inbox";
+} from "../../../src/contract/inbox/index";
 import { defined } from "./defined";
 import { type ConsoleEvent, textField, workerIdOf } from "./events";
 import { agentKind, shortHolder, type AgentKind } from "./holder";

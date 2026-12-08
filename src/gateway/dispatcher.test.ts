@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import {

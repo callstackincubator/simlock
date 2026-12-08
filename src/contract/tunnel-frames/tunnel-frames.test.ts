@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeTunnelFrame, encodeTunnelFrame, TUNNEL_TAG } from "./index.js";
+import { decodeTunnelFrame, encodeTunnelFrame, TUNNEL_TAG } from "./tunnel-frames.js";
 
+// why: pure frame coding with many cases.
 describe("the tunnel frame codec", () => {
   it("encodes [tag][conn u32 big-endian][payload], decodes it from a view that does not start at byte 0, and answers undefined for fewer than 5 bytes", () => {
     expect([...encodeTunnelFrame(TUNNEL_TAG.data, 0x01020304, "hi")]).toEqual([

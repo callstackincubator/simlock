@@ -9,12 +9,8 @@ import {
   type LeaseRenewal,
   type Reconnect,
 } from "../../lease-policy/index.js";
-import {
-  ERROR_TABLE,
-  isSimlockError,
-  LEASE_LOST_EXIT_CODE,
-  RUN_ID_PATTERN,
-} from "../../contract/index.js";
+import { ERROR_TABLE, isSimlockError, LEASE_LOST_EXIT_CODE } from "../../contract/errors/index.js";
+import { RUN_ID_PATTERN } from "../../contract/index.js";
 import type { LeaseGrant, SimlockAdminClient } from "../../admin/index.js";
 import type { DeviceClass, Role } from "../../contract/index.js";
 import { checkedFarmOrigin, connectDaemonClient } from "../connect.js";

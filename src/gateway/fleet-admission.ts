@@ -3,8 +3,8 @@ import {
   admissionDeniedError,
   admissionFailedError,
   leaseEndedError,
-  type Platform,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
+import { type Platform } from "../contract/index.js";
 import {
   type DeviceRequest,
   type LeaseRequestFailure,
