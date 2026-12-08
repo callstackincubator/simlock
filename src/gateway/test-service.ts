@@ -8,6 +8,7 @@ import {
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { GatewayService } from "./service.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 
@@ -60,7 +61,7 @@ export function fleet(
     authenticate: async (credential, workerId) =>
       options.authenticate?.(credential, workerId) ?? "accept",
     clock,
-    ...(options.uplinkSession === undefined ? {} : { uplinkSession: options.uplinkSession }),
+    uplinkSession: options.uplinkSession ?? gatewayUplinkSession,
     ...(options.realConnect === true || options.uplinkSession !== undefined
       ? {}
       : {
