@@ -57,6 +57,7 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim them in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
+- **The overrides file is undocumented:** if Apple ignores it, the readback grants `full`.
 - **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
 - **A screen stream can freeze after a reboot under its lease:** reopen the Screen tab.

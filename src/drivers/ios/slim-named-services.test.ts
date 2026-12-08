@@ -380,5 +380,11 @@ describe("IosSimctlDriver slimTurnsOff", () => {
       });
       expect(driver.slimTurnsOff(row.needs), JSON.stringify(row)).toBe(row.turnsOff);
     }
+    const unconfigured = await createSlimDriver(
+      new ScriptedProcessRunner([]),
+      new FaultyFilesystem(),
+      undefined,
+    );
+    expect(unconfigured.slimTurnsOff(["push"]), "a driver built with no slim options").toBe(false);
   });
 });
