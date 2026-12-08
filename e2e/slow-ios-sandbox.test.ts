@@ -32,7 +32,6 @@ import {
   withDaemon,
   withHttpDaemon,
   withSharedDaemon,
-  type Agent,
   type SharedTestEnv,
 } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
@@ -393,7 +392,7 @@ describe.skipIf(
 const SHARED_SERVICE_RESULTS = { pasteboard: "refused" } as const;
 
 interface Side {
-  readonly agent: Agent;
+  readonly handover: string;
   readonly data: string;
   readonly leaseId: string;
   readonly probe: string;
@@ -446,7 +445,7 @@ describe.skipIf(
     const udid = body.device.driverDeviceId;
     const data = join(deviceSet, udid, "data");
     return {
-      agent: await makeAgent(env, name, { token: { id: `handover-${name}`, secret } }),
+      handover: secret,
       data,
       leaseId: body.lease.id,
       probe: await installProbe(join(home, "probe"), data),
@@ -493,6 +492,18 @@ describe.skipIf(
     }
     await Promise.all(scratch.map((path) => rm(path, { force: true, recursive: true })));
   }, 600_000);
+
+  // why: first, while no agent holds lease A; the cleanup after the agent-device test releases it.
+  it(
+    "a pasteboard value written in lease A's simulator is not read in lease B's, as the website page states",
+    { timeout: 300_000 },
+    async () => {
+      const written = `lease-a-${randomUUID()}`;
+      await ask(a, "pb-write", written);
+      const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
+      expect({ pasteboard }).toEqual(SHARED_SERVICE_RESULTS);
+    },
+  );
 
   it(
     "an app in lease A's simulator is refused the worker's home, lease B's simulator data and lease folder, an unopened loopback port and a Mac program, and reaches its own data, a port its lease opened with reverse and its lease folder; agent-device opens, snapshots and taps through its XCTest runner",
@@ -590,21 +601,14 @@ describe.skipIf(
       }
 
       // why: agent-device falls back to its XCTest path under the sandbox, and its test runner is the one program of the worker's the profile lets run.
-      ok(await a.agent.run(["open", "com.apple.Preferences"], { timeout: 330_000 }));
-      ok(await a.agent.run(["snapshot"], FIRST_SNAPSHOT));
-      ok(await a.agent.run(["click", "100", "300"]));
+      // why: made here, not with the lease: the agent cleanup after each test disconnects every agent, which releases the lease it holds.
+      const agent = await makeAgent(env, "sandbox-a", {
+        token: { id: "handover-sandbox-a", secret: a.handover },
+      });
+      ok(await agent.run(["open", "com.apple.Preferences"], { timeout: 330_000 }));
+      ok(await agent.run(["snapshot"], FIRST_SNAPSHOT));
+      ok(await agent.run(["click", "100", "300"]));
       expect((await listLeases(env)).map((row) => row.id)).toContain(a.leaseId);
-    },
-  );
-
-  it(
-    "a pasteboard value written in lease A's simulator is not read in lease B's, as the website page states",
-    { timeout: 300_000 },
-    async () => {
-      const written = `lease-a-${randomUUID()}`;
-      await ask(a, "pb-write", written);
-      const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
-      expect({ pasteboard }).toEqual(SHARED_SERVICE_RESULTS);
     },
   );
 });
