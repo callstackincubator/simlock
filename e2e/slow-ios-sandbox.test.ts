@@ -324,11 +324,13 @@ describe.skipIf(
         const leaseId = (lease.json as { lease: { id: string } }).lease.id;
 
         // why: a folder cannot be uploaded, so the fixture app is packed as an .ipa; the photo is a 1x1 PNG.
+        // An .ipa holds the app under `Payload/`, which `--keepParent` keeps: without it simctl
+        // finds no bundle ID.
         const payload = join(clientHome, "Payload");
         await mkdir(payload, { recursive: true });
         await cp(IOS.app, join(payload, "App.app"), { recursive: true });
         const ipa = join(clientHome, "App.ipa");
-        await execFileAsync("ditto", ["-c", "-k", "--sequesterRsrc", payload, ipa]);
+        await execFileAsync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", payload, ipa]);
         const photo = join(clientHome, "photo.png");
         await writeFile(
           photo,
