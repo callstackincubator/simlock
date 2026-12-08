@@ -167,6 +167,15 @@ already defines; leasing does not change.
 Hooks are function-valued properties, not methods, so the host can call
 them without binding `this`.
 
+`MountDeps` is all the host hands a module's `mount`, and it has three
+fields. `dispatch` is the daemon's own dispatcher, called in process.
+`sessionOf(identity, extra?)` builds the dispatch session for the identity
+the host passed to the handler, with the identity's name, `via`, `scope` and
+sign-out URL, and `extra.onRequestAdmitted` for a lease request. `readError(error)`
+reads a refusal as every transport does and answers its `code` and
+`message`. A module that dispatches as its caller or reads a refusal uses
+these two, and imports no `http` or `daemon` file.
+
 A module's HTTP routes sit under its name. `mount` returns only a handler;
 the host serves it at `/v1/<name>` and `/v1/<name>/*`. A module cannot pick
 a route that clashes with another module's or with a core route: the

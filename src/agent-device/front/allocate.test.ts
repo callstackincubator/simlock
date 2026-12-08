@@ -9,6 +9,7 @@ import { allocate } from "./allocate.js";
 import type { FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { classifyError } from "../../daemon/error-code.js";
+import { moduleMountDeps } from "../../http/module-mount.js";
 
 const agent: Identity = tokenIdentity("tok_a");
 const leaseId = "00000000000000000000000000000001";
@@ -37,9 +38,8 @@ function setUp() {
   }) as unknown as HttpDispatch;
   const link = { value: { forward: vi.fn(), status: vi.fn() } as Record<string, unknown> };
   const context = {
-    classifyError,
     clock,
-    dispatch,
+    ...moduleMountDeps(dispatch, classifyError),
     link: link.value,
     logger: new NoopLogger(),
     map,

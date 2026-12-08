@@ -1,5 +1,4 @@
 import { findCatalogModel } from "../../core/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
 import type { Identity } from "../../auth/index.js";
 import { failure, refusal, type FrontReply } from "../shared/replies.js";
 import { validDeviceKey } from "../shared/release-scope.js";
@@ -183,7 +182,7 @@ async function namesLeasedModel(check: Check, leased: TokenDevice, name: string)
     const { platforms } = await check.context.dispatch(
       "catalog.get",
       { platform: leased.platform },
-      buildHttpSession(check.identity),
+      check.context.sessionOf(check.identity),
     );
     const entry = platforms.find((candidate) => candidate.platform === leased.platform);
     const listed = entry === undefined ? undefined : findCatalogModel(entry, name);

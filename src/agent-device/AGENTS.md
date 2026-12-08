@@ -7,6 +7,7 @@ Does: runs two agent-device daemons per worker (the simulator daemon over Simloc
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
+- The edge imports nothing from `http` or the daemon: it dispatches and reads errors through `MountDeps`.
 - The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
 - Front map, renewals, release scopes and idle-ended set live in memory only.
 
