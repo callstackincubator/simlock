@@ -1,6 +1,6 @@
 import { type DeviceRecord } from "../driver-api/index.js";
 import { type LeaseRecord } from "../core/index.js";
-import { MAX_INPUT_MESSAGE_BYTES } from "../driver-api/io/index.js";
+import { MAX_INPUT_MESSAGE_BYTES } from "../driver-api/io/input/index.js";
 import {
   channelSocket,
   type ModuleEndedLease,

@@ -1,4 +1,4 @@
-import { ScreenUnavailableError } from "../../../driver-api/io/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/screen/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessHandle } from "../../../ports/process/index.js";
 import type { TcpStream } from "../../../ports/tcp/index.js";

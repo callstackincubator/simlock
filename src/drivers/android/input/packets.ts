@@ -1,4 +1,4 @@
-import type { InputMessage } from "../../../driver-api/io/index.js";
+import type { InputMessage } from "../../../driver-api/io/input/index.js";
 import type { ScreenSize } from "./display-size.js";
 
 // why: scrcpy's control message types and Android's MotionEvent actions, as the server reads them
