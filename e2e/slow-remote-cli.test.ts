@@ -104,7 +104,7 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
     it(
-      "a folder put with links keeps every accepted link inside the folder on the real volume, and refuses a link that takes the name of another entry as the volume reads it",
+      "a folder put with links keeps every accepted link inside the folder on the real volume, and refuses a link that takes the name of another entry as the volume reads it, and a link target the volume refuses as too long",
       { timeout: 600_000 },
       async () => {
         const { env, port } = await withHttpDaemon((httpPort) => ({
@@ -146,7 +146,6 @@ describe.skipIf(process.platform !== "darwin")(
             { linkname: "d/up", name: "chain", type: "symlink" },
             { linkname: "missing/".repeat(20), name: "dangling", type: "symlink" },
           ]);
-          const composed = "\u00e9".repeat(127);
           const refused = await Promise.all([
             // why: a case-insensitive volume reads `Dir` and `dir` as one name.
             putTar("case", [
@@ -158,10 +157,8 @@ describe.skipIf(process.platform !== "darwin")(
               { content: "x", name: "\u00e9/f" },
               { linkname: "t", name: "e\u0301", type: "symlink" },
             ]),
-            putTar("long", [
-              { content: "x", name: `${composed}/f` },
-              { linkname: "t", name: composed.normalize("NFD"), type: "symlink" },
-            ]),
+            // why: a target over the volume's own limit is refused by `symlink` itself.
+            putTar("target", [{ linkname: "missing/".repeat(200), name: "far", type: "symlink" }]),
           ]);
 
           expect(accepted.status).toBe(201);
@@ -173,7 +170,7 @@ describe.skipIf(process.platform !== "darwin")(
             expect((await lstat(join(folder, link))).isSymbolicLink(), link).toBe(true);
             expect(await realpath(join(folder, link)), link).toBe(join(inside, "t"));
           }
-          expect((await readlink(join(folder, "dangling"))).length).toBe(8 * 200);
+          expect(await readlink(join(folder, "dangling"))).toBe("missing/".repeat(20));
           expect(await readdir(join(env.dataDirectory, "lease-files", lease_folder ?? ""))).toEqual(
             ["links"],
           );
