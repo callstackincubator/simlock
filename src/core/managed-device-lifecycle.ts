@@ -160,6 +160,32 @@ export class ManagedDeviceLifecycle {
     return { claim: claimed.claim, device };
   }
 
+  /**
+   * why: Names a ready device after a lease's label under the `boot` claim the caller took, with
+   * no boot, and keeps the claim for the handoff. A rename that fails is reported in `failure`:
+   * the device is still granted. `undefined` when the device is no longer a ready, unleased one.
+   */
+  async nameForLease(
+    target: VirtualDevice,
+    claim: DeviceOperationClaim,
+    label: string,
+  ): Promise<{ readonly handoff: ReadyDeviceHandoff; readonly failure?: unknown } | undefined> {
+    const claimed = await this.#claim(target, ["ready"], "boot", claim);
+    if (claimed === undefined) {
+      await this.#release(claim);
+      return undefined;
+    }
+    const handoff = { claim: claimed.claim, device: claimed.device };
+    const name = this.catalog.get(claimed.device.spec.platform).nameForLease;
+    if (name === undefined) return { handoff };
+    try {
+      await name(toDriverDevice(claimed.device), label);
+    } catch (failure: unknown) {
+      return { handoff, failure };
+    }
+    return { handoff };
+  }
+
   /** Makes a provisioned device ready while retaining its claim for lease handoff. */
   async readyProvisionedForLease(
     target: VirtualDevice,

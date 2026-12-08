@@ -676,6 +676,7 @@ describe("LeaseAcquisitionCoordinator", () => {
       lifecycle: (lifecycle: ManagedDeviceLifecycle) => ({
         bootForLease: (...args) => lifecycle.bootForLease(...args),
         rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+        nameForLease: (...args) => lifecycle.nameForLease(...args),
         dispose: (...args) => {
           // why: an eviction is the waiter's own device work, so this is where a real one spends
           // the seconds its `timeoutMs` covers. The clock moves here to land the armed deadline

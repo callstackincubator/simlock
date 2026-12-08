@@ -42,6 +42,8 @@ export interface AcquisitionPlannerInput {
   readonly rebootReady?: boolean | undefined;
   /** why: a driver that cannot tell from the record that a ready device is alive has it confirmed under a `boot` claim before the grant, with no restart. */
   readonly confirmReady?: boolean | undefined;
+  /** why: a labelled lease on a driver that names its device by the label has a ready device named under a `boot` claim before the grant, with no restart. */
+  readonly nameReady?: boolean | undefined;
   readonly classOf?: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
@@ -86,6 +88,11 @@ export type AcquisitionPlan =
     }
   | {
       readonly kind: "confirm-ready";
+      readonly claim: DeviceOperationClaim;
+      readonly device: VirtualDevice;
+    }
+  | {
+      readonly kind: "name-ready";
       readonly claim: DeviceOperationClaim;
       readonly device: VirtualDevice;
     }
@@ -177,12 +184,15 @@ export class AcquisitionPlanner {
   #planReady(input: AcquisitionPlannerInput, ready: DeviceRecord): AcquisitionPlan {
     if (ready.physical) return { device: ready, kind: "grant-ready" };
     const reboot = input.rebootReady === true;
-    if (!reboot && input.confirmReady !== true) return { device: ready, kind: "grant-ready" };
+    const confirm = input.confirmReady === true;
+    const name = input.nameReady === true;
+    if (!reboot && !confirm && !name) return { device: ready, kind: "grant-ready" };
     // why: a reboot boots a device as a new one does, so the pause that stops new devices stops it; a confirmation starts nothing.
     if (reboot && this.capacity.newDevicesPaused()) return blocked(input.noWait, "memory-pressure");
     const claim = this.claims.tryClaim(ready.id, "boot", input.owner);
     if (claim === undefined) return blocked(input.noWait, "waiting-for-device");
-    return { claim, device: ready, kind: reboot ? "reboot-ready" : "confirm-ready" };
+    if (reboot) return { claim, device: ready, kind: "reboot-ready" };
+    return { claim, device: ready, kind: confirm ? "confirm-ready" : "name-ready" };
   }
 
   #isOnItsWay(device: VirtualDevice, serves: (device: DeviceRecord) => boolean): boolean {
