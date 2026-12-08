@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { SLIM_FEATURE_NAMES } from "../contract/slim-features/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, seedSlimDevice, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: lease.request with needs", () => {
@@ -181,5 +183,51 @@ describe("Dispatcher: lease.request with needs", () => {
       session({ principal: "tok_d" }),
     );
     expect(fromFull.device, "full baseline").toMatchObject({ mode: "full", needs });
+  });
+});
+
+describe("Dispatcher: a lease.request's needs is checked before anything is resolved", () => {
+  it("a client's needs is refused with BAD_REQUEST and the reason, and a non-list with the type's own refusal", async () => {
+    const ask = {
+      mode: "slim",
+      model: "iPhone 17 Pro",
+      needs: ["push"],
+      osVersion: "26.5",
+      platform: "ios",
+    } as const;
+    const attempt = async (input: unknown) => {
+      const built = await buildDispatcher({ driverOptions: { slimmableOsVersions: ["26.5"] } });
+      return built.dispatcher.dispatch("lease.request", input as never, session()).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    };
+
+    expect(await attempt(ask)).toBeUndefined();
+    const known = `known: ${SLIM_FEATURE_NAMES.join(", ")}`;
+    const refusals: readonly [string, unknown, string][] = [
+      ["none named", { ...ask, needs: [] }, "needs names 1 to 32 features"],
+      [
+        "too many",
+        { ...ask, needs: Array.from({ length: 33 }, () => "push") },
+        "needs names 1 to 32 features",
+      ],
+      ["capitalised", { ...ask, needs: ["Push"] }, `needs: "Push" is not a slim feature; ${known}`],
+      [
+        "no such feature",
+        { ...ask, needs: ["location"] },
+        `needs: "location" is not a slim feature; ${known}`,
+      ],
+      ["twice", { ...ask, needs: ["push", "push"] }, 'needs names "push" twice'],
+    ];
+    for (const [label, input, message] of refusals) {
+      const error = await attempt(input);
+      expect(classifyError(error), label).toBe("BAD_REQUEST");
+      expect((error as Error).message, label).toContain(message);
+    }
+
+    const notAList = await attempt({ ...ask, needs: "push" });
+    expect(classifyError(notAList), "not a list").toBe("BAD_REQUEST");
+    expect((notAList as Error).message, "not a list").toContain("expected array");
   });
 });
