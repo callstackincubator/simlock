@@ -4,8 +4,8 @@ import type {
   ProcessResult,
   ProcessRunner,
   ProcessRunOptions,
-  ScriptedProcessExpectation,
 } from "../../ports/process/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { basename, dirname, join } from "node:path";
 import {

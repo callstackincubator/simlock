@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BadDeviceRequestError, KeptCategoriesError } from "../../core/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { SLIM_CATEGORIES, slimSignature, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import {
   createSlimDriver,

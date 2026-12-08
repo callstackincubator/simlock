@@ -2,12 +2,12 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi, describe } from "vitest";
 import { DriverCrashError } from "../../core/index.js";
 import {
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
   type ProcessHandle,
 } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";

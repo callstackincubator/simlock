@@ -7,7 +7,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import {
   bootScript,

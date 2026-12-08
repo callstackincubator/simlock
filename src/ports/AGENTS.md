@@ -22,7 +22,7 @@ Does: one interface per external API, each with a Node adapter and a fake.
 
 Families:
 
-- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) is the one other entry.
+- `src/ports/` holds one directory per family: `clock`, `filesystem`, `host`, `http`, `ids`, `keys`, `link`, `logging`, `process`, `service`, `stats`, `storage`, `supervision`, `tcp`, `websocket`, `ws-uplink`. Each has an index file, the only file another family or module imports, and its tests and files sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it. `http/testing.ts` (`FakeWebhookPoster`) and `process/testing.ts` (`ScriptedProcessRunner`, `ScriptedProcessExpectation`) are the two other entries: only a test, a `test-*.ts` helper or another testing entry imports one, and the index holds no fake of the runner.
 - A file imports a file of another family through that family's index, never its internal file (the dependency rules fail it; `src/lint-rules.test.ts` holds the case).
 
 Lazy loading:

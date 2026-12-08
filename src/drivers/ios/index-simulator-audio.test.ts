@@ -1,5 +1,6 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { type ProcessResult, ScriptedProcessRunner } from "../../ports/process/index.js";
+import { type ProcessResult } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { promiseState } from "../../test-support/promise-state.js";

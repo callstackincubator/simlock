@@ -11,10 +11,10 @@ import {
   ExecOutputDeliveryStalledError,
   NodeProcessRunner,
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type ProcessRunner,
   type StreamingProcessHandle,
 } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";

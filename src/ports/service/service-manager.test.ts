@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem } from "../filesystem/index.js";
 import {
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
 } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 import {
   LaunchdServiceManager,
   productionServiceManager,

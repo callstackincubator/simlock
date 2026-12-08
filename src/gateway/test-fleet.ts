@@ -4,11 +4,8 @@ import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
 import type { MaxPerRequester } from "../core/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import {
-  ScriptedProcessRunner,
-  type ProcessResult,
-  type ProcessRunOptions,
-} from "../ports/process/index.js";
+import { type ProcessResult, type ProcessRunOptions } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";

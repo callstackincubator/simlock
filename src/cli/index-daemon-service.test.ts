@@ -15,7 +15,8 @@ import {
   TaskSchedulerServiceManager,
 } from "../ports/service/index.js";
 import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
-import { ScriptedProcessRunner, type ProcessResult } from "../ports/process/index.js";
+import { type ProcessResult } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { SimlockError } from "../contract/index.js";

@@ -1,12 +1,11 @@
 import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { type ProcessHandle, type ProcessResult } from "../../ports/process/index.js";
 import {
-  type ProcessHandle,
-  type ProcessResult,
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";

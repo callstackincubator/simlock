@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { createDriver } from "./test-index.js";
 import { plantJailFiles, platformCalls, startSandboxed, udid } from "./test-jail.js";
 import { deviceRoot } from "./test-slim.js";
