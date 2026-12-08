@@ -59,7 +59,6 @@
     "src/driver-api/io": ["src/contract/grammar"],
     "src/drivers/android/screen": [
       "src/contract/grammar",
-      "src/contract/slim-features",
       "src/driver-api",
       "src/driver-api/io",
       "src/drivers/android",
