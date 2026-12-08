@@ -386,6 +386,12 @@ describe.skipIf(process.platform !== "darwin")(
           pushLabels.filter((label) => disabled.has(label)),
           "a label of the needed push feature is still disabled",
         ).toEqual([]);
+        const others = labelsFor(SLIM_CATEGORIES).filter((label) => !pushLabels.includes(label));
+        expect(others.length, "slim turns off labels besides push").toBeGreaterThan(0);
+        expect(
+          others.filter((label) => !disabled.has(label)),
+          "a label outside the needed push feature is not disabled",
+        ).toEqual([]);
         await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
       },
     );

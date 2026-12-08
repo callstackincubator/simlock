@@ -52,7 +52,7 @@ full --needs push            nothing is off anyway                              
 The 27 features are `push`, `storekit`, `app-store`, `universal-links`, `spotlight`, `files-recents`, `siri`, `icloud`, `keychain-sync`, `contacts`, `calendar`, `reminders`, `mail`, `photos`, `health`, `homekit`, `imessage`, `widgets`, `wallet`, `maps`, `weather`, `news`, `game-center`, `find-my`, `mdm`, `app-clips` and `screen-time`.
 
 - `--needs` takes one to 32 feature names, none twice. A name that is no feature is a `BAD_REQUEST` that lists the known ones.
-- Any lease may name needs: `full`, Android, a slim baseline, an iOS older than 18.5 and a physical device are granted as they are. The grant's `device.needs` lists them, except for a physical device, which reports none.
+- Any lease may name needs: `full`, Android, a full baseline, an iOS older than 18.5 and a physical device are granted as they are; a slim baseline lease keeps the needed services running like any slim lease. The grant's `device.needs` lists them, except for a physical device, which reports none.
 - On a slim simulator the worker keeps the services of those features running and turns the rest off. A need wins over `exclude`, and `--needs` can go with `--except`.
 - A warm simulator is granted as it is when it already runs the services. It is shut down and booted again only when the worker turns one of them off, so that lease takes a little longer.
 - A needed service that is not running after the boot fails that boot. The lease is tried again once, then fails with `PROVISION_FAILED`.
