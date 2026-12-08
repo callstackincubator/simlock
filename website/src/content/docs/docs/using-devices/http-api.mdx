@@ -154,7 +154,14 @@ data: {"exitCode":0}
 - **Leave the device out.** Simlock adds it: the UDID for `simctl` (where the subcommand takes one), `-s <serial>` for `adb`, `--device <UDID>` for `devicectl`. Naming the lease's own device is accepted, except on a physical Android phone, which refuses any option before the subcommand.
 - **Paths are on the worker.** The command runs in the lease's folder, so a relative path names a file you uploaded: `{"tool":"adb","args":["push","fixture.bin","/data/local/tmp/fixture.bin"]}`. See [Copy files to and from a device](/simlock/docs/using-devices/copy-files). [agent-device](/simlock/docs/using-devices/agent-device) uploads apps for you.
 - **Input.** `stdin` in the body is sent once, at most 8,388,608 characters. Or name a stored file in `stdinFile`: the command reads its bytes, up to 2 GiB, then sees end of input. Through a gateway, the file must be on the lease's worker. There is no terminal: interactive commands, such as a bare `adb shell`, are refused.
-- **Output is text**, decoded as UTF-8. Binary output, such as a screenshot on stdout, is corrupted: write it to a file and download it.
+- **Text by default.** Chunks are decoded as UTF-8, so a byte that is not valid UTF-8 comes back as U+FFFD. For binary output, such as a screenshot on stdout, add `"output": "bytes"` to the body. Each `output` event then carries the chunk as base64, with `"encoding": "base64"`, and decodes to the bytes the command wrote:
+
+  ```text
+  event: output
+  data: {"chunk":"iVBORw0KGgo=","stream":"stdout","encoding":"base64"}
+  ```
+
+  `"output": "text"` or no `output` gives text and no `encoding`; any other value is refused with `400 BAD_REQUEST`.
 - **Time limit.** A command that runs over 10 minutes is stopped, and the stream ends with an `error` event `EXEC_TIMEOUT`. Disconnecting does not stop the command.
 - **Environment.** The command gets `PATH`, `HOME`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG`, every `LC_*`, `TERM`, `DEVELOPER_DIR`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `ANDROID_USER_HOME`, `ANDROID_AVD_HOME`, `ANDROID_PREFS_ROOT`, `ANDROID_SDK_HOME` and `JAVA_HOME`, plus what it needs to reach the device. Other variables of the daemon are not passed, but that does not make them secret: the command runs as the same user.
 - **Refused before anything runs**, with `422 PASSTHROUGH_REFUSED`: a command that names another device (`booted`, another UDID, `adb -s emulator-5556`, `-e`, `-d`, `-t`), every command `simlock simctl` and `simlock adb` refuse ([the list](/simlock/docs/using-devices/run-commands#commands-simlock-refuses)), `simctl` on an Android lease, and `adb` on an iOS one.
@@ -211,7 +218,7 @@ Send the same calls to the gateway, with a token made on the gateway. The gatewa
 
 ## Build your own tunnel client
 
-[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; anyone else gets `404`. A plain `GET` gets `426`.
+[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; a viewer token gets `403`, and any other caller gets `404`. A plain `GET` gets `426`.
 
 Each message is one binary frame: a tag byte, a 4-byte big-endian connection number, and a payload, at most 65541 bytes in all. A longer frame is refused with `BAD_REQUEST`, and the socket closes with 4003.
 

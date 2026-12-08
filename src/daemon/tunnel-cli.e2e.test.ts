@@ -15,7 +15,7 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 

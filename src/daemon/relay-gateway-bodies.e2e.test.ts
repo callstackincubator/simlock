@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
 import { linkPair, TYPE } from "../link/testing.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
 import type { StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
@@ -184,7 +184,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       { model: "Pixel-A", noWait: true, platform: "android" },
       agent(),
     );
-    const output: string[] = [];
+    const output: (string | Uint8Array)[] = [];
 
     const exec = gateway.dispatch(
       "device.exec",

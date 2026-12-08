@@ -8,7 +8,7 @@ import {
   relayHeaderPairs,
   type AnySimlockError,
 } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";
 import { isUplinkLost, liveClient, type WorkerDirectory } from "./fleet-ports.js";

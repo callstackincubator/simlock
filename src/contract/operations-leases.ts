@@ -174,6 +174,8 @@ export const deviceExec = defineOperation({
       args: z.array(z.string()),
       stdin: z.string().max(EXEC_STDIN_MAX_LENGTH).optional(),
       stdinFile: z.string().regex(LEASE_FILE_NAME_PATTERN).optional(),
+      /** why: ADR 0108: `"bytes"` makes each `output` push carry the child's raw bytes as base64; absent is `"text"`, UTF-8 as before. */
+      output: z.enum(["text", "bytes"]).optional(),
       /**
        * why: Who this command is being run *for* -- the requester the lease is attributed to (ADR
        * 0003 §4), not the connection's principal. Read **only on an admin session**, where it
@@ -231,7 +233,7 @@ export const deviceExec = defineOperation({
  */
 export const leaseList = defineOperation({
   name: "lease.list",
-  role: "agent",
+  role: "any",
   effect: "read",
   input: z.object({}),
   output: z.object({ leases: z.array(statusLeaseSchema) }),
@@ -240,7 +242,7 @@ export const leaseList = defineOperation({
 // why: no `authorize` hook -- the handler answers `UNKNOWN_LEASE` for a lease the caller does not own, as `lease.list` hides it (ADR 0044 §3), so "not yours" and "not there" look the same.
 export const leaseGet = defineOperation({
   name: "lease.get",
-  role: "agent",
+  role: "any",
   effect: "read",
   input: z.object({ leaseId: z.string() }),
   output: z.object({ lease: statusLeaseSchema }),

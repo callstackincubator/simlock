@@ -27,7 +27,7 @@
 //               definition or test-*) in a directory with an index.ts, with no `why:` comment in
 //               the 3 lines (or the comment block) above the first `describe(`
 //
-// and in `src/contract/*.ts` (not tests) an added `z.string()` with no `.max(`, `.length(`,
+// and in `src/contract/**/*.ts` (not tests) an added `z.string()` with no `.max(`, `.length(`,
 // `.regex(`, `.uuid(` or `.datetime(` on its chain, a `z.array(` with no `.max(` or `.length(`,
 // or any `z.record(` fails (always-in-scope 8), unless a `why:` comment sits right above it or
 // its whole top-level declaration moved verbatim (whitespace, comments and trailing commas aside)
@@ -88,7 +88,7 @@ const TEST_FILE = /\.test\.tsx?$/;
 const TIMING_FILE = /\.timing\.test\.tsx?$/;
 const PIN_FILE = /\.pin\.test\.tsx?$/;
 const SLOW_LANE = /^e2e\/slow-/;
-const CONTRACT_FILE = /^src\/contract\/[^/]+\.ts$/;
+const CONTRACT_FILE = /^src\/contract\/(?:[^/]+\/)*[^/]+\.ts$/;
 const HELPER_FILE = /(?:^|\/)(?:testing|test-[^/]*)\.ts$/;
 const CLOCK = /\b(?:Date\.now|performance\.now|process\.hrtime)\b/;
 const BOUND = /\.toBe(?:Less|Greater)Than/;

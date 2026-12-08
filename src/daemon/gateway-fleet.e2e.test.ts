@@ -50,7 +50,7 @@ import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index
 import { SystemClock } from "../ports/clock/index.js";
 import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";
@@ -469,7 +469,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     expect(grant.lease.worker?.label).toBe("worker-b");
     expect(grant.lease.id.startsWith(`${grant.lease.worker?.id}.`)).toBe(true);
 
-    const chunks: string[] = [];
+    const chunks: (string | Uint8Array)[] = [];
     const result = await gateway.dispatch(
       "device.exec",
       { args: [], leaseId: grant.lease.id, tool: "adb" },

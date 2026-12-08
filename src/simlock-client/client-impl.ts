@@ -225,9 +225,28 @@ class SimlockClientImpl {
     return this.#call("driver.passthrough", input);
   }
 
-  async exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  exec(
+    input: ExecInput & { readonly output: "bytes" },
+    options?: ExecOptions<Uint8Array>,
+  ): Promise<ExecOutput>;
+  exec(input: ExecInput & { readonly output?: "text" }, options?: ExecOptions): Promise<ExecOutput>;
+  exec(input: ExecInput, options?: ExecOptions<string | Uint8Array>): Promise<ExecOutput>;
+  async exec(
+    input: ExecInput,
+    options: ExecOptions<string | Uint8Array> = {},
+  ): Promise<ExecOutput> {
+    const onChunk = options.onOutput;
     const payload = await this.#callRaw("device.exec", this.#parseInput("device.exec", input), {
-      onOutput: options.onOutput,
+      // why: a bytes call is handed bytes even by a peer that sent text (a gateway's older relay path): the text's UTF-8 bytes.
+      onOutput:
+        onChunk === undefined
+          ? undefined
+          : (chunk) =>
+              onChunk(
+                input.output === "bytes" && typeof chunk.chunk === "string"
+                  ? { chunk: new TextEncoder().encode(chunk.chunk), stream: chunk.stream }
+                  : chunk,
+              ),
       onStarted: options.onStarted,
     });
     return this.#parseOutput("device.exec", payload);

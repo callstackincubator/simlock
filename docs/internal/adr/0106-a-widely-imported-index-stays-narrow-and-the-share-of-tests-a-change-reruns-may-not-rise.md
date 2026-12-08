@@ -1,6 +1,6 @@
 # 0106. A widely imported index stays narrow, and the share of tests a change reruns may not rise
 
-- **Status:** Accepted
+- **Status:** Accepted; §3 and §5 narrowed by 0111
 - **Date:** 2026-12-06
 - **Issue:** [#2147](https://github.com/callstackincubator/simlock/issues/2147)
 - **Depends on:** [ADR 0018](0018-leasing-is-one-module-and-every-module-is-entered-through-its-index.md)
