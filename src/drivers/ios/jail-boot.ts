@@ -187,28 +187,39 @@ export class JailBoot {
    */
   async inspect(
     running: readonly { readonly udid: string; readonly runtimeId: string }[],
-  ): Promise<ReadonlyMap<string, boolean>> {
+  ): Promise<{ readonly verdicts: ReadonlyMap<string, boolean>; readonly rebooted: string[] }> {
     const verdicts = new Map<string, boolean>();
-    if (running.length === 0) return verdicts;
+    const rebooted: string[] = [];
+    if (running.length === 0) return { rebooted, verdicts };
     const catalog = await this.#options.simctl.loadCatalog();
     for (const { runtimeId, udid } of running) {
-      const verdict = await this.#verdict(udid, catalog, runtimeId).catch(() => undefined);
+      const verdict = await this.#verdict(udid, catalog, runtimeId, rebooted).catch(
+        () => undefined,
+      );
       if (verdict !== undefined) verdicts.set(udid, verdict);
     }
-    return verdicts;
+    return { rebooted, verdicts };
   }
 
   async #verdict(
     udid: string,
     catalog: SimctlCatalog,
     runtimeId: string,
+    rebooted: string[],
   ): Promise<boolean | undefined> {
     const root = catalog.runtimes.find((runtime) => runtime.identifier === runtimeId)?.runtimeRoot;
     if (root === undefined) return undefined;
     const program = await this.#options.filesystem.realpath(join(root, "sbin", "launchd_sim"));
-    const outcome = (await this.#check(udid, program))?.outcome;
-    if (outcome?.kind !== "finished") return undefined;
-    if (outcome.result.code === 0) return true;
+    const checked = await this.#check(udid, program);
+    if (checked?.outcome.kind !== "finished") return undefined;
+    const outcome = checked.outcome;
+    if (outcome.result.code === 0) {
+      // why: ADR 0103 §3 (X4): a root with another pid than the last boot recorded is a boot simlock did not make; the new pid is the simulator's identity from here on, and a first sight after a restart is no reboot, since no tunnel survives a restart.
+      const known = this.#roots.get(udid);
+      this.#roots.set(udid, checked.root);
+      if (known !== undefined && known !== checked.root) rebooted.push(udid);
+      return true;
+    }
     return outcome.result.code === 1 ? false : undefined;
   }
 

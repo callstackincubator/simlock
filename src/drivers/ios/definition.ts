@@ -36,7 +36,7 @@ export interface IosDriverConfig {
   readonly sandbox: {
     /** why: ADR 0103 §1: a worker sandboxes every simulator it leases only when its operator turns this on. */
     readonly enabled: boolean;
-    /** why: the loopback ports a sandboxed simulator may reach once a lease's `reverse` opens one (ADR 0103 §3). */
+    /** why: the loopback ports a sandboxed simulator may reach once a lease's `reverse` opens one (ADR 0103 §6). */
     readonly reversePorts: readonly number[];
   };
 }
@@ -45,7 +45,7 @@ const DEFAULT_REVERSE_PORTS = [3000, 4200, 5173, 8080, 8081, 8097, 19000, 19001,
 const MAX_REVERSE_PORTS = 100;
 const MAX_PORT = 65_535;
 
-/** why: ADR 0103 §3: the ports are whole numbers the profile text is built from, so nothing else may reach it; a repeat is kept once. */
+/** why: ADR 0103 §6: the ports are whole numbers the profile text is built from, so nothing else may reach it; a repeat is kept once. */
 const reversePorts: Validator = (value, path) => {
   const expected = `at most ${String(MAX_REVERSE_PORTS)} whole numbers from 1 to ${String(MAX_PORT)}`;
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVERSE_PORTS) {

@@ -48,7 +48,7 @@ Physical, passthrough, screen:
 
 Tunnels (`device-tcp.ts`):
 
-- A simulator has no network of its own: its sockets are the worker's. A listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`, checked on every connection.
+- A simulator has no network of its own: its sockets are the worker's. Unsandboxed, a listener is the lease's only when a word of its process's environment is exactly `SIMULATOR_UDID=<the lease's UDID>`; sandboxed, ADR 0103.
 - `reverse` listens on the device port itself on both loopbacks, and is refused `TUNNEL_PORT_IN_USE` when anything answers on either, a wildcard listener included.
 - No rule sits on a simulator: `sweep` does nothing, and a `reverse`'s `close` sets `holdsDeviceRule: false`, so a lease end with an aborted signal runs it.
 

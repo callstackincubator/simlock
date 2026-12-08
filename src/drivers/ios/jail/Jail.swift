@@ -50,6 +50,63 @@ func jailMkdtemp(_ template: UnsafeMutablePointer<CChar>?) -> UnsafeMutablePoint
   return mkdtemp(template)
 }
 
+// why: the worker appends `<n> grant <class> <token>` and `<n> release <class>` lines to the
+// simulator's `grants` file and reads `ack` to learn how far this library got. Only the root
+// `launchd_sim` can use a token (it is bound to that process), so only it runs this. Every line is
+// consumed whatever its result, so a line that fails (a token bound to an older `launchd_sim`)
+// stops nothing after it; a boot simlock did not make keeps the file, so its old lines are
+// consumed again here.
+func applyGrants(_ text: String, applied: inout Int, handles: inout [String: Int64]) -> Bool {
+  var progressed = false
+  for line in text.split(separator: "\n") {
+    let parts = line.split(separator: " ", maxSplits: 3)
+    guard parts.count >= 3, let number = Int(parts[0]), number > applied else { continue }
+    let name = String(parts[2])
+    if let old = handles.removeValue(forKey: name) { _ = sandbox_extension_release(old) }
+    if parts[1] == "grant", parts.count == 4 {
+      let handle = sandbox_extension_consume(String(parts[3]))
+      if handle > 0 { handles[name] = handle }
+    }
+    applied = number
+    progressed = true
+  }
+  return progressed
+}
+
+// why: a link planted at `ack` is not followed, so this library never writes where the link points.
+func acknowledge(_ folder: String, _ number: Int) {
+  let file = open(folder + "/ack", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644)
+  guard file >= 0 else { return }
+  let bytes = Array("\(number)\n".utf8)
+  _ = write(file, bytes, bytes.count)
+  close(file)
+}
+
+var grantsFolder = ""
+
+func watchGrants() {
+  var applied = 0
+  var handles: [String: Int64] = [:]
+  while true {
+    if let bytes = readFile(grantsFolder + "/grants", limit: 1 << 20),
+      applyGrants(String(decoding: bytes, as: UTF8.self), applied: &applied, handles: &handles)
+    {
+      acknowledge(grantsFolder, applied)
+    }
+    usleep(100_000)
+  }
+}
+
+func startGrantsWatcher(_ folder: String) {
+  grantsFolder = folder
+  var thread: pthread_t?
+  let created = pthread_create(&thread, nil, { _ in
+    watchGrants()
+    return nil
+  }, nil)
+  if created == 0, let thread { pthread_detach(thread) }
+}
+
 typealias Check = @convention(c) () -> Int32
 typealias SelfCheck = @convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32
 typealias MakeTemp = @convention(c) (UnsafeMutablePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
@@ -73,10 +130,9 @@ let interposeMakeTemp: (MakeTemp, MakeTemp) = (jailMkdtemp, mkdtemp)
 let enterJail: @convention(c) () -> Void = {
   guard getenv("SIMLOCK_JAIL_DIR") != nil else { return }
   if sandbox_check(getpid(), nil, 0) == 1 { return }
-  if let folder = jailFolder() { jailToken = readFile(folder + "/token", limit: 6) }
-  guard let folder = jailFolder(), let bytes = readFile(folder + "/profile", limit: 1 << 20) else {
-    _exit(78)
-  }
+  guard let folder = jailFolder() else { _exit(78) }
+  jailToken = readFile(folder + "/token", limit: 6)
+  guard let bytes = readFile(folder + "/profile", limit: 1 << 20) else { _exit(78) }
   let count = bytes.count
   let applied = bytes.withUnsafeBufferPointer { buffer in
     var profile = simlock_jail_profile(
@@ -85,4 +141,5 @@ let enterJail: @convention(c) () -> Void = {
   }
   guard applied == 0 else { _exit(78) }
   _sandbox_enter_notify_libxpc()
+  startGrantsWatcher(folder)
 }

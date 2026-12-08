@@ -1,4 +1,4 @@
-/** why: ADR 0103 §3: one allow and deny-unless-granted pair per listed port is appended last, because the loopback rules must come after every path rule and a port list cannot pass as one `NAME=VALUE`; the ports are whole numbers the config checked, so nothing else reaches the text. */
+/** why: ADR 0103 §6: one allow and deny-unless-granted pair per listed port is appended last, because the loopback rules must come after every path rule and a port list cannot pass as one `NAME=VALUE`; the ports are whole numbers the config checked, so nothing else reaches the text. */
 export function profileText(base: string, udid: string, ports: readonly number[]): string {
   const pairs = ports.map(
     (port) =>

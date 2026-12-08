@@ -62,6 +62,7 @@ import {
 } from "./device-set-leftovers.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
+import { JailGrants } from "./jail-grants.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
 import { IosPhysicalHandler } from "./physical.js";
@@ -151,6 +152,7 @@ export class IosSimctlDriver implements Driver {
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
   readonly #jailBoot: JailBoot | undefined;
+  readonly #jailGrants: JailGrants | undefined;
   readonly #simlockHome: string;
 
   private constructor(
@@ -219,6 +221,7 @@ export class IosSimctlDriver implements Driver {
     this.#fullBootTimeoutMs = options.config?.full?.bootTimeoutMs ?? DEFAULT_FULL_BOOT_TIMEOUT_MS;
     this.#config = options.config;
     this.#jailBoot = this.#jailBootFor(options, deviceRoot);
+    this.#jailGrants = this.#jailGrantsFor(options);
     this.#simlockHome = options.simlockHome;
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
@@ -267,7 +270,18 @@ export class IosSimctlDriver implements Driver {
     );
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
-    this.deviceTcp = createIosDeviceTcpFor(options);
+    this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
+  }
+
+  /** why: ADR 0103 §6: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
+  #sandboxTunnelsFor(options: IosSimctlDriverOptions) {
+    const sandbox = options.config?.sandbox;
+    if (this.#jailGrants === undefined || sandbox === undefined) return undefined;
+    return {
+      grants: this.#jailGrants,
+      reversePorts: sandbox.reversePorts,
+      rootPid: (udid: string) => this.#jailBoot?.rootPid(udid),
+    };
   }
 
   /** why: a settle judges its copy from the process table; a driver given none offers no `settleSeed`, so core never asks it. */
@@ -275,6 +289,18 @@ export class IosSimctlDriver implements Driver {
     if (processTable === undefined) return;
     this.settleSeed = (sourceId, settleOptions) =>
       this.#seeds.settleSeed(processTable, sourceId, settleOptions);
+  }
+
+  #jailGrantsFor(options: IosSimctlDriverOptions): JailGrants | undefined {
+    if (this.#jailBoot === undefined || options.jail === undefined) return undefined;
+    return new JailGrants({
+      clock: options.clock,
+      filesystem: options.filesystem,
+      jailDirectory: options.jail.directory,
+      jailRoot: join(options.simlockHome, "jail"),
+      processRunner: options.processRunner,
+      rootPid: (udid) => this.#jailBoot?.rootPid(udid),
+    });
   }
 
   #jailBootFor(options: IosSimctlDriverOptions, deviceRoot: string): JailBoot | undefined {
@@ -357,7 +383,9 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    return new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    await driver.#releaseLeftoverGrants();
+    return driver;
   }
 
   get deviceRoot(): string {
@@ -470,10 +498,35 @@ export class IosSimctlDriver implements Driver {
       options.purpose === "prepare",
       jailed?.environment,
     );
-    if (jailed !== undefined) await this.#verifyJailed(data.udid, jailed);
+    await this.#afterJailedBoot(data.udid, jailed, options.purpose);
     await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  /** why: a crash leaves port grants whose tunnels no daemon holds any more (ADR 0103 §6). */
+  async #releaseLeftoverGrants(): Promise<void> {
+    await this.#jailGrants?.releaseLeftovers();
+  }
+
+  /** why: the tunnels a lease holds open outlive its simulator's boot, so the grants come back after the boot; a grant the library does not apply costs that tunnel its port and is logged, not the boot. */
+  async #regrant(udid: string): Promise<void> {
+    for (const { port, error } of (await this.#jailGrants?.reissue(udid)) ?? []) {
+      this.#logger?.warn(
+        `could not grant port ${String(port)} of the open tunnels of ${udid} again: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  /** why: a sandboxed boot is checked at once, and only a recovery boot gives its tunnels their grants back: a preparation boot has none open. */
+  async #afterJailedBoot(
+    udid: string,
+    jailed: JailedBoot | undefined,
+    purpose: "prepare" | "recover",
+  ): Promise<void> {
+    if (jailed === undefined) return;
+    await this.#verifyJailed(udid, jailed);
+    if (purpose === "recover") await this.#regrant(udid);
   }
 
   /** why: a simulator the sandbox did not take is shut down before the boot fails, so no booted simulator is left without it (ADR 0103 §2). */
@@ -620,9 +673,11 @@ export class IosSimctlDriver implements Driver {
               ),
             )
           ).flat();
-    const verdicts =
-      (await this.#jailBoot?.inspect(parsed.filter((device) => device.runState === "running"))) ??
-      new Map<string, boolean>();
+    const inspected = await this.#jailBoot?.inspect(
+      parsed.filter((device) => device.runState === "running"),
+    );
+    const verdicts = inspected?.verdicts ?? new Map<string, boolean>();
+    for (const rebooted of inspected?.rebooted ?? []) await this.#regrant(rebooted);
     const devices: ObservedDevice[] = await Promise.all(
       parsed.map(async (device) => {
         const mark = await this.#marks.readMark(device.udid);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { type VirtualDriverDevice } from "../../core/index.js";
+import { DeviceTcpError, type VirtualDriverDevice } from "../../core/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   FakeTcpPeer,
   FakeTcpListenerFactory,
@@ -15,12 +16,17 @@ import {
   ProcessSpawnError,
   type ProcessRunner,
 } from "../../ports/process/index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { createIosDeviceTcp } from "./device-tcp.js";
+import { JailGrants } from "./jail-grants.js";
 
 const UDID = "5A1E4B7C-0000-4000-8000-00000000AAAA";
 const OTHER_UDID = "5A1E4B7C-0000-4000-8000-00000000BBBB";
 const PORT = 9100;
+const JAIL_DIRECTORY = "/pkg/dist/jail";
+const JAIL_FOLDER = `/home/.simlock/jail/${UDID}`;
+const ROOT_PID = 500;
 
 const simulator: VirtualDriverDevice = {
   address: UDID,
@@ -51,18 +57,39 @@ const ok = (stdout: string): ProcessResult => ({ code: 0, stderr: "", stdout });
 class MachineRunner implements ProcessRunner {
   lookup: ProcessResult | Error | "hangs" = { code: 1, stderr: "", stdout: "" };
   readonly environments = new Map<number, string>();
+  readonly issued: (readonly string[])[] = [];
+  issue: ProcessResult = { code: 0, stderr: "", stdout: "TOKEN1\n" };
+  // why: `lsof -nP -a -iTCP:<port> -Fpn`, which names the sockets of one connection, and `ps -axo pid=,ppid=`, which names every process's parent.
+  peerLookup: ProcessResult | Error = { code: 1, stderr: "", stdout: "" };
+  readonly parents = new Map<number, number>();
+  parentTable: ProcessResult | undefined;
 
   async run(command: string, args: readonly string[]): Promise<ProcessResult> {
-    if (command === "lsof") {
-      if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
-      if (this.lookup instanceof Error) throw this.lookup;
-      return this.lookup;
+    if (command === `${JAIL_DIRECTORY}/simlock-jail`) {
+      this.issued.push(args);
+      return this.issue;
+    }
+    if (command === "lsof") return await this.#lsof(args);
+    if (args[0] === "-axo") {
+      if (this.parentTable !== undefined) return this.parentTable;
+      const lines = [...this.parents].map(([pid, ppid]) => `${String(pid)} ${String(ppid)}`);
+      return ok(`${lines.join("\n")}\n`);
     }
     const pid = Number(args.at(-1));
     const environment = this.environments.get(pid);
     return environment === undefined
       ? { code: 1, stderr: "", stdout: "" }
       : ok(`PID TT STAT TIME COMMAND\n${String(pid)} ?? S 0:00.01 ${environment}\n`);
+  }
+
+  async #lsof(args: readonly string[]): Promise<ProcessResult> {
+    if (args.includes("-a")) {
+      if (this.peerLookup instanceof Error) throw this.peerLookup;
+      return this.peerLookup;
+    }
+    if (this.lookup === "hangs") return await new Promise<ProcessResult>(() => undefined);
+    if (this.lookup instanceof Error) throw this.lookup;
+    return this.lookup;
   }
 
   spawn(): never {
@@ -103,15 +130,40 @@ function setup(
   connector: FakeTcpStreamConnector = new FakeTcpStreamConnector(),
   listeners: FakeTcpListenerFactory = new FakeTcpListenerFactory(),
   probe: FakeTcpProbe = new FakeTcpProbe(),
+  sandboxPorts?: readonly number[],
 ) {
   const runner = new MachineRunner();
   const clock = new FakeClock();
-  const deviceTcp = createIosDeviceTcp({ clock, connector, listeners, probe, runner });
+  const filesystem = new MemoryFilesystem();
+  const root: { pid: number | undefined } = { pid: ROOT_PID };
+  const sandbox =
+    sandboxPorts === undefined
+      ? undefined
+      : {
+          grants: new JailGrants({
+            clock,
+            filesystem,
+            jailDirectory: JAIL_DIRECTORY,
+            jailRoot: "/home/.simlock/jail",
+            processRunner: runner,
+            rootPid: () => root.pid,
+          }),
+          reversePorts: sandboxPorts,
+          rootPid: () => root.pid,
+        };
+  const deviceTcp = createIosDeviceTcp({
+    clock,
+    connector,
+    listeners,
+    probe,
+    runner,
+    ...(sandbox === undefined ? {} : { sandbox }),
+  });
   const signal = new AbortController().signal;
   const connect = () => deviceTcp.connect(simulator, PORT, signal);
   const dialled = (): readonly LoopbackHost[] => connector.connections.map(({ host }) => host);
   const reverse = () => deviceTcp.reverse(simulator, PORT, signal);
-  return { clock, connect, deviceTcp, connector, dialled, reverse, runner };
+  return { clock, connect, deviceTcp, connector, dialled, filesystem, reverse, root, runner };
 }
 
 const environmentOf = (udid: string) =>
@@ -348,6 +400,396 @@ describe("iOS deviceTcp reverse", () => {
       message: `reverse ${String(PORT)}: listen EACCES`,
     });
     expect(failing.listeners.map(({ closed }) => closed)).toEqual([true]);
+  });
+});
+
+const GRANT_CLASS = `com.simlock.loopback.${UDID}.${String(PORT)}`;
+
+// why: the jail library in the simulator, which reads the grants file and writes the number of the last line it applied to `ack`.
+async function acknowledge(filesystem: MemoryFilesystem): Promise<void> {
+  const lines = (await filesystem.readFile(`${JAIL_FOLDER}/grants`)).split("\n").filter(Boolean);
+  await filesystem.writeFileAtomic(`${JAIL_FOLDER}/ack`, `${String(lines.length)}\n`);
+}
+
+async function grantsOf(filesystem: MemoryFilesystem): Promise<string> {
+  return await filesystem.readFile(`${JAIL_FOLDER}/grants`).catch(() => "");
+}
+
+// why: steps the fake clock one poll at a time until the grant line is appended, as the library would see it.
+async function untilGranted(
+  clock: FakeClock,
+  filesystem: MemoryFilesystem,
+  lines: number,
+): Promise<void> {
+  for (let step = 0; step < 40; step++) {
+    if ((await grantsOf(filesystem)).split("\n").filter(Boolean).length >= lines) return;
+    await settle();
+    clock.advance(100);
+  }
+}
+
+// why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
+describe.skipIf(process.platform === "win32")("iOS deviceTcp sandboxed reverse", () => {
+  it("opens a listed port after the jail acknowledges its grant, and releases it on close", async () => {
+    const listeners = new FakeTcpListenerFactory();
+    const { clock, filesystem, reverse, runner } = setup(
+      new FakeTcpStreamConnector(),
+      listeners,
+      new FakeTcpProbe(),
+      [PORT, 9200],
+    );
+    await filesystem.mkdirp(JAIL_FOLDER);
+    await filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+
+    const started = clock.now();
+    const opening = reverse();
+    await untilGranted(clock, filesystem, 1);
+    expect(runner.issued).toEqual([["issue", "generic", GRANT_CLASS, String(ROOT_PID)]]);
+    expect(await grantsOf(filesystem)).toBe(`1 grant ${GRANT_CLASS} TOKEN1\n`);
+    expect(listeners.listeners).toEqual([]);
+
+    while (clock.now() < started + 1_900) {
+      await settle();
+      clock.advance(100);
+    }
+    expect(listeners.listeners).toEqual([]);
+    await acknowledge(filesystem);
+    clock.advance(100);
+    const tunnel = await opening;
+    expect(listeners.listeners.map(({ address, port }) => `${address}:${String(port)}`)).toEqual([
+      `127.0.0.1:${String(PORT)}`,
+      `::1:${String(PORT)}`,
+    ]);
+
+    const closing = tunnel.close();
+    await untilGranted(clock, filesystem, 2);
+    await closing;
+    expect(await grantsOf(filesystem)).toBe(
+      `1 grant ${GRANT_CLASS} TOKEN1\n2 release ${GRANT_CLASS}\n`,
+    );
+  });
+
+  it("refuses a port the sandbox cannot open with its code, and leaves nothing listening", async () => {
+    const message = (list: string) =>
+      `reverse ${String(PORT)}: this worker's sandbox opens only the ports in ios.sandbox.reversePorts (${list})`;
+    const late = `reverse ${String(PORT)}: the sandbox did not open the port within 2 s`;
+    const released = `1 grant ${GRANT_CLASS} TOKEN1\n2 release ${GRANT_CLASS}\n`;
+    const cases: {
+      readonly name: string;
+      readonly ports: readonly number[];
+      readonly arrange?: (
+        world: ReturnType<typeof setup>,
+        probe: FakeTcpProbe,
+        listeners: FakeTcpListenerFactory,
+      ) => Promise<void>;
+      readonly code: string;
+      readonly text: string;
+      readonly grants: string;
+      readonly waitsTwoSeconds?: true;
+    }[] = [
+      {
+        code: "TUNNEL_PORT_NOT_ALLOWED",
+        grants: "",
+        name: "an unlisted port",
+        ports: [9200, 9300],
+        text: message("9200, 9300"),
+      },
+      {
+        code: "TUNNEL_PORT_NOT_ALLOWED",
+        grants: "",
+        name: "an empty list",
+        ports: [],
+        text: message(""),
+      },
+      {
+        code: "TUNNEL_FAILED",
+        grants: released,
+        name: "an acknowledgement that never comes",
+        ports: [PORT],
+        text: late,
+        waitsTwoSeconds: true,
+      },
+      {
+        arrange: async ({ filesystem }) => {
+          await filesystem.writeFileAtomic(`${JAIL_FOLDER}/ack`, "0\n");
+        },
+        code: "TUNNEL_FAILED",
+        grants: released,
+        name: "an acknowledgement of an older line",
+        ports: [PORT],
+        text: late,
+      },
+      {
+        arrange: async ({ filesystem }) => {
+          await filesystem.writeFileAtomic(`${JAIL_FOLDER}/elsewhere`, "1\n");
+          filesystem.defineSymlink(`${JAIL_FOLDER}/ack`, `${JAIL_FOLDER}/elsewhere`);
+        },
+        code: "TUNNEL_FAILED",
+        grants: released,
+        name: "an acknowledgement file that is a link",
+        ports: [PORT],
+        text: late,
+      },
+      {
+        arrange: async ({ runner }) => {
+          runner.issue = { code: 70, stderr: "simlock-jail: cannot issue x: 1\n", stdout: "" };
+        },
+        code: "TUNNEL_FAILED",
+        grants: "",
+        name: "a token the jail cannot issue",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: the sandbox could not issue the grant: simlock-jail: cannot issue x: 1`,
+      },
+      {
+        arrange: async (_world, probe) => {
+          probe.startListening(PORT);
+        },
+        code: "TUNNEL_PORT_IN_USE",
+        grants: "",
+        name: "a listed port something already listens on",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: port ${String(PORT)} is already in use on the worker; pick another port`,
+      },
+      {
+        arrange: async ({ filesystem }, _probe, listeners) => {
+          await filesystem.writeFileAtomic(`${JAIL_FOLDER}/ack`, "1\n");
+          listeners.busy.add(PORT);
+        },
+        code: "TUNNEL_PORT_IN_USE",
+        grants: released,
+        name: "a listed port another process binds after the grant",
+        ports: [PORT],
+        text: `reverse ${String(PORT)}: port ${String(PORT)} is already in use on the worker; pick another port`,
+      },
+    ];
+    for (const row of cases) {
+      const listeners = new FakeTcpListenerFactory();
+      const probe = new FakeTcpProbe();
+      const world = setup(new FakeTcpStreamConnector(), listeners, probe, row.ports);
+      await world.filesystem.mkdirp(JAIL_FOLDER);
+      await world.filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+      await row.arrange?.(world, probe, listeners);
+      const started = world.clock.now();
+      const refused = world.reverse().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await advanceUntil(world.clock, refused, { withinMs: 4_000, stepMs: 100 });
+      if (row.waitsTwoSeconds === true) {
+        expect(world.clock.now() - started, row.name).toBeGreaterThanOrEqual(2_000);
+        expect(world.clock.now() - started, row.name).toBeLessThanOrEqual(2_200);
+      }
+      const error = await refused;
+      expect(error, row.name).toBeInstanceOf(DeviceTcpError);
+      expect(
+        { code: (error as DeviceTcpError).code, text: (error as Error).message },
+        row.name,
+      ).toEqual({
+        code: row.code,
+        text: row.text,
+      });
+      expect(await grantsOf(world.filesystem), row.name).toBe(row.grants);
+      expect(listeners.listeners, row.name).toEqual([]);
+    }
+  });
+
+  it("keeps a port open to the simulator while one tunnel holds it, whichever other tunnel of that port is refused by its listen, times out waiting for the jail, or closes while another waits", async () => {
+    const listeners = new FakeTcpListenerFactory();
+    const world = setup(new FakeTcpStreamConnector(), listeners, new FakeTcpProbe(), [PORT]);
+    const first = await openSandboxedTunnel(world);
+    const attempt = () =>
+      world.reverse().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    listeners.busy.add(PORT);
+    const refused = attempt();
+    await untilGranted(world.clock, world.filesystem, 2);
+    await acknowledge(world.filesystem);
+    world.clock.advance(100);
+    expect(await refused).toMatchObject({ code: "TUNNEL_PORT_IN_USE" });
+
+    const unacknowledged = attempt();
+    await untilGranted(world.clock, world.filesystem, 3);
+    await advanceUntil(world.clock, unacknowledged, { withinMs: 4_000, stepMs: 100 });
+    expect(await unacknowledged).toMatchObject({ code: "TUNNEL_FAILED" });
+    const grants = `1 grant ${GRANT_CLASS} TOKEN1\n2 grant ${GRANT_CLASS} TOKEN1\n3 grant ${GRANT_CLASS} TOKEN1\n`;
+    expect(await grantsOf(world.filesystem)).toBe(grants);
+
+    listeners.busy.delete(PORT);
+    const waiting = world.reverse();
+    await untilGranted(world.clock, world.filesystem, 4);
+    const closing = first.close();
+    await closing;
+    expect(await grantsOf(world.filesystem)).toBe(`${grants}4 grant ${GRANT_CLASS} TOKEN1\n`);
+    await acknowledge(world.filesystem);
+    world.clock.advance(100);
+    const last = await waiting;
+
+    await last.close();
+    expect(await grantsOf(world.filesystem)).toBe(
+      `${grants}4 grant ${GRANT_CLASS} TOKEN1\n5 release ${GRANT_CLASS}\n`,
+    );
+  });
+
+  it("appends no grant on a worker without the sandbox", async () => {
+    const { filesystem, reverse, runner } = setup();
+    await reverse();
+    expect(runner.issued).toEqual([]);
+    expect(await grantsOf(filesystem)).toBe("");
+  });
+});
+
+async function openSandboxedTunnel(world: ReturnType<typeof setup>) {
+  await world.filesystem.mkdirp(JAIL_FOLDER);
+  await world.filesystem.writeFileAtomic(`${JAIL_FOLDER}/grants`, "");
+  const opening = world.reverse();
+  await untilGranted(world.clock, world.filesystem, 1);
+  await acknowledge(world.filesystem);
+  world.clock.advance(100);
+  return await opening;
+}
+
+// why: what `lsof -nP -a -iTCP:<port> -Fpn` printed for one connection: the client's socket and the worker's own end of it.
+function connectionOf(clientPid: number, address: string, port: number): ProcessResult {
+  const shown = address === "::1" ? "[::1]" : address;
+  return ok(
+    [
+      `p${String(clientPid)}`,
+      "f9",
+      `n${shown}:${String(port)}->${shown}:${String(PORT)}`,
+      "p999",
+      "f12",
+      `n${shown}:${String(PORT)}->${shown}:${String(port)}`,
+      "",
+    ].join("\n"),
+  );
+}
+
+// why: the sandbox is macOS-only (ADR 0103): Windows never runs a sandboxed driver, and these fixtures name POSIX paths a Windows host reads differently.
+describe.skipIf(process.platform === "win32")("iOS deviceTcp sandboxed connections", () => {
+  it("hands a reverse connection on only from a process under the lease's root launchd_sim", async () => {
+    const simulatorTree: [number, number][] = [
+      [ROOT_PID, 1],
+      [501, ROOT_PID],
+      [700, 501],
+      [600, 1],
+      [800, 600],
+      [900, 1],
+      [999, 1],
+    ];
+    const cases: {
+      readonly name: string;
+      readonly handed: boolean;
+      readonly address?: "127.0.0.1" | "::1";
+      readonly peer?: boolean;
+      readonly lookup?: ProcessResult | Error;
+      readonly client?: number;
+      readonly parentTable?: ProcessResult;
+      readonly rootKnown?: false;
+    }[] = [
+      { client: 700, handed: true, name: "an app of the lease" },
+      { address: "::1", client: 700, handed: true, name: "an app of the lease on ::1" },
+      {
+        client: 800,
+        handed: false,
+        name: "an app of another simulator, or under a decoy launchd_sim naming the lease's folder",
+      },
+      { client: 900, handed: false, name: "a worker process" },
+      {
+        handed: false,
+        lookup: { code: 1, stderr: "", stdout: "" },
+        name: "a peer that exited before lsof",
+      },
+      {
+        handed: false,
+        lookup: {
+          ...connectionOf(700, "127.0.0.1", 50_001),
+          code: 2,
+          stderr: "lsof: failed\n",
+        },
+        name: "an lsof that fails",
+      },
+      { handed: false, lookup: new Error("lsof: not found"), name: "an lsof that cannot run" },
+      {
+        handed: false,
+        lookup: ok("p999\nf12\nn127.0.0.1:9100->127.0.0.1:50001\n"),
+        name: "an lsof that shows only the worker's own end",
+      },
+      {
+        client: 700,
+        handed: false,
+        name: "a ps that fails",
+        parentTable: { code: 1, stderr: "ps: failed\n", stdout: "700 501\n501 500\n500 1\n" },
+      },
+      {
+        client: 700,
+        handed: false,
+        name: "a root launchd_sim that is not known",
+        rootKnown: false,
+      },
+      { client: 700, handed: false, name: "a connection that names no peer", peer: false },
+    ];
+    for (const row of cases) {
+      const listeners = new FakeTcpListenerFactory();
+      const world = setup(new FakeTcpStreamConnector(), listeners, new FakeTcpProbe(), [PORT]);
+      world.runner.environments.set(900, environmentOf(UDID));
+      for (const [pid, ppid] of simulatorTree) world.runner.parents.set(pid, ppid);
+      const address = row.address ?? "127.0.0.1";
+      world.runner.peerLookup = row.lookup ?? connectionOf(row.client ?? 0, address, 50_001);
+      world.runner.parentTable = row.parentTable;
+      const tunnel = await openSandboxedTunnel(world);
+      if (row.rootKnown === false) world.root.pid = undefined;
+      const arrived: TcpStream[] = [];
+      tunnel.onConnection((stream) => arrived.push(stream));
+      const listener = listeners.listeners.find((candidate) => candidate.address === address);
+      const peer = listener?.connect(row.peer === false ? undefined : { address, port: 50_001 });
+      await settle();
+      expect({ closed: peer?.closed, handed: arrived.length === 1 }, row.name).toEqual({
+        closed: !row.handed,
+        handed: row.handed,
+      });
+    }
+  });
+});
+
+describe("iOS deviceTcp sandboxed forward connections", () => {
+  it("connects a forward tunnel only to a listener under the lease's root launchd_sim", async () => {
+    const cases: {
+      readonly name: string;
+      readonly pid: number;
+      readonly reaches: boolean;
+      readonly rootKnown?: false;
+    }[] = [
+      { name: "an app of the lease", pid: 700, reaches: true },
+      { name: "an app of the lease, root unknown", pid: 700, reaches: false, rootKnown: false },
+      { name: "an app of another simulator that names the lease's udid", pid: 800, reaches: false },
+      { name: "a worker process that names the lease's udid", pid: 900, reaches: false },
+    ];
+    for (const row of cases) {
+      const world = setup(undefined, undefined, undefined, [PORT]);
+      for (const [pid, ppid] of [
+        [ROOT_PID, 1],
+        [501, ROOT_PID],
+        [700, 501],
+        [600, 1],
+        [800, 600],
+        [900, 1],
+      ] as const) {
+        world.runner.parents.set(pid, ppid);
+      }
+      if (row.rootKnown === false) world.root.pid = undefined;
+      world.runner.lookup = ok(lsofOutput([row.pid, "127.0.0.1"]));
+      world.runner.environments.set(row.pid, environmentOf(UDID));
+      const reached = world.connect().then(
+        () => "connected",
+        (error: unknown) => (error as Error).message,
+      );
+      await settle();
+      expect(await reached, row.name).toBe(row.reaches ? "connected" : NOTHING);
+      expect(world.dialled(), row.name).toEqual(row.reaches ? ["127.0.0.1"] : []);
+    }
   });
 });
 

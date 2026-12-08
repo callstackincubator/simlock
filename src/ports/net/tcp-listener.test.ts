@@ -1,4 +1,4 @@
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 
 import { describe, expect, it } from "vitest";
 
@@ -70,5 +70,21 @@ describe("NodeTcpListenerFactory", () => {
     client.close();
     expect(await factory.listen(port)).toBeUndefined();
     await listener?.close();
+  });
+
+  it("names each connection's peer by the client's own address and port, on both loopbacks", async () => {
+    const factory = new NodeTcpListenerFactory();
+    for (const host of ["127.0.0.1", "::1"] as const) {
+      const listener = await factory.listen(0, host);
+      const port = listener?.port ?? 0;
+      const peer = new Promise<unknown>((resolve) =>
+        listener?.onConnection((stream) => resolve(stream.peer)),
+      );
+      const client = createConnection({ host, port });
+      await new Promise<void>((resolve) => client.once("connect", resolve));
+      expect(await peer, host).toEqual({ address: host, port: client.localPort });
+      client.destroy();
+      await listener?.close();
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { appendFile, readdir, readFile, realpath } from "node:fs/promises";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { assertPinnedAgentDevice, withDaemon } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
+import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
 
 const execFileAsync = promisify(execFile);
 const JAIL_PROGRAM = join(import.meta.dirname, "..", "dist", "jail", "simlock-jail");
@@ -21,6 +23,41 @@ async function rootLaunchd(udid: string): Promise<number> {
   const found = lines.find((line) => line.includes("launchd_sim") && line.includes(udid));
   if (found === undefined) throw new Error(`no launchd_sim found for ${udid}`);
   return Number(found.trim().split(/\s+/)[0]);
+}
+
+// why: a shutdown simlock did not make, here from the host, ends the root `launchd_sim`, and agent-device's next command boots the device again through the xcrun folder simlock put first on its PATH.
+async function bootAfterHostShutdown(
+  deviceSet: string,
+  udid: string,
+  home: string,
+  oldRoot: number,
+): Promise<number> {
+  const stateOf = async (): Promise<string> =>
+    (await simctlInSet(deviceSet, ["list", "devices"])).stdout
+      .split("\n")
+      .find((line) => line.includes(udid)) ?? "";
+  await simctlInSet(deviceSet, ["shutdown", udid]).catch(() => undefined);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if ((await stateOf()).includes("Shutdown")) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  const booted = (await stateOf()).includes("(Booted)");
+  if (!booted) {
+    // why: agent-device runs `xcrun simctl boot` through the folder simlock put first on its PATH.
+    const bootOnce = () =>
+      execFileAsync("xcrun", ["simctl", "--set", deviceSet, "boot", udid], {
+        env: { ...process.env, PATH: `${home}/jail/bin:${process.env.PATH ?? ""}` },
+      });
+    // why: under the lane's load CoreSimulator sometimes interrupts a boot ("could not bind to session"), and a second try succeeds.
+    await bootOnce()
+      .catch(() => bootOnce())
+      .catch(() => bootOnce());
+  }
+  // why: a probe spawned before the boot settles fails with a launchd spawn error.
+  await simctlInSet(deviceSet, ["bootstatus", udid]);
+  const rebooted = await rootLaunchd(udid);
+  expect(rebooted, "a new root launchd_sim after the boot").not.toBe(oldRoot);
+  return rebooted;
 }
 
 describe.skipIf(
@@ -91,6 +128,152 @@ describe.skipIf(
 
       const release = await env.cli(["release", grant.lease.id]);
       expect(release.code, `release failed: ${release.stderr}`).toBe(0);
+    },
+  );
+
+  it(
+    "a grant opens a port for a running app and a release closes it, an app cannot issue or reuse a grant, signal or exec the root launchd_sim but can kill a program that only carries its name, its launchctl reboot leaves the same root launchd_sim, and after a host shutdown agent-device's boot is sandboxed and a token bound to the old launchd_sim is skipped",
+    { timeout: 900_000 },
+    async () => {
+      await sweepStaleDeviceSets();
+      const port = 49_321;
+      const env = await withDaemon({
+        configOverrides: { ios: { sandbox: { enabled: true, reversePorts: [port] } } },
+        driver: "real",
+      });
+      const lease = await env.cli(
+        ["lease", "--platform", "ios", "--agent-id", "ios-sandbox-grants", "--detach"],
+        { timeout: 300_000 },
+      );
+      expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
+      const grant = lease.json as { device: { driverDeviceId: string }; lease: { id: string } };
+      const udid = grant.device.driverDeviceId;
+      const deviceSet = iosDeviceSet(env.home);
+      const root = await rootLaunchd(udid);
+      const server = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      try {
+        let probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
+        const ask = async (...args: string[]) =>
+          (await simctlInSet(deviceSet, ["spawn", udid, probe, ...args])).stdout.trim();
+        const folder = join(env.home, "jail", udid);
+        const loopback = `com.simlock.loopback.${udid}.${String(port)}`;
+        const acknowledged = async (line: number) => {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const text = await readFile(join(folder, "ack"), "utf8").catch(() => "");
+            if (Number(text.trim()) >= line) return;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw new Error(`the library did not acknowledge line ${String(line)}`);
+        };
+
+        expect(await ask("connect", String(port)), "a listed port before its grant").toBe(
+          "refused",
+        );
+        const token = (
+          await execFileAsync(JAIL_PROGRAM, ["issue", "generic", loopback, String(root)])
+        ).stdout.trim();
+        await appendFile(join(folder, "grants"), `1 grant ${loopback} ${token}\n`);
+        await acknowledged(1);
+        expect(await ask("connect", String(port)), "after the grant").toBe("open");
+        await appendFile(join(folder, "grants"), `2 release ${loopback}\n`);
+        await acknowledged(2);
+        expect(await ask("connect", String(port)), "after the release").toBe("refused");
+
+        expect(await ask("issue-generic", loopback), "a generic self-issue").toBe("refused");
+        expect(
+          await ask("issue-file", `com.simlock.read.${udid}`, homedir()),
+          "a file self-issue",
+        ).toBe("refused");
+        expect(
+          await ask("consume", token, String(port)),
+          "a token copied from the grants file",
+        ).toBe("refused");
+
+        for (const signal of [9, 15, 19]) {
+          expect(await ask("kill", String(root), String(signal)), `signal ${String(signal)}`).toBe(
+            "refused",
+          );
+        }
+        const program = (await output("ps", ["-o", "comm=", "-p", String(root)])).trim();
+        expect(await ask("exec", program), "an exec of launchd_sim").toBe("refused");
+        // why: kill(-1) signals every process the app may signal, the probe itself included, so its own exit is a kill and not a failure.
+        await ask("killall").catch(() => "");
+        expect(
+          (await output("ps", ["-o", "pid=", "-p", String(root)])).trim(),
+          "the root launchd_sim after kill(-1)",
+        ).toBe(String(root));
+
+        // why: the profile refuses a signal to a process by launchd's signing identifier and Apple's signature together, so an ad-hoc program that only carries the name stays killable.
+        const lookalike = await installLaunchdLookalike(probe);
+        const waiting = simctlInSet(deviceSet, ["spawn", udid, lookalike, "wait"]).catch(
+          () => undefined,
+        );
+        // why: the host's `simctl spawn` process carries the same path further along its command line, and an app may not signal it, so only the line that starts with the program is the app.
+        let lookalikePid = "";
+        for (let attempt = 0; attempt < 50 && lookalikePid === ""; attempt++) {
+          const lines = (await output("ps", ["-axo", "pid=,command="])).split("\n");
+          lookalikePid =
+            lines
+              .find((line) =>
+                line
+                  .trim()
+                  .replace(/^\d+\s+/, "")
+                  .startsWith(`${lookalike} wait`),
+              )
+              ?.trim()
+              .split(/\s+/)[0] ?? "";
+          if (lookalikePid === "") await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect(lookalikePid, "the lookalike program is running in the simulator").not.toBe("");
+        expect(await ask("kill", lookalikePid, "9"), "a kill of the lookalike").toBe("sent");
+        await waiting;
+
+        const refusal = await simctlInSet(deviceSet, [
+          "spawn",
+          udid,
+          "/bin/launchctl",
+          "reboot",
+          "system",
+        ]).then(
+          () => "accepted",
+          (error: Error & { stderr?: string }) => `${error.message}\n${error.stderr ?? ""}`,
+        );
+        expect(refusal, "the app's launchctl reboot").toContain("Operation not permitted");
+        // why: a reboot the simulator accepted late would show only after launchd_sim restarts, so the root is read again after a wait.
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        expect(
+          await rootLaunchd(udid),
+          "the root launchd_sim after the app's launchctl reboot",
+        ).toBe(root);
+        const rebooted = await bootAfterHostShutdown(deviceSet, udid, env.home, root);
+        // why: a boot clears the simulator's tmp folder, which held the probe.
+        probe = await installProbe(join(env.home, "probe"), join(deviceSet, udid, "data"));
+        const checked = await execFileAsync(JAIL_PROGRAM, ["check", String(rebooted)]).then(
+          () => 0,
+          (error: { code?: number }) => error.code ?? 1,
+        );
+        expect(checked, "simlock-jail check on the root launchd_sim agent-device booted").toBe(0);
+
+        // why: the grants file outlives a boot simlock did not make, and the token copied before it is bound to the old root, so its line fails; the line after it still applies.
+        await appendFile(join(folder, "grants"), `3 grant ${loopback} ${token}\n`);
+        await acknowledged(3);
+        expect(
+          await ask("connect", String(port)),
+          "after a token bound to the old launchd_sim",
+        ).toBe("refused");
+        const renewed = (
+          await execFileAsync(JAIL_PROGRAM, ["issue", "generic", loopback, String(rebooted)])
+        ).stdout.trim();
+        await appendFile(join(folder, "grants"), `4 grant ${loopback} ${renewed}\n`);
+        await acknowledged(4);
+        expect(await ask("connect", String(port)), "after a token for the new launchd_sim").toBe(
+          "open",
+        );
+      } finally {
+        server.close();
+        await env.cli(["release", grant.lease.id]);
+      }
     },
   );
 });
