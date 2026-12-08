@@ -52,6 +52,8 @@ const leaseRequestBaseSchema = z
     mode: z.enum(["slim", "full"]).optional(),
     // why: A plain array of plain strings, bounded by `refuseBadExcept` as the one object-level check, like `osVersion`: a bound on the field itself would be checked by the MCP SDK before the handler.
     except: z.array(z.string()).optional(),
+    // why: A plain array of plain strings, bounded by `refuseBadNeeds` as an object-level check, like `except`: a bound on the field itself would be checked by the MCP SDK before the handler.
+    needs: z.array(z.string()).optional(),
     imageTag: imageTagSchema.optional(),
     baseline: baselineNameSchema.optional(),
     physical: z.boolean().optional(),
