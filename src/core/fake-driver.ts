@@ -174,6 +174,7 @@ export class FakeDriver implements Driver {
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #slimCategories: ReadonlySet<string> | undefined;
+  readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
   readonly #failures = new Map<string, Error>();
   #hangMakeReady = false;
@@ -223,6 +224,7 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
+    this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
       options.slimCategories === undefined ? undefined : new Set(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
@@ -270,7 +272,7 @@ export class FakeDriver implements Driver {
 
   // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   slimTurnsOff(_needs: readonly string[]): boolean {
-    return false;
+    return this.#slimTurnsOff;
   }
 
   get componentFootprint(): { readonly path: string; readonly bytes: number } {
