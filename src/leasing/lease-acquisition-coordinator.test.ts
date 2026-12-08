@@ -18,6 +18,42 @@ import { businessEvent } from "../test-support/events.js";
 
 // why: drives the coordinator on its own, so a test can interleave its lifecycle, queue and clock in orders the leasing surface cannot force.
 describe("LeaseAcquisitionCoordinator", () => {
+  it("names no device that stopped being ready between the plan and the claim check, frees its claim and plans the request again", async () => {
+    const harness = await createHarness({
+      lifecycle: (lifecycle, { registry }) => ({
+        bootForLease: (...args) => lifecycle.bootForLease(...args),
+        rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+        nameForLease: async (device, ...args) => {
+          await registry.transitionDevice(
+            device.id,
+            "shutdown",
+            businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+          );
+          return lifecycle.nameForLease(device, ...args);
+        },
+        dispose: (...args) => lifecycle.dispose(...args),
+        shutdown: (...args) => lifecycle.shutdown(...args),
+        destroy: (...args) => lifecycle.destroy(...args),
+      }),
+    });
+    await seedReady(harness);
+    const before = harness.driver.calls.length;
+
+    const granted = await harness.coordinator.request(request, {
+      label: "feature-x",
+      noWait: true,
+      ownerId: "agent",
+      requesterId: "agent",
+    });
+
+    const calls = harness.driver.calls.slice(before);
+    expect(calls.filter((call) => call.operation === "nameForLease")).toEqual([]);
+    expect(calls.find((call) => call.operation === "makeReady")?.arguments[1]).toMatchObject({
+      label: "feature-x",
+    });
+    expect(granted.device.state).toBe("leased");
+  });
+
   it("prepares a warm device before granting when its driver requires it", async () => {
     const harness = await createHarness();
     const device = await seedReady(harness);
