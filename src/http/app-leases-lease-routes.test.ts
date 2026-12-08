@@ -669,6 +669,48 @@ describe("lease routes", () => {
       ]);
     });
 
+    it("streams base64 chunks marked encoding base64 for output bytes, text chunks otherwise, and refuses another value with 400 before dispatching", async () => {
+      const streamed = async (body: Record<string, unknown>, chunk: string | Uint8Array) => {
+        const { app, dispatcher } = buildHarness();
+        const responsePromise = postExec(app, { args: ["list"], tool: "simctl", ...body });
+        const call = await waitForDispatch(dispatcher, "device.exec");
+        call.session.onStarted?.();
+        const response = await responsePromise;
+        const framesPromise = readSseFrames(response, 2);
+        call.session.onOutput?.("stdout", chunk);
+        call.resolve({ exitCode: 0 });
+        const frames = await framesPromise;
+        return { frames, input: call.input };
+      };
+
+      const bytes = await streamed({ output: "bytes" }, new Uint8Array([0xff]));
+      expect(bytes.input).toEqual({
+        args: ["list"],
+        leaseId: "lse_1",
+        output: "bytes",
+        tool: "simctl",
+      });
+      expect(bytes.frames.map((frame) => frame.data)).toEqual([
+        { chunk: "/w==", encoding: "base64", stream: "stdout" },
+        { exitCode: 0 },
+      ]);
+      for (const body of [{}, { output: null }, { output: "text" }]) {
+        const text = await streamed(body, "ok");
+        expect(text.frames[0]?.data, JSON.stringify(body)).toStrictEqual({
+          chunk: "ok",
+          stream: "stdout",
+        });
+      }
+
+      const { app, dispatcher } = buildHarness();
+      const refused = await postExec(app, { args: ["list"], output: "binary", tool: "simctl" });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
+        "BAD_REQUEST",
+      );
+      expect(dispatcher.calls).toEqual([]);
+    });
+
     it("answers a failure that lands before any output with its own status, not a stream", async () => {
       // why: An SSE response cannot take back its status code, so ownership and the refusal list
       // have to be answered ahead of the stream -- 403 here, exactly as `renew`/`release` do.
