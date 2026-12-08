@@ -120,12 +120,13 @@ function sectionsOf(text: string): Map<string, string> {
 }
 
 describe("the rules text", () => {
+  const sections = sectionsOf(AGENT_INSTRUCTIONS);
+
   it("has the five sections in order, each holding its required items, and ends with the website URL", () => {
     expect(AGENT_INSTRUCTIONS.startsWith("# ")).toBe(true);
     const headings = AGENT_INSTRUCTIONS.split("\n").filter((line) => line.startsWith("## "));
     expect(headings).toEqual([...HEADINGS]);
 
-    const sections = sectionsOf(AGENT_INSTRUCTIONS);
     for (const heading of HEADINGS) {
       const body = sections.get(heading) ?? "";
       for (const required of REQUIRED[heading]) {
@@ -137,6 +138,29 @@ describe("the rules text", () => {
     expect(AGENT_INSTRUCTIONS.trimEnd().split("\n").at(-1)).toBe(
       "More: https://incubator.callstack.com/simlock/docs/introduction",
     );
+  });
+
+  // why: agent-device 0.21.42 and 0.21.43 refuse `connect proxy` with no session named
+  // ("A leased remote connection needs its session named"), whether or not other agents run.
+  it("the agent-device section has every agent name its session before it runs connect proxy, not only when other agents share the machine (#2124)", () => {
+    const body = sections.get("## agent-device") ?? "";
+    const connect = body.indexOf("`agent-device connect proxy");
+    const firstSession = body.search(/`AGENT_DEVICE_SESSION`|`--session <name>`/);
+    const sessionBullet =
+      body
+        .split("\n")
+        .find((line) => line.includes("`AGENT_DEVICE_SESSION`") || line.includes("`--session")) ??
+      "";
+
+    expect({
+      connects: connect !== -1,
+      namesSessionBeforeConnect: firstSession !== -1 && firstSession < connect,
+      sessionBulletIsConditional: /^- (When|If) /.test(sessionBullet),
+    }).toEqual({
+      connects: true,
+      namesSessionBeforeConnect: true,
+      sessionBulletIsConditional: false,
+    });
   });
 
   it.each([

@@ -211,7 +211,7 @@ Send the same calls to the gateway, with a token made on the gateway. The gatewa
 
 ## Build your own tunnel client
 
-[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; anyone else gets `404`. A plain `GET` gets `426`.
+[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; a viewer token gets `403`, and any other caller gets `404`. A plain `GET` gets `426`.
 
 Each message is one binary frame: a tag byte, a 4-byte big-endian connection number, and a payload, at most 65541 bytes in all. A longer frame is refused with `BAD_REQUEST`, and the socket closes with 4003.
 

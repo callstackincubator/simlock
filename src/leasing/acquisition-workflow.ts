@@ -257,7 +257,15 @@ export class AcquisitionWorkflow {
         this.options.drivers.get(action.device.spec.platform),
         action.device,
       );
-      await this.rebootReady(waiter, action.device, action.claim);
+      await this.rebootReady(waiter, action.device, action.claim, true);
+      return;
+    }
+    if (action.kind === "confirm-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.rebootReady(waiter, action.device, action.claim, false);
       return;
     }
     if (action.kind === "evict-running") {
@@ -395,6 +403,7 @@ export class AcquisitionWorkflow {
       requirement: waiter.requirement,
       classOf: waiter.classOf,
       rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
     });
   }
 
@@ -494,6 +503,7 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     claim: DeviceOperationClaim,
+    restart: boolean,
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
     try {
@@ -507,6 +517,7 @@ export class AcquisitionWorkflow {
         claim,
         except,
         waiter.options.label,
+        restart,
       );
       if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -518,22 +529,28 @@ export class AcquisitionWorkflow {
         "reboot",
         error,
       );
-      await this.destroyFailedBoot(waiter, device, "shutdown");
-      await this.countFailure(waiter, error);
+      const retired = await this.destroyFailedBoot(waiter, device, "shutdown");
+      // why: a confirmation that fails provisioned nothing for the request, and each failure that retires its device ends the plans, so it does not count toward `PROVISION_FAILED`; a reboot counts (ADR 0066 §3), and so does a confirmation whose device stayed `ready` (a failed registry write), which would be confirmed again forever.
+      await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
-    await this.grantHandoff(waiter, handoff, "reboot-ready");
+    await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
   }
 
-  /** why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below). */
+  /**
+   * why: a device that failed to boot is destroyed, or quarantined when the destroy fails too, before the waiter's slot is freed (see below).
+   * `false` when it was neither: `destroy` answers `undefined` for a record that is no longer in a destroyable state.
+   */
   async destroyFailedBoot(
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     state: VirtualDevice["state"],
-  ): Promise<void> {
+  ): Promise<boolean> {
     let destroyed = true;
+    let retired = false;
     try {
-      await this.options.lifecycle.destroy(device, "lease-engine", "cleanup");
+      retired =
+        (await this.options.lifecycle.destroy(device, "lease-engine", "cleanup")) !== undefined;
     } catch (destroyError: unknown) {
       this.options.outcomes.logFailure(
         "destroying a device that failed to boot failed",
@@ -554,6 +571,7 @@ export class AcquisitionWorkflow {
           device.id,
           state,
         );
+        retired = quarantined;
         if (!quarantined) {
           this.options.log.warn(
             "a device that failed to be destroyed was not quarantined: something else owns it now",
@@ -569,6 +587,21 @@ export class AcquisitionWorkflow {
           quarantineError,
         );
       }
+    }
+    return retired;
+  }
+
+  async planAgain(waiter: AcquisitionWaiter): Promise<void> {
+    const retry = await this.options.decisions.run(async () => {
+      if (waiter.state === "rejected") return false;
+      this.options.queue.markNew(waiter);
+      return true;
+    });
+    if (retry) {
+      this.#driving.delete(waiter);
+      await this.drive(waiter);
+    } else {
+      this.wakeQueue();
     }
   }
 

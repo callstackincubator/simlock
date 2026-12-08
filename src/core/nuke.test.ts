@@ -16,7 +16,7 @@ import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("Nuke", () => {
-  it("destroys every registry device and never targets a foreign device", async () => {
+  it("destroys every registry device, never targets a foreign device, and reports the seeds it deleted", async () => {
     const clock = new FakeClock(1_000);
     const eventBus = new EventBus(clock);
     const registry = await loadTestRegistry({
@@ -73,8 +73,11 @@ describe("Nuke", () => {
       }),
     });
 
-    await new Nuke({ executor: engine, registry }).run({ deleteDevices: true });
+    driver.setSources([{ id: "seed-1", kind: "seed", model: "Phone", osVersion: "1" }]);
 
+    const report = await new Nuke({ executor: engine, registry }).run({ deleteDevices: true });
+
+    expect(report.deletedSeeds).toEqual(["seed-1"]);
     expect(registry.snapshot.devices[0]?.state).toBe("deleted");
     expect(driver.calls.filter((call) => call.operation === "destroy")).toEqual([
       expect.objectContaining({ arguments: [expect.objectContaining({ deviceId: "managed" })] }),
@@ -277,7 +280,11 @@ describe("Nuke", () => {
 
     clock.advance(20);
     await release;
-    await expect(nuke).resolves.toEqual({ releasedLeaseIds: [], removedBaselines: [] });
+    await expect(nuke).resolves.toEqual({
+      releasedLeaseIds: [],
+      removedBaselines: [],
+      deletedSeeds: [],
+    });
     expect(registry.snapshot.devices).toMatchObject([{ id: grant.device.id, state: "deleted" }]);
 
     clock.advance(100);

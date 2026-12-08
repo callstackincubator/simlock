@@ -246,7 +246,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
-          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${second}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
+          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${second}). Run \`simlock nuke --delete-devices --platform ios\`: it deletes them while iOS is refused, with drivers.ios.deviceSet and ios.simulator.headless as they are, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
           path: ownRoot,
           reason: "device-set-changed",
         },
@@ -260,7 +260,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
-          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${third}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
+          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${third}). Run \`simlock nuke --delete-devices --platform ios\`: it deletes them while iOS is refused, with drivers.ios.deviceSet and ios.simulator.headless as they are, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
           path: ownRoot,
           reason: "device-set-changed",
         },

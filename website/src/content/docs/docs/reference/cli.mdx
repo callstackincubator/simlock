@@ -463,7 +463,7 @@ Only one of the four flags at a time.
 
 ## simlock events
 
-Print business events, one JSON line each. Needs the admin role. See the [events reference](/simlock/docs/reference/events).
+Print business events, one JSON line each. The local CLI uses the daemon's admin credential by default. Remote CLI access accepts an operator or viewer token. See the [events reference](/simlock/docs/reference/events).
 
 ```text
 simlock events [--follow] [--since <duration>]
@@ -630,7 +630,7 @@ simlock 0.4.0 is running
 Emergency reset: end every lease, stop the simulators and emulators Simlock started, and clear the queue. Needs the admin role. See [Free disk space and reset a machine](/simlock/docs/worker/free-disk).
 
 <Aside type="danger">
-`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
+`nuke` ends every agent's lease on this machine at once, or only those of the platform `--platform` names. With `--delete-devices` it also deletes every device Simlock manages, every seed and every baseline, of both platforms or of that one. On a worker whose iOS driver refused to start with `device-set-changed` or `invalid-device-set`, it also deletes the iOS simulators and seeds left in Simlock's own device set, and only that set: not Xcode's set, and not the sources set of `default`. A source with no record (an orphan) is left for `simlock doctor --purge-orphans`. Devices Simlock does not manage are never touched, and an enrolled physical device stays enrolled.
 </Aside>
 
 ```text
@@ -642,6 +642,8 @@ simlock nuke [--delete-devices] [--platform <ios|android>] [--yes]
 | `--delete-devices` | Also delete every device, seed and baseline Simlock manages. | Off |
 | `--platform` | Reset one platform, `ios` or `android`: end its leases, stop its devices, and make the warm pool forget its kinds; with `--delete-devices` it also deletes its devices, seeds and baselines. The other platform is left as it is. Any other value is a usage error. | Both platforms |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
+
+It prints one JSON line with four fields: `deletedDevices`, the ids of the devices it deleted; `releasedLeaseIds`, the leases it ended; `removedBaselines`, the names of the baselines it deleted; and `deletedSeeds`, the ids of the seeds it deleted. The last two stay empty without `--delete-devices`. A seed is never in `deletedDevices`, so read `deletedSeeds` to see which seeds went.
 
 A gateway refuses `nuke` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2).
 
@@ -827,19 +829,19 @@ simlock device attached [--json]
 
 ## simlock token
 
-Create, list and revoke the tokens that agents, operators and workers use to connect. Needs the admin role. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
+Create, list and revoke connection tokens. Viewers and operators can list tokens. Creating or revoking a token requires an operator token or a local admin session. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
 
 ```text
-simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]
+simlock token create --role <agent|viewer|operator|worker> [--label <text>] [--expires-in <duration>]
 simlock token list
 simlock token revoke <token-id>
 ```
 
 | Subcommand | Flag | Meaning | Default |
 | --- | --- | --- | --- |
-| `create` | `--role <agent, operator or worker>` | What the token may do. `worker` tokens let a worker join a gateway. Required. | — |
+| `create` | `--role <agent, viewer, operator or worker>` | What the token may do. `viewer` tokens read fleet state and watch screens without mutating anything. `worker` tokens let a worker join a gateway. Required. | — |
 | `create` | `--label <text>` | A name to tell the token apart in `token list`. Must not be empty. | None |
-| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent` and `operator` tokens only: a `worker` token with it is refused with `BAD_REQUEST`. | Never expires |
+| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent`, `viewer`, and `operator` tokens can expire. A `worker` token with this flag is refused with `BAD_REQUEST`. | Never expires |
 | `revoke` | `<token-id>` | The ID `token list` shows. Required. | — |
 
 Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label`, `createdAt` and, for a token made with `--expires-in`, `expiresAt` (epoch milliseconds), and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.

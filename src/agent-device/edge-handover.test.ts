@@ -85,6 +85,10 @@ const nextOpenWorks = async (rig: Rig, secret: string) => {
   expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
 };
 
+const wipeOperations = new Set(["reclaim", "shutdown", "destroy"]);
+const wipes = (rig: Rig): number =>
+  rig.driver.calls.filter((call) => wipeOperations.has(call.operation)).length;
+
 const alreadyOpen = (id: string) =>
   refusal(`refused: lease ${id} is already open in agent-device; close it first`);
 
@@ -808,9 +812,9 @@ describe("the agent-device front under a handover credential", () => {
     expect(released(waiting, 1)).toHaveLength(1);
   });
 
-  it("B12: the owner's release ends at the step bound when agent-device never answers the settle or the release, and the credential is refused after", async () => {
+  it("B12: the owner's release while agent-device never answers the settle or the release waits past the 10 s step, cuts that call and starts the reclaim at lease.endWaitMs, and the credential is refused after", async () => {
     for (const stuck of ["settle", "release"] as const) {
-      const hanging = await setUp();
+      const hanging: Rig = await setUp({ endWaitMs: 30_000 });
       const hung = await handedOver(hanging);
       const token = { token: hung.secret };
       let opening: ReturnType<typeof track<Response>> | undefined;
@@ -822,18 +826,37 @@ describe("the agent-device front under a handover credential", () => {
         await rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token);
         hanging.fake.hangNextRelease();
       }
+      const wipesBefore = wipes(hanging);
+      // why: the open's own settle is the attach's to cut when the end starts; only the end's call waits for the ceiling.
+      const cutAtStart = stuck === "settle" ? [openId(hanging, 1)] : [];
+      const cuts = () => ({
+        allocates: [...hanging.fake.abortedAllocates],
+        releases: [...hanging.fake.abortedReleases],
+      });
 
-      const ending = track(
-        hanging.daemon.dispatch(
-          "lease.release",
-          { leaseId: hung.grant.lease.id },
-          sessionFor(principals.one),
-        ),
+      await hanging.daemon.dispatch(
+        "lease.release",
+        { leaseId: hung.grant.lease.id },
+        sessionFor(principals.one),
       );
-      await expect.poll(() => opensOf(hanging, 1).length).toBeGreaterThanOrEqual(1);
-      await advance(hanging, 10_000);
+      await expect
+        .poll(() => (stuck === "settle" ? opensOf(hanging, 1) : released(hanging, 1)).length)
+        .toBe(stuck === "settle" ? 3 : 1);
+      await advance(hanging, 29_000);
+      // why: the claim is that nothing is cut, so no event can be awaited; real time lets a wrongly armed cut reach the fake before the assertion.
+      await sleep(50);
 
-      await expect.poll(() => ending.done(), { timeout: 2_000 }).toBe(true);
+      expect(cuts()).toEqual({ allocates: cutAtStart, releases: [] });
+      expect(wipes(hanging)).toBe(wipesBefore);
+      await advance(hanging, 2_000);
+      await expect
+        .poll(cuts)
+        .toEqual(
+          stuck === "settle"
+            ? { allocates: [openId(hanging, 1), openId(hanging, 1)], releases: [] }
+            : { allocates: [], releases: [openId(hanging, 1)] },
+        );
+      await expect.poll(() => wipes(hanging)).toBeGreaterThan(wipesBefore);
       expect(await leases(hanging)).toEqual([]);
       if (opening !== undefined) {
         expect((await envelopeOf(await opening.promise)).result).toBeUndefined();

@@ -25,12 +25,14 @@ import {
   describeSchemaIssues,
   OPERATIONS,
   requesterIdSchema,
+  roleAllows,
   type AuthorizeContext,
   type ComponentProgress,
   type SeedProgress,
   type Effect,
   type OperationDefinition,
   type OperationName,
+  type OperationRole,
   type Role,
   type UsageOutput,
   type leaseProgressSchema,
@@ -387,9 +389,9 @@ function checkAccess(
       ? undefined
       : scopeRefusal(operation as OperationName, input, session.scope);
   if (refusal !== undefined) throw new DispatchError("FORBIDDEN", refusal);
-  const requiredRole: Role =
+  const requiredRole: OperationRole =
     typeof definition.role === "function" ? definition.role(input) : definition.role;
-  if (!roleSatisfies(session.role, requiredRole)) {
+  if (!roleAllows(session.role, requiredRole)) {
     throw new DispatchError(
       "FORBIDDEN",
       `Operation ${operation} requires role ${requiredRole}, session is ${session.role}`,
@@ -428,10 +430,6 @@ function authorizeContext(session: DispatchSession, pipeline: DispatchPipeline):
     principal: session.principal,
     role: session.role,
   };
-}
-
-function roleSatisfies(sessionRole: Role, required: Role): boolean {
-  return sessionRole === "admin" || required === "agent";
 }
 
 function parseDispatchInput<Output>(schema: z.ZodType<Output>, value: unknown): Output {

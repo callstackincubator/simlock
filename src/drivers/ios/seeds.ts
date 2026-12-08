@@ -18,7 +18,7 @@ import type { ProcessResult } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
-import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
+import { Simctl } from "./simctl.js";
 import type { DeviceHubPreferences } from "./devicehub.js";
 import { DeviceMarks } from "./marks.js";
 import type { SlimBoot } from "./slim-boot.js";
@@ -902,11 +902,7 @@ export class Seeds {
   }
 
   async #deleteIn(udid: string, set: string | undefined): Promise<void> {
-    const args = ["delete", udid];
-    const outcome = await this.#simctl.invoke(args, COMMAND_TIMEOUT_MS, set);
-    // why: a seed deleted by hand is already gone, and its row must still be dropped.
-    if (outcome.kind === "finished" && unknownDevice(outcome.result)) return;
-    this.#simctl.checked(args, COMMAND_TIMEOUT_MS, outcome);
+    await this.#simctl.delete(udid, set);
   }
 
   async #ensureSourcesSet(): Promise<void> {

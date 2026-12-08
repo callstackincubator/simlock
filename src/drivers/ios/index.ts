@@ -483,7 +483,7 @@ export class IosSimctlDriver implements Driver {
   async destroy(device: DriverDevice): Promise<void> {
     const data = iosDriverData(device);
     await this.#simctl.bestEffortShutdown(data.udid);
-    await this.#simctl.run(["delete", data.udid], COMMAND_TIMEOUT_MS);
+    await this.#simctl.delete(data.udid);
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
@@ -649,7 +649,7 @@ export { iosRuntimeVersionFromId };
 export type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 export type { IosSimctlDriverOptions } from "./driver-options.js";
 export { supportsPersistentSlim, type SlimmedFact, type SlimSkippedFact } from "./slim-boot.js";
-export { type IosDriverConfig, iosDriverConfig } from "./definition.js";
+export { type IosDriverConfig, defaultIosDeviceRoot, iosDriverConfig } from "./definition.js";
 export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
