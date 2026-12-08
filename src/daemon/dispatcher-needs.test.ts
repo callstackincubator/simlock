@@ -325,3 +325,53 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
     expect(rejectionReason(metShutdown), "a met need's shut-down device").toBe("boot-timeout");
   });
 });
+
+describe("Dispatcher: a lease.request repeated under its idempotency key with needs", () => {
+  it("matches only when its needs are the same set, and is an IDEMPOTENCY_CONFLICT otherwise", async () => {
+    const ask = {
+      idempotencyKey: "key-1",
+      mode: "slim",
+      model: "iPhone 17 Pro",
+      osVersion: "26.5",
+      platform: "ios",
+    } as const;
+    const built = await buildDispatcher({ driverOptions: { slimmableOsVersions: ["26.5"] } });
+    const first = await built.dispatcher.dispatch(
+      "lease.request",
+      { ...ask, needs: ["push", "contacts"] },
+      session(),
+    );
+
+    const reordered = await built.dispatcher.dispatch(
+      "lease.request",
+      { ...ask, needs: ["contacts", "push"] },
+      session(),
+    );
+    expect(reordered.lease.id).toBe(first.lease.id);
+
+    for (const [label, repeat] of [
+      ["other needs", { ...ask, needs: ["push"] }],
+      ["no needs", ask],
+    ] as const) {
+      const conflict = await built.dispatcher
+        .dispatch("lease.request", repeat, session())
+        .catch((error: unknown) => error);
+      expect(classifyError(conflict), label).toBe("IDEMPOTENCY_CONFLICT");
+    }
+
+    const plain = await built.dispatcher.dispatch(
+      "lease.request",
+      { ...ask, idempotencyKey: "key-2", requesterId: "b" },
+      session(),
+    );
+    const withNeeds = await built.dispatcher
+      .dispatch(
+        "lease.request",
+        { ...ask, idempotencyKey: "key-2", needs: ["push"], requesterId: "b" },
+        session(),
+      )
+      .catch((error: unknown) => error);
+    expect(plain.lease.id).toBeDefined();
+    expect(classifyError(withNeeds), "needs added to a repeat").toBe("IDEMPOTENCY_CONFLICT");
+  });
+});
