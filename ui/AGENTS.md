@@ -13,7 +13,7 @@ Layers:
 - A screen never fetches, never reads a route, never decides what a state means. It gets a view model from a `src/state/` hook and draws it with `src/ds/` components.
 - `src/model/` has no React and no network, so every rule is a plain unit test. A rule two pages share lives there once.
 - `src/ds/` knows nothing of Simlock's data: its props are plain values. `Link` navigates through `NavigationProvider`, which `App` feeds.
-- The contract index is imported for types only: its schemas pull zod's `eval` into the bundle and break the page's Content-Security-Policy. The two values the console imports come from the families `src/contract/grammar/index.ts` and `src/contract/inbox/index.ts` (at the repo root), which import no zod at run time (ADR 0044 §3).
+- The contract index is imported for types only: its schemas pull zod's `eval` into the bundle and break the page's Content-Security-Policy. The values the console imports come from the family indexes `src/contract/grammar/index.ts` and `src/contract/inbox/index.ts` (at the repo root), which import no zod at run time (ADR 0044 §3).
 
 Session:
 
