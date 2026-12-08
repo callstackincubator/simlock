@@ -1,8 +1,7 @@
 import { type DeviceRecord, sameSpec, stableError, toDriverDevice } from "../core/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoCapacityError, ProvisionFailedError } from "./acquisition-errors.js";
-import { LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "../bus/index.js";
-import { boundFailureMessage } from "../shared/index.js";
+import { boundFailureMessage, LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "../shared/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { releaseReclaimEstimateMs } from "./acquisition-timing.js";

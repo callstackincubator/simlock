@@ -4,9 +4,7 @@
     "src/contract": 153,
     "src/core": 148
   },
-  "busyModules": {
-    "src/gateway": 7
-  },
+  "busyModules": {},
   "indexLoads": {
     "src/admin": [
       "src/contract",
@@ -19,7 +17,6 @@
       "src/shared",
       "src/simlock-client"
     ],
-    "src/bus": ["src/ports/ids"],
     "src/contract/operations": ["src/contract"],
     "src/contract/protocol": ["src/contract"],
     "src/core": [
