@@ -160,7 +160,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
   [
     "fails a file importing a compiled private core file, and passes core's compiled index",
     [
-      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/doctor.js"],
       ["passes", "e2e/fake-driver/x.ts", "../../dist/core/index.js"],
     ],
   ],

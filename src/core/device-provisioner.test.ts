@@ -471,7 +471,7 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("core", "test-quarantine-coordinator.ts")]: 1,
       [join("daemon", "test-dispatcher.ts")]: 1,
       // why: the driver contract makes the one device its lifecycle cases share, on a driver no registry holds.
-      [join("core", "test-driver-contract.ts")]: 1,
+      [join("driver-api", "test-driver-contract.ts")]: 1,
     });
   });
 
