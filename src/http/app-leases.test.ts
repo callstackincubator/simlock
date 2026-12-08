@@ -104,6 +104,8 @@ describe("POST /v1/lease-requests", () => {
     ["an image tag over 64 characters", { imageTag: "a".repeat(65) }],
     ["a baseline name with a capital letter", { baseline: "Checkout" }],
     ["a device over 256 characters", { device: "d".repeat(257) }, "device"],
+    ["a needs that is no list", { needs: "push" }],
+    ["a needs of 65 names", { needs: Array.from({ length: 65 }, () => "push") }],
   ])(
     "400s a body carrying %s as BAD_REQUEST before ever dispatching",
     async (_label, extra, named) => {
@@ -127,6 +129,7 @@ describe("POST /v1/lease-requests", () => {
     ["imageTag", { imageTag: "google_apis_playstore" }],
     ["mode", { mode: "slim" }],
     ["except", { except: ["store", "other"] }],
+    ["needs", { needs: ["push", "contacts"] }],
     ["baseline", { baseline: "checkout" }],
     ["owner field rather than silently dropping it (ADR §27a, H7)", { owner: "someone-else" }],
     ["physical true", { physical: true }],
