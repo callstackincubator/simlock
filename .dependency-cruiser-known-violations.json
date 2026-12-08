@@ -34,17 +34,6 @@
   },
   {
     "type": "dependency",
-    "from": "src/core/config/config.test.ts",
-    "to": "src/contract/schemas.ts",
-    "unresolvedTo": "../../contract/schemas.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "ui/src/model/leases.ts",
     "to": "src/contract/schemas.ts",
     "unresolvedTo": "../../../src/contract/schemas",

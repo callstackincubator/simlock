@@ -15,11 +15,7 @@
               {
                 "group": [
                   "**/core/index.js",
-                  "**/core/config/index.js",
-                  "**/core/domain/index.js",
-                  "**/core/errors/index.js",
-                  "**/core/presence/index.js",
-                  "**/core/usage/index.js",
+                  "**/core/*/index.js",
                   "**/driver-api/index.js",
                   "**/driver-api/io/input/index.js",
                   "**/driver-api/io/screen/index.js",
@@ -50,7 +46,7 @@
                 "message": "the gateway may import only the names its allow-list gives"
               },
               {
-                "group": ["**/leasing/index.js", "**/leasing/errors/index.js"],
+                "group": ["**/leasing/index.js", "**/leasing/*/index.js"],
                 "allowImportNames": [
                   "HeldLease",
                   "IdempotencyConflictError",

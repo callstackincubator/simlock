@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { configSchema } from "../../contract/schemas.js";
+import { configSchema } from "../../contract/index.js";
 import { type Config, loadConfig } from "./index.js";
 import { resourceOptions, dottedValue, configPath, gibibyte, createStats } from "./test-config.js";
 

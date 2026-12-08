@@ -102,7 +102,7 @@ describe("spec-lint.mjs on a task", () => {
     ],
     [
       "a fact about code read from docs only",
-      swap("`src/core/config.ts:1-2`, `:3` |", "`docs/internal/ARCHITECTURE.md:1` |"),
+      swap("`src/core/config/config.ts:1-2`, `:3` |", "`docs/internal/ARCHITECTURE.md:1` |"),
       "N 100 Facts: F1 names code but cites only docs; cite the code line",
     ],
     [
@@ -123,11 +123,11 @@ describe("spec-lint.mjs on a task", () => {
     [
       "a continuation past the end",
       swap("`:3`", "`:99999`"),
-      "B 100 Facts: `src/core/config.ts:99999` is past the end of src/core/config.ts (",
+      "B 100 Facts: `src/core/config/config.ts:99999` is past the end of src/core/config/config.ts (",
     ],
     [
       "a path this repo lacks, in Modules touched",
-      swap("from `core/config.ts:1`", "from `dist/src/cli.js:12`"),
+      swap("from `core/config/config.ts:1`", "from `dist/src/cli.js:12`"),
       `B 100 Modules touched: \`dist/src/cli.js:12\` is no file at ${SHA.slice(0, 9)}; fix the path, or cite another tool as \`node_modules/<pkg>/...\` or \`v<version>:<path>\``,
     ],
     [
@@ -143,8 +143,8 @@ describe("spec-lint.mjs on a task", () => {
     [
       "more than 20 modules",
       swap(
-        "- `src/core/config.ts`, from",
-        `${Array.from({ length: 21 }, (_, i) => `- \`src/m${i}/x.ts\``).join("\n")}\n- \`src/core/config.ts\`, from`,
+        "- `src/core/config/config.ts`, from",
+        `${Array.from({ length: 21 }, (_, i) => `- \`src/m${i}/x.ts\``).join("\n")}\n- \`src/core/config/config.ts\`, from`,
       ),
       "B 100 Modules touched: 22 modules; split the task, or say under Scope why it cannot split",
     ],
@@ -203,8 +203,8 @@ describe("spec-lint.mjs on a task", () => {
         "- On a Mac with an iOS runtime: `e2e/slow-agent-device.test.ts` passes.\n- In the slow lane, `e2e/slow-new.test.ts` passes.",
       )
       .replace(
-        "- `src/core/config.ts`, from",
-        "- `e2e/slow-new.test.ts` (new).\n- `src/core/config.ts`, from",
+        "- `src/core/config/config.ts`, from",
+        "- `e2e/slow-new.test.ts` (new).\n- `src/core/config/config.ts`, from",
       );
 
     expect(lintTask(body, null)).toEqual({ status: 0, lines: ["spec-lint: 0 blocking, 0 notes"] });
