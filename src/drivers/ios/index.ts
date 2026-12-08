@@ -802,6 +802,7 @@ export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export { labelsFor, SLIM_CATEGORIES, slimSignature } from "./slim-labels.js";
+export { SLIM_FEATURES, type SlimFeature } from "./slim-features.js";
 
 export { IOS_PASSTHROUGH_TOOLS } from "./passthrough-rules.js";
 export { REFUSED_SIMCTL_VERBS } from "./passthrough-rules.js";
