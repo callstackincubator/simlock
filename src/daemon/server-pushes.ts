@@ -4,7 +4,7 @@ import type { LeaseProgress } from "../core/index.js";
 import type { RequestId } from "../daemon-protocol/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import type { SeedKind } from "./dispatch.js";
+import type { SeedKind } from "../dispatch/index.js";
 import { type Connection, parseOutput, writeFrame } from "./server-connection.js";
 
 // why: a handover session shares its owner's principal but is held to one lease (ADR 0098 §2), named by its id and grant time, so a push about another lease, or a later lease with the same id, never reaches it.

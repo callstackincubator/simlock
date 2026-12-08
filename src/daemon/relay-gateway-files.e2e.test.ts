@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { LeaseFilesLimits } from "../lease-files/index.js";
 import { TYPE } from "../link/testing.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
 import type { StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";

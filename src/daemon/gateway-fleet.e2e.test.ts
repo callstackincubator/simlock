@@ -50,7 +50,7 @@ import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index
 import { SystemClock } from "../ports/clock/index.js";
 import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";

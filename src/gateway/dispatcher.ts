@@ -58,7 +58,7 @@ import {
   usageAnswer,
   type DispatchSession,
   type ErasedHandler,
-} from "../daemon/dispatch.js";
+} from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";

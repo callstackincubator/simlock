@@ -94,11 +94,17 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   // it and hands it to `app.onError` right there -- it never propagates up through an outer
   // middleware's own `await next()` -- so this has to be `onError`, not a try/catch here.
   app.onError((error, c) => {
-    const mapped = mapError(error);
+    const mapped = mapError(error, deps.classifyError);
     if (mapped.code === "INTERNAL") {
       logger.error("Unhandled request error", { message: errorMessage(error), path: c.req.path });
     }
     return errorResponse(c, error);
+  });
+
+  // why: `errorResponse` is called from routes and helpers that hold no deps, so the app's classifier travels on the request context.
+  app.use("*", async (c, next) => {
+    c.set("classifyError", deps.classifyError);
+    await next();
   });
 
   app.use("*", async (c, next) => {

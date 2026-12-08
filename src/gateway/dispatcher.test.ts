@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OPERATIONS, SimlockError, type OperationName } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   deviceFixture,
   hostFixture,

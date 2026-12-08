@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LeaseRecord } from "../admin/index.js";
 import { SimlockError } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import { RequesterAlreadyLeasedError } from "./queue.js";
 import { createRoutingPolicy } from "./index.js";

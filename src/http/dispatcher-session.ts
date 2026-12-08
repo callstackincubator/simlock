@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { DispatchSession } from "../daemon/dispatcher.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { LeaseProgress } from "../core/index.js";
 import { OPERATIONS } from "../contract/index.js";
 import type { ComponentProgress, OperationName, Role } from "../contract/index.js";

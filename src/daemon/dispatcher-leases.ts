@@ -6,7 +6,7 @@ import {
   type DeviceRequest,
 } from "../core/index.js";
 import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
-import { DispatchError, principalAsRequester } from "./dispatch.js";
+import { DispatchError, principalAsRequester } from "../dispatch/index.js";
 import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
