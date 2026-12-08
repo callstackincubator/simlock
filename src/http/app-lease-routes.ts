@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import { componentInstallRoute } from "./admin-declarations.js";
 import type { Env, HttpAppContext } from "./app-types.js";
 import {

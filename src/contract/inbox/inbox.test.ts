@@ -8,7 +8,7 @@ import type {
   tokenRecordSchema,
   waitingRequestSchema,
   workerViewSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 type WorkerView = z.infer<typeof workerViewSchema>;
 type Device = z.infer<typeof statusDeviceSchema>;
@@ -83,6 +83,7 @@ const TOKENS: Token[] = [
   { createdAt: NOW - 1_000_000, id: "tok_1", label: "ci-runner-3", role: "agent" },
 ];
 
+// why: pure rules with many cases.
 describe("the inbox rules", () => {
   it("turn fleet data into items: each worker, device, waiting and ending condition, with its group, order, key and subject", () => {
     const failure = {

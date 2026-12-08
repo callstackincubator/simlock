@@ -4,7 +4,7 @@ import {
   EVENTS_PAGE_WITH_SINCE_MESSAGE,
   EVENTS_WORKER_MAX,
   eventsPageWithoutSince,
-} from "../events-page.js";
+} from "../events-page/index.js";
 import { defineOperation, type Effect } from "../operation-definition.js";
 import { refuseBadOsVersion } from "../operations-lease-request.js";
 import { type OperationRole, type Role } from "../roles.js";

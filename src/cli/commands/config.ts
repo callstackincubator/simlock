@@ -9,7 +9,7 @@ import {
   writeResult,
 } from "../args.js";
 import type { CommandContext } from "../tree.js";
-import { isSimlockError } from "../../contract/index.js";
+import { isSimlockError } from "../../contract/errors/index.js";
 import { ConfigError, errorMessage } from "../../shared/index.js";
 
 const SECRET_FLAG = { "show-secrets": { type: "boolean" } } as const;

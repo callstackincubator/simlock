@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { TUNNEL_MAX_DATA_BYTES, TUNNEL_TAG, encodeTunnelFrame } from "../contract/index.js";
+import {
+  TUNNEL_MAX_DATA_BYTES,
+  TUNNEL_TAG,
+  encodeTunnelFrame,
+} from "../contract/tunnel-frames/index.js";
 import { FakeTcpPeer } from "../ports/tcp/index.js";
 import { WebSocketRefusedError } from "../ports/websocket/index.js";
 import {

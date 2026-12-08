@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { FakeParentWatch } from "../ports/supervision/index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { ExecInput, ExecOptions, LeaseGrant } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import { EMPTY_STATUS, detachedGrant, fakeClient, outputCapture } from "./test-index.js";

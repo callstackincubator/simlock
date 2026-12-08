@@ -27,12 +27,12 @@ const CAPACITY = {
   },
 };
 
-// Only the two sections a view reads; the rest of a daemon's config is not what is under test.
 const CONFIG = {
   downloads: { policy: "always", timeoutMs: 60_000 },
   lease: { maxTtlMs: 900_000 },
 } as unknown as NonNullable<Parameters<typeof workerViewFields>[0]["config"]>;
 
+// why: a pure builder with many cases.
 describe("workerViewFields", () => {
   it("keeps physical and class on a running worker's physical device, and refuses a device that breaks the type rule", () => {
     const device = {

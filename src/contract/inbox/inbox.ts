@@ -1,5 +1,5 @@
 // why: the one set of rules behind `inbox.get` and the helpers they call; plain functions over wire
-// types with no runtime import, so the console imports this file by path (ADR 0044 §3) and reads
+// types with no runtime import, so the console imports it through `inbox/index.ts` (ADR 0044 §3) and reads
 // what the daemon decided.
 import type { z } from "zod";
 
@@ -9,7 +9,7 @@ import type {
   tokenRecordSchema,
   waitingRequestSchema,
   workerViewSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 type InboxItem = z.infer<typeof inboxItemSchema>;
 type InboxGroup = InboxItem["group"];

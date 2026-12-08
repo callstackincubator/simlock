@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { holderOf } from "../../../src/contract/inbox";
+import { holderOf } from "../../../src/contract/inbox/index";
 import {
   eventsOfLease,
   filterLeaseRows,

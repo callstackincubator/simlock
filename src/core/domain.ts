@@ -1,9 +1,9 @@
 import {
   type OsConstraint as RequestedOs,
   parseOsConstraint,
-  requestedClass,
   satisfies,
-} from "../contract/index.js";
+} from "../contract/grammar/index.js";
+import { requestedClass } from "../contract/index.js";
 import { findCatalogModel } from "../contract/catalog/index.js";
 import type {
   DeviceClass,

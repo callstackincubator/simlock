@@ -1,4 +1,4 @@
-import { EVENT_ID_PATTERN, WORKER_ID_MAX } from "./schemas.js";
+import { EVENT_ID_PATTERN, WORKER_ID_MAX } from "../schemas.js";
 
 export const EVENTS_PAGE_MAX = 500;
 export const EVENTS_PAGE_DEFAULT = 100;

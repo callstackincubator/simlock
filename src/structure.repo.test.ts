@@ -741,3 +741,15 @@ describe("the repository's structure", () => {
     expect(structureFailures(graph, known)).toEqual([]);
   });
 });
+
+describe("the contract's families", () => {
+  it("keeps the contract index at 87 names or fewer, and lets the console enter its families through their indexes", () => {
+    const known = JSON.parse(
+      readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
+    ) as Known;
+    const cruiser = readFileSync(join(REPO_ROOT, ".dependency-cruiser.mjs"), "utf8");
+
+    expect(known.wideIndexes["src/contract"]).toBeLessThanOrEqual(87);
+    expect(cruiser).not.toMatch(/version-order|inbox/);
+  });
+});

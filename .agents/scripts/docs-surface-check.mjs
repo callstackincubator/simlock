@@ -8,7 +8,7 @@
 //   config     src/core/config.ts and the parts it re-exports (config-types.ts, -defaults.ts,
 //              -validators.ts, -role-checks.ts, -helpers.ts, -alerts.ts): the config type, defaults
 //              and validator
-//   errors     the ERROR_TABLE object in src/contract/errors.ts
+//   errors     the ERROR_TABLE object in src/contract/errors/errors.ts
 //   mcp        each `registerTool(` name and definition object in src/mcp/server.ts, and the
 //              tool schemas in src/mcp/contracts.ts
 //   http       each `declareRoute(...)` call in src/http/*.ts
@@ -61,7 +61,7 @@ const SURFACES = [
   },
   {
     name: "errors",
-    files: ["src/contract/errors.ts"],
+    files: ["src/contract/errors/errors.ts"],
     parts: block(/export const ERROR_TABLE\b[^=]*=\s*\{/),
   },
   { name: "mcp", files: ["src/mcp/server.ts"], parts: tools },

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseDurationMs } from "./duration.js";
 
+// why: pure logic with many cases.
 describe("the shared duration parser", () => {
   it("accepts 7d as seven days and rejects 7w", () => {
     expect(parseDurationMs("7d")).toBe(7 * 24 * 60 * 60 * 1000);

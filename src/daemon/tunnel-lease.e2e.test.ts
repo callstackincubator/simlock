@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { encodeTunnelFrame, TUNNEL_TAG } from "../contract/index.js";
+import { encodeTunnelFrame, TUNNEL_TAG } from "../contract/tunnel-frames/index.js";
 import { FakeDeviceTcp, FakeInputFactory } from "../driver-api/io/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";

@@ -1,4 +1,5 @@
-import { boundDriverSummary, DRIVER_DETAIL_MAX, parseOsConstraint } from "../contract/index.js";
+import { boundDriverSummary, DRIVER_DETAIL_MAX } from "../contract/index.js";
+import { parseOsConstraint } from "../contract/grammar/index.js";
 import type { Config } from "./config.js";
 import {
   type DeviceMode,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import { RequesterAlreadyLeasedError } from "./queue.js";

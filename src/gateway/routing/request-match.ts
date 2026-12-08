@@ -2,9 +2,9 @@ import {
   compareVersions,
   type OsConstraint,
   parseOsConstraint,
-  requestedClass,
   satisfies,
-} from "../../contract/index.js";
+} from "../../contract/grammar/index.js";
+import { requestedClass } from "../../contract/index.js";
 import {
   baselineMismatch,
   type DeviceRequirement,

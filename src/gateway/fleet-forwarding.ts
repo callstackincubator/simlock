@@ -6,7 +6,7 @@ import type {
   RotateOutput,
   SimlockAdminClient,
 } from "../admin/index.js";
-import { isSimlockError, type AnySimlockError } from "../contract/index.js";
+import { isSimlockError, type AnySimlockError } from "../contract/errors/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";

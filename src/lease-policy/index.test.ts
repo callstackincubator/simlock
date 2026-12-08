@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { LeaseRenewal } from "./index.js";
 import { awaitWithin, RELEASE_TIMEOUT_MS, startLeaseRenewal } from "./index.js";

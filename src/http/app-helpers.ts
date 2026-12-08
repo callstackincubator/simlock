@@ -2,7 +2,8 @@ import type { Context } from "hono";
 import type { z } from "zod";
 
 import type { Identity } from "../auth/index.js";
-import { parseDurationMs, roleAllows, type UsageWindowRefusal } from "../contract/index.js";
+import { parseDurationMs, type UsageWindowRefusal } from "../contract/grammar/index.js";
+import { roleAllows } from "../contract/index.js";
 import type { buildHttpSession } from "./dispatcher-session.js";
 import { badRequest, forbidden } from "./errors.js";
 import type { leaseRequestBodySchema, leaseRequestViewSchema } from "./lease-declarations.js";

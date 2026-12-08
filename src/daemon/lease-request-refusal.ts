@@ -1,4 +1,4 @@
-import { isSimlockError } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
 import { BaselineMismatchError, BaselineStaleError, UnknownBaselineError } from "../core/index.js";
 import {
   LeaseIdTakenError,

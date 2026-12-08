@@ -1,4 +1,4 @@
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import {
   BaselineInUseError,
   BaselineSaveFailedError,

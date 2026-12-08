@@ -20,7 +20,7 @@ import { createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";
 import { DaemonServer } from "../daemon/server.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { EventPush, LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";

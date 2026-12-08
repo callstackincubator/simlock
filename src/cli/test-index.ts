@@ -27,7 +27,8 @@ import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";
 import { DaemonServer } from "../daemon/server.js";
-import { SimlockError, type AnySimlockError, type UsageOutput } from "../contract/index.js";
+import { SimlockError, type AnySimlockError } from "../contract/errors/index.js";
+import { type UsageOutput } from "../contract/index.js";
 import type {
   CatalogGetOutput,
   DoctorReport,

@@ -7,7 +7,7 @@ import type {
 } from "../ports/link/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/index.js";
+import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/worker-view/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";

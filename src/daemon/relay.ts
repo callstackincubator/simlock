@@ -9,7 +9,7 @@ import {
   isRelayFramingHeader,
   relayHeaderPairs,
   relayHeadersSchema,
-} from "../contract/index.js";
+} from "../contract/relay/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 import type { Logger } from "../ports/logging/index.js";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testConfig } from "../../core/testing.js";
-import { PUSH_SCHEMAS, platformCatalogSchema } from "../index.js";
+import { PUSH_SCHEMAS } from "../relay/index.js";
+import { platformCatalogSchema } from "../index.js";
 import { OPERATIONS } from "./index.js";
 
 describe("operation input/output round trips", () => {

@@ -10,7 +10,7 @@ import {
   requestActions,
   workerActions,
 } from "./actions";
-import { inboxItems } from "../../../src/contract/inbox";
+import { inboxItems } from "../../../src/contract/inbox/index";
 import type { LeaseRecord } from "./leases";
 import type { UpdateFacts } from "./versions";
 import type { WaitingRequest } from "./waiting";

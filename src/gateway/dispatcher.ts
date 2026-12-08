@@ -38,15 +38,11 @@ import type { z } from "zod";
 
 import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import {
-  consoleUrlField,
-  inboxItems,
-  isSimlockError,
-  EVENTS_PAGE_DEFAULT,
-  readsEveryLease,
-  requestedDevice,
-  withoutQuarantineMessages,
-} from "../contract/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
+import { inboxItems } from "../contract/inbox/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
+import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,

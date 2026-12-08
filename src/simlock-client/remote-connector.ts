@@ -6,7 +6,7 @@ import {
   type WebSocketClientConnector,
   WebSocketRefusedError,
 } from "../ports/websocket/index.js";
-import { type AnySimlockError, SimlockError } from "../contract/index.js";
+import { type AnySimlockError, SimlockError } from "../contract/errors/index.js";
 import type { ConnectOptions } from "./client.js";
 import { MAX_WIRE_LINE_CHARS } from "./wire.js";
 import { checkedFarmUrl, FarmUrlError, farmTokenFits } from "./farm-url.js";

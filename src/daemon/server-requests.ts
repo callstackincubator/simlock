@@ -3,7 +3,7 @@ import { NoDriverError, UnknownPassthroughToolError } from "../core/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type RequestFrame, type RequestId } from "../daemon-protocol/index.js";
-import { relayChannelSchema } from "../contract/index.js";
+import { relayChannelSchema } from "../contract/relay/index.js";
 import { leaseRelease, leaseReleaseRun, type OperationName } from "../contract/operations/index.js";
 import { type LinkChannel } from "../link/index.js";
 import { type ContractDispatcher, type DispatchSession } from "../dispatch/index.js";
