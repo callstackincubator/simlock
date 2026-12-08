@@ -444,7 +444,7 @@ export function buildCliEnvironment(
           },
         }),
     requesterId,
-    mcpRequesterId: "",
+    mcpRequesterId: resolveRequesterId(env, `mcp:${process.pid}`),
     requesterIsProcess: resolveRequesterId(env, "") === "",
     homeDirectory: ports.homeDirectory,
     workingDirectory: ports.workingDirectory,
