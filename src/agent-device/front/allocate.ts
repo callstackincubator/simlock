@@ -267,7 +267,7 @@ async function requestLease(
     );
     return { grant, kind: "granted" };
   } catch (error: unknown) {
-    const mapped = mapError(error);
+    const mapped = mapError(error, context.classifyError);
     return {
       kind: "failed",
       reply:

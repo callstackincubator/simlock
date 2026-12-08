@@ -14,10 +14,11 @@ import {
 import {
   type SettingRowView,
   type SettingsAnswer,
+  runningConfigView,
   settingsView,
   type SettingsView,
 } from "../model/settings-rows";
-import { useRouteQuery } from "./live";
+import { useRouteQuery, useSignedInIdentity } from "./live";
 import { loadView, mapView } from "./resource";
 import { useNotify, usePreferences } from "./services";
 import { useSidebarChoice } from "./sidebar";
@@ -67,14 +68,26 @@ export type DaemonSettings =
   | { readonly kind: "view"; readonly view: LoadView<SettingsView> };
 
 export function useDaemonSettings(): DaemonSettings {
-  const state = useRouteQuery<SettingsAnswer>("/v1/settings");
+  const { role } = useSignedInIdentity();
+  const settings = useRouteQuery<SettingsAnswer>(
+    "/v1/settings",
+    role !== undefined && role !== "viewer",
+  );
+  const config = useRouteQuery<Record<string, unknown>>("/v1/config", role === "viewer");
+  const state = role === "viewer" ? config : settings;
   if (state.data === undefined && state.error instanceof ApiError && state.error.status === 403) {
     return { kind: "forbidden" };
   }
   if (state.data === undefined && state.error instanceof ApiError && state.error.status === 404) {
     return { kind: "older" };
   }
-  return { kind: "view", view: mapView(loadView(state), settingsView) };
+  return {
+    kind: "view",
+    view:
+      role === "viewer"
+        ? mapView(loadView(config), runningConfigView)
+        : mapView(loadView(settings), settingsView),
+  };
 }
 
 const COPY_WAIT_MS = 3_000;

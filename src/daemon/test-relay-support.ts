@@ -16,7 +16,7 @@ import { SystemClock } from "../ports/clock/index.js";
 import { NodeProcessRunner } from "../ports/process/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import { linkPair, TappedTransport, type LinkPair } from "../link/testing.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { RelayTarget, RelayTargets, TwoWayRelayTarget } from "./relay.js";

@@ -196,7 +196,7 @@ export class NodeProcessRunner implements ProcessRunner {
     const handle = new NodeStreamingProcessHandle(
       child,
       child.pid,
-      options.onChunk,
+      options,
       this.exitDeferralCapMs,
       this.exitGraceMs,
       windowsKillOf(launch.windowsVerbatimArguments, false, false),
@@ -215,6 +215,12 @@ export class NodeProcessRunner implements ProcessRunner {
     }
     return handle;
   }
+}
+
+/** why: a plain `Uint8Array` over the same memory, so a caller and its tests never see Node's `Buffer` subclass. */
+function toBytes(chunk: string | Buffer): Uint8Array {
+  if (typeof chunk === "string") return new TextEncoder().encode(chunk);
+  return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 }
 
 /**
@@ -337,14 +343,14 @@ class NodeStreamingProcessHandle implements StreamingProcessHandle {
   constructor(
     private readonly child: ChildProcess,
     pid: number,
-    onChunk: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>,
+    options: ProcessStreamOptions,
     private readonly exitDeferralCapMs: number,
     private readonly exitGraceMs: number,
     private readonly windowsKill: WindowsKill,
   ) {
     this.pid = pid;
-    this.#forward(child.stdout, "stdout", onChunk);
-    this.#forward(child.stderr, "stderr", onChunk);
+    this.#forward(child.stdout, "stdout", options);
+    this.#forward(child.stderr, "stderr", options);
     this.#result = new Promise<StreamingProcessResult>((resolve, reject) => {
       child.once("error", reject);
 
@@ -443,11 +449,12 @@ class NodeStreamingProcessHandle implements StreamingProcessHandle {
   #forward(
     stream: NodeJS.ReadableStream | null,
     name: "stdout" | "stderr",
-    onChunk: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>,
+    options: ProcessStreamOptions,
   ): void {
     if (stream === null) return;
-    stream.setEncoding("utf8");
-    stream.on("data", (chunk: string) => {
+    // why: bytes mode sets no encoding, so `data` hands Buffers on exactly as the pipe read them.
+    if (options.output !== "bytes") stream.setEncoding("utf8");
+    stream.on("data", (chunk: string | Buffer) => {
       this.#chunkCount += 1;
       // why: `onChunk` is typed `void | Promise<void>`, but nothing enforces that a transport's
       // implementation never throws synchronously (a bug in a socket write, say). Called bare
@@ -456,7 +463,10 @@ class NodeStreamingProcessHandle implements StreamingProcessHandle {
       // a delivery whose returned promise rejected: a failed delivery, not a crash.
       let delivered: void | Promise<void>;
       try {
-        delivered = onChunk(name, chunk);
+        delivered =
+          options.output === "bytes"
+            ? options.onChunk(name, toBytes(chunk))
+            : options.onChunk(name, chunk.toString());
       } catch (error) {
         delivered = Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }

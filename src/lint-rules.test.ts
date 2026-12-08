@@ -274,10 +274,11 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a gateway file importing the daemon server, and passes the dispatch contract",
+    "fails a gateway file importing anything from the daemon, and passes the dispatch kernel",
     [
       ["fails", "src/gateway/x.ts", "../daemon/server.js"],
-      ["passes", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["fails", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["passes", "src/gateway/x.ts", "../dispatch/index.js"],
     ],
   ],
   [
@@ -941,8 +942,7 @@ describe("the repo's known violations", () => {
 
   it("never grows past what the repo had when dependency-cruiser was adopted", () => {
     expect(read(".dependency-cruiser-known-violations.json").length).toBeLessThanOrEqual(24);
-    // why: two of the eight are the registry joining the existing daemon, http, agent-device cycle; they go when agent-device stops importing http.
-    expect(read(".dependency-cruiser-known-cycles.json").length).toBeLessThanOrEqual(8);
+    expect(read(".dependency-cruiser-known-cycles.json")).toEqual([]);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * why: `GatewayOwnerRoutedFacts`: the gateway's own `OwnerRoutedFacts` (`src/daemon/owner-routed-facts.ts`),
+ * why: `GatewayOwnerRoutedFacts`: the gateway's own `OwnerRoutedFacts` (`src/dispatch/owner-routed-facts.ts`),
  * replacing `inertOwnerRoutedFacts()` once #118 gives the gateway leases of its own to report
  * facts about.
  *
@@ -28,10 +28,8 @@ import type { EventBus } from "../bus/index.js";
 import type { FleetLeaseIndex } from "./lease-index.js";
 
 /**
- * why: Structurally identical to `src/daemon/owner-routed-facts.ts`'s own `OwnerRoutedFact`/
- * `OwnerRoutedFacts` -- declared again here, rather than imported, because ADR 0005 §33 allows
- * `src/gateway` exactly one `src/daemon` import (`daemon/dispatch.js`, enforced by
- * `pnpm lint`) and this shape does not need to be the second one: `DaemonServer` accepts
+ * why: Structurally identical to `src/dispatch/owner-routed-facts.ts`'s own `OwnerRoutedFact`/
+ * `OwnerRoutedFacts` -- declared again here, rather than imported: `DaemonServer` accepts
  * anything satisfying it, and main.ts is what hands this class to a `DaemonServer` built outside
  * `src/gateway`, where the two names line up with no cast required.
  */

@@ -160,6 +160,26 @@ describe("a token with an expiry", () => {
       "expiresAt",
     );
   });
+
+  it("refuses a newly created viewer token at its expiry over HTTP and at hello", async () => {
+    const { auth, clock } = await expiringAuth();
+    const { record, secret } = await auth.tokens.create("viewer", "watch", 60_000);
+    const request = headers(`Bearer ${secret}`);
+
+    clock.advance(59_999);
+    await expect(auth.authenticateRequest(request)).resolves.toMatchObject({
+      expiresAt: 61_000,
+      principal: record.id,
+      role: "viewer",
+    });
+    await expect(auth.resolveHelloRole({ credential: secret })).resolves.toBe("viewer");
+
+    clock.advance(1);
+    await expect(auth.authenticateRequest(request)).rejects.toMatchObject({ status: 401 });
+    await expect(auth.resolveHelloRole({ credential: secret })).rejects.toBeInstanceOf(
+      AdminAuthenticationFailedError,
+    );
+  });
 });
 
 describe("authenticateRequest over several strategies", () => {
@@ -407,5 +427,21 @@ describe("authenticateUplink", () => {
       outcome: "accept",
       tokenId: record.id,
     });
+  });
+
+  it("identifies a viewer token on HTTP with role viewer and resolves it to viewer at hello", async () => {
+    const auth = createAuth(await options());
+    const { record, secret } = await auth.tokens.create("viewer", "observer");
+
+    await expect(
+      auth.authenticateRequest(new Headers({ authorization: `Bearer ${secret}` })),
+    ).resolves.toEqual({
+      ambient: false,
+      name: "observer",
+      principal: record.id,
+      role: "viewer",
+      via: "token",
+    });
+    await expect(auth.resolveHelloRole({ credential: secret })).resolves.toBe("viewer");
   });
 });

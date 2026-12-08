@@ -27,10 +27,29 @@ const TOKENS_V3 = `
 ALTER TABLE tokens ADD COLUMN expires_at INTEGER;
 `;
 
+// why: SQLite enforces CHECK constraints on the table definition, so adding `viewer` rebuilds the
+// table in rowid order (preserving `list()`'s order) and restores the pinned-worker unique index.
+const TOKENS_V4 = `
+CREATE TABLE tokens_v4 (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('agent', 'viewer', 'operator', 'worker')),
+  label TEXT,
+  created_at INTEGER NOT NULL,
+  worker_id TEXT,
+  expires_at INTEGER
+) STRICT;
+INSERT INTO tokens_v4 (id, hash, role, label, created_at, worker_id, expires_at)
+  SELECT id, hash, role, label, created_at, worker_id, expires_at FROM tokens ORDER BY rowid;
+DROP TABLE tokens;
+ALTER TABLE tokens_v4 RENAME TO tokens;
+CREATE UNIQUE INDEX tokens_worker_id ON tokens (worker_id);
+`;
+
 export const tokensOwner: SqliteSchemaOwner = {
-  migrations: [TOKENS_V1, TOKENS_V2, TOKENS_V3],
+  migrations: [TOKENS_V1, TOKENS_V2, TOKENS_V3, TOKENS_V4],
   name: "tokens",
-  version: 3,
+  version: 4,
 };
 
 export interface TokenStoreOptions {
