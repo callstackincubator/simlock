@@ -36,7 +36,7 @@ function repo(after: Record<string, string | null>, message = "head"): string {
   write({
     "src/contract/protocol.ts": PROTOCOL(7),
     "src/contract/schemas.ts": SCHEMAS,
-    "src/contract/duration.ts": "export const second = 1000;\n",
+    "src/contract/grammar/duration.ts": "export const second = 1000;\n",
   });
   git("add", "-A");
   git("commit", "-q", "-m", "base");
@@ -138,7 +138,7 @@ describe("protocol-bump-check.mjs", () => {
   it("passes edits that change no wire shape: comments, helpers, tests, and a change waived by a commit trailer", () => {
     const cases = [
       { "src/contract/schemas.ts": `// why: ids are opaque\n${SCHEMAS}` },
-      { "src/contract/duration.ts": "export const second = 1_000;\n" },
+      { "src/contract/grammar/duration.ts": "export const second = 1_000;\n" },
       { "src/contract/schemas.test.ts": "it('x', () => {});\n" },
     ].map((files) => check(repo(files)).status);
     const waived = check(repo(SHAPE_CHANGE, "refactor: x\n\nProtocol-bump: none (rename only)"));
