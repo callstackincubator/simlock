@@ -30,9 +30,13 @@ export class SimulatorBoot {
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
     let boot = await this.#boot(udid, deadline, set, bootEnvironment);
-    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, while the deadline lasts.
-    while (boot.kind === "finished" && interrupted(boot.result) && this.#clock.now() < deadline) {
-      await this.#pause(Math.min(BOOT_RETRY_MS, this.#left(deadline)));
+    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, and only while the pause and a boot still fit the deadline: a boot given 0 ms would turn the interrupt into a timeout and hide its text.
+    while (
+      boot.kind === "finished" &&
+      interrupted(boot.result) &&
+      this.#left(deadline) > BOOT_RETRY_MS
+    ) {
+      await this.#pause(BOOT_RETRY_MS);
       boot = await this.#boot(udid, deadline, set, bootEnvironment);
     }
     if (boot.kind === "timed-out") {

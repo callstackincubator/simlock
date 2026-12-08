@@ -174,7 +174,7 @@ describe("IosSimctlDriver boot deadline", () => {
 
   it("a simctl boot CoreSimulator interrupts every time is run again only while ios.full.bootTimeoutMs lasts, then fails with its code 4 (#2198)", async () => {
     const clock = new FakeClock();
-    const budgetMs = 300_000;
+    const budgetMs = 286_500;
     const udid = driverData.udid;
     const bootStarts: number[] = [];
     const scripted: ProcessRunner = {
@@ -197,21 +197,19 @@ describe("IosSimctlDriver boot deadline", () => {
 
     const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
     void ready.catch(() => undefined);
-    await advanceUntil(clock, ready, { withinMs: budgetMs, stepMs: 1_000 });
+    await advanceUntil(clock, ready, { withinMs: budgetMs, stepMs: 100 });
 
     const failure = await settledValue(ready);
     expect(failure).toBeInstanceOf(DriverCrashError);
     expect((failure as Error).message).toBe(
       `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
     );
-    expect(bootStarts.length, "boots started").toBeGreaterThan(1);
+    // why: each boot takes 40 s and the pause 1 s, so the seventh ends with 500 ms left, too little for a pause and a boot.
+    const first = bootStarts[0]!;
     expect(
-      bootStarts.slice(1).every((start, index) => start - bootStarts[index]! >= 41_000),
-      "each boot starts 1 s after the previous one ended",
-    ).toBe(true);
-    expect(Math.max(...bootStarts), "the last boot started inside the budget").toBeLessThan(
-      budgetMs,
-    );
+      bootStarts.map((start) => start - first),
+      "the boots start 1 s after the previous one ended, and none starts with less than 1 s left",
+    ).toEqual([0, 41_000, 82_000, 123_000, 164_000, 205_000, 246_000]);
   });
 
   it.each([
