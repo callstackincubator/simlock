@@ -64,6 +64,11 @@ export class TreeEntryError extends Error {
   }
 }
 
+// why: the folder a path sits in, as the segments below the root.
+function folderOf(relative: string): string[] {
+  return relative.split("/").slice(0, -1);
+}
+
 function leavesFolder(name: string): TreeEntryError {
   return new TreeEntryError(name, "is a link that leads outside the folder");
 }
@@ -108,21 +113,19 @@ function targetLeadsOut(target: string): boolean {
   return target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
 }
 
-interface Walk {
-  /** why: the walk ended outside the folder, or could not be finished within the bounds. */
-  readonly out: boolean;
-  /** why: the walk went through a link, so a path made below it would be written through it. */
-  readonly crossed: boolean;
-}
+/** why: where a walk ended: outside the folder (or past its bounds), inside it having gone through a link, or inside it having gone through none. */
+type Walk = "out" | "crossed" | "inside";
 
-async function lstatOrNothing(filesystem: Filesystem, path: string) {
+// why: the target of the link at `path`, or nothing when the path is no link or is not there.
+async function linkAt(filesystem: Filesystem, path: string): Promise<string | undefined> {
   try {
-    return await filesystem.lstat(path);
+    if ((await filesystem.lstat(path)).kind !== "symlink") return undefined;
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
     throw error;
   }
+  return filesystem.readlink(path);
 }
 
 /** why: a path is followed as the machine reads it, one segment at a time with an `lstat` at each, so the filesystem decides which names are equal and where a link leads; `from` is the folder (as segments below `root`) the path is read from, and `budget` counts the `lstat` calls of the whole folder. */
@@ -133,29 +136,28 @@ async function follow(
   target: string,
   budget: { steps: number },
 ): Promise<Walk> {
-  if (targetLeadsOut(target)) return { crossed: false, out: true };
+  if (targetLeadsOut(target)) return "out";
   const stack = [...from];
   const pending = target.split("/");
   let hops = 0;
   for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
-      if (stack.pop() === undefined) return { crossed: hops > 0, out: true };
+      if (stack.pop() === undefined) return "out";
       continue;
     }
     budget.steps += 1;
-    if (budget.steps > MAX_WALK_STEPS) return { crossed: hops > 0, out: true };
-    const details = await lstatOrNothing(filesystem, join(root, ...stack, segment));
-    if (details?.kind !== "symlink") {
+    const through =
+      budget.steps > MAX_WALK_STEPS ? "/" : await linkAt(filesystem, join(root, ...stack, segment));
+    if (through === undefined) {
       stack.push(segment);
       continue;
     }
-    const through = await filesystem.readlink(join(root, ...stack, segment));
     hops += 1;
-    if (targetLeadsOut(through) || hops > MAX_LINK_HOPS) return { crossed: true, out: true };
+    if (targetLeadsOut(through) || hops > MAX_LINK_HOPS) return "out";
     pending.unshift(...through.split("/"));
   }
-  return { crossed: hops > 0, out: false };
+  return hops > 0 ? "crossed" : "inside";
 }
 
 interface PendingLink {
@@ -277,23 +279,23 @@ export class NodeTreeArchive implements TreeArchive {
     const entries: PackedEntry[] = [];
     const prefix = options.top ? basename(path) : "";
     for await (const entry of this.#folder(path, prefix, options, counted)) entries.push(entry);
+    yield* this.#kept(path, entries, options);
+  }
+
+  // why: whether a link leads out depends on the other links, so each is followed on disk once the whole folder is listed, before a byte is sent.
+  async *#kept(
+    path: string,
+    entries: readonly PackedEntry[],
+    options: PackOptions,
+  ): AsyncGenerator<PackedEntry, void> {
     const top = options.top ? `${basename(path)}/` : "";
     const budget = { steps: 0 };
-    // why: whether a link leads out depends on the other links, so each is followed on disk once the whole folder is listed, before a byte is sent.
     for (const entry of entries) {
       if (entry.kind === "symlink") {
-        const relative = entry.name.slice(top.length);
-        const walk = await follow(
-          this.#filesystem,
-          path,
-          relative.split("/").slice(0, -1),
-          entry.target,
-          budget,
-        );
-        if (walk.out && options.links === "refuse") {
-          throw leavesFolder(entry.name);
-        }
-        if (walk.out) continue;
+        const from = folderOf(entry.name.slice(top.length));
+        const out = (await follow(this.#filesystem, path, from, entry.target, budget)) === "out";
+        if (out && options.links === "refuse") throw leavesFolder(entry.name);
+        if (out) continue;
       }
       yield entry;
     }
@@ -382,8 +384,14 @@ export class NodeTreeArchive implements TreeArchive {
     const budget = { steps: 0 };
     for (const link of links) {
       // why: a link made below another link is written through it, so such a link leaves the folder as the first one does.
-      const parent = await follow(this.#filesystem, root, [], posix.dirname(link.relative), budget);
-      if (parent.out || parent.crossed) throw leavesFolder(link.name);
+      const parent = await follow(
+        this.#filesystem,
+        root,
+        [],
+        folderOf(link.relative).join("/"),
+        budget,
+      );
+      if (parent !== "inside") throw leavesFolder(link.name);
       await this.#link(link);
     }
     // why: a link can arrive before its target, so each is followed on disk only after every link exists.
@@ -391,14 +399,11 @@ export class NodeTreeArchive implements TreeArchive {
       const walk = await follow(
         this.#filesystem,
         root,
-        posix
-          .dirname(link.relative)
-          .split("/")
-          .filter((part) => part !== "."),
+        folderOf(link.relative),
         link.target,
         budget,
       );
-      if (walk.out) throw leavesFolder(link.name);
+      if (walk === "out") throw leavesFolder(link.name);
     }
     return { size };
   }
