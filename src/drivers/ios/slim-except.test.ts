@@ -69,15 +69,24 @@ async function bootWithExcept(options: {
   readonly exclude?: readonly string[];
   readonly include?: readonly string[];
   readonly needs?: readonly string[];
+  readonly purpose?: "recover";
   readonly readback: string | "hangs" | { readonly code: number; readonly stderr: string };
+  readonly runtimeId?: string;
   readonly writeFails?: boolean;
 }) {
+  const data =
+    options.runtimeId === undefined ? slim18_5 : { ...slim18_5, runtimeId: options.runtimeId };
+  const recover = options.purpose === "recover";
   const filesystem = new FaultyFilesystem();
   await plantManagedDevice(filesystem);
   if (options.writeFails === true) filesystem.failing = "writeFileAtomic";
   const calls = slimBootCalls(slim18_5.udid, "");
   const readbackCall = scriptedReadback(calls[4]!.match, options.readback);
-  const runner = new ScriptedProcessRunner([...calls.slice(0, 4), readbackCall]);
+  // why: a recovery boot renames nothing, and a boot that is not slimmed reads nothing back.
+  const unslimmed = recover || options.runtimeId !== undefined;
+  const runner = new ScriptedProcessRunner(
+    unslimmed ? calls.slice(recover ? 1 : 0, 4) : [...calls.slice(0, 4), readbackCall],
+  );
   const onSlimmed = vi.fn<(fact: SlimmedFact) => void>();
   const onSlimSkipped = vi.fn<(fact: SlimSkippedFact) => void>();
   const clock = new FakeClock();
@@ -97,12 +106,12 @@ async function bootWithExcept(options: {
   );
   const ready = driver
     .makeReady(
-      { address: slim18_5.udid, deviceId: slim18_5.udid, driverData: slim18_5 },
+      { address: data.udid, deviceId: data.udid, driverData: data },
       {
         ...(options.except === undefined ? {} : { except: options.except }),
         ...(options.needs === undefined ? {} : { needs: options.needs }),
         mode: "slim",
-        purpose: "prepare",
+        purpose: options.purpose ?? "prepare",
       },
     )
     .then(
@@ -301,6 +310,17 @@ describe("IosSimctlDriver makeReady with needs", () => {
     expect(mismatched.onSlimmed).not.toHaveBeenCalled();
 
     const mdm = withOff(expectedWrite(["mdm"], []), [...labelsOf(["mdm"])]);
+    const notSlimmed = [
+      { name: "iOS 18.4", run: { runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-4" } },
+      { name: "purpose: recover", run: { purpose: "recover" as const } },
+    ];
+    for (const row of notSlimmed) {
+      const boot = await bootWithExcept({ needs: ["push"], readback: "", ...row.run });
+      expect(boot.written, row.name).toBeUndefined();
+      expect(boot.outcome, row.name).toEqual({ result: expect.objectContaining({ mode: "full" }) });
+      expect(boot.onSlimmed, row.name).not.toHaveBeenCalled();
+    }
+
     const nothingOff = await bootWithExcept({
       categories: ["mdm"],
       include: ["com.apple.managedassetsd"],
