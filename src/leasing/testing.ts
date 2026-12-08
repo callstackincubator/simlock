@@ -37,7 +37,7 @@ import type {
   QueueControl,
 } from "./lease-ports.js";
 import type { LeaseHealthMonitor } from "./lease-health-monitor.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type TestEngineConfig = CoreConfig & LeasingConfig;
 

@@ -21,7 +21,7 @@ import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const gatewayConfig = testConfig(
   {

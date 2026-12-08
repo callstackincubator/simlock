@@ -51,12 +51,12 @@ import { ReclaimCoordinator } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
 import type { SerializedDecision } from "./serialized-decision.js";
 import { StartupConverger } from "./startup-converger.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { readStartup, type StartupRead } from "./startup-read.js";
 import { BaselineService } from "./baselines.js";
 import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
 import { WarmPool } from "./warm-pool/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type CoreConfig = DoctorConfig &
   Pick<Config, "capacity" | "devices" | "diskPressure" | "health" | "idle">;

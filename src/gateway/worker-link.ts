@@ -33,7 +33,7 @@ import { NoopLogger } from "../ports/logging/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /**
  * why: How long the gateway waits for one round trip to a worker before giving up on it.

@@ -73,7 +73,7 @@ import {
 import { validationHook } from "./routes.js";
 import { pipeSse } from "./sse.js";
 import { LeaseRequestTracker } from "./tracker.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type { HttpAppDisposable, HttpGatewayDeps, HttpLeaseFiles, HttpMount } from "./app-types.js";
 

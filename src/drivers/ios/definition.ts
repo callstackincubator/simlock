@@ -7,7 +7,7 @@ import {
   positiveNumber,
   stringArray,
   type Validator,
-} from "../../shared/index.js";
+} from "../../shared/validation/index.js";
 import { type DriverConfigEntry } from "../../core/index.js";
 
 export interface IosDriverConfig {

@@ -9,7 +9,7 @@ import {
   type ReclaimCoordinator,
 } from "../core/index.js";
 import type { EndedLease, LeaseEndParticipant } from "./lease-ports.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type LeaseReleaseReason = "explicit" | "killed" | "device-lost";
 

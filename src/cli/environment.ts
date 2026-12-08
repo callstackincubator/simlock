@@ -16,7 +16,8 @@ import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
 import type { CliEnvironment, CliEnvironmentPorts, Output } from "./types.js";
-import { ConfigError, errorMessage } from "../shared/index.js";
+import { ConfigError } from "../shared/validation/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const EXIT_GRACE_MS = 2_000;
 // why: a daemon whose start failed is already stopping when it answers, so its stopping refusal is the failed start.

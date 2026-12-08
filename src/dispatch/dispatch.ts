@@ -34,7 +34,7 @@ import {
 } from "../contract/index.js";
 import { type ComponentProgress, type SeedProgress } from "../contract/relay/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { LiveLeases } from "../auth/index.js";
 import { scopeRefusal } from "./dispatch-scope.js";
 

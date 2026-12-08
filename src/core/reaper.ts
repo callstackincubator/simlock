@@ -11,7 +11,7 @@ import {
   type RegistryView,
 } from "./cleanup/index.js";
 import type { Registry } from "./registry.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface CleanupReaperOptions {
   readonly clock: Clock;

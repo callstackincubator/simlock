@@ -3,7 +3,7 @@
 // already loaded the module that raises it, so the `../contract/index.js` lookup is a cache hit
 // whenever it matters.
 import { UsageError } from "./usage-error.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { UsageError, withHelpHint } from "./usage-error.js";
 

@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /** why: Owner-only, like the other files that hold secrets or state (`config.json`,
  * `state.db`, `admin.token`): the trust boundary is the OS user, and the id this

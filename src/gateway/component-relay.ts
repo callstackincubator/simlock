@@ -26,7 +26,7 @@ import {
   type WorkerDispatchTarget,
 } from "./fleet-ports.js";
 import type { WorkerView } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 type RelayOperation = (typeof OPERATIONS)["worker.install-component"];
 type RelayInput = z.infer<RelayOperation["input"]>;

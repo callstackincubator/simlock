@@ -1,4 +1,4 @@
-import { objectValidator, positiveInteger } from "../../../../shared/index.js";
+import { objectValidator, positiveInteger } from "../../../../shared/validation/index.js";
 import {
   canReserveRunning,
   runningCapacity,

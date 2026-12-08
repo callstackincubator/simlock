@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export interface JailGrantsOptions {
   readonly clock: Clock;

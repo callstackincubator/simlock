@@ -1,7 +1,7 @@
 import { type DeviceMode, type DeviceRequest, UnknownModelError } from "../driver-api/index.js";
 import { noPhysicalMatch, type PhysicalRequest } from "../core/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export class NoCapacityError extends Error {
   constructor(readonly reason?: WaitingReason) {

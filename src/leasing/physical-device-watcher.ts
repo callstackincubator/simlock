@@ -10,7 +10,7 @@ import {
   type Registry,
   type SerializedDecision,
 } from "../core/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface PhysicalWatcherReleaser {
   admit<Result>(work: () => Promise<Result>): Promise<Result>;

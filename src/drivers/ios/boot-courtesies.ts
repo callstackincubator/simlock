@@ -1,5 +1,5 @@
 import type { ProcessResult } from "../../ports/process/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const COMMAND_TIMEOUT_MS = 30_000;
 const VOLUME_STATE_KEY = "com.apple.springboard.volumestate";

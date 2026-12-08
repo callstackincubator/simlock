@@ -5,8 +5,8 @@ import { NoCapacityError, ProvisionFailedError } from "./acquisition-errors.js";
 import {
   boundFailureMessage,
   LEASE_FAILURE_MESSAGE_MAX_LENGTH,
-  stableError,
-} from "../shared/index.js";
+} from "../shared/failure-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { releaseReclaimEstimateMs } from "./acquisition-timing.js";

@@ -21,7 +21,7 @@ import type {
   OptionalModuleDefinition,
   WorkerModule,
 } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: HTTP listens on `host` alone, so only a wildcard is rewritten to 127.0.0.1; any other host is named as it is.
 function profileOrigin(host: string, port: number): string {

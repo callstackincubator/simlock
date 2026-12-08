@@ -9,7 +9,7 @@ import {
 } from "../core/testing.js";
 import { type Clock, FakeClock, type TimerHandle } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { StateDatabase } from "../state/index.js";
 import type { Random } from "../test-support/model.js";
 import { config, seedReady } from "./test-create-leasing.js";

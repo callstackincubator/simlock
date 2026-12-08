@@ -26,7 +26,7 @@ import {
   ScreenNotSupportedError,
   type ScreenSettings,
 } from "../driver-api/io/screen/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export class NoDriverError extends Error {
   constructor(readonly platform: Platform) {

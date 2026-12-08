@@ -1,4 +1,4 @@
-import { isLoopbackHost } from "../shared/index.js";
+import { isLoopbackHost } from "../shared/loopback-host/index.js";
 import { DispatchError } from "../dispatch/index.js";
 
 const LEAD = "This worker takes leases only through its gateway";

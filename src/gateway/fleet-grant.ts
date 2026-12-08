@@ -5,7 +5,7 @@ import type { FleetForwarding } from "./fleet-forwarding.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetLeaseEntry, FleetLeaseIndex } from "./lease-index.js";
 import type { FleetLeaseGrant, FleetQueue, FleetWaiter } from "./queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface FleetGrantsOptions {
   readonly forwarding: FleetForwarding;
