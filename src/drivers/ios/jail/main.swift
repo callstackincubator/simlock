@@ -41,8 +41,14 @@ func compile(_ arguments: [String]) {
 func check(_ arguments: [String]) {
   guard !arguments.isEmpty else { usage() }
   var free: [String] = []
-  for argument in arguments {
+  for (index, argument) in arguments.enumerated() {
     guard let pid = pid_t(argument), pid > 0 else { fail(64, "\(argument) is not a process id") }
+    // why: the pids are listed before the check runs, so a process of the simulator can exit in
+    // between and is skipped; the first one is the root `launchd_sim`, which must exist.
+    if kill(pid, 0) != 0 && errno == ESRCH {
+      if index == 0 { fail(1, "no process \(argument)") }
+      continue
+    }
     if sandbox_check(pid, nil, 0) != 1 { free.append(argument) }
   }
   if !free.isEmpty { fail(1, "not sandboxed: \(free.joined(separator: " "))") }

@@ -70,6 +70,7 @@ describe("AgentDeviceSupervisor in the phones role", () => {
         driverEnvironment: {
           ANDROID_ADB_SERVER_PORT: "5038",
           SIMLOCK_IOS_DEVICE_SET: "/devices/ios",
+          SIMLOCK_IOS_XCRUN_DIR: "/home/.simlock/jail/bin",
         },
         expectations: [versionRun(), phoneSpawn()],
         ...(ios === undefined ? {} : { ios }),

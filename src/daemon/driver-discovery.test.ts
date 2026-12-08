@@ -111,6 +111,42 @@ describe("discoverDrivers", () => {
     });
   });
 
+  it("refuses a sandboxed worker's iOS on a Mac the sandbox was not checked on, as the driver.sandbox-rejected payload EVENTS.md documents, and logs it", async () => {
+    const sink = new MemoryLogSink();
+    const { drivers, rejections } = await discoverIos({
+      iosConfig: {
+        ...iosDriverConfig.defaults,
+        sandbox: { enabled: true, reversePorts: [8081] },
+      },
+      processRunner: new ScriptedProcessRunner([
+        {
+          match: { command: "sysctl", args: ["-n", "hw.optional.arm64"] },
+          result: { code: 0, stderr: "", stdout: "0\n" },
+        },
+      ]),
+      sink,
+    });
+
+    expect(drivers.some((driver) => driver.platform === "ios")).toBe(false);
+    expect(rejections).toEqual([
+      {
+        event: "driver.sandbox-rejected",
+        passthroughTools: ["simctl", "devicectl"],
+        payload: {
+          detail: "the iOS sandbox runs on Apple silicon only",
+          platform: "ios",
+          reason: "not-apple-silicon",
+        },
+        platform: "ios",
+        reason: "not-apple-silicon",
+        summary: "the iOS sandbox runs on Apple silicon only",
+      },
+    ]);
+    expect(sink.records.map((record) => record.message)).toContain(
+      "Skipped iOS driver: sandbox rejected",
+    );
+  });
+
   it("offers a cleanup driver for Simlock's own iOS set when the driver refuses with device-set-changed or invalid-device-set, only while that set is owned by this instance", async () => {
     const ownedBy = async (instanceId: string | undefined, root = IOS_ROOT) => {
       const filesystem = new MemoryFilesystem();
@@ -166,6 +202,24 @@ describe("discoverDrivers", () => {
         unreadable,
         { driversConfig: { ios: { deviceSet: "default" } } },
         "unreadable",
+        undefined,
+      ],
+      [
+        "headless false, set owned, sandbox on and refused",
+        await ownedBy(INSTANCE_ID),
+        {
+          iosConfig: {
+            ...headlessFalse,
+            sandbox: { enabled: true, reversePorts: [8081] },
+          },
+          processRunner: new ScriptedProcessRunner([
+            {
+              match: { command: "sysctl", args: ["-n", "hw.optional.arm64"] },
+              result: { code: 0, stderr: "", stdout: "0\n" },
+            },
+          ]),
+        },
+        "invalid-device-set",
         undefined,
       ],
       [

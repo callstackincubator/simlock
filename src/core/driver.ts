@@ -147,6 +147,8 @@ export interface ObservedMark {
 export interface ObservedDevice extends DriverDevice {
   readonly runState: ObservedRunState;
   readonly mark?: ObservedMark;
+  /** why: ADR 0103 §3: set by a sandboxed worker's driver for a running simulator, `false` only when its check ran and failed; a lease on such a device is lost. */
+  readonly sandboxed?: boolean;
 }
 
 export interface DriverReality {
@@ -398,6 +400,8 @@ export interface Driver {
     device: VirtualDriverDevice | PhysicalDriverDevice,
   ): Readonly<Record<string, string>>;
   virtualLeaseEnvironment(): Readonly<Record<string, string>>;
+  /** why: what agent-device's simulator daemon needs of the worker and no lease's grant may carry (the folder of the sandbox's `xcrun`); optional so a platform with none leaves it out. */
+  agentDeviceEnvironment?(): Readonly<Record<string, string>>;
   /** why: Android must reap the adb server it supervises by pid; nothing else can. */
   dispose?(): Promise<void>;
   /** why: Spelled `| undefined` so a driver that decides at construction can still say it has none. */
@@ -465,7 +469,29 @@ export class PassthroughRefusedError extends Error {
   }
 }
 
-type DriverRejectionEvent = "driver.root-rejected" | "driver.adb-server-rejected";
+type DriverRejectionEvent =
+  | "driver.root-rejected"
+  | "driver.adb-server-rejected"
+  | "driver.sandbox-rejected";
+
+export type SandboxRejectionReason =
+  | "not-apple-silicon"
+  | "unchecked-macos"
+  | "unchecked-xcode"
+  | "missing-files"
+  | "device-set";
+
+/** why: ADR 0103 §4: a sandboxed worker whose Mac, Xcode, build or device set the sandbox was not checked on serves no iOS, and says why; Android starts. */
+export class SandboxRejectedError extends Error {
+  constructor(
+    readonly reason: SandboxRejectionReason,
+    summary: string,
+    readonly platform: Platform = "ios",
+  ) {
+    super(summary);
+    this.name = "SandboxRejectedError";
+  }
+}
 
 export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-port";
 
@@ -474,7 +500,10 @@ export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-po
  * documented vocabulary contains cannot reach `doctor` output or the bus: the whole value
  * of publishing these words is that a user who reads one can look it up.
  */
-export type DriverRejectionReason = RootRejectionReason | AdbServerRejectionReason;
+export type DriverRejectionReason =
+  | RootRejectionReason
+  | AdbServerRejectionReason
+  | SandboxRejectionReason;
 
 /**
  * why: The pairing is the point. The core forwards `payload` to the bus without reading it, so
@@ -510,7 +539,8 @@ interface DriverRefusal<Event extends DriverRejectionEvent> {
  */
 export type DriverRejection =
   | DriverRefusal<"driver.root-rejected">
-  | DriverRefusal<"driver.adb-server-rejected">;
+  | DriverRefusal<"driver.adb-server-rejected">
+  | DriverRefusal<"driver.sandbox-rejected">;
 
 export type ComponentReceipt = Readonly<Record<string, string>>;
 
