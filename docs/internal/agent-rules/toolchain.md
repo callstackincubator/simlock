@@ -346,7 +346,7 @@ the tool's docs alone.
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,
-  the registry and its lock (`registry.ts`, `serialized-decision.ts`,
+  the registry and its lock (`registry.ts`, `domain/serialized-decision.ts`,
   `device-operation-claims.ts`), reclaim, quarantine and destruction
   (`reclaim-coordinator.ts`, `quarantine-coordinator.ts`, `reaper.ts`,
   `cleanup/`, `cleanup-executor.ts`, `nuke.ts`, `nuke-service.ts`,

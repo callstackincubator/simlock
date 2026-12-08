@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as coreModule from "../core/index.js";
+import { latestPresence } from "../core/presence/index.js";
 import { type LeaseGrant } from "../core/domain/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
@@ -30,11 +30,6 @@ import {
   tick,
   watcherOf,
 } from "./test-physical-device-watcher.js";
-
-const latestPresence = (driverDeviceId: string): unknown =>
-  (coreModule as unknown as Record<string, (id: string) => unknown>)["latestPresence"]?.(
-    driverDeviceId,
-  );
 
 async function outcome(promise: Promise<LeaseGrant>): Promise<LeaseGrant | Error | "pending"> {
   return Promise.race([

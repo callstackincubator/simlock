@@ -16,6 +16,7 @@ const REFERENCE = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
+  "..",
   "website",
   "src",
   "content",

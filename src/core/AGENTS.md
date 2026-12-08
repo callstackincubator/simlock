@@ -1,6 +1,7 @@
 # Core
 
 Does: device management on a worker — registry, state machine, device verbs, reclaim, quarantine, warm pool, seed settle, capacity, cleanup, components, baselines, doctor.
+Children: `domain/`, `config/`, `errors/`, `presence/`, `usage/`; a part outside them takes a name through that child's index, never the core index.
 Flows: [startup](../../docs/internal/flows/startup.md), [device selection](../../docs/internal/flows/device-selection.md), [leasing](../leasing/AGENTS.md) (lease flow, when reclaim runs), [warm pool](warm-pool/AGENTS.md), [capacity](capacity/AGENTS.md), [seed settle](seed-settle/AGENTS.md).
 
 ## Rules
@@ -26,7 +27,7 @@ Lock, claims and commits:
 
 Devices:
 
-- The state machine is `transition` in `domain.ts`. `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
+- The state machine is `transition` in `domain/domain.ts`. `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
 - Destroy only what the registry holds. Two exceptions, both opt-in: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes the simulators and seeds that set holds, after `revalidateRoot` before each destroy.
 - Nothing in core acts on a leased device, except `recoverLeased`, under the lease: it reboots with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
