@@ -95,7 +95,7 @@ export async function plantManagedDevice(filesystem: Filesystem): Promise<void> 
 export async function createSlimDriver(
   runner: ScriptedProcessRunner,
   filesystem: Filesystem,
-  slim: IosDriverConfig["slim"],
+  slim: IosDriverConfig["slim"] | undefined,
   onSlimmed?: (fact: SlimmedFact) => void,
   onSlimSkipped?: (fact: SlimSkippedFact) => void,
   slimByDefault = false,
@@ -115,7 +115,7 @@ export async function createSlimDriver(
     ...(logger === undefined ? {} : { logger }),
     launchdOverridesRoot: overridesRoot,
     processRunner: runner,
-    config: { slim },
+    ...(slim === undefined ? {} : { config: { slim } }),
     slimByDefault,
   });
 }

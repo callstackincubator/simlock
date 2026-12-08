@@ -260,6 +260,37 @@ describe("FakeDriver", () => {
     },
   );
 
+  it("takes needs on makeReady and answers slimTurnsOff as told", async () => {
+    const answers = [
+      [{ slimTurnsOff: true }, true],
+      [{ slimTurnsOff: false }, false],
+      [{}, false],
+    ] as const;
+    for (const [option, answer] of answers) {
+      const driver = new FakeDriver({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(),
+        platform: "ios",
+        ...option,
+      });
+      const device = await driver.provision({
+        physical: false,
+        model: "iPhone 16",
+        osVersion: "26.5",
+        platform: "ios",
+      });
+      await driver.makeReady(device, { mode: "slim", needs: ["push"], purpose: "prepare" });
+
+      const ready = driver.calls.find((call) => call.operation === "makeReady");
+      expect(ready?.arguments[1], JSON.stringify(option)).toEqual({
+        mode: "slim",
+        needs: ["push"],
+        purpose: "prepare",
+      });
+      expect(driver.slimTurnsOff(["push"]), JSON.stringify(option)).toBe(answer);
+    }
+  });
+
   it("records calls, refuses a missing runtime until it is installed, and enforces known-device destruction", async () => {
     const driver = new FakeDriver({
       availableOsVersions: ["26.5"],
