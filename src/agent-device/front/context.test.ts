@@ -107,6 +107,7 @@ describe("the front's reach into its host", () => {
       { dropped: true, error: new DispatchError("UNAUTHENTICATED", "no token"), kind: "failed" },
       { dropped: false, error: new Error("disk on fire"), kind: "failed" },
     ] as const;
+    expect(context.readError(new Error("disk on fire")).code).toBe("INTERNAL");
     for (const { dropped, error, kind } of outcomes) {
       refusal = error;
       const outcome = await releaseSimlock(context, handedOver, "lse_1");
