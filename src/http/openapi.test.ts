@@ -216,7 +216,7 @@ describe("buildOpenApiDocument", () => {
       lease: dataShapes(operation("/v1/leases/{id}/events", "get")),
       stages: dataShapes(operation("/v1/lease-requests/{id}/events", "get")),
     }).toEqual({
-      exec: [["chunk", "stream"], ["error"], ["exitCode"]],
+      exec: [["chunk", "stream", "encoding"], ["error"], ["exitCode"]],
       lease: [["attempts", "event"], ["event"], ["event", "reason"]],
       stages: [
         ["createdAt", "id", "component", "percent", "state", "waiting"],
