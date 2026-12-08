@@ -1,14 +1,13 @@
 import { testLeaseFiles } from "./test-lease-files.js";
-import { testConfig as configWithDefaults } from "../core/testing.js";
 import {
-  FakeDriver,
+  testConfig as configWithDefaults,
   loadTestRegistry,
   readyTransitionUpdate,
   openTestState,
   testComponentWiring,
-  type FakeDriverOptions,
   testStateOf,
 } from "../core/testing.js";
+import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
@@ -21,13 +20,11 @@ import {
   type HostFacts,
   type LatestPresence,
   Nuke,
-  PassthroughRefusedError,
   type CatalogReader,
-  type Driver,
-  type VirtualSpec,
   type MemoryPressureReader,
   type PassthroughResolver,
 } from "../core/index.js";
+import { PassthroughRefusedError, type Driver, type VirtualSpec } from "../driver-api/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 type MemoryPressureStep = "none" | "warming-paused" | "new-devices-paused";
@@ -40,9 +37,8 @@ import { NoopLogger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import { createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
-import type { DispatcherOptions } from "./dispatcher.js";
+import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
 import type { DispatchSession } from "../dispatch/index.js";
-import { Dispatcher } from "./dispatcher.js";
 import { describeLeaseRequestFailure } from "./error-code.js";
 import { deviceModeWiring } from "./worker-composition.js";
 import { createTestEngine, type TestEngine } from "../leasing/testing.js";

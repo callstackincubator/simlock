@@ -2,11 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  PassthroughRefusedError,
-  type PassthroughResolver,
-  toDriverDevice,
-} from "../core/index.js";
+import { PassthroughRefusedError, toDriverDevice } from "../driver-api/index.js";
+import { type PassthroughResolver } from "../core/index.js";
 import {
   ExecOutputDeliveryStalledError,
   NodeProcessRunner,
@@ -19,7 +16,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 interface RecordedPassthrough {

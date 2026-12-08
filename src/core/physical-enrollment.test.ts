@@ -4,11 +4,11 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
-import type { PhysicalDevice } from "./domain.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
+import type { PhysicalDevice } from "../driver-api/index.js";
 import { createCore, loadConfig } from "./index.js";
 import { PhysicalEnrollment } from "./physical-enrollment.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { businessEvent } from "../test-support/events.js";
 
 const UDID = "00008110-001A2B3C4D5E";

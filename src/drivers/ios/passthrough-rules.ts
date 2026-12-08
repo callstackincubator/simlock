@@ -5,7 +5,7 @@ import {
   type PassthroughCommand,
   type PassthroughContext,
   PassthroughRefusedError,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
 import { assertSandboxedSimctl } from "./sandbox-simctl.js";

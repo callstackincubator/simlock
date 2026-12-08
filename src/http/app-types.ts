@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 
 import type { Auth, Identity } from "../auth/index.js";
 import type { EventBus } from "../bus/index.js";
-import type { DeviceRecord } from "../core/index.js";
+import type { DeviceRecord } from "../driver-api/index.js";
 import type { DispatchSession, OwnerRoutedFacts } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";

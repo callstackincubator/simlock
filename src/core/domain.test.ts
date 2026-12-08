@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { type VirtualDevice, IllegalTransition, transition, transitionEnteredAt } from "./index.js";
 import {
-  assertVirtual,
+  type VirtualDevice,
   type DeviceClass,
   type PhysicalDevice,
   type PhysicalSpec,
   type PhysicalState,
-  type DeviceRequirement,
   type VirtualSpec,
+} from "../driver-api/index.js";
+import { IllegalTransition, transition, transitionEnteredAt } from "./index.js";
+import {
+  assertVirtual,
+  type DeviceRequirement,
   baselineMismatch,
   fits,
   fitsPhysical,

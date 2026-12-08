@@ -12,11 +12,6 @@ import {
   ComponentInstaller,
   DriverCatalog,
   type ModelPreferences,
-  DiskSpaceGuard,
-  type Driver,
-  type DeviceMode,
-  type VirtualSpec,
-  type Platform,
   specMode,
   type BaselineService,
   type CatalogReader,
@@ -25,13 +20,20 @@ import {
   SerializedDecision,
 } from "../core/index.js";
 import {
+  DiskSpaceGuard,
+  type Driver,
+  type DeviceMode,
+  type VirtualSpec,
+  type Platform,
+} from "../driver-api/index.js";
+import {
   createCapacityStrategy,
   loadTestRegistry,
   openTestState,
   readyTransitionUpdate,
+  QuarantineCoordinator,
 } from "../core/testing.js";
-import { FakeDriver } from "../core/testing.js";
-import { QuarantineCoordinator } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   LeaseAcquisitionCoordinator,
   type LeaseAcquisitionCoordinatorOptions,

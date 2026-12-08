@@ -1,15 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { type DeviceRequest, UnknownModelError, type PhysicalDevice } from "../driver-api/index.js";
 import {
-  type DeviceRequest,
   type LeaseGrant,
   type LeaseProgress,
   NoDriverError,
   type MaxPerRequester,
-  type PhysicalDevice,
-  UnknownModelError,
 } from "../core/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
-  FakeDriver,
   loadTestRegistry,
   testComponentWiring,
   testStateOf,

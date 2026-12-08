@@ -10,7 +10,7 @@ import {
 } from "../args.js";
 import type { CommandContext } from "../tree.js";
 import { isSimlockError } from "../../contract/errors/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { ConfigError, errorMessage } from "../../shared/index.js";
 
 const SECRET_FLAG = { "show-secrets": { type: "boolean" } } as const;
 
@@ -57,7 +57,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (value === null) {
       throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
     }
-    const { applyConfigChange, checkChangeKeys, ConfigError } = await import("../../core/index.js");
+    const { applyConfigChange, checkChangeKeys } = await import("../../core/index.js");
     try {
       checkChangeKeys([key]);
     } catch (error: unknown) {

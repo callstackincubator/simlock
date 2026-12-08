@@ -5,7 +5,7 @@ import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
   isPhysicalDriverDevice,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { otherDeviceRefusal } from "../other-device-refusal.js";
 import type { AdbTools } from "./adb-tools.js";

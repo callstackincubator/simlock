@@ -13,7 +13,7 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { automaticCleanupRules, CleanupReaper, type CleanupRule, type Config } from "./index.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { CleanupExecutor } from "./cleanup-executor.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";

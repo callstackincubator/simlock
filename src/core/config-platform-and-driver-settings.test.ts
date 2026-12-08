@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { booleanValue, driverConfig, type DriverConfigEntry, loadConfig } from "./index.js";
+import { booleanValue } from "../shared/index.js";
+import { driverConfig, type DriverConfigEntry, loadConfig } from "./index.js";
 import { dottedValue, configPath, createStats } from "./test-config.js";
 
 describe("loadConfig", () => {

@@ -6,11 +6,9 @@ import {
   CapacityCoordinator,
   type Config,
   DeviceOperationClaims,
-  type PhysicalDevice,
-  type VirtualDevice,
-  type VirtualSpec,
   type LeaseRecord,
 } from "../core/index.js";
+import { type PhysicalDevice, type VirtualDevice, type VirtualSpec } from "../driver-api/index.js";
 import { createCapacityStrategy } from "../core/testing.js";
 
 const gibibyte = 1024 ** 3;

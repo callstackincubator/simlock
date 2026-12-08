@@ -3,9 +3,9 @@ import { join } from "node:path";
 import {
   BootTimeoutError,
   DriverCrashError,
-  type DeviceSpec,
   type DriverDevice,
-} from "../../core/index.js";
+  type DeviceSpec,
+} from "../../driver-api/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";

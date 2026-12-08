@@ -3,20 +3,20 @@ import type { z } from "zod";
 import type { EventHandler, EventName } from "../bus/index.js";
 import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
 import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
+import type { Config, LeaseRecord, ScreenAvailability } from "../core/index.js";
 import type {
-  Config,
   DeviceInput,
-  DeviceRecord,
   DeviceReverse,
   UnavailableDeviceInput,
-  LeaseRecord,
-  PhysicalDriverDevice,
-  Platform,
-  ScreenAvailability,
   ScreenFeed,
   ScreenSettings,
+} from "../driver-api/io/index.js";
+import type {
+  DeviceRecord,
+  Platform,
+  PhysicalDriverDevice,
   VirtualDriverDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { LeaseSocketAccept } from "../ports/link/index.js";

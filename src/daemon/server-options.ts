@@ -6,7 +6,6 @@ import {
   type Registry,
   type CleanupReaper,
   type Doctor,
-  type DriverRejection,
   type HostFacts,
   type Nuke,
   type BaselineService,
@@ -17,6 +16,7 @@ import {
   type PassthroughResolver,
   type PhysicalAutoEnrollment,
 } from "../core/index.js";
+import { type DriverRejection } from "../driver-api/index.js";
 import {
   type LeaseHealthMonitor,
   type PhysicalDeviceWatcher,

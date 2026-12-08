@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeDriver, type FakeDriverOptions } from "../core/testing.js";
-import { RuntimeMissingError } from "../core/index.js";
+import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
+import { RuntimeMissingError } from "../driver-api/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";

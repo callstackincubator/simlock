@@ -1,4 +1,4 @@
-import { DriverCrashError, type ObservedRunState } from "../../core/index.js";
+import { DriverCrashError, type ObservedRunState } from "../../driver-api/index.js";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

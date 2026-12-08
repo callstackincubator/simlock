@@ -2,16 +2,15 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EventBus } from "../bus/index.js";
+import { type Config, OwnedRootError } from "../core/index.js";
 import {
-  type Config,
   type DeviceDataTable,
   type Driver,
   type DriverRejection,
-  type Platform,
   type PrerequisiteCheck,
-  OwnedRootError,
   SandboxRejectedError,
-} from "../core/index.js";
+  type Platform,
+} from "../driver-api/index.js";
 import {
   AdbServerUnavailableError,
   AndroidDriver,

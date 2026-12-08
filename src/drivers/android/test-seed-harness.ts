@@ -3,9 +3,9 @@ import {
   type DriverCatalogEntry,
   type DriverDevice,
   type ExactDeviceRequest,
-  OWNED_ROOT_MARKER_FILE,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../../core/device-root/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   type ProcessHandle,

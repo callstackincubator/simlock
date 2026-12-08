@@ -1,4 +1,8 @@
-import { type ScreenMeta, SCREEN_FRAME_HEADER_BYTES, SCREEN_FRAME_TAG } from "../core/index.js";
+import {
+  type ScreenMeta,
+  SCREEN_FRAME_HEADER_BYTES,
+  SCREEN_FRAME_TAG,
+} from "../driver-api/io/index.js";
 import type { CapturedStream } from "./feed.js";
 import { type Frame, FrameSplitter, readScreenMeta } from "./framing.js";
 

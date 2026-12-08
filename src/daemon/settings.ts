@@ -5,7 +5,6 @@ import {
   applyConfigChange,
   checkChangeKeys,
   checkConfigFile,
-  ConfigError,
   type Config,
   type ConfigChange,
   type ConfigLayerOptions,
@@ -20,10 +19,10 @@ import {
   settingsRows,
   valueAt,
 } from "../core/index.js";
+import { ConfigError, errorMessage } from "../shared/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import { errorMessage } from "../shared/index.js";
 
 export interface SettingsAnswer {
   readonly rows: SettingsRow[];

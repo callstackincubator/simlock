@@ -5,10 +5,9 @@ import {
   type DeviceInputFactory,
   type InputMessage,
   type InputScreenConfig,
-  type PhysicalDriverDevice,
   ScreenUnavailableError,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/io/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import type { ProcessHandle } from "../../../ports/process/index.js";

@@ -24,6 +24,8 @@ function passthroughFake(options: Partial<FakeDriverOptions>): FakeDriver {
   return new FakeDriver({ clock: new FakeClock(), platform: "ios", ...options });
 }
 
+// why: the fake is the module's test double and `FakeDriverUnknownDeviceError` is its own error, which
+// neither entry exports; this file pins that, so it reads the file itself.
 describe("FakeDriver", () => {
   it("resolves the scripted passthrough command, handing it the tool, device, args and context", async () => {
     const seen: unknown[] = [];
@@ -66,7 +68,7 @@ describe("FakeDriver", () => {
     });
   });
 
-  it("is exported from core/testing.ts and not from the public index", () => {
+  it("is exported from driver-api/testing.ts and not from its index", () => {
     expect(testing.FakeDriver).toBe(FakeDriver);
     expect("FakeDriver" in publicIndex).toBe(false);
     expect("FakeDriverUnknownDeviceError" in publicIndex).toBe(false);

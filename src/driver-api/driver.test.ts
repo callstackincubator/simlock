@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import type { PhysicalDevice, PhysicalSpec, VirtualDevice } from "./domain.js";
+import type { PhysicalDevice, PhysicalSpec, VirtualDevice } from "./device.js";
 import {
   DiskSpaceGuard,
   type Driver,
@@ -14,9 +14,8 @@ import {
   toDriverDevice,
   UnknownModelError,
   uninstallPlan,
-} from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
-import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
+} from "./index.js";
+import { FakeDriver } from "./testing.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -55,10 +54,10 @@ describe("DiskSpaceGuard", () => {
     const filesystem = new MemoryFilesystem(10 * gibibyte);
     const guard = new DiskSpaceGuard();
 
-    // First reservation fits (6 of 10 GiB); still outstanding when the second is attempted.
+    // why: the first reservation fits (6 of 10 GiB); still outstanding when the second is attempted.
     const releaseFirst = await guard.reserve(filesystem, "ios", 6 * gibibyte, "/volume");
 
-    // 10 GiB free minus the 6 GiB already reserved leaves 4 GiB -- not enough for another 6 GiB,
+    // why: 10 GiB free minus the 6 GiB already reserved leaves 4 GiB -- not enough for another 6 GiB,
     // even though a bare disk-free reading alone would say yes.
     await expect(
       guard.reserve(filesystem, "android", 6 * gibibyte, "/volume"),
@@ -83,7 +82,7 @@ describe("DiskSpaceGuard", () => {
     const filesystem = new MemoryFilesystem(10 * gibibyte);
     const guard = new DiskSpaceGuard();
 
-    // Both reservations are 6 of the same 10 GiB free reading, but against different paths --
+    // why: both reservations are 6 of the same 10 GiB free reading, but against different paths --
     // neither should see the other's outstanding bytes.
     await expect(
       guard.reserve(filesystem, "ios", 6 * gibibyte, "/volume-a"),
@@ -101,7 +100,7 @@ describe("DiskSpaceGuard", () => {
     release();
     release();
 
-    // A double release must not credit the 6 GiB back twice, which would let two more 6 GiB
+    // why: a double release must not credit the 6 GiB back twice, which would let two more 6 GiB
     // reservations both succeed against only 10 GiB of real free space.
     const releaseSecond = await guard.reserve(filesystem, "ios", 6 * gibibyte, "/volume");
     await expect(
@@ -142,11 +141,8 @@ describe("UnknownModelError", () => {
 });
 
 declare const driver: Driver;
-declare const lifecycle: ManagedDeviceLifecycle;
-declare const physicalDevice: PhysicalDevice;
-declare const virtualDevice: VirtualDevice;
 
-describe("the virtual-only driver and lifecycle calls (ADR 0022 §4, §5)", () => {
+describe("the virtual-only driver calls (ADR 0022 §4, §5)", () => {
   const physicalDriverDevice = {
     address: "00008110-001A2B3C4D5E",
     deviceId: "00008110-001A2B3C4D5E",
@@ -162,7 +158,7 @@ describe("the virtual-only driver and lifecycle calls (ADR 0022 §4, §5)", () =
   };
   const prepare = { mode: "full", purpose: "prepare" } as const;
 
-  /** Never run: every line must fail to compile, or its `@ts-expect-error` is itself an error. */
+  /** why: never run: every line must fail to compile, or its `@ts-expect-error` is itself an error. */
   function physicalCallsDoNotCompile(): void {
     // @ts-expect-error a physical driver device is not a VirtualDriverDevice
     void driver.makeReady(physicalDriverDevice, prepare);
@@ -178,31 +174,9 @@ describe("the virtual-only driver and lifecycle calls (ADR 0022 §4, §5)", () =
     void driver.provision(physicalSpec);
     // @ts-expect-error a resolved spec is virtual, so it is not assignable to a physical one
     const _resolved: Promise<PhysicalSpec> = driver.resolveSpec({ model: "m", platform: "ios" });
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.bootForLease(physicalDevice, undefined as never);
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.bootWarm(physicalDevice, undefined as never);
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.readyProvisionedForLease(physicalDevice);
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.shutdown(physicalDevice, "test", "cleanup");
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.destroy(physicalDevice, "test", "cleanup");
-    // @ts-expect-error a physical record is not a VirtualDevice
-    void lifecycle.recoverLeased(physicalDevice, "lse_1");
   }
 
-  /** Never run: the same calls with the virtual types are the ones that compile. */
-  function virtualCallsCompile(): void {
-    void lifecycle.bootForLease(virtualDevice, undefined as never);
-    void lifecycle.bootWarm(virtualDevice, undefined as never);
-    void lifecycle.readyProvisionedForLease(virtualDevice);
-    void lifecycle.shutdown(virtualDevice, "test", "cleanup");
-    void lifecycle.destroy(virtualDevice, "test", "cleanup");
-    void lifecycle.recoverLeased(virtualDevice, "lse_1");
-  }
-
-  it("take a VirtualDriverDevice, a VirtualSpec and a VirtualDevice, and a resolved spec goes to provision as it is", async () => {
+  it("take a VirtualDriverDevice and a VirtualSpec, and a resolved spec goes to provision as it is", async () => {
     const fake: Driver = new FakeDriver({
       availableOsVersions: ["18.4"],
       clock: new FakeClock(1_000),
@@ -218,7 +192,6 @@ describe("the virtual-only driver and lifecycle calls (ADR 0022 §4, §5)", () =
 
     expect(spec.physical).toBe(false);
     expect(physicalCallsDoNotCompile).toBeTypeOf("function");
-    expect(virtualCallsCompile).toBeTypeOf("function");
   });
 });
 

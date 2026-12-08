@@ -2,18 +2,18 @@ import type { EventBus, EventMap } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { StateDatabase } from "../state/index.js";
-import type { ComponentReceipt, DeviceDataTable } from "./driver.js";
-import type { LeaseRequestLimits } from "./lease-request-store.js";
 import type {
+  ComponentReceipt,
+  DeviceDataTable,
   DeviceRecord,
-  LeaseGrant,
   LeaseIdentity,
-  LeaseRecord,
   PhysicalClass,
   Platform,
   VirtualDevice,
   VirtualSpec,
-} from "./domain.js";
+} from "../driver-api/index.js";
+import type { LeaseRequestLimits } from "./lease-request-store.js";
+import type { LeaseGrant, LeaseRecord } from "./domain.js";
 
 export interface RegistryOptions {
   readonly clock: Clock;

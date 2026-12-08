@@ -1,5 +1,5 @@
 import type { ProcessOutcome } from "./boot-courtesies.js";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";

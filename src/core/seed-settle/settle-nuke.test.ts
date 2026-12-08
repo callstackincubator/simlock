@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type DriverSource } from "../driver.js";
+import { type DriverSource } from "../../driver-api/index.js";
 import { NukeService } from "../nuke-service.js";
 import {
   deferred,

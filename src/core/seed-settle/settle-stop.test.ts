@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { type DriverSource, SeedSettlerStoppedError } from "../driver.js";
+import { type DriverSource } from "../../driver-api/index.js";
+import { SeedSettlerStoppedError } from "../core-errors.js";
 import {
   deferred,
   expectSettled,

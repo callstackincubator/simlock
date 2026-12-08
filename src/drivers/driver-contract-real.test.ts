@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { describe } from "vitest";
 
-import type { Driver, Platform } from "../core/index.js";
-import { driverContract, type DriverContractSubject } from "../core/testing.js";
+import type { Driver, Platform } from "../driver-api/index.js";
+import { driverContract, type DriverContractSubject } from "../driver-api/testing.js";
 import { CryptoIdGenerator } from "../ports/ids/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";

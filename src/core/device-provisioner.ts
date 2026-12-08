@@ -4,9 +4,14 @@ import { stableError } from "./stable-error.js";
 import type { CapacityReservation } from "./capacity/index.js";
 import type { ComponentInstaller } from "./component-installer.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
-import type { LeaseProgress, VirtualDevice, VirtualSpec } from "./domain.js";
+import type { LeaseProgress } from "./domain.js";
+import {
+  type VirtualDevice,
+  type VirtualSpec,
+  BootTimeoutError,
+  type DriverDevice,
+} from "../driver-api/index.js";
 import { UnknownBaselineError, type CurrentBaseline } from "./baselines.js";
-import { BootTimeoutError, type DriverDevice } from "./driver.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";
 import { SerializedDecision } from "./serialized-decision.js";

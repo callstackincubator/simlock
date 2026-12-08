@@ -2,13 +2,12 @@ import type { EventBus } from "../bus/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import type { DeviceSpec, Platform } from "./domain.js";
 import {
-  ComponentBusyError,
+  type DeviceSpec,
+  type Platform,
   ComponentInUseError,
   type ComponentInstallProgress,
   type ComponentInstallResult,
-  ComponentInstallTimeoutError,
   ComponentNotOwnedError,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -17,7 +16,8 @@ import {
   type DriverComponent,
   RuntimeMissingError,
   sameReceipt,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { ComponentBusyError, ComponentInstallTimeoutError } from "./core-errors.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./serialized-decision.js";

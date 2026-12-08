@@ -4,20 +4,22 @@ import {
   type CatalogReader,
   type ComponentInstaller,
   type Core,
-  type DeviceMode,
   type DeviceOperationClaims,
   type DeviceProvisioner,
-  type DeviceRecord,
   type DriverCatalog,
   type LeaseGrant,
   type LeaseRecord,
   type ManagedDeviceLifecycle,
   type MaxPerRequester,
   type ModelPreferences,
-  type Platform,
   type SerializedDecision,
-  type VirtualDevice,
 } from "../core/index.js";
+import {
+  type DeviceMode,
+  type DeviceRecord,
+  type Platform,
+  type VirtualDevice,
+} from "../driver-api/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionPlanner } from "./acquisition-planner.js";

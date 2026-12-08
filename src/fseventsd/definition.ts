@@ -1,4 +1,4 @@
-import { objectValidator } from "../core/index.js";
+import { objectValidator } from "../shared/index.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 
 // why: the module has no keys; a worker reads fseventsd's memory when doctor asks, with nothing to set.

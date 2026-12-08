@@ -15,13 +15,15 @@ import {
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
-  type LeaseRecord,
   type Platform,
+  type DeviceRequest,
+} from "../../driver-api/index.js";
+import {
+  type LeaseRecord,
   sameSpec,
   type TargetResolution,
   type WaitingDemand,
 } from "../domain.js";
-import type { DeviceRequest } from "../driver.js";
 import type { DriverCatalog } from "../driver-catalog.js";
 import type { ManagedDeviceLifecycle } from "../managed-device-lifecycle.js";
 import type { SerializedDecision } from "../serialized-decision.js";

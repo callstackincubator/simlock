@@ -3,7 +3,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { Doctor } from "./doctor.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { createTestEngine } from "../leasing/testing.js";

@@ -10,8 +10,9 @@ import {
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
 import { readPhysicalPresence } from "./physical-presence.js";
 import type { SerializedDecision } from "./serialized-decision.js";
 import { stableError } from "./stable-error.js";

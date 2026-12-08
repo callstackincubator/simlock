@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { KeptCategoriesError, type DriverDevice, type DeviceMode } from "../../core/index.js";
+import { KeptCategoriesError, type DriverDevice, type DeviceMode } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";

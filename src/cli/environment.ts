@@ -16,7 +16,7 @@ import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
 import type { CliEnvironment, CliEnvironmentPorts, Output } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { ConfigError, errorMessage } from "../shared/index.js";
 
 const EXIT_GRACE_MS = 2_000;
 // why: a daemon whose start failed is already stopping when it answers, so its stopping refusal is the failed start.
@@ -364,7 +364,7 @@ export function buildCliEnvironment(
   const checkConfig = async (): Promise<void> => {
     // why: the daemon refuses to boot on a config `loadConfig` rejects and only its log says so;
     // loading the same file before the launch puts the `ConfigError` on the CLI's stderr.
-    const { ConfigError, loadConfig } = await import("../core/index.js");
+    const { loadConfig } = await import("../core/index.js");
     try {
       await loadConfig({
         configPath,

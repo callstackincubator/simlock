@@ -8,15 +8,15 @@ import {
   type ComponentInstallerProgress,
 } from "./component-installer.js";
 import {
-  ComponentBusyError,
   ComponentInUseError,
   ComponentNotOwnedError,
   DiskSpaceGuard,
   DriverCrashError,
-} from "./driver.js";
+  type DeviceRecord,
+} from "../driver-api/index.js";
+import { ComponentBusyError } from "./index.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { FakeDriver } from "./fake-driver.js";
-import type { DeviceRecord } from "./domain.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import {
   timeoutMs,

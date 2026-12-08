@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { BootTimeoutError, DriverCrashError } from "../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../driver-api/index.js";
 import { SLIM_FEATURE_NAMES } from "../contract/slim-features/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, grantedOnceSettled, seedSlimDevice, session } from "./test-dispatcher.js";

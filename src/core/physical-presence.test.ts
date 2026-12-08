@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { Driver, PresentPhysical } from "./driver.js";
+import type { Driver, PresentPhysical } from "../driver-api/index.js";
 import * as presenceModule from "./physical-presence.js";
 import { readPhysicalPresence, readPhysicalPresenceDetail } from "./physical-presence.js";
 

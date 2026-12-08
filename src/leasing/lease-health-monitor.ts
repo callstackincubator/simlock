@@ -3,15 +3,17 @@ import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import {
   type Config,
-  type DeviceRecord,
   type LeaseRecord,
-  type Platform,
   type DriverCatalog,
+  type SerializedDecision,
+} from "../core/index.js";
+import {
+  type DeviceRecord,
+  type Platform,
+  type VirtualDevice,
   type ObservedDevice,
   type ObservedMark,
-  type SerializedDecision,
-  type VirtualDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 
 export interface HealthMonitorRegistry {
   readonly snapshot: {

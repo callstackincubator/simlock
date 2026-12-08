@@ -1,23 +1,19 @@
 import type { EventMap } from "../bus/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
-import type { RootRejectionReason } from "./device-root.js";
-import type { DeviceTcp } from "./device-tcp.js";
-import type { DeviceInputFactory } from "./input.js";
-import type { ScreenCapture } from "./screen.js";
+import type { DeviceInputFactory, DeviceTcp, ScreenCapture } from "./io/index.js";
 import type {
   AbsentReason,
   DeviceClass,
   DeviceMode,
   DeviceRecord,
   DeviceSpec,
-  DeviceTransitionUpdate,
   PhysicalClass,
   PhysicalDevice,
   Platform,
   VirtualDevice,
   VirtualSpec,
-} from "./domain.js";
+} from "./device.js";
 
 export interface DeviceDataTable extends SqliteSchemaOwner {
   write(database: SqliteDatabase, deviceId: string, driverData: unknown): void;
@@ -106,19 +102,6 @@ export function uninstallPlan(
   return {
     missing: enrolledApps.filter((app) => !listed.has(app)),
     uninstall: listedNow.filter((app) => !enrolled.has(app)),
-  };
-}
-
-export function virtualDriverDevice(device: DriverDevice): VirtualDriverDevice {
-  return { ...device, physical: false };
-}
-
-/** why: Always writes `mode`, defaulting `undefined` to `"full"` here and nowhere else, so a stale `"slim"` cannot outlive a re-boot that did not slim. */
-export function readyTransitionUpdate(readyDevice: DriverDevice): DeviceTransitionUpdate {
-  return {
-    address: readyDevice.address,
-    driverData: readyDevice.driverData,
-    mode: readyDevice.mode ?? "full",
   };
 }
 
@@ -504,6 +487,19 @@ export class SandboxRejectedError extends Error {
 
 export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-port";
 
+export type RootRejectionReason =
+  | "not-absolute"
+  | "missing-marker"
+  | "invalid-marker"
+  | "wrong-instance"
+  | "symlink"
+  | "wrong-owner"
+  | "wrong-permissions"
+  | "non-empty-unowned-root"
+  | "unreadable"
+  | "invalid-device-set"
+  | "device-set-changed";
+
 /**
  * why: Typed rather than a bare `string` so a reason that no
  * documented vocabulary contains cannot reach `doctor` output or the bus: the whole value
@@ -647,36 +643,9 @@ export class ComponentInUseError extends Error {
   }
 }
 
-export class ComponentBusyError extends Error {
-  constructor(
-    readonly platform: Platform,
-    readonly version: string,
-  ) {
-    super(
-      `Cannot remove ${platform} ${version} while a ${platform} component is being installed or ` +
-        "removed; try again when it has finished",
-    );
-    this.name = "ComponentBusyError";
-  }
-}
-
 export interface ComponentInstallProgress {
   readonly stage: "downloading";
   readonly percent: number;
-}
-
-export class ComponentInstallTimeoutError extends Error {
-  constructor(
-    readonly platform: Platform,
-    readonly component: string,
-    readonly timeoutMs: number,
-  ) {
-    super(
-      `Installing ${platform} ${component} did not finish within downloads.timeoutMs ` +
-        `(${String(timeoutMs)}ms), counting the time spent waiting for another download`,
-    );
-    this.name = "ComponentInstallTimeoutError";
-  }
 }
 
 export class RuntimeMissingError extends Error {
@@ -746,29 +715,6 @@ export class UnknownModelError extends Error {
   }
 }
 
-/** why: a request naming a baseline also named a field that differs from it; `field` is the first that differs. */
-export class BaselineMismatchError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly field: "platform" | "model" | "osVersion" | "mode" | "imageTag",
-    message: string,
-  ) {
-    super(message);
-    this.name = "BaselineMismatchError";
-  }
-}
-
-/** why: a request named a baseline whose runtime or image is gone, so no copy of it can be made. */
-export class BaselineStaleError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly reason: string,
-  ) {
-    super(`baseline ${baselineName} is stale: ${reason}`);
-    this.name = "BaselineStaleError";
-  }
-}
-
 export class BootTimeoutError extends Error {
   /** why: `reason` is the driver's own message for a boot that failed rather than ran out of time. */
   constructor(
@@ -789,27 +735,6 @@ export class BootTimeoutError extends Error {
       deviceId,
       error instanceof BootTimeoutError || !(error instanceof Error) ? undefined : error.message,
     );
-  }
-}
-
-/** why: a settle or the make an operator asked for failed, or the operator's 60 minutes ran out (ADR 0090 §4). */
-export class SeedSettleFailedError extends Error {
-  constructor(
-    readonly platform: Platform,
-    readonly model: string,
-    readonly reason: "failed" | "timed-out",
-    message: string,
-  ) {
-    super(message);
-    this.name = "SeedSettleFailedError";
-  }
-}
-
-/** why: the daemon is stopping, so the settler takes no more work (ADR 0090 §2). */
-export class SeedSettlerStoppedError extends Error {
-  constructor() {
-    super("The daemon is stopping");
-    this.name = "SeedSettlerStoppedError";
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeviceClass } from "../../core/index.js";
+import type { DeviceClass } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import {

@@ -1,4 +1,4 @@
-import type { DeviceDataTable } from "../../dist/core/index.js";
+import type { DeviceDataTable } from "../../dist/driver-api/index.js";
 
 // why: e2e may enter the project only through dist/<module>/index.js, so the e2e fake driver keeps its own table beside src/core's fakeDeviceDataTable.
 export const e2eFakeDeviceDataTable: DeviceDataTable = {

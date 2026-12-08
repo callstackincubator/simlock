@@ -3,12 +3,14 @@ import {
   type DeviceInputFactory,
   encodeScreenFrame,
   INPUT_TAG,
-  isPhysicalDriverDevice,
   type InputMessage,
   type InputScreenConfig,
+} from "../../../driver-api/io/index.js";
+import {
+  isPhysicalDriverDevice,
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/index.js";
 import type {
   BytePipeExit,
   BytePipeLauncher,

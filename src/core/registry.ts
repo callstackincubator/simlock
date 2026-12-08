@@ -10,16 +10,18 @@ import {
   type QuarantineCause,
   type DeviceState,
   type DeviceTransitionUpdate,
+  type PhysicalDevice,
+  type Platform,
+  type VirtualDevice,
+} from "../driver-api/index.js";
+import {
   IllegalTransition,
   isSettled,
   type LeaseGrant,
   type LeaseRecord,
   type LeaseRequestFailure,
   type LeaseRequestRecord,
-  type PhysicalDevice,
-  type Platform,
   transition,
-  type VirtualDevice,
 } from "./domain.js";
 import {
   type LeaseRequestOutcome,

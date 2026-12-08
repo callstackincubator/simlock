@@ -41,24 +41,6 @@ export {
   type DownloadPolicy,
 } from "./config-types.js";
 export {
-  type AbsentReason,
-  DEVICE_CLASSES,
-  type DeviceClass,
-  type DeviceMode,
-  type DeviceRecord,
-  type DeviceSpec,
-  type DeviceTransitionUpdate,
-  type LeaseRecord,
-  type LeaseRequestFailure,
-  type PhysicalClass,
-  type Platform,
-  type VirtualDevice,
-  type VirtualSpec,
-  IllegalTransition,
-  transition,
-  transitionEnteredAt,
-} from "./domain.js";
-export {
   buildCapacityFigures,
   CapacityCoordinator,
   type CapacityRefusalReason,
@@ -67,78 +49,23 @@ export {
   type CapacityReservation,
   plannedCapacityDevice,
 } from "./capacity/index.js";
+export {
+  IllegalTransition,
+  transition,
+  transitionEnteredAt,
+  type LeaseRecord,
+  type LeaseRequestFailure,
+} from "./domain.js";
 export { automaticCleanupRules, type CleanupRule, type RegistryView } from "./cleanup/index.js";
-export { IdleWatch, type SignalReading } from "./idle-watch.js";
 export { CleanupReaper } from "./reaper.js";
 export {
-  booleanValue,
-  ConfigError,
-  integerInRange,
-  invalidValue,
-  nonEmptyString,
-  objectValidator,
-  positiveInteger,
-  positiveNumber,
-  stringArray,
-  type Validator,
-} from "./validation.js";
-export {
-  BootTimeoutError,
-  ComponentBusyError,
-  ComponentInUseError,
-  type ComponentInstallProgress,
-  type ComponentInstallResult,
-  ComponentInstallTimeoutError,
-  ComponentNotOwnedError,
-  type ComponentReceipt,
-  type ComponentRemoval,
-  COMPONENT_REMOVAL_TIMEOUT_MS,
-  type DeviceRequest,
-  type ExactDeviceRequest,
-  DiskSpaceGuard,
-  type Driver,
-  type DriverAdvisory,
-  type DriverCatalogEntry,
-  type DriverComponent,
-  DriverCrashError,
-  type DeviceDataTable,
-  type DriverDevice,
-  type DriverEstimate,
-  type DriverReality,
-  type DriverSettleResult,
-  type DriverSource,
-  type DriverRejection,
-  type DriverToolVersion,
-  InsufficientDiskSpaceError,
-  type InstalledComponent,
-  type LegacyDevice,
-  LicenseNotAcceptedError,
-  type ObservedDevice,
-  type ObservedRunState,
-  type PassthroughCommand,
-  isPhysicalDriverDevice,
-  type PhysicalDriverDevice,
-  type DriverRefusalReason,
-  type VirtualDriverDevice,
-  type PhysicalInspection,
-  type EnrolledPhysical,
-  type PresentPhysical,
-  toDriverDevice,
-  uninstallPlan,
-  type PrerequisiteCheck,
-  PassthroughRefusedError,
-  removeListedComponent,
-  RuntimeMissingError,
-  sameReceipt,
-  UnknownModelError,
   BaselineMismatchError,
   BaselineStaleError,
-  BadDeviceRequestError,
-  KeptCategoriesError,
-  UnsupportedRequestOptionError,
+  ComponentBusyError,
+  ComponentInstallTimeoutError,
   SeedSettleFailedError,
   SeedSettlerStoppedError,
-} from "./driver.js";
+} from "./core-errors.js";
 export type { SeedSettler } from "./seed-settle/index.js";
 export {
   DriverCatalog,
@@ -148,44 +75,6 @@ export {
   UnknownPassthroughToolError,
 } from "./driver-catalog.js";
 export {
-  DeviceTcpError,
-  unsupportedEmulatorPortMessage,
-  unsupportedTunnelMessage,
-  type DeviceReverse,
-  type DeviceTcp,
-  type SweptDevice,
-} from "./device-tcp.js";
-export {
-  closeReason,
-  type DeviceInput,
-  type DeviceInputFactory,
-  encodeInputMessage,
-  INPUT_TAG,
-  MAX_INPUT_MESSAGE_BYTES,
-  isUnavailableInput,
-  parseClientMessage,
-  type InputMessage,
-  type InputScreenConfig,
-  type UnavailableDeviceInput,
-  UNAVAILABLE_INPUT_CONFIG,
-} from "./input.js";
-export {
-  encodeScreenFrame,
-  encodeScreenMeta,
-  type ScreenCapture,
-  type ScreenFeed,
-  SCREEN_FRAME_HEADER_BYTES,
-  SCREEN_FRAME_TAG,
-  type ScreenMeta,
-  ScreenNotSupportedError,
-  type ScreenSettings,
-  ScreenUnavailableError,
-} from "./screen.js";
-// fallow-ignore-next-line unused-type -- wire-visible rejection vocabulary for Simlock's own adb server.
-export type { AdbServerRejectionReason, DriverRejectionReason } from "./driver.js";
-export type { SandboxRejectionReason } from "./driver.js";
-export { SandboxRejectedError } from "./driver.js";
-export {
   Doctor,
   isStalledTransition,
   type OptionalModuleFinding,
@@ -194,11 +83,7 @@ export {
 } from "./doctor.js";
 export { StartupRead, STARTUP_READ_LIMIT_MS } from "./startup-read.js";
 export { type HostFacts, HostFactsReader } from "./host-facts.js";
-export { ensureOwnedRoot, OWNED_ROOT_MARKER_FILE, OwnedRootError } from "./device-root.js";
-export type { EnsureOwnedRootOptions } from "./device-root.js";
-// fallow-ignore-next-line unused-type -- wire-visible rejection vocabulary, carried in the driver.root-rejected payload.
-export type { RootRejectionReason } from "./device-root.js";
-export type { OwnedRootMarker } from "./device-root.js";
+export { ensureOwnedRoot, OWNED_ROOT_MARKER_FILE, OwnedRootError } from "./device-root/index.js";
 export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
@@ -239,7 +124,6 @@ export {
   fitsPhysical,
   type LeaseGrant,
   noPhysicalMatch,
-  type PhysicalDevice,
   type PhysicalRequest,
 } from "./domain.js";
 export {
@@ -249,14 +133,6 @@ export {
   readPhysicalPresence,
   readPhysicalPresenceDetail,
 } from "./physical-presence.js";
-export {
-  type DriverCatalogImage,
-  type DriverModelDetail,
-  type MissingPrerequisite,
-  type ObservedMark,
-  type PassthroughContext,
-  type ReclaimResult,
-} from "./driver.js";
 export { type Core, type CoreConfig, type CorePorts, createCore } from "./create-core.js";
 export { DeviceOperationClaims, type DeviceOperationClaim } from "./device-operation-claims.js";
 export {

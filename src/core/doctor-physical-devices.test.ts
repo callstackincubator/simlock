@@ -4,7 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { Doctor } from "./doctor.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
 import { type Registry } from "./registry.js";
 import { SerializedDecision } from "./serialized-decision.js";
