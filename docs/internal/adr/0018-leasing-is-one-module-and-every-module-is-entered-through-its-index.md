@@ -133,7 +133,7 @@ tests may import its `testing.ts`, and `pnpm lint` enforces the rule.
   `child_process`, for the same reason. `src/daemon/**` other than
   `main.ts` may not import `gateway/`: the composition root is the only
   daemon file that knows a gateway exists. `src/gateway/**` may not import `drivers/`, `http/`,
-  `cli/` or `mcp/`, from `daemon/` only `dispatch.js`, and from core's
+  `cli/` or `mcp/`, nothing from `daemon/`, and from core's
   and leasing's indexes only the names its allow-lists give
   (`allowImportNames`): from leasing, the request book, the in-memory
   store, the wait queue, their errors and their types; never
