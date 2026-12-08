@@ -17,6 +17,7 @@ import {
   printDisabled,
   simctl,
   slimBootCalls,
+  waitForCalls,
 } from "./test-slim.js";
 
 const slim18_5 = { ...driverData, runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-5" };
@@ -57,7 +58,7 @@ async function bootWithExcept(options: {
   readonly exclude?: readonly string[];
   readonly include?: readonly string[];
   readonly needs?: readonly string[];
-  readonly readback: string | { readonly code: number; readonly stderr: string };
+  readonly readback: string | "hangs" | { readonly code: number; readonly stderr: string };
   readonly writeFails?: boolean;
 }) {
   const filesystem = new FaultyFilesystem();
@@ -65,15 +66,18 @@ async function bootWithExcept(options: {
   if (options.writeFails === true) filesystem.failing = "writeFileAtomic";
   const calls = slimBootCalls(slim18_5.udid, "");
   const readbackCall =
-    typeof options.readback === "string"
-      ? { match: calls[4]!.match, result: { code: 0, stderr: "", stdout: options.readback } }
-      : {
-          match: calls[4]!.match,
-          result: { code: options.readback.code, stderr: options.readback.stderr, stdout: "" },
-        };
+    options.readback === "hangs"
+      ? { hangs: true, match: calls[4]!.match }
+      : typeof options.readback === "string"
+        ? { match: calls[4]!.match, result: { code: 0, stderr: "", stdout: options.readback } }
+        : {
+            match: calls[4]!.match,
+            result: { code: options.readback.code, stderr: options.readback.stderr, stdout: "" },
+          };
   const runner = new ScriptedProcessRunner([...calls.slice(0, 4), readbackCall]);
   const onSlimmed = vi.fn<(fact: SlimmedFact) => void>();
   const onSlimSkipped = vi.fn<(fact: SlimSkippedFact) => void>();
+  const clock = new FakeClock();
   const driver = await createSlimDriver(
     runner,
     filesystem,
@@ -86,9 +90,9 @@ async function bootWithExcept(options: {
     onSlimmed,
     onSlimSkipped,
     false,
-    new FakeClock(),
+    clock,
   );
-  const outcome = await driver
+  const ready = driver
     .makeReady(
       { address: slim18_5.udid, deviceId: slim18_5.udid, driverData: slim18_5 },
       {
@@ -102,6 +106,11 @@ async function bootWithExcept(options: {
       (result) => ({ result }) as const,
       (error: unknown) => ({ error }) as const,
     );
+  if (options.readback === "hangs") {
+    await waitForCalls(runner, 5);
+    clock.advance(120_000);
+  }
+  const outcome = await ready;
   const file = overridesPath(slim18_5.udid);
   const written = (await filesystem.exists(file))
     ? parseOverrides(await filesystem.readFile(file))
@@ -260,6 +269,11 @@ describe("IosSimctlDriver makeReady with needs", () => {
         name: "the readback fails",
         run: { needs: ["push"], readback: { code: 1, stderr: "boom\n" } },
         message: "could not read back the launchd overrides: exit 1: boom",
+      },
+      {
+        name: "the readback times out",
+        run: { needs: ["push"], readback: "hangs" as const },
+        message: "could not read back the launchd overrides: timed out after 120000ms",
       },
     ];
     for (const refusal of refusals) {
