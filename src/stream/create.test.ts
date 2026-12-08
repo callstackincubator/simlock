@@ -5,7 +5,7 @@ import {
   SCREEN_FRAME_TAG,
   ScreenNotSupportedError,
   ScreenUnavailableError,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 import { type ScreenAvailability } from "../core/index.js";
 import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
 import { NoopLogger } from "../ports/logging/index.js";

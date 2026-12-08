@@ -83,7 +83,6 @@ export {
 } from "./doctor.js";
 export { StartupRead, STARTUP_READ_LIMIT_MS } from "./startup-read.js";
 export { type HostFacts, HostFactsReader } from "./host-facts.js";
-export { ensureOwnedRoot, OWNED_ROOT_MARKER_FILE, OwnedRootError } from "./device-root/index.js";
 export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
@@ -162,7 +161,6 @@ export { ComponentBeingRemovedError } from "./component-installer.js";
 export { type AcquisitionMaintenance } from "./nuke-service.js";
 export { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";
 export { type ReleasedLease } from "./registry.js";
-export { stableError } from "./stable-error.js";
 export {
   type LeaseRequestLimits,
   type LeaseRequestOutcome,

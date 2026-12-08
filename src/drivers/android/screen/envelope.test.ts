@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { SCREEN_FRAME_HEADER_BYTES, SCREEN_FRAME_TAG } from "../../../driver-api/io/index.js";
+import {
+  SCREEN_FRAME_HEADER_BYTES,
+  SCREEN_FRAME_TAG,
+} from "../../../driver-api/io/screen/index.js";
 import { EnvelopeMapper } from "./envelope.js";
 import { avcDecoderConfiguration, splitAnnexB, toAvcc } from "./h264.js";
 import { ScrcpyVideoParser } from "./scrcpy-video.js";

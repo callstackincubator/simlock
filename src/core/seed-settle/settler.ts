@@ -10,7 +10,7 @@ import {
   type DriverSource,
 } from "../../driver-api/index.js";
 import { SeedSettleFailedError, SeedSettlerStoppedError } from "../core-errors.js";
-import { stableError } from "../stable-error.js";
+import { stableError } from "../../shared/index.js";
 import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
 import type {
   SeedSettleProgress,

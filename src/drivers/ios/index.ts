@@ -34,12 +34,10 @@ import {
   type DeviceSpec,
   type VirtualSpec,
 } from "../../driver-api/index.js";
-import {
-  type DeviceInputFactory,
-  type DeviceTcp,
-  type ScreenCapture,
-} from "../../driver-api/io/index.js";
-import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../../core/device-root/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
+import { type DeviceTcp } from "../../driver-api/io/tcp/index.js";
+import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
+import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
