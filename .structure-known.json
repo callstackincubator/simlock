@@ -35,7 +35,8 @@
       "src/contract/catalog",
       "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
+      "src/driver-api/io/screen",
+      "src/driver-api/io/tcp",
       "src/ports/logging",
       "src/shared"
     ],
