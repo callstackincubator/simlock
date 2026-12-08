@@ -1,5 +1,6 @@
 import { BootTimeoutError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 
 import { COMMAND_TIMEOUT_MS, Simctl, alreadyBooted } from "./simctl.js";
 
@@ -30,16 +31,20 @@ export class SimulatorBoot {
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
     let boot = await this.#boot(udid, deadline, set, bootEnvironment);
-    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, and only while the pause and a boot still fit the deadline: a boot given 0 ms would turn the interrupt into a timeout and hide its text.
+    let lastInterrupted: ProcessResult | undefined;
+    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, and only while the pause and a boot still fit the deadline.
     while (
       boot.kind === "finished" &&
       interrupted(boot.result) &&
       this.#left(deadline) > BOOT_RETRY_MS
     ) {
+      lastInterrupted = boot.result;
       await this.#pause(BOOT_RETRY_MS);
       boot = await this.#boot(udid, deadline, set, bootEnvironment);
     }
     if (boot.kind === "timed-out") {
+      // why: a retry that ran out of time says nothing the interrupted boot did not, and its text is the cause.
+      if (lastInterrupted) this.#simctl.assertSuccessful(["boot", udid], lastInterrupted);
       throw new BootTimeoutError(deviceId);
     }
     if (boot.result.code !== 0 && !alreadyBooted(boot.result.stderr)) {

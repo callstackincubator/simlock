@@ -212,6 +212,36 @@ describe("IosSimctlDriver boot deadline", () => {
     ).toEqual([0, 41_000, 82_000, 123_000, 164_000, 205_000, 246_000]);
   });
 
+  it("a simctl boot retry that hangs through the last millisecond fails with the interrupted boot's code 4, not BootTimeoutError (#2198)", async () => {
+    const clock = new FakeClock();
+    const budgetMs = 300_000;
+    const udid = driverData.udid;
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      {
+        match: simctl("boot", udid),
+        onSpawn: () => clock.advance(budgetMs - 1_001),
+        result: interrupted,
+      },
+      { hangs: true, match: simctl("boot", udid) },
+    ]);
+    const driver = await bootBudgetDriver(runner, clock, { full: { bootTimeoutMs: budgetMs } });
+
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    void ready.catch(() => undefined);
+    await waitForCalls(runner, 2);
+    await flushMicrotasks221();
+    clock.advance(1_000);
+    await waitForCalls(runner, 3);
+    clock.advance(1);
+
+    const failure = await settledValue(ready);
+    expect(failure).toBeInstanceOf(DriverCrashError);
+    expect((failure as Error).message).toBe(
+      `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
+    );
+  });
+
   it.each([
     {
       title: "code 4 without the interrupted text",
