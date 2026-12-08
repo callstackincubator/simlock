@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { FakeParentWatch } from "../ports/supervision/index.js";
 import { SimlockError } from "../contract/index.js";
-import type { LeaseGrant } from "../simlock-client/client.js";
+import type { ExecInput, ExecOptions, LeaseGrant } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import { EMPTY_STATUS, detachedGrant, fakeClient, outputCapture } from "./test-index.js";
 
@@ -53,11 +53,20 @@ describe("CLI: exit codes", () => {
               fakeClient({
                 getStatus: () => Promise.resolve(gatewayStatus),
                 listLeases: () => Promise.resolve({ leases: [ownLease] }),
-                exec: (input, options) => {
+                exec: (input: ExecInput, options?: ExecOptions<string | Uint8Array>) => {
                   seen.push(input);
-                  options?.onOutput?.({ chunk: "ro.build", stream: "stdout" });
-                  options?.onOutput?.({ chunk: "a warning\n", stream: "stderr" });
-                  options?.onOutput?.({ chunk: ".version=15\n", stream: "stdout" });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode("ro.build"),
+                    stream: "stdout",
+                  });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode("a warning\n"),
+                    stream: "stderr",
+                  });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode(".version=15\n"),
+                    stream: "stdout",
+                  });
                   return Promise.resolve({ exitCode: 9 });
                 },
               }),

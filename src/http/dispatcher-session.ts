@@ -58,7 +58,10 @@ export function buildHttpSession(
      * that implementation through structurally, since `void` accepts an ignored return value --
      * so this type is where the property is defined that a future implementation still returns
      * a promise, not just a hope that it will. */
-    readonly onOutput?: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>;
+    readonly onOutput?: (
+      stream: "stdout" | "stderr",
+      chunk: string | Uint8Array,
+    ) => void | Promise<void>;
     /** ADR 0005 §19e: the exec route opens its event stream here rather than on the first
      * chunk, so a command that prints nothing still gets a `200` and its keepalives. The
      * component install route opens its stream here too, once the install has admitted the

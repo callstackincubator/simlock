@@ -74,13 +74,15 @@ async function runRemotePassthrough(
         args: [...args],
         leaseId,
         tool,
+        output: "bytes",
         ...(requesterId === undefined ? {} : { requesterId }),
         ...(stdin === undefined ? {} : { stdin }),
       },
       {
         onOutput: (chunk) => {
-          const sink = chunk.stream === "stdout" ? environment.stdout : environment.stderr;
-          sink.write(chunk.chunk);
+          const write =
+            chunk.stream === "stdout" ? environment.stdoutBytes : environment.stderrBytes;
+          write(chunk.chunk);
         },
       },
     );

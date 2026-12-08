@@ -119,7 +119,7 @@ export class ScriptedProcessRunner implements ProcessRunner {
     return new ScriptedStreamingProcessHandle(
       this.#nextPid++,
       expectation,
-      options.onChunk,
+      options,
       options.inputStream,
     );
   }
@@ -143,7 +143,7 @@ class ScriptedStreamingProcessHandle implements StreamingProcessHandle {
   constructor(
     readonly pid: number,
     expectation: ScriptedProcessExpectation,
-    onChunk: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>,
+    options: ProcessStreamOptions,
     inputStream?: ReadableStream<Uint8Array>,
   ) {
     this.#ignoresSigterm = expectation.ignoresSigterm ?? false;
@@ -151,7 +151,7 @@ class ScriptedStreamingProcessHandle implements StreamingProcessHandle {
     this.#result = new Promise<StreamingProcessResult>((resolve) => {
       this.#resolve = resolve;
     });
-    void this.#deliver(expectation, onChunk);
+    void this.#deliver(expectation, options);
   }
 
   /**
@@ -162,11 +162,13 @@ class ScriptedStreamingProcessHandle implements StreamingProcessHandle {
    */
   async #deliver(
     expectation: ScriptedProcessExpectation,
-    onChunk: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>,
+    options: ProcessStreamOptions,
   ): Promise<void> {
     for (const { chunk, stream } of scriptedChunks(expectation)) {
       if (this.#finished) return;
-      await onChunk(stream, chunk);
+      await (options.output === "bytes"
+        ? options.onChunk(stream, new TextEncoder().encode(chunk))
+        : options.onChunk(stream, chunk));
     }
     if (!expectation.hangs) {
       this.#finish({ code: expectation.result?.code ?? 0, signal: null });

@@ -290,7 +290,7 @@ describe("FleetLeaseCoordinator dispatch", () => {
     const grant = await coordinator.request(REQUEST, requestOptions());
     client.execQueue.push({ kind: "hang" });
 
-    const relayed: Array<{ stream: string; chunk: string }> = [];
+    const relayed: Array<{ stream: string; chunk: string | Uint8Array }> = [];
     const execution = coordinator.exec(
       { args: ["devices"], leaseId: grant.lease.id, tool: "adb" },
       {

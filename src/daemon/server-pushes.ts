@@ -112,14 +112,16 @@ export class ConnectionPushes {
     socket: IpcConnection,
     requestId: RequestId,
     stream: "stdout" | "stderr",
-    chunk: string,
+    chunk: string | Uint8Array,
   ): Promise<void> {
     return writeFrame(socket, {
       push: "output",
       payload: parseOutput(
         this.options.logger,
         PUSH_SCHEMAS.output,
-        { chunk, requestId, stream },
+        typeof chunk === "string"
+          ? { chunk, requestId, stream }
+          : { chunk: Buffer.from(chunk).toString("base64"), encoding: "base64", requestId, stream },
         "push:output",
       ),
     });

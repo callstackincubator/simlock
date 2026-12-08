@@ -108,7 +108,10 @@ export interface DispatchSession {
    * instantaneous -- an SSE write, a socket frame -- so a client that reads slowly slows the
    * command rather than filling this process with its output (§19e).
    */
-  readonly onOutput?: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>;
+  readonly onOutput?: (
+    stream: "stdout" | "stderr",
+    chunk: string | Uint8Array,
+  ) => void | Promise<void>;
   /**
    * Called once, for a `device.exec` call, the moment its process is running -- after every
    * failure that can happen *before* one exists (a refused verb, an unknown tool, an unowned

@@ -669,7 +669,7 @@ describe("Dispatcher: device.exec", () => {
       const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
       try {
         const go = join(folder, "go");
-        const seen: string[] = [];
+        const seen: (string | Uint8Array)[] = [];
         let releaseFirst!: () => void;
         const firstDelivery = new Promise<void>((resolve) => {
           releaseFirst = resolve;
@@ -775,7 +775,7 @@ describe("Dispatcher: device.exec", () => {
         ),
         processRunner,
       });
-      const seen: string[] = [];
+      const seen: (string | Uint8Array)[] = [];
 
       const pending = dispatcher.dispatch(
         "device.exec",

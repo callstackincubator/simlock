@@ -184,7 +184,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       { model: "Pixel-A", noWait: true, platform: "android" },
       agent(),
     );
-    const output: string[] = [];
+    const output: (string | Uint8Array)[] = [];
 
     const exec = gateway.dispatch(
       "device.exec",

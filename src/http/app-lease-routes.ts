@@ -121,7 +121,11 @@ export function registerLeaseRoutes(
         { leaseId, ...body, ...(requesterId === undefined ? {} : { requesterId }) },
         buildHttpSession(identity, {
           onStarted: () => onStarted(),
-          onOutput: (stream, chunk) => relay.push({ chunk, stream }),
+          onOutput: (stream, chunk) =>
+            relay.push({
+              chunk: typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"),
+              stream,
+            }),
         }),
       )
       .then(
