@@ -39,12 +39,16 @@ describe("LeaseAcquisitionCoordinator", () => {
     await seedReady(harness);
     const before = harness.driver.calls.length;
 
-    const granted = await harness.coordinator.request(request, {
+    const granting = harness.coordinator.request(request, {
       label: "feature-x",
       noWait: true,
       ownerId: "agent",
       requesterId: "agent",
     });
+    const state = promiseState(granting);
+    await settle();
+    expect(state.state, "the request plans again and is granted").toBe("fulfilled");
+    const granted = await granting;
 
     const calls = harness.driver.calls.slice(before);
     expect(calls.filter((call) => call.operation === "nameForLease")).toEqual([]);
@@ -67,16 +71,11 @@ describe("LeaseAcquisitionCoordinator", () => {
     });
     const device = await seedReady(harness, { ...request, mode: "slim" });
     let release!: () => void;
-    let started!: () => void;
-    const preparing = new Promise<void>((resolve) => {
-      started = resolve;
-    });
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const original = harness.driver.makeReady.bind(harness.driver);
     const ready = vi.spyOn(harness.driver, "makeReady").mockImplementation(async (...args) => {
-      started();
       await gate;
       return original(...args);
     });
@@ -85,7 +84,7 @@ describe("LeaseAcquisitionCoordinator", () => {
       { ownerId: "agent", requesterId: "agent" },
     );
     const state = promiseState(grant);
-    await preparing;
+    await vi.waitFor(() => expect(ready, "the device is prepared").toHaveBeenCalled());
     await settle();
     expect(state.state, "grant waits for preparation").toBe("pending");
     release();

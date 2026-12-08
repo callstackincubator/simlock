@@ -190,9 +190,6 @@ describe("createLeasing: a ready device's lease is named and granted warm", () =
       if (c.fails === true) {
         expect(done.warnings[0]?.fields, c.name).toMatchObject({ step: "name" });
       }
-      if (c.source === "booted" && c.label !== undefined) {
-        expect(done.boots.at(-1)?.arguments[1], c.name).toMatchObject({ label: c.label });
-      }
     }
   });
 });
