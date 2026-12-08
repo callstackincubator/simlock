@@ -87,10 +87,13 @@ A module under step 2, plus the contract in `src/modules/AGENTS.md`:
 
 - It is on only under `capabilities.<name>.enabled`. Off, nothing of it is
   loaded.
-- Its definition file is light: it loads no module code, because the CLI
-  reads the registry only for each module's config
-  (`src/module-registry/AGENTS.md`). The module's index re-exports the
-  definition, and the registry gains one entry.
+- Its `definition.ts` is a plain-data descriptor (`<m>Descriptor`) that
+  loads no module code, not even by dynamic import, because the CLI reads
+  the registry only for each module's config
+  (`src/module-registry/AGENTS.md`). Its loaders live in `module.ts`
+  (`<m>Module`), which the module's index exports. The registry gains one
+  entry in each list: the descriptor in `module-registry/index.ts` and the
+  module in `module-registry/loaders/index.ts`, in the same order.
 - Core, leasing, drivers, the gateway and the contract import nothing from
   it.
 - Its config keys, routes and capability are public surface: the

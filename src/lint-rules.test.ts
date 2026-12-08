@@ -623,8 +623,10 @@ describe("a module's definition.ts, read by the registry without loading the mod
       'import { heavy } from "./impl.js";\nexport const d = heavy;\n',
     "src/drivers/heavy/impl.ts": "export const heavy = 1;\n",
     "src/drivers/heavy/index.ts": "export {};\n",
-    "src/light/definition.ts":
-      'import type { Light } from "./impl.js";\nexport type D = Light;\nexport const load = () => import("./impl.js");\n',
+    "src/light/definition.ts": 'import type { Light } from "./impl.js";\nexport type D = Light;\n',
+    "src/lazy/definition.ts": 'export const load = () => import("./impl.js");\n',
+    "src/lazy/impl.ts": "export const lazy = 1;\n",
+    "src/lazy/index.ts": "export {};\n",
     "src/light/impl.ts": "export type Light = number;\n",
     "src/light/index.ts": "export {};\n",
     "src/module-registry/index.ts":
@@ -643,7 +645,7 @@ describe("a module's definition.ts, read by the registry without loading the mod
     return cruise(dir, ["src"]);
   }
 
-  it("dependency-cruiser fails a module's or a driver's definition.ts that imports a value from its own module, and passes a type-only and a dynamic-import one", () => {
+  it("dependency-cruiser fails a module's or a driver's definition.ts that imports a value from its own module, statically or by dynamic import, and passes a type-only one", () => {
     const found = worldViolations();
 
     expect(
@@ -651,6 +653,9 @@ describe("a module's definition.ts, read by the registry without loading the mod
     ).toEqual(["definition-is-light"]);
     expect(
       found.filter((v) => v.from === "src/drivers/heavy/definition.ts").map((v) => v.rule.name),
+    ).toEqual(["definition-is-light"]);
+    expect(
+      found.filter((v) => v.from === "src/lazy/definition.ts").map((v) => v.rule.name),
     ).toEqual(["definition-is-light"]);
     expect(found.filter((v) => v.from === "src/light/definition.ts")).toEqual([]);
   });

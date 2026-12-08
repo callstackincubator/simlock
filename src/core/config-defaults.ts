@@ -1,4 +1,4 @@
-import type { AuthStrategyDefinition } from "../auth/index.js";
+import type { AuthStrategyConfig } from "../auth/config/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import {
   defaultCapacityOptions,
@@ -68,7 +68,7 @@ export function defaultConfig(
   strategy: CapacityStrategyName,
   role: DaemonMode,
   modules: readonly ModuleConfigEntry[],
-  authStrategies: readonly AuthStrategyDefinition[],
+  authConfigs: readonly AuthStrategyConfig[],
   standalone: boolean,
   defaulted: ReadonlySet<string>,
   driverSections: readonly DriverConfigEntry[],
@@ -137,13 +137,7 @@ export function defaultConfig(
       enabled: role === "gateway" || standalone,
       host: "127.0.0.1",
       port: role === "gateway" ? 4700 : 4701,
-      ...Object.fromEntries(
-        authStrategies.flatMap((definition) =>
-          definition.config === undefined
-            ? []
-            : [[definition.config.key, definition.config.defaults]],
-        ),
-      ),
+      ...Object.fromEntries(authConfigs.map(({ key, defaults }) => [key, defaults])),
     },
     health: {
       enabled: true,

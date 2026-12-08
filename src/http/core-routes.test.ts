@@ -7,7 +7,7 @@ import { classifyError } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { fakeAuth } from "../auth/testing.js";
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModuleDescriptors as optionalModules } from "../module-registry/index.js";
 import { createHttpApp, type HttpMount } from "./app.js";
 import { buildOpenApiDocument } from "./openapi.js";
 import { DECLARED_ROUTES } from "./route-declarations.js";

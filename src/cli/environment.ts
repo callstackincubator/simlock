@@ -248,13 +248,13 @@ async function configSections(): Promise<{
   readonly driverSections: readonly DriverConfigEntry[];
   readonly modules: readonly ModuleConfigEntry[];
 }> {
-  const [{ optionalModules }, { driverConfigEntries }] = await Promise.all([
+  const [{ optionalModuleDescriptors }, { driverConfigEntries }] = await Promise.all([
     import("../module-registry/index.js"),
     import("../driver-registry/index.js"),
   ]);
   return {
     driverSections: driverConfigEntries,
-    modules: optionalModules.map(({ config, enabledByDefault, name }) => ({
+    modules: optionalModuleDescriptors.map(({ config, enabledByDefault, name }) => ({
       name,
       ...config,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),

@@ -238,11 +238,11 @@ export default {
     {
       name: "definition-is-light",
       comment:
-        "a module's or a driver's definition.ts imports its own module only for types or by dynamic import, so reading a registry loads no module or driver code",
+        "a module's or a driver's definition.ts imports its own module only for types, not even by dynamic import, so reading a registry loads no module or driver code, and a test that reads one reaches none of it",
       severity: "error",
       from: { path: "^src/((?:drivers/)?[^/]+)/definition\\.ts$" },
       to: {
-        dependencyTypesNot: ["type-only", "dynamic-import"],
+        dependencyTypesNot: ["type-only"],
         path: "^src/$1/",
         pathNot: "^src/$1/definition\\.ts$",
       },

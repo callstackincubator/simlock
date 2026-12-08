@@ -1,9 +1,9 @@
 import { objectValidator } from "../shared/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export type InputModuleConfig = Record<string, never>;
 
-export const inputModule: OptionalModuleDefinition<InputModuleConfig> = {
+export const inputDescriptor: OptionalModuleDescriptor<InputModuleConfig> = {
   config: {
     defaults: {},
     gatewayKeys: [],
@@ -35,7 +35,5 @@ export const inputModule: OptionalModuleDefinition<InputModuleConfig> = {
       },
     ],
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "input",
 };

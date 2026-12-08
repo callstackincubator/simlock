@@ -385,7 +385,8 @@ export interface ModuleLocalProfile {
   render(origin: string, secret: string): string;
 }
 
-export interface OptionalModuleDefinition<C> {
+// why: the plain-data half of a definition, in a module's `definition.ts`; the CLI, the config loader and the OpenAPI document read it without loading any of the module's code.
+export interface OptionalModuleDescriptor<C> {
   readonly name: string;
   readonly config: ModuleConfig<C>;
   readonly localProfile?: ModuleLocalProfile;
@@ -394,6 +395,9 @@ export interface OptionalModuleDefinition<C> {
   readonly http?: { readonly routes: readonly ModuleHttpRoute[] };
   // why: default-deny for read-only viewers on `/v1/leases/{id}/<name>`; only read-only lease routes opt in.
   readonly viewerLeaseRoute?: boolean;
+}
+
+export interface OptionalModuleDefinition<C> extends OptionalModuleDescriptor<C> {
   loadWorker(): Promise<{ createWorker(ctx: WorkerContext<C>): WorkerModule }>;
   loadGateway?(): Promise<{ createGateway(ctx: GatewayContext<C>): GatewayModule }>;
 }
