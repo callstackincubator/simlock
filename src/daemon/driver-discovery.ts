@@ -48,7 +48,7 @@ import {
   NodeTcpListenerFactory,
   NodeTcpStreamConnector,
   type TcpProbe,
-} from "../ports/net/index.js";
+} from "../ports/tcp/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
 

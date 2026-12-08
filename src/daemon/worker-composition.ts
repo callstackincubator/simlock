@@ -64,7 +64,7 @@ import type { Logger, LogLevel } from "../ports/logging/index.js";
 import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import type { TcpProbe } from "../ports/net/index.js";
+import type { TcpProbe } from "../ports/tcp/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";

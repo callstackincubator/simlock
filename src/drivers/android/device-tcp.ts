@@ -15,7 +15,7 @@ import type {
   TcpListenerFactory,
   TcpStream,
   TcpStreamConnector,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 // why: the worker keeps these loopback ports for tunnels, so a rule into them is Simlock's own and a sweep may remove it.

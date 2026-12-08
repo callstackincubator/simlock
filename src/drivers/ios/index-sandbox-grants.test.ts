@@ -7,7 +7,7 @@ import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { FakeClock } from "../../ports/clock/index.js";
-import { FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner, ScriptedProcessExpectation } from "../../ports/process/index.js";

@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { LeaseGrant } from "../admin/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import {
-  FakeHttpJsonClient,
-  FakeHttpStreamClient,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-} from "../ports/net/index.js";
+import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
 import { FakeParentWatch } from "../ports/supervision/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { SimlockAdminClient } from "../simlock-client/client.js";

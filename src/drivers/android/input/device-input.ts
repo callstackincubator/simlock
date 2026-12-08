@@ -12,7 +12,7 @@ import {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import type { ProcessHandle } from "../../../ports/process/index.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import {
   type ChunkReader,
   CLOSE_DEADLINE_MS,

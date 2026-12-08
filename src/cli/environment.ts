@@ -9,7 +9,7 @@ import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import type { HttpStreamClient } from "../ports/net/index.js";
+import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
@@ -32,7 +32,7 @@ function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient 
   return (
     supplied ?? {
       request: async (request) => {
-        const { NodeHttpStreamClient } = await import("../ports/net/index.js");
+        const { NodeHttpStreamClient } = await import("../ports/http/index.js");
         return new NodeHttpStreamClient().request(request);
       },
     }
@@ -311,13 +311,13 @@ function tcpPorts(ports: CliEnvironmentPorts): Pick<CliEnvironment, "tcpListener
   return {
     tcpListeners: ports.tcpListeners ?? {
       listen: async (port) => {
-        const { NodeTcpListenerFactory } = await import("../ports/net/index.js");
+        const { NodeTcpListenerFactory } = await import("../ports/tcp/index.js");
         return new NodeTcpListenerFactory().listen(port);
       },
     },
     tcpStreams: ports.tcpStreams ?? {
       connect: async (port, timeoutMs) => {
-        const { NodeTcpStreamConnector } = await import("../ports/net/index.js");
+        const { NodeTcpStreamConnector } = await import("../ports/tcp/index.js");
         return new NodeTcpStreamConnector().connect(port, timeoutMs);
       },
     },
@@ -487,13 +487,13 @@ export function buildCliEnvironment(
     readStdin: ports.readStdin ?? readPipedStdin,
     webSocket: ports.webSocket ?? {
       connect: async (url, options) => {
-        const { NodeWebSocketClientConnector } = await import("../ports/net/index.js");
+        const { NodeWebSocketClientConnector } = await import("../ports/websocket/index.js");
         return new NodeWebSocketClientConnector().connect(url, options);
       },
     },
     httpJson: ports.httpJson ?? {
       get: async (url, token) => {
-        const { FetchHttpJsonClient } = await import("../ports/net/index.js");
+        const { FetchHttpJsonClient } = await import("../ports/http/index.js");
         return new FetchHttpJsonClient().get(url, token);
       },
     },
