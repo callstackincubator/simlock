@@ -158,7 +158,7 @@ describe("IosSimctlDriver device set", () => {
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
-      expect(driver).not.toHaveProperty("rebootReadyBeforeGrant");
+      expect(Object.keys(driver).filter((key) => key.startsWith("reboot"))).toEqual([]);
       const device = { address: driverData.udid, deviceId: driverData.udid, driverData };
 
       await expect(
