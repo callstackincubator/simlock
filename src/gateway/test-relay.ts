@@ -204,9 +204,15 @@ export async function openedChannel(connection: FakeLink): Promise<FakeChannel> 
   return connection.channels[0] as FakeChannel;
 }
 
-export async function openTwoWay(signal?: AbortSignal) {
+export async function openTwoWay(
+  signal?: AbortSignal,
+  uplinkSession?: Pick<GatewayUplinkSession, "channelErrorReason">,
+) {
   const clock = new FakeClock();
-  const { connection, relay } = await setup({ clock });
+  const { connection, relay } = await setup({
+    clock,
+    ...(uplinkSession === undefined ? {} : { uplinkSession }),
+  });
   const pending = relay.relayTwoWay(WORKER_ID, call(undefined, signal));
   const request = await sentFrame(connection, "relay.request");
   const channel = await openedChannel(connection);
