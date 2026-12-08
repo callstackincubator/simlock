@@ -279,6 +279,14 @@ describe("CLI: lease pushes and exit codes (own logic, not the dispatcher's)", (
       envOverride: () => ({}),
     },
     {
+      flag: "--needs",
+      field: "needs",
+      value: ["push", "contacts"],
+      lease: ["lease", "--platform", "ios", "--mode", "slim", "--detach"],
+      flagArgs: ["--needs", "push,contacts"],
+      envOverride: () => ({}),
+    },
+    {
       flag: "--baseline",
       field: "baseline",
       value: "checkout",
@@ -872,8 +880,8 @@ describe("simlock lease: a request names a model, a class, or nothing", () => {
     expect(output.stdout).toBe(
       "Usage: simlock lease --platform <ios|android> [--device <model> | --class <class>]\n" +
         "                     [--os <version|range>] [--mode <slim|full>] [--image-tag <tag>] [--agent-id <id>]\n" +
-        "                     [--except <category,...>] [--baseline <name>] [--requires <capability,...>]\n" +
-        "                     [--timeout <duration>] [--lease-id <id>] [--physical]\n" +
+        "                     [--except <category,...>] [--needs <feature,...>] [--baseline <name>]\n" +
+        "                     [--requires <capability,...>] [--timeout <duration>] [--lease-id <id>] [--physical]\n" +
         "                     [--no-wait] [--detach] [--ttl <duration>] [--allow-download]\n" +
         "                     [--run <id>] [--label <text>] [--meta <key=value>]... [--export-env] [--bind-pid <pid>]\n",
     );
