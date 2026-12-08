@@ -171,7 +171,6 @@ export class ReleaseScopeRecord {
     }
   }
 
-  // fallow-ignore-next-line unused-class-member -- called by the allocate in this file.
   ended(leaseId: string): boolean {
     return this.#ended.has(leaseId);
   }
