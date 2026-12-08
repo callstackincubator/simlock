@@ -105,4 +105,35 @@ describe("the agent-device front's `deviceMode`", () => {
     expect(receivedAllocate(rig, 2)).not.toHaveProperty("deviceExcept");
     expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(1), hex(2)]);
   });
+
+  it("allocate with `deviceNeeds` makes a lease request whose `needs` is it and sends an allocate the agent-device daemon receives without it; `deviceNeeds: null` is absent; an invalid name or a non-list answers `refused by simlock:` with the message `lease.request` gives it and no lease", async () => {
+    const rig = await setUp({
+      drivers: (clock) => [iosDriver(clock, ["26.5"])],
+      maxRunning: 8,
+    });
+
+    await granted(rig, 1, { deviceMode: "slim", deviceNeeds: ["push"] });
+    await granted(rig, 2, { deviceMode: "slim", deviceNeeds: null });
+    for (const deviceNeeds of [["Push"], "push"]) {
+      const expected = await simlockMessage(rig, {
+        leaseId: hex(9),
+        mode: "slim",
+        needs: deviceNeeds,
+        platform: "ios",
+      });
+      await refused(
+        rig,
+        () => allocate(rig, 3, { deviceMode: "slim", deviceNeeds }),
+        `refused by simlock: ${expected}`,
+      );
+    }
+
+    expect(await requestedSpecs(rig, hex(1))).toEqual([
+      { mode: "slim", needs: ["push"], platform: "ios" },
+    ]);
+    expect(await requestedSpecs(rig, hex(2))).toEqual([{ mode: "slim", platform: "ios" }]);
+    expect(receivedAllocate(rig, 1)).not.toHaveProperty("deviceNeeds");
+    expect(receivedAllocate(rig, 2)).not.toHaveProperty("deviceNeeds");
+    expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(1), hex(2)]);
+  });
 });
