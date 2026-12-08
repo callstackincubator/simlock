@@ -129,3 +129,14 @@ export const SLIM_FEATURES: readonly SlimFeature[] = [
     labels: ["com.apple.ScreenTimeAgent"],
   },
 ];
+
+/** why: the services a lease's needs name; a name that is no feature adds none (the lease's request is validated at the contract). */
+export function labelsOfFeatures(names: readonly string[]): readonly string[] {
+  return [
+    ...new Set(
+      SLIM_FEATURES.filter((feature) => names.includes(feature.name)).flatMap(
+        (feature) => feature.labels,
+      ),
+    ),
+  ];
+}

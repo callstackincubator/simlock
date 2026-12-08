@@ -283,7 +283,7 @@ describe("IosSimctlDriver makeReady with needs", () => {
     expect(mismatched.outcome).toEqual({ result: expect.objectContaining({ mode: "full" }) });
     expect(mismatched.onSlimmed).not.toHaveBeenCalled();
 
-    const mdm = withOff(expectedWrite(["mdm"], []), ["com.apple.managedassetsd"]);
+    const mdm = withOff(expectedWrite(["mdm"], []), [...labelsOf(["mdm"])]);
     const nothingOff = await bootWithExcept({
       categories: ["mdm"],
       include: ["com.apple.managedassetsd"],

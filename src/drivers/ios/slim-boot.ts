@@ -9,13 +9,9 @@ import { Simctl } from "./simctl.js";
 import { iosRuntimeVersionFromId } from "./runtime-version.js";
 
 import type { IosDriverConfig } from "./definition.js";
-import {
-  overridesFor,
-  resolveSlimCategories,
-  slimSignature,
-  type SlimCategory,
-} from "./slim-labels.js";
+import { labelsFor, overridesFor, resolveSlimCategories, slimSignature } from "./slim-labels.js";
 import { assertKeptEnabled, splitByExcept } from "./slim-except.js";
+import { labelsOfFeatures } from "./slim-features.js";
 
 import { parseOverridesPlist, parsePrintDisabled, renderOverridesPlist } from "./slim-overrides.js";
 import { type IosDriverData } from "./simulator-data.js";
@@ -53,7 +49,7 @@ type SlimWrite =
       readonly kind: "written";
       readonly resolved: ReturnType<typeof resolveSlimCategories>;
       readonly wanted: ReadonlyMap<string, boolean>;
-      readonly kept: readonly SlimCategory[];
+      readonly keptLabels: readonly string[];
       readonly startedAt: number;
       readonly writeError: string | undefined;
       readonly unconfigured: string | undefined;
@@ -168,6 +164,7 @@ export class SlimBoot {
     udid: string,
     slim: SlimOptions,
     except: readonly string[] = [],
+    needs: readonly string[] = [],
   ): Promise<SlimWrite> {
     const configured = resolveSlimCategories(slim.categories);
     const { kept, resolved } = splitByExcept(configured, except);
@@ -184,11 +181,18 @@ export class SlimBoot {
     }
 
     const startedAt = this.#clock.now();
-    const wanted = overridesFor(resolved.categories, kept, { exclude, include, recorded });
+    const named = { exclude, include, recorded };
+    const needed = labelsOfFeatures(needs);
+    // why: a need the worker would turn off is kept and read back strictly; a met need is neither (ADR 0105 §3).
+    const turnedOff = overridesFor(resolved.categories, kept, named);
+    const keptLabels = [
+      ...new Set([...labelsFor(kept), ...needed.filter((label) => turnedOff.get(label) === true)]),
+    ].sort();
+    const wanted = overridesFor(resolved.categories, kept, named, needed);
     const writeError = await this.#tryWriteFiles(folder, wanted, { names, recorded });
     // why: no category and no `exclude` is the unconfigured case, which logs its skip as before (ADR 0083 §4).
     const unconfigured = noCategories && exclude.length === 0 ? noCategoriesDetail : undefined;
-    return { kept, kind: "written", resolved, startedAt, unconfigured, wanted, writeError };
+    return { keptLabels, kind: "written", resolved, startedAt, unconfigured, wanted, writeError };
   }
 
   async #tryWriteFiles(
@@ -261,11 +265,11 @@ export class SlimBoot {
     data: IosDriverData,
     write: Extract<SlimWrite, { readonly kind: "written" }>,
   ): Promise<DriverDevice> {
-    if (write.kept.length > 0 && write.writeError !== undefined) {
+    if (write.keptLabels.length > 0 && write.writeError !== undefined) {
       throw new KeptCategoriesError(write.writeError);
     }
     // why: ADR 0083 §4: with no label written off the device is `full` whatever a readback would say, so none is run unless a kept category needs it.
-    if (write.kept.length === 0 && !writesOff(write)) {
+    if (write.keptLabels.length === 0 && !writesOff(write)) {
       return this.#unreadFull(device, data, write);
     }
     const outcome = await this.#simctl.invoke(
@@ -276,7 +280,7 @@ export class SlimBoot {
 
     if (outcome.kind === "timed-out" || outcome.result.code !== 0) {
       details.push(`could not read back the launchd overrides: ${readBackFailure(outcome)}`);
-      if (write.kept.length > 0) throw new KeptCategoriesError(details.join("; "));
+      if (write.keptLabels.length > 0) throw new KeptCategoriesError(details.join("; "));
       return this.#skipApply(device, data, details.join("; "), "slim");
     }
     return this.#judgeReadBack(device, data, write, details, outcome.result.stdout);
@@ -301,7 +305,7 @@ export class SlimBoot {
     stdout: string,
   ): DriverDevice {
     const read = parsePrintDisabled(stdout);
-    assertKeptEnabled(write.kept, read);
+    assertKeptEnabled(write.keptLabels, read);
     const mismatched = [...write.wanted.keys()]
       .sort()
       .filter((label) => (read.get(label) ?? false) !== write.wanted.get(label));

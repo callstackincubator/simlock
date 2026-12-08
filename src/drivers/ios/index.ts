@@ -482,7 +482,7 @@ export class IosSimctlDriver implements Driver {
     const { plan, bootstatusTimeoutMs } = this.#slimBoot.plan(data, options);
     const write =
       plan.kind === "apply"
-        ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except)
+        ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except, options.needs)
         : undefined;
 
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
