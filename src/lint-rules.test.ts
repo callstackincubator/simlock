@@ -502,7 +502,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a modules file importing anything outside ports, contract and core, and passes those three",
+    "fails a modules file importing anything outside ports, contract, core and driver-api, and passes those four",
     [
       ["fails", "src/modules/x.ts", "../leasing/index.js"],
       ["fails", "src/modules/x.ts", "../gateway/index.js"],
