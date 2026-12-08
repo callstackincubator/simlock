@@ -39,6 +39,9 @@ export interface JailedBoot {
   readonly program: string;
 }
 
+/** why: ADR 0103 §7: the folder of a simulator's jail folder that the installer helper's staging path is redirected to (`Jail.swift` names it too). */
+const STAGING_FOLDER = "staging";
+
 /** why: ADR 0103 §2: the part of the iOS driver that makes a simulator's boot sandboxed (a profile of its own, compiled, and the jail's two keys) and checks, after it, that the sandbox took. */
 export class JailBoot {
   readonly #options: JailBootOptions;
@@ -59,6 +62,7 @@ export class JailBoot {
     const token = this.#token();
     const runtimeRoot = await this.#runtimeRoot(runtimeId);
     await filesystem.mkdirp(jail.leaseFilesRoot, { mode: 0o700 });
+    await filesystem.mkdirp(join(folder, STAGING_FOLDER), { mode: 0o700 });
     const values = [
       `UDID=${udid}`,
       `TOKEN=${token}`,
@@ -69,6 +73,7 @@ export class JailBoot {
       `XCODE=${await this.#xcodeContents()}`,
       `JAIL=${await filesystem.realpath(folder)}`,
       `LEASE_FILES=${await filesystem.realpath(jail.leaseFilesRoot)}`,
+      `STAGING=${await filesystem.realpath(join(folder, STAGING_FOLDER))}`,
     ];
     await this.#compile(udid, folder, values);
     await filesystem.writeFileAtomic(join(folder, "grants"), "");

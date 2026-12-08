@@ -1,6 +1,8 @@
 // why: this library is loaded into `launchd_sim` (DYLD_INSERT_LIBRARIES on `simctl boot`) and, with
 // the environment `launchd_sim` passes on, into every process of that simulator.
 import Darwin
+import MachO
+import ObjectiveC
 
 // why: the library is loaded with two keys only, `SIMLOCK_JAIL_DIR` (the worker's folder of
 // simulator jails) and the `SIMULATOR_UDID` CoreSimulator sets itself; the simulator's profile and
@@ -48,6 +50,83 @@ func jailMkdtemp(_ template: UnsafeMutablePointer<CChar>?) -> UnsafeMutablePoint
     memcpy(template + length, token, 6)
   }
   return mkdtemp(template)
+}
+
+// why: the installer helper stages every install in /private/var/tmp/com.apple.appinstall.temp,
+// which every simulator of the worker shares, so a profile that allowed it would open one lease's
+// installs to another (ADR 0103 §7). The helper builds that folder from one constant string of its
+// own, `+[NSURL fileURLWithPath:@"/private/var/tmp" isDirectory:relativeToURL:]`, and hands what it
+// makes there to installd and CoreSimulatorBridge as a path, so that one call is given this
+// simulator's `staging` folder instead and every process then uses the path it is handed. The
+// constant is matched by its address, so every other call passes through as it came. The constant
+// lives in read-only memory, which is why the call is redirected rather than the string.
+let stagingHelper = "com.apple.MobileInstallationHelperService"
+let sharedStagingParent = "/private/var/tmp"
+
+typealias FileURL = @convention(c) (
+  UnsafeRawPointer?, Selector, UnsafeRawPointer?, Bool, UnsafeRawPointer?
+) -> UnsafeRawPointer?
+typealias MakeCFString = @convention(c) (
+  UnsafeRawPointer?, UnsafePointer<CChar>, UInt32
+) -> UnsafeRawPointer?
+
+var sharedStagingConstant: UnsafeRawPointer?
+var ownStagingParent: UnsafeRawPointer?
+var originalFileURL: FileURL?
+
+let jailFileURL: FileURL = { receiver, selector, path, directory, base in
+  let given = path != nil && path == sharedStagingConstant ? ownStagingParent : path
+  return originalFileURL!(receiver, selector, given, directory, base)
+}
+
+// why: a constant string is four words (class, flags, bytes, length); the one wanted is the main
+// executable's own, which under the simulator's dyld is not image 0.
+func findSharedStagingConstant() -> UnsafeRawPointer? {
+  for index in 0..<_dyld_image_count() {
+    guard let header = _dyld_get_image_header(index), header.pointee.filetype == MH_EXECUTE else {
+      continue
+    }
+    var size: UInt = 0
+    let section = header.withMemoryRebound(to: mach_header_64.self, capacity: 1) {
+      getsectiondata($0, "__DATA_CONST", "__cfstring", &size)
+    }
+    guard let section else { return nil }
+    let length = sharedStagingParent.utf8.count
+    for offset in stride(from: 0, to: Int(size) - 31, by: 32) {
+      let entry = UnsafeRawPointer(section + offset)
+      if entry.load(fromByteOffset: 24, as: Int.self) == length,
+        let bytes = entry.load(fromByteOffset: 16, as: UnsafePointer<CChar>?.self),
+        strncmp(bytes, sharedStagingParent, length) == 0
+      {
+        return entry
+      }
+    }
+    return nil
+  }
+  return nil
+}
+
+// why: CoreFoundation is looked up in the helper, which has it loaded, so the library does not
+// load it into `launchd_sim` and every other process. A helper without the constant (another iOS)
+// keeps the shared folder, which the profile refuses.
+func redirectStaging() {
+  guard strcmp(getprogname(), stagingHelper) == 0, let folder = jailFolder(),
+    let constant = findSharedStagingConstant(),
+    let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CFStringCreateWithCString"),
+    let url = objc_lookUpClass("NSURL"),
+    let method = class_getClassMethod(url, sel_registerName("fileURLWithPath:isDirectory:relativeToURL:"))
+  else { return }
+  var staging = folder + "/staging"
+  if let real = realpath(staging, nil) {
+    staging = String(cString: real)
+    free(real)
+  }
+  let makeString = unsafeBitCast(symbol, to: MakeCFString.self)
+  guard let own = makeString(nil, staging, 0x0800_0100) else { return }
+  sharedStagingConstant = constant
+  ownStagingParent = own
+  originalFileURL = unsafeBitCast(
+    method_setImplementation(method, unsafeBitCast(jailFileURL, to: IMP.self)), to: FileURL.self)
 }
 
 // why: the worker appends `<n> grant <class> <token>` and `<n> release <class>` lines to the
@@ -129,6 +208,7 @@ let interposeMakeTemp: (MakeTemp, MakeTemp) = (jailMkdtemp, mkdtemp)
 @used @section("__DATA,__mod_init_func")
 let enterJail: @convention(c) () -> Void = {
   guard getenv("SIMLOCK_JAIL_DIR") != nil else { return }
+  redirectStaging()
   if sandbox_check(getpid(), nil, 0) == 1 { return }
   guard let folder = jailFolder() else { _exit(78) }
   jailToken = readFile(folder + "/token", limit: 6)

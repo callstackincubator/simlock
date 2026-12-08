@@ -15,6 +15,8 @@
 ;;             simulator writes
 ;;   LEASE_FILES  the worker's folder of lease folders, of which a simulator reads one only once
 ;;             the worker has issued it the extension `com.simlock.read.<UDID>`
+;;   STAGING   the simulator's own install staging folder, inside JAIL: the library redirects the
+;;             installer helper's /private/var/tmp/com.apple.appinstall.temp to it
 ;;
 ;; why: every path is the real one (/private/var, never /var): the kernel compares what a symlink
 ;; points at. A value that is missing stops the compile, so a simulator never boots under a
@@ -149,6 +151,7 @@
   (subpath (value "DEVICE"))
   (subpath logs)
   (subpath launchd-state)
+  (subpath (value "STAGING"))
   (socket-folders "(/|$)"))
 (allow file-write-data file-ioctl
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))
