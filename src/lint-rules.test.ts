@@ -1011,6 +1011,27 @@ describe("the time outside src/ports/", () => {
   });
 });
 
+describe("src/shared", () => {
+  it("has no index above its five families, and each family has an index of its own", () => {
+    const families = [
+      "error-message",
+      "failure-message",
+      "loopback-host",
+      "stable-error",
+      "validation",
+    ];
+    const directories = readdirSync(join(repoRoot, "src", "shared"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+
+    expect(existsSync(join(repoRoot, "src", "shared", "index.ts"))).toBe(false);
+    expect(directories.sort()).toEqual(families);
+    expect(
+      families.filter((family) => !existsSync(join(repoRoot, "src", "shared", family, "index.ts"))),
+    ).toEqual([]);
+  });
+});
+
 // why: architecture rule 10 for the error-message unwrap, which no import rule can see: src/shared
 // holds the one `errorMessage`, so no other source of src/ writes its own copy or its inline form.
 const ERROR_MESSAGE_COPY =
