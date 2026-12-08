@@ -6,8 +6,8 @@ Does: the one typed daemon contract — operations, schemas, roles, errors, push
 
 Families:
 
-- `operations/`, `protocol/` and `catalog/` each have an `index.ts`; the contract index does not re-export them. A file imports only the family it needs, through that index: the operation registry and the names `operations/index.ts` lists, the protocol range and hello shapes, and the catalog helpers (`findCatalogModel`, `modelClass`, `pairedRuntimes`, `classCandidates`), which take `DeviceClass` from `device-schemas.ts`. A change to a family reruns only the tests that load it.
-- A file of the contract imports a family through its index too, and a family file never imports the contract index.
+- `operations/`, `protocol/` and `catalog/` each have an `index.ts`; the contract index does not re-export them. A file imports only the family it needs, through that index. A change to a family reruns only the tests that load it.
+- A file of the contract imports a family through its index too, and a family file imports its siblings in the contract directly, never the contract index: only a family's tests do.
 
 Shapes:
 

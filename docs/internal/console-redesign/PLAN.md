@@ -197,7 +197,7 @@ The URL follows `website/astro.config.mjs` (base, file paths, sidebar) and
 `website/src/site/content.ts` (site origin and `/simlock` base). Use only
 supported ready/stale statuses; substitute the harness's ready row as DATA
 with unchanged row/pill geometry. `baseline.save` requires a held lease and
-ends it (`src/contract/operations.ts:711-725`,
+ends it (`src/contract/operations/operations-admin.ts:134-146`,
 `src/http/admin-declarations.ts:158-174`); this stage adds no saving workflow
 or progress wire field. Preserve original render files. Stage 5's PR records
 the DATA substitution and explicit filter/link differences alongside paired
