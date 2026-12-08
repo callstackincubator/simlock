@@ -464,7 +464,7 @@ Only one of the four flags at a time.
 
 ## simlock events
 
-Print business events, one JSON line each. Needs the admin role. See the [events reference](/simlock/docs/reference/events).
+Print business events, one JSON line each. The local CLI uses the daemon's admin credential by default. Remote CLI access accepts an operator or viewer token. See the [events reference](/simlock/docs/reference/events).
 
 ```text
 simlock events [--follow] [--since <duration>]
@@ -830,19 +830,19 @@ simlock device attached [--json]
 
 ## simlock token
 
-Create, list and revoke the tokens that agents, operators and workers use to connect. Needs the admin role. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
+Create, list and revoke connection tokens. Viewers and operators can list tokens. Creating or revoking a token requires an operator token or a local admin session. See [Give agents and people access](/simlock/docs/gateway/access) and [Add a worker](/simlock/docs/gateway/add-a-worker).
 
 ```text
-simlock token create --role <agent|operator|worker> [--label <text>] [--expires-in <duration>]
+simlock token create --role <agent|viewer|operator|worker> [--label <text>] [--expires-in <duration>]
 simlock token list
 simlock token revoke <token-id>
 ```
 
 | Subcommand | Flag | Meaning | Default |
 | --- | --- | --- | --- |
-| `create` | `--role <agent, operator or worker>` | What the token may do. `worker` tokens let a worker join a gateway. Required. | — |
+| `create` | `--role <agent, viewer, operator or worker>` | What the token may do. `viewer` tokens read fleet state and watch screens without mutating anything. `worker` tokens let a worker join a gateway. Required. | — |
 | `create` | `--label <text>` | A name to tell the token apart in `token list`. Must not be empty. | None |
-| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent` and `operator` tokens only: a `worker` token with it is refused with `BAD_REQUEST`. | Never expires |
+| `create` | `--expires-in <duration>` | How long the token works, such as `12h` or `7d` (a bare number is milliseconds). From 1 minute to 3650 days; anything else exits with `BAD_REQUEST`, and text that is not a duration exits 2. `agent`, `viewer`, and `operator` tokens can expire. A `worker` token with this flag is refused with `BAD_REQUEST`. | Never expires |
 | `revoke` | `<token-id>` | The ID `token list` shows. Required. | — |
 
 Every subcommand prints one JSON line. `create` prints the secret once; it cannot be shown again. `list` prints each token's `id`, `role`, `label`, `createdAt` and, for a token made with `--expires-in`, `expiresAt` (epoch milliseconds), and for a worker token a worker has joined with, `workerId`: the id of the worker it is paired with.

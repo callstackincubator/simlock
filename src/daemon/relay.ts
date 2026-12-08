@@ -13,7 +13,7 @@ import {
 } from "../contract/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export type RelayTarget = (

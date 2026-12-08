@@ -8,7 +8,7 @@ Flows: [startup](../../docs/internal/flows/startup.md), [device.exec](../../docs
 Dispatch:
 
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
-- Handlers never see raw input and never check roles: `runDispatch` (`dispatch.ts`) does both first.
+- Handlers never see raw input and never check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
 - On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.

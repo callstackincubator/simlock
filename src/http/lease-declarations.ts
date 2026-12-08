@@ -156,7 +156,7 @@ export const leaseHandoverRoute = declareRoute({
   errors: { 403: ["FORBIDDEN"], 404: ["UNKNOWN_LEASE"] },
 });
 
-// why: `stdin` and `requesterId` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
+// why: `stdin`, `requesterId` and `output` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
 const execBodySchema = z
   .object({
     tool: z.string().min(1),
@@ -172,13 +172,21 @@ const execBodySchema = z
       .nullish()
       .transform((value) => value ?? undefined),
     requesterId: requesterIdSchema.nullish().transform((value) => value ?? undefined),
+    output: z
+      .enum(["text", "bytes"])
+      .nullish()
+      .transform((value) => value ?? undefined),
   })
   .strict();
 
 const execMessageSchema = sseMessage({
   error: z.object({ error: z.object({ code: z.string(), message: z.string() }) }),
   exit: z.object({ exitCode: z.number() }),
-  output: z.object({ chunk: z.string(), stream: z.enum(["stdout", "stderr"]) }),
+  output: z.object({
+    chunk: z.string(),
+    stream: z.enum(["stdout", "stderr"]),
+    encoding: z.literal("base64").optional(),
+  }),
 });
 
 export const leaseExecRoute = declareRoute({
@@ -188,7 +196,7 @@ export const leaseExecRoute = declareRoute({
   summary: "Run a tool against the lease's device",
   role: "agent",
   notes:
-    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error.",
+    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error. With `output` set to `bytes`, each output message carries the chunk as base64 and `encoding` is `base64`; otherwise the chunk is UTF-8 text and there is no `encoding`.",
   request: { params: leaseParamsSchema, json: execBodySchema },
   stream: execMessageSchema,
   errors: {
@@ -322,7 +330,7 @@ export const leaseRequestListRoute = declareRoute({
   path: "/v1/lease-requests",
   tag: "Lease requests",
   summary: "Every request waiting for a device",
-  role: "admin",
+  role: "viewer",
   reply: requestsReplySchema,
 });
 
@@ -365,8 +373,8 @@ export const leaseListRoute = declareRoute({
   method: "get",
   path: "/v1/leases",
   tag: "Leases",
-  summary: "The caller's leases; an operator sees every lease",
-  role: "agent",
+  summary: "The caller's leases; a viewer or operator sees every lease",
+  role: "any",
   reply: OPERATIONS["lease.list"].output,
 });
 
@@ -375,8 +383,9 @@ export const leaseGetRoute = declareRoute({
   path: "/v1/leases/{id}",
   tag: "Leases",
   summary: "Read one lease",
-  role: "agent",
-  notes: "A lease the caller does not own answers 404, as an unknown one does.",
+  role: "any",
+  notes:
+    "Agents receive 404 for leases they do not own. Viewers and operators can read any lease. Unknown leases return 404 for all roles.",
   request: { params: leaseParamsSchema },
   reply: z.object({ lease: leasePayloadSchema }),
   errors: { 404: ["UNKNOWN_LEASE"] },

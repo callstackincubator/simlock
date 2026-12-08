@@ -16,15 +16,13 @@ import {
   RequesterAlreadyLeasedError,
 } from "../leasing/index.js";
 import { classifyError, StartupFailedError } from "../daemon/error-code.js";
-import {
-  DispatchError,
-  DoctorUnavailableError,
-  NukeUnavailableError,
-} from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
+import { DoctorUnavailableError, NukeUnavailableError } from "../daemon/dispatcher.js";
 import { ERROR_TABLE } from "../contract/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
 import {
   errorResponse,
+  type ErrorClassifier,
   HttpApiError,
   mapError,
   NO_CAPACITY_RETRY_AFTER_SECONDS,
@@ -33,7 +31,7 @@ import {
 describe("mapError", () => {
   it("passes an HttpApiError's own status/code/extra through unchanged", () => {
     const error = new HttpApiError(403, "FORBIDDEN", "nope", { requesterId: "req-1" });
-    expect(mapError(error)).toEqual({
+    expect(mapError(error, classifyError)).toEqual({
       code: "FORBIDDEN",
       extra: { requesterId: "req-1" },
       message: "nope",
@@ -42,51 +40,57 @@ describe("mapError", () => {
   });
 
   it("maps RequesterAlreadyLeasedError to 409, naming the existing lease when there is one", () => {
-    const withLease = mapError(new RequesterAlreadyLeasedError("agent-1", "lse_1"));
+    const withLease = mapError(new RequesterAlreadyLeasedError("agent-1", "lse_1"), classifyError);
     expect(withLease.status).toBe(409);
     expect(withLease.code).toBe("REQUESTER_ALREADY_LEASED");
     expect(withLease.extra).toEqual({ existingLeaseId: "lse_1" });
 
-    const withoutLease = mapError(new RequesterAlreadyLeasedError("agent-1"));
+    const withoutLease = mapError(new RequesterAlreadyLeasedError("agent-1"), classifyError);
     expect(withoutLease.extra).toBeUndefined();
   });
 
   it("maps LeaseIdTakenError and a DispatchError of LEASE_ID_TAKEN to 409, the DispatchError naming the ID in extra", () => {
-    expect(mapError(new LeaseIdTakenError("ad-7f3a"))).toMatchObject({
+    expect(mapError(new LeaseIdTakenError("ad-7f3a"), classifyError)).toMatchObject({
       code: "LEASE_ID_TAKEN",
       status: 409,
     });
-    expect(mapError(new DispatchError("LEASE_ID_TAKEN", "in use", { leaseId: "ad-7f3a" }))).toEqual(
-      {
-        code: "LEASE_ID_TAKEN",
-        extra: { leaseId: "ad-7f3a" },
-        message: "in use",
-        status: 409,
-      },
-    );
+    expect(
+      mapError(
+        new DispatchError("LEASE_ID_TAKEN", "in use", { leaseId: "ad-7f3a" }),
+        classifyError,
+      ),
+    ).toEqual({
+      code: "LEASE_ID_TAKEN",
+      extra: { leaseId: "ad-7f3a" },
+      message: "in use",
+      status: 409,
+    });
   });
 
   it("maps NoCapacityError to 503", () => {
-    expect(mapError(new NoCapacityError())).toMatchObject({ code: "NO_CAPACITY", status: 503 });
+    expect(mapError(new NoCapacityError(), classifyError)).toMatchObject({
+      code: "NO_CAPACITY",
+      status: 503,
+    });
   });
 
   it("maps UnknownModelError, RuntimeMissingError, NoDriverError to 422", () => {
-    expect(mapError(new UnknownModelError("ios", "iPhone 3G"))).toMatchObject({
+    expect(mapError(new UnknownModelError("ios", "iPhone 3G"), classifyError)).toMatchObject({
       code: "UNKNOWN_MODEL",
       status: 422,
     });
-    expect(mapError(new RuntimeMissingError("ios", "9.0"))).toMatchObject({
+    expect(mapError(new RuntimeMissingError("ios", "9.0"), classifyError)).toMatchObject({
       code: "RUNTIME_MISSING",
       status: 422,
     });
-    expect(mapError(new NoDriverError("android"))).toMatchObject({
+    expect(mapError(new NoDriverError("android"), classifyError)).toMatchObject({
       code: "NO_DRIVER",
       status: 422,
     });
   });
 
   it("maps UnknownLeaseError to 404", () => {
-    expect(mapError(new UnknownLeaseError("lse_missing"))).toMatchObject({
+    expect(mapError(new UnknownLeaseError("lse_missing"), classifyError)).toMatchObject({
       code: "UNKNOWN_LEASE",
       status: 404,
     });
@@ -112,7 +116,7 @@ describe("mapError", () => {
     ];
     for (const [error, expectedCode] of cases) {
       expect(classifyError(error)).toBe(expectedCode);
-      const mapped = mapError(error);
+      const mapped = mapError(error, classifyError);
       expect(mapped.code).toBe(expectedCode);
       expect(mapped.status).toBe(ERROR_TABLE[expectedCode as keyof typeof ERROR_TABLE].httpStatus);
       expect(mapped.status).not.toBe(500);
@@ -120,7 +124,10 @@ describe("mapError", () => {
   });
 
   it("collapses an unrecognized error to 500 INTERNAL without leaking its message", () => {
-    const mapped = mapError(new Error("some internal implementation detail, e.g. a stack frame"));
+    const mapped = mapError(
+      new Error("some internal implementation detail, e.g. a stack frame"),
+      classifyError,
+    );
     expect(mapped).toEqual({ code: "INTERNAL", message: "Internal error", status: 500 });
   });
 
@@ -133,8 +140,25 @@ describe("mapError", () => {
     expect(classifyError(new ExecOutputDeliveryStalledError())).toBe("INTERNAL");
   });
 
+  it("reads the code from the classifier it is handed, and 500 INTERNAL when that classifier does not know the error", () => {
+    const error = new Error("some internal implementation detail");
+    expect(mapError(error, () => "NO_CAPACITY")).toMatchObject({
+      code: "NO_CAPACITY",
+      status: 503,
+    });
+    expect(mapError(error, () => undefined)).toEqual({
+      code: "INTERNAL",
+      message: "Internal error",
+      status: 500,
+    });
+  });
+
   it("collapses a non-Error thrown value the same way", () => {
-    expect(mapError("boom")).toEqual({ code: "INTERNAL", message: "Internal error", status: 500 });
+    expect(mapError("boom", classifyError)).toEqual({
+      code: "INTERNAL",
+      message: "Internal error",
+      status: 500,
+    });
   });
 
   it("forwards a DispatchError's details for a code the contract declares one for", () => {
@@ -142,6 +166,7 @@ describe("mapError", () => {
       new DispatchError("WORKER_CONNECTED", "already connected", {
         workerId: "wrk_1",
       }),
+      classifyError,
     );
     expect(mapped).toMatchObject({ code: "WORKER_CONNECTED", extra: { workerId: "wrk_1" } });
   });
@@ -154,6 +179,7 @@ describe("mapError", () => {
   it("does not forward a DispatchError's details for a code the contract declares none for", () => {
     const mapped = mapError(
       new DispatchError("BAD_REQUEST", "malformed", { internal: "should never reach the wire" }),
+      classifyError,
     );
     expect(mapped).toEqual({ code: "BAD_REQUEST", message: "malformed", status: 400 });
     expect(mapped).not.toHaveProperty("extra");
@@ -162,7 +188,11 @@ describe("mapError", () => {
 
 describe("errorResponse", () => {
   function appWithError(error: unknown) {
-    const app = new Hono();
+    const app = new Hono<{ Variables: { classifyError: ErrorClassifier } }>();
+    app.use("*", async (c, next) => {
+      c.set("classifyError", classifyError);
+      await next();
+    });
     app.get("/boom", (c) => errorResponse(c, error));
     return app;
   }

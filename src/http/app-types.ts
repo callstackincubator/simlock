@@ -3,14 +3,14 @@ import type { MiddlewareHandler } from "hono";
 import type { Auth, Identity } from "../auth/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { DeviceRecord } from "../core/index.js";
-import type { DispatchSession } from "../daemon/dispatch.js";
-import type { OwnerRoutedFacts } from "../daemon/owner-routed-facts.js";
+import type { DispatchSession, OwnerRoutedFacts } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { LeaseSocketAccept, SessionConnection, SessionOutcome } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { AuthEnv } from "./auth.js";
 import type { HttpDispatch } from "./dispatcher-session.js";
+import type { ErrorClassifier } from "./errors.js";
 import type { LeaseNoticeBuffer } from "./notices.js";
 import type { HttpLeaseDevice, LeaseRequestReader, LeaseRequestTracker } from "./tracker.js";
 
@@ -42,6 +42,8 @@ export interface HttpGatewayDeps {
   readonly idGenerator: IdGenerator;
   readonly logger: Logger;
   readonly auth: Pick<Auth, "authenticateRequest" | "signInUrl">;
+  /** why: the daemon's one error classifier, handed in so HTTP imports no daemon file. */
+  readonly classifyError: ErrorClassifier;
   readonly answerDownloadsEarly?: boolean | undefined;
   readonly mounts?: readonly HttpMount[];
   readonly leaseRoutes?: readonly HttpLeaseRoute[];
@@ -63,6 +65,8 @@ export interface HttpLeaseFiles {
 // lease handler never checks who owns it; http knows a module only by its name.
 export interface HttpLeaseRoute {
   readonly name: string;
+  // why: default-deny for read-only viewers; only read-only lease routes (stream) opt in.
+  readonly viewerLeaseRoute?: boolean;
   // why: the module's two-step socket handler, run for a WebSocket upgrade of the same path.
   readonly socket?: {
     open(
@@ -105,6 +109,7 @@ export interface HttpMount {
 export interface Env {
   readonly Variables: AuthEnv["Variables"] & {
     errorCode?: string;
+    classifyError?: ErrorClassifier;
   };
 }
 

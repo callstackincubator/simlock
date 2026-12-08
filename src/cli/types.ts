@@ -132,6 +132,8 @@ export interface CliEnvironment {
   readonly stdout: Output;
   /** why: `simlock files get` prints a binary file as it is, which a string sink would re-encode. */
   readonly stdoutBytes: (bytes: Uint8Array) => unknown;
+  /** why: a remote `simlock adb` writes the command's stderr as the bytes it wrote, as a local passthrough does. */
+  readonly stderrBytes: (bytes: Uint8Array) => unknown;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   /** why: `simlock tunnel` reaches a worker or gateway over HTTP and WebSocket, not the daemon's socket; each port loads its adapter on first use. */

@@ -38,6 +38,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | modules | Optional-module contract and the host that loads each turned-on module | [modules](../../src/modules/AGENTS.md) |
 | module-registry | The list of optional modules, read by the composition root and the CLI | [module-registry](../../src/module-registry/AGENTS.md) |
 | driver-registry | Each driver's config section, read by the composition root and the CLI | [driver-registry](../../src/driver-registry/AGENTS.md) |
+| dispatch | The dispatch kernel the daemon, HTTP and the gateway share: `runDispatch`, `DispatchError`, owner-routed facts | [dispatch](../../src/dispatch/AGENTS.md) |
 | daemon | Composition root, socket server, `Dispatcher`, sessions, uplink dialler | [daemon](../../src/daemon/AGENTS.md) |
 | leasing | Every lease rule: admit, queue, plan, grant, renew, end | [leasing](../../src/leasing/AGENTS.md) |
 | core | Registry, device lifecycle, reclaim, quarantine, cleanup, components, baselines, doctor | [core](../../src/core/AGENTS.md) |
@@ -95,7 +96,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `alerts-imports-bus-ports-core-only`, `not-alerts` | alerts imports the bus, ports and core only; only `src/daemon/main.ts` imports it |
 | `not-stream`, `stream-not-edges` | Nothing required imports stream; stream imports no frontend, gateway or driver |
 | `not-input`, `input-not-edges` | Nothing required imports input; input imports no frontend, gateway or driver |
-| `gateway-not-edges`, `gateway-only-dispatch` | Gateway imports no driver or frontend, and from daemon only `src/daemon/dispatch.ts` |
+| `gateway-not-edges`, `gateway-only-dispatch` | Gateway imports no driver or frontend, and nothing from the daemon |
 | `only-main-knows-gateway` | In daemon, only `src/daemon/main.ts` imports the gateway |
 | `link-is-portable`, `link-imports-port-types-only` | The link uses no Node module or package, and only the types of ports |
 | `contract-imports-nothing` | The contract imports nothing outside itself |

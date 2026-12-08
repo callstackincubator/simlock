@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { WorkerView } from "../modules/index.js";
+import { classifyError } from "../daemon/error-code.js";
 import { fakeGatewayContext } from "../modules/testing.js";
 import { agentDeviceModule } from "./definition.js";
 import { AttachedMap } from "./front/attached-map.js";
@@ -32,7 +33,10 @@ async function healthThroughGateway(served: readonly WorkerView[]) {
   );
   const loaded = await agentDeviceModule.loadGateway?.();
   const module = loaded?.createGateway(ctx);
-  const handler = module?.mount?.({ dispatch: () => Promise.reject(new Error("unused")) });
+  const handler = module?.mount?.({
+    classifyError,
+    dispatch: () => Promise.reject(new Error("unused")),
+  });
   const answer = await handler?.(new Request("http://gateway.test/v1/agent-device/health"), {
     principal: "tok_one",
     role: "agent",

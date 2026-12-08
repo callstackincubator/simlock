@@ -18,7 +18,7 @@ import {
   WORKER_RESULT_MESSAGE_MAX_LENGTH,
   type ComponentProgress,
 } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import {
