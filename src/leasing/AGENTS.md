@@ -29,8 +29,8 @@ The queue:
 - A device made from an older baseline version is never granted: a copy that finishes after a save is deleted at the grant check, and its waiter plans again.
 - A request naming a baseline attempts no download.
 - A request with `except` (ADR 0066) boots with the list. A ready warm device is shut down and prepared again under its `boot` claim, with no capacity reservation (plan `reboot-ready`, `ManagedDeviceLifecycle.rebootForLease`), except that at `new-devices-paused` the request waits `memory-pressure` instead; the grant is `booted`.
-- A labelled request on a driver with `nameForLease` (iOS) has a ready virtual device named under its `boot` claim before the grant (plan `name-ready`, `ManagedDeviceLifecycle.nameForLease`), with no boot and no capacity reservation. The grant stays `warm`. A rename that fails is logged (step `name`) and the lease is granted; a device no longer `ready` at the claim is released and the request plans again. `except` takes the reboot instead, which names it through `makeReady`.
-- A driver with `confirmReadyBeforeGrant` (Android: adb never re-attaches an emulator it dropped, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again with no provision-failure count: only a failed reboot counts toward `PROVISION_FAILED`, and a confirmation that fails and leaves its device unretired (still `ready`) counts too, so the plans end.
+- A labelled request on a driver with `nameForLease` (iOS) has a ready virtual device named under its `boot` claim before the grant (plan `name-ready`), with no boot and no reservation; the grant stays `warm`. A failed rename is logged and the lease granted; a device no longer `ready` is released and the request plans again. `except` reboots instead, which names it.
+- A driver with `confirmReadyBeforeGrant` (Android, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again with no provision-failure count: only a failed reboot counts toward `PROVISION_FAILED`, and a confirmation that fails and leaves its device unretired (still `ready`) counts too, so the plans end.
 - A slim baseline's `except` names go to `driver.resolveSpec` too, so an unknown name is `BAD_REQUEST`; a full baseline refuses `except`.
 
 Ending a lease:
@@ -60,7 +60,7 @@ Boundaries:
 ## Known gaps
 
 - **A crash mid-reboot of a warm device for an `except` lease** leaves the request failed at startup (`daemon-restarted`) and a `ready` record whose simulator may be shut down; startup's reconcile only reports that drift. A later grant of it is caught by the health monitor, which reboots it under the lease.
-- **A warm simulator named for a lease stays labelled** when the grant fails after the rename (plan `name-ready`): the next lease of it renames it again, and `simctl list` shows the old label until then.
+- **A warm simulator stays labelled** when its grant fails after the `name-ready` rename; the next lease renames it again.
 - **A SIGKILLed holder keeps its device until the TTL.** It runs no release.
   Bound it with `lease.defaultTtlMs` or `--ttl`; `simlock release <id>` ends it now.
 - **Recovery restores the disk, not the session.** Apps, log streams and
