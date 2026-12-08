@@ -205,8 +205,41 @@ describe("IosSimctlDriver boot deadline", () => {
       `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
     );
     expect(bootStarts.length, "boots started").toBeGreaterThan(1);
+    expect(
+      bootStarts.slice(1).every((start, index) => start - bootStarts[index]! >= 41_000),
+      "each boot starts 1 s after the previous one ended",
+    ).toBe(true);
     expect(Math.max(...bootStarts), "the last boot started inside the budget").toBeLessThan(
       budgetMs,
     );
+  });
+
+  it.each([
+    {
+      title: "code 4 without the interrupted text",
+      code: 4,
+      stderr: "Unable to boot the Simulator.\n",
+    },
+    { title: "the interrupted text under another code", code: 1, stderr: interrupted.stderr },
+  ])("a simctl boot that fails with $title is not run again (#2198)", async ({ code, stderr }) => {
+    const clock = new FakeClock();
+    const udid = driverData.udid;
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      { match: simctl("boot", udid), result: { code, stderr, stdout: "" } },
+      { match: simctl("boot", udid) },
+    ]);
+    const driver = await bootBudgetDriver(runner, clock, { full: { bootTimeoutMs: 300_000 } });
+
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    void ready.catch(() => undefined);
+    await advanceUntil(clock, ready, { withinMs: 60_000, stepMs: 1_000 });
+
+    const failure = await settledValue(ready);
+    expect(failure).toBeInstanceOf(DriverCrashError);
+    expect((failure as Error).message).toBe(
+      `simctl boot ${udid} exited with code ${code}: ${stderr.trim()}`,
+    );
+    expect(runner.calls.filter((call) => call.args.includes("boot"))).toHaveLength(1);
   });
 });
