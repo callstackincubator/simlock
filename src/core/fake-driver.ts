@@ -257,6 +257,7 @@ export class FakeDriver implements Driver {
     return this.platform === "android";
   }
 
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by the lifecycle.
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
