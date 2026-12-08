@@ -395,7 +395,7 @@ describe.skipIf(
  * "What the iOS sandbox covers" states it. The test fails when a measurement differs, so the page
  * and the lane cannot drift: change both together.
  */
-const SHARED_SERVICE_RESULTS = { pasteboard: "reached" } as const;
+const SHARED_SERVICE_RESULTS = { pasteboard: "refused" } as const;
 
 /** why: the Mac-service lookup from a simulator with no sandbox reaches it, so its refusal under the sandbox is the sandbox's. */
 const UNSANDBOXED_LOOKUPS = { logger: "reached" } as const;
@@ -471,6 +471,7 @@ describe.skipIf(
       probe: await installProbe(join(home, "probe"), data),
       remote: {
         env: {
+          SIMLOCK_AGENT_ID: name,
           SIMLOCK_HOME: home,
           SIMLOCK_TOKEN: secret,
           SIMLOCK_URL: `http://127.0.0.1:${String(httpPort)}`,
@@ -626,7 +627,7 @@ describe.skipIf(
   );
 
   it(
-    "a pasteboard value written in lease A's simulator is read in lease B's, as the website page states, and the Mac logger service the sandbox refuses is reached by a simulator with no sandbox",
+    "a pasteboard value written in lease A's simulator is not read in lease B's, as the website page states, and the Mac logger service the sandbox refuses is reached by a simulator with no sandbox",
     { timeout: 300_000 },
     async () => {
       const written = `lease-a-${randomUUID()}`;

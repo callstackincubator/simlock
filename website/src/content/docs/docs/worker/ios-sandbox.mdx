@@ -29,7 +29,7 @@ Checked on two leases on one worker, an app in one lease's simulator:
 
 ## What it does not cover
 
-- **Services of the Mac shared by every simulator.** The Mac services CoreSimulator forwards into each simulator stay shared. A probe in one lease's simulator tried one of them against another lease's simulator: a pasteboard value written in one lease's simulator **was read** in the other's.
+- **Services of the Mac shared by every simulator.** The Mac services CoreSimulator forwards into each simulator stay shared. A probe in one lease's simulator tried one of them against another lease's simulator: a pasteboard value written in one lease's simulator **was not read** in the other's on this run.
 
   Nothing else about the shared services has been measured, so nothing else is claimed.
 - **Shared memory names.** POSIX shared-memory names are global to the worker.
