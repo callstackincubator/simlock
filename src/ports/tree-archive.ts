@@ -65,7 +65,7 @@ export class TreeEntryError extends Error {
 }
 
 function leavesFolder(name: string): TreeEntryError {
-  return new TreeEntryError(name, "is a link that leads outside the folder");
+  return new TreeEntryError(name, "is a link whose target the folder cannot keep");
 }
 
 /** why: bytes that are no tar, or end inside an entry. */
@@ -363,7 +363,7 @@ export class NodeTreeArchive implements TreeArchive {
     entry.resume();
   }
 
-  // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal.
+  // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal; a target over the volume's limit fails `ENAMETOOLONG`, which is the sender's to fix.
   async #link(link: PendingLink) {
     try {
       await this.#filesystem.symlink(link.target, link.path);
@@ -371,6 +371,9 @@ export class NodeTreeArchive implements TreeArchive {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST") {
         throw new TreeEntryError(link.name, "is a link that takes the name of another entry");
+      }
+      if (code === "ENAMETOOLONG") {
+        throw new TreeEntryError(link.name, "is a link whose target is too long for this machine");
       }
       if (code !== "EPERM") throw error;
       throw new TreeEntryError(link.name, "is a link, which this machine cannot store");

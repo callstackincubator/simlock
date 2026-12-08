@@ -225,7 +225,7 @@ describe("a folder put to a lease's files", () => {
         message: `${shown} ${reason}`,
       }) as const;
     const outside = "leads outside the folder";
-    const linkOut = "is a link that leads outside the folder";
+    const linkOut = "is a link whose target the folder cannot keep";
     const taken = "is a link that takes the name of another entry";
     const notStorable = "is not a file, folder or link";
     const tooLong = "has a name that is too long";
@@ -286,6 +286,10 @@ describe("a folder put to a lease's files", () => {
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",
       ),
+      unsafe(
+        { linkname: "fine", name: "tl", type: "symlink" },
+        "is a link whose target is too long for this machine",
+      ),
       unsafe({ linkname: "fine", name: "h", type: "hardlink" }, notStorable),
       unsafe({ name: "f", type: "fifo" }, notStorable),
       unsafe({ name: "d", type: "device" }, notStorable),
@@ -299,6 +303,8 @@ describe("a folder put to a lease's files", () => {
     await putTar("keep", [{ content: "before", name: "old.txt" }]);
     // why: a Windows account that may not create links answers EPERM at the link.
     filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EPERM");
+    // why: a volume refuses a link target over its own limit with ENAMETOOLONG.
+    filesystem.defineFailure(`${await at()}/.upload-fixed/tl`, "ENAMETOOLONG");
 
     const answers = [];
     for (const row of rows) {

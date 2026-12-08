@@ -438,7 +438,7 @@ describe("CLI: simlock files put <folder>", () => {
             await fs.symlink("../outside", "/work/project/bad/l");
           },
         },
-        "bad: l is a link that leads outside the folder",
+        "bad: l is a link whose target the folder cannot keep",
       ],
       [
         "a link with a .. after a name",
@@ -450,7 +450,7 @@ describe("CLI: simlock files put <folder>", () => {
             await fs.symlink("b/..", "/work/project/bad/x/c");
           },
         },
-        "bad: x/c is a link that leads outside the folder",
+        "bad: x/c is a link whose target the folder cannot keep",
       ],
       [
         "a \\ in a name",

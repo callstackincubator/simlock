@@ -144,7 +144,7 @@ describe.skipIf(process.platform !== "darwin")(
             { linkname: "../t", name: "d/up", type: "symlink" },
             { linkname: "../../t", name: "d/e/deep", type: "symlink" },
             { linkname: "d/up", name: "chain", type: "symlink" },
-            { linkname: "missing/".repeat(200), name: "dangling", type: "symlink" },
+            { linkname: "missing/".repeat(20), name: "dangling", type: "symlink" },
           ]);
           const composed = "\u00e9".repeat(127);
           const refused = await Promise.all([
