@@ -78,6 +78,7 @@ describe.skipIf(process.platform === "win32")(
             seenAtBoot["grants"] = (await filesystem.readFile(join(jailFolder, "grants"))) === "";
             seenAtBoot["token"] =
               (await filesystem.readFile(join(jailFolder, "token"))) === "device";
+            seenAtBoot["staging"] = await filesystem.exists(join(jailFolder, "staging"));
           },
         },
         { match: simctl("bootstatus", udid, "-b") },
@@ -98,7 +99,7 @@ describe.skipIf(process.platform === "win32")(
       expect(profile).toContain(
         `(deny network-outbound (require-all (remote tcp "localhost:3000") (require-not (extension "com.simlock.loopback.${udid}.3000"))))`,
       );
-      expect(seenAtBoot).toEqual({ "profile.sb": true, grants: true, token: true });
+      expect(seenAtBoot).toEqual({ "profile.sb": true, grants: true, token: true, staging: true });
       expect(await filesystem.exists(join(jailFolder, "ack"))).toBe(false);
       const env = (verb: string) =>
         runner.calls.find((call) => call.args.includes(verb) && call.command === "xcrun")?.options

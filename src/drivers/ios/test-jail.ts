@@ -100,6 +100,7 @@ export function compileValues(token = "device"): string[] {
     `XCODE=${xcodeContents}`,
     `JAIL=${jailFolder}`,
     `LEASE_FILES=${jail.leaseFilesRoot}`,
+    `STAGING=${join(jailFolder, "staging")}`,
   ];
 }
 
