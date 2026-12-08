@@ -107,6 +107,8 @@ export interface FakeDriverOptions {
   readonly slimmableOsVersions?: readonly string[];
   /** why: the categories this worker slims; a request's `except` naming another is refused at resolve, as the iOS driver does. Absent: every name is accepted. */
   readonly slimCategories?: readonly string[];
+  /** why: what an iOS fake answers to `slimTurnsOff`, so a leasing test drives a need the worker turns off and one it does not; absent: false. */
+  readonly slimTurnsOff?: boolean;
   readonly knownModels?: readonly string[];
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
@@ -264,6 +266,11 @@ export class FakeDriver implements Driver {
     return async (device, label) => {
       await this.#beforeCall("nameForLease", device, label);
     };
+  }
+
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
+  slimTurnsOff(_needs: readonly string[]): boolean {
+    return false;
   }
 
   get componentFootprint(): { readonly path: string; readonly bytes: number } {
