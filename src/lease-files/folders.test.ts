@@ -193,26 +193,29 @@ describe("a folder put to a lease's files", () => {
         message: `a/victim ${linkOut}`,
       },
       {
+        // why: a link can arrive before the link it goes through, so the check waits for the whole tar.
         body: tarOf([
-          { linkname: "..", name: "x/B", type: "symlink" },
-          { linkname: "x/b/..", name: "A", type: "symlink" },
-          { linkname: ".", name: "a/victim", type: "symlink" },
+          { linkname: "b/x", name: "a", type: "symlink" },
+          { linkname: "..", name: "b", type: "symlink" },
         ]),
-        message: `A ${linkOut}`,
+        message: `a ${linkOut}`,
       },
       {
         body: tarOf([
-          { linkname: "é", name: "e\u0301", type: "symlink" },
-          { linkname: "../x", name: "\u00e9", type: "symlink" },
+          { linkname: "b", name: "a", type: "symlink" },
+          { linkname: "a", name: "b", type: "symlink" },
         ]),
-        message: `e\u0301 ${linkOut}`,
+        message: `a ${linkOut}`,
       },
       {
-        body: tarOf([
-          { linkname: "..", name: "d/\u03c2", type: "symlink" },
-          { linkname: "d/\u03c3/..", name: "e", type: "symlink" },
-        ]),
-        message: `e ${linkOut}`,
+        body: tarOf(
+          Array.from({ length: 51 }, (_, index) => ({
+            linkname: "a/".repeat(2_000),
+            name: `l${String(index)}`,
+            type: "symlink" as const,
+          })),
+        ),
+        message: `l50 ${linkOut}`,
       },
       unsafe({ linkname: "../..", name: ".//x", type: "symlink" }, linkOut),
       unsafe(

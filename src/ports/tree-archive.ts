@@ -64,6 +64,10 @@ export class TreeEntryError extends Error {
   }
 }
 
+function leavesFolder(name: string): TreeEntryError {
+  return new TreeEntryError(name, "is a link that leads outside the folder");
+}
+
 /** why: bytes that are no tar, or end inside an entry. */
 export class TreeFormatError extends Error {
   constructor(message: string) {
@@ -97,88 +101,61 @@ function checkEntry(name: string, type: string | null | undefined): void {
 }
 
 const MAX_LINK_HOPS = 40;
+// why: a walk of the disk costs one `lstat` a segment; the bound is for the whole folder, so a tar of long targets cannot keep the daemon walking.
+const MAX_WALK_STEPS = 100_000;
 
 function targetLeadsOut(target: string): boolean {
   return target.startsWith("/") || target.includes("\\") || /^[A-Za-z]:/.test(target);
 }
 
-// why: one segment of a link target, read from the folder `stack` holds: `out` when it leaves the folder, the segments of the link it names when it is another link of the folder, else nothing.
-function stepInto(
-  links: ReadonlyMap<string, string>,
-  stack: string[],
-  segment: string,
-): "out" | string[] | undefined {
-  if (segment === "" || segment === ".") return undefined;
-  if (segment === "..") return stack.pop() === undefined ? "out" : undefined;
-  stack.push(segment);
-  const through = links.get(stack.join("/"));
-  if (through === undefined) return undefined;
-  stack.pop();
-  return targetLeadsOut(through) ? "out" : through.split("/");
+interface Walk {
+  /** why: the walk ended outside the folder, or could not be finished within the bounds. */
+  readonly out: boolean;
+  /** why: the walk went through a link, so a path made below it would be written through it. */
+  readonly crossed: boolean;
 }
 
-// why: a link target is read as the machine unpacking it reads it, one segment at a time, so a segment that is another link of the folder is followed to where it points; `\` and a drive letter lead out on Windows.
-function linkStaysInside(
-  links: ReadonlyMap<string, string>,
-  folder: string,
-  linkname: string,
-): boolean {
-  if (targetLeadsOut(linkname)) return false;
-  const stack = folder === "." || folder === "" ? [] : folder.split("/");
-  const pending = linkname.split("/");
+async function lstatOrNothing(filesystem: Filesystem, path: string) {
+  try {
+    return await filesystem.lstat(path);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
+/** why: a path is followed as the machine reads it, one segment at a time with an `lstat` at each, so the filesystem decides which names are equal and where a link leads; `from` is the folder (as segments below `root`) the path is read from, and `budget` counts the `lstat` calls of the whole folder. */
+async function follow(
+  filesystem: Filesystem,
+  root: string,
+  from: readonly string[],
+  target: string,
+  budget: { steps: number },
+): Promise<Walk> {
+  if (targetLeadsOut(target)) return { crossed: false, out: true };
+  const stack = [...from];
+  const pending = target.split("/");
   let hops = 0;
   for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
-    const step = stepInto(links, stack, segment);
-    if (step === "out") return false;
-    if (step === undefined) continue;
-    hops += 1;
-    if (hops > MAX_LINK_HOPS) return false;
-    pending.unshift(...step);
-  }
-  return true;
-}
-
-// why: a link made below another link is written through it, so such a link leaves the folder as the first one does.
-function hasLinkAbove(links: ReadonlyMap<string, string>, name: string): boolean {
-  const segments = name.split("/");
-  for (let length = 1; length < segments.length; length += 1) {
-    if (links.has(segments.slice(0, length).join("/"))) return true;
-  }
-  return false;
-}
-
-// why: APFS and NTFS read two spellings that differ in case or Unicode form as one name (ς and σ too), so links are compared folded, as the machine unpacking them would find them.
-function folded(path: string): string {
-  return path.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
-}
-
-/** why: the names of the links, by their path in the folder, that lead out of it once every link is followed; dropping one can change where another leads, so it runs until none is left. Names are compared folded, and two links whose names fold alike are both refused, as one would hide the other. */
-function escapingLinks(links: ReadonlyMap<string, string>): string[] {
-  const live = new Map<string, string>();
-  const original = new Map<string, string>();
-  const escaping: string[] = [];
-  for (const [name, target] of links) {
-    const key = folded(name);
-    const twin = original.get(key);
-    if (twin !== undefined) {
-      escaping.push(name);
-      if (live.delete(key)) escaping.push(twin);
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (stack.pop() === undefined) return { crossed: hops > 0, out: true };
       continue;
     }
-    original.set(key, name);
-    live.set(key, folded(target));
-  }
-  for (;;) {
-    const bad = [...live].filter(
-      ([name, target]) =>
-        hasLinkAbove(live, name) || !linkStaysInside(live, posix.dirname(name), target),
-    );
-    if (bad.length === 0) return escaping;
-    for (const [key] of bad) {
-      live.delete(key);
-      escaping.push(original.get(key) ?? key);
+    budget.steps += 1;
+    if (budget.steps > MAX_WALK_STEPS) return { crossed: hops > 0, out: true };
+    const details = await lstatOrNothing(filesystem, join(root, ...stack, segment));
+    if (details?.kind !== "symlink") {
+      stack.push(segment);
+      continue;
     }
+    const through = await filesystem.readlink(join(root, ...stack, segment));
+    hops += 1;
+    if (targetLeadsOut(through) || hops > MAX_LINK_HOPS) return { crossed: true, out: true };
+    pending.unshift(...through.split("/"));
   }
+  return { crossed: hops > 0, out: false };
 }
 
 interface PendingLink {
@@ -204,17 +181,6 @@ type PackedEntry =
     }
   | { readonly kind: "directory"; readonly name: string }
   | { readonly kind: "symlink"; readonly name: string; readonly target: string };
-
-// why: whether a link leads out depends on the other links, so it is decided once the whole folder is listed, before a byte is sent.
-function keptEntries(entries: readonly PackedEntry[], links: "refuse" | "skip"): PackedEntry[] {
-  const targets = new Map<string, string>();
-  for (const entry of entries) if (entry.kind === "symlink") targets.set(entry.name, entry.target);
-  const escaping = escapingLinks(targets);
-  if (escaping[0] !== undefined && links === "refuse") {
-    throw new TreeEntryError(escaping[0], "is a link that leads outside the folder");
-  }
-  return entries.filter((entry) => entry.kind !== "symlink" || !escaping.includes(entry.name));
-}
 
 /** why: `tar-stream` loads on the first call, so a command that never moves a folder never loads it. */
 export class NodeTreeArchive implements TreeArchive {
@@ -311,7 +277,26 @@ export class NodeTreeArchive implements TreeArchive {
     const entries: PackedEntry[] = [];
     const prefix = options.top ? basename(path) : "";
     for await (const entry of this.#folder(path, prefix, options, counted)) entries.push(entry);
-    yield* keptEntries(entries, options.links);
+    const top = options.top ? `${basename(path)}/` : "";
+    const budget = { steps: 0 };
+    // why: whether a link leads out depends on the other links, so each is followed on disk once the whole folder is listed, before a byte is sent.
+    for (const entry of entries) {
+      if (entry.kind === "symlink") {
+        const relative = entry.name.slice(top.length);
+        const walk = await follow(
+          this.#filesystem,
+          path,
+          relative.split("/").slice(0, -1),
+          entry.target,
+          budget,
+        );
+        if (walk.out && options.links === "refuse") {
+          throw leavesFolder(entry.name);
+        }
+        if (walk.out) continue;
+      }
+      yield entry;
+    }
   }
 
   async *#folder(
@@ -394,15 +379,27 @@ export class NodeTreeArchive implements TreeArchive {
       countEntry(counted, entry.header.name);
       size += await this.#place(root, entry, links);
     }
-    const escaping = new Set(
-      escapingLinks(new Map(links.map((link) => [link.relative, link.target]))),
-    );
+    const budget = { steps: 0 };
     for (const link of links) {
-      if (escaping.has(link.relative)) {
-        throw new TreeEntryError(link.name, "is a link that leads outside the folder");
-      }
+      // why: a link made below another link is written through it, so such a link leaves the folder as the first one does.
+      const parent = await follow(this.#filesystem, root, [], posix.dirname(link.relative), budget);
+      if (parent.out || parent.crossed) throw leavesFolder(link.name);
+      await this.#link(link);
     }
-    for (const link of links) await this.#link(link);
+    // why: a link can arrive before its target, so each is followed on disk only after every link exists.
+    for (const link of links) {
+      const walk = await follow(
+        this.#filesystem,
+        root,
+        posix
+          .dirname(link.relative)
+          .split("/")
+          .filter((part) => part !== "."),
+        link.target,
+        budget,
+      );
+      if (walk.out) throw leavesFolder(link.name);
+    }
     return { size };
   }
 
