@@ -36,7 +36,11 @@ import {
   type SharedTestEnv,
 } from "./helpers/index.js";
 import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
-import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
+import {
+  installHostLookup,
+  installLaunchdLookalike,
+  installProbe,
+} from "./helpers/sandbox-probe.js";
 
 const execFileAsync = promisify(execFile);
 const JAIL_PROGRAM = join(import.meta.dirname, "..", "dist", "jail", "simlock-jail");
@@ -412,6 +416,7 @@ describe.skipIf(
   const UNOPENED_PORT = 49_332;
   let env: SharedTestEnv;
   let deviceSet: string;
+  let hostLookup: (name: string) => Promise<string>;
   let a: Side;
   let b: Side;
   const servers: ReturnType<typeof createServer>[] = [];
@@ -458,7 +463,7 @@ describe.skipIf(
   beforeAll(async () => {
     await sweepStaleDeviceSets();
     const pinned = await assertPinnedAgentDevice("ios");
-    // why: withSharedDaemon needs the HTTP port in its config before the daemon starts, and no other process of this lane binds loopback ports at random.
+    // why: withSharedDaemon needs the HTTP port in its config before the daemon starts, so the port is picked first, as `buildEnv` picks the adb server's; another process taking it before the daemon binds it fails this setup, and a rerun picks another.
     const httpPort = await freeLoopbackPort();
     env = await withSharedDaemon({
       configOverrides: {
@@ -471,6 +476,7 @@ describe.skipIf(
     });
     deviceSet = iosDeviceSet(env.home);
     await waitForAgentDevice(env, (await newAgentToken(env)).secret);
+    hostLookup = await installHostLookup(join(env.home, "host-lookup"));
     a = await lease("sandbox-a", httpPort);
     b = await lease("sandbox-b", httpPort);
     await listen(UNOPENED_PORT);
@@ -529,6 +535,7 @@ describe.skipIf(
           readonly label: string;
           readonly side: Side;
           readonly args: readonly string[];
+          readonly hostService?: string;
         }[] = [
           { args: ["list", homedir()], expected: "refused", label: "the worker's home", side: a },
           { args: ["list", env.home], expected: "refused", label: "the simlock home", side: a },
@@ -550,6 +557,7 @@ describe.skipIf(
           {
             args: ["lookup", "com.apple.system.logger"],
             expected: "refused",
+            hostService: "com.apple.system.logger",
             label: "a Mac service",
             side: a,
           },
@@ -574,6 +582,12 @@ describe.skipIf(
           },
         ];
         for (const attempt of attempts) {
+          if (attempt.hostService !== undefined) {
+            expect(
+              await hostLookup(attempt.hostService),
+              `${attempt.label} exists on the host`,
+            ).toBe("reached");
+          }
           expect(await ask(attempt.side, ...attempt.args), attempt.label).toBe(attempt.expected);
         }
       } finally {
@@ -596,8 +610,16 @@ describe.skipIf(
       const written = `lease-a-${randomUUID()}`;
       await ask(a, "pb-write", written);
       const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
-      const input = await ask(a, "lookup", `com.apple.CoreSimulator.SimDevice.${b.udid}`);
-      const rendering = await ask(a, "lookup", `com.apple.CoreSimulator.SimFramebuffer.${b.udid}`);
+      const inputService = `com.apple.CoreSimulator.SimDevice.${b.udid}`;
+      const renderingService = `com.apple.CoreSimulator.SimFramebuffer.${b.udid}`;
+      expect(await hostLookup(inputService), "B's input service exists on the host").toBe(
+        "reached",
+      );
+      expect(await hostLookup(renderingService), "B's rendering service exists on the host").toBe(
+        "reached",
+      );
+      const input = await ask(a, "lookup", inputService);
+      const rendering = await ask(a, "lookup", renderingService);
       expect({ input, pasteboard, rendering }).toEqual(SHARED_SERVICE_RESULTS);
     },
   );
