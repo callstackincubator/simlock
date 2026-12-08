@@ -10,6 +10,7 @@ The device set:
 - Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, and never act on a device whose durable mark does not name this instance. `listManaged` lists only those, and `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
+- `ios.sandbox` sandboxes each leased simulator (ADR 0103).
 - The erasable mark is written before the durable one, never both at once. Under `default` a failed mark write deletes the new simulator first.
 
 Resolve and boot:
@@ -17,6 +18,7 @@ Resolve and boot:
 - A slim spec is returned only for a slim request the driver will slim; the registry alone records a device's mode.
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the device type's range, an installed runtime not paired with the type, and anything below iOS 16 are refused instead.
 - A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps` until it succeeds, on one deadline: bootstatus can finish before the installer is ready.
+- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. Nothing written off and no kept category: `full`, no readback.
 - Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off; `include` it.
 - Slim `except` (ADR 0066): an excepted category's labels are written `false`; an unknown name is `BAD_REQUEST`; a kept label not read back throws `KeptCategoriesError`.
 - A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns. Ready default-set simulators reboot first.
@@ -29,6 +31,7 @@ Seeds (ADR 0061):
 
 - A simulator is a copy of its kind's seed (ADR 0104): `simctl create`, then `cloneTree` of the seed's `data` over its own. A failed clone deletes the new simulator, warns once and uses `simctl clone` until the daemon restarts. A seed is known by its `ios_source_data` row, never by name, and lives in the sources set (`sources` in the owned set, a root of its own under `default`).
 - A seed is made from a throwaway (ADR 0076): `simlock-seed-<id>` is booted once, shut down, cloned unbooted into the sources set, then deleted with its log folder; a folder that cannot be deleted is logged, a throwaway that cannot fails the make.
+- A source records its lineage and, in `ios_source_files`, the files and links naming it. A copy keeps its source's lineage and, before its first boot, has those files and links swapped to its own UDID; a failed step deletes it. No lineage: a seed is remade, a baseline stale, and so is a settled seed saved before ADR 0104.
 - App database (ADR 0104): a copy keeps the app database its source recorded and rewrites its checksum after the swap; any other is deleted, one warn per source. A prepare boot warns once per runtime if it rebuilt one.
 - Two provisions of a kind make one seed; copies of a seed and its deletion take turns.
 - A make waits, to a limit, for the throwaway's global settings file to hold the first boot's language key; a quick seed saved without it is made again once.
@@ -51,7 +54,6 @@ Tunnels (`device-tcp.ts`):
 
 ## Known gaps
 
-- **`ios.sandbox` (ADR 0103) is weaker than a VM:** see the website's iOS sandbox page.
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim them in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
