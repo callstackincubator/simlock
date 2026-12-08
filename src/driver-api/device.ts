@@ -125,6 +125,8 @@ export interface VirtualDevice extends DeviceRecordFields {
   readonly mode: DeviceMode;
   /** why: the categories the lease this device serves kept running (ADR 0066 §4); written in the grant commit and never cleared, since a virtual device serves one lease. */
   readonly except?: readonly string[];
+  /** why: the slim features the lease this device serves needed (ADR 0105 §5); written in the grant commit whatever the mode, and never cleared. */
+  readonly needs?: readonly string[];
   /** why: a record written before this field existed loads as `reusable`. */
   readonly leaseIdentity?: LeaseIdentity;
 }
@@ -143,6 +145,7 @@ export interface PhysicalDevice extends DeviceRecordFields {
   readonly absentReason?: AbsentReason;
   readonly mode?: undefined;
   readonly except?: undefined;
+  readonly needs?: undefined;
   readonly leaseIdentity?: undefined;
 }
 

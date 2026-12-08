@@ -6,7 +6,7 @@ import {
   objectValidator,
   positiveInteger,
   positiveNumber,
-} from "../../shared/index.js";
+} from "../../shared/validation/index.js";
 import { type DriverConfigEntry } from "../../core/config/index.js";
 
 /**

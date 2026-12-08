@@ -4,7 +4,7 @@ import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import { NoDriverError } from "./errors/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import {
   DeviceBusyError,
   DeviceNotEnrollableError,

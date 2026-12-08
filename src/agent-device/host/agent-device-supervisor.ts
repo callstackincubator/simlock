@@ -24,7 +24,7 @@ import {
 } from "../shared/daemon-environment.js";
 import type { AgentDeviceHealthProbe } from "./health.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export type AgentDevicePlatform = "ios" | "android";
 

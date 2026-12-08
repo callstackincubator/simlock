@@ -10,7 +10,7 @@ import { type ContractDispatcher, type DispatchSession } from "../dispatch/index
 import { type Connection } from "./server-connection.js";
 import { parseInput, ProtocolError } from "./server-hello.js";
 import { ConnectionPushes } from "./server-pushes.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: Operations the socket hands to the dispatcher unchanged, with the connection's session.
 // `driver.passthrough` is resolution only: the daemon never runs the command. Spawning it here

@@ -5,8 +5,8 @@ import { NoCapacityError, ProvisionFailedError } from "./errors/index.js";
 import {
   boundFailureMessage,
   LEASE_FAILURE_MESSAGE_MAX_LENGTH,
-  stableError,
-} from "../shared/index.js";
+} from "../shared/failure-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { releaseReclaimEstimateMs } from "./acquisition-timing.js";
@@ -23,6 +23,12 @@ export type WaiterOutcomesOptions = Pick<
   LeaseAcquisitionCoordinatorOptions,
   "drivers" | "endLease" | "eventBus" | "leases" | "queue" | "registry"
 > & { readonly log: Logger };
+
+/** why: a virtual device reports the `needs` the request named, whatever its mode (ADR 0105); the driver got them only for a slim spec. */
+function grantNeeds(waiter: AcquisitionWaiter): { readonly needs?: readonly string[] } {
+  const needs = waiter.request.needs;
+  return needs === undefined ? {} : { needs };
+}
 
 /** why: every way a waiter waits, is refused or is granted goes through one method here, so each emits its one event in one place. */
 export class WaiterOutcomes {
@@ -46,6 +52,7 @@ export class WaiterOutcomes {
       source: GRANT_SOURCE[kind],
       timing: waiter.timing,
       ...(device.mode === "slim" ? exceptOption(waiter) : {}),
+      ...(device.physical ? {} : grantNeeds(waiter)),
       ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
       ...(waiter.options.leaseId === undefined ? {} : { leaseId: waiter.options.leaseId }),
       ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),

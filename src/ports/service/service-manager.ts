@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { Filesystem } from "../filesystem/index.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole } from "./paths.js";
 import type { ProcessResult, ProcessRunner } from "../process/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 export type ServiceManagerName = "launchd" | "systemd" | "task-scheduler";
 
 export type ServiceState =

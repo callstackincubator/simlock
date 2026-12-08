@@ -17,6 +17,7 @@ export interface LeaseRequestInput {
   readonly allowDownload?: boolean;
   readonly mode?: "slim" | "full";
   readonly except?: readonly string[];
+  readonly needs?: readonly string[];
   readonly imageTag?: string;
   readonly baseline?: string;
   readonly physical?: boolean;
@@ -84,6 +85,7 @@ export function buildLeasePayload(
     dataPlane: null,
     ...(device.mode === undefined ? {} : { mode: device.mode }),
     ...(device.except === undefined ? {} : { except: device.except }),
+    ...(device.needs === undefined ? {} : { needs: device.needs }),
     ...(device.spec.imageTag === undefined ? {} : { imageTag: device.spec.imageTag }),
     ...(device.spec.baseline === undefined ? {} : { baseline: device.spec.baseline }),
     // why: `workerId` derives from `worker` so the two never disagree.
@@ -99,6 +101,7 @@ function leaseRequestDispatchInput(body: LeaseRequestInput, idempotencyKey: stri
     ...(body.os === undefined ? {} : { osVersion: body.os }),
     ...(body.mode === undefined ? {} : { mode: body.mode }),
     ...(body.except === undefined ? {} : { except: body.except }),
+    ...(body.needs === undefined ? {} : { needs: body.needs }),
     ...requestImageFields(body),
     ...requestOptions(body),
     ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
@@ -417,6 +420,8 @@ export interface HttpLeaseDevice {
   readonly mode?: "slim" | "full" | undefined;
   /** why: absent when the lease keeps no category running. */
   readonly except?: readonly string[] | undefined;
+  /** why: absent when the lease named no need or the device is physical. */
+  readonly needs?: readonly string[] | undefined;
 }
 
 interface HttpLeaseRecord {

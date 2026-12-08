@@ -27,11 +27,12 @@ import {
   type AcquisitionWaiter,
   blockedReason,
   exceptOption,
+  needsOption,
   labelOption,
   type GrantingPlanKind,
   type OperationPlan,
   operationPlan,
-  rebootsBeforeGrant,
+  bootKeepsServices,
   releasePlanResources,
 } from "./acquisition-waiter.js";
 import { lineOf } from "./wait-queue.js";
@@ -286,12 +287,16 @@ export class AcquisitionWorkflow {
       handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot", owner: waiter.id },
         ...exceptOption(waiter),
+        ...needsOption(waiter),
         ...labelOption(waiter),
         onProgress: (progress) => this.options.queue.notifyProgress(waiter, progress),
         reservation,
       });
     } catch (error: unknown) {
-      if (error instanceof BootTimeoutError && exceptOption(waiter).except === undefined) {
+      if (
+        error instanceof BootTimeoutError &&
+        !bootKeepsServices(waiter, this.options.drivers.get(spec.platform))
+      ) {
         await this.options.decisions.run(async () => {
           if (waiter.state !== "rejected")
             this.options.outcomes.reject(waiter, error, "boot-timeout");
@@ -402,7 +407,7 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter),
+      rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
       nameReady:
         waiter.options.label !== undefined &&
@@ -521,6 +526,7 @@ export class AcquisitionWorkflow {
         except,
         waiter.options.label,
         restart,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -676,6 +682,7 @@ export class AcquisitionWorkflow {
         claim,
         exceptOption(waiter).except,
         waiter.options.label,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Boot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -688,7 +695,7 @@ export class AcquisitionWorkflow {
         error,
       );
       await this.destroyFailedBoot(waiter, device, device.state);
-      if (exceptOption(waiter).except !== undefined) {
+      if (bootKeepsServices(waiter, this.options.drivers.get(device.spec.platform))) {
         await this.options.decisions.run(() => capacityReservation.release());
         await this.countFailure(waiter, error);
         return;

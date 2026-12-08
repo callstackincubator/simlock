@@ -15,7 +15,7 @@ import type {
   TcpStream,
   TcpStreamConnector,
 } from "../../ports/tcp/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: the worker keeps these loopback ports for tunnels, so a rule into them is Simlock's own and a sweep may remove it.
 const TUNNEL_PORT_FIRST = 47_000;

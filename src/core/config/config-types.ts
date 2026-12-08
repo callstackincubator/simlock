@@ -5,7 +5,7 @@ import type { SystemStats } from "../../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "../capacity/index.js";
 import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "../../driver-api/index.js";
 import type { AlertDestination } from "./config-alerts.js";
-import type { Validator, Warn } from "../../shared/index.js";
+import type { Validator, Warn } from "../../shared/validation/index.js";
 import type { WarmPoolConfig } from "../warm-pool/index.js";
 
 /**

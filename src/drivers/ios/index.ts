@@ -81,7 +81,7 @@ import { parseManagedDevices } from "./simctl-parse.js";
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
 import { IOS_PASSTHROUGH_TOOLS, passthroughCommand } from "./passthrough-rules.js";
 import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
 const PROVISION_ESTIMATE_MS = 500;
@@ -469,6 +469,7 @@ export class IosSimctlDriver implements Driver {
       readonly purpose: "prepare" | "recover";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
+      readonly needs?: readonly string[];
       readonly label?: string;
     },
   ): Promise<DriverDevice> {
@@ -480,7 +481,7 @@ export class IosSimctlDriver implements Driver {
     const { plan, bootstatusTimeoutMs } = this.#slimBoot.plan(data, options);
     const write =
       plan.kind === "apply"
-        ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except)
+        ? await this.#slimBoot.writeOverrides(data.udid, plan.slim, options.except, options.needs)
         : undefined;
 
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
@@ -497,6 +498,10 @@ export class IosSimctlDriver implements Driver {
     await this.#appDatabase.after(data.udid, data.runtimeId, databases);
     await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
     return this.#slimBoot.settle(device, data, plan, write);
+  }
+
+  slimTurnsOff(needs: readonly string[]): boolean {
+    return this.#slimBoot.turnsOff(needs);
   }
 
   /** why: a warm lease's simulator is named in place, with no boot (#2079). */
@@ -796,6 +801,10 @@ export { iosDeviceDataTable } from "./device-data.js";
 export { iosSourceDataOwner } from "./source-data.js";
 export { iosPrerequisites } from "./prerequisites.js";
 export { labelsFor, SLIM_CATEGORIES, slimSignature } from "./slim-labels.js";
+// fallow-ignore-next-line unused-export -- the one way another module reaches the feature map; the lease field (#2104) reads it.
+export { SLIM_FEATURES } from "./slim-features.js";
+// fallow-ignore-next-line unused-type -- as `SLIM_FEATURES`.
+export type { SlimFeature } from "./slim-features.js";
 
 export { IOS_PASSTHROUGH_TOOLS } from "./passthrough-rules.js";
 export { REFUSED_SIMCTL_VERBS } from "./passthrough-rules.js";

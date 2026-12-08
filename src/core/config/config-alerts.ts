@@ -1,4 +1,9 @@
-import { invalidValue, requireObject, stringUnion, type Warn } from "../../shared/index.js";
+import {
+  invalidValue,
+  requireObject,
+  stringUnion,
+  type Warn,
+} from "../../shared/validation/index.js";
 
 export const ALERT_EVENTS = [
   "worker.connected",

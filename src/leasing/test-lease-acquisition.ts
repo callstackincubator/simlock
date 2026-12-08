@@ -42,7 +42,7 @@ import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseRequestBook } from "./lease-request-book.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { WaitQueue } from "./wait-queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import { businessEvent, eventPayload } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;

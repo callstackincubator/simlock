@@ -26,7 +26,7 @@ import {
   ScreenNotSupportedError,
   type ScreenSettings,
 } from "../driver-api/io/screen/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 export type ModelPreferences = Readonly<

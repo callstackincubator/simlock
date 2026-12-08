@@ -11,7 +11,7 @@ import {
 import type { RpcRead } from "../shared/rpc.js";
 import { asRecord, commandName } from "../shared/selectors.js";
 import { simlockIdOf, type FrontContext } from "./context.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: these say the lease is not one Simlock can rotate (or no longer knows), so agent-device answers as it does for any other lease.
 const FORWARDED_CODES: ReadonlySet<string> = new Set([

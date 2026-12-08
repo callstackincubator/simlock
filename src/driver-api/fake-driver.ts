@@ -107,6 +107,8 @@ export interface FakeDriverOptions {
   readonly slimmableOsVersions?: readonly string[];
   /** why: the categories this worker slims; a request's `except` naming another is refused at resolve, as the iOS driver does. Absent: every name is accepted. */
   readonly slimCategories?: readonly string[];
+  /** why: what an iOS fake answers to `slimTurnsOff`, so a leasing test drives a need the worker turns off and one it does not; absent: false. */
+  readonly slimTurnsOff?: boolean;
   readonly knownModels?: readonly string[];
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
@@ -172,6 +174,7 @@ export class FakeDriver implements Driver {
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #slimCategories: ReadonlySet<string> | undefined;
+  readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
   readonly #failures = new Map<string, Error>();
   #hangMakeReady = false;
@@ -221,6 +224,7 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
+    this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
       options.slimCategories === undefined ? undefined : new Set(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
@@ -264,6 +268,10 @@ export class FakeDriver implements Driver {
     return async (device, label) => {
       await this.#beforeCall("nameForLease", device, label);
     };
+  }
+
+  slimTurnsOff(_needs: readonly string[]): boolean {
+    return this.#slimTurnsOff;
   }
 
   get componentFootprint(): { readonly path: string; readonly bytes: number } {
@@ -549,6 +557,7 @@ export class FakeDriver implements Driver {
       readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
+      readonly needs?: readonly string[];
       readonly label?: string;
     },
   ): Promise<DriverDevice> {

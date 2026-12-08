@@ -1,6 +1,6 @@
 # Module registry
 
-Does: lists the optional modules twice: light definitions in this index (`optionalModuleDescriptors`), and with their loaders in `loaders/` (`optionalModules`).
+Does: lists the optional modules: light definitions here (`optionalModuleDescriptors`), with loaders in `loaders/` (`optionalModules`).
 
 ## Rules
 

@@ -20,7 +20,7 @@ import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 
 export type ComponentInstallerProgress =

@@ -7,7 +7,7 @@ import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { SystemClock } from "../ports/clock/index.js";
 // why: every import here is static, so the whole updater is in memory before the install replaces its files on disk.
 import { createDaemonProbe, parseUpdaterArgs, runUpdater, type UpdaterArguments } from "./index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 function describe(error: unknown): string {
   return errorMessage(error);

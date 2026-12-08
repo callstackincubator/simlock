@@ -1,6 +1,6 @@
 import type { WorkerContext, WorkerModule } from "../modules/index.js";
 import type { FseventsdModuleConfig } from "./definition.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const LIMIT_BYTES = 2 * 1024 ** 3;
 const UNITS: Readonly<Record<string, number>> = {

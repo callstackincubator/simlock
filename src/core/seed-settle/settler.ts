@@ -1,7 +1,7 @@
 import type { EventMap } from "../../bus/index.js";
 import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import { capacityDevices } from "../capacity/index.js";
 import {
   type Platform,
@@ -10,7 +10,7 @@ import {
   type DriverSource,
 } from "../../driver-api/index.js";
 import { SeedSettleFailedError, SeedSettlerStoppedError } from "../errors/index.js";
-import { stableError } from "../../shared/index.js";
+import { stableError } from "../../shared/stable-error/index.js";
 import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
 import type {
   SeedSettleProgress,

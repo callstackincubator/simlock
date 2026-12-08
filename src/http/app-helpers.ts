@@ -43,9 +43,16 @@ function leaseRequestOptionFields(body: z.infer<typeof leaseRequestBodySchema>) 
     ...(body.noWait === undefined ? {} : { noWait: body.noWait }),
     ...(body.allowDownload === undefined ? {} : { allowDownload: body.allowDownload }),
     ...(body.mode === undefined ? {} : { mode: body.mode }),
-    ...(body.except === undefined ? {} : { except: body.except }),
     ...(body.physical === undefined ? {} : { physical: body.physical }),
+    ...leaseRequestSlimFields(body),
     ...leaseRequestImageFields(body),
+  };
+}
+
+function leaseRequestSlimFields(body: z.infer<typeof leaseRequestBodySchema>) {
+  return {
+    ...(body.except === undefined ? {} : { except: body.except }),
+    ...(body.needs === undefined ? {} : { needs: body.needs }),
   };
 }
 

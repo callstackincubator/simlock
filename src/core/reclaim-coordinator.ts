@@ -17,8 +17,8 @@ import { readPhysicalPresenceDetail } from "./presence/index.js";
 import type { QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
-import { stableError } from "../shared/index.js";
-import { errorMessage } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface SavedSource {
   readonly sourceId: string;

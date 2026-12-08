@@ -10,7 +10,7 @@ import type { FrontMap } from "./front-map.js";
 import type { HostLink } from "./host-link.js";
 import type { IdleEndedLeases } from "./idle-ended.js";
 import type { Renewals } from "./renewals.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export interface FrontContext {
   readonly leaseTtlCapMs?: number;

@@ -81,7 +81,8 @@ import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers } from "./driver-discovery.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
-import { errorMessage, stableError } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
   readonly defaultRequesterId?: string;

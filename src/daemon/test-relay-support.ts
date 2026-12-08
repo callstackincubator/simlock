@@ -25,7 +25,7 @@ import type { DaemonServer } from "./server.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { SimlockWire, type CallHooks, type RelayHead } from "../simlock-client/wire.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const MIB = 1024 * 1024;
 export const KIB = 1024;

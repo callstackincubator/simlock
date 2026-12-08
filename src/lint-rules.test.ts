@@ -336,22 +336,22 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a shared file importing a component, a package or a Node module, and passes its own siblings",
+    "fails a shared family file importing a component, a package or a Node module, and passes its own siblings",
     [
-      ["fails", "src/shared/x.ts", "../core/index.js"],
-      ["fails", "src/shared/x.ts", "zod", "unbuilt"],
-      ["fails", "src/shared/x.ts", "node:path"],
-      ["passes", "src/shared/x.ts", "./y.js"],
+      ["fails", "src/shared/validation/x.ts", "../../core/index.js"],
+      ["fails", "src/shared/stable-error/x.ts", "zod", "unbuilt"],
+      ["fails", "src/shared/error-message/x.ts", "node:path"],
+      ["passes", "src/shared/failure-message/x.ts", "./y.js"],
     ],
   ],
   [
-    "passes the CLI router, the updater and modules importing shared's index, and fails the router importing ports",
+    "passes the CLI router, the updater and modules importing a shared family's index, and fails the router importing ports",
     [
-      ["passes", "src/cli/errors.ts", "../shared/index.js"],
+      ["passes", "src/cli/errors.ts", "../shared/error-message/index.js"],
       ["passes", "src/cli/errors.ts", "../agent-identity/index.js"],
       ["fails", "src/cli/errors.ts", "../ports/clock/index.js"],
-      ["passes", "src/updater/x.ts", "../shared/index.js"],
-      ["passes", "src/modules/x.ts", "../shared/index.js"],
+      ["passes", "src/updater/x.ts", "../shared/validation/index.js"],
+      ["passes", "src/modules/x.ts", "../shared/stable-error/index.js"],
     ],
   ],
   [
@@ -1021,6 +1021,27 @@ describe("the time outside src/ports/", () => {
 
     expect(sources).toEqual(expect.arrayContaining(["src/core/registry.ts", "src/daemon/main.ts"]));
     expect(found).toEqual(KNOWN_TIME_READS);
+  });
+});
+
+describe("src/shared", () => {
+  it("has no index above its five families, and each family has an index of its own", () => {
+    const families = [
+      "error-message",
+      "failure-message",
+      "loopback-host",
+      "stable-error",
+      "validation",
+    ];
+    const directories = readdirSync(join(repoRoot, "src", "shared"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+
+    expect(existsSync(join(repoRoot, "src", "shared", "index.ts"))).toBe(false);
+    expect(directories.sort()).toEqual(families);
+    expect(
+      families.filter((family) => !existsSync(join(repoRoot, "src", "shared", family, "index.ts"))),
+    ).toEqual([]);
   });
 });
 

@@ -13,7 +13,7 @@ import type {
 } from "./config-types.js";
 import { MIN_EVENT_LOG_MAX_BYTES } from "./config-defaults.js";
 import { asObject, mergeConfig, omit, pick } from "./config-helpers.js";
-import { invalidValue, requireObject, type Warn } from "../../shared/index.js";
+import { invalidValue, requireObject, type Warn } from "../../shared/validation/index.js";
 
 /**
  * why: The one consent function (ADR 0010 §4): reduces `downloads.policy` and what the caller asked

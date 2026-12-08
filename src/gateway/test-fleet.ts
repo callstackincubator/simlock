@@ -18,7 +18,7 @@ import {
   statusFixture,
 } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const GATEWAY_PREFIX = "gw:instance-1:";
 

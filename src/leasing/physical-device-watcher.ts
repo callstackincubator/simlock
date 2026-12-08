@@ -5,7 +5,7 @@ import { type Config } from "../core/config/index.js";
 import { type DeviceOperationClaims, type DriverCatalog, type Registry } from "../core/index.js";
 import { type PhysicalRead, readPhysicalPresenceDetail } from "../core/presence/index.js";
 import { type SerializedDecision } from "../core/domain/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface PhysicalWatcherReleaser {
   admit<Result>(work: () => Promise<Result>): Promise<Result>;

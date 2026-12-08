@@ -106,6 +106,7 @@ export interface LeaseCallFields {
   readonly deviceBaseline: unknown;
   readonly deviceMode: unknown;
   readonly deviceExcept: unknown;
+  readonly deviceNeeds: unknown;
 }
 
 export function leaseCallFields(params: Record<string, unknown>): LeaseCallFields {
@@ -114,6 +115,7 @@ export function leaseCallFields(params: Record<string, unknown>): LeaseCallField
     deviceBaseline: params["deviceBaseline"],
     deviceKey: params["deviceKey"],
     deviceExcept: params["deviceExcept"],
+    deviceNeeds: params["deviceNeeds"],
     deviceMode: params["deviceMode"],
     imageTag: params["imageTag"],
     leaseId: params["leaseId"],
