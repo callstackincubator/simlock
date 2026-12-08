@@ -4,6 +4,11 @@ Does: the one typed daemon contract — operations, schemas, roles, errors, push
 
 ## Rules
 
+Families:
+
+- `operations/`, `protocol/` and `catalog/` each have an `index.ts`; the contract index does not re-export them. A file imports only the family it needs, through that index. A change to a family reruns only the tests that load it.
+- A file of the contract imports a family through its index too, and a family file imports its siblings in the contract directly, never the contract index: only a family's tests do.
+
 Shapes:
 
 - Public types are `z.infer`red from these schemas, never written a second time.
@@ -22,7 +27,7 @@ Operations:
 - A call runs in a dispatcher, not here: parse input → role check → `authorize` → park on readiness → recheck a scoped session's lease → handler → parse output.
 - An `authorize` hook lets an id nothing knows pass, so the handler's own not-found answers.
 - `effect` (`read` | `write`) sets the daemon log level only. Never on the wire.
-- `operations.test.ts` holds the role and effect matrices; an operation missing from either fails.
+- `operations/operations.test.ts` holds the role and effect matrices; an operation missing from either fails.
 
 Three identities:
 
@@ -32,10 +37,10 @@ Three identities:
 
 Protocol version:
 
-- `PROTOCOL_VERSION_RANGE` in `protocol.ts` holds it, and nothing else writes the number. `DAEMON_PROTOCOL_VERSION` (`src/daemon-protocol/`) is its `max`.
+- `PROTOCOL_VERSION_RANGE` in `protocol/protocol.ts` holds it, and nothing else writes the number. `DAEMON_PROTOCOL_VERSION` (`src/daemon-protocol/`) is its `max`.
 - Every change to a contract shape bumps it by one in the same PR. Move `min` too, unless a compatibility path stays side by side.
-- `.agents/scripts/protocol-bump-check.mjs` checks it on push and in CI; it counts every file under `src/contract/`, family folders included, as a shape but tests, any `index.ts` and the helpers its `NOT_SHAPES` lists, and reads `protocol.ts` at the two paths its `PROTOCOL_PATHS` lists. A new helper that carries no wire shape goes in that list.
-- `daemon.stop` and `daemon.update` are accepted at any version, so the upgrade path exists. Their input and answer never change shape; `operations.test.ts` pins `daemon.update`'s JSON schemas.
+- `.agents/scripts/protocol-bump-check.mjs` checks it on push and in CI; it counts every file under `src/contract/`, family folders included, as a shape but tests, any `index.ts` and the helpers its `NOT_SHAPES` lists, and reads the protocol file at the paths its `PROTOCOL_PATHS` lists. A new helper that carries no wire shape goes in that list.
+- `daemon.stop` and `daemon.update` are accepted at any version, so the upgrade path exists. Their input and answer never change shape; `operations/operations.test.ts` pins `daemon.update`'s JSON schemas.
 
 Errors and views:
 
@@ -45,9 +50,9 @@ Errors and views:
 
 ## Adding an operation
 
-1. Its family's `operations-*.ts`: `defineOperation`, with `authorize` when it acts on one lease. Add it to `OPERATIONS` (`operations.ts`).
-2. `operations.test.ts`: a row in the role matrix and the effect matrix.
-3. `protocol.ts`: `PROTOCOL_VERSION_RANGE` + 1.
+1. Its family's `operations/operations-*.ts`: `defineOperation`, with `authorize` when it acts on one lease. Add it to `OPERATIONS` (`operations/operations.ts`).
+2. `operations/operations.test.ts`: a row in the role matrix and the effect matrix.
+3. `protocol/protocol.ts`: `PROTOCOL_VERSION_RANGE` + 1.
 4. Handlers in a `src/daemon/dispatcher-*.ts` part and `src/gateway/dispatcher.ts`. A gateway-only operation answers `UNSUPPORTED_IN_WORKER_MODE` on a worker; the reverse, `UNSUPPORTED_IN_GATEWAY_MODE`.
 5. Client: a method on `SimlockClient` or `SimlockAdminClient` (`src/simlock-client/client-api.ts`), types in `src/simlock-client/types.ts`, re-exported from `src/client/index.ts` or `src/admin/index.ts`.
 6. Frontends as needed: CLI, HTTP, MCP only for an agent session's need.

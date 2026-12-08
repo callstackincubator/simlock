@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { ProtocolRange } from "../contract/index.js";
+import type { ProtocolRange } from "../contract/protocol/index.js";
 import type { AlertDestination, PassthroughCommand } from "../core/index.js";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { Filesystem } from "../ports/filesystem/index.js";

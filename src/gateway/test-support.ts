@@ -34,7 +34,8 @@ import type {
 } from "../admin/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { SimlockError } from "../admin/index.js";
-import { OPERATIONS, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import type { BaselineEntry, platformCatalogSchema } from "../contract/index.js";
 
 type CatalogOutput = z.infer<(typeof OPERATIONS)["catalog.get"]["output"]>;

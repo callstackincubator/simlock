@@ -5,12 +5,12 @@
 import type { z } from "zod";
 
 import {
-  OPERATIONS,
   RELAY_MAX_HEADERS,
   isRelayFramingHeader,
   relayHeaderPairs,
   relayHeadersSchema,
 } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { DispatchError } from "../dispatch/index.js";

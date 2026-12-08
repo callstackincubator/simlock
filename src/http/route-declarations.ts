@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 
-import { deviceRecordSchema, OPERATIONS, statusDeviceSchema } from "../contract/index.js";
+import { deviceRecordSchema, statusDeviceSchema } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { ADMIN_ROUTES } from "./admin-declarations.js";
 import { LEASE_ROUTES } from "./lease-declarations.js";
 import { declareRoute, firstValue, platformQuerySchema } from "./routes.js";

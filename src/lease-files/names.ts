@@ -1,4 +1,4 @@
-import { LEASE_FILE_NAME_PATTERN } from "../contract/index.js";
+import { LEASE_FILE_NAME_PATTERN } from "../contract/operations/index.js";
 import { LeaseFilesError } from "./errors.js";
 
 export function isFileName(name: string): boolean {

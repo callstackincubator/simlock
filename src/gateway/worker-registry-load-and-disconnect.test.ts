@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import {
   catalogFixture,
   deviceFixture,

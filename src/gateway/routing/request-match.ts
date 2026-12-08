@@ -7,9 +7,6 @@ import {
 } from "../../contract/index.js";
 import {
   baselineMismatch,
-  findCatalogModel,
-  modelClass,
-  pairedRuntimes,
   type DeviceClass,
   type DeviceRequirement,
   type FittableSpec,
@@ -17,6 +14,7 @@ import {
   fitsPhysical,
   unmetNames,
 } from "../../core/index.js";
+import { findCatalogModel, modelClass, pairedRuntimes } from "../../contract/catalog/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 

@@ -1,11 +1,8 @@
 import type { z } from "zod";
 
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
-import {
-  type grantedDeviceSchema,
-  type ProtocolRange,
-  workerViewSchema,
-} from "../contract/index.js";
+import { type grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";

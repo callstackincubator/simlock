@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";

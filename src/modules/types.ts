@@ -1,13 +1,8 @@
 import type { z } from "zod";
 
 import type { EventHandler, EventName } from "../bus/index.js";
-import type {
-  OPERATIONS,
-  OperationName,
-  Role,
-  grantedDeviceSchema,
-  workerViewSchema,
-} from "../contract/index.js";
+import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type {
   Config,
   DeviceInput,

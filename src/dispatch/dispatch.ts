@@ -22,7 +22,6 @@ import type { Logger } from "../ports/logging/index.js";
 import type { LinkChannel } from "../link/index.js";
 import {
   describeSchemaIssues,
-  OPERATIONS,
   requesterIdSchema,
   roleAllows,
   type AuthorizeContext,
@@ -30,12 +29,12 @@ import {
   type SeedProgress,
   type Effect,
   type OperationDefinition,
-  type OperationName,
   type OperationRole,
   type Role,
   type UsageOutput,
   type leaseProgressSchema,
 } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import { errorMessage } from "../shared/index.js";
 import type { LiveLeases } from "../auth/index.js";
 import { scopeRefusal } from "./dispatch-scope.js";

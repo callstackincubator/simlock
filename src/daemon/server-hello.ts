@@ -1,15 +1,14 @@
 import type { z } from "zod";
 
 import type { SessionRoleResolver } from "../auth/index.js";
+import { describeSchemaIssues, type Role } from "../contract/index.js";
 import {
-  describeSchemaIssues,
   helloReplySchema,
   helloRequestSchema,
   negotiateProtocolVersion,
   normalizeProtocolVersion,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import type { RequestFrame } from "../daemon-protocol/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { classifyError } from "./error-code.js";

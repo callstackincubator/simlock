@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  helloRequestSchema,
-  negotiateProtocolVersion,
-  normalizeProtocolVersion,
-} from "./protocol.js";
+import { helloRequestSchema, negotiateProtocolVersion, normalizeProtocolVersion } from "./index.js";
 
 describe("negotiateProtocolVersion", () => {
   it("picks the highest version present in both ranges", () => {

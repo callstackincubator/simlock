@@ -10,7 +10,7 @@ How one lease request becomes one concrete device, virtual or physical.
 
 | Source | Where | Read when |
 |---|---|---|
-| Request: `model` or `class`, `osVersion` (exact or range), `mode`, `imageTag`, `physical`, `allowDownload`, `noWait` | `contract/operations.ts` → `DeviceRequest` | Per request |
+| Request: `model` or `class`, `osVersion` (exact or range), `mode`, `imageTag`, `physical`, `allowDownload`, `noWait` | `contract/operations/operations.ts` → `DeviceRequest` | Per request |
 | Download permission | `downloads.policy` (`on-request`), `daemon/dispatcher-leases.ts` | Per request, before leasing |
 | Default mode | `ios.defaultMode` (`full`, or the only mode `ios.modes` lists); Android always `full` | Per request with no `mode` |
 | Served modes | `ios.modes` (both) | A worker refuses a lease, target or learned kind of an unlisted iOS mode, `MODE_UNAVAILABLE` |
@@ -41,7 +41,7 @@ In `AcquisitionSpecResolver` (`leasing/acquisition-spec-resolver.ts`), a part of
    - exact model, no range → used as is; no catalog read.
    - no model, no range → class (none named = `phone`).
    - range → with a model, the model must be listed in the catalog; without, class.
-4. Class → `classCandidates` (`core/catalog-match.ts`): each preference name the catalog lists
+4. Class → `classCandidates` (`contract/catalog/catalog-match.ts`): each preference name the catalog lists
    (names and aliases, ignoring case) and classes as that class, in list order. First one with
    a paired runtime the request accepts wins. None listed → `UnknownModelError`; none paired → `RuntimeMissingError`.
 5. Range → newest paired runtime in range, passed on as an exact version. A range never installs.

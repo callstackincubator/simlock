@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CatalogReader } from "../core/index.js";
 import {
-  OPERATIONS,
-  type OperationName,
   statusDeviceSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
 } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { DispatchError } from "../dispatch/index.js";

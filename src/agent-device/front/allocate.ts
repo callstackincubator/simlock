@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import { RUN_ID_PATTERN, type OPERATIONS } from "../../contract/index.js";
+import { RUN_ID_PATTERN } from "../../contract/index.js";
+import { type OPERATIONS } from "../../contract/operations/index.js";
 import type { Identity } from "../../auth/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import {

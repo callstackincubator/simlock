@@ -1,7 +1,7 @@
 import { registryLiveLeases } from "./live-leases.js";
 import type { z } from "zod";
 
-import type { OPERATIONS, OperationName } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import {

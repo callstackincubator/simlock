@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { OPERATIONS } from "../contract/index.js";
+import type { OPERATIONS } from "../contract/operations/index.js";
 import { toDriverDevice, UnknownLeaseError, type PassthroughCommand } from "../core/index.js";
 import {
   LeaseFilesError,

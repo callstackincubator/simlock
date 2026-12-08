@@ -1,4 +1,4 @@
-import { findCatalogModel } from "../../core/index.js";
+import { findCatalogModel } from "../../contract/catalog/index.js";
 import type { Identity } from "../../auth/index.js";
 import { failure, refusal, type FrontReply } from "../shared/replies.js";
 import { validDeviceKey } from "../shared/release-scope.js";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { OPERATIONS, requestedClass, requestedDevice, PUSH_SCHEMAS } from "./index.js";
+import { requestedClass, requestedDevice, PUSH_SCHEMAS } from "../index.js";
+import { OPERATIONS } from "./index.js";
 
 describe("lease.request names a model, a class, or nothing (ADR 0015 §1)", () => {
   const input = OPERATIONS["lease.request"].input;

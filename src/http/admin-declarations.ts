@@ -2,11 +2,11 @@ import { z } from "@hono/zod-openapi";
 
 import {
   eventEnvelopeSchema,
-  OPERATIONS,
   settingsPatchBodySchema,
   updateRequestedVersionSchema,
   WORKER_ID_MAX,
 } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { declareRoute, firstValue, platformQuerySchema, sseMessage } from "./routes.js";
 
 const workerParamsSchema = z.object({ id: z.string() });

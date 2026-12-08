@@ -4,8 +4,8 @@
  */
 import type { z } from "zod";
 
-import type { OPERATIONS, OperationName, PUSH_SCHEMAS } from "../contract/index.js";
-import type { leaseProgressSchema } from "../contract/schemas.js";
+import type { leaseProgressSchema, PUSH_SCHEMAS } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 
 type OpInput<Name extends OperationName> = z.infer<(typeof OPERATIONS)[Name]["input"]>;
 type OpOutput<Name extends OperationName> = z.infer<(typeof OPERATIONS)[Name]["output"]>;

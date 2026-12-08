@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 
-import type { OPERATIONS } from "./operations.js";
+import type { OPERATIONS } from "./operations/index.js";
 import { statusDeviceSchema, type workerViewSchema } from "./schemas.js";
 
 /**

@@ -1,4 +1,4 @@
-import type { OperationName } from "../contract/index.js";
+import type { OperationName } from "../contract/operations/index.js";
 
 // why: a handover credential reaches only what its one lease needs (ADR 0098 §2), so an operation nobody listed here stays refused.
 const SCOPED_OPERATIONS: ReadonlySet<OperationName> = new Set([

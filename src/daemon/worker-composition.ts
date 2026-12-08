@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
 import { registryLiveLeases } from "./live-leases.js";
-import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
 import {

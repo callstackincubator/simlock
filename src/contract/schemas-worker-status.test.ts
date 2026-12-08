@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  statusGet,
   capabilityReason,
   deviceRecordSchema,
   doctorReportSchema,
@@ -11,6 +10,7 @@ import {
   waitingRequestSchema,
   workerViewSchema,
 } from "./index.js";
+import { statusGet } from "./operations/index.js";
 
 describe("a worker status's capabilities list", () => {
   const status = (capabilities: unknown) =>

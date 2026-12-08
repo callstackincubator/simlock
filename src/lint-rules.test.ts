@@ -165,11 +165,12 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a file importing a compiled private core file while dist/ is not built, and passes a compiled family index under src/ports",
+    "fails a file importing a compiled private core file while dist/ is not built, and passes a compiled family index under src/ports and a compiled child index under core",
     [
       ["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"],
       ["passes", "e2e/fake-driver/x.ts", "../../dist/ports/supervision/index.js", "unbuilt"],
-      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/capacity/index.js", "unbuilt"],
+      ["passes", "e2e/fake-driver/x.ts", "../../dist/core/capacity/index.js", "unbuilt"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/capacity/limits.js", "unbuilt"],
       [
         "fails",
         "e2e/fake-driver/x.ts",
@@ -348,11 +349,15 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a test file outside core importing capacity's testing file or index through core",
+    "passes a file outside core importing a child component's index or testing file, and fails the same file importing past them",
     [
-      ["fails", "src/http/x.test.ts", "../core/capacity/testing.js"],
-      ["fails", "src/http/x.test.ts", "../core/capacity/index.js"],
-      ["fails", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/index.js"],
+      ["passes", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["fails", "src/http/x.test.ts", "../core/capacity/limits.js"],
+      ["passes", "src/cli/x.ts", "../contract/operations/index.js"],
+      ["fails", "src/cli/x.ts", "../contract/operations/operations.js"],
+      ["fails", "src/cli/x.ts", "../contract/catalog/catalog-match.js"],
     ],
   ],
   [

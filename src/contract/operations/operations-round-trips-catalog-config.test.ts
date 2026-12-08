@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { testConfig } from "../core/testing.js";
-import { OPERATIONS, PUSH_SCHEMAS, platformCatalogSchema } from "./index.js";
+import { testConfig } from "../../core/testing.js";
+import { PUSH_SCHEMAS, platformCatalogSchema } from "../index.js";
+import { OPERATIONS } from "./index.js";
 
 describe("operation input/output round trips", () => {
   it("status.get: round-trips a gateway's aggregate, workers and all (ADR 0005 §20)", () => {

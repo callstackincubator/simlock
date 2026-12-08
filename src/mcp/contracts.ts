@@ -6,11 +6,11 @@ import {
   INPUT_ORIENTATIONS,
   leaseRecordSchema,
   leaseRequestFields,
-  OPERATIONS,
   physicalClassSchema,
   platformSchema,
   refuseModelWithClass,
 } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 
 /**
  * why: `lease.request`'s input, minus the fields this tool never lets the caller set:

@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  OPERATIONS,
-  PUSH_SCHEMAS,
   type Effect,
-  type OperationName,
   type OperationRole,
+  PUSH_SCHEMAS,
   requestedDevice,
   ROLES,
   roleAllows,
   type Role,
-} from "./index.js";
+} from "../index.js";
+import { OPERATIONS, type OperationName } from "./index.js";
 
 const ROLE_MATRIX: ReadonlyArray<{
   readonly name: OperationName;

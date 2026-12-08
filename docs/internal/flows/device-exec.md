@@ -1,7 +1,7 @@
 # device.exec
 
 Modules: [daemon](../../../src/daemon/AGENTS.md), [gateway](../../../src/gateway/AGENTS.md).
-Contract: `src/contract/operations-leases.ts` `deviceExec` — role `agent`, effect `write`.
+Contract: `src/contract/operations/operations-leases.ts` `deviceExec` — role `agent`, effect `write`.
 Input (strict): `{ leaseId, tool, args, stdin?, stdinFile?, output?, requesterId? }`. Output: `{ exitCode }`.
 `output` is `"text"` (the default) or `"bytes"` (ADR 0108): see "Output as text or bytes".
 Runs the command on the machine that owns the device and streams its output back.

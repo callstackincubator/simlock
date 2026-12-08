@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findCatalogModel } from "./catalog-match.js";
+import { findCatalogModel } from "./index.js";
 
 describe("findCatalogModel", () => {
   const entry = {
