@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeTcpProbe } from "../../ports/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { AdbRegistrar } from "./adb-registrar.js";
 
 describe("AdbRegistrar", () => {

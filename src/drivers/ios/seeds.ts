@@ -7,12 +7,18 @@ import {
   DriverCrashError,
   type VirtualDriverDevice,
   IdleWatch,
+  type SignalReading,
   ensureOwnedRoot,
 } from "../../core/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger, ProcessTable } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
-import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
+import { Simctl } from "./simctl.js";
 import type { DeviceHubPreferences } from "./devicehub.js";
 import { DeviceMarks } from "./marks.js";
 import type { SlimBoot } from "./slim-boot.js";
@@ -23,30 +29,48 @@ import { UDID_PATTERN } from "./device-set-leftovers.js";
 
 import {
   IosSourceTable,
+  type LanguageSettings,
   type ReadySeed,
   type SourceFile,
   type SourceRecord,
   type SourceRow,
 } from "./source-data.js";
 
-import { recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
+import { APP_DATABASE_FILE, appDatabaseFits, writeAppDatabaseChecksum } from "./app-database.js";
+import { readRange, recordLineageFiles, swapCopyFiles } from "./lineage-files.js";
 
 import { type SimctlCatalog } from "./simctl-parse.js";
 
 import { type IosDriverData, iosDriverData } from "./simulator-data.js";
 
-import type { SqliteDatabase, SqliteOpener } from "../../ports/index.js";
+import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
 import { errorMessage } from "../../shared/index.js";
+
+/** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */
+const FAST_COPY_ATTEMPTS = 3;
+
+/** why: the file the first boot's language step rewrites, and the key that step adds; its bytes hold the key once the step is saved. */
+const LANGUAGE_SETTINGS_FILE = [
+  "data",
+  "Library",
+  "Preferences",
+  ".GlobalPreferences.plist",
+] as const;
+const LANGUAGE_POLL_MS = 250;
+const LANGUAGE_WAIT_MS = 20_000;
+const LANGUAGE_SETTINGS_KEY = "AppleLanguagesSchemaVersion";
 
 /** why: ADR 0061 §1: a `making` row of this process older than this is a make that never ended. */
 const STALE_MAKING_MS = 300_000;
 
-/** why: ADR 0090 §3: the cores a copy's whole tree may use over two minutes and still count as quiet, and how often the tree is read. */
+/** why: ADR 0107 §2: the cores a copy's whole tree may use over 30 s and still count as quiet, and how often the tree is read. */
 const IOS_IDLE_CORES = 0.15;
 const IDLE_POLL_MS = 2_000;
-
-const LAUNCH_SERVICES_DATABASE = /^com\.apple\.LaunchServices-.*\.csstore$/;
-const LAUNCH_SERVICES_PATH = /^data\/var\/db\/lsd\/com\.apple\.LaunchServices-[^/]*\.csstore$/;
+/** why: ADR 0107 §2: how often the copy's running launchd jobs are listed, and how long one listing may take. */
+const LAUNCHD_POLL_MS = 5_000;
+const LAUNCHD_LIST_TIMEOUT_MS = 10_000;
+/** why: every `launchctl list` runs as one of these jobs, so each reading would show a new label. */
+const ONESHOT_LABEL = "xpc.launchd.oneshot.";
 
 type QuickSeed = SourceRow & {
   readonly lineage: readonly string[];
@@ -63,6 +87,8 @@ interface SavedSettle {
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
   readonly clock: Clock;
+  /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
+  readonly createTimeoutMs: number;
   readonly slimBoot: SlimBoot;
   readonly database: SqliteDatabase;
   readonly deviceHub: DeviceHubPreferences;
@@ -85,6 +111,7 @@ interface SeedsOptions {
 export class Seeds {
   readonly #boot: SimulatorBoot;
   readonly #clock: Clock;
+  readonly #createTimeoutMs: number;
   readonly #slimBoot: SlimBoot;
   readonly #deviceHub: DeviceHubPreferences;
   readonly #deviceRoot: string;
@@ -96,18 +123,21 @@ export class Seeds {
   readonly #logsRoot: string | undefined;
   readonly #marks: DeviceMarks;
   readonly #ownsDeviceSet: boolean;
+  readonly #notKept = new Set<string>();
   readonly #seedMakes = new Map<string, Promise<ReadySeed>>();
   readonly #seedTurns: SeedTurns;
   readonly #simctl: Simctl;
   readonly #sources: IosSourceTable;
   readonly #sourcesSet: string;
   readonly #sqliteOpener: SqliteOpener | undefined;
+  #fastCopy = true;
   #sourceMaker: string | undefined;
   #swept = false;
 
   constructor(options: SeedsOptions) {
     this.#boot = options.boot;
     this.#clock = options.clock;
+    this.#createTimeoutMs = options.createTimeoutMs;
     this.#slimBoot = options.slimBoot;
     this.#deviceHub = options.deviceHub;
     this.#deviceRoot = options.deviceRoot;
@@ -191,7 +221,6 @@ export class Seeds {
       if (cloneUdid === "") throw new DriverCrashError("simctl clone returned no device UDID");
       this.#sources.setUdid(sourceId, cloneUdid);
       await this.#slimBoot.copyOverrides(data.udid, cloneUdid);
-      await this.#dropLaunchServicesDatabase(this.#sourcesSet, cloneUdid);
       const record = await this.#baselineRecord(data, cloneUdid);
       const sizeBytes = await this.#sizeOf(cloneUdid);
       this.#sources.markReady(sourceId, sizeBytes, record);
@@ -240,7 +269,7 @@ export class Seeds {
       settleOf: quick.sourceId,
       setPath: this.#sourcesSet,
       sourceId: settleId,
-      specKey: quick.specKey,
+      specKey: kindKey(quick.deviceTypeId, quick.runtimeId),
     });
     const made: { copy?: string; settledUdid?: string } = {};
     let saved: SavedSettle;
@@ -327,7 +356,6 @@ export class Seeds {
     const settledUdid = cloned.stdout.trim();
     made.settledUdid = settledUdid;
     this.#sources.setUdid(settleId, settledUdid);
-    await this.#dropLaunchServicesDatabase(this.#sourcesSet, settledUdid);
     const lineage = [copy.toUpperCase(), ...quick.lineage];
     const files = await this.#recordFiles(settledUdid, lineage);
     const sizeBytes = await this.#sizeOf(settledUdid);
@@ -352,7 +380,11 @@ export class Seeds {
     };
   }
 
-  /** why: ADR 0090 §3: idle is judged from the copy's own processes, never host load; the tree's root is the `launchd_sim` whose command line names the copy's folder. */
+  /**
+   * why: ADR 0090 §3 and ADR 0107 §2: idle is judged from the copy itself, never host load: its launchd has started
+   * no job it had not run before for 30 s, and its process tree (rooted at the `launchd_sim` whose
+   * command line names the copy's folder) used under 0.15 cores over the last 30 s.
+   */
   async #waitUntilIdle(
     processTable: ProcessTable,
     copy: string,
@@ -360,6 +392,7 @@ export class Seeds {
     signal: AbortSignal,
   ): Promise<"idle" | "cap"> {
     const folder = `${join(this.#deviceRoot, copy)}/`;
+    const labels = new Set<string>();
     const watch = new IdleWatch({
       idleCores: IOS_IDLE_CORES,
       readyAt,
@@ -367,17 +400,53 @@ export class Seeds {
         processes.find(
           (entry) => entry.command.includes("launchd_sim") && entry.command.includes(folder),
         ),
+      signal: {
+        everyMs: LAUNCHD_POLL_MS,
+        onUnread: (reason) =>
+          this.#logger?.warn(`could not list a settling copy's launchd jobs: ${reason}`),
+        read: () => this.#newJobs(copy, labels),
+        unreadIsWork: false,
+      },
     });
     for (;;) {
       signal.throwIfAborted();
       // why: a read that fails counts as no reading (the `ProcessTable` port), so the cap still ends the wait.
       const processes = await processTable.list().catch(() => undefined);
       if (processes !== undefined) watch.observe(processes, this.#clock.now());
+      await watch.readSignal(this.#clock.now());
       const state = watch.state(this.#clock.now());
       if (state !== "busy") return state;
       await new Promise<void>((resolve) => {
         this.#clock.setTimer(IDLE_POLL_MS, resolve);
       });
+    }
+  }
+
+  /** why: work is a running job whose label no listing before named; `labels` keeps every label seen. */
+  async #newJobs(copy: string, labels: Set<string>): Promise<SignalReading> {
+    const running = await this.#runningJobs(copy);
+    if (typeof running === "string") return { unread: running };
+    const before = labels.size;
+    for (const label of running) labels.add(label);
+    return labels.size > before ? "work" : "none";
+  }
+
+  /** why: the labels of the copy's running launchd jobs, or why they could not be read. */
+  async #runningJobs(copy: string): Promise<readonly string[] | string> {
+    try {
+      const outcome = await this.#simctl.invoke(
+        ["spawn", copy, "launchctl", "list"],
+        LAUNCHD_LIST_TIMEOUT_MS,
+      );
+      if (outcome.kind === "timed-out") return `timed out after ${LAUNCHD_LIST_TIMEOUT_MS}ms`;
+      if (outcome.result.code !== 0) {
+        return `exit ${String(outcome.result.code)}: ${outcome.result.stderr.trim().slice(0, 200)}`;
+      }
+      const labels = runningLaunchdLabels(outcome.result.stdout);
+      // why: a booted simulator always runs jobs, so a listing that names none was not understood; counting it as quiet would drop this half of the rule in silence.
+      return labels.length === 0 ? "no running job listed" : labels;
+    } catch (error: unknown) {
+      return errorMessage(error);
     }
   }
 
@@ -428,17 +497,15 @@ export class Seeds {
     };
   }
 
-  /** why: a provision and a settle copy a seed the same way: in the seed's turn, marked, with its LaunchServices database dropped and its lineage swapped to its own UDID before its first boot. */
+  /** why: a provision and a settle copy a seed the same way: in the seed's turn, marked, its app database kept or dropped and its lineage swapped to its own UDID before its first boot. */
   async #cloneCopy(
     seed: ReadySeed,
     name: string,
     onCloned?: (udid: string) => void,
   ): Promise<string> {
+    const began = this.#clock.now();
     const cloned = await this.#seedTurns.take(seed.udid, async () => ({
-      result: await this.#simctl.createSimulator(["clone", seed.udid, name, this.#deviceRoot], {
-        seedUdid: seed.udid,
-        source: this.#sourcesSet,
-      }),
+      result: await this.#copyOf(seed, name),
       // why: the seed's deletion drops its file rows once the turn ends, so a copy reads them before leaving it.
       files: seed.lineage === undefined ? [] : this.#sources.filesOf(seed.sourceId),
     }));
@@ -447,12 +514,16 @@ export class Seeds {
     if (udid === "") {
       throw new DriverCrashError("simctl clone returned no device UDID");
     }
+    this.#logger?.debug(
+      `copied ${udid} in ${this.#clock.now() - began} ms by ${cloned.result.how}`,
+    );
     onCloned?.(udid);
 
     try {
       await this.#marks.writeMark(udid);
-      await this.#dropLaunchServicesDatabase(this.#deviceRoot, udid);
+      const kept = await this.#keepAppDatabases(seed.sourceId, udid, cloned.files);
       if (seed.lineage !== undefined) await this.#swapLineage(cloned.files, seed.lineage, udid);
+      for (const path of kept) await writeAppDatabaseChecksum(this.#filesystem, path);
     } catch (error: unknown) {
       // why: a clone whose mark or database drop failed is not a device Simlock hands out, and
       // in Xcode's set an unmarked one would never be listed, reclaimed or deleted again.
@@ -460,6 +531,55 @@ export class Seeds {
       throw error;
     }
     return udid;
+  }
+
+  /** why: ADR 0104 §3: a copy is `simctl create` and one clone of the source's `data`; once that fails the daemon copies with `simctl clone` until it restarts. */
+  async #copyOf(
+    seed: ReadySeed,
+    name: string,
+  ): Promise<ProcessResult & { readonly how: "fast copy" | "simctl clone" }> {
+    if (this.#fastCopy) {
+      const created = await this.#simctl.createSimulator(
+        ["create", name, seed.deviceTypeId, seed.runtimeId],
+        { seedUdid: seed.udid },
+      );
+      const printed = created.stdout.trim();
+      // why: safety: the printed value is joined onto the device root and its `data` folder is removed, so one that is not a UDID is refused first.
+      if (!UDID_PATTERN.test(printed)) {
+        throw new DriverCrashError("simctl create returned no device UDID");
+      }
+      try {
+        await this.#cloneData(seed, printed);
+        return { ...created, how: "fast copy" };
+      } catch (error: unknown) {
+        this.#fastCopy = false;
+        this.#logger?.warn(
+          `fast copy failed (${errorMessage(error)}); copying with simctl clone until the daemon restarts`,
+        );
+        await this.#cleanUp(printed, "provision", () => this.#deleteIn(printed, undefined));
+      }
+    }
+    const cloned = await this.#simctl.createSimulator(
+      ["clone", seed.udid, name, this.#deviceRoot],
+      { seedUdid: seed.udid, source: this.#sourcesSet },
+    );
+    return { ...cloned, how: "simctl clone" };
+  }
+
+  /** why: ADR 0104 §3: the new simulator's `data` folder is replaced by one clone of the source's; CoreSimulator can make that folder a moment after `create` returns and refuse the clone, so a refusal is tried again while the folder is there. */
+  async #cloneData(seed: ReadySeed, udid: string): Promise<void> {
+    const target = join(this.#deviceRoot, udid, "data");
+    for (let attempt = 1; ; attempt += 1) {
+      await this.#filesystem.rm(target);
+      try {
+        await this.#filesystem.cloneTree(join(this.#sourcesSet, seed.udid, "data"), target, {
+          timeoutMs: this.#createTimeoutMs,
+        });
+        return;
+      } catch (error: unknown) {
+        if (attempt === FAST_COPY_ATTEMPTS || !(await this.#filesystem.exists(target))) throw error;
+      }
+    }
   }
 
   /** why: a simulator in the sources set that no row names is a leftover of a crash; `doctor` reports it and only `--purge-orphans` deletes it. */
@@ -508,8 +628,13 @@ export class Seeds {
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     return {
+      deviceTypeId: row.deviceTypeId,
+      keepsDatabase: row.keepsDatabase,
+      languageSettings: row.languageSettings,
       lineage: row.lineage,
       runtimeBuild: row.runtimeBuild,
+      runtimeId: row.runtimeId,
+      settled: row.settled,
       sourceId: row.sourceId,
       udid: row.udid,
     };
@@ -533,14 +658,16 @@ export class Seeds {
 
   async #findOrMakeSeed(resolved: ResolvedIosSpec, specKey: string): Promise<ReadySeed> {
     const seed = this.#sources.findReadySeed(specKey);
+    let replacesGaveUp = false;
     if (seed !== undefined && !(await this.#folderGone(seed.udid))) {
       if (!seedIsStale(seed, resolved)) return seed;
+      replacesGaveUp = seed.languageSettings === 0;
       await this.#destroySeed(seed);
     } else if (seed !== undefined) {
       // why: safety rule 1: a seed whose simulator is gone has nothing left to delete, so its row goes and no `simctl` call is made.
       this.#sources.deleteRow(seed.sourceId);
     }
-    return this.#makeSeed(resolved, specKey);
+    return this.#makeSeed(resolved, specKey, replacesGaveUp);
   }
 
   async #bootThrowaway(throwaway: string, sourceId: string): Promise<void> {
@@ -553,7 +680,11 @@ export class Seeds {
     }
   }
 
-  async #makeSeed(resolved: ResolvedIosSpec, specKey: string): Promise<ReadySeed> {
+  async #makeSeed(
+    resolved: ResolvedIosSpec,
+    specKey: string,
+    replacesGaveUp: boolean,
+  ): Promise<ReadySeed> {
     // why: a `making` row of this process older than the longest a make can take belongs to a make that never ended.
     for (const row of this.#sources.makingRowsOfKindBefore(
       this.#maker(),
@@ -603,6 +734,11 @@ export class Seeds {
         await this.#deviceHub.disablePasteboardSync(throwaway);
       }
       await this.#bootThrowaway(throwaway, sourceId);
+      const languageSettings = await this.#saveLanguageSettings(
+        throwaway,
+        sourceId,
+        replacesGaveUp,
+      );
       await this.#simctl.shutdown(throwaway);
       const cloned = await this.#simctl.createSimulator(
         ["clone", throwaway, `simlock-seed-${sourceId}`, this.#sourcesSet],
@@ -617,12 +753,64 @@ export class Seeds {
       await this.#deleteThrowaway(done, false);
       keepRow = false;
       const files = await this.#recordFiles(seedClone, lineage);
-      this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), { files, lineage });
-      return { sourceId, udid: seedClone, runtimeBuild: resolved.runtime.build, lineage };
+      this.#sources.markReady(sourceId, await this.#sizeOf(seedClone), {
+        files,
+        languageSettings,
+        lineage,
+      });
+      return {
+        deviceTypeId: resolved.deviceType.identifier,
+        keepsDatabase: true,
+        languageSettings,
+        lineage,
+        runtimeBuild: resolved.runtime.build,
+        runtimeId: resolved.runtime.identifier,
+        settled: false,
+        sourceId,
+        udid: seedClone,
+      };
     } catch (error: unknown) {
       keepRow = await this.#undoFailedMake(seedClone, throwaway, keepRow);
       if (!keepRow) this.#sources.deleteRow(sourceId);
       throw error;
+    }
+  }
+
+  /** why: what the make records of the first boot's language settings; a give-up is logged, and one in a make that replaced a seed that had given up is the last, so its line does not promise another make. */
+  async #saveLanguageSettings(
+    throwaway: string,
+    sourceId: string,
+    replacesGaveUp: boolean,
+  ): Promise<LanguageSettings> {
+    if (await this.#waitForLanguageSettings(throwaway)) return 1;
+    this.#logger?.warn(
+      `the first boot of seed ${sourceId} did not save its language settings in ${String(LANGUAGE_WAIT_MS)} ms; its copies boot slower${replacesGaveUp ? "" : ", and the next lease of its kind makes the seed again"}`,
+    );
+    return replacesGaveUp ? 2 : 0;
+  }
+
+  /** why: the first boot's language step can finish after the boot reports ready, and a copy of a seed saved before it redoes that step and rebuilds its app database; the wait ends at the key or at the limit, so a boot that never saves it costs a make a bounded time. */
+  async #waitForLanguageSettings(udid: string): Promise<boolean> {
+    const began = this.#clock.now();
+    for (;;) {
+      if (await this.#hasLanguageSettings(udid)) return true;
+      const left = LANGUAGE_WAIT_MS - (this.#clock.now() - began);
+      if (left <= 0) return false;
+      await new Promise<void>((resolve) => {
+        this.#clock.setTimer(Math.min(LANGUAGE_POLL_MS, left), resolve);
+      });
+    }
+  }
+
+  /** why: a missing file, an empty one and a failed read all mean the first boot's language step has not saved its key yet. */
+  async #hasLanguageSettings(udid: string): Promise<boolean> {
+    const path = join(this.#deviceRoot, udid, ...LANGUAGE_SETTINGS_FILE);
+    try {
+      const { size } = await this.#filesystem.stat(path);
+      if (size === 0) return false;
+      return (await readRange(this.#filesystem, path, 0, size - 1)).includes(LANGUAGE_SETTINGS_KEY);
+    } catch {
+      return false;
     }
   }
 
@@ -714,11 +902,7 @@ export class Seeds {
   }
 
   async #deleteIn(udid: string, set: string | undefined): Promise<void> {
-    const args = ["delete", udid];
-    const outcome = await this.#simctl.invoke(args, COMMAND_TIMEOUT_MS, set);
-    // why: a seed deleted by hand is already gone, and its row must still be dropped.
-    if (outcome.kind === "finished" && unknownDevice(outcome.result)) return;
-    this.#simctl.checked(args, COMMAND_TIMEOUT_MS, outcome);
+    await this.#simctl.delete(udid, set);
   }
 
   async #ensureSourcesSet(): Promise<void> {
@@ -741,15 +925,55 @@ export class Seeds {
     udid: string,
   ): Promise<void> {
     const started = this.#clock.now();
-    const counts = await swapCopyFiles(
-      this.#filesystem,
-      join(this.#deviceRoot, udid),
-      // why: the copy's LaunchServices database was dropped just before, so a seed that recorded one has nothing of it left to swap.
-      recorded.filter((file) => !LAUNCH_SERVICES_PATH.test(file.relativePath)),
-      { lineage, own: udid },
-    );
+    const counts = await swapCopyFiles(this.#filesystem, join(this.#deviceRoot, udid), recorded, {
+      lineage,
+      own: udid,
+    });
     this.#logger?.debug(
       `swapped ${String(counts.files)} files and ${String(counts.links)} links in ${String(this.#clock.now() - started)} ms for ${udid}; ${String(counts.unreadable)} unreadable, ${String(counts.missing)} missing`,
+    );
+  }
+
+  /**
+   * why: ADR 0104 §2: a copy keeps the app database its source recorded when the checksum rule fits
+   * it, so the simulator does not rebuild it at boot; any other is deleted before the first boot.
+   * Answers the paths kept, whose checksum is written after the swap.
+   */
+  async #keepAppDatabases(
+    sourceId: string,
+    udid: string,
+    recorded: readonly SourceFile[],
+  ): Promise<string[]> {
+    const folder = join(this.#deviceRoot, udid, "data", "var", "db", "lsd");
+    if (!(await this.#filesystem.exists(folder))) return [];
+    const kept: string[] = [];
+    for (const entry of await this.#filesystem.readdir(folder)) {
+      if (!APP_DATABASE_FILE.test(entry)) continue;
+      const path = join(folder, entry);
+      const listed = recorded.some(
+        (file) => file.kind === "file" && file.relativePath === `data/var/db/lsd/${entry}`,
+      );
+      const reason = !listed
+        ? "not recorded by its source"
+        : (await appDatabaseFits(this.#filesystem, path))
+          ? undefined
+          : "unknown format";
+      if (reason === undefined) {
+        kept.push(path);
+        continue;
+      }
+      await this.#filesystem.rm(path);
+      this.#warnNotKept(sourceId, reason);
+    }
+    return kept;
+  }
+
+  /** why: ADR 0104 §2: one line per source per daemon run tells an operator its copies rebuild the database, not one per lease. */
+  #warnNotKept(sourceId: string, reason: string): void {
+    if (this.#notKept.has(sourceId)) return;
+    this.#notKept.add(sourceId);
+    this.#logger?.warn(
+      `app database of source ${sourceId} is not kept (${reason}); its copies rebuild it at boot`,
     );
   }
 
@@ -770,20 +994,6 @@ export class Seeds {
     } catch {
       // why: a size that cannot be counted leaves the seed `ready` with no size; `doctor` then leaves it out.
       return undefined;
-    }
-  }
-
-  /**
-   * why: `simctl clone` keeps the LaunchServices database, which records each app (system apps
-   * included) by its absolute path under the original device's folder; a copy then uses the
-   * original's data, or fails once that folder is gone. Dropped from every clone before its first
-   * boot, LaunchServices rebuilds it from the clone's own container folders (ADR 0061 §3).
-   */
-  async #dropLaunchServicesDatabase(setPath: string, udid: string): Promise<void> {
-    const folder = join(setPath, udid, "data", "var", "db", "lsd");
-    if (!(await this.#filesystem.exists(folder))) return;
-    for (const entry of await this.#filesystem.readdir(folder)) {
-      if (LAUNCH_SERVICES_DATABASE.test(entry)) await this.#filesystem.rm(join(folder, entry));
     }
   }
 
@@ -810,6 +1020,10 @@ export class Seeds {
 /** why: a seed built on a runtime whose build changed no longer matches it; with no build on either side only the runtime's presence is checked, and a provision always has the runtime. */
 function seedIsStale(seed: ReadySeed, resolved: ResolvedIosSpec): boolean {
   if (seed.lineage === undefined) return true;
+  // why: ADR 0104 §4: a settled seed saved before sources kept their app database holds none, so every copy of it would rebuild one at boot, for ever.
+  if (seed.settled && !seed.keepsDatabase) return true;
+  // why: a quick seed whose make gave up on the language settings has copies that redo the first boot's language step; it is made again once: a make that gave up a second time stores 2, and a seed with 2 is never made again.
+  if (!seed.settled && seed.languageSettings === 0) return true;
   const current = resolved.runtime.build;
   return seed.runtimeBuild !== undefined && current !== undefined && seed.runtimeBuild !== current;
 }
@@ -854,5 +1068,21 @@ function catalogStaleReason(row: SourceRow, catalog: SimctlCatalog): string | un
 }
 
 function seedSpecKey(resolved: ResolvedIosSpec): string {
-  return `${resolved.deviceType.identifier}\u0000${resolved.runtime.identifier}`;
+  return kindKey(resolved.deviceType.identifier, resolved.runtime.identifier);
+}
+
+// why: SQLite hands a stored key back cut at its NUL, so a row's key is built from its ids, never copied from a row read.
+function kindKey(deviceTypeId: string, runtimeId: string): string {
+  return `${deviceTypeId}\u0000${runtimeId}`;
+}
+
+/** why: `launchctl list` prints `PID Status Label`; a running job has a pid, one not running `-`. */
+function runningLaunchdLabels(stdout: string): string[] {
+  const running: string[] = [];
+  for (const line of stdout.split("\n")) {
+    const match = /^\s*\d+\s+\S+\s+(\S.*?)\s*$/.exec(line);
+    const label = match?.[1];
+    if (label !== undefined && !label.includes(ONESHOT_LABEL)) running.push(label);
+  }
+  return running;
 }

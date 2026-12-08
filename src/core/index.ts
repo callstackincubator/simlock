@@ -68,7 +68,7 @@ export {
   plannedCapacityDevice,
 } from "./capacity/index.js";
 export { automaticCleanupRules, type CleanupRule, type RegistryView } from "./cleanup/index.js";
-export { IdleWatch } from "./idle-watch.js";
+export { IdleWatch, type SignalReading } from "./idle-watch.js";
 export { CleanupReaper } from "./reaper.js";
 export {
   booleanValue,
@@ -80,6 +80,7 @@ export {
   positiveInteger,
   positiveNumber,
   stringArray,
+  type Validator,
 } from "./validation.js";
 export {
   BootTimeoutError,
@@ -182,6 +183,8 @@ export {
 } from "./screen.js";
 // fallow-ignore-next-line unused-type -- wire-visible rejection vocabulary for Simlock's own adb server.
 export type { AdbServerRejectionReason, DriverRejectionReason } from "./driver.js";
+export type { SandboxRejectionReason } from "./driver.js";
+export { SandboxRejectedError } from "./driver.js";
 export {
   Doctor,
   isStalledTransition,
@@ -229,7 +232,6 @@ export {
   type WarmKindForgetter,
   type WarmPoolReader,
 } from "./core-ports.js";
-export { findCatalogModel, modelClass, pairedRuntimes } from "./catalog-match.js";
 export {
   type DeviceRequirement,
   type FittableSpec,
@@ -280,7 +282,6 @@ export {
   type TargetResolution,
   type WaitingDemand,
 } from "./domain.js";
-export { classCandidates } from "./catalog-match.js";
 export { ComponentBeingRemovedError } from "./component-installer.js";
 export { type AcquisitionMaintenance } from "./nuke-service.js";
 export { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";

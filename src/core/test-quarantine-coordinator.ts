@@ -1,6 +1,7 @@
 import { vi, type Mock } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import type { VirtualDevice, VirtualSpec } from "./domain.js";

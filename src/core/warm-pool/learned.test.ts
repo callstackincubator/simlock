@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeFilesystem, NodeSqliteOpener, NoopLogger } from "../../ports/index.js";
+import { NodeFilesystem } from "../../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../../ports/storage/index.js";
+import { NoopLogger } from "../../ports/logging/index.js";
 import { openStateDatabase } from "../../state/index.js";
 import type { VirtualSpec } from "../domain.js";
 import { openMemoryState } from "../testing.js";

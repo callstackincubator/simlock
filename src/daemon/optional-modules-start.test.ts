@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -8,14 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
 import type { OptionalModuleDefinition, WorkerHooks } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
-import {
-  FakeClock,
-  IpcError,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { IpcError } from "../ports/link/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { settleWithin } from "./test-relay-support.js";
@@ -243,8 +240,7 @@ describe("optional modules: afterSocketClaimed", () => {
         ipc?: StartDaemonOptions["ipc"],
       ) =>
         ({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           clock: new FakeClock(1_000),
           configOverrides: { capabilities: { alpha: { enabled: true } }, http: { enabled: false } },
           dataDirectory: directory,

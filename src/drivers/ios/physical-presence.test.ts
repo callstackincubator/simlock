@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   type ProcessRunner,
-  ScriptedProcessRunner,
-  FakeClock,
   type ProcessRunOptions,
   type ProcessResult,
   type ProcessHandle,
   type ProcessStreamOptions,
   type StreamingProcessHandle,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   FAILURES,

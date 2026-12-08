@@ -6,7 +6,9 @@ import {
   OWNED_ROOT_MARKER_FILE,
   OwnedRootError,
 } from "../../core/index.js";
-import { FakeClock, FakeProcessSupervisor, FakeTcpProbe } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { AdbServerUnavailableError, AndroidDriver } from "./index.js";
 import {
   androidFilesystem,

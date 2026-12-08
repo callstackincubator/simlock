@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
 import { EMPTY_STATUS, PACKAGE_VERSION, fakeClient, outputCapture } from "./test-index.js";

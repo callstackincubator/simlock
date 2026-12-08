@@ -1,4 +1,5 @@
-import type { Clock, Logger } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import { type DeviceMode, type Platform, specMode, type VirtualSpec } from "../domain.js";
 import type { DriverCatalog, PlatformCatalog } from "../driver-catalog.js";
 import { stableError } from "../stable-error.js";

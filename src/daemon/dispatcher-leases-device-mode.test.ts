@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { capacityChangedPayload, FakeDriver } from "../core/testing.js";
 import { type LatestPresence } from "../core/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: device mode on every surface", () => {

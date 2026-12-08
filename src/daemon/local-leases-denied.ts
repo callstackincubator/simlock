@@ -1,5 +1,5 @@
 import { isLoopbackHost } from "../shared/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 
 const LEAD = "This worker takes leases only through its gateway";
 const ON_GATEWAY_MACHINE = "or on the gateway's own machine pass --gateway";

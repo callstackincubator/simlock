@@ -11,7 +11,7 @@ import {
   type SimlockClient,
   type StatusGetOutput,
 } from "../client/index.js";
-import { parseOrientation } from "../contract/index.js";
+import { parseOrientation } from "../contract/grammar/index.js";
 import {
   awaitWithin,
   reconnectWhileWaiting,
@@ -23,7 +23,7 @@ import {
   type LeaseRenewal,
   type Reconnect,
 } from "../lease-policy/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
   LeaseSimulatorInput,
   LeaseSimulatorOutput,

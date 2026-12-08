@@ -1,14 +1,10 @@
 import { fileURLToPath } from "node:url";
 
-import {
-  daemonDataDirectory,
-  NodeFilesystem,
-  NodeNpmCli,
-  NodeProcessRunner,
-  NodeProcessSupervisor,
-  resolveSimlockHome,
-  SystemClock,
-} from "../ports/index.js";
+import { daemonDataDirectory, NodeNpmCli, resolveSimlockHome } from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { NodeProcessSupervisor } from "../ports/supervision/index.js";
+import { SystemClock } from "../ports/clock/index.js";
 // why: every import here is static, so the whole updater is in memory before the install replaces its files on disk.
 import { createDaemonProbe, parseUpdaterArgs, runUpdater, type UpdaterArguments } from "./index.js";
 import { errorMessage } from "../shared/index.js";
@@ -18,7 +14,7 @@ function describe(error: unknown): string {
 }
 
 async function update(args: UpdaterArguments): Promise<number> {
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const dataDirectory = daemonDataDirectory(resolveSimlockHome(process.env), args.role);
   const processes = new NodeProcessRunner();
   return runUpdater({

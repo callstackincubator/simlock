@@ -16,16 +16,15 @@ import {
 } from "../client/index.js";
 import {
   DAEMON_STARTUP_TIMEOUT_MS,
-  type WebSocketClientConnector,
-  IpcError,
   startErrorFrom,
   startTimeoutMessage,
-  type Clock,
   type DaemonExit,
   type DaemonLauncher,
-  type IpcConnector,
   type LaunchedDaemon,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
+import { IpcError, type IpcConnector } from "../ports/link/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export interface ConnectToRunningDaemonOptions {

@@ -27,12 +27,13 @@ Lock, claims and commits:
 Devices:
 
 - The state machine is `transition` in `domain.ts`. `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
-- Destroy only what the registry holds. One exception: `doctor --purge-orphans`, opt-in.
+- Destroy only what the registry holds. Two exceptions, both opt-in: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes the simulators and seeds that set holds, after `revalidateRoot` before each destroy.
 - Nothing in core acts on a leased device, except `recoverLeased`, under the lease: it reboots with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
 - A physical device is never destroyed and never counted against capacity.
 - `bootForLease` and `readyProvisionedForLease` keep the `boot` claim for the grant; `bootWarm` drops it at `ready`.
-- `rebootForLease` shuts a `ready` device down and prepares it again with a lease's `except` list under that claim. The record stays `ready` (one `recordRebootedDevice` write, no event); on a failure it commits `ready → shutdown` first.
+- `rebootForLease` shuts a `ready` device down and prepares it again with a lease's `except` list under that claim. The record stays `ready` (one `recordRebootedDevice` write, no event); on a failure it commits `ready → shutdown` first. With `restart` false it shuts nothing down and calls `makeReady` with purpose `confirm`.
+- `nameForLease` names a `ready` device after a lease's label under that claim, with no boot, and keeps the claim for the handoff. It reports a failed rename and leaves the record as it is.
 - `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`).
 - `shutdown`, `destroy` and `dispose` answer `undefined` for a leased, gone or moved device. That is not an error.
 - Unreadable is not gone: startup skips a platform it could not list; doctor reports no drift there.

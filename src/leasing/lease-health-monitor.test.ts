@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   type ObservedDevice,
@@ -16,6 +16,7 @@ import {
 import { FakeDriver, loadTestRegistry } from "../core/testing.js";
 import type { DeviceLostReleaser } from "./lease-health-monitor.js";
 import { LeaseHealthMonitor } from "./lease-health-monitor.js";
+import { businessEvent } from "../test-support/events.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
 const androidSpec = {
@@ -114,10 +115,11 @@ async function seedLeased(
     provisionDuration: 0,
     spec: options.spec ?? spec,
   });
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const lease = await harness.registry.createLease({
     deviceId: device.id,
     requesterId: options.requesterId ?? "agent-1",
@@ -197,10 +199,11 @@ describe("LeaseHealthMonitor", () => {
       provisionDuration: 0,
       spec,
     });
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     harness.driver.setManagedReality({
       devices: [observedDevice("simlock-idle", "stopped")],
       processes: [],
@@ -517,6 +520,34 @@ describe("LeaseHealthMonitor", () => {
       harness.registry.snapshot.devices.find((candidate) => candidate.id === stoppedDevice.id)
         ?.state,
     ).toBe("leased");
+    harness.monitor.dispose();
+  });
+
+  it("a leased simulator the driver found running without its sandbox loses its lease as unsandboxed, with no recovery attempt; sandboxed and unmarked ones are kept", async () => {
+    const harness = await createHarness();
+    const bare = await seedLeased(harness, { driverDeviceId: "simlock-bare" });
+    await seedLeased(harness, { driverDeviceId: "simlock-sandboxed", requesterId: "agent-2" });
+    await seedLeased(harness, { driverDeviceId: "simlock-unmarked", requesterId: "agent-3" });
+    harness.driver.setManagedReality({
+      devices: [
+        { ...observedDevice("simlock-bare", "running"), sandboxed: false },
+        { ...observedDevice("simlock-sandboxed", "running"), sandboxed: true },
+        observedDevice("simlock-unmarked", "running"),
+      ],
+      processes: [],
+    });
+
+    harness.monitor.start();
+    harness.clock.advance(30_000);
+    await flush();
+
+    expect(harness.releaseCalls).toEqual([bare.lease.id]);
+    const events = healthEvents(harness.eventBus);
+    expect(events.map((event) => event.event)).toEqual(["device.recovery-failed"]);
+    expect(events[0]).toMatchObject({
+      payload: { attempts: 0, deviceId: bare.device.id, reason: "unsandboxed" },
+    });
+    expect(makeReadyCalls(harness.driver)).toBe(0);
     harness.monitor.dispose();
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { IdleEndedLeases } from "./idle-ended.js";
 
 // why: the bound is 1024 ends, and 1025 idle ends through a whole worker daemon take over a minute; the worker's own tests (`edge-idle.test.ts`) prove the set is read and written.

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { configSchema } from "../contract/index.js";
-import { FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ALERT_EVENTS, ALERT_FORMATS, type Config, loadConfig } from "./index.js";
 
 const configPath = "/home/agent/.simlock/config.json";

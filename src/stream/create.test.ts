@@ -7,7 +7,8 @@ import {
   ScreenNotSupportedError,
   ScreenUnavailableError,
 } from "../core/index.js";
-import { FakeClock, NoopLogger, type TimerHandle } from "../ports/index.js";
+import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { createGatewayStream, createWorkerStream } from "./create.js";
 import { ScriptedFeed, TestRegistry } from "./test-fixtures.js";
 
@@ -89,7 +90,7 @@ const STREAM_HEADERS = {
   "simlock-stream-width": "330",
 };
 
-const OPERATOR = { principal: "tok_op", role: "operator" };
+const OPERATOR = { principal: "tok_op", role: "operator" } as const;
 
 const deviceRequest = (worker: string, device: string) =>
   new Request(`http://daemon/v1/stream/workers/${worker}/devices/${device}`);
@@ -190,7 +191,9 @@ async function endsJustAtDeadline(
   while (clock.now() + 29_000 < deadline - 1) {
     clock.advance(29_000);
     feed.keyframe();
-    await new Promise((resolve) => setImmediate(resolve));
+    // why: the frame reaches the reader in promise turns alone. A turn of the event loop per step
+    // made this walk about 89,000 of them, which a busy machine stretched past any limit (#2141).
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
   }
   clock.advance(deadline - 1 - clock.now());
   feed.keyframe();
@@ -348,7 +351,7 @@ describe("createWorkerStream", () => {
   });
 
   it("answers an agent token asking for a device's stream with 404 UNKNOWN_DEVICE, on a worker and through a gateway, opening and relaying nothing", async () => {
-    const agent = { principal: "tok_agent", role: "agent" };
+    const agent = { principal: "tok_agent", role: "agent" } as const;
     const { opened, stream } = worker();
     expect((await stream.mount.handle(deviceRequest("w1", "dev_1"), OPERATOR)).status).toBe(200);
     const onWorker = await stream.mount.handle(deviceRequest("w1", "dev_1"), agent);
@@ -447,30 +450,37 @@ describe("createWorkerStream", () => {
     expect(relays.map((relay) => relay.workerId)).toEqual(["w1", "w_busy", "w_missing", "w_gone"]);
   });
 
-  it("ends a screen stream opened with an identity whose expiresAt is 1 minute or 30 days ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time", async () => {
-    const month = 30 * 24 * 60 * 60_000;
-    for (const route of ["device", "lease"] as const) {
-      for (const expiresIn of [60_000, month, undefined]) {
-        const label = `${route} route, expiresAt ${String(expiresIn)} ms ahead`;
-        const { clock, feeds, stream } = worker();
-        const served = await openOnRoute(
-          stream,
-          route,
-          expiresIn === undefined ? undefined : clock.now() + expiresIn,
-        );
-        const reader = served.body!.getReader();
-        await reader.read();
-        const ended = await endsWhileFramesArrive(reader, clock, feeds[0]!);
-        expect(ended, label).toBe(expiresIn === 60_000);
-        if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
-        if (expiresIn === month) {
-          const walked = await endsJustAtDeadline(reader, clock, feeds[0]!, month);
-          expect(walked, label).toEqual({ endedAtDeadline: true, openBeforeDeadline: true });
-          expect(clock.now(), label).toBe(month);
+  // why: the walk to a deadline 30 days ahead is about 89,000 steps of the fake clock on each route,
+  // seconds of work that a busy machine stretches past the lane's 20 s (#2141). It reads no real
+  // time, so a longer limit changes nothing it proves.
+  it(
+    "ends a screen stream opened with an identity whose expiresAt is 1 minute or 30 days ahead when the clock passes it, on either route; one opened without expiresAt keeps running past that time",
+    { timeout: 60_000 },
+    async () => {
+      const month = 30 * 24 * 60 * 60_000;
+      for (const route of ["device", "lease"] as const) {
+        for (const expiresIn of [60_000, month, undefined]) {
+          const label = `${route} route, expiresAt ${String(expiresIn)} ms ahead`;
+          const { clock, feeds, stream } = worker();
+          const served = await openOnRoute(
+            stream,
+            route,
+            expiresIn === undefined ? undefined : clock.now() + expiresIn,
+          );
+          const reader = served.body!.getReader();
+          await reader.read();
+          const ended = await endsWhileFramesArrive(reader, clock, feeds[0]!);
+          expect(ended, label).toBe(expiresIn === 60_000);
+          if (expiresIn === 60_000) expect(clock.now(), label).toBe(60_000);
+          if (expiresIn === month) {
+            const walked = await endsJustAtDeadline(reader, clock, feeds[0]!, month);
+            expect(walked, label).toEqual({ endedAtDeadline: true, openBeforeDeadline: true });
+            expect(clock.now(), label).toBe(month);
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it("ends a screen stream the gateway relays for a proxy identity at that identity's expiresAt", async () => {
     const clock = new FakeClock();
@@ -820,7 +830,7 @@ describe("createWorkerStream", () => {
     {
       const { feeds, opened, stream } = worker();
       const viewer = await openOnRoute(stream, "device");
-      const agent = { principal: "tok_agent", role: "agent" };
+      const agent = { principal: "tok_agent", role: "agent" } as const;
       const refused = [
         await stream.mount.handle(deviceRequest("w1", "dev_leased"), agent),
         await stream.mount.handle(deviceRequest("w1", "dev_nope"), OPERATOR),

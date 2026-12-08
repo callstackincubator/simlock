@@ -94,7 +94,7 @@ simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a
 - The command gets no input unless you pass `--stdin`, which sends everything you pipe in (or type, up to Ctrl-D) once, up to 8,388,608 characters. Put it before the command's own arguments, next to `--lease`.
 - A command that names another device, such as `booted`, another UDID, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
 
-**Check:** the command prints the same output it would on the worker.
+**Check:** the command prints the same output it would on the worker. Output arrives byte for byte on both streams, so `simlock adb exec-out screencap -p > home.png` saves a valid PNG on your machine.
 
 <Aside type="caution" title="Right after a worker restarts">
 For up to about a minute after a worker restarts, a command without `--lease` can fail with `No lease is held by <your id>`, even though your lease still stands. Do not request a new device on that message. Wait a minute and run it again, or pass `--lease <lease-id>`: then the command waits for the worker to finish starting.
@@ -110,6 +110,9 @@ These would break a device behind Simlock's back, or hit every agent at once. `s
 | simctl | `shutdown all` | Stops every agent's device. `shutdown <udid>` on your own device is allowed. |
 | simctl | `runtime delete` | Deletes an OS version other devices use. |
 | simctl | `--set` or `--profiles` before the subcommand | Simlock chooses where simulators live. |
+| simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
+| simctl, with `ios.sandbox.enabled` | `spawn -s`, `spawn --standalone` | They run a program outside the simulator's sandbox. |
+| simctl, with `ios.sandbox.enabled` | `io`, `keychain`, `diagnose`, `launch --stdout`, `launch --stderr`, `push` with a file, and any other verb or option not on the reviewed list | They read or write a file of the worker. `install` and `addmedia` stay: the simulator reads the files of your lease's folder inside its sandbox (see [Copy files](/simlock/docs/using-devices/copy-files#on-a-sandboxed-ios-worker)). Use the console's Screen tab or agent-device's screenshot instead of `io`. |
 | adb | `kill-server` | Disconnects every leased emulator. |
 | adb | `disconnect`, with or without an address | Drops other leases' emulators. (`adb shell echo disconnect` still runs.) |
 | adb | `emu kill`, `emu avd stop` | Stops a device Simlock thinks is running. |

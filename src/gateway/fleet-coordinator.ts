@@ -26,10 +26,12 @@ import type {
   LeaseRequestLimits,
   MaxPerRequester,
 } from "../core/index.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
-import type { Clock, IdGenerator, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { AdmissionOptions } from "./admission.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import { FleetAdmission, type FleetRequestOptions } from "./fleet-admission.js";

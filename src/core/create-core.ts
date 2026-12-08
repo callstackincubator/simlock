@@ -1,5 +1,8 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Filesystem, Logger, SystemStats } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
   buildCapacityFigures,
@@ -70,6 +73,8 @@ interface CoreOptions {
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
   readonly driverRejections?: readonly DriverRejection[] | undefined;
+  /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
+  readonly refusedDrivers?: readonly Driver[] | undefined;
   readonly eventBus: EventBus;
   /** why: the seed settler reads free disk, as the reaper does (ADR 0090 §2). */
   readonly filesystem: Pick<Filesystem, "diskFree">;
@@ -390,6 +395,7 @@ export function createCore(options: CoreOptions): Core {
     baselines: { removeAll: (platform) => baselines.removeAll(platform) },
     devices: deviceLifecycle,
     drivers: options.drivers,
+    ...(options.refusedDrivers === undefined ? {} : { refusedDrivers: options.refusedDrivers }),
     leases: leaseMaintenance.leases,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,
@@ -452,6 +458,23 @@ export function createCore(options: CoreOptions): Core {
     },
     quarantineRestore: { restore: (include) => quarantine.restore(include) },
     registry,
+    unsandboxedDeletion: {
+      // why: a failed shutdown or delete must not stop the daemon from starting; the next start finds the device unsandboxed again (ADR 0103 §3).
+      deleteUnsandboxed: async (device) => {
+        try {
+          const stopped = await deviceLifecycle.shutdown(device, "unsandboxed", "cleanup");
+          if (stopped !== undefined) {
+            await deviceLifecycle.destroy(stopped, "unsandboxed", "cleanup");
+          }
+        } catch (error: unknown) {
+          options.logger?.warn("Could not delete an unsandboxed device at start", {
+            deviceId: device.id,
+            error: stableError(error),
+            platform: device.spec.platform,
+          });
+        }
+      },
+    },
     spentDeviceDeletion: {
       // why: A failed delete must not stop the daemon from starting: the device stays `shutdown`
       // and ungrantable, and the next start (or the idle delete rule) tries again.

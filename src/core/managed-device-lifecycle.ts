@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   type DeviceOperation,
@@ -109,18 +109,19 @@ export class ManagedDeviceLifecycle {
     claim: DeviceOperationClaim,
     except: readonly string[],
     label?: string,
+    restart = true,
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, ["ready"], "boot", claim);
     if (claimed === undefined) return undefined;
     const driver = this.catalog.get(claimed.device.spec.platform);
     let ready: DriverDevice;
     try {
-      await driver.shutdown(toDriverDevice(claimed.device));
+      if (restart) await driver.shutdown(toDriverDevice(claimed.device));
       ready = await driver.makeReady(toDriverDevice(claimed.device), {
         except,
         ...(label === undefined ? {} : { label }),
         mode: specMode(claimed.device.spec),
-        purpose: "prepare",
+        purpose: restart ? "prepare" : "confirm",
       });
     } catch (error: unknown) {
       // why: the device is half way between two boots, so it is recorded as shut down for the caller to destroy; the claim ends either way.
@@ -157,6 +158,32 @@ export class ManagedDeviceLifecycle {
       return undefined;
     }
     return { claim: claimed.claim, device };
+  }
+
+  /**
+   * why: Names a ready device after a lease's label under the `boot` claim the caller took, with
+   * no boot, and keeps the claim for the handoff. A rename that fails is reported in `failure`:
+   * the device is still granted. `undefined` when the device is no longer a ready, unleased one.
+   */
+  async nameForLease(
+    target: VirtualDevice,
+    claim: DeviceOperationClaim,
+    label: string,
+  ): Promise<{ readonly handoff: ReadyDeviceHandoff; readonly failure?: unknown } | undefined> {
+    const claimed = await this.#claim(target, ["ready"], "boot", claim);
+    if (claimed === undefined) {
+      await this.#release(claim);
+      return undefined;
+    }
+    const handoff = { claim: claimed.claim, device: claimed.device };
+    const driver = this.catalog.get(claimed.device.spec.platform);
+    if (driver.nameForLease === undefined) return { handoff };
+    try {
+      await driver.nameForLease(toDriverDevice(claimed.device), label);
+    } catch (failure: unknown) {
+      return { handoff, failure };
+    }
+    return { handoff };
   }
 
   /** Makes a provisioned device ready while retaining its claim for lease handoff. */

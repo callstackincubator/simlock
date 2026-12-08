@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,8 +9,11 @@ import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { FakeDriver, FakeInputFactory, fakeDeviceDataTables } from "../core/testing.js";
-import { FakeSystemStats, MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -69,8 +72,7 @@ describe("device.rotate", () => {
       }),
     ];
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         capabilities: { input: { enabled: options.inputModule } },
         ...(options.gateway === undefined ? {} : { gateway: options.gateway }),
@@ -604,8 +606,7 @@ describe("device.rotate", () => {
       directories.push(gatewayDirectory);
       const { port: gatewayPort, started: gateway } = await startOnFreePort(async (gatewayPort) =>
         startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port: gatewayPort } },
           dataDirectory: gatewayDirectory,
           filesystem: new MemoryFilesystem(),

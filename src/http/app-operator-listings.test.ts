@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { runDispatch } from "../daemon/dispatch.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError, runDispatch } from "../dispatch/index.js";
 import { agentAuth, buildHarness, operatorAuth, readSseFrames, settle } from "./test-app.js";
 import { makeDevice, makeLease } from "./test-fakes.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("operator-only listing routes", () => {
   it.each([
@@ -236,7 +236,7 @@ describe("operator-only listing routes", () => {
     expect(dispatcher.calls.some((c) => c.operation === "events.subscribe")).toBe(true);
     const framesPromise = readSseFrames(streamResponse, 1);
     await Promise.resolve();
-    eventBus.emit("daemon.stopping", { reason: "live" }, "test");
+    eventBus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "live" }), "test");
     const frames = await framesPromise;
     expect(frames[0]?.event).toBe("daemon.stopping");
   });

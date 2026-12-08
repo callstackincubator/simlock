@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 
-import { FakeSystemStats, JsonLinesLogger, MemoryLogSink } from "../../ports/index.js";
+import { FakeSystemStats } from "../../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
 import type { VirtualSpec } from "../domain.js";

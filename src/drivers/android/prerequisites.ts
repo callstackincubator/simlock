@@ -1,5 +1,6 @@
 import type { MissingPrerequisite, PrerequisiteCheck } from "../../core/index.js";
-import type { Filesystem, ProcessRunner } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 import { adbPath, emulatorHelpLists, emulatorPath, locateSdk, sdkToolBin } from "./sdk-paths.js";
 
 const SDKMANAGER_TIMEOUT_MS = 30_000;

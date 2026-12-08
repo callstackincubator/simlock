@@ -41,10 +41,11 @@ describe("buildOpenApiDocument", () => {
 
     expect(summarize(status)).toEqual({
       codes503: ["DAEMON_STOPPING", "DAEMON_STARTUP_FAILED"],
-      description: expect.stringContaining("Role: agent."),
+      description: expect.stringContaining("Role: any (agent, viewer or admin)."),
       statuses: ["200", "401", "403", "500", "503"],
       tags: ["System"],
     });
+    expect(paths["/v1/workers"]?.get?.description).toContain("Role: viewer or admin.");
     expect(Object.keys(replySchema(status, "200").properties ?? {})).toEqual(
       expect.arrayContaining(["devices", "leases", "capacity", "daemon"]),
     );
@@ -215,7 +216,7 @@ describe("buildOpenApiDocument", () => {
       lease: dataShapes(operation("/v1/leases/{id}/events", "get")),
       stages: dataShapes(operation("/v1/lease-requests/{id}/events", "get")),
     }).toEqual({
-      exec: [["chunk", "stream"], ["error"], ["exitCode"]],
+      exec: [["chunk", "stream", "encoding"], ["error"], ["exitCode"]],
       lease: [["attempts", "event"], ["event"], ["event", "reason"]],
       stages: [
         ["createdAt", "id", "component", "percent", "state", "waiting"],

@@ -4,7 +4,8 @@ import { connectSimlockAdmin } from "../admin/index.js";
 import { connectSimlock } from "../client/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { flushMicrotasks } from "./test-client.js";
-import { FakeClock, FakeWebSocketClientConnector, WebSocketRefusedError } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeWebSocketClientConnector, WebSocketRefusedError } from "../ports/websocket/index.js";
 
 const HELLO_REPLY = {
   daemonProtocolRange: { max: 3, min: 3 },

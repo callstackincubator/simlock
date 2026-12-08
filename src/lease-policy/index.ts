@@ -31,8 +31,8 @@
  *   could have kept, one running slow keeps trying against a lease the daemon has expired,
  *   and neither can extend a lease the daemon did not.
  */
-import { isSimlockError, SimlockError, type AnySimlockError } from "../contract/index.js";
-import type { Clock, TimerHandle } from "../ports/index.js";
+import { isSimlockError, SimlockError, type AnySimlockError } from "../contract/errors/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 
 const RENEW_DIVISOR = 3;
 

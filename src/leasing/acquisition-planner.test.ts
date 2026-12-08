@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { FakeSystemStats } from "../ports/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
 import {
   CapacityCoordinator,
@@ -90,6 +90,62 @@ function leaseOn(target: VirtualDevice): LeaseRecord {
 }
 
 describe("AcquisitionPlanner", () => {
+  it("plans a ready virtual device by what its driver needs before the grant: a confirmation under a boot claim even while new devices are paused, a reboot only while they are not, and a physical device is granted as it is (#2112)", () => {
+    const ready = device("ready", "ready");
+    const cases = [
+      { input: {}, paused: false, expected: "grant-ready" },
+      { input: {}, paused: true, expected: "grant-ready" },
+      { input: { confirmReady: true }, paused: false, expected: "confirm-ready" },
+      { input: { confirmReady: true }, paused: true, expected: "confirm-ready" },
+      { input: { rebootReady: true }, paused: false, expected: "reboot-ready" },
+      { input: { rebootReady: true }, paused: true, expected: "wait" },
+      { input: { confirmReady: true, rebootReady: true }, paused: false, expected: "reboot-ready" },
+    ] as const;
+    const physical = {
+      ...ready,
+      id: "phone",
+      physical: true,
+    } as unknown as PhysicalDevice;
+    const claimsOfPhysical = new DeviceOperationClaims();
+    expect(
+      new AcquisitionPlanner(
+        new CapacityCoordinator(
+          createCapacityStrategy(
+            config.capacity,
+            new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+          ),
+        ),
+        claimsOfPhysical,
+      ).plan({
+        confirmReady: true,
+        noWait: false,
+        snapshot: { devices: [physical], leases: [], virtualDevices: [] },
+        spec,
+      }),
+    ).toEqual({ device: physical, kind: "grant-ready" });
+    for (const { input, paused, expected } of cases) {
+      const claims = new DeviceOperationClaims();
+      const capacity = new CapacityCoordinator(
+        createCapacityStrategy(
+          config.capacity,
+          new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
+        ),
+      );
+      vi.spyOn(capacity, "newDevicesPaused").mockReturnValue(paused);
+      const result = new AcquisitionPlanner(capacity, claims).plan({
+        ...input,
+        noWait: false,
+        snapshot: { devices: [ready], leases: [], virtualDevices: [ready] },
+        spec,
+      });
+      const label = JSON.stringify({ input, paused });
+      expect(result.kind, label).toBe(expected);
+      expect(claims.operationFor(ready.id), label).toBe(
+        expected === "confirm-ready" || expected === "reboot-ready" ? "boot" : undefined,
+      );
+    }
+  });
+
   it("grants a matching unclaimed ready device", () => {
     const { planner: acquisitionPlanner } = planner();
     const ready = device("ready", "ready");

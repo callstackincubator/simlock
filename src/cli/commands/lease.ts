@@ -9,12 +9,8 @@ import {
   type LeaseRenewal,
   type Reconnect,
 } from "../../lease-policy/index.js";
-import {
-  ERROR_TABLE,
-  isSimlockError,
-  LEASE_LOST_EXIT_CODE,
-  RUN_ID_PATTERN,
-} from "../../contract/index.js";
+import { ERROR_TABLE, isSimlockError, LEASE_LOST_EXIT_CODE } from "../../contract/errors/index.js";
+import { RUN_ID_PATTERN } from "../../contract/index.js";
 import type { LeaseGrant, SimlockAdminClient } from "../../admin/index.js";
 import type { DeviceClass, Role } from "../../contract/index.js";
 import { checkedFarmOrigin, connectDaemonClient } from "../connect.js";
@@ -395,6 +391,18 @@ async function runLease(
     ourLeaseId = grant.lease.id;
     ourLeaseDeadline = grant.lease.ttlDeadline;
     if (!detached) heldLeaseId = grant.lease.id;
+    // why: a local passthrough sends no requester when it is this process (nothing later shares it), so it holds no lease of this requester; a granted idleDeadline means the idle limit is on. Through a gateway `simctl` is `device.exec`, which holds by lease id, so only a worker needs the notice.
+    if (
+      environment.remote === undefined &&
+      environment.daemonHome.role === "worker" &&
+      values["agent-id"] === undefined &&
+      environment.requesterIsProcess === true &&
+      grant.lease.idleDeadline !== undefined
+    ) {
+      environment.stderr.write(
+        `${JSON.stringify({ notice: "no SIMLOCK_AGENT_ID or agent session: a local simlock simctl or simlock adb will not count as use of this lease, and the idle limit ends it when nothing else uses it; set SIMLOCK_AGENT_ID, or pass --agent-id, for it to count" })}\n`,
+      );
+    }
     const result = { ...grant, role: client.role };
     if (values["export-env"] === true) writeExportEnv(environment, result);
     else writeResult((value) => environment.stdout.write(value), result);

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { KeptCategoriesError } from "../../core/index.js";
-import { FakeClock, ScriptedProcessRunner, type Logger } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import {

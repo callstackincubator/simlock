@@ -1,23 +1,17 @@
 import {
   decodeTunnelFrame,
   encodeTunnelFrame,
-  ERROR_TABLE,
-  type SimlockErrorCode,
   TUNNEL_MAX_DATA_BYTES,
   TUNNEL_MAX_DEVICE_PORT,
   TUNNEL_MAX_TUNNELS,
   TUNNEL_TAG,
   TUNNEL_WINDOW_BYTES,
-} from "../../contract/index.js";
-import {
-  type ProcessHandle,
-  ProcessSpawnError,
-  type TcpListener,
-  type TcpStream,
-  type TimerHandle,
-  type WebSocketClient,
-  WebSocketRefusedError,
-} from "../../ports/index.js";
+} from "../../contract/tunnel-frames/index.js";
+import { ERROR_TABLE, type SimlockErrorCode } from "../../contract/errors/index.js";
+import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index.js";
+import { type TcpListener, type TcpStream } from "../../ports/tcp/index.js";
+import { type WebSocketClient, WebSocketRefusedError } from "../../ports/websocket/index.js";
+import type { TimerHandle } from "../../ports/clock/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";
 import { selectOnlyLease } from "../remote-lease.js";
@@ -364,9 +358,11 @@ async function leaseToUse(
   if (lease !== undefined) return lease;
   const identity = await lookup(environment, `${base}/v1/identity`, token);
   const leases = await lookup(environment, `${base}/v1/leases`, token);
+  const rawRole = field(identity.body, "role");
+  const role = rawRole === "admin" || rawRole === "viewer" ? rawRole : "agent";
   return selectOnlyLease(
     (field(leases.body, "leases") as { id: string; requesterId: string }[] | undefined) ?? [],
-    field(identity.body, "role") === "admin" ? "admin" : "agent",
+    role,
   );
 }
 

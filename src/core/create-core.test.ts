@@ -1,14 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  FakeSystemStats,
-  JsonLinesLogger,
-  type Logger,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import {
   buildCapacityFigures,
   type Config,
@@ -19,11 +15,13 @@ import {
   DriverCrashError,
   loadConfig,
   type PrerequisiteCheck,
+  StartupRead,
 } from "./index.js";
 import { type FakePhysicalDevice } from "./fake-driver.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
 import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { WarmPool } from "./warm-pool/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 async function build(
   options: {
@@ -89,7 +87,7 @@ async function build(
     systemStats,
     ...testComponentWiring({ clock, drivers, eventBus, registry }),
   });
-  return { androidDriver, clock, core, driver, registry };
+  return { androidDriver, clock, core, driver, eventBus, registry };
 }
 
 function withWarmTargets(
@@ -114,10 +112,11 @@ async function releasedLease(
     provisionDuration: 0,
     spec,
   });
-  await registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
   const lease = await registry.createLease({
     deviceId: device.id,
     ownerId: "agent",
@@ -206,7 +205,11 @@ describe("createCore", () => {
 
     const result = await core.nuke.nuke(false);
 
-    expect(result).toEqual({ releasedLeaseIds: ["lse_1"], removedBaselines: [] });
+    expect(result).toEqual({
+      releasedLeaseIds: ["lse_1"],
+      removedBaselines: [],
+      deletedSeeds: [],
+    });
     expect(order).toEqual([
       "acquisition.begin",
       "leases.begin",
@@ -338,10 +341,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -388,10 +392,11 @@ describe("createCore", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await registry.createLease({
       deviceId: device.id,
       ownerId: "agent",
@@ -448,6 +453,72 @@ describe("createCore", () => {
     expect(operations).not.toContain("reclaim");
     expect(harness.registry.snapshot.devices[0]?.state).toBe("deleted");
     expect(harness.core.claimReader.isClaimed(released.device.id)).toBe(false);
+  });
+
+  describe("startup's deletion of an unsandboxed device", () => {
+    async function unsandboxedReady() {
+      const sink = new MemoryLogSink();
+      const harness = await build({ sink });
+      const spec = { physical: false, model: "Phone", osVersion: "1", platform: "ios" } as const;
+      const provisioned = await harness.driver.provision(spec);
+      const device = await harness.registry.registerDevice({
+        driverData: provisioned.driverData,
+        driverDeviceId: provisioned.deviceId,
+        provisionDuration: 0,
+        spec,
+      });
+      await harness.registry.transitionDevice(device.id, "ready", {
+        event: "device.ready",
+        payload: { bootDuration: 0, deviceId: device.id },
+      });
+      harness.core.connect(ports());
+      const read = new StartupRead(
+        new Map([
+          [
+            "ios",
+            {
+              devices: [
+                {
+                  address: provisioned.address,
+                  deviceId: provisioned.deviceId,
+                  driverData: provisioned.driverData,
+                  runState: "running",
+                  sandboxed: false,
+                },
+              ],
+              processes: [],
+            },
+          ],
+        ]),
+      );
+      return { ...harness, device, read, sink };
+    }
+
+    it("shuts a ready device down and destroys it, both for the initiator unsandboxed", async () => {
+      const harness = await unsandboxedReady();
+      await harness.core.converge(harness.read);
+
+      expect(harness.driver.calls.map((call) => call.operation)).toEqual(
+        expect.arrayContaining(["shutdown", "destroy"]),
+      );
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("deleted");
+      expect(
+        harness.eventBus
+          .replay()
+          .filter((event) => event.event === "device.shutdown" || event.event === "device.deleted")
+          .map((event) => (event.payload as { initiator?: string }).initiator),
+      ).toEqual(["unsandboxed", "unsandboxed"]);
+    });
+
+    it("logs a failed shutdown and lets the start go on, the device still ready", async () => {
+      const harness = await unsandboxedReady();
+      harness.driver.failOn("shutdown", 1, new Error("simctl shutdown failed"));
+
+      await expect(harness.core.converge(harness.read)).resolves.toBeUndefined();
+
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("ready");
+      expect(JSON.stringify(harness.sink.records)).toContain("simctl shutdown failed");
+    });
   });
 
   it("settle awaits the deferred wipes before the warm pool, because a wipe's commit can start a pass", async () => {
@@ -578,10 +649,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Pixel 8", osVersion: "35", physical: false, platform: "android" },
       });
-      await rig.registry.transitionDevice(ghost.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: ghost.id },
-      });
+      await rig.registry.transitionDevice(
+        ghost.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: ghost.id }),
+      );
       rig.clock.advance(1_000);
 
       const bootable = await rig.driver.provision({
@@ -596,10 +668,11 @@ describe("createCore", () => {
         provisionDuration: 0,
         spec: { model: "Phone", osVersion: "1", physical: false, platform: "ios" },
       });
-      await rig.registry.transitionDevice(idle.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: idle.id },
-      });
+      await rig.registry.transitionDevice(
+        idle.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: idle.id }),
+      );
 
       const shutdownCalls = () =>
         rig.driver.calls

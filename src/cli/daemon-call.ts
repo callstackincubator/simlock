@@ -1,5 +1,5 @@
 import { connectDaemonClient } from "./connect.js";
-import { isSimlockError, SimlockError } from "../contract/index.js";
+import { isSimlockError, SimlockError } from "../contract/errors/index.js";
 import type { CommandContext } from "./tree.js";
 
 const DAEMON_LIMIT_MS = 30_000;

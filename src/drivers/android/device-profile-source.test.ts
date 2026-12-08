@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { DeviceClass } from "../../core/index.js";
-import { MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import {
   AvdmanagerDeviceList,
   BuiltinDeviceProfileSource,

@@ -1,4 +1,5 @@
-import type { Clock, IdGenerator, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import {
   type DeviceRequest,
   type LeaseGrant,

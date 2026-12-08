@@ -5,10 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus, type EventMap, type EventName } from "../bus/index.js";
 import { type AlertDestination } from "../core/index.js";
-import { FakeClock, FetchWebhookPoster, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FetchWebhookPoster } from "../ports/http/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { createAlerts, type Alerts } from "./index.js";
 import { ALERT_FORMAT_REGISTRY } from "./formats/index.js";
+import { eventPayload } from "../test-support/events.js";
 
 const URL_TOKEN = "hook-token-xyz";
 
@@ -274,8 +277,8 @@ describe("alerts", () => {
   it("names the worker by the label workerLabel answers, and by the id when it answers undefined", async () => {
     const h = harness([slackDestination({ events: ["worker.drain-started"] })]);
     h.labels.set("wrk_1", "build-mac-3");
-    h.emit("worker.drain-started", { workerId: "wrk_1" });
-    h.emit("worker.drain-started", { workerId: "wrk_2" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_1" }));
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_2" }));
     await settle();
     await h.advance(1_000);
 
@@ -291,9 +294,9 @@ describe("alerts", () => {
     h.poster.respond = (_request, index) =>
       index === 0 ? first.promise : Promise.resolve({ status: 503 });
     h.labels.set("wrk_1", "old-name");
-    h.emit("worker.drain-started", { workerId: "wrk_0" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_0" }));
     await settle();
-    h.emit("worker.drain-started", { workerId: "wrk_1" });
+    h.emit("worker.drain-started", eventPayload("worker.drain-started", { workerId: "wrk_1" }));
     h.labels.set("wrk_1", "new-name");
     first.resolve({ status: 200 });
     await settle();
@@ -557,7 +560,10 @@ describe("alerts", () => {
     await settle();
     expect(h.poster.requests).toHaveLength(1);
 
-    h.emit("worker.disconnected", { workerId: "wrk_1", leaseCount: 0 });
+    h.emit(
+      "worker.disconnected",
+      eventPayload("worker.disconnected", { workerId: "wrk_1", leaseCount: 0 }),
+    );
     h.emit("lease.granted", {
       leaseId: "lse_1",
       deviceId: "dev_1",
@@ -945,7 +951,10 @@ describe("alerts", () => {
     await settle();
     h.poster.respond = () => new Promise(() => {});
     for (let index = 0; index < 102; index += 1) {
-      h.emit("worker.disconnected", { workerId: `wrk_${index}`, leaseCount: 0 });
+      h.emit(
+        "worker.disconnected",
+        eventPayload("worker.disconnected", { workerId: `wrk_${index}`, leaseCount: 0 }),
+      );
     }
     h.alerts.stop();
 

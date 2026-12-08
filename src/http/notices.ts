@@ -1,4 +1,4 @@
-import type { OwnerRoutedFacts } from "../daemon/owner-routed-facts.js";
+import type { OwnerRoutedFacts } from "../dispatch/index.js";
 
 export type LeaseNotice =
   | { readonly event: "device_unhealthy" }

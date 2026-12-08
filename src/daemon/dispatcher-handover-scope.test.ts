@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 async function twoLeases() {

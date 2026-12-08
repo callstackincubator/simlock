@@ -5,19 +5,24 @@ import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
 } from "../../core/index.js";
-import {
-  type Clock,
-  type TimerHandle,
-  type LoopbackHost,
-  type ProcessResult,
-  type ProcessRunner,
-  type TcpListener,
-  type TcpListenerFactory,
-  type TcpProbe,
-  type TcpStream,
-  type TcpStreamConnector,
-} from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import type {
+  LoopbackHost,
+  TcpListener,
+  TcpListenerFactory,
+  TcpProbe,
+  TcpStream,
+  TcpStreamConnector,
+} from "../../ports/tcp/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
+import { JailGrantError, type JailGrants } from "./jail-grants.js";
+
+interface SandboxTunnels {
+  readonly grants: JailGrants;
+  readonly reversePorts: readonly number[];
+  readonly rootPid: (udid: string) => number | undefined;
+}
 
 export interface IosDeviceTcpOptions {
   readonly clock: Clock;
@@ -25,16 +30,20 @@ export interface IosDeviceTcpOptions {
   readonly listeners: TcpListenerFactory;
   readonly probe: TcpProbe;
   readonly runner: ProcessRunner;
+  readonly sandbox?: SandboxTunnels;
 }
 
 // why: the driver offers tunnels only when the daemon gave it all three ports.
-export function createIosDeviceTcpFor(options: {
-  readonly clock: Clock;
-  readonly processRunner: ProcessRunner;
-  readonly tcpListener?: TcpListenerFactory;
-  readonly tcpProbe?: TcpProbe;
-  readonly tcpStreamConnector?: TcpStreamConnector;
-}): DeviceTcp | undefined {
+export function createIosDeviceTcpFor(
+  options: {
+    readonly clock: Clock;
+    readonly processRunner: ProcessRunner;
+    readonly tcpListener?: TcpListenerFactory;
+    readonly tcpProbe?: TcpProbe;
+    readonly tcpStreamConnector?: TcpStreamConnector;
+  },
+  sandbox?: SandboxTunnels,
+): DeviceTcp | undefined {
   const { tcpListener, tcpProbe, tcpStreamConnector } = options;
   if (tcpListener === undefined || tcpProbe === undefined || tcpStreamConnector === undefined) {
     return undefined;
@@ -45,6 +54,7 @@ export function createIosDeviceTcpFor(options: {
     listeners: tcpListener,
     probe: tcpProbe,
     runner: options.processRunner,
+    ...(sandbox === undefined ? {} : { sandbox }),
   });
 }
 
@@ -98,6 +108,58 @@ function parseListeners(output: string): Listener[] | undefined {
     : listeners;
 }
 
+// why: a grant the jail did not apply is a failed tunnel; the grants have already let go of its hold, so a late one leaves no port open for a tunnel that was refused.
+async function grantOrRefuse(grants: JailGrants, udid: string, port: number): Promise<void> {
+  try {
+    await grants.grantPort(udid, port);
+  } catch (error) {
+    if (!(error instanceof JailGrantError)) throw error;
+    throw new DeviceTcpError("TUNNEL_FAILED", `reverse ${String(port)}: ${cut(error.message)}`);
+  }
+}
+
+// why: `lsof -Fpn` names each socket `<local>-><remote>`; the pids whose socket's local end is the peer's own address and port are the processes that opened the connection, never the worker's end of it.
+function openersOf(output: string, peer: { address: string; port: number }): number[] {
+  const local = `${peer.address.includes(":") ? `[${peer.address}]` : peer.address}:${String(peer.port)}->`;
+  const pids = new Set<number>();
+  let current: number | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    if (line.startsWith("p")) current = Number(line.slice(1));
+    else if (line.startsWith("n") && line.slice(1).startsWith(local) && current !== undefined) {
+      pids.add(current);
+    }
+  }
+  return [...pids].filter((pid) => Number.isInteger(pid));
+}
+
+// why: `ps -axo pid=,ppid=` is one snapshot of every parent, so the chain is walked in memory; a loop in it ends at the first pid seen twice.
+function descendsFrom(table: string, pid: number, root: number): boolean {
+  const parents = new Map<number, number>();
+  for (const line of table.split(/\r?\n/)) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child !== undefined && parent !== undefined) parents.set(child, parent);
+  }
+  const seen = new Set<number>();
+  for (let at: number | undefined = pid; at !== undefined && !seen.has(at); at = parents.get(at)) {
+    if (at === root) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
+function refuseUnlisted(sandbox: SandboxTunnels, devicePort: number): void {
+  if (sandbox.reversePorts.includes(devicePort)) return;
+  throw new DeviceTcpError(
+    "TUNNEL_PORT_NOT_ALLOWED",
+    `reverse ${String(devicePort)}: this worker's sandbox opens only the ports in ios.sandbox.reversePorts (${sandbox.reversePorts.join(", ")})`,
+  );
+}
+
+function handOn(stream: TcpStream, accept: ((stream: TcpStream) => void) | undefined): void {
+  if (accept === undefined) stream.close();
+  else accept(stream);
+}
+
 export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
   const nothingListens = (port: number) =>
     new DeviceTcpError(
@@ -131,6 +193,26 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
     return parsed;
   }
 
+  // why: ADR 0103 §6: on a sandboxed worker the lease's processes are those under its root `launchd_sim`, found by the process tree, since a process's environment is its own to write.
+  async function underRoot(pids: readonly number[], root: number): Promise<boolean> {
+    if (pids.length === 0) return false;
+    const table = await lookup("ps", ["-axo", "pid=,ppid="]);
+    return table.code === 0 && pids.some((pid) => descendsFrom(table.stdout, pid, root));
+  }
+
+  async function connectionIsOwned(
+    peer: TcpStream["peer"],
+    root: number | undefined,
+  ): Promise<boolean> {
+    if (peer === undefined || root === undefined) return false;
+    try {
+      const result = await lookup("lsof", ["-nP", "-a", `-iTCP:${String(peer.port)}`, "-Fpn"]);
+      return result.code === 0 && (await underRoot(openersOf(result.stdout, peer), root));
+    } catch {
+      return false;
+    }
+  }
+
   async function holdsUdid(pid: number, udid: string): Promise<boolean> {
     const result = await lookup("ps", ["eww", "-p", String(pid)]);
     return result.code === 0 && result.stdout.split(/\s+/).includes(`SIMULATOR_UDID=${udid}`);
@@ -152,7 +234,14 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
     const udid = udidOf(device);
     const listeners = await listenersOn(devicePort);
     const leasePids = new Set<number>();
-    for (const { pid } of listeners) if (await holdsUdid(pid, udid)) leasePids.add(pid);
+    const root = options.sandbox?.rootPid(udid);
+    for (const { pid } of listeners) {
+      const owned =
+        options.sandbox === undefined
+          ? await holdsUdid(pid, udid)
+          : root !== undefined && (await underRoot([pid], root));
+      if (owned) leasePids.add(pid);
+    }
     for (const host of dialAddresses(listeners, leasePids)) {
       try {
         return await options.connector.connect(devicePort, CONNECT_TIMEOUT_MS, host);
@@ -161,6 +250,38 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       }
     }
     throw nothingListens(devicePort);
+  }
+
+  async function openListeners(
+    devicePort: number,
+    grant:
+      | { readonly open: () => Promise<void>; readonly release: () => Promise<void> }
+      | undefined,
+  ): Promise<TcpListener[]> {
+    const named = `reverse ${String(devicePort)}`;
+    const inUse = new DeviceTcpError(
+      "TUNNEL_PORT_IN_USE",
+      `${named}: port ${String(devicePort)} is already in use on the worker; pick another port`,
+    );
+    for (const host of LOOPBACKS) {
+      if (await options.probe.isListening(devicePort, undefined, host)) throw inUse;
+    }
+    await grant?.open();
+    const bound: TcpListener[] = [];
+    try {
+      for (const host of LOOPBACKS) {
+        const listener = await options.listeners.listen(devicePort, host);
+        if (listener === undefined) throw inUse;
+        bound.push(listener);
+      }
+    } catch (error) {
+      await Promise.all(bound.map((listener) => listener.close()));
+      // why: a port the grant opened but no listener holds would stay open to the simulator, and a recovery boot would grant it again.
+      await grant?.release().catch(() => undefined);
+      if (error instanceof DeviceTcpError) throw error;
+      throw new DeviceTcpError("TUNNEL_FAILED", `${named}: ${cut(errorMessage(error))}`);
+    }
+    return bound;
   }
 
   return {
@@ -188,39 +309,37 @@ export function createIosDeviceTcp(options: IosDeviceTcpOptions): DeviceTcp {
       }
     },
     // why: an app in a simulator tries `::1` before `127.0.0.1`, so the worker listens on the device port itself on both; a port that anything already answers on is refused, because a wildcard holder would leave the bind to succeed on a more specific address nobody dials.
-    async reverse(_device, devicePort): Promise<DeviceReverse> {
-      const named = `reverse ${String(devicePort)}`;
-      const inUse = new DeviceTcpError(
-        "TUNNEL_PORT_IN_USE",
-        `${named}: port ${String(devicePort)} is already in use on the worker; pick another port`,
-      );
-      for (const host of LOOPBACKS) {
-        if (await options.probe.isListening(devicePort, undefined, host)) throw inUse;
-      }
-      const bound: TcpListener[] = [];
-      try {
-        for (const host of LOOPBACKS) {
-          const listener = await options.listeners.listen(devicePort, host);
-          if (listener === undefined) throw inUse;
-          bound.push(listener);
-        }
-      } catch (error) {
-        await Promise.all(bound.map((listener) => listener.close()));
-        if (error instanceof DeviceTcpError) throw error;
-        throw new DeviceTcpError("TUNNEL_FAILED", `${named}: ${cut(errorMessage(error))}`);
-      }
+    async reverse(device, devicePort): Promise<DeviceReverse> {
+      const sandbox = options.sandbox;
+      if (sandbox !== undefined) refuseUnlisted(sandbox, devicePort);
+      const udid = sandbox === undefined ? undefined : udidOf(device);
+      const grant =
+        sandbox === undefined || udid === undefined
+          ? undefined
+          : {
+              open: () => grantOrRefuse(sandbox.grants, udid, devicePort),
+              release: () => sandbox.grants.releasePort(udid, devicePort),
+            };
+      const bound = await openListeners(devicePort, grant);
       // why: a connection that arrives before the tunnel has a handler, or after it is closing, is closed at once.
       let accept: ((stream: TcpStream) => void) | undefined;
+      const owned =
+        sandbox === undefined || udid === undefined
+          ? undefined
+          : (stream: TcpStream) => connectionIsOwned(stream.peer, sandbox.rootPid(udid));
       for (const listener of bound) {
         listener.onConnection((stream) => {
-          if (accept === undefined) stream.close();
-          else accept(stream);
+          if (owned === undefined) handOn(stream, accept);
+          else void owned(stream).then((ok) => handOn(stream, ok ? accept : undefined));
         });
       }
       return {
         close: async () => {
           accept = undefined;
           await Promise.all(bound.map((listener) => listener.close()));
+          if (sandbox !== undefined && udid !== undefined) {
+            await sandbox.grants.releasePort(udid, devicePort);
+          }
         },
         holdsDeviceRule: false,
         hostPort: devicePort,

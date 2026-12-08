@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
 import { registryLiveLeases } from "./live-leases.js";
-import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
 import {
@@ -41,31 +42,30 @@ import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
-  type Clock,
-  type Filesystem,
+  type ProcessSupervisor,
+  NodeProcessTable,
+} from "../ports/supervision/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import {
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  type LogLevel,
-  type NpmCli,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  type UplinkConnector,
-  type UpdaterLauncher,
   defaultWorkerLockPath,
   NodeWorkerLock,
   type WorkerLockHandle,
-  NodeProcessTable,
-} from "../ports/index.js";
+} from "../ports/host/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { IpcConnector, IpcListenerFactory, UplinkConnector } from "../ports/link/index.js";
+import type { Logger, LogLevel } from "../ports/logging/index.js";
+import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { TcpProbe } from "../ports/tcp/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
@@ -73,7 +73,7 @@ import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
@@ -130,7 +130,7 @@ export interface SharedParts {
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
   readonly tcpProbe: TcpProbe;
-  /** why: the WebSocket adapters sit past the ports index, so only `main.ts` imports them. */
+  /** why: the WebSocket adapters sit in their own `ws-uplink` family, so only `main.ts` imports them. */
   readonly upgradeRouter: (options: {
     readonly clock: Clock;
     readonly leaseSocket: ReturnType<typeof createHttpApp>["leaseSocket"];
@@ -215,7 +215,7 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const { drivers, prerequisiteChecks, rejections } =
+  const { cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
@@ -242,6 +242,7 @@ export async function composeWorker(
           tcpProbe,
         })
       : {
+          cleanupDrivers: [],
           drivers: options.drivers,
           prerequisiteChecks: options.prerequisiteChecks ?? [],
           rejections: [],
@@ -255,7 +256,11 @@ export async function composeWorker(
   void hostFacts.refresh();
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner,
+        })
       : options.hostLoadProbe;
   const memoryPressure =
     hostLoadProbe === null
@@ -298,6 +303,7 @@ export async function composeWorker(
     decisions,
     drivers,
     driverRejections: rejections,
+    refusedDrivers: cleanupDrivers,
     diskPath: dataDirectory,
     eventBus,
     filesystem,
@@ -310,9 +316,11 @@ export async function composeWorker(
     state,
     systemStats,
   });
+  // why: what agent-device's daemon needs of the worker (a driver's `agentDeviceEnvironment`) reaches it as `driverEnvironment` and no lease's grant, which `virtualLeaseEnvironment` fills.
   const leaseEnvironment: Record<string, string> = Object.assign(
     {},
     ...drivers.map((driver) => driver.virtualLeaseEnvironment()),
+    ...drivers.map((driver) => driver.agentDeviceEnvironment?.() ?? {}),
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
@@ -656,11 +664,12 @@ export async function composeWorker(
       // why: a lease request still booting a device would otherwise fail against a disposed driver and leave its adb server and device behind (#1200).
       await leasing.settleAcquisitions();
       await moduleHost.beforeDriversDispose();
-      const disposals = await Promise.allSettled(drivers.map((driver) => driver.dispose?.()));
+      const disposed = [...drivers, ...cleanupDrivers];
+      const disposals = await Promise.allSettled(disposed.map((driver) => driver.dispose?.()));
       for (const [index, disposal] of disposals.entries()) {
         if (disposal.status === "rejected") {
           logger.error("Driver disposal failed", {
-            platform: drivers[index]?.platform,
+            platform: disposed[index]?.platform,
             reason: disposal.reason instanceof Error ? disposal.reason.message : "unknown",
           });
         }
@@ -738,6 +747,7 @@ export async function composeWorker(
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -746,7 +756,7 @@ export async function composeWorker(
       leaseRequests: leasing.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,

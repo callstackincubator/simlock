@@ -1,5 +1,5 @@
 import { BootTimeoutError } from "../../core/index.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 
 import { COMMAND_TIMEOUT_MS, Simctl, alreadyBooted } from "./simctl.js";
 
@@ -7,19 +7,16 @@ const INSTALLER_POLL_MS = 1_000;
 
 interface SimulatorBootOptions {
   readonly clock: Clock;
-  readonly ownsDeviceSet: boolean;
   readonly simctl: Simctl;
 }
 
 /** why: the part of IosSimctlDriver (ADR 0063) that boots a simulator and waits until it is ready to take requests, on one deadline. */
 export class SimulatorBoot {
   readonly #clock: Clock;
-  readonly #ownsDeviceSet: boolean;
   readonly #simctl: Simctl;
 
   constructor(options: SimulatorBootOptions) {
     this.#clock = options.clock;
-    this.#ownsDeviceSet = options.ownsDeviceSet;
     this.#simctl = options.simctl;
   }
 
@@ -28,10 +25,16 @@ export class SimulatorBoot {
     deviceId: string,
     bootstatusTimeoutMs: number,
     set?: string,
-    refreshBooted = false,
+    bootEnvironment?: NodeJS.ProcessEnv,
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
-    const boot = await this.#boot(udid, deadline, set, refreshBooted);
+    const boot = await this.#simctl.invoke(
+      ["boot", udid],
+      this.#left(deadline),
+      set,
+      undefined,
+      bootEnvironment,
+    );
     if (boot.kind === "timed-out") {
       throw new BootTimeoutError(deviceId);
     }
@@ -50,22 +53,6 @@ export class SimulatorBoot {
 
     await this.#simctl.bestEffortShutdown(udid, set);
     throw new BootTimeoutError(deviceId);
-  }
-
-  // why: a booted simulator keeps the clipboard sync it booted with, so a lease's device that is
-  // already up is shut down and booted again once DeviceHub's preference is set.
-  async #boot(udid: string, deadline: number, set: string | undefined, refreshBooted: boolean) {
-    const boot = await this.#simctl.invoke(["boot", udid], this.#left(deadline), set);
-    const refresh =
-      refreshBooted &&
-      !this.#ownsDeviceSet &&
-      set === undefined &&
-      boot.kind === "finished" &&
-      boot.result.code !== 0 &&
-      alreadyBooted(boot.result.stderr);
-    if (!refresh) return boot;
-    await this.#simctl.shutdown(udid);
-    return await this.#simctl.invoke(["boot", udid], this.#left(deadline));
   }
 
   #left(deadline: number): number {

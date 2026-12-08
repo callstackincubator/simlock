@@ -1,15 +1,12 @@
+import { type Clock, type TimerHandle, SystemClock } from "../ports/clock/index.js";
+import type { IpcConnection, IpcConnector } from "../ports/link/index.js";
 import {
-  type Clock,
-  type IpcConnection,
-  type IpcConnector,
-  type TimerHandle,
   NodeWebSocketClientConnector,
-  SystemClock,
   type WebSocketClient,
   type WebSocketClientConnector,
   WebSocketRefusedError,
-} from "../ports/index.js";
-import { type AnySimlockError, SimlockError } from "../contract/index.js";
+} from "../ports/websocket/index.js";
+import { type AnySimlockError, SimlockError } from "../contract/errors/index.js";
 import type { ConnectOptions } from "./client.js";
 import { MAX_WIRE_LINE_CHARS } from "./wire.js";
 import { checkedFarmUrl, FarmUrlError, farmTokenFits } from "./farm-url.js";

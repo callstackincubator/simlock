@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 
-import { setTimerAt, type Clock } from "../ports/index.js";
+import { setTimerAt, type Clock } from "../ports/clock/index.js";
 
 /** why: ~15s per the issue spec, so idle tunnels don't close the stream. */
 const KEEPALIVE_MS = 15_000;

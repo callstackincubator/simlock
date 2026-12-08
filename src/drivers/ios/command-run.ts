@@ -1,5 +1,7 @@
 import { DriverCrashError } from "../../core/index.js";
-import type { Clock, Logger, ProcessResult, ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessOutcome } from "./boot-courtesies.js";
 import { errorMessage } from "../../shared/index.js";
 
@@ -13,7 +15,7 @@ export interface LateAnswer {
 /** why: how long a command gets to end at SIGTERM before SIGKILL, as the installer and the process runner give it. */
 const SIGKILL_GRACE_MS = 10_000;
 
-/** why: one command on one deadline; with `late` it is left running past the deadline, not killed there. */
+/** why: one command on one deadline; with `late` it is left running past the deadline, not killed there; `env` is the whole environment it runs with. */
 export async function runCommand(
   processRunner: ProcessRunner,
   clock: Clock,
@@ -21,10 +23,11 @@ export async function runCommand(
   argv: readonly string[],
   timeoutMs: number,
   late?: LateAnswer,
+  env?: NodeJS.ProcessEnv,
 ): Promise<ProcessOutcome> {
   let process;
   try {
-    process = processRunner.spawn(command, [...argv]);
+    process = processRunner.spawn(command, [...argv], env === undefined ? {} : { env });
   } catch (error: unknown) {
     throw new DriverCrashError(`Could not start ${argv.join(" ")}: ${errorMessage(error)}`);
   }

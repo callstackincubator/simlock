@@ -10,17 +10,14 @@ import {
   LeaseRequestBook,
   type LeaseRequestOptions,
 } from "../leasing/index.js";
-import {
-  describeSchemaIssues,
-  OPERATIONS,
-  requestedDevice,
-  type OperationName,
-} from "../contract/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
+import { requestedDevice } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import type { HttpLeaseFiles } from "./app.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import type { DispatchSession } from "../daemon/dispatcher.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "../daemon/error-code.js";
-import { type Clock, FakeClock, type IdGenerator } from "../ports/index.js";
+import { type Clock, FakeClock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 
 export function sequenceIdGenerator(prefix = "id"): IdGenerator {
   let next = 0;

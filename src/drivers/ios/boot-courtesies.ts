@@ -1,4 +1,4 @@
-import type { ProcessResult } from "../../ports/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 const COMMAND_TIMEOUT_MS = 30_000;

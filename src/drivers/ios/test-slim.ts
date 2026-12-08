@@ -7,13 +7,10 @@ import {
   type DriverDevice,
   type OwnedRootMarker,
 } from "../../core/index.js";
-import {
-  FakeClock,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type Filesystem,
-  type Logger,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { IosSimctlDriver, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";

@@ -1,4 +1,4 @@
-import type { HttpMount } from "../../http/app.js";
+import type { ModuleMount } from "../../modules/index.js";
 import type { Identity } from "../../auth/index.js";
 import { FRONT_MOUNT, FRONT_PREFIX, LEASE_HEADER, RESTORE_HEADER } from "../shared/paths.js";
 import {
@@ -29,6 +29,7 @@ import { attach, attachedEntry } from "./attach.js";
 import { relay, simlockIdOf, type FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
 import { anyUnreachable, devicesThroughGateway, filterDevices } from "./devices-filter.js";
+import { withoutWorkerPaths } from "./worker-paths.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
@@ -269,17 +270,25 @@ export function untilBodyEnds(response: Response, end: () => void): Response {
   });
 }
 
-function closesSession(read: RpcRequest): boolean {
+function runs(read: RpcRequest, wanted: string): boolean {
   if (methodName(read.method) !== "command") return false;
   const params = asRecord(read.params);
   const name = commandName(params?.["command"]);
-  if (name === "close") return true;
+  if (name === wanted) return true;
   const steps = asRecord(params?.["flags"])?.["batchSteps"];
   return (
     name === "batch" &&
     Array.isArray(steps) &&
-    steps.some((step) => commandName(asRecord(step)?.["command"]) === "close")
+    steps.some((step) => commandName(asRecord(step)?.["command"]) === wanted)
   );
+}
+
+function closesSession(read: RpcRequest): boolean {
+  return runs(read, "close");
+}
+
+function isOpenCall(read: RpcRequest): boolean {
+  return runs(read, "open");
 }
 
 function isDevicesCall(read: RpcRequest): boolean {
@@ -311,7 +320,8 @@ async function forwardCommand(
     });
   }
   const response = await passThrough(context, request, identity, read, leaseId);
-  return isDevices ? filterDevices(context, identity, response, read) : response;
+  if (isDevices) return filterDevices(context, identity, response, read);
+  return isOpenCall(read) ? withoutWorkerPaths(response) : response;
 }
 
 // why: a 5xx from agent-device reaches the CLI as it is, so the reason is only in the body; a copy is read in the background and cut short, so the stream the CLI waits on is not held.
@@ -517,9 +527,9 @@ function scopedContext(context: FrontContext, identity: Identity): FrontContext 
   return { ...context, map, scoped: { leaseId: scope.leaseId, ownerMap: context.map } };
 }
 
-export function createFront(context: FrontContext): HttpMount {
+export function createFront(context: FrontContext): ModuleMount {
   return {
-    handle: async (request, identity) => {
+    handle: async (request, identity: Identity) => {
       // why: only the front marks a re-allocate, so a client's copy of the mark never reaches the host.
       request.headers.delete(RESTORE_HEADER);
       const isRpc =

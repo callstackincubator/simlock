@@ -1,7 +1,8 @@
 import { buildCapacityFigures, redactConfig, type DeviceMode } from "../core/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
 import {
-  consoleUrlField,
   fitPlatformCatalog,
+  readsEveryLease,
   withoutQuarantineMessages,
 } from "../contract/index.js";
 import { readCapabilities } from "./dispatcher-capabilities.js";
@@ -101,7 +102,7 @@ export class StatusHandlers {
       waiting: waitingFor(this.options, session),
       warmPool: this.options.warmPool.figures(),
     };
-    return session.role === "agent" ? withoutQuarantineMessages(answer) : answer;
+    return readsEveryLease(session.role) ? answer : withoutQuarantineMessages(answer);
   };
 
   #updateFields(): UpdateProgress {

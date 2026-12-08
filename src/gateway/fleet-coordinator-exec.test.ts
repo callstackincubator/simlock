@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SimlockError } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
 import {
@@ -290,7 +290,7 @@ describe("FleetLeaseCoordinator dispatch", () => {
     const grant = await coordinator.request(REQUEST, requestOptions());
     client.execQueue.push({ kind: "hang" });
 
-    const relayed: Array<{ stream: string; chunk: string }> = [];
+    const relayed: Array<{ stream: string; chunk: string | Uint8Array }> = [];
     const execution = coordinator.exec(
       { args: ["devices"], leaseId: grant.lease.id, tool: "adb" },
       {

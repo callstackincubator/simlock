@@ -1,5 +1,5 @@
 import type { LiveLease, LiveLeases } from "../auth/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 
 interface HeldLease {
   readonly ownerId: string;

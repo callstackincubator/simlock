@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import { FakeClock, NodeSqliteOpener } from "../ports/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { FakeAgentDevice } from "./testing.js";
 import {
   heartbeat,

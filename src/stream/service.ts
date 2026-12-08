@@ -1,4 +1,4 @@
-import { setTimerAt, type Clock } from "../ports/index.js";
+import { setTimerAt, type Clock } from "../ports/clock/index.js";
 import type { CapturedStream } from "./feed.js";
 import type { StreamCaller } from "./caller.js";
 import { noSuchStream, StreamRefusalError } from "./refusal.js";

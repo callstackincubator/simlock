@@ -2,13 +2,12 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/index.js";
-import { classifyError } from "../daemon/error-code.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   CODES_WITH_DECLARED_DETAILS,
   ERROR_TABLE,
   type SimlockErrorCode,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
 
 // why: every status this frontend ever answers with, which keeps `mapError` exhaustive by
 // construction. 501 is `UNSUPPORTED_IN_GATEWAY_MODE`'s (ADR 0005 §34) and
@@ -45,7 +44,7 @@ export type HttpStatus =
  *
  * `UNKNOWN_LEASE_REQUEST`, `REQUEST_NOT_CANCELLABLE`, and
  * `REQUEST_CANCELLED` (below) are gateway-local codes with no row in the contract's closed
- * `SimlockErrorCode` union (`src/contract/errors.ts`) -- ADR §7's "a code the client does not
+ * `SimlockErrorCode` union (`src/contract/errors/errors.ts`) -- ADR §7's "a code the client does not
  * know wraps as `UNKNOWN_DAEMON_ERROR`" applies here: a typed client built against the contract
  * cannot narrow on any of these three today, only on the raw string inside
  * `UNKNOWN_DAEMON_ERROR`'s `details`. See the known gaps in https://github.com/callstackincubator/simlock/blob/main/src/http/AGENTS.md.
@@ -73,7 +72,7 @@ export function badRequest(message: string): HttpApiError {
 /** Gateway-local code for "no such lease-*request* resource" (`POST /v1/lease-requests`, ADR
  * §11). The request itself is core state since #72, but no contract operation reads one by id,
  * so its not-found answer stays HTTP's own. Deliberately **not** `UNKNOWN_REQUEST` -- that code
- * is the contract's (`src/contract/errors.ts`), meaning "unknown operation name" at 400
+ * is the contract's (`src/contract/errors/errors.ts`), meaning "unknown operation name" at 400
  * (`DispatchError` in `dispatcher.ts`, thrown for a request naming an operation the dispatcher
  * has no handler for). Reusing it here for a different resource at a different status (404)
  * meant a client branching on `error.code` alone could not tell "no such request id" from "no
@@ -97,6 +96,9 @@ export function requestNotCancellable(
 
 /** why: No core signal carries a better estimate; a fixed value is honest about that. */
 export const NO_CAPACITY_RETRY_AFTER_SECONDS = 5;
+
+/** why: turns a thrown error into its contract code. The daemon composes it (`daemon/error-code.ts`) and hands it in, because the error classes it knows live in modules HTTP does not import. */
+export type ErrorClassifier = (error: unknown) => SimlockErrorCode | undefined;
 
 export interface MappedError {
   readonly status: HttpStatus;
@@ -129,9 +131,9 @@ function tableEntry(code: SimlockErrorCode): (typeof ERROR_TABLE)[SimlockErrorCo
  * `LicenseNotAcceptedError`, a startup-convergence failure, and doctor/nuke unavailability all
  * fell through to `INTERNAL` here while the socket reported the real code.
  */
-export function mapError(error: unknown): MappedError {
+export function mapError(error: unknown, classifyError: ErrorClassifier): MappedError {
   const fromLibrary = libraryRefusal(error);
-  if (fromLibrary !== undefined) return mapError(fromLibrary);
+  if (fromLibrary !== undefined) return mapError(fromLibrary, classifyError);
   if (error instanceof HttpApiError) {
     return {
       status: error.status,
@@ -194,7 +196,7 @@ function isDetailsObject(error: unknown): error is DispatchError & {
 }
 
 export function errorResponse(c: Context, error: unknown): Response {
-  const mapped = mapError(error);
+  const mapped = mapError(error, c.get("classifyError") as ErrorClassifier);
   // why: the request log step reads the code here, so it never reads a body, which on a gateway may stream from a worker.
   c.set("errorCode", mapped.code);
   const response = c.json(

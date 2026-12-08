@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FakeTcpPeer } from "../ports/index.js";
+import type { FakeTcpPeer } from "../ports/tcp/index.js";
 import { attach, frame, frames, hello, setup } from "./test-worker.js";
 
 describe("a worker's tunnel socket with an emulator tunnel", () => {

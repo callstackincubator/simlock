@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { OPERATIONS } from "../contract/index.js";
+import type { OPERATIONS } from "../contract/operations/index.js";
 import { toDriverDevice, UnknownLeaseError, type PassthroughCommand } from "../core/index.js";
 import {
   LeaseFilesError,
@@ -13,11 +13,12 @@ import {
   InputStreamFailedError,
   ProcessSpawnError,
   type ProcessRunner,
+  type ProcessStreamOptions,
   type StreamingProcessHandle,
   type StreamingProcessResult,
-  type TimerHandle,
-} from "../ports/index.js";
-import { DispatchError, type DispatchSession } from "./dispatch.js";
+} from "../ports/process/index.js";
+import type { TimerHandle } from "../ports/clock/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 /**
@@ -50,16 +51,16 @@ export class ExecHandlers {
       throw new DispatchError("INTERNAL", "Tool passthrough is unavailable");
     }
     const command = await this.options.passthrough.passthrough(input.tool, undefined, input.args);
-    // why: ADR 0094 §2: the caller runs the resolved command itself and keeps this connection open while it does, so the requester's leases under the caller's principal count as in use until the connection closes; a refused command never gets here.
+    // why: ADR 0094 §2: the caller runs the resolved command itself and keeps this connection open while it does, so the requester's leases count as in use until the connection closes; a refused command never gets here.
     if (input.requesterId !== undefined && session.connectionClosed !== undefined) {
-      this.#holdUntilClosed(session.principal, input.requesterId, session.connectionClosed);
+      this.#holdUntilClosed(input.requesterId, session.connectionClosed);
     }
     return command;
   };
 
-  #holdUntilClosed(principal: string, requesterId: string, closed: AbortSignal): void {
+  #holdUntilClosed(requesterId: string, closed: AbortSignal): void {
     const ends = this.options.registry.snapshot.leases
-      .filter((lease) => lease.requesterId === requesterId && lease.ownerId === principal)
+      .filter((lease) => lease.requesterId === requesterId)
       .map((lease) => this.options.leases.use.hold(lease.id));
     const endAll = () => {
       for (const end of ends) end();
@@ -114,11 +115,14 @@ export class ExecHandlers {
     // pipes until `exec.timeoutMs` killed it. `platform` is the leased device's own.
     const files = this.options.leaseFiles;
     if (files === undefined) throw new DispatchError("INTERNAL", "Lease files are unavailable");
+    const grant = { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform };
+    // why: ADR 0103 §7: the driver grants the simulator read access to this folder, so it is resolved (and created) before the command is built.
+    const leaseFolder = await this.#folderOf(files, grant);
     const command = await this.options.passthrough.passthrough(
       input.tool,
       toDriverDevice(record),
       input.args,
-      { hasTerminal: false, platform: record.spec.platform },
+      { hasTerminal: false, leaseFolder, platform: record.spec.platform },
     );
     // why: ADR 0094 §2: from here the command is resolved and about to run, so it counts as use for as long as it runs; a refused one never gets here.
     const endUse = this.options.leases.use.hold(lease.id);
@@ -127,7 +131,7 @@ export class ExecHandlers {
         {
           command,
           files,
-          grant: { grantedAt: lease.grantedAt, id: lease.id, platform: record.spec.platform },
+          grant,
           input,
           processRunner,
         },
@@ -160,12 +164,9 @@ export class ExecHandlers {
         ? undefined
         : await this.#openStdinFile(files, grant, input.stdinFile);
     try {
-      const handle = processRunner.spawnStreaming(command.command, command.args, {
+      const handle = spawnForExec(processRunner, command, input.output, session, {
         cwd,
         env: execEnv,
-        // why: Returned, not fired and forgotten: whatever the transport hands back is what pauses
-        // the child until the chunk has actually gone somewhere (ADR 0005 §19e).
-        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
         ...(input.stdin === undefined ? {} : { input: input.stdin }),
         ...(file === undefined ? {} : { inputStream: file.read() }),
       });
@@ -287,4 +288,24 @@ function killQuietly(handle: StreamingProcessHandle, signal: NodeJS.Signals): vo
   } catch {
     // why: Already gone.
   }
+}
+
+// why: `onChunk`'s result is returned, not fired and forgotten: whatever the transport hands back is what pauses the child until the chunk has actually gone somewhere (ADR 0005 §19e). The two spawns differ only in the chunk type the option names (ADR 0108).
+function spawnForExec(
+  processRunner: ProcessRunner,
+  command: PassthroughCommand,
+  output: "text" | "bytes" | undefined,
+  session: DispatchSession,
+  options: Pick<ProcessStreamOptions, "cwd" | "env" | "input" | "inputStream">,
+): StreamingProcessHandle {
+  return output === "bytes"
+    ? processRunner.spawnStreaming(command.command, command.args, {
+        ...options,
+        output: "bytes",
+        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
+      })
+    : processRunner.spawnStreaming(command.command, command.args, {
+        ...options,
+        onChunk: (stream, chunk) => session.onOutput?.(stream, chunk),
+      });
 }

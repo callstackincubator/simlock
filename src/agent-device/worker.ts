@@ -1,6 +1,6 @@
-import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type { Identity } from "../auth/index.js";
-import type { Clock, Filesystem } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 import type {
   ModuleLeaseUse,
   ModuleRegistryView,
@@ -233,7 +233,9 @@ export function createWorkerWith(
       mount: (deps) => {
         const front = createAgentDeviceFront(parts, {
           clock: ctx.clock,
-          dispatch: deps.dispatch as HttpDispatch,
+          dispatch: deps.dispatch,
+          readError: deps.readError,
+          sessionOf: deps.sessionOf,
           logger: ctx.logger,
           maxRunMs: ctx.daemonConfig.lease.maxTtlMs,
           ...(ctx.config.leaseTtlCapMs === undefined

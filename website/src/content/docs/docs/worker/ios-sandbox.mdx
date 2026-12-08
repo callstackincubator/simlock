@@ -1,0 +1,45 @@
+---
+title: What the iOS sandbox covers
+description: What a sandboxed iOS simulator is kept from, what it still shares with the other leases on the worker, and why the sandbox is weaker than a virtual machine.
+sidebar:
+  order: 11
+  label: "iOS sandbox"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Result:** you know what `ios.sandbox.enabled` protects on a worker that serves iOS leases to clients who do not trust each other, and what you must still handle yourself.
+
+Turn it on with [`ios.sandbox.enabled`](/simlock/docs/reference/configuration). Every simulator the worker leases then boots inside a macOS sandbox, and Simlock checks it before the lease is granted.
+
+<Aside type="caution">
+The sandbox is weaker than a virtual machine. It narrows what an app in a simulator reaches on the Mac; it does not give each lease a machine of its own. Clients that must be fully isolated from each other need a virtual machine each, or a worker each.
+</Aside>
+
+## What an app in a sandboxed simulator can reach
+
+Checked on two leases on one worker, an app in one lease's simulator:
+
+- is refused the worker's home folder, the other lease's simulator data and the other lease's folder of uploaded files;
+- is refused a loopback port that no lease opened with `reverse`, and a port opened for the other lease;
+- is refused a program of the Mac;
+- reaches its own simulator's data, a `reverse` port its lease opened and its own lease's folder.
+
+`simctl install` and `addmedia` read from your lease's folder, and a path elsewhere on the worker is refused. agent-device opens, takes a snapshot and taps through its XCTest runner. See [Copy files](/simlock/docs/using-devices/copy-files#on-a-sandboxed-ios-worker) and [Tunnels](/simlock/docs/using-devices/tunnels).
+
+## What it does not cover
+
+- **Services of the Mac shared by every simulator.** The sandbox does not cover the Mac services CoreSimulator forwards into each simulator. A probe in one lease's simulator tried one of them against another lease's simulator: a pasteboard value written in one lease's simulator **was not read** in the other's on this run.
+
+  Nothing else about the shared services has been measured, so nothing else is claimed.
+- **Shared memory names.** POSIX shared-memory names are global to the worker.
+- **Terminals.** Every terminal of the worker's user can be opened, because the XCTest runner needs one whose name is not known before boot. Run a sandboxed worker as its own macOS user with nobody logged in on a terminal. An app can still read and write another lease's test-runner console.
+- **Listening ports.** A sandboxed app may listen on any port. When a lease's app holds a port that is in `ios.sandbox.reversePorts`, another lease's `reverse` on it is refused with `TUNNEL_PORT_IN_USE`.
+- **Outbound connections.** Connections to any address but loopback are open, including a cloud Mac's metadata service at 169.254.169.254.
+- **Android guests.** An Android emulator on the same worker reaches listeners inside a simulator through the worker's loopback, and Android's `adb` commands still reach the worker's files.
+- **agent-device.** Its fast accessibility snapshot stays off, and it uses its XCTest path instead. An install from an upload is not supported. A client's own XCTest bundle is not supported either; agent-device's own runner is.
+- **Shell access.** An agent token is still shell access to the worker through other tools. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles).
+
+## What the worker needs
+
+The sandbox runs on the macOS and Xcode versions a release lists and on Apple silicon. Anywhere else the worker serves no iOS, and `simlock doctor` says why. See [Troubleshooting a worker](/simlock/docs/troubleshooting/worker).

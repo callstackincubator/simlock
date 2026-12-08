@@ -1,7 +1,9 @@
 import type { LeaseGrant } from "../admin/index.js";
-import { isSimlockError, requestedDevice } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import type { Clock, Logger } from "../ports/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { requestedDevice } from "../contract/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
@@ -505,7 +507,7 @@ export class FleetDispatch {
    *
    * - a transport failure (the uplink itself, not the worker's own answer) -- ADR §28/§29 name
    *   `WORKER_UNREACHABLE` for that, not whatever the client's own connection loss happens to be
-   *   called (`daemon/dispatch.js`'s `SimlockError.kind` is what tells the two apart);
+   *   called (`dispatch/dispatch.js`'s `SimlockError.kind` is what tells the two apart);
    * - `FleetForwarding.withLeaseRequestTimeout`'s own `DispatchError` (P2, round 2 review) --
    *   never a `SimlockError`, since it is raised here, by this gateway's own timer, not by the worker's
    *   answer (the request itself did reach the worker and keeps running there) -- forwarded as-is;

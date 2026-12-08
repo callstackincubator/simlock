@@ -1,10 +1,10 @@
-import { requestedClass } from "../contract/operations.js";
 import {
   type OsConstraint as RequestedOs,
   parseOsConstraint,
   satisfies,
-} from "../contract/index.js";
-import { findCatalogModel } from "./catalog-match.js";
+} from "../contract/grammar/index.js";
+import { requestedClass } from "../contract/index.js";
+import { findCatalogModel } from "../contract/catalog/index.js";
 import type { DeviceRequest, DriverCatalogEntry } from "./driver.js";
 
 export type Platform = "ios" | "android";

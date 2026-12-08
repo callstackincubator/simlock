@@ -136,8 +136,8 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/gateway/x.ts", "./routing/index.js"],
       ["fails", "src/core/x.ts", "./warm-pool/policy.js"],
       ["passes", "src/core/x.ts", "./warm-pool/index.js"],
-      ["fails", "src/core/x.ts", "../contract/os-range.js"],
-      ["fails", "src/cli/x.ts", "../contract/duration.js"],
+      ["fails", "src/core/x.ts", "../contract/grammar/os-range.js"],
+      ["fails", "src/cli/x.ts", "../contract/grammar/duration.js"],
       ["passes", "src/core/x.ts", "../contract/index.js"],
       ["passes", "src/cli/x.ts", "../contract/index.js"],
     ],
@@ -165,14 +165,33 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a file importing a compiled private core file while dist/ is not built",
-    [["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"]],
+    "fails a file importing a compiled private core file while dist/ is not built, and passes a compiled family index under src/ports and a compiled child index under core",
+    [
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"],
+      ["passes", "e2e/fake-driver/x.ts", "../../dist/ports/supervision/index.js", "unbuilt"],
+      ["passes", "e2e/fake-driver/x.ts", "../../dist/core/capacity/index.js", "unbuilt"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/capacity/limits.js", "unbuilt"],
+      [
+        "fails",
+        "e2e/fake-driver/x.ts",
+        "../../dist/ports/supervision/process-supervisor.js",
+        "unbuilt",
+      ],
+    ],
   ],
   [
     "fails a cli or core file importing a private gateway file",
     [
       ["fails", "src/cli/x.ts", "../gateway/queue.js"],
       ["fails", "src/core/x.ts", "../gateway/queue.js"],
+    ],
+  ],
+  [
+    "passes the process family's testing entry in a test file and fails it in a daemon file",
+    [
+      ["passes", "src/daemon/x.test.ts", "../ports/process/testing.js"],
+      ["passes", "src/drivers/ios/test-slim.ts", "../../ports/process/testing.js"],
+      ["fails", "src/daemon/x.ts", "../ports/process/testing.js"],
     ],
   ],
   [
@@ -264,10 +283,11 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a gateway file importing the daemon server, and passes the dispatch contract",
+    "fails a gateway file importing anything from the daemon, and passes the dispatch kernel",
     [
       ["fails", "src/gateway/x.ts", "../daemon/server.js"],
-      ["passes", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["fails", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["passes", "src/gateway/x.ts", "../dispatch/index.js"],
     ],
   ],
   [
@@ -312,7 +332,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     [
       ["passes", "src/cli/errors.ts", "../shared/index.js"],
       ["passes", "src/cli/errors.ts", "../agent-identity/index.js"],
-      ["fails", "src/cli/errors.ts", "../ports/index.js"],
+      ["fails", "src/cli/errors.ts", "../ports/clock/index.js"],
       ["passes", "src/updater/x.ts", "../shared/index.js"],
       ["passes", "src/modules/x.ts", "../shared/index.js"],
     ],
@@ -329,11 +349,15 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a test file outside core importing capacity's testing file or index through core",
+    "passes a file outside core importing a child component's index or testing file, and fails the same file importing past them",
     [
-      ["fails", "src/http/x.test.ts", "../core/capacity/testing.js"],
-      ["fails", "src/http/x.test.ts", "../core/capacity/index.js"],
-      ["fails", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/index.js"],
+      ["passes", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["fails", "src/http/x.test.ts", "../core/capacity/limits.js"],
+      ["passes", "src/cli/x.ts", "../contract/operations/index.js"],
+      ["fails", "src/cli/x.ts", "../contract/operations/operations.js"],
+      ["fails", "src/cli/x.ts", "../contract/catalog/catalog-match.js"],
     ],
   ],
   [
@@ -447,7 +471,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["fails", "src/host-load/x.ts", "../leasing/index.js"],
       ["fails", "src/host-load/x.ts", "../gateway/index.js"],
       ["fails", "src/host-load/x.ts", "../contract/index.js"],
-      ["passes", "src/host-load/x.ts", "../ports/index.js"],
+      ["passes", "src/host-load/x.ts", "../ports/clock/index.js"],
     ],
   ],
   [
@@ -475,7 +499,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["fails", "src/modules/x.ts", "../gateway/index.js"],
       ["fails", "src/modules/x.ts", "../agent-device/index.js"],
       ["fails", "src/modules/x.ts", "../bus/index.js"],
-      ["passes", "src/modules/x.ts", "../ports/index.js"],
+      ["passes", "src/modules/x.ts", "../ports/clock/index.js"],
       ["passes", "src/modules/x.ts", "../contract/index.js"],
       ["passes", "src/modules/x.ts", "../core/index.js"],
     ],
@@ -502,6 +526,10 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/daemon/main.ts", "../module-registry/index.js"],
       ["fails", "src/daemon/main.ts", "../modules/host.js"],
     ],
+  ],
+  [
+    "fails a ports file importing another family's file past its index",
+    [["fails", "src/ports/tcp/x.ts", "../process/node-process-runner.js"]],
   ],
 ];
 
@@ -683,7 +711,7 @@ describe("src/auth imports little", () => {
     const dir = join(scratch, `auth-little-${counter++}`);
     const world: Record<string, string> = {
       "src/core/index.ts": "export const value = 1;\n",
-      "src/ports/index.ts": "export const port = 1;\n",
+      "src/ports/clock/index.ts": "export const port = 1;\n",
       "src/auth/index.ts": source,
     };
     for (const [path, contents] of Object.entries(world)) {
@@ -697,10 +725,10 @@ describe("src/auth imports little", () => {
       .map((v) => v.rule.name);
   }
 
-  it("dependency-cruiser fails a file in src/auth importing src/core/index.ts and passes one importing src/ports/index.ts", () => {
-    expect(authViolations('import { port } from "../ports/index.js";\nexport { port };\n')).toEqual(
-      [],
-    );
+  it("dependency-cruiser fails a file in src/auth importing src/core/index.ts and passes one importing src/ports/clock/index.ts", () => {
+    expect(
+      authViolations('import { port } from "../ports/clock/index.js";\nexport { port };\n'),
+    ).toEqual([]);
     expect(
       authViolations('import { value } from "../core/index.js";\nexport { value };\n'),
     ).toContain("auth-imports-little");
@@ -927,8 +955,7 @@ describe("the repo's known violations", () => {
 
   it("never grows past what the repo had when dependency-cruiser was adopted", () => {
     expect(read(".dependency-cruiser-known-violations.json").length).toBeLessThanOrEqual(24);
-    // why: two of the eight are the registry joining the existing daemon, http, agent-device cycle; they go when agent-device stops importing http.
-    expect(read(".dependency-cruiser-known-cycles.json").length).toBeLessThanOrEqual(8);
+    expect(read(".dependency-cruiser-known-cycles.json")).toEqual([]);
   });
 });
 

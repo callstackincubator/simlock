@@ -101,7 +101,7 @@ Output with `--show-secrets` holds working credentials. Do not paste it anywhere
 An operator token reads every setting of a worker, or of a gateway for its own, in one call:
 
 ```sh
-curl -H "Authorization: Bearer $SIMLOCK_ADMIN_TOKEN" http://127.0.0.1:4701/v1/settings
+curl -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" http://127.0.0.1:4701/v1/settings
 ```
 
 The answer is `{ rows, fileProblem?, consoleUrl }`. Each row has:
@@ -120,7 +120,7 @@ A secret (`gateway.token`, `gateway.headers`, `gateway.alerts.destinations`) has
 An operator token changes one or more settings in one write. The body maps dotted keys to values; a value replaces its key whole, and `null` removes the key so its default holds again:
 
 ```sh
-curl -X PATCH -H "Authorization: Bearer $SIMLOCK_ADMIN_TOKEN" -H "Content-Type: application/json" \
+curl -X PATCH -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" -H "Content-Type: application/json" \
   -d '{"idle.shutdownAfterMs": 1800000, "log.level": null}' http://127.0.0.1:4701/v1/settings
 ```
 
@@ -253,7 +253,7 @@ The leftover check looks only in `~/.simlock/devices/ios`, so simulators in a cu
 | A command fails with `Invalid config value for "<key>": ...`, exit 2 | You edited the file by hand with a wrong value. | Fix the key, or set it with `simlock config set`. |
 | The setting has no effect | The daemon was not restarted, or the key is unknown and ignored. | Restart the daemon. Look for `Unknown config key` in `simlock daemon logs`. |
 | `simlock doctor` shows `invalid-device-set` and iOS is off | The value is not exactly `simlock` or `default`; or `ios.simulator.headless` is `false` but `drivers.ios.deviceSet` is not `default`; or `default` is set together with `drivers.ios.deviceRoot`. | Fix the value, or remove one of the clashing keys. |
-| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | Set the key back, then follow [Switch the iOS device set](#switch-the-ios-device-set) from step 1. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
+| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | If the message says Simlock's own set holds them (you switched to `default`), leave the keys as they are and run `simlock nuke --delete-devices --platform ios`: it deletes the simulators and seeds in that set while iOS is off. Then restart the daemon. If it names Xcode's set or the sources set of `default` (you switched to `simlock`), set the key back, then follow [Switch the iOS device set](#switch-the-ios-device-set) from step 1. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
 | `FORBIDDEN` | `config` or `config get` ran from an agent session. | Run it on the worker as the user that runs the daemon. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-config).

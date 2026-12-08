@@ -8,8 +8,10 @@
  * Nothing here enforces `status.get`'s size bounds; the contract's `fitHostFacts` does, where the
  * daemon serves these.
  */
-import type { Clock, HostSystem, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { HostSystem } from "../ports/host/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import type { Driver, DriverToolVersion } from "./driver.js";
 import type { Platform } from "./domain.js";
 

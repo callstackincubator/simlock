@@ -5,15 +5,15 @@
 import type { z } from "zod";
 
 import {
-  OPERATIONS,
   RELAY_MAX_HEADERS,
   isRelayFramingHeader,
   relayHeaderPairs,
   relayHeadersSchema,
-} from "../contract/index.js";
+} from "../contract/relay/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
-import type { Logger } from "../ports/index.js";
-import { DispatchError } from "./dispatch.js";
+import type { Logger } from "../ports/logging/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { errorMessage } from "../shared/index.js";
 
 export type RelayTarget = (

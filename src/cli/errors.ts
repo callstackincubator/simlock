@@ -7,19 +7,19 @@ import { errorMessage } from "../shared/index.js";
 
 export { UsageError, withHelpHint } from "./usage-error.js";
 
-/** why: resolved on first use -- loading the ports barrel for its one error class at CLI start
+/** why: resolved on first use -- loading a ports family for its one error class at CLI start
  * is exactly what the lazy command tree exists to avoid. A name check picks the candidate;
  * `instanceof` against the real class proves it. */
 async function isSocketPathTooLong(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== "SocketPathTooLongError") return false;
-  const { SocketPathTooLongError } = await import("../ports/index.js");
+  const { SocketPathTooLongError } = await import("../ports/service/index.js");
   return error instanceof SocketPathTooLongError;
 }
 
 /** why: same lazy check as the socket path error above; `instanceof` proves what the name suggests. */
 async function isServiceFailed(error: unknown): Promise<boolean> {
   if (!(error instanceof Error) || error.name !== "ServiceFailedError") return false;
-  const { ServiceFailedError } = await import("../ports/index.js");
+  const { ServiceFailedError } = await import("../ports/service/index.js");
   return error instanceof ServiceFailedError;
 }
 
@@ -45,7 +45,7 @@ async function cliErrorCode(error: unknown): Promise<string> {
   if (await isServiceFailed(error)) return "SERVICE_FAILED";
   if (await isSetupError(error, "SetupRefusedError")) return "SETUP_REFUSED";
   if (await isSetupError(error, "SetupMcpFailedError")) return "SETUP_MCP_FAILED";
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   if (isSimlockError(error)) return error.code;
   return "INTERNAL";
 }
@@ -54,18 +54,18 @@ export async function errorExitCode(error: unknown): Promise<number> {
   if (error instanceof UsageError) return 2;
   if (await isSocketPathTooLong(error)) return 2;
   if (await isSetupError(error, "SetupRefusedError")) return 2;
-  const { ERROR_TABLE, isSimlockError } = await import("../contract/index.js");
+  const { ERROR_TABLE, isSimlockError } = await import("../contract/errors/index.js");
   if (isSimlockError(error)) return ERROR_TABLE[error.code].cliExitCode;
   return 1;
 }
 
 export async function asDaemonRefusal(error: unknown): Promise<unknown> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.kind !== "transport" ? error : undefined;
 }
 
 export async function asUsageIfRefused(error: unknown): Promise<unknown> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   if (
     isSimlockError(error) &&
     (error.code === "PASSTHROUGH_REFUSED" || error.code === "UNKNOWN_PASSTHROUGH_TOOL")

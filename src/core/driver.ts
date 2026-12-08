@@ -1,5 +1,6 @@
 import type { EventMap } from "../bus/index.js";
-import type { Filesystem, SqliteDatabase, SqliteSchemaOwner } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
 import type { RootRejectionReason } from "./device-root.js";
 import type { DeviceTcp } from "./device-tcp.js";
 import type { DeviceInputFactory } from "./input.js";
@@ -146,6 +147,8 @@ export interface ObservedMark {
 export interface ObservedDevice extends DriverDevice {
   readonly runState: ObservedRunState;
   readonly mark?: ObservedMark;
+  /** why: ADR 0103 §3: set by a sandboxed worker's driver for a running simulator, `false` only when its check ran and failed; a lease on such a device is lost. */
+  readonly sandboxed?: boolean;
 }
 
 export interface DriverReality {
@@ -286,7 +289,12 @@ export interface DriverSettleResult {
 }
 
 export interface Driver {
-  readonly rebootReadyBeforeGrant?: boolean;
+  /** why: a ready virtual device the driver cannot tell is still alive from its record (an Android emulator adb dropped) is confirmed with `makeReady` purpose `confirm` before it is granted. */
+  readonly confirmReadyBeforeGrant?: boolean;
+  /** why: a driver that can show a lease's label as its simulator's name offers this, so a warm device is named without a boot; it never rejects for a rename that fails. */
+  readonly nameForLease?:
+    | ((device: VirtualDriverDevice, label: string) => Promise<void>)
+    | undefined;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;
@@ -362,7 +370,8 @@ export interface Driver {
   makeReady(
     device: VirtualDriverDevice,
     options: {
-      readonly purpose: "prepare" | "recover";
+      /** why: `confirm` finds an already ready device still alive and starts no process; it fails when the device does not answer in time. */
+      readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
       /** why: the lease's label, given on a `prepare` boot made for a lease; a driver that can name its device by it does. */
@@ -394,6 +403,8 @@ export interface Driver {
     device: VirtualDriverDevice | PhysicalDriverDevice,
   ): Readonly<Record<string, string>>;
   virtualLeaseEnvironment(): Readonly<Record<string, string>>;
+  /** why: what agent-device's simulator daemon needs of the worker and no lease's grant may carry (the folder of the sandbox's `xcrun`); optional so a platform with none leaves it out. */
+  agentDeviceEnvironment?(): Readonly<Record<string, string>>;
   /** why: Android must reap the adb server it supervises by pid; nothing else can. */
   dispose?(): Promise<void>;
   /** why: Spelled `| undefined` so a driver that decides at construction can still say it has none. */
@@ -443,6 +454,7 @@ export interface PassthroughCommand {
 export interface PassthroughContext {
   readonly hasTerminal: boolean;
   readonly platform?: Platform;
+  readonly leaseFolder?: string;
 }
 
 /**
@@ -461,7 +473,29 @@ export class PassthroughRefusedError extends Error {
   }
 }
 
-type DriverRejectionEvent = "driver.root-rejected" | "driver.adb-server-rejected";
+type DriverRejectionEvent =
+  | "driver.root-rejected"
+  | "driver.adb-server-rejected"
+  | "driver.sandbox-rejected";
+
+export type SandboxRejectionReason =
+  | "not-apple-silicon"
+  | "unchecked-macos"
+  | "unchecked-xcode"
+  | "missing-files"
+  | "device-set";
+
+/** why: ADR 0103 §4: a sandboxed worker whose Mac, Xcode, build or device set the sandbox was not checked on serves no iOS, and says why; Android starts. */
+export class SandboxRejectedError extends Error {
+  constructor(
+    readonly reason: SandboxRejectionReason,
+    summary: string,
+    readonly platform: Platform = "ios",
+  ) {
+    super(summary);
+    this.name = "SandboxRejectedError";
+  }
+}
 
 export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-port";
 
@@ -470,7 +504,10 @@ export type AdbServerRejectionReason = "occupied" | "start-failed" | "invalid-po
  * documented vocabulary contains cannot reach `doctor` output or the bus: the whole value
  * of publishing these words is that a user who reads one can look it up.
  */
-export type DriverRejectionReason = RootRejectionReason | AdbServerRejectionReason;
+export type DriverRejectionReason =
+  | RootRejectionReason
+  | AdbServerRejectionReason
+  | SandboxRejectionReason;
 
 /**
  * why: The pairing is the point. The core forwards `payload` to the bus without reading it, so
@@ -506,7 +543,8 @@ interface DriverRefusal<Event extends DriverRejectionEvent> {
  */
 export type DriverRejection =
   | DriverRefusal<"driver.root-rejected">
-  | DriverRefusal<"driver.adb-server-rejected">;
+  | DriverRefusal<"driver.adb-server-rejected">
+  | DriverRefusal<"driver.sandbox-rejected">;
 
 export type ComponentReceipt = Readonly<Record<string, string>>;
 
@@ -730,7 +768,7 @@ export class BootTimeoutError extends Error {
   /** why: `reason` is the driver's own message for a boot that failed rather than ran out of time. */
   constructor(
     readonly deviceId: string,
-    reason?: string,
+    readonly reason?: string,
   ) {
     super(
       reason === undefined

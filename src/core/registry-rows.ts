@@ -1,4 +1,4 @@
-import type { SqliteDatabase, SqliteValue } from "../ports/index.js";
+import type { SqliteDatabase, SqliteValue } from "../ports/storage/index.js";
 import {
   type AbsentReason,
   DEVICE_CLASSES,

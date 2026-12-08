@@ -1,5 +1,6 @@
 import type { EventBus, EventMap } from "../bus/index.js";
-import type { Clock, IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import type { StateDatabase } from "../state/index.js";
 import type { ComponentReceipt, DeviceDataTable } from "./driver.js";
 import type { LeaseRequestLimits } from "./lease-request-store.js";

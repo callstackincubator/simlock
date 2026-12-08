@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeClock, JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { capacityDevice, capacityDevices, DriverCrashError } from "../core/index.js";
 import {
   request,
@@ -8,6 +9,7 @@ import {
   settle,
   seedShutdown,
 } from "./test-lease-acquisition.js";
+import { businessEvent } from "../test-support/events.js";
 
 function capturingLogger(): { readonly logger: Logger; readonly sink: MemoryLogSink } {
   const sink = new MemoryLogSink();
@@ -203,10 +205,11 @@ describe("LeaseAcquisitionCoordinator", () => {
       } finally {
         failedBoots += 1;
         if (failedBoots === 1) {
-          await harness.registry.transitionDevice(shutdown.id, "deleted", {
-            event: "device.deleted",
-            payload: { deviceId: shutdown.id, initiator: "test" },
-          });
+          await harness.registry.transitionDevice(
+            shutdown.id,
+            "deleted",
+            businessEvent("device.deleted", { deviceId: shutdown.id, initiator: "test" }),
+          );
         }
       }
     });
@@ -234,6 +237,7 @@ describe("LeaseAcquisitionCoordinator", () => {
         lifecycle: (lifecycle) => ({
           bootForLease: (device, claim) => lifecycle.bootForLease(device, claim),
           rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+          nameForLease: (...args) => lifecycle.nameForLease(...args),
           dispose: (...args) => lifecycle.dispose(...args),
           shutdown: (...args) => lifecycle.shutdown(...args),
           destroy: () => Promise.reject(new DriverCrashError("simulator would not delete")),
@@ -265,6 +269,7 @@ describe("LeaseAcquisitionCoordinator", () => {
       lifecycle: (lifecycle, { capacity, claims, registry }) => ({
         bootForLease: (device, claim) => lifecycle.bootForLease(device, claim),
         rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+        nameForLease: (...args) => lifecycle.nameForLease(...args),
         dispose: (...args) => lifecycle.dispose(...args),
         shutdown: (...args) => lifecycle.shutdown(...args),
         destroy: (device, initiator, operation, claim) => {

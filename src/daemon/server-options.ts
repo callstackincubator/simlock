@@ -24,12 +24,11 @@ import {
   type LeaseCommands,
   type QueueControl,
 } from "../leasing/index.js";
-import { type Clock, type Logger, type ProcessRunner } from "../ports/index.js";
-import {
-  type ProtocolRange,
-  type StatusLoad,
-  type StatusMemoryPressure,
-} from "../contract/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import { type StatusLoad, type StatusMemoryPressure } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { type ConnectionHost } from "./connection-host.js";
 import {
   type Auth,
@@ -37,8 +36,8 @@ import {
   type SessionRoleResolver,
   type TokenOperations,
 } from "../auth/index.js";
-import { Dispatcher, type ContractDispatcher, type DispatcherOptions } from "./dispatcher.js";
-import { type OwnerRoutedFacts } from "./owner-routed-facts.js";
+import { Dispatcher, type DispatcherOptions } from "./dispatcher.js";
+import type { ContractDispatcher, OwnerRoutedFacts } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { type RelayTargets, type TwoWayRelayTargets } from "./relay.js";
 import { type Settings } from "./settings.js";

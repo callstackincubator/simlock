@@ -9,10 +9,10 @@ import {
   CATALOG_LIST_LIMITS,
   deviceClassSchema,
   INSTALL_LIST_LIMIT,
-  OPERATIONS,
   type DeviceClass,
   type Platform,
 } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import type { FleetLeaseIndex } from "./lease-index.js";
 import type { WorkerView } from "./worker-registry.js";
 

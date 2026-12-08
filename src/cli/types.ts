@@ -4,24 +4,22 @@ import type { SimlockAdminClient } from "../admin/index.js";
 import type { EventEnvelope } from "../bus/index.js";
 import type { PassthroughCommand } from "../client/index.js";
 import type { RunTool } from "../instructions/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
-  Clock,
   DaemonFlag,
   DaemonHome,
   DaemonLauncher,
-  Filesystem,
-  HttpJsonClient,
-  HttpStreamClient,
-  IpcConnector,
-  ParentWatch,
-  ProcessRunner,
   ServiceDefinition,
   ServiceManager,
-  SystemStats,
-  TcpListenerFactory,
-  TcpStreamConnector,
-  WebSocketClientConnector,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
+import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
+import type { IpcConnector } from "../ports/link/index.js";
+import type { ParentWatch } from "../ports/supervision/index.js";
+import type { ProcessRunner } from "../ports/process/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 
 export interface Signals {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -37,6 +35,7 @@ export interface Output {
  * this one is named for what the CLI holds rather than shared, which would couple the two. */
 export type McpStdioLauncher = (options: {
   readonly daemonFlag: DaemonFlag;
+  readonly requesterId: string;
   readonly remote?: {
     readonly url: string;
     readonly token: string;
@@ -82,6 +81,8 @@ export interface CliEnvironment {
   readonly configPath: string;
   readonly daemonHome: DaemonHome;
   readonly requesterId: string;
+  /** why: the MCP server's requester differs from the CLI's own in the fallback it takes when no agent names itself. */
+  readonly mcpRequesterId: string;
   /** why: with no `SIMLOCK_AGENT_ID` and no agent session the requester is this process, which no later command of a shell can name. */
   readonly requesterIsProcess?: boolean;
   readonly homeDirectory: string;
@@ -130,6 +131,8 @@ export interface CliEnvironment {
   readonly stdout: Output;
   /** why: `simlock files get` prints a binary file as it is, which a string sink would re-encode. */
   readonly stdoutBytes: (bytes: Uint8Array) => unknown;
+  /** why: a remote `simlock adb` writes the command's stderr as the bytes it wrote, as a local passthrough does. */
+  readonly stderrBytes: (bytes: Uint8Array) => unknown;
   readonly confirm?: ((question: string) => Promise<boolean>) | undefined;
   readonly runPassthrough?: (command: PassthroughCommand) => Promise<number>;
   /** why: `simlock tunnel` reaches a worker or gateway over HTTP and WebSocket, not the daemon's socket; each port loads its adapter on first use. */

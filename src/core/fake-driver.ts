@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type {
   DeviceClass,
   DeviceMode,
@@ -53,6 +53,7 @@ export type FakeDriverOperation =
   | "installComponent"
   | "provision"
   | "makeReady"
+  | "nameForLease"
   | "reclaim"
   | "shutdown"
   | "destroy"
@@ -116,6 +117,7 @@ export interface FakeDriverOptions {
   readonly modelDetails?: DriverCatalogEntry["modelDetails"];
   readonly latencyMs?: Partial<Record<FakeDriverOperation, number>>;
   readonly leaseEnvironment?: Readonly<Record<string, string>>;
+  readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** why: absent by default, so two fakes in one catalog do not both answer to the same tool. */
   readonly passthroughTools?: readonly string[];
   readonly screenCapture?: ScreenCapture;
@@ -190,6 +192,7 @@ export class FakeDriver implements Driver {
   readonly #modelDetails: FakeDriverOptions["modelDetails"];
   readonly #latencyMs: FakeDriverOptions["latencyMs"];
   readonly #leaseEnvironment: Readonly<Record<string, string>>;
+  readonly #agentDeviceEnvironment: Readonly<Record<string, string>>;
   readonly passthroughTools: readonly string[] | undefined;
   readonly screenCapture: ScreenCapture | undefined;
   readonly input: DeviceInputFactory | undefined;
@@ -234,6 +237,7 @@ export class FakeDriver implements Driver {
     this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
     this.#leaseEnvironment = options.leaseEnvironment ?? {};
+    this.#agentDeviceEnvironment = options.agentDeviceEnvironment ?? {};
     this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
     this.passthroughTools = options.passthroughTools;
     this.screenCapture = options.screenCapture;
@@ -245,6 +249,21 @@ export class FakeDriver implements Driver {
     this.#scriptedPhysicalDevices = options.physicalDevices;
     this.#install = options;
     this.#receipts = preinstalledReceipts(this.#availableOsVersions);
+  }
+
+  /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
+  get confirmReadyBeforeGrant(): boolean {
+    return this.platform === "android";
+  }
+
+  /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by the lifecycle.
+  get nameForLease(): Driver["nameForLease"] {
+    if (this.platform !== "ios") return undefined;
+    return async (device, label) => {
+      await this.#beforeCall("nameForLease", device, label);
+    };
   }
 
   get componentFootprint(): { readonly path: string; readonly bytes: number } {
@@ -527,7 +546,7 @@ export class FakeDriver implements Driver {
   async makeReady(
     device: DriverDevice,
     options: {
-      readonly purpose: "prepare" | "recover";
+      readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
       readonly label?: string;
@@ -557,7 +576,10 @@ export class FakeDriver implements Driver {
     };
   }
 
-  #reportedMode(options: { readonly purpose: "prepare" | "recover"; readonly mode: DeviceMode }): {
+  #reportedMode(options: {
+    readonly purpose: "prepare" | "recover" | "confirm";
+    readonly mode: DeviceMode;
+  }): {
     readonly mode?: DeviceMode;
   } {
     if (this.#mode !== undefined) return { mode: this.#mode };
@@ -738,6 +760,11 @@ export class FakeDriver implements Driver {
 
   virtualLeaseEnvironment(): Readonly<Record<string, string>> {
     return this.#leaseEnvironment;
+  }
+
+  // fallow-ignore-next-line unused-class-member -- reached through the Driver interface by the worker composition.
+  agentDeviceEnvironment(): Readonly<Record<string, string>> {
+    return this.#agentDeviceEnvironment;
   }
 
   // why: both real drivers name a phone in its lease's environment, and give it none of a virtual device's.

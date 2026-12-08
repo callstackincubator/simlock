@@ -1,14 +1,11 @@
 import { join } from "node:path";
 
-import type {
-  Clock,
-  Filesystem,
-  IdGenerator,
-  SqliteDatabase,
-  KeySetFetcher,
-  Logger,
-  TokenSecrets,
-} from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { IdGenerator, TokenSecrets } from "../ports/ids/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
+import type { KeySetFetcher } from "../ports/keys/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { Role } from "../contract/index.js";
 import type { Identity } from "./identity.js";
 import { AuthError, type AuthConfig, type AuthStrategyDefinition } from "./strategy.js";
@@ -119,7 +116,10 @@ export function createAuthFrom(
     resolveHelloRole: async (hello) => {
       if (hello.credential === undefined) return "agent";
       const record = await store.verify(hello.credential);
-      if (record?.role === "operator" && !isExpired(record, options.clock.now())) return "admin";
+      if (record !== undefined && !isExpired(record, options.clock.now())) {
+        if (record.role === "operator") return "admin";
+        if (record.role === "viewer") return "viewer";
+      }
       if (adminSecret.verify(hello.credential)) return "admin";
       throw new AdminAuthenticationFailedError();
     },

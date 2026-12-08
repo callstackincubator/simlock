@@ -2,7 +2,8 @@ import { join } from "node:path/posix";
 
 import { describe, expect, it } from "vitest";
 
-import { MemoryFilesystem, ScriptedProcessRunner } from "../ports/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 
 const ok = (stdout: string) => ({ code: 0, stderr: "", stdout });

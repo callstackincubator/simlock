@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { Doctor } from "./doctor.js";
 import { DriverCatalog } from "./driver-catalog.js";
@@ -10,6 +10,7 @@ import { type Registry } from "./registry.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import { loadTestRegistry } from "./testing.js";
 import { config, readyDevice, sequence } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 async function shutdownDevice(
   registry: Registry,
@@ -20,10 +21,11 @@ async function shutdownDevice(
   const device = registry.snapshot.devices.find(
     (candidate) => candidate.driverDeviceId === driverDeviceId,
   )!;
-  await registry.transitionDevice(device.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: device.id, initiator: "test" },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+  );
   return registry.snapshot.devices.find((candidate) => candidate.id === device.id)!;
 }
 
@@ -448,10 +450,11 @@ describe("Doctor", () => {
       provisionDuration: 0,
       spec: { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" },
     });
-    await registry.transitionDevice(spent.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: spent.id },
-    });
+    await registry.transitionDevice(
+      spent.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: spent.id }),
+    );
     const lease = await registry.createLease({
       deviceId: spent.id,
       ownerId: "gone",

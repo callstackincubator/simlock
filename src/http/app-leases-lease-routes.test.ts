@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
 import { tokenIdentity } from "../auth/testing.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   agentAuth,
   type App,
@@ -13,6 +13,7 @@ import {
   settle,
 } from "./test-app.js";
 import { makeDevice, makeGrant, makeLease, waitForDispatch } from "./test-fakes.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("lease routes", () => {
   it("GET /v1/leases/:id returns the acquisition-shaped lease object", async () => {
@@ -184,12 +185,23 @@ describe("lease routes", () => {
 
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -234,7 +246,13 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -498,12 +516,17 @@ describe("lease routes", () => {
     await Promise.resolve();
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     eventBus.emit(
       "lease.expired",
-      { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" },
+      eventPayload("lease.expired", { deviceId: "dev_1", leaseId: "lse_1", ownerId: "tok_agent" }),
       "test",
     );
     const frames = await framesPromise;
@@ -535,7 +558,12 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.crash-detected",
-      { deviceId: "dev_1", leaseId: "lse_1", observed: "x", platform: "ios" },
+      eventPayload("device.crash-detected", {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        observed: "x",
+        platform: "ios",
+      }),
       "test",
     );
     registry.leases = [
@@ -543,7 +571,13 @@ describe("lease routes", () => {
     ];
     eventBus.emit(
       "device.recovered",
-      { attempts: 1, deviceId: "dev_1", duration: 500, leaseId: "lse_1", platform: "ios" },
+      eventPayload("device.recovered", {
+        attempts: 1,
+        deviceId: "dev_1",
+        duration: 500,
+        leaseId: "lse_1",
+        platform: "ios",
+      }),
       "test",
     );
 
@@ -559,18 +593,23 @@ describe("lease routes", () => {
     });
     eventBus.emit(
       "lease.released",
-      {
+      eventPayload("lease.released", {
         deviceId: "dev_2",
         grantedAt: 2_000,
         leaseId: "lse_1",
         ownerId: "tok_agent",
         reason: "killed",
-      },
+      }),
       "test",
     );
     eventBus.emit(
       "lease.expired",
-      { deviceId: "dev_1", grantedAt: 1_000, leaseId: "lse_1", ownerId: "tok_agent" },
+      eventPayload("lease.expired", {
+        deviceId: "dev_1",
+        grantedAt: 1_000,
+        leaseId: "lse_1",
+        ownerId: "tok_agent",
+      }),
       "test",
     );
     // why: a notice the stream wrongly drops would leave `readSseFrames` waiting; the race turns that into the assertion below.
@@ -628,6 +667,40 @@ describe("lease routes", () => {
         { chunk: "two", stream: "stderr" },
         { exitCode: 5 },
       ]);
+    });
+
+    it("streams base64 chunks marked encoding base64 for output bytes, text chunks otherwise", async () => {
+      const streamed = async (body: Record<string, unknown>, chunk: string | Uint8Array) => {
+        const { app, dispatcher } = buildHarness();
+        const responsePromise = postExec(app, { args: ["list"], tool: "simctl", ...body });
+        const call = await waitForDispatch(dispatcher, "device.exec");
+        call.session.onStarted?.();
+        const response = await responsePromise;
+        const framesPromise = readSseFrames(response, 2);
+        call.session.onOutput?.("stdout", chunk);
+        call.resolve({ exitCode: 0 });
+        const frames = await framesPromise;
+        return { frames, input: call.input };
+      };
+
+      const bytes = await streamed({ output: "bytes" }, new Uint8Array([0xff]));
+      expect(bytes.input).toEqual({
+        args: ["list"],
+        leaseId: "lse_1",
+        output: "bytes",
+        tool: "simctl",
+      });
+      expect(bytes.frames.map((frame) => frame.data)).toEqual([
+        { chunk: "/w==", encoding: "base64", stream: "stdout" },
+        { exitCode: 0 },
+      ]);
+      for (const body of [{}, { output: null }, { output: "text" }]) {
+        const text = await streamed(body, "ok");
+        expect(text.frames[0]?.data, JSON.stringify(body)).toStrictEqual({
+          chunk: "ok",
+          stream: "stdout",
+        });
+      }
     });
 
     it("answers a failure that lands before any output with its own status, not a stream", async () => {
@@ -748,6 +821,7 @@ describe("lease routes", () => {
         { args: [] },
         { args: "list", tool: "simctl" },
         { args: [], tool: "simctl", unexpected: true },
+        { args: [], output: "binary", tool: "simctl" },
         { args: [], requesterId: "a\u001b[2Jb", tool: "simctl" },
         { args: [], requesterId: "x".repeat(257), tool: "simctl" },
         { args: [], stdin: "A".repeat(8_388_609), tool: "simctl" },

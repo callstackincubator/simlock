@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { FakeParentWatch } from "../ports/index.js";
-import { SimlockError } from "../contract/index.js";
-import type { LeaseGrant } from "../simlock-client/client.js";
+import { FakeParentWatch } from "../ports/supervision/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import type { ExecInput, ExecOptions, LeaseGrant } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import { EMPTY_STATUS, detachedGrant, fakeClient, outputCapture } from "./test-index.js";
 
@@ -53,11 +53,20 @@ describe("CLI: exit codes", () => {
               fakeClient({
                 getStatus: () => Promise.resolve(gatewayStatus),
                 listLeases: () => Promise.resolve({ leases: [ownLease] }),
-                exec: (input, options) => {
+                exec: (input: ExecInput, options?: ExecOptions<string | Uint8Array>) => {
                   seen.push(input);
-                  options?.onOutput?.({ chunk: "ro.build", stream: "stdout" });
-                  options?.onOutput?.({ chunk: "a warning\n", stream: "stderr" });
-                  options?.onOutput?.({ chunk: ".version=15\n", stream: "stdout" });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode("ro.build"),
+                    stream: "stdout",
+                  });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode("a warning\n"),
+                    stream: "stderr",
+                  });
+                  options?.onOutput?.({
+                    chunk: new TextEncoder().encode(".version=15\n"),
+                    stream: "stdout",
+                  });
                   return Promise.resolve({ exitCode: 9 });
                 },
               }),
@@ -78,6 +87,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "getprop"],
           leaseId: "lse_mine",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },
@@ -202,6 +212,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "getprop"],
           leaseId: "lse_named",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },
@@ -217,22 +228,27 @@ describe("CLI: exit codes", () => {
         {
           argv: ["adb", "shell", "cat"],
           readable: false,
-          expected: { args: ["shell", "cat"], stdin: "", tool: "adb" },
+          expected: { args: ["shell", "cat"], output: "bytes", stdin: "", tool: "adb" },
         },
         {
           argv: ["simctl", "list"],
           readable: false,
-          expected: { args: ["list"], stdin: "", tool: "simctl" },
+          expected: { args: ["list"], output: "bytes", stdin: "", tool: "simctl" },
         },
         {
           argv: ["adb", "--stdin", "shell", "cat"],
           readable: true,
-          expected: { args: ["shell", "cat"], stdin: "piped payload\n", tool: "adb" },
+          expected: {
+            args: ["shell", "cat"],
+            output: "bytes",
+            stdin: "piped payload\n",
+            tool: "adb",
+          },
         },
         {
           argv: ["simctl", "--stdin", "list"],
           readable: true,
-          expected: { args: ["list"], stdin: "piped payload\n", tool: "simctl" },
+          expected: { args: ["list"], output: "bytes", stdin: "piped payload\n", tool: "simctl" },
         },
       ];
 
@@ -286,7 +302,9 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["devices"], leaseId: "lse_mine", stdin: "", tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["devices"], leaseId: "lse_mine", output: "bytes", stdin: "", tool: "adb" },
+      ]);
     });
 
     it("spawns locally against a worker, accepting and ignoring --lease", async () => {
@@ -374,7 +392,14 @@ describe("CLI: exit codes", () => {
         ),
       ).resolves.toBe(0);
       expect(seen).toEqual([
-        { args: [], leaseId: "lse_only", requesterId: "test-requester", stdin: "", tool: "adb" },
+        {
+          args: [],
+          leaseId: "lse_only",
+          requesterId: "test-requester",
+          output: "bytes",
+          stdin: "",
+          tool: "adb",
+        },
       ]);
 
       const missingValue = outputCapture();
@@ -463,22 +488,34 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["devices"], leaseId: "lse_owned", stdin: "", tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["devices"], leaseId: "lse_owned", output: "bytes", stdin: "", tool: "adb" },
+      ]);
     });
 
     it("takes --stdin before or after --lease, and passes it to the tool after the tool's first argument", async () => {
       const cases = [
         {
           argv: ["adb", "--stdin", "--lease", "lse_named", "shell", "cat"],
-          expected: { args: ["shell", "cat"], leaseId: "lse_named", stdin: "sent" },
+          expected: {
+            args: ["shell", "cat"],
+            leaseId: "lse_named",
+            output: "bytes",
+            stdin: "sent",
+          },
         },
         {
           argv: ["adb", "--lease", "lse_named", "--stdin", "shell", "cat"],
-          expected: { args: ["shell", "cat"], leaseId: "lse_named", stdin: "sent" },
+          expected: {
+            args: ["shell", "cat"],
+            leaseId: "lse_named",
+            output: "bytes",
+            stdin: "sent",
+          },
         },
         {
           argv: ["adb", "shell", "--stdin"],
-          expected: { args: ["shell", "--stdin"], leaseId: "lse_mine", stdin: "" },
+          expected: { args: ["shell", "--stdin"], leaseId: "lse_mine", output: "bytes", stdin: "" },
         },
       ];
 
@@ -567,6 +604,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "input", "text", "--lease"],
           leaseId: "lse_mine",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },

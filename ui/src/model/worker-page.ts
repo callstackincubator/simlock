@@ -12,7 +12,7 @@ import {
 import { agentKind, type AgentKind, shortHolder } from "./holder";
 import { formatBusyPercent, formatBytes, formatCores, loadGauges } from "./load";
 import { levelOf } from "./load-thresholds";
-import { holderOf, platformName, stateEnteredAt } from "../../../src/contract/inbox";
+import { holderOf, platformName, stateEnteredAt } from "../../../src/contract/inbox/index";
 import { leasePath, type TokenRecord } from "./leases";
 import { devicePath } from "./paths";
 import { formatAgo, formatDuration } from "./time";

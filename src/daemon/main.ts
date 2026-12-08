@@ -35,53 +35,50 @@ import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
+import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
+import { type Clock, SystemClock } from "../ports/clock/index.js";
+import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  CryptoIdGenerator,
-  CryptoTokenSecrets,
-  JsonLinesLogger,
-  NodeFileLogSink,
-  type Clock,
-  type Filesystem,
   type HostInfo,
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  NodeFilesystem,
   PowerShellDirectoryAccessReader,
   type DirectoryAccessReader,
+  NodeHostInfo,
+  readPackageVersion,
+  type WorkerLockHandle,
+} from "../ports/host/index.js";
+import {
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
   filterSqliteExperimentalWarning,
   NodeSqliteOpener,
-  NodeHostInfo,
-  NodeIpcTransport,
-  NodeProcessRunner,
+  type SqliteSchemaOwner,
+} from "../ports/storage/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
+import {
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
   type NpmCli,
-  NodeProcessSupervisor,
-  NodeSystemStats,
-  NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
-  readPackageVersion,
   resolveSimlockHome,
-  NodeKeySetFetcher,
-  SystemClock,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  FetchWebhookPoster,
-  type WebhookPoster,
-  type WorkerLockHandle,
-  type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
+import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
+import { NodeTcpProbe, type TcpProbe } from "../ports/tcp/index.js";
+import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
   StateDrainStore,
@@ -101,7 +98,7 @@ import {
   createUpgradeRouter,
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
-} from "../ports/uplink-websocket.js";
+} from "../ports/ws-uplink/index.js";
 import { classifyError } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { driverConfigEntries } from "../driver-registry/index.js";
@@ -219,7 +216,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
@@ -473,6 +471,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
     retentionMs: config.gateway.disconnectedRetentionMs,
+    uplinkSession: gatewayUplinkSession,
     uplinks,
   } satisfies GatewayServiceOptions);
 
@@ -513,6 +512,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   const gatewayRelay = new GatewayRelay({
     clock,
     directory: gatewayService,
+    uplinkSession: gatewayUplinkSession,
     ...(config.http.proxyAuth === undefined
       ? {}
       : { proxyAuthHeader: config.http.proxyAuth.header }),
@@ -550,7 +550,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner: options.processRunner,
+        })
       : options.hostLoadProbe;
   const hostLoad =
     hostLoadProbe === null
@@ -687,6 +691,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -699,7 +704,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

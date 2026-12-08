@@ -9,7 +9,8 @@ import {
   HostFactsReader,
   SerializedDecision,
 } from "../core/index.js";
-import { FakeClock, MemoryFilesystem } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { DispatcherOptions } from "./dispatcher.js";
 import { Dispatcher } from "./dispatcher.js";
 import {

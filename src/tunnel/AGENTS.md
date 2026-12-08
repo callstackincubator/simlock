@@ -8,7 +8,7 @@ Boundaries:
 
 - The module imports nothing from http, gateway, drivers, daemon or leasing; `ctx.deviceTcp` is the only door to a device. No dependency rule holds this.
 - The module never checks an owner; the HTTP layer does. The worker's own registry decides whether the lease and its device still exist.
-- Tags, limits and the refusal close code come from `src/contract/tunnel-frames.ts`, which the caller's side shares.
+- Tags, limits and the refusal close code come from `src/contract/tunnel-frames/tunnel-frames.ts`, which the caller's side shares.
 
 A session:
 

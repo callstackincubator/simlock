@@ -1,11 +1,11 @@
-import { isSimlockError } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
 import { BaselineMismatchError, BaselineStaleError, UnknownBaselineError } from "../core/index.js";
 import {
   LeaseIdTakenError,
   ModeUnavailableError,
   PhysicalCapabilityMissingError,
 } from "../leasing/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 
 /** why: the refusals of a `lease.request` that carry their own details on the wire, in one place so the dispatcher's catch stays short. */
 export function leaseRequestRefusal(error: unknown): DispatchError | undefined {

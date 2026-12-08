@@ -1,4 +1,4 @@
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import {
   BaselineInUseError,
   BaselineSaveFailedError,
@@ -8,7 +8,7 @@ import {
   UnknownLeaseError,
   type ComponentInstallerProgress,
 } from "../core/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { describeEnrollmentError } from "./dispatcher-devices.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 

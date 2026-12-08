@@ -2,13 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createConnectionPair,
-  FakeClock,
   UplinkError,
   type IpcConnection,
   type UplinkConnector,
   type UplinkDialOptions,
   type UplinkTransportConnection,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 
 class ScriptedConnector implements UplinkConnector {

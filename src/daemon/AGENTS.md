@@ -8,7 +8,7 @@ Flows: [startup](../../docs/internal/flows/startup.md), [device.exec](../../docs
 Dispatch:
 
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
-- Handlers never see raw input and never check roles: `runDispatch` (`dispatch.ts`) does both first.
+- Handlers never see raw input and never check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
 - On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.
@@ -17,7 +17,7 @@ Start and stop:
 
 - The socket claim comes before any write to `admin.token` and before converge. A daemon that lost the claim never touches `admin.token`.
 - `admin.token` is removed on stop before the endpoint is released, so an old shutdown cannot remove a replacement's credential.
-- A worker with real drivers takes the worker lock (`ports/worker-lock.ts`) before `discoverDrivers`, makes sure it holds it after the socket claim, and releases it after the drivers are disposed and on a failed start; substituted drivers and gateways never take it.
+- A worker with real drivers takes the worker lock (`ports/host/worker-lock.ts`) before `discoverDrivers`, makes sure it holds it after the socket claim, and releases it after the drivers are disposed and on a failed start; substituted drivers and gateways never take it.
 - On a worker, no request but `hello`, `status.get`, `daemon.stop` and `daemon.update` with `query` runs before converge ends. A gateway's dispatcher never parks.
 - `daemon.stop` is handled by the server, before the version and stopping gates. `daemon.update` skips only the version gate.
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.
@@ -35,7 +35,7 @@ Connections:
 - `token.revoke` closes the token's open sessions (`closeSessionsForToken`, 4003) on a worker and a gateway; a session's principal is its token id. The leases go on.
 - No protocol overlap leaves the connection open: every request but `daemon.stop` and `daemon.update` gets `PROTOCOL_VERSION_UNSUPPORTED`.
 - A closed connection silences its pushes and ends a passthrough's hold (below); the request, the lease and a running command go on.
-- A `driver.passthrough` with a `requesterId` holds that requester's leases under the connection's principal in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2); a closed connection releases the hold and nothing else.
+- A `driver.passthrough` with a `requesterId` holds every lease of that requester id in use until its connection closes (`DispatchSession.connectionClosed`, ADR 0094 §2); a closed connection releases the hold and nothing else.
 - `lease-lost` skips the connection that asked for that release.
 
 Settings (ADR 0099):
@@ -64,4 +64,4 @@ Cooperative identity, not a hostile-process boundary.
 - Every socket peer is the same OS user; file modes are the real boundary. An existing data directory is never chmod'ed; the daemon warns when group or others can reach it. On Windows no directory guards the pipe: see [ports](../ports/AGENTS.md).
 - A `hello.principal` is a claim. Ownership checks stop accidents, not attacks.
 - A worker that joins a fleet grants its gateway `admin` over itself, and must not be able to crash, stall or corrupt it: see [gateway](../gateway/AGENTS.md#rules).
-- An `agent` token is shell access to the worker: `device.exec` runs host tools as the daemon's user, with only the keys `execBaseEnvironment` (`exec-env.ts`) keeps plus the command's own.
+- An `agent` token is shell access to the worker: `device.exec` runs host tools as the daemon's user, with only the keys `execBaseEnvironment` (`exec-env.ts`) keeps plus the command's own. A sandboxed iOS worker (ADR 0103) boxes in the simulator an app runs in, not the token: it stays shell access through other tools.

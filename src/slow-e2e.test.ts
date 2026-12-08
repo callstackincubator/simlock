@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { defaultWorkerLockPath } from "./ports/index.js";
+import { defaultWorkerLockPath } from "./ports/host/index.js";
 import { fakeCommandEnv, scriptCommand, writeFakeCommand } from "./test-support/fake-command.js";
 // @ts-expect-error why: a plain script with no types
 import { parseLog } from "../.agents/scripts/slow-lane-log.mjs";

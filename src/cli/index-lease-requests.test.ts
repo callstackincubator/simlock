@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { waitingRequestSchema } from "../contract/index.js";
 import type { DeviceRecoveredPush, DeviceUnhealthyPush } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
@@ -126,9 +124,10 @@ describe("CLI: token operations go through the daemon", () => {
     });
     const environment = outputCapture().environmentWith({ connectAdmin: async () => client });
     await runCli(["token", "create", "--role", "operator"], environment);
+    await runCli(["token", "create", "--role", "viewer", "--label", "dashboard"], environment);
     await runCli(["token", "list"], environment);
     await runCli(["token", "revoke", "tok_1"], environment);
-    expect(calls).toEqual(["create", "list", "revoke"]);
+    expect(calls).toEqual(["create", "create", "list", "revoke"]);
   });
 });
 

@@ -8,14 +8,14 @@ import {
   unsupportedEmulatorPortMessage,
   type VirtualDriverDevice,
 } from "../../core/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 import type {
-  Clock,
-  ProcessResult,
   TcpListener,
   TcpListenerFactory,
   TcpStream,
   TcpStreamConnector,
-} from "../../ports/index.js";
+} from "../../ports/tcp/index.js";
 import { errorMessage } from "../../shared/index.js";
 
 // why: the worker keeps these loopback ports for tunnels, so a rule into them is Simlock's own and a sweep may remove it.

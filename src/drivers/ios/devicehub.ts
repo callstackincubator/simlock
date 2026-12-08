@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import type { DriverAdvisory } from "../../core/index.js";
-import type { Clock, Filesystem, Logger, ProcessRunner } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
 
 import { runCommand } from "./command-run.js";
 

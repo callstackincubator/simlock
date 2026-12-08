@@ -1,6 +1,6 @@
 import { afterEach, expect, it, describe } from "vitest";
 import { DriverCrashError } from "../../core/index.js";
-import { ScriptedProcessRunner } from "../../ports/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { deviceRoot, sourcesSetPath } from "./test-slim.js";
 import {
   Image,

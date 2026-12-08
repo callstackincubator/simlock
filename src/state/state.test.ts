@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ProbeSqliteOpener } from "../history/testing.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  NodeFilesystem,
   NodeSqliteOpener,
-  NoopLogger,
   type SqliteOpener,
   type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase, STATE_DB_NAME } from "./index.js";
 import { removeDirectory } from "../test-support/remove-directory.js";
 

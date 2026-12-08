@@ -1,4 +1,5 @@
-import { OPERATIONS, SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import type { SimlockWire } from "./wire.js";
 import type { RelayClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
 import { toSimlockError } from "./client-errors.js";

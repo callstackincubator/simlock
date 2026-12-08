@@ -1,7 +1,10 @@
 import type { EventBus } from "../bus/index.js";
 import type { AlertDestination } from "../core/index.js";
 import { ALERT_EVENTS } from "../core/index.js";
-import type { Clock, IdGenerator, Logger, WebhookPoster } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { WebhookPoster } from "../ports/http/index.js";
 import { DestinationQueue } from "./queue.js";
 import { type AlertTestResult, sendTest } from "./sample.js";
 

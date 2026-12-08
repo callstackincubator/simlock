@@ -227,7 +227,7 @@ describe("lease-end participants (#469)", () => {
     [
       "nuke",
       (harness: Harness) => harness.engine.nuke(false),
-      { releasedLeaseIds: [], removedBaselines: [] },
+      { releasedLeaseIds: [], removedBaselines: [], deletedSeeds: [] },
     ],
     ["settle()", (harness: Harness) => harness.engine.settle(), undefined],
   ] as const)(

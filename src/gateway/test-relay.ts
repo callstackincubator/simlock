@@ -1,12 +1,14 @@
 import { expect, vi } from "vitest";
 import { LinkChannelError } from "../link/index.js";
 import type { LinkChannel, LinkChannelErrorReason, LinkConnection } from "../link/index.js";
-import { FakeClock, type Clock } from "../ports/index.js";
+import { FakeClock, type Clock } from "../ports/clock/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import { completeHello, ScriptedConnection } from "../simlock-client/test-support.js";
 import type { SentFrame } from "../simlock-client/test-support.js";
 import type { WorkerDirectory } from "./fleet-ports.js";
 import { GatewayRelay, type TwoWayRelay } from "./index.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { errorMessage } from "../shared/index.js";
 
@@ -89,6 +91,10 @@ export class FakeChannel implements LinkChannel {
     this.#writeController.error(new LinkChannelError("stopped"));
   }
 
+  failWritableWith(error: Error): void {
+    this.#writeController.error(error);
+  }
+
   failWritable(reason: LinkChannelErrorReason): void {
     this.#writeController.error(new LinkChannelError(reason));
   }
@@ -123,6 +129,8 @@ export async function setup(
     readonly idleMs?: number;
     readonly clock?: Clock;
     readonly proxyAuthHeader?: string;
+    /** why: a test that scripts how the host reads a channel error hands in its own session. */
+    readonly uplinkSession?: Pick<GatewayUplinkSession, "channelErrorReason">;
   } = {},
 ) {
   const connection = new FakeLink();
@@ -141,6 +149,7 @@ export async function setup(
     connection,
     relay: new GatewayRelay({
       directory,
+      uplinkSession: options.uplinkSession ?? gatewayUplinkSession,
       ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
       ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
       ...(options.clock === undefined ? {} : { clock: options.clock }),
@@ -195,9 +204,15 @@ export async function openedChannel(connection: FakeLink): Promise<FakeChannel> 
   return connection.channels[0] as FakeChannel;
 }
 
-export async function openTwoWay(signal?: AbortSignal) {
+export async function openTwoWay(
+  signal?: AbortSignal,
+  uplinkSession?: Pick<GatewayUplinkSession, "channelErrorReason">,
+) {
   const clock = new FakeClock();
-  const { connection, relay } = await setup({ clock });
+  const { connection, relay } = await setup({
+    clock,
+    ...(uplinkSession === undefined ? {} : { uplinkSession }),
+  });
   const pending = relay.relayTwoWay(WORKER_ID, call(undefined, signal));
   const request = await sentFrame(connection, "relay.request");
   const channel = await openedChannel(connection);

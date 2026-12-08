@@ -1,4 +1,6 @@
-import { FakeClock, FakeKeySetFetcher, NoopLogger } from "../../../ports/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { FakeKeySetFetcher } from "../../../ports/keys/index.js";
+import { NoopLogger } from "../../../ports/logging/index.js";
 import type { AuthConfig, AuthDeps } from "../../strategy.js";
 import type { TokenRecord } from "../../tokens.js";
 

@@ -11,7 +11,8 @@ import {
   ScreenUnavailableError,
   uninstallPlan,
 } from "../../core/index.js";
-import type { ProcessResult, ProcessRunner, TcpStreamConnector } from "../../ports/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import type { TcpStreamConnector } from "../../ports/tcp/index.js";
 import type { ScreenTarget } from "./screen/index.js";
 import {
   type AdbGateAnswer,

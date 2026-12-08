@@ -18,7 +18,8 @@ import {
   type SerializedDecision,
   type VirtualDevice,
 } from "../core/index.js";
-import { type IdGenerator, type Logger } from "../ports/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionPlanner } from "./acquisition-planner.js";
 import { type LeaseLifecycle } from "./lease-lifecycle.js";
 import { type LeaseRequestBook } from "./lease-request-book.js";
@@ -78,7 +79,7 @@ export interface LeaseAcquisitionCoordinatorOptions {
   readonly leases: Pick<LeaseLifecycle, "grant">;
   readonly lifecycle: Pick<
     ManagedDeviceLifecycle,
-    "bootForLease" | "destroy" | "dispose" | "rebootForLease" | "shutdown"
+    "bootForLease" | "destroy" | "dispose" | "nameForLease" | "rebootForLease" | "shutdown"
   >;
   readonly modelPreferences: ModelPreferences;
   readonly planner: AcquisitionPlannerPort;

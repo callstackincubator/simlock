@@ -2,12 +2,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
 import { PassthroughRefusedError } from "../../core/index.js";
-import {
-  ScriptedProcessRunner,
-  SystemClock,
-  NodeFilesystem,
-  NodeProcessRunner,
-} from "../../ports/index.js";
+import { NodeProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { SystemClock } from "../../ports/clock/index.js";
+import { NodeFilesystem } from "../../ports/filesystem/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath } from "./test-slim.js";
@@ -274,7 +272,7 @@ describe("IosSimctlDriver", () => {
         database: await memorySourceDatabase(),
         clock: new SystemClock(),
         driverConfig: {},
-        filesystem: new NodeFilesystem(),
+        filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
         idGenerator: { generate: () => `test-${process.pid}` },
         instanceId: `live-${process.pid}`,
         processRunner: new NodeProcessRunner(),
