@@ -397,7 +397,7 @@ describe.skipIf(
  */
 const SHARED_SERVICE_RESULTS = { pasteboard: "reached" } as const;
 
-/** why: the same lookups from a simulator with no sandbox; a refusal that is the same there is not the sandbox's, and the page says so. */
+/** why: the Mac-service lookup from a simulator with no sandbox reaches it, so its refusal under the sandbox is the sandbox's. */
 const UNSANDBOXED_LOOKUPS = { logger: "reached" } as const;
 
 interface Side {
