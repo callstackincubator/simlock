@@ -21,7 +21,7 @@ interface RigOptions {
   readonly threshold?: number;
 }
 
-/** why: APFS and NTFS read two spellings of a name (case, composed or not, ς and σ) as one entry; the in-memory filesystem does not, so a test of what a link reaches there asks for the fold. */
+/** why: APFS and NTFS read two spellings of a name (case, composed or not, ς and σ) as one entry, in every folder of a path; a path longer than the machine's limit is refused as it is spelled, though the stored spelling is shorter. The in-memory filesystem does neither, so a test of what a link reaches there asks for both. */
 class FoldingFilesystem extends MemoryFilesystem {
   async lstat(path: string) {
     return super.lstat(await this.#spelled(path));
@@ -31,29 +31,23 @@ class FoldingFilesystem extends MemoryFilesystem {
     return super.readlink(await this.#spelled(path));
   }
 
-  // why: the exact spelling is tried first, so only a name that is not there, in a folder that is, asks for the folder's listing.
   async #spelled(path: string): Promise<string> {
-    if (
-      await super.lstat(path).then(
-        () => true,
-        () => false,
-      )
-    )
-      return path;
-    const slash = path.lastIndexOf("/");
-    const folder = path.slice(0, slash);
-    if (
-      !(await super.lstat(folder).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return path;
+    if (Buffer.byteLength(path) > 1_100) {
+      throw Object.assign(new Error("ENAMETOOLONG"), { code: "ENAMETOOLONG" });
+    }
     const key = (name: string) => name.normalize("NFD").toUpperCase();
-    const names = await this.readdir(folder).catch(() => [] as string[]);
-    const name = path.slice(slash + 1);
-    const found = names.find((other) => key(other) === key(name));
-    return found === undefined ? path : `${folder}/${found}`;
+    const segments = path.split("/").slice(1);
+    let resolved = "";
+    for (const segment of segments) {
+      const names = await this.readdir(resolved === "" ? "/" : resolved).catch(() => undefined);
+      if (names === undefined) return path;
+      const found = names.includes(segment)
+        ? segment
+        : names.find((other) => key(other) === key(segment));
+      if (found === undefined) return path;
+      resolved = `${resolved}/${found}`;
+    }
+    return resolved;
   }
 }
 
@@ -139,7 +133,7 @@ describe("a folder put to a lease's files", () => {
       { linkname: "y", name: "x", type: "symlink" },
       { content: "y", name: "y" },
     ]);
-    // why: a link to a name the filesystem cannot hold answers ENAMETOOLONG, and nothing is there for it to lead to.
+    // why: a name over the longest a folder can hold is stored under no spelling, so a link to it answers ENAMETOOLONG and leads nowhere.
     const longName = "s".repeat(300);
     filesystem.defineFailure(`${await at()}/.upload-fixed/${longName}`, "ENAMETOOLONG");
     const dangling = await putTar("dangling", [{ linkname: longName, name: "l", type: "symlink" }]);
@@ -216,6 +210,9 @@ describe("a folder put to a lease's files", () => {
     const tooLong = "has a name that is too long";
     const longName = "n".repeat(256);
     const longPath = Array.from({ length: 6 }, () => "p".repeat(200)).join("/");
+    const folder = "\u00e9".repeat(85);
+    const folders = Array.from({ length: 5 }, () => folder).join("/");
+    const folded = folders.normalize("NFD");
     const cutTar = tarOf([{ content: "c".repeat(1000), name: "big" }]).subarray(0, 700);
     const rows = [
       unsafe({ content: "x", name: "../x" }, outside),
@@ -280,16 +277,30 @@ describe("a folder put to a lease's files", () => {
         ]),
         message: `e ${linkOut}`,
       },
-      ...["a/", "./"].map((unit) => ({
+      {
+        // why: a folder's other spelling can be longer than the path the machine reads, and a path it cannot read is no proof that nothing is stored there.
+        body: tarOf([
+          { name: folders, type: "directory" },
+          { linkname: "../../../../..", name: `${folders}/x`, type: "symlink" },
+          { linkname: `${folded}/x/..`, name: "A", type: "symlink" },
+        ]),
+        message: `A ${linkOut}`,
+      },
+      ...(
+        [
+          ["d/../", 800, "l62"],
+          ["./", 2_000, "l49"],
+        ] as const
+      ).map(([unit, times, refused]) => ({
         // why: every segment of a target costs a step, whether the disk is asked about it or not.
         body: tarOf(
-          Array.from({ length: 51 }, (_, index) => ({
-            linkname: unit.repeat(2_000),
+          Array.from({ length: 70 }, (_, index) => ({
+            linkname: unit.repeat(times),
             name: `l${String(index)}`,
             type: "symlink" as const,
           })),
         ),
-        message: `l49 ${linkOut}`,
+        message: `${refused} ${linkOut}`,
       })),
       unsafe({ linkname: "../..", name: ".//x", type: "symlink" }, linkOut),
       unsafe(

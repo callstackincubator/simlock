@@ -116,14 +116,19 @@ function targetLeadsOut(target: string): boolean {
 /** why: where a walk ended: outside the folder (or past its bounds), inside it having gone through a link, or inside it having gone through none. */
 type Walk = "out" | "crossed" | "inside";
 
-// why: the target of the link at `path`, or nothing when the path is no link or is not there.
-async function linkAt(filesystem: Filesystem, path: string): Promise<string | undefined> {
+// why: the target of the link at `path`, nothing when the path is no link or is not there, and `null` when the machine could not read the path: one too long as spelled may still be stored under a shorter spelling of the same name, so only a name over the longest a folder can hold is known to be nothing.
+async function linkAt(
+  filesystem: Filesystem,
+  path: string,
+  segment: string,
+): Promise<string | undefined | null> {
   try {
     if ((await filesystem.lstat(path)).kind !== "symlink") return undefined;
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException).code;
-    // why: a name too long for the filesystem is a name nothing was stored under, so no link is there.
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") return undefined;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    if (code === "ENAMETOOLONG")
+      return Buffer.byteLength(segment) > MAX_NAME_BYTES ? undefined : null;
     throw error;
   }
   return filesystem.readlink(path);
@@ -165,7 +170,8 @@ async function walk(
     const moved = move(stack, segment);
     if (moved === "out") return "out";
     if (moved === "stayed") continue;
-    const through = await linkAt(filesystem, join(root, ...stack, segment));
+    const through = await linkAt(filesystem, join(root, ...stack, segment), segment);
+    if (through === null) return "out";
     if (through === undefined) {
       stack.push(segment);
       continue;
