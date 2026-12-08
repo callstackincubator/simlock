@@ -176,10 +176,10 @@ export class ManagedDeviceLifecycle {
       return undefined;
     }
     const handoff = { claim: claimed.claim, device: claimed.device };
-    const name = this.catalog.get(claimed.device.spec.platform).nameForLease;
-    if (name === undefined) return { handoff };
+    const driver = this.catalog.get(claimed.device.spec.platform);
+    if (driver.nameForLease === undefined) return { handoff };
     try {
-      await name(toDriverDevice(claimed.device), label);
+      await driver.nameForLease(toDriverDevice(claimed.device), label);
     } catch (failure: unknown) {
       return { handoff, failure };
     }
