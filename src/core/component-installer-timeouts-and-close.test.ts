@@ -3,8 +3,9 @@ import {
   ComponentInstallerClosedError,
   type ComponentInstallerProgress,
 } from "./component-installer.js";
-import { ComponentInstallTimeoutError, DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { ComponentInstallTimeoutError } from "./index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   gibibyte,
   timeoutMs,

@@ -1,6 +1,6 @@
 import { dirname, join, sep } from "node:path";
 
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";

@@ -6,10 +6,9 @@ import {
   type DriverSource,
   DriverCrashError,
   type VirtualDriverDevice,
-  IdleWatch,
-  type SignalReading,
-  ensureOwnedRoot,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { IdleWatch, type SignalReading } from "../idle-watch.js";
+import { ensureOwnedRoot } from "../../core/device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";

@@ -1,5 +1,9 @@
 import { afterEach, expect, it, describe } from "vitest";
-import { UnknownModelError, DriverCrashError, RuntimeMissingError } from "../../core/index.js";
+import {
+  UnknownModelError,
+  DriverCrashError,
+  RuntimeMissingError,
+} from "../../driver-api/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { SLIM_CATEGORIES } from "./index.js";

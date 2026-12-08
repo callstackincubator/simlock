@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "../agent-device/testing.js";
 import { FakeHostInfo } from "../ports/host/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

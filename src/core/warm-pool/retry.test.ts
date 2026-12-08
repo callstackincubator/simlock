@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { VirtualSpec } from "../domain.js";
+import type { VirtualSpec } from "../../driver-api/index.js";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, RetrySchedule } from "./retry.js";
 
 const minute = 60_000;

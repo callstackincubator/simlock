@@ -4,7 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {

@@ -1,4 +1,4 @@
-import type { Platform } from "./domain.js";
+import type { Platform } from "../driver-api/index.js";
 import type { NukeExecutor } from "./core-ports.js";
 import type { Registry } from "./registry.js";
 

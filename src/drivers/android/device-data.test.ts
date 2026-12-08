@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeDeviceDataTable, openMemoryState } from "../../core/testing.js";
+import { describeDeviceDataTable } from "../../driver-api/testing.js";
+import { openMemoryState } from "../../state/testing.js";
 import { androidDeviceDataTable } from "./device-data.js";
 
 const base = {

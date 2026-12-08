@@ -1,6 +1,5 @@
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { PhysicalDevice, Platform } from "./domain.js";
-import type { Driver, DriverRefusalReason } from "./driver.js";
+import type { PhysicalDevice, Platform, Driver, DriverRefusalReason } from "../driver-api/index.js";
 import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
 import type { SerializedDecision } from "./serialized-decision.js";
 import { NoDriverError } from "./driver-catalog.js";

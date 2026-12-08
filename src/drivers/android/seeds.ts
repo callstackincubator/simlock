@@ -4,14 +4,13 @@ import {
   BootTimeoutError,
   DiskSpaceGuard,
   DriverCrashError,
-  IdleWatch,
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
-  type SignalReading,
   type VirtualDriverDevice,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { IdleWatch, type SignalReading } from "../idle-watch.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";

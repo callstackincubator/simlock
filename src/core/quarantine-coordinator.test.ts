@@ -4,8 +4,9 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import type { VirtualDevice } from "./domain.js";
-import { FakeDriver, loadTestRegistry, openTestState } from "./testing.js";
+import type { VirtualDevice } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
 import { SerializedDecision } from "./serialized-decision.js";
 import {

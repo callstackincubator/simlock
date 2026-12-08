@@ -17,7 +17,7 @@ import {
   withNewLeaseRequest,
   withSettledLeaseRequest,
 } from "../core/index.js";
-import type { DeviceRequest } from "../core/index.js";
+import type { DeviceRequest } from "../driver-api/index.js";
 import { type LeaseRequestOptions, type QueuePlace, RequestCancelledError } from "./wait-queue.js";
 
 export class InMemoryLeaseRequestStore<Grant> implements LeaseRequestStore<Grant> {

@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort, startUnlessPortLost } from "../test-support/loopback-port.js";
 import { agentDeviceModuleWith } from "../agent-device/testing.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayModule, OptionalModuleDefinition } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
 import { FakeClock } from "../ports/clock/index.js";

@@ -1,10 +1,5 @@
-import {
-  type DeviceMode,
-  type DeviceRequest,
-  noPhysicalMatch,
-  type PhysicalRequest,
-  UnknownModelError,
-} from "../core/index.js";
+import { type DeviceMode, type DeviceRequest, UnknownModelError } from "../driver-api/index.js";
+import { noPhysicalMatch, type PhysicalRequest } from "../core/index.js";
 import { type WaitingReason } from "./acquisition-planner.js";
 import { errorMessage } from "../shared/index.js";
 

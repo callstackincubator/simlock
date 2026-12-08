@@ -9,15 +9,18 @@ import type { MemoryPressureReader } from "../core-ports.js";
 import { DeviceOperationClaims } from "../device-operation-claims.js";
 import {
   exactRequirement,
-  type VirtualDevice,
-  type VirtualSpec,
   type LeaseRecord,
-  type Platform,
   type TargetResolution,
   type WaitingDemand,
 } from "../domain.js";
+import {
+  type VirtualDevice,
+  type VirtualSpec,
+  type Platform,
+  BootTimeoutError,
+  type DeviceRequest,
+} from "../../driver-api/index.js";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import { BootTimeoutError, type DeviceRequest } from "../driver.js";
 import { SerializedDecision } from "../serialized-decision.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";

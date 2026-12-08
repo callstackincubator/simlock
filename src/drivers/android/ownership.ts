@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 
-import { DriverCrashError, type VirtualDriverDevice } from "../../core/index.js";
+import { DriverCrashError, type VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import { deviceIdOf, type AdbTools } from "./adb-tools.js";
 import type { AndroidDriverData } from "./data.js";

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DriverCrashError, type LeaseProgress } from "../core/index.js";
-import { FakeDriver, loadTestRegistry, openTestState } from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { type LeaseProgress } from "../core/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "../core/testing.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";

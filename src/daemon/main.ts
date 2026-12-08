@@ -17,8 +17,6 @@ import {
   createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
-  type DeviceDataTable,
-  type Platform,
   type ServiceCheck,
   loadConfigWithDefaults,
   loadInstanceId,
@@ -26,7 +24,8 @@ import {
   warmPoolOwner,
   baselinesOwner,
 } from "../core/index.js";
-import { driversWithDefaults } from "../driver-registry/index.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { driversWithDefaults, driverConfigEntries } from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
@@ -99,9 +98,8 @@ import {
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
 } from "../ports/ws-uplink/index.js";
-import { classifyError } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
-import { driverConfigEntries } from "../driver-registry/index.js";
 import { optionalModules } from "../module-registry/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
@@ -112,7 +110,6 @@ import {
   prepareDataDirectory,
   refuseWhenDaemonAnswers,
 } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
 import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-composition.js";
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {

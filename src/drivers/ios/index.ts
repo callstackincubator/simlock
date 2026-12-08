@@ -5,8 +5,6 @@ import {
   type ComponentInstallResult,
   type ComponentReceipt,
   type ComponentRemoval,
-  type DeviceInputFactory,
-  type DeviceTcp,
   type ExactDeviceRequest,
   type Driver,
   type DriverAdvisory,
@@ -25,8 +23,6 @@ import {
   isPhysicalDriverDevice,
   type EnrolledPhysical,
   type PresentPhysical,
-  ensureOwnedRoot,
-  type EnsureOwnedRootOptions,
   type InstalledComponent,
   type LegacyDevice,
   type ObservedDevice,
@@ -37,8 +33,13 @@ import {
   type DeviceMode,
   type DeviceSpec,
   type VirtualSpec,
+} from "../../driver-api/index.js";
+import {
+  type DeviceInputFactory,
+  type DeviceTcp,
   type ScreenCapture,
-} from "../../core/index.js";
+} from "../../driver-api/io/index.js";
+import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../../core/device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";

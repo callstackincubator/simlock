@@ -1,10 +1,5 @@
-import {
-  type DeviceRecord,
-  type LeaseRecord,
-  mayBeGranted,
-  type Platform,
-  type VirtualDevice,
-} from "./domain.js";
+import { type DeviceRecord, type Platform, type VirtualDevice } from "../driver-api/index.js";
+import { type LeaseRecord, mayBeGranted } from "./domain.js";
 import type { SerializedDecision } from "./serialized-decision.js";
 import type { StartupRead } from "./startup-read.js";
 

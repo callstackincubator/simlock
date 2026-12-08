@@ -1,5 +1,9 @@
-import type { AbsentReason } from "./domain.js";
-import type { Driver, EnrolledPhysical, PresentPhysical } from "./driver.js";
+import type {
+  AbsentReason,
+  Driver,
+  EnrolledPhysical,
+  PresentPhysical,
+} from "../driver-api/index.js";
 
 export type PhysicalRead =
   | { readonly present: true; readonly osVersion?: string }

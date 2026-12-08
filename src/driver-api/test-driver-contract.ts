@@ -8,7 +8,7 @@ import type {
   PhysicalDriverDevice,
   VirtualDriverDevice,
 } from "./driver.js";
-import type { VirtualSpec } from "./domain.js";
+import type { VirtualSpec } from "./device.js";
 
 export interface DriverContractSubject {
   readonly driver: Driver;

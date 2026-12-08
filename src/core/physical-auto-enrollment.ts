@@ -1,9 +1,7 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
-import type { Logger } from "../ports/logging/index.js";
-import { NoopLogger } from "../ports/logging/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { Config } from "./config.js";
-import type { Platform } from "./domain.js";
-import type { Driver } from "./driver.js";
+import type { Platform, Driver } from "../driver-api/index.js";
 import { type DriverCatalog, NoDriverError } from "./driver-catalog.js";
 import {
   DeviceBusyError,

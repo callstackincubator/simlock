@@ -1,17 +1,19 @@
 import {
   type AcquisitionMaintenance,
-  type DeviceMode,
-  type DeviceRequest,
-  type DeviceSpec,
-  type Driver,
   exactRequirement,
   type LeaseGrant,
   newLeaseRequestId,
-  type Platform,
   specMode,
   type TargetResolution,
   type WaitingDemand,
 } from "../core/index.js";
+import {
+  type DeviceMode,
+  type DeviceSpec,
+  type Platform,
+  type DeviceRequest,
+  type Driver,
+} from "../driver-api/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { AcquisitionAdmission } from "./acquisition-admission.js";
 import { asError, DaemonUpdatingError, NukeCancelledError } from "./acquisition-errors.js";

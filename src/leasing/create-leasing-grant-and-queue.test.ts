@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   BootTimeoutError,
-  type DeviceSpec,
   type DriverEstimate,
   DriverCrashError,
-} from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+  type DeviceSpec,
+} from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   request,

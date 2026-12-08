@@ -1,10 +1,5 @@
-import {
-  type DeviceRecord,
-  type LeaseRecord,
-  SerializedDecision,
-  type LeaseGrant,
-  type VirtualDevice,
-} from "../core/index.js";
+import { type DeviceRecord, type VirtualDevice } from "../driver-api/index.js";
+import { type LeaseRecord, SerializedDecision, type LeaseGrant } from "../core/index.js";
 import {
   InMemoryLeaseRequestStore,
   LeaseRequestBook,

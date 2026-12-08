@@ -131,6 +131,12 @@ export default {
       "^src/(core|leasing)/",
       { path: "^src/drivers/" },
     ),
+    direction(
+      "driver-api-not-core",
+      "the driver contract and its live-channel wire sit below core, leasing and the drivers: they import none of them",
+      "^src/driver-api/",
+      { path: "^src/(core|leasing|drivers)/" },
+    ),
     {
       name: "no-fs-or-process",
       comment:
@@ -251,10 +257,10 @@ export default {
     {
       name: "modules-imports-little",
       comment:
-        "src/modules imports only ports, contract, core and shared, plus the bus for its types",
+        "src/modules imports only ports, contract, core, driver-api and shared, plus the bus for its types",
       severity: "error",
       from: { path: "^src/modules/", pathNot: linkTestFile },
-      to: { path: "^src/", pathNot: "^src/(modules|ports|contract|core|bus|shared)/" },
+      to: { path: "^src/", pathNot: "^src/(modules|ports|contract|core|driver-api|bus|shared)/" },
     },
     {
       name: "modules-imports-bus-types-only",

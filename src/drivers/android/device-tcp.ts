@@ -3,11 +3,10 @@ import {
   DeviceTcpError,
   type DeviceReverse,
   type DeviceTcp,
-  type PhysicalDriverDevice,
   type SweptDevice,
   unsupportedEmulatorPortMessage,
-  type VirtualDriverDevice,
-} from "../../core/index.js";
+} from "../../driver-api/io/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";
 import type {

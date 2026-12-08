@@ -32,8 +32,15 @@ import {
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
-import type { DeviceMode, Platform, TargetResolution, WaitingDemand } from "./domain.js";
-import type { DeviceRequest, Driver, DriverRejection, PrerequisiteCheck } from "./driver.js";
+import type {
+  DeviceMode,
+  Platform,
+  DeviceRequest,
+  Driver,
+  DriverRejection,
+  PrerequisiteCheck,
+} from "../driver-api/index.js";
+import type { TargetResolution, WaitingDemand } from "./domain.js";
 import { DriverCatalog, type ModelPreferences } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { type AcquisitionMaintenance, type LeaseMaintenance, NukeService } from "./nuke-service.js";

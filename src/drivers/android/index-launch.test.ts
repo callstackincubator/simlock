@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
-import { type Driver } from "../../core/index.js";
+import { type Driver } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { type AndroidDriverDiagnostic, type AndroidEmulatorLaunchOptions } from "./index.js";
 import {

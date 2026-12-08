@@ -10,7 +10,9 @@ import { WebSocket } from "ws";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { createTestKey, keySetBody, type TestKey } from "../auth/testing.js";
-import { FakeDriver, FakeInputFactory, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeInputFactory } from "../driver-api/io/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";

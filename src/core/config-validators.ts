@@ -9,7 +9,7 @@ import {
   resourceOptionValidators,
   type CapacityStrategyName,
 } from "./capacity/index.js";
-import { DEVICE_CLASSES, type LeaseIdentity, type Platform } from "./domain.js";
+import { DEVICE_CLASSES, type LeaseIdentity, type Platform } from "../driver-api/index.js";
 import { alertDestinationsValidator } from "./config-alerts.js";
 import {
   ADMISSION_ARGUMENT_MAX_LENGTH,
@@ -38,7 +38,7 @@ import {
   stringValue,
   type Validator,
   type Warn,
-} from "./validation.js";
+} from "../shared/index.js";
 import { warmPoolConfigValidator } from "./warm-pool/index.js";
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];

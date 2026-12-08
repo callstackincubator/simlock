@@ -2,9 +2,9 @@ import {
   type DeviceRecord,
   type DeviceSpec,
   type Driver,
-  type LeaseTiming,
   toDriverDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
+import { type LeaseTiming } from "../core/index.js";
 
 export function estimatedTiming(driver: Driver, spec: DeviceSpec): LeaseTiming {
   const estimatedProvisionMs = driver.estimate({ operation: "provision" }, spec);
