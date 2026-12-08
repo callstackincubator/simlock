@@ -491,7 +491,10 @@ describe.skipIf(
     const httpPort = await freeLoopbackPort();
     env = await withSharedDaemon({
       configOverrides: {
-        capabilities: { "agent-device": { command: pinned, enabled: true } },
+        capabilities: {
+          "agent-device": { command: pinned, enabled: true },
+          tunnel: { enabled: true },
+        },
         capacity: { config: { limits: { ios: { maxDevices: 2, maxRunning: 2 } } } },
         http: { enabled: true, host: "127.0.0.1", port: httpPort },
         ios: { sandbox: { enabled: true, reversePorts: [REVERSE_PORT] } },
