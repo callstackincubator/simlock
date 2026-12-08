@@ -748,3 +748,38 @@ describe("the contract's families", () => {
     expect(cruiser).not.toMatch(/version-order|inbox/);
   });
 });
+
+describe("core's children", () => {
+  it("keeps the core index at 25 runtime names or fewer, with no child a wide index, and lets the classifier enter core and leasing errors through their errors children", async () => {
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    const figures = new Map(indexFigures(graph).map((figure) => [figure.component, figure]));
+    const children = ["domain", "config", "errors", "presence"].map((name) => `src/core/${name}`);
+    const classifierEdges = graph.files.get("src/daemon/error-code.ts")?.edges ?? [];
+    const enteredThrough = (module: string): string[] =>
+      classifierEdges
+        .filter(({ to }) => to.startsWith(`src/${module}/`))
+        .map(({ to }) => to)
+        .sort();
+
+    expect(figures.get("src/core")?.names).toBeLessThanOrEqual(25);
+    expect(
+      children.filter((child) => !figures.has(child)),
+      "children that exist",
+    ).toEqual([]);
+    expect(figures.has("src/leasing/errors"), "leasing's errors child exists").toBe(true);
+    expect(
+      [...figures.values()]
+        .filter(
+          ({ component }) =>
+            component.startsWith("src/core/") || component === "src/leasing/errors",
+        )
+        .filter(({ names }) => names > 25)
+        .map(({ component }) => component),
+    ).toEqual([]);
+    expect(enteredThrough("core")).toEqual(["src/core/errors/index.ts"]);
+    expect(enteredThrough("leasing")).toEqual(["src/leasing/errors/index.ts"]);
+  });
+});
