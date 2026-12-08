@@ -52,6 +52,17 @@ function readbackOf(wanted: ReadonlyMap<string, boolean>): string {
   );
 }
 
+function scriptedReadback(
+  match: ReturnType<typeof slimBootCalls>[number]["match"],
+  readback: string | "hangs" | { readonly code: number; readonly stderr: string },
+) {
+  if (readback === "hangs") return { hangs: true, match };
+  if (typeof readback === "string") {
+    return { match, result: { code: 0, stderr: "", stdout: readback } };
+  }
+  return { match, result: { code: readback.code, stderr: readback.stderr, stdout: "" } };
+}
+
 async function bootWithExcept(options: {
   readonly categories?: readonly string[];
   readonly except?: readonly string[];
@@ -65,15 +76,7 @@ async function bootWithExcept(options: {
   await plantManagedDevice(filesystem);
   if (options.writeFails === true) filesystem.failing = "writeFileAtomic";
   const calls = slimBootCalls(slim18_5.udid, "");
-  const readbackCall =
-    options.readback === "hangs"
-      ? { hangs: true, match: calls[4]!.match }
-      : typeof options.readback === "string"
-        ? { match: calls[4]!.match, result: { code: 0, stderr: "", stdout: options.readback } }
-        : {
-            match: calls[4]!.match,
-            result: { code: options.readback.code, stderr: options.readback.stderr, stdout: "" },
-          };
+  const readbackCall = scriptedReadback(calls[4]!.match, options.readback);
   const runner = new ScriptedProcessRunner([...calls.slice(0, 4), readbackCall]);
   const onSlimmed = vi.fn<(fact: SlimmedFact) => void>();
   const onSlimSkipped = vi.fn<(fact: SlimSkippedFact) => void>();
