@@ -10,4 +10,4 @@ Does: small pure helpers two or more components use, in five families.
 Families:
 
 - `src/shared/` holds one directory per family: `error-message`, `failure-message`, `loopback-host`, `stable-error` and `validation`. Each has an index file, the only file another component imports, and its tests sit beside it. There is no index above the families: a file names the family that holds what it uses, so a change to one family reruns only the tests that load it.
-- A family imports nothing: not a component, a package, a Node module or another family.
+- A family imports no component, package or Node module (dependency rule `shared-imports-nothing`).
