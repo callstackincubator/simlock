@@ -7,6 +7,7 @@ import {
   PassthroughRefusedError,
 } from "../../core/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
+import { assertSandboxedSimctl } from "./sandbox-simctl.js";
 import { fillSimctlDevice } from "./simctl-device.js";
 
 /**
@@ -40,6 +41,7 @@ export async function passthroughCommand(
   args: readonly string[],
   context: PassthroughContext | undefined,
   scopedArgv: (args: readonly string[]) => string[],
+  sandboxed = false,
 ): Promise<PassthroughCommand> {
   if (tool === "devicectl") return devicectlPassthrough(device, args, context);
   if (tool !== "simctl") {
@@ -62,6 +64,7 @@ export async function passthroughCommand(
   }
   assertProxyable(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
+  if (sandboxed) assertSandboxedSimctl(subcommand(scopedArgs));
   // why: No environment: simctl ignores every variable that could carry the device set.
   return await Promise.resolve({
     args: scopedArgv(scopedArgs),
