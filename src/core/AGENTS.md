@@ -34,7 +34,7 @@ Devices:
 - `bootForLease` and `readyProvisionedForLease` keep the `boot` claim for the grant; `bootWarm` drops it at `ready`.
 - `rebootForLease` shuts a `ready` device down and prepares it again with a lease's `except` list under that claim. The record stays `ready` (one `recordRebootedDevice` write, no event); on a failure it commits `ready → shutdown` first. With `restart` false it shuts nothing down and calls `makeReady` with purpose `confirm`.
 - `nameForLease` names a `ready` device after a lease's label under that claim, with no boot, and keeps the claim for the handoff. It reports a failed rename and leaves the record as it is.
-- `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`).
+- `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`). `devices.needs` and `lease_requests.needs` hold a lease's `needs` the same way, a virtual device only.
 - `shutdown`, `destroy` and `dispose` answer `undefined` for a leased, gone or moved device. That is not an error.
 - Unreadable is not gone: startup skips a platform it could not list; doctor reports no drift there.
 - Warm pool and startup never install. Instance id is never regenerated.

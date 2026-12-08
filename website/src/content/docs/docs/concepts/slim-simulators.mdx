@@ -73,7 +73,7 @@ The operator chooses which categories slim turns off (`ios.slim.categories`), an
 - `ios.slim.include` keeps a service running even when its category is off.
 - `ios.slim.exclude` turns a service off, even one no category holds, and even the three slim never touches (`assistantd`, `gamed`, `sharingd`). With no categories, `exclude` alone makes a simulator slim; a simulator with nothing turned off is `full`.
 - A category a lease keeps with `--except` wins over `exclude` for its own services.
-- These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them, and `--except` still names categories only.
+- These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them. A lease keeps services running with `--except` (categories) or `--needs` (features).
 - Simlock does not check that a service name is real: a misspelt name changes nothing. A named service that does not read back as written gives a full device, as for any slim service.
 - Taking a name out of `exclude` turns the service back on at the next prepare. A baseline saved before Simlock had these settings has no record of the names: to turn a service back on in its copies, put the name in `include`.
 
