@@ -1,9 +1,6 @@
-import type { HttpDispatch } from "../../http/dispatcher-session.js";
-import type { ErrorClassifier } from "../../http/errors.js";
-import type { HttpMount } from "../../http/app.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { ModuleLeaseUse } from "../../modules/index.js";
+import type { MountDeps, ModuleMount, ModuleLeaseUse } from "../../modules/index.js";
 import { AttachedMap } from "./attached-map.js";
 import { FrontMap } from "./front-map.js";
 import type { IdleEndedLeases } from "./idle-ended.js";
@@ -52,15 +49,13 @@ export async function cancelWaitingAllocates(
 
 export function createAgentDeviceFront(
   parts: AgentDeviceFrontParts,
-  deps: {
-    readonly classifyError: ErrorClassifier;
-    readonly dispatch: HttpDispatch;
+  deps: Pick<MountDeps, "dispatch" | "readError" | "sessionOf"> & {
     readonly clock: Clock;
     readonly logger: Logger;
     readonly leaseTtlCapMs?: number;
     readonly maxRunMs: number;
   },
-): HttpMount {
+): ModuleMount {
   return createFront({
     ...deps,
     attached: parts.attached,
