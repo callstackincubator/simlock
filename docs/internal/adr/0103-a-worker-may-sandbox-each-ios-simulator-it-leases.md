@@ -1,6 +1,6 @@
 # 0103. A worker may sandbox each iOS simulator it leases
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Issue:** [#1648](https://github.com/callstackincubator/simlock/issues/1648). The keys, the event, the error, the messages and the profile's parameters are in the feature's design tables.
 - **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) "Not a security
@@ -88,7 +88,9 @@ the extension calls.
    Xcode's set and could boot a simulator without the sandbox),
    the iOS driver does not start, with an event and a doctor finding naming
    the reason. A new major is added by a release after the check
-   `toolchain.md` describes.
+   `toolchain.md` describes. Checked: macOS 26 (26.6) and macOS 27 (27.0.1,
+   the slow lane's `e2e/slow-ios-sandbox.test.ts` on 2026-12-08), each with
+   Xcode 27.2 and the iOS 27.2 runtime.
 5. **`simctl` passthrough is an allow-list** on such a worker, as `devicectl`
    is: only reviewed verbs and, per verb, reviewed options pass (a cluster
    of short flags is read letter by letter), never `boot`, `shutdown` or

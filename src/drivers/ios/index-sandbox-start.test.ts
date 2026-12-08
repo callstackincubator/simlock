@@ -37,12 +37,12 @@ describe("a sandboxed worker's iOS driver start (ADR 0103 section 4)", () => {
       notAppleSilicon,
     ],
     [
-      "macOS 27.0",
-      { macos: done("27.0\n") },
+      "macOS 28.0",
+      { macos: done("28.0\n") },
       jailFiles,
       {},
       "unchecked-macos",
-      "the iOS sandbox was checked on macOS 26 only, and this worker runs macOS 27",
+      "the iOS sandbox was checked on macOS 26, 27 only, and this worker runs macOS 28",
     ],
     [
       "sw_vers fails",
