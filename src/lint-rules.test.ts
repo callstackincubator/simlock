@@ -91,6 +91,15 @@ describe("import-name rules enforced by oxlint", () => {
     expectLintPass("src/gateway/x.ts", `import { WaitQueue } from "../leasing/index.js";\n`);
   });
 
+  it("fails a gateway file importing a name outside its allow-list from driver-api's two indexes, and passes DeviceRequest", () => {
+    expectLintPass("src/gateway/x.ts", `import { DeviceRequest } from "../driver-api/index.js";\n`);
+    expectLintError("src/gateway/x.ts", `import { Driver } from "../driver-api/index.js";\n`);
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { encodeScreenFrame } from "../driver-api/io/index.js";\n`,
+    );
+  });
+
   it("passes a gateway test file importing a name outside the allow-list", () => {
     expectLintPass("src/gateway/x.test.ts", `import { Registry } from "../core/index.js";\n`);
   });
@@ -502,6 +511,16 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/modules/x.ts", "../ports/clock/index.js"],
       ["passes", "src/modules/x.ts", "../contract/index.js"],
       ["passes", "src/modules/x.ts", "../core/index.js"],
+      ["passes", "src/modules/x.ts", "../driver-api/index.js"],
+    ],
+  ],
+  [
+    "fails a driver-api file importing core, leasing or a driver, and passes ports",
+    [
+      ["passes", "src/driver-api/x.ts", "../ports/clock/index.js"],
+      ["fails", "src/driver-api/x.ts", "../core/index.js"],
+      ["fails", "src/driver-api/x.ts", "../leasing/index.js"],
+      ["fails", "src/driver-api/x.ts", "../drivers/ios/index.js"],
     ],
   ],
   [
