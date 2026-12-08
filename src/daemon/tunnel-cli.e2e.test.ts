@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { freeLoopbackPort, startOnFreePort } from "../test-support/loopback-port.js";
 import { buildCliEnvironment, runCli } from "../cli/index.js";
-import { FakeDeviceTcp } from "../driver-api/io/testing.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock, SystemClock } from "../ports/clock/index.js";

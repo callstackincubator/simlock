@@ -19,12 +19,13 @@ import {
   unsupportedEmulatorPortMessage,
   unsupportedTunnelMessage,
   type DeviceReverse,
-  type DeviceInput,
-  type UnavailableDeviceInput,
+} from "../driver-api/io/tcp/index.js";
+import { type DeviceInput, type UnavailableDeviceInput } from "../driver-api/io/input/index.js";
+import {
   type ScreenFeed,
   ScreenNotSupportedError,
   type ScreenSettings,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 import { stableError } from "../shared/index.js";
 
 export class NoDriverError extends Error {

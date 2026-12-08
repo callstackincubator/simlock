@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { OwnedRootError } from "../device-root/index.js";
-import { type ScreenCapture, type DeviceInputFactory } from "../../driver-api/io/index.js";
+import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
 import type {
   BytePipeLauncher,
   ProcessSupervisor,

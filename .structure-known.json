@@ -1,5 +1,5 @@
 {
-  "reachPercent": 16.95,
+  "reachPercent": 16.92,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -41,11 +41,10 @@
     ],
     "src/core/capacity": ["src/shared"],
     "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared"],
-    "src/driver-api/io": ["src/contract/grammar"],
+    "src/driver-api/io/input": ["src/contract/grammar"],
     "src/drivers/android/screen": [
-      "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
+      "src/driver-api/io/screen",
       "src/drivers/android",
       "src/shared"
     ],
@@ -62,7 +61,7 @@
       "src/contract/errors",
       "src/contract/grammar",
       "src/contract/protocol",
-      "src/driver-api/io",
+      "src/driver-api/io/input",
       "src/shared"
     ],
     "src/ports/link": ["src/shared"],

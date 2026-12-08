@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PassthroughRefusedError } from "../../driver-api/index.js";
-import { ScreenUnavailableError } from "../../driver-api/io/index.js";
+import { ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/tcp/index.js";
 import { AndroidDriver } from "./index.js";
 import { AndroidPhysicalHandler } from "./physical-handler.js";
