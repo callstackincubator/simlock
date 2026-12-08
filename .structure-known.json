@@ -1,8 +1,7 @@
 {
-  "reachPercent": 17.9,
+  "reachPercent": 17.81,
   "wideIndexes": {
-    "src/contract": 87,
-    "src/core": 101
+    "src/contract": 87
   },
   "busyModules": {},
   "indexLoads": {
@@ -40,7 +39,8 @@
       "src/contract/catalog",
       "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
+      "src/driver-api/io/screen",
+      "src/driver-api/io/tcp",
       "src/ports/keys",
       "src/ports/logging",
       "src/ports/storage",
@@ -48,15 +48,14 @@
     ],
     "src/core/capacity": ["src/shared"],
     "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared"],
-    "src/core/device-root": ["src/shared"],
-    "src/driver-api/io": ["src/contract/grammar"],
+    "src/driver-api/io/input": ["src/contract/grammar"],
     "src/drivers/android/screen": [
-      "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
+      "src/driver-api/io/screen",
       "src/drivers/android",
       "src/shared"
     ],
+    "src/drivers/device-root": ["src/shared"],
     "src/history": [
       "src/contract",
       "src/contract/grammar",
@@ -69,7 +68,7 @@
       "src/contract/errors",
       "src/contract/grammar",
       "src/contract/protocol",
-      "src/driver-api/io",
+      "src/driver-api/io/input",
       "src/shared"
     ],
     "src/ports/link": ["src/shared"],

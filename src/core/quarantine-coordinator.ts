@@ -15,7 +15,7 @@ import {
 } from "../driver-api/index.js";
 import { readPhysicalPresence } from "./physical-presence.js";
 import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/index.js";
 
 export interface QuarantineDriverCatalog {
   get(platform: Platform): Driver;

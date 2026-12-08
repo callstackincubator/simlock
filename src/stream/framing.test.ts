@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SCREEN_FRAME_TAG as CAPTURE_TAG } from "../driver-api/io/index.js";
+import { SCREEN_FRAME_TAG as CAPTURE_TAG } from "../driver-api/io/screen/index.js";
 import { checkedMeta, FrameSplitter, MAX_FRAME_BYTES, MetaFrameScanner } from "./framing.js";
 
 const META = { codec: "h264", deviceSet: "/set", fps: 30, height: 720, udid: "UDID", width: 330 };

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { OWNED_ROOT_MARKER_FILE } from "../../core/device-root/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
 import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";

@@ -1,7 +1,8 @@
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Config, OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../core/index.js";
+import { type Config } from "../core/index.js";
+import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { binaries, installedImage } from "../drivers/android/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";

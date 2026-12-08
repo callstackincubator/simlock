@@ -4,7 +4,7 @@ import {
   ensureOwnedRoot,
   type EnsureOwnedRootOptions,
   OwnedRootError,
-} from "../../core/device-root/index.js";
+} from "../device-root/index.js";
 import {
   type LegacyDevice,
   type DriverAdvisory,
@@ -36,11 +36,8 @@ import {
   type DeviceSpec,
   type VirtualSpec,
 } from "../../driver-api/index.js";
-import {
-  type DeviceInputFactory,
-  type ScreenCapture,
-  ScreenUnavailableError,
-} from "../../driver-api/io/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
+import { type ScreenCapture, ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
