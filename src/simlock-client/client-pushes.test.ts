@@ -187,6 +187,43 @@ describe("pushes", () => {
     expect(onOutput).toHaveBeenCalledTimes(2);
   });
 
+  it("hands a bytes exec call Uint8Array chunks, drops a push whose base64 is invalid, and hands a text call strings as before", async () => {
+    const connection = new ScriptedConnection();
+    const connectPromise = connectSimlock({ connection });
+    await flushMicrotasks();
+    completeHello(connection);
+    const client = await connectPromise;
+    const input = { args: ["exec-out", "screencap"], leaseId: "lease_1", tool: "adb" };
+
+    const onBytes = vi.fn();
+    const bytesCall = client.exec({ ...input, output: "bytes" }, { onOutput: onBytes });
+    await flushMicrotasks();
+    const bytesFrame = connection.lastSentOf("device.exec")!;
+    expect(bytesFrame.payload).toEqual({ ...input, output: "bytes" });
+    const wire = { requestId: bytesFrame.id, stream: "stdout" };
+    connection.push("output", { ...wire, chunk: "iVA=", encoding: "base64" });
+    connection.push("output", { ...wire, chunk: "%%", encoding: "base64" });
+    connection.push("output", { ...wire, chunk: "/w==", encoding: "base64" });
+    connection.push("output", { ...wire, chunk: "é" });
+    connection.reply(bytesFrame.id, { exitCode: 0 });
+    await bytesCall;
+    expect(onBytes.mock.calls.map(([chunk]) => chunk)).toEqual([
+      { chunk: new Uint8Array([0x89, 0x50]), stream: "stdout" },
+      { chunk: new Uint8Array([0xff]), stream: "stdout" },
+      { chunk: new Uint8Array([0xc3, 0xa9]), stream: "stdout" },
+    ]);
+
+    const onText = vi.fn();
+    const textCall = client.exec(input, { onOutput: onText });
+    await flushMicrotasks();
+    const textFrame = connection.lastSentOf("device.exec")!;
+    expect(textFrame.payload).toEqual(input);
+    connection.push("output", { chunk: "é", requestId: textFrame.id, stream: "stderr" });
+    connection.reply(textFrame.id, { exitCode: 0 });
+    await textCall;
+    expect(onText.mock.calls.map(([chunk]) => chunk)).toEqual([{ chunk: "é", stream: "stderr" }]);
+  });
+
   it("rotate sends device.rotate for the lease and answers its output, or throws the daemon's typed refusal", async () => {
     const connection = new ScriptedConnection();
     const connectPromise = connectSimlock({ connection });
