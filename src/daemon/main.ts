@@ -100,7 +100,7 @@ import {
 } from "../ports/ws-uplink/index.js";
 import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";

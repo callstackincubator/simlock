@@ -10,7 +10,7 @@ import {
   type ReclaimResult,
   uninstallPlan,
 } from "../../driver-api/index.js";
-import { ScreenUnavailableError } from "../../driver-api/io/index.js";
+import { ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { TcpStreamConnector } from "../../ports/tcp/index.js";
 import type { ScreenTarget } from "./screen/index.js";

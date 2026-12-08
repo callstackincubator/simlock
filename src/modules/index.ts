@@ -29,6 +29,7 @@ export type {
   ModuleTokenRecord,
   ModuleTokens,
   OptionalModuleDefinition,
+  OptionalModuleDescriptor,
   WorkerContext,
   WorkerHooks,
   WorkerModule,

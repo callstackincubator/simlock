@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { tokenIdentity } from "../auth/testing.js";
 import { WorkerView } from "../modules/index.js";
 import { fakeGatewayContext } from "../modules/testing.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./index.js";
 import {
   phoneSerial,
   setUpWithPhone,

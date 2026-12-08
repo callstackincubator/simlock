@@ -1,5 +1,5 @@
 import type { Filesystem } from "../ports/filesystem/index.js";
-import { authStrategies as registeredAuthStrategies } from "../auth/index.js";
+import { authStrategyConfigs } from "../auth/config/index.js";
 import type { Platform } from "../driver-api/index.js";
 import {
   ConfigError,
@@ -134,7 +134,7 @@ export async function loadConfigWithDefaults({
 export function configFromLayers(
   fromFile: unknown,
   {
-    authStrategies = registeredAuthStrategies,
+    authConfigs = authStrategyConfigs,
     driverSections = [],
     hostPlatform,
     modules = [],
@@ -156,7 +156,7 @@ export function configFromLayers(
       throw new ConfigError(MODE_KEY_REMOVED);
     }
   }
-  const validators = configValidators(strategy, modules, authStrategies, driverSections);
+  const validators = configValidators(strategy, modules, authConfigs, driverSections);
 
   const fileConfig = normalizeLayer(
     validateConfigLayer(fromFile, "", warn, validators),
@@ -194,7 +194,7 @@ export function configFromLayers(
         strategy,
         role,
         modules,
-        authStrategies,
+        authConfigs,
         standalone,
         defaulted,
         driverSections,

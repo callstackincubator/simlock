@@ -1,5 +1,5 @@
 import { readsEveryLease } from "../contract/index.js";
-import type { ScreenMeta } from "../driver-api/io/index.js";
+import type { ScreenMeta } from "../driver-api/io/screen/index.js";
 import { type Broadcast, createBroadcast } from "./broadcast.js";
 import type { StreamCaller } from "./caller.js";
 import type { CapturedStream } from "./feed.js";

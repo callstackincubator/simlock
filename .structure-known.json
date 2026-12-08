@@ -1,5 +1,5 @@
 {
-  "reachPercent": 17.78,
+  "reachPercent": 16.86,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -31,30 +31,24 @@
     "src/contract/protocol": ["src/contract", "src/contract/errors"],
     "src/contract/relay": ["src/contract", "src/contract/grammar"],
     "src/core": [
-      "src/auth",
-      "src/auth/strategies",
-      "src/auth/strategies/handover",
-      "src/auth/strategies/proxy-jwt",
-      "src/auth/strategies/token",
+      "src/auth/config",
       "src/contract",
       "src/contract/catalog",
       "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
-      "src/ports/keys",
+      "src/driver-api/io/screen",
+      "src/driver-api/io/tcp",
       "src/ports/logging",
-      "src/ports/storage",
       "src/shared/error-message",
       "src/shared/stable-error",
       "src/shared/validation"
     ],
     "src/core/capacity": ["src/shared/validation"],
     "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared/validation"],
-    "src/driver-api/io": ["src/contract/grammar"],
+    "src/driver-api/io/input": ["src/contract/grammar"],
     "src/drivers/android/screen": [
-      "src/contract/grammar",
       "src/driver-api",
-      "src/driver-api/io",
+      "src/driver-api/io/screen",
       "src/drivers/android",
       "src/shared/error-message"
     ],
@@ -71,7 +65,7 @@
       "src/contract/errors",
       "src/contract/grammar",
       "src/contract/protocol",
-      "src/driver-api/io",
+      "src/driver-api/io/input",
       "src/shared/error-message"
     ],
     "src/ports/link": ["src/shared/error-message"],

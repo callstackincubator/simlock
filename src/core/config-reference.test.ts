@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { authStrategies } from "../auth/index.js";
+import { authStrategyConfigs } from "../auth/config/index.js";
 import { driverConfigEntries } from "../driver-registry/index.js";
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModuleDescriptors as optionalModules } from "../module-registry/index.js";
 import { capacityStrategyNames } from "./capacity/index.js";
 import { configValidators, type ModuleConfigEntry } from "./config.js";
 import { type Validator, validatorShape } from "../shared/validation/index.js";
@@ -44,10 +44,9 @@ function moduleKeys(): string[] {
 }
 
 function authKeys(): string[] {
-  return authStrategies.flatMap((strategy) => {
-    const schema = strategy.config?.schema;
+  return authStrategyConfigs.flatMap(({ key: section, schema }) => {
     if (!(schema instanceof z.ZodObject)) return [];
-    return Object.keys(schema.shape).map((key) => `http.${strategy.config!.key}.${key}`);
+    return Object.keys(schema.shape).map((key) => `http.${section}.${key}`);
   });
 }
 
@@ -55,7 +54,7 @@ function authKeys(): string[] {
 // and strategy lists, so their keys come from those lists; every other key from the shapes.
 function acceptedKeys(): string[] {
   const keys = capacityStrategyNames.flatMap((strategy) =>
-    Object.entries(configValidators(strategy, modules, authStrategies, driverConfigEntries))
+    Object.entries(configValidators(strategy, modules, authStrategyConfigs, driverConfigEntries))
       .filter(([key]) => key !== "capabilities")
       .flatMap(([key, validator]) => keyPaths(validator, key)),
   );

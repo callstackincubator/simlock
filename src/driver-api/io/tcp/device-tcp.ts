@@ -1,5 +1,5 @@
-import type { TcpStream } from "../../ports/tcp/index.js";
-import type { PhysicalDriverDevice, VirtualDriverDevice } from "../driver.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
+import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver.js";
 
 // why: the refusals a driver or the catalog can name; the tunnel module passes the code on to the holder.
 export class DeviceTcpError extends Error {

@@ -2,7 +2,7 @@ import type { ZodType } from "zod";
 
 import { capabilityNameSchema } from "../contract/index.js";
 import type { LogLevel } from "../ports/logging/index.js";
-import type { AuthStrategyDefinition } from "../auth/index.js";
+import type { AuthStrategyConfig } from "../auth/config/index.js";
 import {
   capacityStrategyNames,
   capacityStrategyValidator,
@@ -157,7 +157,7 @@ function checkHeaderValues(entries: readonly HeaderEntry[], path: string): void 
 export function configValidators(
   strategy: CapacityStrategyName,
   modules: readonly ModuleConfigEntry[],
-  authStrategies: readonly AuthStrategyDefinition[],
+  authConfigs: readonly AuthStrategyConfig[],
   driverSections: readonly DriverConfigEntry[] = [],
 ): Record<string, Validator> {
   return {
@@ -241,13 +241,7 @@ export function configValidators(
       enabled: booleanValue,
       host: stringValue,
       port: integerInRange(1, 65535),
-      ...Object.fromEntries(
-        authStrategies.flatMap((definition) =>
-          definition.config === undefined
-            ? []
-            : [[definition.config.key, schemaValidator(definition.config.schema)]],
-        ),
-      ),
+      ...Object.fromEntries(authConfigs.map(({ key, schema }) => [key, schemaValidator(schema)])),
     }),
     health: objectValidator({
       enabled: booleanValue,

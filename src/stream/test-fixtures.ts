@@ -5,7 +5,7 @@ import {
   type ScreenFeed,
   type ScreenMeta,
   SCREEN_FRAME_TAG,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 import type { StreamRegistry } from "./worker-link.js";
 
 export interface TestDevice {

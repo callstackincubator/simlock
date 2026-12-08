@@ -48,7 +48,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |
 | core/usage | Usage figures from the history rows, read on a thread | [usage](../../src/core/usage/AGENTS.md) |
 | driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
-| driver-api/io | The wire of a device's live channels: screen frames, input messages, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
+| driver-api/io/{input,screen,tcp} | The wire of a device's live channels, one family each: input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
 | drivers | The `Driver` port's two implementations | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
 | gateway | Fleet queue, routing, forwarding to workers, relay | [gateway](../../src/gateway/AGENTS.md) · [routing](../../src/gateway/routing/AGENTS.md) |
 | alerts | Gateway only: chosen fleet events POSTed to webhook destinations | [alerts](../../src/alerts/AGENTS.md) |
@@ -91,7 +91,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `core-not-drivers` | Core and leasing reach a platform only through the `Driver` interface |
 | `driver-api-not-core` | The driver contract imports nothing from core, leasing or the drivers |
 | `no-fs-or-process` | Everything under `src/` but `ports/` uses ports, never `fs` or `child_process` |
-| `definition-is-light` | A module's or a driver's definition file imports its own module only for types or by dynamic import |
+| `definition-is-light` | A module's or a driver's definition file imports its own module only for types, not even by dynamic import |
 | `auth-imports-little` | `src/auth` imports only ports and contract |
 | `modules-imports-little`, `modules-imports-bus-types-only` | `src/modules` imports only ports, contract, core, driver-api and shared, and the bus for types |
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |

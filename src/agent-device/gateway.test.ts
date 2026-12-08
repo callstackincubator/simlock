@@ -4,7 +4,7 @@ import type { WorkerView } from "../modules/index.js";
 import { classifyError } from "../daemon/error-code.js";
 import { moduleMountDeps } from "../http/module-mount.js";
 import { fakeGatewayContext } from "../modules/testing.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./index.js";
 import { AttachedMap } from "./front/attached-map.js";
 
 const noWorker = "no worker connected to this gateway can serve agent-device";

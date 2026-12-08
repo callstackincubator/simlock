@@ -5,7 +5,7 @@ import {
   type DeviceTcp,
   type SweptDevice,
   unsupportedEmulatorPortMessage,
-} from "../../driver-api/io/index.js";
+} from "../../driver-api/io/tcp/index.js";
 import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";

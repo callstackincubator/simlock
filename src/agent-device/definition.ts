@@ -4,7 +4,7 @@ import {
   nonEmptyString,
   objectValidator,
 } from "../shared/validation/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {
   readonly command: string;
@@ -20,7 +20,7 @@ export interface AgentDeviceModuleConfig {
 /** why: agent-device's shortest lease window, so a cap below it would shorten leases past what agent-device keeps. */
 const MIN_AGENT_DEVICE_LEASE_TTL_MS = 5_000;
 
-export const agentDeviceModule: OptionalModuleDefinition<AgentDeviceModuleConfig> = {
+export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleConfig> = {
   config: {
     check(section, config) {
       const cap = section.leaseTtlCapMs;
@@ -62,7 +62,5 @@ export const agentDeviceModule: OptionalModuleDefinition<AgentDeviceModuleConfig
       )}\n`,
     tokenLabel: "agent-device on this Mac",
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "agent-device",
 };

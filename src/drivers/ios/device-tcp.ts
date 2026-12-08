@@ -1,4 +1,8 @@
-import { DeviceTcpError, type DeviceReverse, type DeviceTcp } from "../../driver-api/io/index.js";
+import {
+  DeviceTcpError,
+  type DeviceReverse,
+  type DeviceTcp,
+} from "../../driver-api/io/tcp/index.js";
 import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type {
