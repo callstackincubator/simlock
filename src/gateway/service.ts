@@ -11,8 +11,8 @@ import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/worker-view/index.j
 import { NoopLogger } from "../ports/logging/index.js";
 import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";
-import { createLink } from "../link/index.js";
-import { WorkerLink, type WorkerClientFactory } from "./worker-link.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
+import { WorkerLink, workerClientFactory, type WorkerClientFactory } from "./worker-link.js";
 import { WorkerRegistry } from "./worker-registry.js";
 
 /**
@@ -68,6 +68,8 @@ export interface GatewayServiceOptions {
   readonly principal: string;
   readonly logger?: Logger;
   readonly refreshIntervalMs?: number;
+  /** why: the host builds the link and the client over an uplink (ADR 0106 §2). */
+  readonly uplinkSession: Pick<GatewayUplinkSession, "link" | "client">;
   readonly connect?: WorkerClientFactory;
 }
 
@@ -76,6 +78,7 @@ export class GatewayService {
   readonly #links = new Map<string, WorkerLink>();
   readonly #logger: Logger;
   readonly #refreshIntervalMs: number;
+  readonly #connect: WorkerClientFactory;
   #listener: UplinkListener | undefined;
   #tick: TimerHandle | undefined;
   #stopped = false;
@@ -87,6 +90,7 @@ export class GatewayService {
   constructor(private readonly options: GatewayServiceOptions) {
     this.#logger = options.logger ?? new NoopLogger();
     this.#refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_WORKER_REFRESH_INTERVAL_MS;
+    this.#connect = options.connect ?? workerClientFactory(options.uplinkSession.client);
     this.#registry = new WorkerRegistry({
       clock: options.clock,
       eventBus: options.eventBus,
@@ -209,13 +213,13 @@ export class GatewayService {
       registry: this.#registry,
       uplink: {
         ...uplink,
-        connection: createLink(uplink.connection, {
+        connection: this.options.uplinkSession.link(uplink.connection, {
           clock: this.options.clock,
           end: "gateway",
           logger: this.#logger,
         }),
       },
-      ...(this.options.connect === undefined ? {} : { connect: this.options.connect }),
+      connect: this.#connect,
     });
     this.#links.set(uplink.workerId, link);
     void link.start();

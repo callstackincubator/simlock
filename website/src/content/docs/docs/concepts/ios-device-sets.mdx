@@ -48,7 +48,7 @@ With `default` and `ios.simulator.headless` set to `false`, every simulator Siml
 - DeviceHub's main window shows the newest simulator; the others are in its list. If you close the main window, DeviceHub shows no new simulators until you restart it.
 - If Simlock opened DeviceHub or Simulator.app, closing a window or quitting the app leaves the simulators running.
 - If you opened DeviceHub or Simulator.app yourself, quitting DeviceHub or closing a Simulator.app window shuts the simulator down. Simlock boots it again within about a minute, and whatever was running on it is lost.
-- A simulator booted for a lease with a [label](/simlock/docs/concepts/leases#lease-id-and-label) shows the label as its name.
+- A simulator leased with a [label](/simlock/docs/concepts/leases#lease-id-and-label), booted or already warm, shows the label as its name. A warm simulator is granted as it is, with no restart.
 
 Windows need `default`. With `simlock`, DeviceHub cannot see the simulators.
 

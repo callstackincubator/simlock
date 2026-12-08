@@ -25,13 +25,13 @@ import {
   workerViewFields,
 } from "../contract/worker-view/index.js";
 import type { StatusGetOutput } from "../admin/index.js";
-import { connectSimlockClient } from "../simlock-client/client.js";
 import type { LinkConnection } from "../link/index.js";
 import type { AcceptedUplink } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
 import { errorMessage } from "../shared/index.js";
 
@@ -95,7 +95,7 @@ export interface WorkerLinkOptions {
   readonly clock: Clock;
   readonly principal: string;
   readonly logger?: Logger;
-  readonly connect?: WorkerClientFactory;
+  readonly connect: WorkerClientFactory;
   readonly onClosed?: (workerId: string) => void;
   /**
    * why: Whether the owning `GatewayService` still considers this link the current one for its
@@ -167,7 +167,7 @@ export class WorkerLink {
    */
   async start(): Promise<void> {
     this.options.uplink.connection.onClose(() => this.#handleClosed());
-    const connect = this.options.connect ?? defaultConnect;
+    const connect = this.options.connect;
     let client: GatewayWorkerClient;
     try {
       // why: C3: bounded like every other call this class makes (see `WORKER_CALL_TIMEOUT_MS`) --
@@ -652,12 +652,11 @@ function queueRefresh(queued: QueuedRefresh | undefined, next: RefreshOptions): 
 // why: the largest real worker reply is under 1 MB (an `events.replay` page, a `list.get` of the fleet maximum); this is the uplink's 8 MiB message cap, so a worker cannot feed the gateway an unbounded line.
 const WORKER_REPLY_MAX_LINE_CHARS = 8 * 1024 * 1024;
 
-const defaultConnect: WorkerClientFactory = async (connection, principal) =>
-  // why: the gateway's session is the one client that also makes relay calls, which `simlock/admin` does not export.
-  (await connectSimlockClient(
-    { connection, principal, maxLineChars: WORKER_REPLY_MAX_LINE_CHARS },
-    true,
-  )) as GatewayWorkerClient;
+/** why: the host opens the client (ADR 0106 §2); the reply cap that bounds a worker is still the gateway's to set. */
+export function workerClientFactory(open: GatewayUplinkSession["client"]): WorkerClientFactory {
+  return (connection, principal) =>
+    open({ connection, principal, maxLineChars: WORKER_REPLY_MAX_LINE_CHARS });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

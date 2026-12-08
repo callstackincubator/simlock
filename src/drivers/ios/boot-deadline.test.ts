@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { BootTimeoutError } from "../../core/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { type ProcessRunner } from "../../ports/process/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
@@ -131,71 +130,4 @@ describe("IosSimctlDriver boot deadline", () => {
       ]);
     },
   );
-
-  it("a refresh of an already booted device boots again with only the time left of ios.full.bootTimeoutMs (#1560)", async () => {
-    const clock = new FakeClock();
-    const budgetMs = 400_000;
-    const bootArgs = ["xcrun", "simctl", "boot", driverData.udid];
-    const calls: { args: readonly string[]; options: unknown }[] = [];
-    let boots = 0;
-    const runner: ProcessRunner = {
-      run: () => Promise.reject(new Error("the driver runs commands through spawn")),
-      spawn(command, args, options) {
-        calls.push({ args: [command, ...args], options });
-        const isBoot = [command, ...args].join(" ") === bootArgs.join(" ");
-        const isShutdown = args[1] === "shutdown";
-        const first = isBoot && boots++ === 0;
-        const entry = {
-          match: { command, args: [...args] },
-          ...(isBoot && !first ? { hangs: true } : {}),
-          ...(first
-            ? {
-                onSpawn: () => clock.advance(100_000),
-                result: {
-                  code: 1,
-                  stderr: "Unable to boot device in current state: Booted",
-                  stdout: "",
-                },
-              }
-            : {}),
-          // why: the clipboard read-back (#1822) needs PlistBuddy's Print to answer false.
-          ...(args[1]?.startsWith("Print ")
-            ? { result: { code: 0, stderr: "", stdout: "false\n" } }
-            : {}),
-          ...(isShutdown ? { onSpawn: () => clock.advance(20_000) } : {}),
-        };
-        return new ScriptedProcessRunner([entry]).spawn(command, args, options);
-      },
-      spawnStreaming: () => {
-        throw new Error("the driver streams nothing here");
-      },
-    };
-    const driver = await IosSimctlDriver.create({
-      database: await memorySourceDatabase(),
-      driverConfig: { deviceSet: "default" },
-      coreSimulatorRoot: "/Users/u/Library/Developer/CoreSimulator",
-      instanceId,
-      simlockHome: "/home/.simlock",
-      clock,
-      filesystem: new MemoryFilesystem(),
-      idGenerator: { generate: () => "device-1" },
-      processRunner: runner,
-      config: { full: { bootTimeoutMs: budgetMs } },
-    });
-
-    const ready = driver.makeReady(
-      { address: driverData.udid, deviceId: driverData.udid, driverData },
-      prepareFull,
-    );
-    void ready.catch(() => undefined);
-    await vi.waitFor(() => expect(boots).toBe(2));
-    const readyState = promiseState(ready);
-
-    clock.advance(budgetMs - 120_000 - 1);
-    await flushMicrotasks221();
-    expect(readyState.state).toBe("pending");
-
-    clock.advance(1);
-    expect(await settledValue(ready)).toBeInstanceOf(BootTimeoutError);
-  });
 });

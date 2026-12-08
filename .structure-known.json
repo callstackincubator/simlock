@@ -1,12 +1,10 @@
 {
-  "reachPercent": 19.64,
+  "reachPercent": 19.59,
   "wideIndexes": {
     "src/contract": 87,
     "src/core": 148
   },
-  "busyModules": {
-    "src/gateway": 9
-  },
+  "busyModules": {},
   "indexLoads": {
     "src/admin": [
       "src/contract",
@@ -23,7 +21,6 @@
       "src/shared",
       "src/simlock-client"
     ],
-    "src/bus": ["src/ports/ids"],
     "src/contract/events-page": ["src/contract", "src/contract/grammar"],
     "src/contract/operations": [
       "src/contract",

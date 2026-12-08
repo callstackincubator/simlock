@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boundFailureMessage, errorMessage } from "./index.js";
+import { boundFailureMessage, errorMessage, LEASE_FAILURE_MESSAGE_MAX_LENGTH } from "./index.js";
 
 describe("errorMessage", () => {
   it("returns an Error's message, and the text of anything else", () => {
@@ -113,5 +113,15 @@ describe("boundFailureMessage", () => {
     const bounded = boundFailureMessage(text, max);
     expect(bounded).toBe(expected);
     expect(bounded.length).toBeLessThanOrEqual(max);
+  });
+});
+
+describe("LEASE_FAILURE_MESSAGE_MAX_LENGTH", () => {
+  it("bounds a lease failure message at 2,048 characters: one of 2,048 is kept, a longer one is cut to 2,048", () => {
+    const kept = "a".repeat(2_048);
+    const longer = `first line\n${"b".repeat(2_048)}`;
+
+    expect(boundFailureMessage(kept, LEASE_FAILURE_MESSAGE_MAX_LENGTH)).toBe(kept);
+    expect(boundFailureMessage(longer, LEASE_FAILURE_MESSAGE_MAX_LENGTH)).toHaveLength(2_048);
   });
 });
