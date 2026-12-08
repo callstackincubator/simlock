@@ -1,10 +1,5 @@
 import { BadDeviceRequestError, KeptCategoriesError } from "../../driver-api/index.js";
-import {
-  labelsFor,
-  SLIM_CATEGORIES,
-  type resolveSlimCategories,
-  type SlimCategory,
-} from "./slim-labels.js";
+import { SLIM_CATEGORIES, type resolveSlimCategories, type SlimCategory } from "./slim-labels.js";
 
 type ResolvedCategories = ReturnType<typeof resolveSlimCategories>;
 
@@ -27,14 +22,15 @@ export function splitByExcept(
 }
 
 /**
- * why: A kept category's service must be running (ADR 0066 §2): the device is refused when the
- * readback does not show every kept label enabled.
+ * why: A kept service must be running (ADR 0066 §2, ADR 0105 §3): the device is refused when the
+ * readback does not show every kept label enabled, those of a kept category and a need the worker
+ * would turn off.
  */
 export function assertKeptEnabled(
-  kept: readonly SlimCategory[],
+  keptLabels: readonly string[],
   read: ReadonlyMap<string, boolean>,
 ): void {
-  const notEnabled = labelsFor(kept).filter((label) => read.get(label) === true);
+  const notEnabled = keptLabels.filter((label) => read.get(label) === true);
   if (notEnabled.length > 0) {
     throw new KeptCategoriesError(
       `${String(notEnabled.length)} kept labels are not enabled; first: ${notEnabled[0] ?? ""}`,

@@ -40,7 +40,7 @@ export interface AcquisitionPlannerInput {
   readonly snapshot: AcquisitionPlannerSnapshot;
   readonly spec: VirtualSpec;
   readonly requirement?: DeviceRequirement | undefined;
-  /** why: a slim request with an except list never takes a ready warm device as it is: the device is rebooted with the list first (ADR 0066 §2). */
+  /** why: a slim request with an except list, or a need the worker turns off, never takes a ready warm device as it is: the device is rebooted with them first (ADR 0066 §2, ADR 0105 §4). */
   readonly rebootReady?: boolean | undefined;
   /** why: a driver that cannot tell from the record that a ready device is alive has it confirmed under a `boot` claim before the grant, with no restart. */
   readonly confirmReady?: boolean | undefined;

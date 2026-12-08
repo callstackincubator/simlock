@@ -83,6 +83,7 @@ The fields of `requestLease`'s input. The same choices as [`simlock lease`](/sim
 | `osVersion` | An exact version or a range. |
 | `mode` | `slim` or `full`. |
 | `except` | iOS slim only: slim categories to keep running. |
+| `needs` | Slim features whose services keep running on a slim iOS simulator, such as `["push"]`. The granted device reports them as `needs`. |
 | `imageTag` | Android system image type. |
 | `baseline` | A saved baseline's name. |
 | `physical` | `true` for an enrolled phone or tablet. |

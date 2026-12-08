@@ -39,6 +39,8 @@ export interface DeviceRequest extends Omit<ExactDeviceRequest, "defaultTag" | "
   readonly model?: string;
   readonly class?: DeviceClass;
   readonly physical?: boolean;
+  /** why: the slim features the lease needs (ADR 0105 §1); leasing hands them to `makeReady` only for a slim spec, and the device reports them whatever its mode. Not on `ExactDeviceRequest`: `resolveSpec` never reads it. */
+  readonly needs?: readonly string[];
 }
 
 export interface DriverDevice {
@@ -280,6 +282,8 @@ export interface Driver {
   readonly nameForLease?:
     | ((device: VirtualDriverDevice, label: string) => Promise<void>)
     | undefined;
+  /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
+  readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;
@@ -359,6 +363,7 @@ export interface Driver {
       readonly purpose: "prepare" | "recover" | "confirm";
       readonly mode: DeviceMode;
       readonly except?: readonly string[];
+      readonly needs?: readonly string[];
       /** why: the lease's label, given on a `prepare` boot made for a lease; a driver that can name its device by it does. */
       readonly label?: string;
     },

@@ -727,6 +727,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     runId,
     label,
     except,
+    needs,
     request,
   }: CreateLeaseInput): Promise<LeaseRecord> {
     const index = this.#devices.findIndex((device) => device.id === deviceId);
@@ -743,7 +744,13 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     }
 
     const leased = this.#transitioned(device, "leased");
-    const leasedDevice = except === undefined || leased.physical ? leased : { ...leased, except };
+    const leasedDevice = leased.physical
+      ? leased
+      : {
+          ...leased,
+          ...(except === undefined ? {} : { except }),
+          ...(needs === undefined ? {} : { needs }),
+        };
     const grantedAt = this.options.clock.now();
     const lease: LeaseRecord = {
       deviceId,

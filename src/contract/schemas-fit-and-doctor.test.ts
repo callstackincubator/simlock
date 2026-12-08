@@ -8,6 +8,7 @@ import {
   leaseRequestRecordSchema,
   platformCatalogSchema,
 } from "./index.js";
+import { SLIM_FEATURE_NAMES } from "./slim-features/index.js";
 
 describe("fitHostFacts", () => {
   it("cuts over-long host strings, leaves out tools that do not fit, and stops at the list's maximum", () => {
@@ -160,6 +161,27 @@ describe("leaseRequestRecordSchema", () => {
 
     expect(leaseRequestRecordSchema.safeParse(record).success).toBe(false);
     expect(grantedDeviceSchema.safeParse(device).success).toBe(false);
+  });
+});
+
+describe("grantedDeviceSchema's needs", () => {
+  it("accepts 1 to 32 slim feature names and refuses an empty list, a name that is no slim feature and a 33rd name", () => {
+    const device = {
+      physical: false,
+      driverDeviceId: "sim-1",
+      id: "dev_1",
+      mode: "slim",
+      spec: { physical: false, model: "iPhone 17", osVersion: "26.5", platform: "ios" },
+    };
+    const parsed = (needs: unknown) => grantedDeviceSchema.safeParse({ ...device, needs }).success;
+
+    expect(grantedDeviceSchema.parse({ ...device, needs: ["push"] }).needs).toEqual(["push"]);
+    expect(parsed([...SLIM_FEATURE_NAMES])).toBe(true);
+    expect(parsed(Array.from({ length: 32 }, () => "push"))).toBe(true);
+    expect(parsed(Array.from({ length: 33 }, () => "push"))).toBe(false);
+    expect(parsed([])).toBe(false);
+    expect(parsed(["location"])).toBe(false);
+    expect(parsed(["Push"])).toBe(false);
   });
 });
 

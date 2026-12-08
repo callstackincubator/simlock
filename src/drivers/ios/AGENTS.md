@@ -17,11 +17,11 @@ Resolve and boot:
 
 - A slim spec is returned only for a slim request the driver will slim; the registry alone records a device's mode.
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the device type's range, an installed runtime not paired with the type, and anything below iOS 16 are refused instead.
-- A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can finish before the installer is ready.
-- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. Nothing written off and no kept category: `full`, no readback.
-- Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off; `include` it.
-- Slim `except` (ADR 0066): an excepted category's labels are written `false`; an unknown name is `BAD_REQUEST`; a kept label not read back throws `KeptCategoriesError`.
-- A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns.
+- A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer is ready.
+- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. No label written off and no kept category: `full`, no readback.
+- Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off: `include` it.
+- Slim `except` (ADR 0066), needs (ADR 0105): the labels of an excepted category, and of a need this worker turns off, are written `false` last, beating `exclude`; one not read back enabled: `KeptCategoriesError`. A met need is not kept. Unknown `except` name: `BAD_REQUEST`.
+- A recovery boot writes no slim overrides, reads none back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns.
 - `launchdOverridesRoot` is outside the device set: `destroy` and each seed deletion remove their folder after `simctl delete`.
 - After every boot and before the readback, `runAfterBoot` (`boot-courtesies.ts`) runs the volume step, then the window step.
 - Volume (`ios.simulator.audio: false`): apps play at volume 0. A baseline is not silenced.
@@ -29,8 +29,8 @@ Resolve and boot:
 
 Seeds (ADR 0061):
 
-- A simulator is a copy of its kind's seed (ADR 0104): `simctl create`, then `cloneTree` of the seed's `data` over its own. A failed clone deletes the new simulator, warns once and uses `simctl clone` until the daemon restarts. A seed is known by its `ios_source_data` row, never by name, and lives in the sources set (`sources` in the owned set, a root of its own under `default`).
-- A seed is made from a throwaway (ADR 0076): `simlock-seed-<id>` is booted once, shut down, cloned unbooted into the sources set, then deleted with its log folder; a folder that cannot be deleted is logged, a throwaway that cannot fails the make.
+- A simulator is a copy of its kind's seed (ADR 0104): `simctl create`, then `cloneTree` of the seed's `data` over its own. A failed clone deletes the new simulator, warns once and uses `simctl clone` until restart. A seed is known by its `ios_source_data` row, not its name, and lives in the sources set (`sources` in the owned set, a root of its own under `default`).
+- A seed is made from a throwaway (ADR 0076): `simlock-seed-<id>` is booted once, shut down, cloned unbooted into the sources set, then deleted with its log folder; a folder that cannot be deleted is logged, one that cannot is a failed make.
 - A source records its lineage and, in `ios_source_files`, the files and links naming it. A copy keeps its source's lineage and, before its first boot, has those files and links swapped to its own UDID; a failed step deletes it. No lineage: a seed is remade, a baseline stale, and so is a settled seed saved before ADR 0104.
 - App database (ADR 0104): a copy keeps the app database its source recorded and rewrites its checksum after the swap; any other is deleted, one warn per source. A prepare boot warns once per runtime if it rebuilt one.
 - Two provisions of a kind make one seed; copies of a seed and its deletion take turns.
@@ -55,14 +55,14 @@ Tunnels (`device-tcp.ts`):
 ## Known gaps
 
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
-- **Runtime downloads outlive deletion (#79):** reclaim them in Xcode Settings.
+- **Runtime downloads outlive deletion (#79):** reclaim in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
 - **The overrides file is undocumented:** if Apple ignores it, the readback grants `full`.
 - **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
-- **A screen stream can freeze after a reboot under its lease:** reopen the Screen tab.
+- **A screen stream can freeze after a reboot:** reopen the Screen tab.
 - **An iPhone's rotation has not run on hardware**; a Duo's panel switch is.
 - **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording keeps the panel picked at open.
-- **A capture killed by SIGKILL cannot stop its CoreDevice stream**.
+- **A SIGKILLed capture cannot stop its CoreDevice stream**.
 - **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
-- **Untested on an iPhone:** DeviceHub or Xcode showing the device during a stream; the holder's `devicectl` commands then; `stop()` ending it.
+- **Untested on an iPhone:** DeviceHub or Xcode showing the device during a stream, the holder's `devicectl` then, and `stop()` ending it.

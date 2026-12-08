@@ -120,7 +120,7 @@ The body takes the same choices as `simlock lease` ([Lease a specific model or O
 | --- | --- |
 | `platform` | `ios` or `android`. Required. |
 | `device` or `class` | A model, or a kind of device. Not both. |
-| `os`, `mode`, `except`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), Android image tag. |
+| `os`, `mode`, `except`, `needs`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), slim features to keep running (a list), Android image tag. |
 | `baseline` | A saved baseline to copy ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). |
 | `physical` | `true` for an enrolled phone. |
 | `ttlMs`, `timeoutMs`, `noWait`, `allowDownload` | Lease time, queue wait, fail instead of waiting, allow a download. |
