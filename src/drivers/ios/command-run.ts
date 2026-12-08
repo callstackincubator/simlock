@@ -3,7 +3,7 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessOutcome } from "./boot-courtesies.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 /** why: what `runCommand` does with a command it stopped waiting for, instead of killing it at once. */
 export interface LateAnswer {

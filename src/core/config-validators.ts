@@ -38,7 +38,7 @@ import {
   stringValue,
   type Validator,
   type Warn,
-} from "../shared/index.js";
+} from "../shared/validation/index.js";
 import { warmPoolConfigValidator } from "./warm-pool/index.js";
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];

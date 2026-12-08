@@ -19,7 +19,8 @@ import {
   settingsRows,
   valueAt,
 } from "../core/index.js";
-import { ConfigError, errorMessage } from "../shared/index.js";
+import { ConfigError } from "../shared/validation/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";

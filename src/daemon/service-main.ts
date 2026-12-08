@@ -9,7 +9,7 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../ports/process/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface SupervisorDependencies {
   readonly argv: readonly string[];

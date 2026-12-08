@@ -46,7 +46,7 @@ import {
   findInstalledRuntime,
   compareVersions,
 } from "./runtime-versions.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: `xcodebuild -version` answers in about a second; a first run after an Xcode update can take
 // longer while it checks its components, and a hang must not hold host facts forever.

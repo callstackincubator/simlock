@@ -1,5 +1,5 @@
 {
-  "reachPercent": 17.84,
+  "reachPercent": 17.78,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -17,7 +17,8 @@
       "src/ports/clock",
       "src/ports/link",
       "src/ports/websocket",
-      "src/shared",
+      "src/shared/error-message",
+      "src/shared/loopback-host",
       "src/simlock-client"
     ],
     "src/contract/events-page": ["src/contract", "src/contract/grammar"],
@@ -43,25 +44,27 @@
       "src/ports/keys",
       "src/ports/logging",
       "src/ports/storage",
-      "src/shared"
+      "src/shared/error-message",
+      "src/shared/stable-error",
+      "src/shared/validation"
     ],
-    "src/core/capacity": ["src/shared"],
-    "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared"],
+    "src/core/capacity": ["src/shared/validation"],
+    "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared/validation"],
     "src/driver-api/io": ["src/contract/grammar"],
     "src/drivers/android/screen": [
       "src/contract/grammar",
       "src/driver-api",
       "src/driver-api/io",
       "src/drivers/android",
-      "src/shared"
+      "src/shared/error-message"
     ],
-    "src/drivers/device-root": ["src/shared"],
+    "src/drivers/device-root": ["src/shared/error-message"],
     "src/history": [
       "src/contract",
       "src/contract/grammar",
       "src/ports/filesystem",
       "src/ports/storage",
-      "src/shared"
+      "src/shared/error-message"
     ],
     "src/modules": [
       "src/contract",
@@ -69,11 +72,11 @@
       "src/contract/grammar",
       "src/contract/protocol",
       "src/driver-api/io",
-      "src/shared"
+      "src/shared/error-message"
     ],
-    "src/ports/link": ["src/shared"],
-    "src/ports/service": ["src/shared"],
-    "src/ports/storage": ["src/shared"],
-    "src/ports/supervision": ["src/ports/process", "src/shared"]
+    "src/ports/link": ["src/shared/error-message"],
+    "src/ports/service": ["src/shared/error-message"],
+    "src/ports/storage": ["src/shared/error-message"],
+    "src/ports/supervision": ["src/ports/process", "src/shared/error-message"]
   }
 }

@@ -38,7 +38,7 @@ import {
   type WarmTargetFigures,
 } from "./warm-pool/index.js";
 import type { StartupRead } from "./startup-read.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type {
   DoctorConfig,

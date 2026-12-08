@@ -1,4 +1,4 @@
-import { objectValidator } from "../shared/index.js";
+import { objectValidator } from "../shared/validation/index.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 
 export type TunnelModuleConfig = Record<string, never>;

@@ -10,7 +10,7 @@ import { GatewayRelay, type TwoWayRelay } from "./index.js";
 import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const WORKER_ID = "wrk_a";
 

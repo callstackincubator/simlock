@@ -8,7 +8,7 @@ import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import type { DrainStore } from "./drain-store.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type WorkerView = z.infer<typeof workerViewSchema>;
 

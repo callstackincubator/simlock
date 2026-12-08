@@ -17,7 +17,7 @@ import type {
   NpmCli,
   UpdaterLauncher,
 } from "../ports/service/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;

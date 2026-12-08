@@ -13,7 +13,7 @@ import type { Logger } from "../ports/logging/index.js";
 import { isUplinkLost, liveClient, type FleetViews, type WorkerDirectory } from "./fleet-ports.js";
 import type { FleetLeaseEntry, FleetLeaseIndex } from "./lease-index.js";
 import type { FleetLeaseRecord } from "./queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface FleetExecInput {
   readonly leaseId: string;

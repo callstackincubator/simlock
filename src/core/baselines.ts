@@ -17,7 +17,7 @@ import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-opera
 import { DeviceBusyError } from "./physical-enrollment.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { SerializedDecision } from "./serialized-decision.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface BaselineSaveRequest {
   readonly leaseId: string;

@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Filesystem, PathDetails } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Platform, RootRejectionReason } from "../../driver-api/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export const OWNED_ROOT_MARKER_FILE = ".simlock-owned.json";
 

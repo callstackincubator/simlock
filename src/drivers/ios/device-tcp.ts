@@ -10,7 +10,7 @@ import type {
   TcpStreamConnector,
 } from "../../ports/tcp/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import { JailGrantError, type JailGrants } from "./jail-grants.js";
 
 interface SandboxTunnels {

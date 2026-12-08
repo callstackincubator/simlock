@@ -10,7 +10,7 @@ import { toDriverDevice } from "../driver-api/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { rotationRefusal } from "./rotation-refusal.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export class DeviceHandlers {
   constructor(private readonly options: DispatcherOptions) {}

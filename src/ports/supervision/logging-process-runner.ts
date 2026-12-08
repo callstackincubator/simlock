@@ -10,7 +10,7 @@ import {
   type ProcessStreamOptions,
   type StreamingProcessHandle,
 } from "../process/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export interface LoggingProcessRunnerOptions {
   readonly clock: Clock;

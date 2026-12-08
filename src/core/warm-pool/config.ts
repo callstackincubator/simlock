@@ -12,7 +12,7 @@ import {
   requireObject,
   stringUnion,
   type Validator,
-} from "../../shared/index.js";
+} from "../../shared/validation/index.js";
 
 export interface WarmTarget {
   readonly platform: "ios" | "android";

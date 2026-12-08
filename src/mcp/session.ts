@@ -37,7 +37,7 @@ import type {
   RotateDeviceOutput,
   RunOnDeviceInput,
 } from "./contracts.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /**
  * why: How many ended leases `#announceLeaseLost` remembers, to keep one ending from reaching a

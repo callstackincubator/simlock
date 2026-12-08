@@ -20,7 +20,7 @@ import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
 import type { Rejection, WorkerReason } from "./routing/index.js";
 import type { WorkerView } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /**
  * why: The dispatch race (see the module's own tests for the one that catches a naive fix)

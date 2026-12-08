@@ -83,7 +83,7 @@ import { parseManagedDevices } from "./simctl-parse.js";
 import { type IosDriverData, iosDriverData, requireIosPlatform } from "./simulator-data.js";
 import { IOS_PASSTHROUGH_TOOLS, passthroughCommand } from "./passthrough-rules.js";
 import { IOS_RUNTIME_MIN_FREE_BYTES } from "./runtime-images.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const DEFAULT_FULL_BOOT_TIMEOUT_MS = 300_000;
 const PROVISION_ESTIMATE_MS = 500;

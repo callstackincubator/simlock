@@ -4,7 +4,7 @@ import { configSchema } from "../contract/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { loadConfig, type Config, type ModuleConfigEntry } from "./index.js";
-import { objectValidator, stringValue } from "../shared/index.js";
+import { objectValidator, stringValue } from "../shared/validation/index.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 

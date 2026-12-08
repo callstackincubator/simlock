@@ -14,7 +14,7 @@ import type { RequestFrame } from "../daemon-protocol/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { classifyError } from "./error-code.js";
 import { type Connection, parseOutput, respondError, writeFrame } from "./server-connection.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 interface HandshakeOptions {
   readonly defaultRequesterId: string;

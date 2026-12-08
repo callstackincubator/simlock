@@ -10,7 +10,7 @@ import { driverConfigEntries } from "../driver-registry/index.js";
 import { optionalModules } from "../module-registry/index.js";
 import { capacityStrategyNames } from "./capacity/index.js";
 import { configValidators, type ModuleConfigEntry } from "./config.js";
-import { type Validator, validatorShape } from "../shared/index.js";
+import { type Validator, validatorShape } from "../shared/validation/index.js";
 
 const REFERENCE = join(
   dirname(fileURLToPath(import.meta.url)),

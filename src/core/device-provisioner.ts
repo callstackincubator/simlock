@@ -1,6 +1,6 @@
 import type { Clock } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { stableError } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import type { CapacityReservation } from "./capacity/index.js";
 import type { ComponentInstaller } from "./component-installer.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";

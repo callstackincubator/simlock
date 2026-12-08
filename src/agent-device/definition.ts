@@ -1,4 +1,9 @@
-import { integerInRange, invalidValue, nonEmptyString, objectValidator } from "../shared/index.js";
+import {
+  integerInRange,
+  invalidValue,
+  nonEmptyString,
+  objectValidator,
+} from "../shared/validation/index.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {

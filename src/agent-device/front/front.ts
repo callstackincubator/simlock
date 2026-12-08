@@ -37,7 +37,7 @@ import { answerBoot, checkBootLease, isBootCall } from "./boot.js";
 import { answerOrientation, isOrientationCall } from "./orientation.js";
 import { release } from "./release.js";
 import { checkRequest } from "./request-rules.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 type RpcRequest = RpcRead & { readonly kind: "request" };
 

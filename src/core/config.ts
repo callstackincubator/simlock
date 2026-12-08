@@ -1,7 +1,12 @@
 import type { Filesystem } from "../ports/filesystem/index.js";
 import { authStrategies as registeredAuthStrategies } from "../auth/index.js";
 import type { Platform } from "../driver-api/index.js";
-import { ConfigError, requireObject, type Validator, type Warn } from "../shared/index.js";
+import {
+  ConfigError,
+  requireObject,
+  type Validator,
+  type Warn,
+} from "../shared/validation/index.js";
 import {
   DEFAULT_CONFIG_PATH,
   DEFAULT_METRICS_RETENTION_MS,

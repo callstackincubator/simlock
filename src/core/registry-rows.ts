@@ -23,7 +23,7 @@ import {
   type LeaseTiming,
 } from "./domain.js";
 import type { ComponentRecord } from "./registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 type Row = Record<string, unknown>;
 

@@ -25,7 +25,8 @@ import type { LeaseSocket } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
 import { pendingStream } from "./pending-stream.js";
-import { errorMessage, stableError } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 const CLOSE_LEASE_ENDED = 4001;
 const CLOSE_GOING_AWAY = 1001;
