@@ -40,10 +40,10 @@ const progressPushSchema = z.object({
  * originating request's frame id exactly as `progress` is, so a connection with more than one
  * command in flight routes each chunk to its own call.
  *
- * `chunk` is text, not a line and not a frame: it is whatever the child wrote, decoded as
- * UTF-8, forwarded the moment it arrives. Nothing joins, splits, or buffers it -- ADR §19e
- * says output is streamed and never buffered, so there is no size cap and no last-line
- * flush to wait for. A consumer that wants lines splits them itself.
+ * Unless the caller asked for bytes (below), `chunk` is text, not a line and not a frame: it is
+ * whatever the child wrote, decoded as UTF-8, forwarded the moment it arrives. Nothing joins,
+ * splits, or buffers it -- ADR §19e says output is streamed and never buffered, so there is no
+ * size cap and no last-line flush to wait for. A consumer that wants lines splits them itself.
  *
  * ADR 0108: a caller that asked for `output: "bytes"` gets `encoding: "base64"` and `chunk` is
  * the base64 of one read of the child's pipe. Bytes are opt-in, so the common case stays free of

@@ -669,7 +669,7 @@ describe("lease routes", () => {
       ]);
     });
 
-    it("streams base64 chunks marked encoding base64 for output bytes, text chunks otherwise, and refuses another value with 400 before dispatching", async () => {
+    it("streams base64 chunks marked encoding base64 for output bytes, text chunks otherwise", async () => {
       const streamed = async (body: Record<string, unknown>, chunk: string | Uint8Array) => {
         const { app, dispatcher } = buildHarness();
         const responsePromise = postExec(app, { args: ["list"], tool: "simctl", ...body });
@@ -701,14 +701,6 @@ describe("lease routes", () => {
           stream: "stdout",
         });
       }
-
-      const { app, dispatcher } = buildHarness();
-      const refused = await postExec(app, { args: ["list"], output: "binary", tool: "simctl" });
-      expect(refused.status).toBe(400);
-      expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
-        "BAD_REQUEST",
-      );
-      expect(dispatcher.calls).toEqual([]);
     });
 
     it("answers a failure that lands before any output with its own status, not a stream", async () => {
@@ -829,6 +821,7 @@ describe("lease routes", () => {
         { args: [] },
         { args: "list", tool: "simctl" },
         { args: [], tool: "simctl", unexpected: true },
+        { args: [], output: "binary", tool: "simctl" },
         { args: [], requesterId: "a\u001b[2Jb", tool: "simctl" },
         { args: [], requesterId: "x".repeat(257), tool: "simctl" },
         { args: [], stdin: "A".repeat(8_388_609), tool: "simctl" },
