@@ -1,8 +1,7 @@
 {
-  "reachPercent": 17.87,
+  "reachPercent": 17.81,
   "wideIndexes": {
-    "src/contract": 87,
-    "src/core": 101
+    "src/contract": 87
   },
   "busyModules": {},
   "indexLoads": {
@@ -49,7 +48,6 @@
     ],
     "src/core/capacity": ["src/shared"],
     "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared"],
-    "src/core/device-root": ["src/shared"],
     "src/driver-api/io/input": ["src/contract/grammar"],
     "src/drivers/android/screen": [
       "src/driver-api",
@@ -57,6 +55,7 @@
       "src/drivers/android",
       "src/shared"
     ],
+    "src/drivers/device-root": ["src/shared"],
     "src/history": [
       "src/contract",
       "src/contract/grammar",

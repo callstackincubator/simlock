@@ -350,8 +350,8 @@ the tool's docs alone.
   `device-operation-claims.ts`), reclaim, quarantine and destruction
   (`reclaim-coordinator.ts`, `quarantine-coordinator.ts`, `reaper.ts`,
   `cleanup/`, `cleanup-executor.ts`, `nuke.ts`, `nuke-service.ts`,
-  `managed-device-lifecycle.ts`), ownership (`device-root.ts`,
-  `physical-enrollment.ts`) and startup (`startup-converger.ts`); and the
+  `managed-device-lifecycle.ts`), ownership (`physical-enrollment.ts`) and
+  startup (`startup-converger.ts`); `src/drivers/device-root/`; and the
   validators of wire input in `src/contract/` (safety rule 10).
 
 - **Published surfaces.** A change to a schema, a contract type or a

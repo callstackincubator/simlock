@@ -2,7 +2,7 @@ import { basename } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { OWNED_ROOT_MARKER_FILE } from "../../core/device-root/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";

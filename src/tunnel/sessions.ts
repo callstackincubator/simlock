@@ -18,7 +18,6 @@ import {
   unsupportedTunnelMessage,
   type DeviceReverse,
 } from "../driver-api/io/tcp/index.js";
-import { stableError } from "../core/index.js";
 import { toDriverDevice, type DeviceRecord } from "../driver-api/index.js";
 import type { ModuleDeviceTcp, ModuleLeaseUse } from "../modules/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
@@ -26,7 +25,7 @@ import type { LeaseSocket } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
 import { pendingStream } from "./pending-stream.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage, stableError } from "../shared/index.js";
 
 const CLOSE_LEASE_ENDED = 4001;
 const CLOSE_GOING_AWAY = 1001;
