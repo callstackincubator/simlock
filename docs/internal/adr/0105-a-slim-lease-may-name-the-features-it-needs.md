@@ -12,9 +12,10 @@
   §2 (a needed service wins over `exclude`, as a kept category does) and §3
   (a needed service the worker turns off keeps ADR 0066's stricter readback,
   as `--except` does); [ADR 0060](0060-ios-slim-writes-launchd-overrides-while-the-simulator-is-shut-down.md)
-  §2 and [ADR 0007](0007-a-lease-request-chooses-the-device-mode.md) §8 (a
-  failed write, an unrunnable readback or a needed service read back
-  disabled fails the boot where they grant `slim` or `full`).
+  §2 and [ADR 0007](0007-a-lease-request-chooses-the-device-mode.md) §8 (for
+  a needed service the worker turns off, a failed write, an unrunnable
+  readback or the service read back disabled fails the boot where they grant
+  `slim` or `full`; a met need still grants them).
 - **Depends on:** ADR 0007, 0060, 0066, 0083.
 
 ## Context
