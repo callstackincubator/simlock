@@ -1,7 +1,9 @@
 import type { EventMap } from "../bus/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
-import type { DeviceInputFactory, DeviceTcp, ScreenCapture } from "./io/index.js";
+import type { DeviceInputFactory } from "./io/input/index.js";
+import type { DeviceTcp } from "./io/tcp/index.js";
+import type { ScreenCapture } from "./io/screen/index.js";
 import type {
   AbsentReason,
   DeviceClass,

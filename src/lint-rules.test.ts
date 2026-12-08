@@ -96,7 +96,7 @@ describe("import-name rules enforced by oxlint", () => {
     expectLintError("src/gateway/x.ts", `import { Driver } from "../driver-api/index.js";\n`);
     expectLintError(
       "src/gateway/x.ts",
-      `import { encodeScreenFrame } from "../driver-api/io/index.js";\n`,
+      `import { encodeScreenFrame } from "../driver-api/io/screen/index.js";\n`,
     );
   });
 

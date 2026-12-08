@@ -2,7 +2,7 @@ import {
   SCREEN_FRAME_HEADER_BYTES,
   SCREEN_FRAME_TAG,
   type ScreenMeta,
-} from "../driver-api/io/index.js";
+} from "../driver-api/io/screen/index.js";
 
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 

@@ -7,7 +7,7 @@ import {
   type ScreenSettings,
   ScreenUnavailableError,
   SCREEN_FRAME_TAG,
-} from "../../../driver-api/io/index.js";
+} from "../../../driver-api/io/screen/index.js";
 import {
   isPhysicalDriverDevice,
   type PhysicalDriverDevice,

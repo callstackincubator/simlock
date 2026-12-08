@@ -1,11 +1,11 @@
 import {
   type DeviceInput,
   type DeviceInputFactory,
-  encodeScreenFrame,
   INPUT_TAG,
   type InputMessage,
   type InputScreenConfig,
-} from "../../../driver-api/io/index.js";
+} from "../../../driver-api/io/input/index.js";
+import { encodeScreenFrame } from "../../../driver-api/io/screen/index.js";
 import {
   isPhysicalDriverDevice,
   type PhysicalDriverDevice,

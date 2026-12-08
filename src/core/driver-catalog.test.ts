@@ -7,8 +7,8 @@ import {
   type PassthroughCommand,
   type PassthroughContext,
 } from "../driver-api/index.js";
-import type { DeviceTcp } from "../driver-api/io/index.js";
-import { FakeDeviceTcp } from "../driver-api/io/testing.js";
+import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { DriverCatalog, NoDriverError, UnknownPassthroughToolError } from "./driver-catalog.js";
 
