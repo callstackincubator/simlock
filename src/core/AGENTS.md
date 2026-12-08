@@ -1,7 +1,6 @@
 # Core
 
 Does: device management on a worker — registry, state machine, device verbs, reclaim, quarantine, warm pool, seed settle, capacity, cleanup, components, baselines, doctor.
-Children: `domain/`, `config/`, `errors/`, `presence/`, `usage/`; a part outside them takes a name through that child's index, never the core index.
 Flows: [startup](../../docs/internal/flows/startup.md), [device selection](../../docs/internal/flows/device-selection.md), [leasing](../leasing/AGENTS.md) (lease flow, when reclaim runs), [warm pool](warm-pool/AGENTS.md), [capacity](capacity/AGENTS.md), [seed settle](seed-settle/AGENTS.md).
 
 ## Rules
@@ -11,7 +10,6 @@ Wiring:
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
 - Core never imports daemon or gateway, and only `usage/` imports history. Leasing and drivers are kept out by the dependency rules `core-not-leasing` and `core-not-drivers`. The `Driver` contract, the device records and the driver errors are `driver-api`, below core.
 - A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds only that slice, or `testConfig` when it needs a whole config; it never writes a whole `Config` by hand.
-- The role comes from the daemon, never from a config key; a `mode` key is refused.
 
 Lock, claims and commits:
 

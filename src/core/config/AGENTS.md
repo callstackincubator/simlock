@@ -1,7 +1,7 @@
 # Config
 
-Does: Config loading, validation, defaults, live settings and the rows `settings.get` lists.
+Does: config loading, validation, defaults, live settings and the rows `settings.get` lists.
 
 ## Rules
 
-- A part of core takes the config sections it reads, never the whole `Config` (see [core](../AGENTS.md)).
+- The role comes from the daemon, never from a config key; a `mode` key is refused.
