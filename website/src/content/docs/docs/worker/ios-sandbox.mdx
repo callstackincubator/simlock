@@ -31,8 +31,10 @@ Checked on two leases on one worker, an app in one lease's simulator:
 
 - **Services of the Mac shared by every simulator.** The Mac services CoreSimulator forwards into each simulator stay shared. A probe in one lease's simulator tried three of them against another lease's simulator:
   - a pasteboard value written in one lease's simulator **was read** in the other's;
-  - a lookup of the service that takes input for the other simulator was **refused**;
-  - a lookup of the service that renders the other simulator's screen was **refused**.
+  - a lookup of the service that takes input for the other simulator was **refused**, and a simulator with no sandbox is refused it too;
+  - a lookup of the service that renders the other simulator's screen was **refused**, and a simulator with no sandbox is refused it too.
+
+  Those two lookups are closed with or without the sandbox, so the sandbox does not decide them.
 
   Nothing else about the shared services has been measured, so nothing else is claimed.
 - **Shared memory names.** POSIX shared-memory names are global to the worker.

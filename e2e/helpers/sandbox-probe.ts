@@ -85,24 +85,3 @@ export async function installLaunchdLookalike(probe: string): Promise<string> {
   await execFileAsync("codesign", ["-s", "-", "-f", "-i", "com.apple.xpc.launchd", lookalike]);
   return lookalike;
 }
-
-const HOST_LOOKUP_SOURCE = `
-import Darwin
-@_silgen_name("bootstrap_look_up") func bootstrapLookUp(_ bp: mach_port_t, _ name: UnsafePointer<CChar>, _ sp: UnsafeMutablePointer<mach_port_t>) -> Int32
-var bootstrap = mach_port_t()
-task_get_special_port(mach_task_self_, TASK_BOOTSTRAP_PORT, &bootstrap)
-var service = mach_port_t()
-print(bootstrapLookUp(bootstrap, CommandLine.arguments[1], &service) == 0 ? "reached" : "refused")
-`;
-
-/** why: the control for the probe's `lookup`: the same bootstrap lookup made from the host, outside any sandbox, so a name the probe is refused is shown to exist and to be refused by the sandbox alone. */
-export async function installHostLookup(
-  scratch: string,
-): Promise<(name: string) => Promise<string>> {
-  await mkdir(scratch, { recursive: true });
-  const source = join(scratch, "host-lookup.swift");
-  const built = join(scratch, "host-lookup");
-  await writeFile(source, HOST_LOOKUP_SOURCE);
-  await execFileAsync("xcrun", ["--sdk", "macosx", "swiftc", source, "-o", built]);
-  return async (name) => (await execFileAsync(built, [name])).stdout.trim();
-}
