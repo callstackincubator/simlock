@@ -2,9 +2,9 @@ import {
   testConfig as configWithDefaults,
   testComponentWiring,
   testStateOf,
-  FakeDriver,
   loadTestRegistry,
 } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";

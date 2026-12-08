@@ -4,15 +4,16 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
+import { assertVirtual } from "./domain.js";
 import {
-  assertVirtual,
   type DeviceState,
   type DeviceTransitionUpdate,
+  DriverCrashError,
+  type PhysicalDevice,
   type VirtualDevice,
-} from "./domain.js";
+} from "../driver-api/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
@@ -704,5 +705,42 @@ describe("ManagedDeviceLifecycle", () => {
 
       expect(makeReadyOptions(harness.driver).at(-1)).toEqual({ mode: "slim", purpose: "recover" });
     });
+  });
+});
+
+declare const lifecycle: ManagedDeviceLifecycle;
+declare const physicalDevice: PhysicalDevice;
+declare const virtualDevice: VirtualDevice;
+
+describe("the virtual-only lifecycle calls (ADR 0022 §4, §5)", () => {
+  /** why: never run: every line must fail to compile, or its `@ts-expect-error` is itself an error. */
+  function physicalCallsDoNotCompile(): void {
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.bootForLease(physicalDevice, undefined as never);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.bootWarm(physicalDevice, undefined as never);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.readyProvisionedForLease(physicalDevice);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.shutdown(physicalDevice, "test", "cleanup");
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.destroy(physicalDevice, "test", "cleanup");
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.recoverLeased(physicalDevice, "lse_1");
+  }
+
+  /** why: never run: the same calls with the virtual types are the ones that compile. */
+  function virtualCallsCompile(): void {
+    void lifecycle.bootForLease(virtualDevice, undefined as never);
+    void lifecycle.bootWarm(virtualDevice, undefined as never);
+    void lifecycle.readyProvisionedForLease(virtualDevice);
+    void lifecycle.shutdown(virtualDevice, "test", "cleanup");
+    void lifecycle.destroy(virtualDevice, "test", "cleanup");
+    void lifecycle.recoverLeased(virtualDevice, "lse_1");
+  }
+
+  it("take a VirtualDevice and refuse a PhysicalDevice at compile time", () => {
+    expect(physicalCallsDoNotCompile).toBeTypeOf("function");
+    expect(virtualCallsCompile).toBeTypeOf("function");
   });
 });

@@ -1,15 +1,13 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
+import { ComponentInstallTimeoutError, NoDriverError, UnknownLeaseError } from "../core/index.js";
 import {
-  ComponentInstallTimeoutError,
   InsufficientDiskSpaceError,
   LicenseNotAcceptedError,
-  NoDriverError,
   RuntimeMissingError,
-  UnknownLeaseError,
   UnknownModelError,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   LeaseIdTakenError,
   NoCapacityError,

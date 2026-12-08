@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { BootTimeoutError } from "../../core/index.js";
+import { BootTimeoutError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { type ProcessRunner } from "../../ports/process/index.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { DriverCrashError } from "../core/index.js";
+import { DriverCrashError } from "../driver-api/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, seedSlimDevice, session } from "./test-dispatcher.js";
 

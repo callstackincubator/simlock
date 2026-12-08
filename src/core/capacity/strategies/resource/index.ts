@@ -1,5 +1,5 @@
 import type { SystemStats } from "../../../../ports/stats/index.js";
-import { nonNegativeNumber, objectValidator, positiveInteger } from "../../../validation.js";
+import { nonNegativeNumber, objectValidator, positiveInteger } from "../../../../shared/index.js";
 import {
   activeDevices,
   canReserveRunning,

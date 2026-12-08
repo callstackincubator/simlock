@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { readRange } from "./lineage-files.js";

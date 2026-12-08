@@ -1,4 +1,4 @@
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type Rig, iosDriver, androidDriver } from "./test-support.js";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { KeptCategoriesError } from "../../core/index.js";
+import { KeptCategoriesError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";

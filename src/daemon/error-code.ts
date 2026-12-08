@@ -10,22 +10,24 @@ import {
   ComponentBusyError,
   ComponentInstallerClosedError,
   ComponentInstallTimeoutError,
+  NoDriverError,
+  SeedSettlerStoppedError,
+  UnknownBaselineError,
+  UnknownLeaseError,
+  UnknownPassthroughToolError,
+  type LeaseRequestFailure,
+} from "../core/index.js";
+import {
   ComponentNotOwnedError,
   InsufficientDiskSpaceError,
   BootTimeoutError,
   LicenseNotAcceptedError,
-  NoDriverError,
   PassthroughRefusedError,
   RuntimeMissingError,
-  SeedSettlerStoppedError,
-  UnknownBaselineError,
-  UnknownLeaseError,
   UnknownModelError,
-  UnknownPassthroughToolError,
   BadDeviceRequestError,
   UnsupportedRequestOptionError,
-  type LeaseRequestFailure,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   DaemonUpdatingError,
   IdempotencyConflictError,

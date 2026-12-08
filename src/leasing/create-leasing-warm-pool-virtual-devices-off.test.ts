@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeDriver, openTestState } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { openTestState } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { androidRequest, createHarness, flush, request } from "./test-create-leasing.js";
 import { eventPayload } from "../test-support/events.js";

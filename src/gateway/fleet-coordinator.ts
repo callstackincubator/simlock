@@ -20,18 +20,13 @@
 import type { BaselineSaveInput, BaselineSaveOutput, RotateOutput } from "../admin/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { Platform } from "../contract/index.js";
-import type {
-  DeviceRequest,
-  LeaseRequestFailure,
-  LeaseRequestLimits,
-  MaxPerRequester,
-} from "../core/index.js";
+import type { DeviceRequest } from "../driver-api/index.js";
+import type { LeaseRequestFailure, LeaseRequestLimits, MaxPerRequester } from "../core/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import type { Logger } from "../ports/logging/index.js";
-import { NoopLogger } from "../ports/logging/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { AdmissionOptions } from "./admission.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import { FleetAdmission, type FleetRequestOptions } from "./fleet-admission.js";

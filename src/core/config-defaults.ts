@@ -5,7 +5,7 @@ import {
   type CapacityConfig,
   type CapacityStrategyName,
 } from "./capacity/index.js";
-import type { Platform } from "./domain.js";
+import type { Platform } from "../driver-api/index.js";
 import type { Config, DaemonMode, DriverConfigEntry, ModuleConfigEntry } from "./config-types.js";
 import { defaultWarmPoolConfig } from "./warm-pool/index.js";
 

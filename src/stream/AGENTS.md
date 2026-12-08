@@ -13,7 +13,7 @@ Who may watch:
 
 Captures:
 
-- No platform name here: a driver offers `screenCapture` or not (`core/screen.ts`).
+- No platform name here: a driver offers `screenCapture` or not (`driver-api/io/screen.ts`).
 - A capture is registered before it starts and its slot is read again after its first frame, so a capture never outlives its device's running state (`worker-link.test.ts`, `create.test.ts`).
 - One capture per device is shared by its viewers, by either path. A joiner gets the current meta and parameter sets, then the next key frame on.
 - A viewer that stops reading skips frames, slows nobody and is never cut off. A failure reaches every viewer; the next opens a fresh capture.

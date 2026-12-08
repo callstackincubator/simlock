@@ -2,15 +2,17 @@ import { randomInt } from "node:crypto";
 
 import {
   encodeScreenFrame,
-  isPhysicalDriverDevice,
-  type PhysicalDriverDevice,
   type ScreenCapture,
   type ScreenFeed,
   type ScreenSettings,
   ScreenUnavailableError,
   SCREEN_FRAME_TAG,
+} from "../../../driver-api/io/index.js";
+import {
+  isPhysicalDriverDevice,
+  type PhysicalDriverDevice,
   type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult } from "../../../ports/process/index.js";

@@ -1,13 +1,11 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { type AbsentReason, type PhysicalDevice, type Platform } from "../driver-api/index.js";
 import {
-  type AbsentReason,
   type Config,
   type DeviceOperationClaims,
   type DriverCatalog,
-  type PhysicalDevice,
   type PhysicalRead,
-  type Platform,
   readPhysicalPresenceDetail,
   type Registry,
   type SerializedDecision,

@@ -14,8 +14,8 @@ import { ComponentBeingRemovedError, ComponentInstaller } from "./component-inst
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DeviceProvisioner, type DeviceProvisionerOptions } from "./device-provisioner.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { DriverCrashError, BootTimeoutError, DiskSpaceGuard } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
 import { SerializedDecision } from "./serialized-decision.js";

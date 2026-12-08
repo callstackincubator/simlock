@@ -1,12 +1,12 @@
 import {
   DeviceBusyError,
   DeviceNotEnrollableError,
-  isUnavailableInput,
-  toDriverDevice,
   UnknownEnrolledDeviceError,
   VirtualDeviceTagsError,
   UnknownLeaseError,
 } from "../core/index.js";
+import { isUnavailableInput } from "../driver-api/io/index.js";
+import { toDriverDevice } from "../driver-api/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { rotationRefusal } from "./rotation-refusal.js";

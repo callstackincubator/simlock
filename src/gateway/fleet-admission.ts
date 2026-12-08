@@ -5,8 +5,8 @@ import {
   leaseEndedError,
   type Platform,
 } from "../contract/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import {
-  type DeviceRequest,
   type LeaseRequestFailure,
   type LeaseRequestLimits,
   type MaxPerRequester,

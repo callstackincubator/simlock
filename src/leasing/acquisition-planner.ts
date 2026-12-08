@@ -7,24 +7,26 @@ import {
   type CapacityReservation,
   type DeviceOperationClaim,
   type DeviceOperationClaims,
-  type DeviceClass,
-  type DeviceRecord,
   type DeviceRequirement,
   exactRequirement,
   fits,
   fitsPhysical,
   type LeaseRecord,
   mayBeGranted,
-  type PhysicalDevice,
   type PhysicalRequest,
-  type Platform,
   specMode,
   selectIdleRunningVictim,
   selectManagedVictim,
   type IdleVictimScope,
+} from "../core/index.js";
+import {
+  type DeviceClass,
+  type DeviceRecord,
+  type PhysicalDevice,
+  type Platform,
   type VirtualDevice,
   type VirtualSpec,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 
 export interface AcquisitionPlannerSnapshot {
   readonly devices: readonly DeviceRecord[];

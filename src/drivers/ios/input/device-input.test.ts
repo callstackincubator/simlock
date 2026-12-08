@@ -6,8 +6,8 @@ import {
   isUnavailableInput,
   type DeviceInput,
   type InputScreenConfig,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/io/index.js";
+import { type VirtualDriverDevice } from "../../../driver-api/index.js";
 import { FakeBytePipeLauncher } from "../../../ports/supervision/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import { ScriptedProcessRunner } from "../../../ports/process/testing.js";

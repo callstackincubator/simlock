@@ -4,18 +4,20 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
-  type ObservedDevice,
-  type ObservedMark,
-  type ObservedRunState,
   DriverCatalog,
   type Config,
   Registry,
   ManagedDeviceLifecycle,
   SerializedDecision,
 } from "../core/index.js";
-import { FakeDriver, loadTestRegistry } from "../core/testing.js";
-import type { DeviceLostReleaser } from "./lease-health-monitor.js";
-import { LeaseHealthMonitor } from "./lease-health-monitor.js";
+import {
+  type ObservedDevice,
+  type ObservedMark,
+  type ObservedRunState,
+} from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { loadTestRegistry } from "../core/testing.js";
+import { type DeviceLostReleaser, LeaseHealthMonitor } from "./lease-health-monitor.js";
 import { businessEvent } from "../test-support/events.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;

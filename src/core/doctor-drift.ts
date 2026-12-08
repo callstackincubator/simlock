@@ -1,6 +1,10 @@
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { DeviceRecord, DeviceState } from "./domain.js";
-import type { ObservedDevice, ObservedMark } from "./driver.js";
+import type {
+  DeviceRecord,
+  DeviceState,
+  ObservedDevice,
+  ObservedMark,
+} from "../driver-api/index.js";
 import { type DoctorFinding, key, type ProvenanceDrift } from "./doctor-types.js";
 
 export function registryDriftFindings(

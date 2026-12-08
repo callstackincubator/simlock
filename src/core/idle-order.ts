@@ -1,4 +1,4 @@
-import type { VirtualDevice, Platform } from "./domain.js";
+import type { VirtualDevice, Platform } from "../driver-api/index.js";
 
 export type IdleVictimScope =
   | { readonly kind: "global" }

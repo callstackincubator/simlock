@@ -7,12 +7,12 @@ import { DeviceOperationClaims } from "./device-operation-claims.js";
 import type {
   DeviceRecord,
   DeviceTransitionUpdate,
-  LeaseRecord,
   PhysicalDevice,
   VirtualDevice,
   VirtualSpec,
-} from "./domain.js";
-import { FakeDriver } from "./fake-driver.js";
+} from "../driver-api/index.js";
+import type { LeaseRecord } from "./domain.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { DriverCatalog, NoDriverError } from "./driver-catalog.js";
 import { QuarantineCoordinator, type QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";

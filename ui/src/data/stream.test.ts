@@ -9,7 +9,7 @@ import {
   type StreamStats,
   TAG,
 } from "./stream";
-import { SCREEN_FRAME_TAG } from "../../../src/core/index";
+import { SCREEN_FRAME_TAG } from "../../../src/driver-api/io/index";
 
 /**
  * why: the unit project has no browser, and the claims worth pinning here are what this reader hands

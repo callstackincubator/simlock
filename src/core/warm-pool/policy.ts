@@ -1,14 +1,12 @@
 import type { CapacityRefusalReason, RunningCapacity } from "../capacity/index.js";
+import { type VirtualDevice, type VirtualSpec, type Platform } from "../../driver-api/index.js";
 import {
-  type VirtualDevice,
-  type VirtualSpec,
   fits,
   type LeaseRecord,
   mayBeGranted,
   readySince,
   sameSpec,
   specMode,
-  type Platform,
   type TargetRefusal,
   type WaitingDemand,
 } from "../domain.js";

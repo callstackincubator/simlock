@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SCREEN_FRAME_TAG, ScreenUnavailableError } from "../../../core/index.js";
+import { SCREEN_FRAME_TAG, ScreenUnavailableError } from "../../../driver-api/io/index.js";
 
 import { START_DEADLINE_MS } from "./session.js";
 import {

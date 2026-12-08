@@ -8,7 +8,8 @@ import { join } from "node:path";
 
 import { expect, vi } from "vitest";
 
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayRelay } from "../gateway/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger, type Logger } from "../ports/logging/index.js";

@@ -1,4 +1,5 @@
-import type { ScreenAvailability, ScreenSettings } from "../core/index.js";
+import type { ScreenAvailability } from "../core/index.js";
+import type { ScreenSettings } from "../driver-api/io/index.js";
 import type { ModuleLeaseEndParticipant, WorkerContext } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";

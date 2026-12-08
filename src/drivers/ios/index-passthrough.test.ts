@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
-import { PassthroughRefusedError } from "../../core/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 import { NodeProcessRunner } from "../../ports/process/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { SystemClock } from "../../ports/clock/index.js";

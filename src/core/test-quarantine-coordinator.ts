@@ -4,8 +4,8 @@ import { FakeClock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import type { VirtualDevice, VirtualSpec } from "./domain.js";
-import { FakeDriver } from "./testing.js";
+import type { VirtualDevice, VirtualSpec } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   QuarantineCoordinator,
   type QuarantineRegistry,

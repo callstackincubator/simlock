@@ -6,7 +6,7 @@ import type {
   PhysicalClass,
   Platform,
   VirtualSpec,
-} from "./domain.js";
+} from "./device.js";
 import {
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -43,9 +43,7 @@ import {
   UnknownModelError,
   uninstallPlan,
 } from "./driver.js";
-import type { DeviceTcp } from "./device-tcp.js";
-import type { DeviceInputFactory } from "./input.js";
-import type { ScreenCapture } from "./screen.js";
+import type { DeviceTcp, DeviceInputFactory, ScreenCapture } from "./io/index.js";
 
 export type FakeDriverOperation =
   | "resolveSpec"

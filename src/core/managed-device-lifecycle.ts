@@ -4,16 +4,16 @@ import {
   type DeviceOperation,
   type DeviceOperationClaim,
 } from "./device-operation-claims.js";
+import { assertVirtual, type LeaseRecord, specMode } from "./domain.js";
 import {
-  assertVirtual,
   type DeviceRecord,
   type DeviceState,
   type DeviceTransitionUpdate,
-  type LeaseRecord,
-  specMode,
   type VirtualDevice,
-} from "./domain.js";
-import { readyTransitionUpdate, type DriverDevice, toDriverDevice } from "./driver.js";
+  type DriverDevice,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { readyTransitionUpdate } from "./driver-devices.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { SerializedDecision } from "./serialized-decision.js";
 

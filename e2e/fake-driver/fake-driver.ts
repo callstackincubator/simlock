@@ -38,10 +38,12 @@ import {
   type DeviceSpec,
   type VirtualSpec,
   type Platform,
+} from "../../dist/driver-api/index.js";
+import {
   type ScreenCapture,
   ScreenNotSupportedError,
   ScreenUnavailableError,
-} from "../../dist/core/index.js";
+} from "../../dist/driver-api/io/index.js";
 import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import type {
   FakeDriverErrorSpec,

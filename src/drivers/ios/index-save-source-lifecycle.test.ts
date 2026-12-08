@@ -1,5 +1,5 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";

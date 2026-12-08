@@ -13,19 +13,21 @@ import {
   type Core,
   type CoreConfig,
   createCore,
-  type DeviceMode,
-  type DeviceSpec,
-  type Driver,
   type LeaseExpirer,
   type LeaseRequestFailure,
   type MemoryPressureReader,
   type ModelPreferences,
   type NukeExecutor,
   type PassthroughResolver,
-  type Platform,
   type Registry,
   type SerializedDecision,
 } from "../core/index.js";
+import {
+  type DeviceMode,
+  type DeviceSpec,
+  type Platform,
+  type Driver,
+} from "../driver-api/index.js";
 import { createLeasing, type Leasing, type LeasingConfig } from "./create-leasing.js";
 import { NoCapacityError } from "./lease-acquisition-coordinator.js";
 import type {

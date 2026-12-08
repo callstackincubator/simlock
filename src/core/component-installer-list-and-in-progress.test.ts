@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { ComponentInstallTimeoutError, type DriverComponent, DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { type DriverComponent, DriverCrashError } from "../driver-api/index.js";
+import { ComponentInstallTimeoutError } from "./index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import type { Registry } from "./registry.js";
 import {
   gibibyte,

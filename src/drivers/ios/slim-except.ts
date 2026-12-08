@@ -1,4 +1,4 @@
-import { BadDeviceRequestError, KeptCategoriesError } from "../../core/index.js";
+import { BadDeviceRequestError, KeptCategoriesError } from "../../driver-api/index.js";
 import {
   labelsFor,
   SLIM_CATEGORIES,
