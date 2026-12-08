@@ -177,7 +177,6 @@ export class IosSimctlDriver implements Driver {
     });
     this.#boot = new SimulatorBoot({
       clock: options.clock,
-      ownsDeviceSet: rootOptions !== undefined,
       simctl: this.#simctl,
     });
     this.#marks = new DeviceMarks({
@@ -493,7 +492,6 @@ export class IosSimctlDriver implements Driver {
       device.deviceId,
       bootstatusTimeoutMs,
       undefined,
-      options.purpose === "prepare",
       jailed?.environment,
     );
     await this.#afterJailedBoot(data.udid, jailed, options.purpose);
