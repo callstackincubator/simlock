@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { PROTOCOL_VERSION_RANGE } from "./contract/protocol/index.js";
 import {
   type RuntimeGraph,
   indexFigures,
@@ -712,5 +713,18 @@ describe("the repository's structure", () => {
       isTestFile: await loadTestFilePredicate(),
     });
     expect(structureFailures(graph, known)).toEqual([]);
+  });
+});
+
+describe("the contract's families", () => {
+  it("keeps the contract index at 87 names or fewer, lets the console enter its families through their indexes, and leaves the protocol range alone", () => {
+    const known = JSON.parse(
+      readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
+    ) as Known;
+    const cruiser = readFileSync(join(REPO_ROOT, ".dependency-cruiser.mjs"), "utf8");
+
+    expect(known.wideIndexes["src/contract"]).toBeLessThanOrEqual(87);
+    expect(cruiser).not.toMatch(/version-order|inbox/);
+    expect(PROTOCOL_VERSION_RANGE).toEqual({ min: 120, max: 120 });
   });
 });
