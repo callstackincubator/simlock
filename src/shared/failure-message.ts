@@ -1,3 +1,5 @@
+export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 0;
+
 const ANSI_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
 const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029]/gu;
 const CUT = "\n…\n";
