@@ -128,6 +128,13 @@ async function linkAt(filesystem: Filesystem, path: string): Promise<string | un
   return filesystem.readlink(path);
 }
 
+// why: `.` and an empty segment stay where they are, `..` goes up one folder or leaves the folder, and a name is for the caller to look at.
+function move(stack: string[], segment: string): "stayed" | "out" | "name" {
+  if (segment === "" || segment === ".") return "stayed";
+  if (segment !== "..") return "name";
+  return stack.pop() === undefined ? "out" : "stayed";
+}
+
 /** why: a path is followed as the machine reads it, one segment at a time with an `lstat` at each, so the filesystem decides which names are equal and where a link leads; `from` is the folder (as segments below `root`) the path is read from, and `budget` counts the `lstat` calls of the whole folder. */
 async function follow(
   filesystem: Filesystem,
@@ -141,11 +148,9 @@ async function follow(
   const pending = target.split("/");
   let hops = 0;
   for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") {
-      if (stack.pop() === undefined) return "out";
-      continue;
-    }
+    const moved = move(stack, segment);
+    if (moved === "out") return "out";
+    if (moved === "stayed") continue;
     budget.steps += 1;
     const through =
       budget.steps > MAX_WALK_STEPS ? "/" : await linkAt(filesystem, join(root, ...stack, segment));
