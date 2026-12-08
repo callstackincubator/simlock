@@ -185,7 +185,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     import("node:os"),
   ]);
   const root = resolveSimlockHome(process.env);
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
   const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {

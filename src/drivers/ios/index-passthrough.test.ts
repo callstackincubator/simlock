@@ -271,7 +271,7 @@ describe("IosSimctlDriver", () => {
         database: await memorySourceDatabase(),
         clock: new SystemClock(),
         driverConfig: {},
-        filesystem: new NodeFilesystem(),
+        filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
         idGenerator: { generate: () => `test-${process.pid}` },
         instanceId: `live-${process.pid}`,
         processRunner: new NodeProcessRunner(),

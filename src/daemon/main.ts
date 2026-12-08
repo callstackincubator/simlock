@@ -218,7 +218,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
