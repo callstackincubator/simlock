@@ -2,11 +2,11 @@ import { resolve, join } from "node:path";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
+import { type ProcessResult } from "../../ports/process/index.js";
 import {
   ScriptedProcessRunner,
-  type ProcessResult,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
