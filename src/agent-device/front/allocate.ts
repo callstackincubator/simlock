@@ -129,6 +129,7 @@ function stringFields(fields: ReturnType<typeof leaseCallFields>) {
     ...(typeof fields.osVersion === "string" ? { osVersion: fields.osVersion } : {}),
     ...(present(fields.deviceMode) ? { mode: fields.deviceMode as "slim" | "full" } : {}),
     ...(present(fields.deviceExcept) ? { except: fields.deviceExcept as readonly string[] } : {}),
+    ...(present(fields.deviceNeeds) ? { needs: fields.deviceNeeds as readonly string[] } : {}),
   };
 }
 
@@ -301,6 +302,7 @@ export function forwardedBody(
     deviceExcept: _deviceExcept,
     deviceKey: _deviceKey,
     deviceMode: _deviceMode,
+    deviceNeeds: _deviceNeeds,
     imageTag: _imageTag,
     osVersion: _osVersion,
     physical: _physical,

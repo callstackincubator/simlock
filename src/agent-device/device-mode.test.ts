@@ -56,10 +56,15 @@ describe("the agent-device front's `deviceMode`", () => {
     expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(1), hex(2), hex(3)]);
   });
 
-  it("a command with `deviceMode` or `deviceExcept` on `flags`, on `input` or inside a batch step reaches agent-device without it", async () => {
+  it("a command with `deviceMode`, `deviceExcept` or `deviceNeeds` on `flags`, on `input` or inside a batch step reaches agent-device without it", async () => {
     const rig = await setUp();
     await granted(rig, 1);
-    const sent = { deviceExcept: ["store"], deviceMode: "full", platform: "ios" };
+    const sent = {
+      deviceExcept: ["store"],
+      deviceMode: "full",
+      deviceNeeds: ["push"],
+      platform: "ios",
+    };
 
     const onFlags = await forwarded(rig, () => runCommand(rig, "snapshot", 1, { flags: sent }));
     const onInput = await forwarded(rig, () => runCommand(rig, "snapshot", 1, { input: sent }));
