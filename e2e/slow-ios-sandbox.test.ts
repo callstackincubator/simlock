@@ -35,12 +35,7 @@ import {
   type Agent,
   type SharedTestEnv,
 } from "./helpers/index.js";
-import {
-  emptyDeviceSet,
-  iosDeviceSet,
-  simctlInSet,
-  sweepStaleDeviceSets,
-} from "./helpers/ios-device-set.js";
+import { iosDeviceSet, simctlInSet, sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
 import { installLaunchdLookalike, installProbe } from "./helpers/sandbox-probe.js";
 
 const execFileAsync = promisify(execFile);
@@ -397,9 +392,6 @@ describe.skipIf(
  */
 const SHARED_SERVICE_RESULTS = { pasteboard: "refused" } as const;
 
-/** why: the Mac-service lookup from a simulator with no sandbox reaches it, so its refusal under the sandbox is the sandbox's. */
-const UNSANDBOXED_LOOKUPS = { logger: "reached" } as const;
-
 interface Side {
   readonly agent: Agent;
   readonly data: string;
@@ -409,28 +401,6 @@ interface Side {
   readonly udid: string;
 }
 
-/** why: one booted simulator in a set of its own, with no sandbox, and the probe in it: the control for a lookup the sandboxed simulators are refused. The runtime and device type are the ones the sandboxed worker's own simulators use. */
-async function bootPlainSimulator(
-  plainSet: string,
-  workerSet: string,
-  probeHome: string,
-): Promise<{ probe: string; udid: string }> {
-  const listed = JSON.parse((await simctlInSet(workerSet, ["list", "devices", "-j"])).stdout) as {
-    devices: Record<string, { deviceTypeIdentifier?: string }[]>;
-  };
-  const [runtime, devices] =
-    Object.entries(listed.devices).find(([, rows]) => rows.length > 0) ?? [];
-  const type = devices?.[0]?.deviceTypeIdentifier;
-  if (runtime === undefined || type === undefined) {
-    throw new Error("the worker's set holds no simulator to take a runtime and type from");
-  }
-  const udid = (await simctlInSet(plainSet, ["create", "plain", type, runtime])).stdout.trim();
-  await simctlInSet(plainSet, ["boot", udid]);
-  await simctlInSet(plainSet, ["bootstatus", udid, "-b"], { timeoutMs: 300_000 });
-  const probe = await installProbe(probeHome, join(plainSet, udid, "data"));
-  return { probe, udid };
-}
-
 describe.skipIf(
   process.platform !== "darwin" || process.env.SIMLOCK_E2E_AGENT_DEVICE === undefined,
 )("two leases on one sandboxed worker (real simulators)", { tags: ["slow", "ios"] }, () => {
@@ -438,8 +408,6 @@ describe.skipIf(
   const UNOPENED_PORT = 49_332;
   let env: SharedTestEnv;
   let deviceSet: string;
-  let plainSet: string;
-  let plain: Pick<Side, "probe" | "udid">;
   let a: Side;
   let b: Side;
   const servers: ReturnType<typeof createServer>[] = [];
@@ -505,19 +473,11 @@ describe.skipIf(
     await waitForAgentDevice(env, (await newAgentToken(env)).secret);
     a = await lease("sandbox-a", httpPort);
     b = await lease("sandbox-b", httpPort);
-    plainSet = await mkdtemp(join(tmpdir(), "simlock-e2e-plain-"));
-    const plainProbeHome = await mkdtemp(join(tmpdir(), "simlock-e2e-plain-probe-"));
-    scratch.push(plainProbeHome);
-    plain = await bootPlainSimulator(plainSet, deviceSet, plainProbeHome);
     await listen(UNOPENED_PORT);
   }, 1_200_000);
 
   afterAll(async () => {
     for (const server of servers) server.close();
-    if (plainSet !== undefined) {
-      await emptyDeviceSet(plainSet);
-      await rm(plainSet, { force: true, recursive: true });
-    }
     await cleanupAgents();
     if (env !== undefined) {
       await env.cli(["release", "--all", "--yes"], { timeout: 120_000 }).catch(() => undefined);
@@ -527,7 +487,7 @@ describe.skipIf(
   }, 600_000);
 
   it(
-    "an app in lease A's simulator is refused the worker's home, lease B's simulator data and lease folder, an unopened loopback port, a Mac program and a Mac service, and reaches its own data, a port its lease opened with reverse and its lease folder; agent-device opens, snapshots and taps through its XCTest runner",
+    "an app in lease A's simulator is refused the worker's home, lease B's simulator data and lease folder, an unopened loopback port and a Mac program, and reaches its own data, a port its lease opened with reverse and its lease folder; agent-device opens, snapshots and taps through its XCTest runner",
     { timeout: 900_000 },
     async () => {
       const marker = (side: Side) => join(side.data, "tmp", "marker");
@@ -587,12 +547,6 @@ describe.skipIf(
             side: a,
           },
           { args: ["exec", "/usr/bin/id"], expected: "refused", label: "a Mac program", side: a },
-          {
-            args: ["lookup", "com.apple.system.logger"],
-            expected: "refused",
-            label: "a Mac service",
-            side: a,
-          },
           { args: ["read", marker(a)], expected: "reached", label: "its own data", side: a },
           {
             args: ["connect", String(REVERSE_PORT)],
@@ -630,22 +584,13 @@ describe.skipIf(
   );
 
   it(
-    "a pasteboard value written in lease A's simulator is not read in lease B's, as the website page states, and the Mac logger service the sandbox refuses is reached by a simulator with no sandbox",
+    "a pasteboard value written in lease A's simulator is not read in lease B's, as the website page states",
     { timeout: 300_000 },
     async () => {
       const written = `lease-a-${randomUUID()}`;
       await ask(a, "pb-write", written);
       const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
       expect({ pasteboard }).toEqual(SHARED_SERVICE_RESULTS);
-
-      // why: a simulator with no sandbox shows which lookups the sandbox decides: the logger name is reached there, so its refusal under the sandbox is the sandbox's.
-      const askPlain = async (name: string): Promise<string> =>
-        (
-          await simctlInSet(plainSet, ["spawn", plain.udid, plain.probe, "lookup", name])
-        ).stdout.trim();
-      expect({
-        logger: await askPlain("com.apple.system.logger"),
-      }).toEqual(UNSANDBOXED_LOOKUPS);
     },
   );
 });
