@@ -121,6 +121,10 @@ flowchart LR
   end
 ```
 
+`src/contract` is a directory of families too: `operations/`, `protocol/`
+and `catalog/` each have an index, and an importer takes only the family
+it needs (#2210). The contract index lists 153 runtime names instead of 216.
+
 ## Consequences
 
 - A change to a `ports` file reruns fewer test files than the 555 or so

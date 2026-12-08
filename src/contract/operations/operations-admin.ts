@@ -4,15 +4,15 @@ import {
   EVENTS_PAGE_WITH_SINCE_MESSAGE,
   EVENTS_WORKER_MAX,
   eventsPageWithoutSince,
-} from "./events-page.js";
-import { defineOperation, type Effect } from "./operation-definition.js";
-import { refuseBadOsVersion } from "./operations-lease-request.js";
-import { type OperationRole, type Role } from "./roles.js";
+} from "../events-page.js";
+import { defineOperation, type Effect } from "../operation-definition.js";
+import { refuseBadOsVersion } from "../operations-lease-request.js";
+import { type OperationRole, type Role } from "../roles.js";
 import {
   settingsAnswerSchema,
   settingsSetInputSchema,
   settingsSetOutputSchema,
-} from "./settings-schemas.js";
+} from "../settings-schemas.js";
 import {
   baselineEntrySchema,
   baselineNameSchema,
@@ -39,7 +39,7 @@ import {
   waitingRequestSchema,
   WARM_POOL_LEARNED_KINDS_MAX,
   WARM_POOL_NAME_MAX,
-} from "./schemas.js";
+} from "../schemas.js";
 
 const doctorRunInputSchema = z.object({
   fix: z.boolean().optional(),
@@ -74,7 +74,7 @@ export const doctorRun = defineOperation({
   output: doctorReportSchema,
 });
 
-/** Arm order is load-bearing: a full record matches the first arm, so a worker's answer is unchanged. */
+/** why: Arm order is load-bearing: a full record matches the first arm, so a worker's answer is unchanged. */
 export const listGet = defineOperation({
   name: "list.get",
   role: "viewer",

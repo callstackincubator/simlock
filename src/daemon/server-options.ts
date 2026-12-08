@@ -27,11 +27,8 @@ import {
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import {
-  type ProtocolRange,
-  type StatusLoad,
-  type StatusMemoryPressure,
-} from "../contract/index.js";
+import { type StatusLoad, type StatusMemoryPressure } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { type ConnectionHost } from "./connection-host.js";
 import {
   type Auth,

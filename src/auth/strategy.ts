@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { OPERATIONS } from "../contract/index.js";
+import type { OPERATIONS } from "../contract/operations/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { KeySetFetcher } from "../ports/keys/index.js";
 import type { Logger } from "../ports/logging/index.js";

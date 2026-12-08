@@ -4,7 +4,6 @@ import {
   baselineMismatch,
   BaselineMismatchError,
   BaselineStaleError,
-  classCandidates,
   type CurrentBaseline,
   type DeviceClass,
   type DeviceMode,
@@ -14,8 +13,6 @@ import {
   type DriverCatalogEntry,
   type ExactDeviceRequest,
   exactRequirement,
-  findCatalogModel,
-  modelClass,
   type Platform,
   RuntimeMissingError,
   specMode,
@@ -24,6 +21,7 @@ import {
   UnknownModelError,
   type VirtualSpec,
 } from "../core/index.js";
+import { classCandidates, findCatalogModel, modelClass } from "../contract/catalog/index.js";
 import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./acquisition-errors.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import {

@@ -6,12 +6,9 @@ import {
   baselineNameSchema,
   imageTagSchema,
   exceptCategoriesSchema,
-  EXEC_STDIN_MAX_LENGTH,
-  LEASE_FILE_NAME_PATTERN,
   INPUT_ORIENTATIONS,
   leaseIdSchema,
   leaseRequestFields,
-  OPERATIONS,
   refuseBadLabel,
   refuseBadRunId,
   refuseModelWithClass,
@@ -19,6 +16,11 @@ import {
   waitingRequestSchema,
   WARM_POOL_NAME_MAX,
 } from "../contract/index.js";
+import {
+  EXEC_STDIN_MAX_LENGTH,
+  LEASE_FILE_NAME_PATTERN,
+  OPERATIONS,
+} from "../contract/operations/index.js";
 import { declareRoute, firstValue, sseMessage } from "./routes.js";
 
 const leaseParamsSchema = z.object({ id: z.string() });

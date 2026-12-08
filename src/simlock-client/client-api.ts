@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import type { AnySimlockError, OperationName, OPERATIONS, Role } from "../contract/index.js";
+import type { AnySimlockError, Role } from "../contract/index.js";
+import type { OperationName, OPERATIONS } from "../contract/operations/index.js";
 import type { LinkChannel } from "../link/index.js";
 import type { CallHooks } from "./wire.js";
 import type {

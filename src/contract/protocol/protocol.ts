@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { SimlockError } from "./errors.js";
-import { ROLES } from "./roles.js";
+import { SimlockError } from "../errors.js";
+import { ROLES } from "../roles.js";
 
 export interface ProtocolRange {
   readonly min: number;
@@ -10,7 +10,7 @@ export interface ProtocolRange {
 
 const protocolRangeSchema = z.object({ min: z.number().int(), max: z.number().int() });
 
-/** Widen only once a second version is kept alive side by side with the first; a bump that leaves no shim behind moves both ends. */
+/** why: Widen only once a second version is kept alive side by side with the first; a bump that leaves no shim behind moves both ends. */
 export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: 119, max: 119 };
 
 const LEGACY_DAEMON_PROTOCOL_VERSION = 2;
@@ -29,7 +29,7 @@ export function normalizeProtocolVersion(value: number | ProtocolRange): Protoco
 }
 
 /**
- * A legacy protocol-2 daemon sends no `{min,max}`, so its range is reported as `{2,2}`, the only version
+ * why: A legacy protocol-2 daemon sends no `{min,max}`, so its range is reported as `{2,2}`, the only version
  * that shipped without ranges; `daemonVersion` is `"unknown"` for the same reason.
  */
 export function mapLegacyProtocolMismatch(
@@ -43,7 +43,7 @@ export function mapLegacyProtocolMismatch(
   });
 }
 
-/** What a client sends at `hello` (ADR §5, §6). `principal`/`credential` are declared now --
+/** why: What a client sends at `hello` (ADR §5, §6). `principal`/`credential` are declared now --
  * the reply shape and this input need to exist together -- but not read or enforced by the
  * daemon until PR 2's credential handshake. */
 export const helloRequestSchema = z
@@ -61,7 +61,7 @@ export const helloRequestSchema = z
   });
 
 /**
- * What the daemon replies with. `role` is declared now (every field a client will eventually
+ * why: What the daemon replies with. `role` is declared now (every field a client will eventually
  * need to assert it got what it asked for, per ADR §5) but is a fixed value until PR 2 resolves
  * it from a real credential -- see `Handshake.handle` (`src/daemon/server-hello.ts`).
  *
@@ -79,7 +79,7 @@ export const helloReplySchema = z.object({
   principal: z.string(),
 });
 
-/** The first path segment of every route the HTTP app registers itself; a module's name may not start with one. */
+/** why: The first path segment of every route the HTTP app registers itself; a module's name may not start with one. */
 export const CORE_ROUTE_SEGMENTS: readonly string[] = [
   "attached-phones",
   "baselines",

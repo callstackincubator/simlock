@@ -2,16 +2,18 @@ import type { IpcConnection } from "../ports/link/index.js";
 import {
   fromWireError,
   isSimlockError,
+  PUSH_SCHEMAS,
+  SimlockError,
+  type AnySimlockError,
+  type Role,
+} from "../contract/index.js";
+import {
   mapLegacyProtocolMismatch,
   normalizeProtocolVersion,
   PROTOCOL_VERSION_RANGE,
-  PUSH_SCHEMAS,
-  SimlockError,
   helloReplySchema,
-  type AnySimlockError,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import { parseDaemonResponse, serializeFrame } from "../daemon-protocol/index.js";
 import type {
   ComponentInstallProgress,

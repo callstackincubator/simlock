@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { aggregateStatus } from "./aggregate.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { deviceFixture, hostFixture, leaseFixture } from "./test-support.js";

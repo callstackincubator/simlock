@@ -12,12 +12,8 @@
  */
 import type { z } from "zod";
 
-import {
-  isSimlockError,
-  OPERATIONS,
-  WORKER_RESULT_MESSAGE_MAX_LENGTH,
-  type ComponentProgress,
-} from "../contract/index.js";
+import { isSimlockError, type ComponentProgress } from "../contract/index.js";
+import { OPERATIONS, WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { Clock } from "../ports/clock/index.js";

@@ -29,13 +29,10 @@
                   "UsageReader",
                   "baselineMismatch",
                   "createUsageReader",
-                  "findCatalogModel",
                   "fits",
                   "fitsPhysical",
-                  "modelClass",
                   "newLeaseRequestId",
                   "noPhysicalMatch",
-                  "pairedRuntimes",
                   "redactConfig",
                   "unmetNames"
                 ],

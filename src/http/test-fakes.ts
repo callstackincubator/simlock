@@ -10,12 +10,8 @@ import {
   LeaseRequestBook,
   type LeaseRequestOptions,
 } from "../leasing/index.js";
-import {
-  describeSchemaIssues,
-  OPERATIONS,
-  requestedDevice,
-  type OperationName,
-} from "../contract/index.js";
+import { describeSchemaIssues, requestedDevice } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import type { HttpLeaseFiles } from "./app.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "../daemon/error-code.js";

@@ -104,6 +104,12 @@ Production code that needs a fake is a bug. Anything production code
 also uses, such as the in-memory lease request store the gateway runs
 on, belongs on the index, not in `testing.ts`.
 
+A component inside another (a folder with its own `index.ts`, such as
+`src/contract/operations/` in `src/contract/`) is a child component. A file
+outside the parent may import the child's `index.ts` or `testing.ts`
+directly, and no other file of the parent or the child; a child never
+imports its parent's index (amended by #2210).
+
 This amends architecture rule 14, which lets only a directory's own tests
 import a file inside it. Rule 14 gains two sentences: another component's
 tests may import its `testing.ts`, and `pnpm lint` enforces the rule.

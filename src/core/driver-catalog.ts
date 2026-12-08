@@ -1,6 +1,6 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/net/index.js";
-import { classCandidates, pairedRuntimes } from "./catalog-match.js";
+import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
 import { DEVICE_CLASSES, type DeviceClass, type VirtualSpec, type Platform } from "./domain.js";
 import type {
   ExactDeviceRequest,

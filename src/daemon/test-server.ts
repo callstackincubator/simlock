@@ -22,7 +22,7 @@ import {
   type DriverRejection,
   type PassthroughCommand,
 } from "../core/index.js";
-import { type ProtocolRange } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { CryptoTokenSecrets } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";

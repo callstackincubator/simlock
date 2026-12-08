@@ -43,12 +43,11 @@ import {
   inboxItems,
   isSimlockError,
   EVENTS_PAGE_DEFAULT,
-  OPERATIONS,
   readsEveryLease,
   requestedDevice,
-  type OperationName,
   withoutQuarantineMessages,
 } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,
   identityGet,

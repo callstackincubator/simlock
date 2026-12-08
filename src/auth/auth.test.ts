@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

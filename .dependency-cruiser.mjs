@@ -32,14 +32,20 @@ const entryFiles = (component) =>
     ? "index|testing|definition|version-order|inbox"
     : "index|testing|definition";
 
+// why: a child component's own index and testing file are as open to a file outside its parent as the parent's entries are, so a family index (`contract/operations`) is entered directly (ADR 0018 §3); nothing else of the child or the parent is.
 const pastIndex = components.map((component) => ({
   name: "past-index",
-  comment: `${component} is entered through its index`,
+  comment: `${component} is entered through its index, or through a child component's index`,
   severity: "error",
   from: { pathNot: `^${escape(component)}/` },
   to: {
     path: `^${escape(component)}/`,
-    pathNot: `^${escape(component)}/(${entryFiles(component)})\\.(ts|js)$`,
+    pathNot: [
+      `^${escape(component)}/(${entryFiles(component)})\\.(ts|js)$`,
+      ...components
+        .filter((child) => child.startsWith(`${component}/`))
+        .map((child) => `^${escape(child)}/(index|testing)\\.(ts|js)$`),
+    ],
   },
 }));
 
@@ -63,8 +69,10 @@ export default {
       to: {
         couldNotResolve: true,
         path: "(^|/)dist/",
-        // why: a component index sits one directory under dist/, and a ports family's two; one regex for both is refused as unsafe.
-        pathNot: ["(^|/)dist/[^/]+/index\\.js$", "(^|/)dist/ports/[^/]+/index\\.js$"],
+        // why: one pathNot per built component, at any depth; one nested regex for all of them is refused as unsafe.
+        pathNot: components
+          .filter((component) => component.startsWith("dist/"))
+          .map((component) => `(^|/)${escape(component)}/index\\.js$`),
       },
     },
     {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CONSOLE_URL_MAX_LENGTH, consoleUrl, consoleUrlField } from "./console-url.js";
-import { OPERATIONS } from "./operations.js";
+import { OPERATIONS } from "./operations/index.js";
 
 describe("consoleUrl", () => {
   it("consoleUrl shows localhost for an unspecified host and brackets an IPv6 host", () => {

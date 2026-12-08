@@ -1,17 +1,17 @@
 import { z } from "zod";
-import { defineOperation } from "./operation-definition.js";
+import { defineOperation } from "../operation-definition.js";
 import { daemonUpdate } from "./operations-admin.js";
-import { componentVersionSchema, leaseIdSchema } from "./operations-lease-request.js";
-import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "./relay.js";
-import { ROLES } from "./roles.js";
-import { deviceTagsSchema } from "./schema-parts.js";
+import { componentVersionSchema, leaseIdSchema } from "../operations-lease-request.js";
+import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "../relay.js";
+import { ROLES } from "../roles.js";
+import { deviceTagsSchema } from "../schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,
   platformSchema,
   updateRequestedVersionSchema,
   workerViewSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 export const workerList = defineOperation({
   name: "worker.list",
@@ -22,7 +22,7 @@ export const workerList = defineOperation({
 });
 
 /**
- * ADR 0005 §9: a drained worker keeps its existing leases and receives no new dispatches --
+ * why: ADR 0005 §9: a drained worker keeps its existing leases and receives no new dispatches --
  * the operator's tool for taking a machine down without killing anyone's device. This PR
  * records the flag (persisted, so it survives a worker reconnect and a gateway restart) and
  * reports it; #118's dispatcher is what honours it, because this PR has no dispatch to skip.
@@ -49,7 +49,7 @@ export const workerUndrain = defineOperation({
 });
 
 /**
- * ADR 0005 §8: forgets a *disconnected* worker's view. A connected one is refused with
+ * why: ADR 0005 §8: forgets a *disconnected* worker's view. A connected one is refused with
  * `WORKER_CONNECTED` -- removing it would only make the gateway forget a machine that is about
  * to announce itself again on its very next refresh, which is a confusing no-op rather than an
  * operator action.
@@ -80,7 +80,7 @@ export const workerUpdate = defineOperation({
 });
 
 /**
- * Installs one iOS simulator runtime or Android system image without leasing a device (ADR 0010
+ * why: Installs one iOS simulator runtime or Android system image without leasing a device (ADR 0010
  * §6). Admin-only: the command is an operator's consent to a multi-GB download, which
  * `downloads.policy: "never"` still refuses (§4). Not durable: a daemon stop ends the install,
  * and running it again is the recovery. `component` echoes the version asked for; `version` is
@@ -100,7 +100,7 @@ export const componentInstall = defineOperation({
 });
 
 /**
- * Every installed iOS simulator runtime and Android system image on this machine, ordered by
+ * why: Every installed iOS simulator runtime and Android system image on this machine, ordered by
  * platform, then version, then variant. A read for any session. `installedBySimlock` is true only
  * when Simlock's record of an install names this exact component; `installedAt` is that
  * record's time. `devices` counts Simlock's own devices of this platform and version in any
@@ -131,7 +131,7 @@ export const componentList = defineOperation({
 
 const WORKER_ID_MAX_LENGTH = 128;
 
-/** The longest error message a relayed result carries. A worker's message is a claim, cut to
+/** why: The longest error message a relayed result carries. A worker's message is a claim, cut to
  * this before it is stored in a result (safety rule 10). */
 export const WORKER_RESULT_MESSAGE_MAX_LENGTH = 1024;
 
@@ -158,7 +158,7 @@ const workerInstallResultSchema = z.object({
 });
 
 /**
- * ADR 0010 §7: installs one component on named workers, or on every connected one, through a
+ * why: ADR 0010 §7: installs one component on named workers, or on every connected one, through a
  * gateway. The gateway asks each target at the same time with `component.install`, and each
  * worker answers for itself under its own `downloads.policy`. One result per worker, in
  * ascending worker id. Progress arrives as `component-progress` pushes carrying `workerId`.
@@ -294,7 +294,7 @@ const relayUrlSchema = z
   });
 
 /**
- * One HTTP exchange a gateway hands to a module on a worker, over the gateway's uplink. The
+ * why: One HTTP exchange a gateway hands to a module on a worker, over the gateway's uplink. The
  * request body arrives, and the response body leaves, on the byte channel `channel` names (ADR 0028);
  * the head leaves as a `relay-head` push keyed by this call's frame id. The
  * answer comes once the response body has ended, or `{ cancelled: true }` once a `relay.cancel` took

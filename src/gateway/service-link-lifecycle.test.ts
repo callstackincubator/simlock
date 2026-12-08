@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { REJECTION_COALESCE_WINDOW_MS } from "./service.js";
 import {

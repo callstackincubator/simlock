@@ -1,4 +1,5 @@
-import { PROTOCOL_VERSION_RANGE, type Role } from "../contract/index.js";
+import { type Role } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeWebSocketClientConnector, type WebSocketClient } from "../ports/net/index.js";
 
 // why: an answer returns this to play a farm that accepted the request and is still working on it, as a queued lease request is.

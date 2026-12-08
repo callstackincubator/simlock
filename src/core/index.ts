@@ -229,7 +229,6 @@ export {
   type WarmKindForgetter,
   type WarmPoolReader,
 } from "./core-ports.js";
-export { findCatalogModel, modelClass, pairedRuntimes } from "./catalog-match.js";
 export {
   type DeviceRequirement,
   type FittableSpec,
@@ -280,7 +279,6 @@ export {
   type TargetResolution,
   type WaitingDemand,
 } from "./domain.js";
-export { classCandidates } from "./catalog-match.js";
 export { ComponentBeingRemovedError } from "./component-installer.js";
 export { type AcquisitionMaintenance } from "./nuke-service.js";
 export { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";

@@ -5,11 +5,11 @@ import {
   type DeviceRequest,
   type DeviceRequirement,
   type DriverCatalogEntry,
-  pairedRuntimes,
   type PhysicalRequest,
   RuntimeMissingError,
   type VirtualSpec,
 } from "../core/index.js";
+import { pairedRuntimes } from "../contract/catalog/index.js";
 
 export function physicalRequestOf(
   request: DeviceRequest,

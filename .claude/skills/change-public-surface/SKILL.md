@@ -67,7 +67,7 @@ reason holds.
 ## 4. Keep the wire protocol in step
 
 A change to a contract shape (a schema, a contract type, a validator)
-bumps `PROTOCOL_VERSION_RANGE` in `src/contract/protocol.ts` by one in the
+bumps `PROTOCOL_VERSION_RANGE` in `src/contract/protocol/protocol.ts` by one in the
 same PR. A contract edit that changes no wire shape carries the trailer
 `Protocol-bump: none (<reason>)` instead. `src/contract/AGENTS.md`,
 "Protocol version", says what counts.

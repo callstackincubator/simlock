@@ -1,8 +1,8 @@
 {
-  "reachPercent": 20.68,
+  "reachPercent": 20.55,
   "wideIndexes": {
-    "src/contract": 216,
-    "src/core": 151
+    "src/contract": 153,
+    "src/core": 147
   },
   "busyModules": {
     "src/gateway": 9,
@@ -11,6 +11,8 @@
   "indexLoads": {
     "src/admin": [
       "src/contract",
+      "src/contract/operations",
+      "src/contract/protocol",
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
@@ -19,6 +21,8 @@
       "src/simlock-client"
     ],
     "src/bus": ["src/ports/ids"],
+    "src/contract/operations": ["src/contract"],
+    "src/contract/protocol": ["src/contract"],
     "src/core": [
       "src/auth",
       "src/auth/strategies",
@@ -26,6 +30,7 @@
       "src/auth/strategies/proxy-jwt",
       "src/auth/strategies/token",
       "src/contract",
+      "src/contract/catalog",
       "src/ports/keys",
       "src/ports/logging",
       "src/ports/storage",
@@ -40,6 +45,7 @@
       "src/auth/strategies/proxy-jwt",
       "src/auth/strategies/token",
       "src/contract",
+      "src/contract/catalog",
       "src/core",
       "src/core/capacity",
       "src/core/capacity/strategies",
@@ -69,6 +75,8 @@
       "src/auth/strategies/proxy-jwt",
       "src/auth/strategies/token",
       "src/contract",
+      "src/contract/catalog",
+      "src/contract/protocol",
       "src/core",
       "src/core/capacity",
       "src/core/capacity/strategies",

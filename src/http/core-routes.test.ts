@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { CORE_ROUTE_SEGMENTS } from "../contract/index.js";
+import { CORE_ROUTE_SEGMENTS } from "../contract/protocol/index.js";
 import { OwnerRoutedFactBus } from "../dispatch/index.js";
 import { classifyError } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";

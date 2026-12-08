@@ -4,11 +4,10 @@ import {
   type AnySimlockError,
   describeSchemaIssues,
   isSimlockError,
-  type OperationName,
-  OPERATIONS,
   type Role,
   SimlockError,
 } from "../contract/index.js";
+import { type OperationName, OPERATIONS } from "../contract/operations/index.js";
 import type { LinkChannel, LinkConnection } from "../link/index.js";
 import type { CallHooks, LeaseScopedPush, SimlockWire } from "./wire.js";
 import type {

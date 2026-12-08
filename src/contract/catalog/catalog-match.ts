@@ -1,4 +1,4 @@
-import type { DeviceClass } from "./domain.js";
+import type { DeviceClass } from "../device-schemas.js";
 
 interface CatalogNames {
   readonly models: readonly string[];

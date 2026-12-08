@@ -1,15 +1,15 @@
 import { z } from "zod";
-import { authorizeOneLeaseCall, defineOperation } from "./operation-definition.js";
-import { refuseBadRunId } from "./operations-lease-request.js";
-import { INPUT_ORIENTATIONS } from "./orientation.js";
-import { ownsLease } from "./roles.js";
+import { authorizeOneLeaseCall, defineOperation } from "../operation-definition.js";
+import { refuseBadRunId } from "../operations-lease-request.js";
+import { INPUT_ORIENTATIONS } from "../orientation.js";
+import { ownsLease } from "../roles.js";
 import {
   leaseRecordSchema,
   passthroughCommandSchema,
   platformSchema,
   requesterIdSchema,
   statusLeaseSchema,
-} from "./schemas.js";
+} from "../schemas.js";
 
 export const leaseCancel = defineOperation({
   name: "lease.cancel",
@@ -46,7 +46,7 @@ export const leaseCancel = defineOperation({
 });
 
 /**
- * ADR 0004 §1: the only thing that keeps a lease alive, on every transport. An omitted `ttlMs`
+ * why: ADR 0004 §1: the only thing that keeps a lease alive, on every transport. An omitted `ttlMs`
  * re-applies the lease's own stored width -- never `lease.defaultTtlMs` -- so a lease granted
  * for four hours does not shrink to fifteen minutes the first time something renews it. A
  * `ttlMs` above `lease.maxTtlMs` is `BAD_REQUEST`, checked in the dispatcher's handler where
@@ -89,7 +89,7 @@ export const leaseRelease = defineOperation({
 });
 
 /**
- * Builds the scoped command behind `simlock simctl` / `simlock adb`. It lives in the daemon
+ * why: Builds the scoped command behind `simlock simctl` / `simlock adb`. It lives in the daemon
  * rather than the CLI because only the driver that proved a device root knows which flag points
  * its tool at that root, and which verbs would change a device's lifecycle behind the registry's
  * back -- neither is knowledge a frontend is entitled to (ADR 0003 §11: frontends render the
@@ -122,7 +122,7 @@ export const LEASE_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const EXEC_STDIN_MAX_LENGTH = 8_388_608;
 
 /**
- * Runs `simctl`, `adb` or `devicectl` **on the machine that owns the device** and streams the output back
+ * why: Runs `simctl`, `adb` or `devicectl` **on the machine that owns the device** and streams the output back
  * (ADR 0005 §19a). The difference from `driver.passthrough` is where the process runs, not
  * what it is: the same driver resolves the same scoped command with the same refusals --
  * the daemon then spawns it itself instead of handing the caller a command line it could only
@@ -227,7 +227,7 @@ export const deviceExec = defineOperation({
 });
 
 /**
- * ADR 0005 §20: the element carries an optional `workerId` -- absent from a worker's own
+ * why: ADR 0005 §20: the element carries an optional `workerId` -- absent from a worker's own
  * answer, set by a gateway, which lists the leases its worker views report. Additive, so a
  * client that never talks to a gateway sees exactly what it saw before.
  */
