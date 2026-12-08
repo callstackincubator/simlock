@@ -22,7 +22,7 @@ import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import type { ProcessRunner } from "../process/index.js";
 
 export interface FileStat {
   readonly kind: "file" | "directory";
@@ -178,16 +178,17 @@ const CLONE_SCRIPT = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 
 
 export interface NodeFilesystemOptions {
   readonly platform?: NodeJS.Platform;
+  /** why: `copyTree` and `cloneTree` run `cp` or perl through it; the composition root passes its own, so this port loads no process adapter. Without one they refuse on macOS and Linux. */
   readonly processRunner?: ProcessRunner;
 }
 
 export class NodeFilesystem implements Filesystem {
   readonly #platform: NodeJS.Platform;
-  readonly #processRunner: ProcessRunner;
+  readonly #processRunner: ProcessRunner | undefined;
 
   constructor(options: NodeFilesystemOptions = {}) {
     this.#platform = options.platform ?? process.platform;
-    this.#processRunner = options.processRunner ?? new NodeProcessRunner();
+    this.#processRunner = options.processRunner;
   }
 
   async readFile(path: string): Promise<string> {
@@ -277,6 +278,11 @@ export class NodeFilesystem implements Filesystem {
     options: { readonly timeoutMs: number },
     failure: (stderr: string, code: number | null) => string,
   ): Promise<void> {
+    if (this.#processRunner === undefined) {
+      throw new Error(
+        `${command} needs a processRunner: this NodeFilesystem was built without one`,
+      );
+    }
     const handle = this.#processRunner.spawn(command, args);
     let timedOut = false;
     const timer = setTimeout(() => {

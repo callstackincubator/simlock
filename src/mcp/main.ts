@@ -193,7 +193,7 @@ function defaultEnvironment(
   injectedServiceManager: ServiceManager | undefined,
 ): Required<Pick<McpStdioEnvironment, "connect" | "connectForRenew" | "createTransport">> {
   const root = resolveSimlockHome();
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const ipc = new NodeIpcTransport();
   const serviceManager =
     injectedServiceManager ??
