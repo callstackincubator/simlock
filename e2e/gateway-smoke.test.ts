@@ -227,6 +227,23 @@ describe("gateway smoke", () => {
     expect(binary.code, binary.stderr).toBe(0);
     expect(binary.stdoutBytes.toString("hex")).toBe("89504e470d0a1a0aff80c328c3a9");
 
+    // why: the same bytes on the tool's stderr reach the CLI's own stderr, through the real `stderrBytes` sink, not stdout.
+    const binaryStderr = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "--fake-exec-silent",
+        "--fake-exec-stderr-hex=ff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binaryStderr.code, binaryStderr.stderr).toBe(0);
+    expect(binaryStderr.stderrBytes.toString("hex")).toBe("ff80c328c3a9");
+    expect(binaryStderr.stdoutBytes.toString("hex")).toBe("");
+
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
   });
