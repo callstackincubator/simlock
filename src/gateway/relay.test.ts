@@ -301,7 +301,8 @@ describe("GatewayRelay on a byte channel", () => {
           cancelled = true;
         },
       });
-      const pending = relay.relay(WORKER_ID, call(body));
+      // why: a failure rejects the relay while the test still waits for the abort, so its outcome is taken at once.
+      const settled = outcome(relay.relay(WORKER_ID, call(body)));
       const request = await sentFrame(connection, "relay.request");
       const channel = await openedChannel(connection);
       await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
@@ -312,7 +313,7 @@ describe("GatewayRelay on a byte channel", () => {
         connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
         connection.reply(request.id, {});
       } else await vi.waitFor(() => expect(channel.aborted).toBe(true));
-      return { cancelled: () => cancelled, outcome: await outcome(pending) };
+      return { cancelled: () => cancelled, outcome: await settled };
     };
     const stoppedUpload = await upload(stop);
     expect(stoppedUpload.outcome).toMatchObject({ state: "fulfilled" });
