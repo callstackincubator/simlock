@@ -8,6 +8,7 @@ import {
   leaseIdOf,
   readReply,
   readRpcBody,
+  type ReplyReading,
   type RpcRead,
   replyData,
 } from "../shared/rpc.js";
@@ -20,6 +21,8 @@ const MAX_ENDED_IDS = 4096;
 const MAX_SESSION_NAMES = 64;
 // why: the lease id comes from the wire and is a folder name as it is, so only a plain one is trusted; a separator would make a path.
 const FOLDER_PART = /^[A-Za-z0-9._-]+$/;
+// why: an ended lease whose sessions agent-device may still hold is kept for a later retry, and only this many of them.
+const MAX_STALE_LEASES = 32;
 // why: agent-device writes each character of a tenant or `--session` name outside this set as `_` in its folder name, so the folder is found by the same rewrite, and no separator survives it.
 const UNSAFE_FOLDER_CHARACTER = /[^A-Za-z0-9._-]/g;
 
@@ -35,12 +38,20 @@ interface Served {
   readonly sessions: Set<string>;
 }
 
+// why: what closing an ended lease's sessions needs once the record has dropped that lease.
+export interface StaleLease {
+  readonly leaseId: string;
+  readonly scope: ReleaseScope;
+  readonly sessions: readonly string[];
+}
+
 export class ReleaseScopeRecord {
   readonly #scopes = new Map<string, ReleaseScope>();
   readonly #allocating = new Map<string, Promise<ReleaseScope | undefined>>();
   readonly #releasing = new Map<string, Promise<boolean>>();
   readonly #ended = new Set<string>();
   readonly #served = new Map<string, Served>();
+  readonly #stale = new Map<string, StaleLease>();
 
   // why: the lease end needs the tenant and the `--session` names to find the folders agent-device made, and only a call through this daemon names them.
   serve(leaseId: string, tenantId: string, session: string | undefined): void {
@@ -62,6 +73,31 @@ export class ReleaseScopeRecord {
         `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
       ),
     ];
+  }
+
+  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
+  sessionNames(leaseId: string): readonly string[] {
+    return [...(this.#served.get(leaseId)?.sessions ?? [])];
+  }
+
+  // why: a lease end that could not confirm agent-device retired the lease's sessions leaves their device claim behind, so the next allocate retries their close.
+  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
+  rememberStale(stale: StaleLease): void {
+    if (stale.sessions.length === 0) return;
+    this.#stale.delete(stale.leaseId);
+    this.#stale.set(stale.leaseId, stale);
+    if (this.#stale.size > MAX_STALE_LEASES) {
+      const oldest = this.#stale.keys().next().value;
+      if (oldest !== undefined) this.#stale.delete(oldest);
+    }
+  }
+
+  staleLeases(): readonly StaleLease[] {
+    return [...this.#stale.values()];
+  }
+
+  forgetStale(leaseId: string): void {
+    this.#stale.delete(leaseId);
   }
 
   get(leaseId: string): ReleaseScope | undefined {
@@ -108,7 +144,7 @@ export class ReleaseScopeRecord {
     const answered = reply.then(
       async (response) => {
         const text = await response.clone().text();
-        const ok = readReply(text).kind === "success" && !signal.aborted;
+        const ok = releasedLease(readReply(text)) && !signal.aborted;
         if (ok && !this.#ended.has(leaseId)) this.#scopes.delete(leaseId);
         return ok;
       },
@@ -142,20 +178,110 @@ export class ReleaseScopeRecord {
   }
 }
 
+// why: agent-device 0.21.46 ends a lease's sessions only when its release removed the lease from its registry, which it says with `released: true`; `released: false` (the lease was already gone) ends none, so only `true` proves the sessions and their device claims are gone.
+function releasedLease(reading: ReplyReading): boolean {
+  return reading.kind === "success" && replyData(reading.result)?.["released"] === true;
+}
+
 export function recordingFetch(
   upstream: AgentDeviceUpstream,
   record: ReleaseScopeRecord,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     const { named, forwarded } = await nameCall(request);
+    if (named?.kind === "allocate") {
+      if (named.tenantId !== undefined) record.serve(named.leaseId, named.tenantId, undefined);
+      return allocate(upstream, record, named.leaseId, forwarded, request.signal);
+    }
     const reply = upstream.fetch(forwarded);
     if (named?.tenantId !== undefined) {
       record.serve(named.leaseId, named.tenantId, named.session);
     }
-    if (named?.kind === "allocate") return record.trackAllocate(named.leaseId, reply);
     if (named?.kind === "release") return record.trackRelease(named.leaseId, reply, request.signal);
     return reply;
   };
+}
+
+// why: a session of an ended lease that agent-device never retired still claims the device, and refuses it to every later lease on that serial, so its close is retried and the allocate sent once more.
+async function allocate(
+  upstream: AgentDeviceUpstream,
+  record: ReleaseScopeRecord,
+  leaseId: string,
+  forwarded: Request,
+  signal: AbortSignal,
+): Promise<Response> {
+  const stale = record.staleLeases();
+  const spare = stale.length > 0 ? forwarded.clone() : undefined;
+  const answered = await record.trackAllocate(leaseId, upstream.fetch(forwarded));
+  if (spare === undefined || !(await deviceInUse(answered))) return answered;
+  if (!(await retireStale(upstream, record, stale, signal))) return answered;
+  return record.trackAllocate(leaseId, upstream.fetch(spare));
+}
+
+async function deviceInUse(response: Response): Promise<boolean> {
+  const reading = readReply(await response.clone().text());
+  return reading.kind === "error" && reading.code === "DEVICE_IN_USE";
+}
+
+async function retireStale(
+  upstream: AgentDeviceUpstream,
+  record: ReleaseScopeRecord,
+  stale: readonly StaleLease[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  let retired = false;
+  for (const lease of stale) {
+    if (await closeSessions(upstream, lease, signal)) {
+      record.forgetStale(lease.leaseId);
+      retired = true;
+    }
+  }
+  return retired;
+}
+
+// why: a `close` on a session whose lease agent-device no longer holds makes agent-device end every session of that lease and clear their device claims, which a release of a lease it no longer holds does not.
+async function closeSessions(
+  upstream: AgentDeviceUpstream,
+  lease: StaleLease,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { leaseId, scope, sessions } = lease;
+  const answers = await Promise.all(
+    sessions.map(async (session) => {
+      try {
+        const text = await sendRpc(
+          upstream,
+          "agent_device.command",
+          {
+            command: "close",
+            flags: { session },
+            meta: {
+              ...scope,
+              leaseId,
+              sessionExplicit: true,
+              sessionIsolation: "tenant",
+            },
+            positionals: [],
+            session,
+            tenantId: scope.tenantId,
+          },
+          scope.tenantId,
+          signal,
+        );
+        return text !== undefined && sessionClosed(readReply(text));
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return answers.every(Boolean);
+}
+
+// why: `SESSION_NOT_FOUND` means agent-device holds no such session, so nothing of it is left to claim the device.
+function sessionClosed(reading: ReplyReading): boolean {
+  return (
+    reading.kind === "success" || (reading.kind === "error" && reading.code === "SESSION_NOT_FOUND")
+  );
 }
 
 interface NamedCall {
@@ -290,13 +416,35 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     if (signal.aborted) return;
     const scope = await this.#scopeOf(leaseId, signal);
     if (scope === undefined) return;
-    if (this.upstream.current().state !== "running") return;
+    const stale: StaleLease = { leaseId, scope, sessions: this.record.sessionNames(leaseId) };
+    let retired = false;
+    try {
+      retired = await this.#retire(stale, signal);
+    } finally {
+      if (!retired) this.record.rememberStale(stale);
+    }
+  }
+
+  // why: true only once agent-device confirmed the lease's sessions are gone, by `released: true` or by closing each of them; every other outcome, a refusal included, still closes them.
+  async #retire(stale: StaleLease, signal: AbortSignal): Promise<boolean> {
+    const { leaseId, scope } = stale;
+    if (this.upstream.current().state !== "running") return false;
     const releasing = this.record.releasing(leaseId);
     if (releasing !== undefined) {
       const outcome = await raceAbort(releasing, signal);
-      if (outcome === ABORTED || outcome) return;
+      if (outcome === ABORTED) return false;
+      if (outcome) return true;
     }
-    await this.#release(leaseId, scope, signal);
+    let refusal: unknown;
+    try {
+      if (await this.#release(leaseId, scope, signal)) return true;
+    } catch (error) {
+      refusal = error;
+    }
+    if (signal.aborted) return false;
+    const closed = await closeSessions(this.upstream, stale, signal);
+    if (refusal !== undefined) throw refusal;
+    return closed;
   }
 
   async #scopeOf(leaseId: string, signal: AbortSignal): Promise<ReleaseScope | undefined> {
@@ -305,7 +453,7 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     return allocated === ABORTED ? undefined : (allocated ?? this.record.get(leaseId));
   }
 
-  async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<void> {
+  async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<boolean> {
     let text: string | undefined;
     try {
       text = await sendRpc(
@@ -316,12 +464,12 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
         signal,
       );
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       throw error;
     }
-    if (text === undefined) return;
+    if (text === undefined) return false;
     const reading = readReply(text);
-    if (reading.kind === "success") return;
+    if (reading.kind === "success") return releasedLease(reading);
     throw new Error(
       reading.kind === "error"
         ? `agent-device refused the lease release: ${reading.code ?? "no code"}`
