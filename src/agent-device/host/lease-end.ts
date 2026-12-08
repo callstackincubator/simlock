@@ -444,7 +444,7 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     }
   }
 
-  // why: true only once agent-device confirmed the lease's sessions are gone, by `released: true` or by closing each of them; every other outcome, a refusal included, still closes them.
+  // why: true only once agent-device confirmed the lease's sessions are gone, by `released: true` or by closing each of them; a release answered otherwise, or refused, still closes them, and a stopped daemon or an aborted end closes none.
   async #retire(stale: StaleLease, signal: AbortSignal): Promise<boolean> {
     const { leaseId, scope } = stale;
     if (this.upstream.current().state !== "running") return false;
