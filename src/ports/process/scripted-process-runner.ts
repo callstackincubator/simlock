@@ -39,6 +39,13 @@ export interface ScriptedProcessExpectation {
    */
   readonly chunks?: readonly { readonly stream: "stdout" | "stderr"; readonly chunk: string }[];
   /**
+   * why: Chunks of raw bytes for `spawnStreaming` alone, in place of `chunks`: a child writing bytes that are no UTF-8 (a PNG) cannot be scripted as a string. A caller in bytes mode gets them as they are, one in text mode their UTF-8 decoding.
+   */
+  readonly byteChunks?: readonly {
+    readonly stream: "stdout" | "stderr";
+    readonly bytes: Uint8Array;
+  }[];
+  /**
    * why: Models a child that ignores `SIGTERM` -- only `SIGKILL` ends it. Without this a scripted
    * `hangs` process dies on the first signal, so the escalation every timeout path depends on
    * (`SIGTERM`, then `SIGKILL` after a grace window) is never actually exercised: the code that
@@ -167,8 +174,14 @@ class ScriptedStreamingProcessHandle implements StreamingProcessHandle {
     for (const { chunk, stream } of scriptedChunks(expectation)) {
       if (this.#finished) return;
       await (options.output === "bytes"
-        ? options.onChunk(stream, new TextEncoder().encode(chunk))
-        : options.onChunk(stream, chunk));
+        ? options.onChunk(
+            stream,
+            typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk,
+          )
+        : options.onChunk(
+            stream,
+            typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+          ));
     }
     if (!expectation.hangs) {
       this.#finish({ code: expectation.result?.code ?? 0, signal: null });
@@ -214,7 +227,10 @@ function scriptedInputFailure(source: ReadableStream<Uint8Array>): Promise<never
 
 function scriptedChunks(
   expectation: ScriptedProcessExpectation,
-): readonly { readonly stream: "stdout" | "stderr"; readonly chunk: string }[] {
+): readonly { readonly stream: "stdout" | "stderr"; readonly chunk: string | Uint8Array }[] {
+  if (expectation.byteChunks !== undefined) {
+    return expectation.byteChunks.map(({ bytes, stream }) => ({ chunk: bytes, stream }));
+  }
   if (expectation.chunks !== undefined) return expectation.chunks;
   return [
     ...(expectation.stdoutLines ?? []).map((line) => ({
