@@ -1,12 +1,11 @@
 {
-  "reachPercent": 20.23,
+  "reachPercent": 19.98,
   "wideIndexes": {
     "src/contract": 216,
     "src/core": 152
   },
   "busyModules": {
-    "src/gateway": 9,
-    "src/mcp": 7
+    "src/gateway": 9
   },
   "indexLoads": {
     "src/admin": [
@@ -14,7 +13,7 @@
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
-      "src/ports/net",
+      "src/ports/websocket",
       "src/shared",
       "src/simlock-client"
     ],

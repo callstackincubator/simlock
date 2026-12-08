@@ -10,7 +10,7 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 
 import { createAndroidScreenCapture, type ScreenTarget } from "./session.js";
 import { codecId, concatBytes, sessionPacket } from "./test-scrcpy.js";

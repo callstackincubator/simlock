@@ -1,6 +1,6 @@
 import { NodeIpcTransport, type IpcConnection, type IpcConnector } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { WebSocketClientConnector } from "../ports/net/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import {
   connectSimlockClient,
   type ConnectOptions,

@@ -12,7 +12,7 @@ import type {
   ProcessRunner,
   ProcessRunOptions,
 } from "../../ports/process/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { AndroidDriver } from "./index.js";
 import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 

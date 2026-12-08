@@ -5,7 +5,7 @@ import {
   type WebSocketClient,
   type WebSocketClientConnector,
   WebSocketRefusedError,
-} from "../ports/net/index.js";
+} from "../ports/websocket/index.js";
 import { type AnySimlockError, SimlockError } from "../contract/index.js";
 import type { ConnectOptions } from "./client.js";
 import { MAX_WIRE_LINE_CHARS } from "./wire.js";

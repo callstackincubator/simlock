@@ -524,7 +524,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
   ],
   [
     "fails a ports file importing another family's file past its index",
-    [["fails", "src/ports/net/x.ts", "../process/node-process-runner.js"]],
+    [["fails", "src/ports/tcp/x.ts", "../process/node-process-runner.js"]],
   ],
 ];
 

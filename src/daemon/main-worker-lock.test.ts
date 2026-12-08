@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeHostInfo } from "../ports/host/index.js";
 import { FakeNpmCli } from "../ports/service/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
-import { FakeTcpProbe } from "../ports/net/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { binaries } from "../drivers/android/testing.js";

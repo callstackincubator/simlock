@@ -92,7 +92,7 @@ class NodeWebSocketClient implements WebSocketClient {
   }
 }
 
-// why: `ws` is loaded with `import()` on the first `connect`, so the CLI and the MCP server, which import the `net` family, load it only when a command opens a socket (ADR 0054 section 8).
+// why: `ws` is loaded with `import()` on the first `connect`, so the CLI and the MCP server, which import the `websocket` family, load it only when a command opens a socket (ADR 0054 section 8).
 export class NodeWebSocketClientConnector implements WebSocketClientConnector {
   async connect(url: string, options: WebSocketClientOptions): Promise<WebSocketClient> {
     const { WebSocket } = await import("ws");

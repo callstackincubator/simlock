@@ -12,7 +12,7 @@ import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
-} from "../../ports/net/index.js";
+} from "../../ports/tcp/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import {
   AndroidDriver,

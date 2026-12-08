@@ -14,7 +14,7 @@ import {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult } from "../../../ports/process/index.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import type { ChunkReader } from "./adb-socket.js";
 import { EnvelopeMapper } from "./envelope.js";
 import {

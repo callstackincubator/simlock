@@ -2,12 +2,9 @@ import { TUNNEL_TAG, decodeTunnelFrame, encodeTunnelFrame } from "../contract/in
 import { buildCliEnvironment, runCli } from "./index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher } from "../ports/service/index.js";
-import {
-  FakeHttpJsonClient,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-} from "../ports/net/index.js";
+import { FakeHttpJsonClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";

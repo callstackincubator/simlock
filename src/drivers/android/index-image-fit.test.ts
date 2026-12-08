@@ -6,7 +6,7 @@ import { MemoryFilesystem, NodeFilesystem } from "../../ports/filesystem/index.j
 import { NodeProcessRunner } from "../../ports/process/index.js";
 import { type ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { NodeProcessSupervisor } from "../../ports/supervision/index.js";
-import { NodeTcpProbe } from "../../ports/net/index.js";
+import { NodeTcpProbe } from "../../ports/tcp/index.js";
 import {
   AndroidDriver,
   type AndroidDriverDiagnostic,

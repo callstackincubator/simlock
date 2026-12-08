@@ -3,7 +3,7 @@ import { loadConfig, type Config } from "../core/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { FakeTcpProbe } from "../ports/net/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";

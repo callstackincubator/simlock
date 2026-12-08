@@ -9,7 +9,7 @@ import { fakeModule, type FakeModule } from "../modules/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
-import { FakeTcpProbe } from "../ports/net/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";

@@ -16,7 +16,7 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import { CLOSE_DEADLINE_MS, START_DEADLINE_MS, type ScreenTarget } from "../screen/index.js";
 import { createAndroidDeviceInput } from "./index.js";
 
