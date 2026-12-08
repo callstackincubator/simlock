@@ -36,6 +36,7 @@ import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/inde
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
 import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
@@ -218,7 +219,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
@@ -703,7 +705,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ classifyError, dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

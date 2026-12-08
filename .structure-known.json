@@ -1,5 +1,5 @@
 {
-  "reachPercent": 20.68,
+  "reachPercent": 20.31,
   "wideIndexes": {
     "src/contract": 216,
     "src/core": 151
@@ -54,13 +54,7 @@
       "src/ports/storage",
       "src/shared"
     ],
-    "src/history": [
-      "src/contract",
-      "src/ports/filesystem",
-      "src/ports/process",
-      "src/ports/storage",
-      "src/shared"
-    ],
+    "src/history": ["src/contract", "src/ports/filesystem", "src/ports/storage", "src/shared"],
     "src/modules": [
       "src/auth",
       "src/auth/strategies",
@@ -82,7 +76,6 @@
       "src/ports/storage",
       "src/shared"
     ],
-    "src/ports/filesystem": ["src/ports/process"],
     "src/ports/link": ["src/shared"],
     "src/ports/service": ["src/shared"],
     "src/ports/storage": ["src/shared"],

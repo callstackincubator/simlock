@@ -71,7 +71,7 @@ live(
       database: await memoryAndroidSourceDatabase(),
       driverConfig: {},
       env: process.env,
-      filesystem: new NodeFilesystem(),
+      filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
       homeDirectory: process.env.HOME ?? home,
       hostAbi: "arm64-v8a",
       instanceId: `live-${process.pid}`,
