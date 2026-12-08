@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DriverCrashError } from "../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../core/index.js";
 import { SLIM_FEATURE_NAMES } from "../contract/slim-features/index.js";
 import { FakeDriver } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -243,6 +243,7 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
       platform: "ios",
     } as const;
     const crash = new DriverCrashError("simulator never booted");
+    const timedOut = new BootTimeoutError("dev_1", "never ready");
     const build = (slimTurnsOff = true) =>
       buildDispatcher({ driverOptions: { slimTurnsOff, slimmableOsVersions: ["26.5"] } });
     const settled = (built: Awaited<ReturnType<typeof build>>) =>
@@ -252,6 +253,12 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
           (error: unknown) => error ?? "granted",
         ),
       );
+    const rejectionReason = (built: Awaited<ReturnType<typeof build>>) =>
+      (
+        built.eventBus.replay().find((event) => event.event === "lease.rejected")?.payload as
+          | { reason: string }
+          | undefined
+      )?.reason;
     const stateOf = (built: Awaited<ReturnType<typeof build>>, id: string) =>
       built.registry.snapshot.devices.find((device) => device.id === id)?.state;
 
@@ -285,6 +292,7 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
     twice.driver.failOn("provision", 1, crash);
     twice.driver.failOn("makeReady", 1, crash);
     expect(classifyError(await settled(twice))).toBe("PROVISION_FAILED");
+    expect(rejectionReason(twice), "a counted failure").not.toBe("boot-timeout");
 
     for (const state of ["ready", "shutdown"] as const) {
       const counted = await build();
@@ -296,7 +304,7 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
     }
 
     const retried = await build();
-    retried.driver.failOn("makeReady", 1, crash);
+    retried.driver.failOn("makeReady", 1, timedOut);
     expect(
       (await settled(retried)) as { device: unknown },
       "a new device whose boot failed",
@@ -306,12 +314,14 @@ describe("Dispatcher: a failed boot of a lease with needs", () => {
 
     // why: with every need met the boot is a plain slim boot's: a timeout on a new device ends `boot-timeout`, and a failed shut-down boot is rejected.
     const metTimeout = await build(false);
-    metTimeout.driver.failOn("makeReady", 1, crash);
-    expect(classifyError(await settled(metTimeout))).toBe("BOOT_TIMEOUT");
+    metTimeout.driver.failOn("makeReady", 1, timedOut);
+    expect(classifyError(await settled(metTimeout))).toBe("PROVISION_FAILED");
+    expect(rejectionReason(metTimeout), "a met need's new device").toBe("boot-timeout");
 
     const metShutdown = await build(false);
     await seedSlimDevice(metShutdown, "shutdown");
     metShutdown.driver.failOn("makeReady", 2, crash);
-    expect(classifyError(await settled(metShutdown))).toBe("BOOT_TIMEOUT");
+    expect(classifyError(await settled(metShutdown))).toBe("PROVISION_FAILED");
+    expect(rejectionReason(metShutdown), "a met need's shut-down device").toBe("boot-timeout");
   });
 });

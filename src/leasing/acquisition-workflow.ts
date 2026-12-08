@@ -40,7 +40,7 @@ import {
   type GrantingPlanKind,
   type OperationPlan,
   operationPlan,
-  rebootsBeforeGrant,
+  bootKeepsServices,
   releasePlanResources,
 } from "./acquisition-waiter.js";
 import { lineOf } from "./wait-queue.js";
@@ -301,7 +301,10 @@ export class AcquisitionWorkflow {
         reservation,
       });
     } catch (error: unknown) {
-      if (error instanceof BootTimeoutError && exceptOption(waiter).except === undefined) {
+      if (
+        error instanceof BootTimeoutError &&
+        !bootKeepsServices(waiter, this.options.drivers.get(spec.platform))
+      ) {
         await this.options.decisions.run(async () => {
           if (waiter.state !== "rejected")
             this.options.outcomes.reject(waiter, error, "boot-timeout");
@@ -412,7 +415,7 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
       nameReady:
         waiter.options.label !== undefined &&
@@ -700,7 +703,7 @@ export class AcquisitionWorkflow {
         error,
       );
       await this.destroyFailedBoot(waiter, device, device.state);
-      if (exceptOption(waiter).except !== undefined) {
+      if (bootKeepsServices(waiter, this.options.drivers.get(device.spec.platform))) {
         await this.options.decisions.run(() => capacityReservation.release());
         await this.countFailure(waiter, error);
         return;

@@ -51,8 +51,10 @@ export const noTiming: LeaseTiming = {
   estimatedReadyMs: 0,
 };
 
-/** why: an `except` list, or a need the worker turns off (ADR 0105 §4), sends a ready device through the claimed reboot; every other ready device is granted as it is. */
-export function rebootsBeforeGrant(
+/**
+ * why: a boot that keeps services on by an `except` list, or by a need the worker turns off (ADR 0105 §4), sends a ready device through the claimed reboot, and a failure of it counts toward the one retry (ADR 0066 §3, ADR 0105 §4); every other ready device is granted as it is, and every other boot is a plain slim boot.
+ */
+export function bootKeepsServices(
   waiter: AcquisitionWaiter,
   driver: Pick<Driver, "slimTurnsOff">,
 ): boolean {
