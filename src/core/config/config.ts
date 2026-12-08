@@ -33,32 +33,14 @@ import type {
   LoadedConfig,
 } from "./config-types.js";
 
-export {
-  DEFAULT_DEVICES_DELETED_RETENTION_MS,
-  DEFAULT_LEASE_ENDED_ID_RETENTION_MS,
-  DEFAULT_LEASE_MAX_REQUEST_RECORDS,
-  DEFAULT_LEASE_REQUEST_RETENTION_MS,
-} from "./config-defaults.js";
 export { configValidators } from "./config-validators.js";
-export { effectiveAllowDownload } from "./config-role-checks.js";
 export type {
   Config,
   ConfigLayerOptions,
-  ConfigOverrides,
-  DaemonMode,
   DriverConfigEntry,
   LoadConfigOptions,
-  MaxPerRequester,
   ModuleConfigEntry,
 } from "./config-types.js";
-
-export {
-  ALERT_EVENTS,
-  ALERT_FORMATS,
-  type AlertDestination,
-  type AlertEventName,
-  type AlertFormatName,
-} from "./config-alerts.js";
 
 export const REDACTED_VALUE = "[redacted]";
 

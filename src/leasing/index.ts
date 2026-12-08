@@ -1,12 +1,5 @@
 export { createLeasing, type UpdateHold } from "./create-leasing.js";
 export { capacityReasonOf } from "./acquisition-planner.js";
-export {
-  DaemonUpdatingError,
-  ModeUnavailableError,
-  NoCapacityError,
-  PhysicalCapabilityMissingError,
-  ProvisionFailedError,
-} from "./errors/index.js";
 export { LeaseHealthMonitor } from "./lease-health-monitor.js";
 export { type PhysicalDeviceWatcher } from "./physical-device-watcher.js";
 export {
@@ -23,11 +16,7 @@ export {
   LeaseRequestBook,
   type WaitingRequest,
 } from "./lease-request-book.js";
-export {
-  IdempotencyConflictError,
-  LeaseRequestForbiddenError,
-  ReplayedLeaseRequestError,
-} from "./errors/index.js";
+export {} from "./errors/index.js";
 export {
   lineOf,
   type LeaseRequestOptions,
@@ -37,9 +26,4 @@ export {
   type WaiterState,
   WaitQueue,
 } from "./wait-queue.js";
-export {
-  LeaseIdTakenError,
-  QueueTimeoutError,
-  RequestCancelledError,
-  RequesterAlreadyLeasedError,
-} from "./errors/index.js";
+export {} from "./errors/index.js";

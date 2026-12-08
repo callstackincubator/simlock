@@ -28,13 +28,6 @@ import { RequestCancelledError } from "./errors/index.js";
 import { WaiterOutcomes } from "./waiter-outcomes.js";
 
 export type { LeaseRequestOptions } from "./wait-queue.js";
-export {
-  DaemonUpdatingError,
-  ModeUnavailableError,
-  NoCapacityError,
-  PhysicalCapabilityMissingError,
-  ProvisionFailedError,
-} from "./errors/index.js";
 export type { LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 
 export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {

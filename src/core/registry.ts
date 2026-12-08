@@ -82,7 +82,6 @@ export type {
   RegistrySnapshot,
   ReleasedLease,
 } from "./registry-types.js";
-export { RegistryEventError, UnknownDeviceError, UnknownLeaseError } from "./errors/index.js";
 
 /** why: no tags is an absent field, never an empty list, so a phone with none reads as it did before ADR 0092. */
 function tagsField(tags: readonly string[] | undefined): { tags?: readonly string[] } {
