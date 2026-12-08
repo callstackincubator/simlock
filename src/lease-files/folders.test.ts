@@ -286,9 +286,15 @@ describe("a folder put to a lease's files", () => {
         { linkname: "fine", name: "l", type: "symlink" },
         "is a link, which this machine cannot store",
       ),
+      ...["tl", "tf", "td/f"].map((name) =>
+        unsafe(
+          name === "tl" ? { linkname: "fine", name, type: "symlink" } : { content: "x", name },
+          "has a path or a link target too long for this machine",
+        ),
+      ),
       unsafe(
-        { linkname: "fine", name: "tl", type: "symlink" },
-        "is a link whose target is too long for this machine",
+        { name: "td", type: "directory" },
+        "has a path or a link target too long for this machine",
       ),
       unsafe({ linkname: "fine", name: "h", type: "hardlink" }, notStorable),
       unsafe({ name: "f", type: "fifo" }, notStorable),
@@ -303,8 +309,10 @@ describe("a folder put to a lease's files", () => {
     await putTar("keep", [{ content: "before", name: "old.txt" }]);
     // why: a Windows account that may not create links answers EPERM at the link.
     filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EPERM");
-    // why: a volume refuses a link target over its own limit with ENAMETOOLONG.
-    filesystem.defineFailure(`${await at()}/.upload-fixed/tl`, "ENAMETOOLONG");
+    // why: a volume refuses a path or a link target over its own limit with ENAMETOOLONG, at a link, a file or a folder.
+    for (const name of ["tl", "tf", "td"]) {
+      filesystem.defineFailure(`${await at()}/.upload-fixed/${name}`, "ENAMETOOLONG");
+    }
 
     const answers = [];
     for (const row of rows) {

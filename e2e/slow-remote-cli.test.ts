@@ -146,6 +146,7 @@ describe.skipIf(process.platform !== "darwin")(
             { linkname: "d/up", name: "chain", type: "symlink" },
             { linkname: "missing/".repeat(20), name: "dangling", type: "symlink" },
           ]);
+          const composed = "\u00e9".repeat(127);
           const refused = await Promise.all([
             // why: a case-insensitive volume reads `Dir` and `dir` as one name.
             putTar("case", [
@@ -157,12 +158,17 @@ describe.skipIf(process.platform !== "darwin")(
               { content: "x", name: "\u00e9/f" },
               { linkname: "t", name: "e\u0301", type: "symlink" },
             ]),
+            // why: a name of 254 bytes composed is 381 decomposed, which is over the 255-byte limit of a name.
+            putTar("long", [
+              { content: "x", name: `${composed}/f` },
+              { linkname: "t", name: composed.normalize("NFD"), type: "symlink" },
+            ]),
             // why: a target over the volume's own limit is refused by `symlink` itself.
             putTar("target", [{ linkname: "missing/".repeat(200), name: "far", type: "symlink" }]),
           ]);
 
           expect(accepted.status).toBe(201);
-          expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400]);
+          expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400, 400]);
           const [lease_folder] = await readdir(join(env.dataDirectory, "lease-files"));
           const folder = join(env.dataDirectory, "lease-files", lease_folder ?? "", "links");
           const inside = await realpath(folder);

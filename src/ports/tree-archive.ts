@@ -68,6 +68,16 @@ function leavesFolder(name: string): TreeEntryError {
   return new TreeEntryError(name, "is a link whose target the folder cannot keep");
 }
 
+// why: a volume's own limit on a path or a link target is met only when the entry is made, under the root it is made in; the name is the sender's to shorten, whichever call met it, so every call of the unpack answers it here.
+async function withinVolumeLimit<T>(name: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENAMETOOLONG") throw error;
+    throw new TreeEntryError(name, "has a path or a link target too long for this machine");
+  }
+}
+
 /** why: bytes that are no tar, or end inside an entry. */
 export class TreeFormatError extends Error {
   constructor(message: string) {
@@ -323,9 +333,9 @@ export class NodeTreeArchive implements TreeArchive {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
       countEntry(counted, entry.header.name);
-      size += await this.#place(root, entry, links);
+      size += await withinVolumeLimit(entry.header.name, () => this.#place(root, entry, links));
     }
-    for (const link of links) await this.#link(link);
+    for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link));
     return { size };
   }
 
@@ -363,7 +373,7 @@ export class NodeTreeArchive implements TreeArchive {
     entry.resume();
   }
 
-  // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal; a target over the volume's limit fails `ENAMETOOLONG`, which is the sender's to fix.
+  // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal;
   async #link(link: PendingLink) {
     try {
       await this.#filesystem.symlink(link.target, link.path);
@@ -371,9 +381,6 @@ export class NodeTreeArchive implements TreeArchive {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST") {
         throw new TreeEntryError(link.name, "is a link that takes the name of another entry");
-      }
-      if (code === "ENAMETOOLONG") {
-        throw new TreeEntryError(link.name, "is a link whose target is too long for this machine");
       }
       if (code !== "EPERM") throw error;
       throw new TreeEntryError(link.name, "is a link, which this machine cannot store");
