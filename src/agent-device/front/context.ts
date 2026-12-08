@@ -1,10 +1,8 @@
-import type { HttpDispatch } from "../../http/dispatcher-session.js";
+import type { MountDeps, ModuleDispatch } from "../../modules/index.js";
 import type { Identity } from "../../auth/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ModuleLeaseUse } from "../../modules/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError, type ErrorClassifier } from "../../http/errors.js";
 import { failure, frontReply, notAvailable } from "../shared/replies.js";
 import { readReply, type CallClass, type ReplyReading } from "../shared/rpc.js";
 import type { AttachedMap, ScopedView } from "./attached-map.js";
@@ -28,8 +26,9 @@ export interface FrontContext {
   readonly attached: AttachedMap;
   // why: set only on the context a handover identity's call runs in, whose `map` is the attached lease's own.
   readonly scoped?: ScopedView;
-  readonly classifyError: ErrorClassifier;
-  readonly dispatch: HttpDispatch;
+  readonly dispatch: ModuleDispatch;
+  readonly sessionOf: MountDeps["sessionOf"];
+  readonly readError: MountDeps["readError"];
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -133,11 +132,11 @@ export async function releaseSimlock(
     await context.dispatch(
       "lease.release",
       { leaseId: simlockIdOf(context, leaseId) },
-      buildHttpSession(identity),
+      context.sessionOf(identity),
     );
     return { kind: "released" };
   } catch (error) {
-    const code = mapError(error, context.classifyError).code;
+    const code = context.readError(error).code;
     if (code === "UNKNOWN_LEASE") return { kind: "unknown" };
     if (code === "FORBIDDEN") return { kind: "forbidden" };
     const message = errorMessage(error);
@@ -188,7 +187,7 @@ export async function heldForAnother(
   leaseId: string,
 ): Promise<boolean> {
   try {
-    const { leases } = await context.dispatch("lease.list", {}, buildHttpSession(identity));
+    const { leases } = await context.dispatch("lease.list", {}, context.sessionOf(identity));
     const found = leases.find((lease) => lease.id === leaseId);
     return found !== undefined && found.requesterId !== leaseId;
   } catch {
@@ -202,7 +201,7 @@ export function dropAttachedWhenRefused(
   identity: Identity,
   error: unknown,
 ): boolean {
-  const code = mapError(error, context.classifyError).code;
+  const code = context.readError(error).code;
   if (identity.scope === undefined || (code !== "UNAUTHENTICATED" && code !== "UNKNOWN_LEASE")) {
     return false;
   }
@@ -221,7 +220,7 @@ export async function listLeases(context: FrontContext, identity: Identity) {
   });
   try {
     const { leases } = await Promise.race([
-      context.dispatch("lease.list", {}, buildHttpSession(identity)),
+      context.dispatch("lease.list", {}, context.sessionOf(identity)),
       timeout,
     ]);
     return leases.map((lease) => ({ id: lease.id, ttlDeadline: lease.ttlDeadline }));
