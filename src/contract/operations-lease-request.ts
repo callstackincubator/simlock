@@ -307,8 +307,9 @@ export const leaseRequest = defineOperation({
 });
 
 export function requestedDevice(
-  input: Omit<z.infer<typeof leaseRequestInputSchema>, "except"> & {
+  input: Omit<z.infer<typeof leaseRequestInputSchema>, "except" | "needs"> & {
     readonly except?: readonly string[] | undefined;
+    readonly needs?: readonly string[] | undefined;
   },
 ) {
   return {
@@ -318,6 +319,7 @@ export function requestedDevice(
     ...(input.osVersion === undefined ? {} : { osVersion: input.osVersion }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
     ...(input.except === undefined ? {} : { except: [...input.except] }),
+    ...(input.needs === undefined ? {} : { needs: [...input.needs] }),
     ...(input.imageTag === undefined ? {} : { imageTag: input.imageTag }),
     ...(input.baseline === undefined ? {} : { baseline: input.baseline }),
     ...(input.physical === true ? { physical: true as const } : {}),

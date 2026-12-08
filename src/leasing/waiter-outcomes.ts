@@ -41,6 +41,9 @@ export class WaiterOutcomes {
       source: GRANT_SOURCE[kind],
       timing: waiter.timing,
       ...(device.mode === "slim" ? exceptOption(waiter) : {}),
+      ...(device.physical || waiter.request.needs === undefined
+        ? {}
+        : { needs: waiter.request.needs }),
       ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
       ...(waiter.options.leaseId === undefined ? {} : { leaseId: waiter.options.leaseId }),
       ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),

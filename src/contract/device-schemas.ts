@@ -47,6 +47,41 @@ export const exceptCategoriesSchema = z
   .min(1)
   .max(EXCEPT_MAX_NAMES);
 
+/**
+ * why: the slim features a lease may need (ADR 0105 §2), simslim v0.15.0 `features.go` in its order; the iOS driver holds the map to services, and one test holds the two lists equal. Every re-sync moves the protocol.
+ */
+export const SLIM_FEATURE_NAMES = [
+  "push",
+  "storekit",
+  "app-store",
+  "universal-links",
+  "spotlight",
+  "files-recents",
+  "siri",
+  "icloud",
+  "keychain-sync",
+  "contacts",
+  "calendar",
+  "reminders",
+  "mail",
+  "photos",
+  "health",
+  "homekit",
+  "imessage",
+  "widgets",
+  "wallet",
+  "maps",
+  "weather",
+  "news",
+  "game-center",
+  "find-my",
+  "mdm",
+  "app-clips",
+  "screen-time",
+] as const;
+export const slimFeatureNameSchema = z.enum(SLIM_FEATURE_NAMES);
+export const needsSchema = z.array(slimFeatureNameSchema).min(1).max(32);
+
 export const physicalClassSchema = z.enum(["phone", "tablet"]);
 
 function checkDeviceType(
@@ -239,6 +274,7 @@ export const deviceRecordSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     leaseIdentity: leaseIdentitySchema.optional(),
     transitionAgeMs: z.number().optional(),
@@ -262,6 +298,7 @@ export const statusDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     driverDeviceId: z.string().optional(),
     servesDefaultMode: z.boolean(),
@@ -302,6 +339,7 @@ export const grantedDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, false));

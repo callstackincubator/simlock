@@ -52,6 +52,8 @@ export interface ProvisionDeviceOptions {
   readonly claim?: { readonly kind: "boot"; readonly owner?: string };
   /** why: the categories a slim lease keeps running, handed to the driver at the boot before the grant (ADR 0066 §2). */
   readonly except?: readonly string[];
+  /** why: the slim features a lease needs, handed to the driver at the boot before the grant (ADR 0105 §1). */
+  readonly needs?: readonly string[];
   /** why: the lease's label, handed to the driver at the boot before the grant so the device carries it from its first boot. */
   readonly label?: string;
   readonly onProgress?: (progress: ProvisionProgress) => void;
@@ -183,6 +185,7 @@ export class DeviceProvisioner {
         bootClaim,
         options.except,
         options.label,
+        options.needs,
       );
       if (ready === undefined)
         throw new Error(`Registered device could not be made ready: ${device.id}`);

@@ -77,8 +77,9 @@ export class ManagedDeviceLifecycle {
     claim: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
-    return this.#makeReadyForLease(target, "shutdown", claim, except, label);
+    return this.#makeReadyForLease(target, "shutdown", claim, except, label, needs);
   }
 
   /**
@@ -192,8 +193,9 @@ export class ManagedDeviceLifecycle {
     claim?: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
-    return this.#makeReadyForLease(target, "provisioning", claim, except, label);
+    return this.#makeReadyForLease(target, "provisioning", claim, except, label, needs);
   }
 
   async shutdown(
@@ -335,6 +337,7 @@ export class ManagedDeviceLifecycle {
     existingClaim?: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, [expectedState], "boot", existingClaim);
     if (claimed === undefined) return undefined;
@@ -347,6 +350,7 @@ export class ManagedDeviceLifecycle {
           mode: specMode(claimed.device.spec),
           purpose: "prepare",
           ...(except === undefined ? {} : { except }),
+          ...(needs === undefined ? {} : { needs }),
           ...(label === undefined ? {} : { label }),
         });
     } catch (error: unknown) {

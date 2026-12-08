@@ -35,6 +35,7 @@ import {
   type AcquisitionWaiter,
   blockedReason,
   exceptOption,
+  needsOption,
   labelOption,
   type GrantingPlanKind,
   type OperationPlan,
@@ -294,6 +295,7 @@ export class AcquisitionWorkflow {
       handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot", owner: waiter.id },
         ...exceptOption(waiter),
+        ...needsOption(waiter),
         ...labelOption(waiter),
         onProgress: (progress) => this.options.queue.notifyProgress(waiter, progress),
         reservation,

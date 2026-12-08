@@ -61,6 +61,12 @@ export function exceptOption(waiter: AcquisitionWaiter): { readonly except?: rea
   return except === undefined || waiter.spec?.mode !== "slim" ? {} : { except };
 }
 
+/** why: a request's `needs` reach the driver only when the resolved spec is slim (ADR 0105 §1); the device reports them whatever its mode, which the grant reads from the request. */
+export function needsOption(waiter: AcquisitionWaiter): { readonly needs?: readonly string[] } {
+  const needs = waiter.request.needs;
+  return needs === undefined || waiter.spec?.mode !== "slim" ? {} : { needs };
+}
+
 /** why: a request's label goes to the driver's boot only when it has one, so an unlabelled lease passes no key. */
 export function labelOption(waiter: AcquisitionWaiter): { readonly label?: string } {
   const label = waiter.options.label;
