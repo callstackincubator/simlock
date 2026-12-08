@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
@@ -332,6 +332,63 @@ describe("the host's lease-end participant and recording wrapper", () => {
     expect(await busy.json()).toMatchObject({ error: { data: { code: "DEVICE_IN_USE" } } });
     expect(fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(4);
     expect(closes(fake)).toHaveLength(1);
+  });
+
+  async function leaveStaleSession(
+    fake: FakeAgentDevice,
+    leaseEnd: AgentDeviceLeaseEnd,
+    through: (request: Request) => Promise<Response>,
+  ): Promise<void> {
+    fake.claimDevicesForSessions();
+    await through(rpc(fake, "agent_device.lease.allocate", allocateParams(1)));
+    await through(command(fake, 1, "snapshot", "qa-1"));
+    fake.forgetLeaseKeepingSessions(hex(1));
+    fake.setUnreachable(true);
+    await expect(leaseEnd.leaseEnded(ended(1), new AbortController().signal)).rejects.toThrow();
+    fake.setUnreachable(false);
+  }
+
+  it("a lease that ends while its refused allocate is closing a stale session sends no second allocate, so agent-device is left holding no lease for it", async () => {
+    const { fake, leaseEnd, record, through } = setUp();
+    await leaveStaleSession(fake, leaseEnd, through);
+    fake.holdCommand();
+    const allocating = track(through(rpc(fake, "agent_device.lease.allocate", allocateParams(2))));
+    await vi.waitFor(() => expect(closes(fake)).toHaveLength(1));
+
+    const ending = track(leaseEnd.leaseEnded(ended(2), new AbortController().signal));
+    fake.releaseCommand();
+    await ending.promise;
+    const answered = await allocating.promise;
+
+    expect(await answered.json()).toMatchObject({ error: { data: { code: "DEVICE_IN_USE" } } });
+    expect(fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(2);
+    expect(fake.leases.has(hex(2))).toBe(false);
+    expect(record.get(hex(2))).toBeUndefined();
+  });
+
+  it("a lease that ends while its retried allocate is in flight releases what that allocate granted", async () => {
+    const { fake, leaseEnd, record, through } = setUp();
+    await leaveStaleSession(fake, leaseEnd, through);
+    fake.holdCommand();
+    const allocating = track(through(rpc(fake, "agent_device.lease.allocate", allocateParams(2))));
+    await vi.waitFor(() => expect(closes(fake)).toHaveLength(1));
+    fake.holdAllocate();
+    fake.releaseCommand();
+    await vi.waitFor(() => expect(fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(3));
+
+    const ending = track(leaseEnd.leaseEnded(ended(2), new AbortController().signal));
+    fake.letAllocateGo();
+    await ending.promise;
+    const answered = await allocating.promise;
+
+    expect(await answered.json()).toMatchObject({ result: { ok: true } });
+    expect(
+      fake
+        .rpcRequests("agent_device.lease.release")
+        .filter((request) => request.params?.["leaseId"] === hex(2)),
+    ).toHaveLength(1);
+    expect(fake.leases.has(hex(2))).toBe(false);
+    expect(record.get(hex(2))).toBeUndefined();
   });
 
   it("fails the end of a handed-over lease when the sessions folder cannot be read for a reason other than being missing, and still drops the record's entry", async () => {
