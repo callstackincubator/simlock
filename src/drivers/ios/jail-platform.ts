@@ -5,6 +5,7 @@ import type { IosSimctlDriverOptions } from "./driver-options.js";
 /** why: ADR 0103 §4: the pairs the sandbox was checked on; a new pair is added by a release, after the steps in `toolchain.md` "The simulator jail". */
 const CHECKED_PLATFORMS: readonly { readonly macos: number; readonly xcode: number }[] = [
   { macos: 26, xcode: 27 },
+  { macos: 27, xcode: 27 },
 ];
 
 /** why: the three files of `dist/jail/` the sandbox needs: the checker, the library and the profile. */

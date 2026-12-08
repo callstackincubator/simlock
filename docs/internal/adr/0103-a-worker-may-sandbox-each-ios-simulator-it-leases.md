@@ -88,7 +88,9 @@ the extension calls.
    Xcode's set and could boot a simulator without the sandbox),
    the iOS driver does not start, with an event and a doctor finding naming
    the reason. A new major is added by a release after the check
-   `toolchain.md` describes.
+   `toolchain.md` describes. Checked: macOS 26 (26.6) and macOS 27 (27.0.1,
+   the slow lane's `e2e/slow-ios-sandbox.test.ts` on 2026-12-08), each with
+   Xcode 27.2 and the iOS 27.2 runtime.
 5. **`simctl` passthrough is an allow-list** on such a worker, as `devicectl`
    is: only reviewed verbs and, per verb, reviewed options pass (a cluster
    of short flags is read letter by letter), never `boot`, `shutdown` or
