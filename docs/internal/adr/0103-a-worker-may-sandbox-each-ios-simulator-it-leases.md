@@ -1,6 +1,6 @@
 # 0103. A worker may sandbox each iOS simulator it leases
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Issue:** [#1648](https://github.com/callstackincubator/simlock/issues/1648). The keys, the event, the error, the messages and the profile's parameters are in the feature's design tables.
 - **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) "Not a security
