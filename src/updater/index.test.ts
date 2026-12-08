@@ -13,7 +13,7 @@ import {
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import {
   checkInstall,
   createDaemonProbe,

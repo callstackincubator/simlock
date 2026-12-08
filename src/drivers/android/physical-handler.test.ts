@@ -8,9 +8,9 @@ import {
   type ProcessRunOptions,
   type ProcessStreamOptions,
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type StreamingProcessHandle,
 } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { AndroidDriver } from "./index.js";
 import { binaries, emulatorHelpListing } from "./testing.js";
 import {

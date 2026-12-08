@@ -5,11 +5,13 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunner,
-  type ScriptedProcessExpectation,
 } from "../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../ports/process/testing.js";
 import { runSupervisor } from "./service-main.js";
 
 const name = "com.callstack.simlock.worker";

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner, type ProcessRunner } from "../../ports/process/index.js";
+import { type ProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { driverData, instanceId } from "./test-slim.js";

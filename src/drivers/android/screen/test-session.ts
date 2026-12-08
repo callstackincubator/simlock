@@ -5,11 +5,11 @@ import {
 } from "../../../core/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
+import { type ProcessResult } from "../../../ports/process/index.js";
 import {
-  type ProcessResult,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../../ports/process/index.js";
+} from "../../../ports/process/testing.js";
 import type { TcpStream } from "../../../ports/net/index.js";
 
 import { createAndroidScreenCapture, type ScreenTarget } from "./session.js";

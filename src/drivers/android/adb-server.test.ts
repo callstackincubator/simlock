@@ -7,7 +7,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { AdbServerSupervisor, AdbServerUnavailableError } from "./adb-server.js";
 
 const adb = "/android-sdk/platform-tools/adb";

@@ -6,7 +6,7 @@ import {
   PassthroughRefusedError,
 } from "../../core/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { IosSimctlDriver } from "./index.js";

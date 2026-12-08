@@ -3,12 +3,8 @@ import { EventEmitter } from "node:events";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  NodeProcessRunner,
-  ScriptedProcessRunner,
-  type ProcessResult,
-  type ProcessRunner,
-} from "../process/index.js";
+import { NodeProcessRunner, type ProcessResult, type ProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 import { NodeProcessSupervisor } from "./index.js";
 
 vi.mock("node:child_process", async (importOriginal) => {

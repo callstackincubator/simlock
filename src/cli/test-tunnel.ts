@@ -11,11 +11,11 @@ import {
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
+import { ProcessSpawnError } from "../ports/process/index.js";
 import {
-  ProcessSpawnError,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../ports/process/index.js";
+} from "../ports/process/testing.js";
 
 type Listener = () => void;
 

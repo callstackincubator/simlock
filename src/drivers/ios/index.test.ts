@@ -1,6 +1,6 @@
 import { afterEach, expect, it, describe } from "vitest";
 import { UnknownModelError, DriverCrashError, RuntimeMissingError } from "../../core/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { SLIM_CATEGORIES } from "./index.js";
 import { deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { allowRealProcesses } from "../../test-support/real-processes.js";
 import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "./index.js";
-import { NodeProcessRunner, type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 // why: lets one test make a listed file vanish before it is sized, and see the options a delete is given; every other call goes to the real `lstat` and `rm`.
 vi.mock("node:fs/promises", async (importOriginal) => {

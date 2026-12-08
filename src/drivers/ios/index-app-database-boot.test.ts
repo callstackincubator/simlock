@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { appDatabaseBytes, plantBytes } from "./testing.js";
 import { deviceRoot, driverData, simctl } from "./test-slim.js";
 import { RecordingLogger, createDriver, prepareFull, scopedRunners } from "./test-index.js";

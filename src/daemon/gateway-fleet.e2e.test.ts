@@ -46,7 +46,8 @@ import {
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { NodeIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { SystemClock } from "../ports/clock/index.js";
 import { FakeWebhookPoster } from "../ports/net/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";

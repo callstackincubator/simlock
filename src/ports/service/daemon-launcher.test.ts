@@ -14,7 +14,8 @@ import {
   TaskSchedulerServiceManager,
 } from "./index.js";
 import { MemoryFilesystem } from "../filesystem/index.js";
-import { type ProcessResult, ScriptedProcessRunner } from "../process/index.js";
+import { type ProcessResult } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 // why: lets one test refuse a mkdir of one existing folder, as Windows does for a drive root; every
 // other call goes to the real `mkdir`.

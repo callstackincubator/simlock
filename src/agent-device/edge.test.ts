@@ -6,7 +6,7 @@ import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeTcpProbe } from "../ports/net/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { AGENT_DEVICE_RPC_PROTOCOL_VERSION } from "./shared/compatibility.js";
 import { FakeAgentDevice, FakeAgentDeviceHealth } from "./testing.js";
 import { AgentDeviceSupervisor } from "./host/agent-device-supervisor.js";
