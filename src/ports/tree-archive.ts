@@ -100,23 +100,12 @@ function checkEntry(name: string, type: string | null | undefined): void {
 
 // why: a link is judged by the shape of its target alone, never by resolving a path, so no filesystem's rule for equal names can lead a link out: after empty and `.` segments are dropped, a target is `..` as many times as the link sits deep in the folder at most, then names only.
 function linkLeavesFolder(target: string, depth: number): boolean {
-  if (
-    target === "" ||
-    target.startsWith("/") ||
-    target.includes("\\") ||
-    /^[A-Za-z]:/.test(target)
-  ) {
-    return true;
-  }
-  let up = 0;
-  let named = false;
-  for (const segment of target.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment !== "..") named = true;
-    else if (named) return true;
-    else up += 1;
-  }
-  return up > depth;
+  if (target === "" || target.startsWith("/") || target.includes("\\")) return true;
+  if (/^[A-Za-z]:/.test(target)) return true;
+  const segments = target.split("/").filter((segment) => segment !== "" && segment !== ".");
+  const firstName = segments.findIndex((segment) => segment !== "..");
+  const up = firstName === -1 ? segments.length : firstName;
+  return up > depth || segments.slice(up).includes("..");
 }
 
 // why: how many folders a path sits in below the root, with empty and `.` segments left out as the filesystem leaves them out.
