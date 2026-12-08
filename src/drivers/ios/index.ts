@@ -502,7 +502,7 @@ export class IosSimctlDriver implements Driver {
   }
 
   slimTurnsOff(needs: readonly string[]): boolean {
-    return needs.length < 0;
+    return this.#slimBoot.turnsOff(needs);
   }
 
   /** why: a warm lease's simulator is named in place, with no boot (#2079). */

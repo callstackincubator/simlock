@@ -103,6 +103,17 @@ export class SlimBoot {
     return planSlimBoot(data, this.#slim, this.#fullBootTimeoutMs, options);
   }
 
+  /** why: ADR 0105 §4: whether this worker's slim boot writes a service of these needs off, which a ready simulator has already. */
+  turnsOff(needs: readonly string[]): boolean {
+    if (this.#slim === undefined) return false;
+    const baseline = overridesFor(resolveSlimCategories(this.#slim.categories).categories, [], {
+      exclude: this.#slim.exclude ?? [],
+      include: this.#slim.include ?? [],
+      recorded: [],
+    });
+    return labelsOfFeatures(needs).some((label) => baseline.get(label) === true);
+  }
+
   async settle(
     device: DriverDevice,
     data: IosDriverData,
