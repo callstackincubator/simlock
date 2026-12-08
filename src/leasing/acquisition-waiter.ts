@@ -2,7 +2,6 @@ import { type EventMap } from "../bus/index.js";
 import {
   type DeviceClass,
   type DeviceRequirement,
-  type Driver,
   type LeaseTiming,
   type VirtualSpec,
 } from "../core/index.js";
@@ -51,9 +50,9 @@ export const noTiming: LeaseTiming = {
   estimatedReadyMs: 0,
 };
 
-/** why: an `except` list, or a driver that must boot a ready device again before it can be granted, sends the device through the claimed reboot. */
-export function rebootsBeforeGrant(waiter: AcquisitionWaiter, driver: Driver): boolean {
-  return exceptOption(waiter).except !== undefined || driver.rebootReadyBeforeGrant === true;
+/** why: only an `except` list sends a ready device through the claimed reboot; every other ready device is granted as it is. */
+export function rebootsBeforeGrant(waiter: AcquisitionWaiter): boolean {
+  return exceptOption(waiter).except !== undefined;
 }
 
 /** why: a request's `except` reaches the driver and the device only when the resolved spec is slim; on a runtime that cannot be slimmed the lease is granted full with no `except` (ADR 0066 §1). */

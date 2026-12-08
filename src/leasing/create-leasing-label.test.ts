@@ -20,14 +20,12 @@ describe("createLeasing: a lease's label reaches the driver's boot", () => {
   }
 
   const cases = [
-    { name: "provision", seed: "none", ask: request, xcodeSet: false },
-    { name: "boot of a shut-down device", seed: "shutdown", ask: request, xcodeSet: false },
-    { name: "reboot on Xcode's set", seed: "ready", ask: request, xcodeSet: true },
-    { name: "reboot for an except lease", seed: "slim", ask: slim, xcodeSet: false },
+    { name: "provision", seed: "none", ask: request },
+    { name: "boot of a shut-down device", seed: "shutdown", ask: request },
+    { name: "reboot for an except lease", seed: "slim", ask: slim },
   ] as const;
 
   async function seeded(harness: Awaited<ReturnType<typeof build>>, seed: string) {
-    if (seed === "ready") await seedReady(harness);
     if (seed === "slim") await seedReady(harness, slimSpec, "slim");
     if (seed !== "shutdown") return;
     const device = await seedReady(harness);
@@ -41,9 +39,6 @@ describe("createLeasing: a lease's label reaches the driver's boot", () => {
   /** why: the options of the one `makeReady` a lease of this case made, with or without a label. */
   async function bootOptionsOf(c: (typeof cases)[number], label: string | undefined) {
     const harness = await build();
-    if (c.xcodeSet) {
-      Object.defineProperty(harness.driver, "rebootReadyBeforeGrant", { value: true });
-    }
     await seeded(harness, c.seed);
     const before = harness.driver.calls.length;
     await harness.engine.request(c.ask, {
@@ -78,49 +73,76 @@ describe("createLeasing: a ready device's lease is named and granted warm", () =
     readonly name: string;
     readonly platform: "android" | "ios";
     readonly ask: typeof request | typeof androidRequest | typeof slim;
+    readonly label?: string;
     readonly fails?: boolean;
     readonly names: number;
+    /** why: the `shutdown` and `makeReady` calls the lease made; a confirmation on Android is one `makeReady`. */
+    readonly boots: number;
     readonly source: "booted" | "warm";
     readonly warnings: number;
   }
 
+  const labelled = { label: "feature-x", warnings: 0 } as const;
   const cases: readonly Case[] = [
     {
+      ...labelled,
       name: "a driver with nameForLease",
       platform: "ios",
       ask: request,
       names: 1,
+      boots: 0,
       source: "warm",
-      warnings: 0,
     },
     {
+      ...labelled,
       name: "a driver with none",
       platform: "android",
       ask: androidRequest,
       names: 0,
+      boots: 1,
       source: "warm",
-      warnings: 0,
     },
     {
+      ...labelled,
       name: "a nameForLease that rejects",
       platform: "ios",
       ask: request,
       fails: true,
       names: 1,
+      boots: 0,
       source: "warm",
       warnings: 1,
     },
     {
+      ...labelled,
       name: "a lease with except",
       platform: "ios",
       ask: slim,
       names: 0,
+      boots: 2,
+      source: "booted",
+    },
+    {
+      name: "no label, no except",
+      platform: "ios",
+      ask: request,
+      names: 0,
+      boots: 0,
+      source: "warm",
+      warnings: 0,
+    },
+    {
+      name: "no label, with except",
+      platform: "ios",
+      ask: slim,
+      names: 0,
+      boots: 2,
       source: "booted",
       warnings: 0,
     },
   ];
 
-  /** why: what one labelled lease request on a ready device did to its driver, the log and the grant event. */
+  /** why: what one lease request on a ready device did to its driver, the log and the grant event. */
   async function lease(c: Case) {
     const sink = new MemoryLogSink();
     const driver = new FakeDriver({
@@ -138,7 +160,11 @@ describe("createLeasing: a ready device's lease is named and granted warm", () =
     else await seedReady(harness, { ...c.ask, physical: false });
     if (c.fails === true) driver.failOn("nameForLease", 1, new Error("rename wedged"));
     const before = driver.calls.length;
-    await harness.engine.request(c.ask, { ownerId: "o", requesterId: "r", label: "feature-x" });
+    await harness.engine.request(c.ask, {
+      ownerId: "o",
+      requesterId: "r",
+      ...(c.label === undefined ? {} : { label: c.label }),
+    });
     const calls = driver.calls.slice(before);
     const granted = harness.bus.replay().filter((event) => event.event === "lease.granted");
     return {
@@ -153,19 +179,19 @@ describe("createLeasing: a ready device's lease is named and granted warm", () =
     };
   }
 
-  it("runs the driver's nameForLease once with the label before a warm grant, and a rename that fails still grants", async () => {
+  it("grants a ready device warm with no boot, naming it once by the label when the driver can, and reboots it only for an except list", async () => {
     for (const c of cases) {
       const done = await lease(c);
-      expect(done.names, `${c.name}: calls`).toHaveLength(c.names);
-      for (const call of done.names) expect(call.arguments[1], c.name).toBe("feature-x");
+      expect(done.names, `${c.name}: names`).toHaveLength(c.names);
+      for (const call of done.names) expect(call.arguments[1], c.name).toBe(c.label);
+      expect(done.boots, `${c.name}: boots`).toHaveLength(c.boots);
       expect(done.source, `${c.name}: source`).toBe(c.source);
       expect(done.warnings, `${c.name}: warnings`).toHaveLength(c.warnings);
-      if (c.name === "a driver with nameForLease") expect(done.boots, c.name).toHaveLength(0);
       if (c.fails === true) {
         expect(done.warnings[0]?.fields, c.name).toMatchObject({ step: "name" });
       }
-      if (c.source === "booted") {
-        expect(done.boots.at(-1)?.arguments[1], c.name).toMatchObject({ label: "feature-x" });
+      if (c.source === "booted" && c.label !== undefined) {
+        expect(done.boots.at(-1)?.arguments[1], c.name).toMatchObject({ label: c.label });
       }
     }
   });

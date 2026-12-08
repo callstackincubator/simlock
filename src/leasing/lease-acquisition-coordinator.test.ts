@@ -54,10 +54,18 @@ describe("LeaseAcquisitionCoordinator", () => {
     expect(granted.device.state).toBe("leased");
   });
 
-  it("prepares a warm device before granting when its driver requires it", async () => {
-    const harness = await createHarness();
-    const device = await seedReady(harness);
-    Object.defineProperty(harness.driver, "rebootReadyBeforeGrant", { value: true });
+  it("prepares a warm device before granting when the request has an except list", async () => {
+    const harness = await createHarness({
+      drivers: [
+        new FakeDriver({
+          availableOsVersions: ["26.5"],
+          clock: new FakeClock(1_000),
+          platform: "ios",
+          slimmableOsVersions: ["26.5"],
+        }),
+      ],
+    });
+    const device = await seedReady(harness, { ...request, mode: "slim" });
     let release!: () => void;
     let started!: () => void;
     const preparing = new Promise<void>((resolve) => {
@@ -72,10 +80,10 @@ describe("LeaseAcquisitionCoordinator", () => {
       await gate;
       return original(...args);
     });
-    const grant = harness.coordinator.request(request, {
-      ownerId: "agent",
-      requesterId: "agent",
-    });
+    const grant = harness.coordinator.request(
+      { ...request, mode: "slim", except: ["store"] },
+      { ownerId: "agent", requesterId: "agent" },
+    );
     const state = promiseState(grant);
     await preparing;
     await settle();

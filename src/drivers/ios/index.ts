@@ -127,7 +127,6 @@ function createTimeoutOf(options: IosSimctlDriverOptions): number {
 
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
-  readonly rebootReadyBeforeGrant: boolean;
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
@@ -160,7 +159,6 @@ export class IosSimctlDriver implements Driver {
     deviceRoot: string,
     rootOptions: EnsureOwnedRootOptions | undefined,
   ) {
-    this.rebootReadyBeforeGrant = rootOptions === undefined;
     this.#clock = options.clock;
     this.#logger = options.logger;
     this.componentFootprint = {
