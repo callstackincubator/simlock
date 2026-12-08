@@ -702,7 +702,34 @@ const trackedCode = (): string[] =>
     .split("\0")
     .filter((path) => /\.tsx?$/.test(path) && !path.endsWith(".d.ts"));
 
+/** why: ADR 0018 and #2211: until the device root moves (#2212), these three names are the only
+ * ones a driver's code still takes from `core`. */
+const DEVICE_ROOT_NAMES = ["OWNED_ROOT_MARKER_FILE", "OwnedRootError", "ensureOwnedRoot"];
+
 describe("the repository's structure", () => {
+  it("lets a driver load the driver model from driver-api and not from core, but for the device root's three names", async () => {
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    const driverCode = [...graph.files.values()].filter(
+      ({ path, kind }) => path.startsWith("src/drivers/") && kind === "code",
+    );
+    const fromCore = driverCode.flatMap(({ path, edges }) =>
+      edges
+        .filter(({ to }) => to.startsWith("src/core/"))
+        .flatMap(({ names }) => names)
+        .filter((name) => !DEVICE_ROOT_NAMES.includes(name))
+        .map((name) => `${path} takes ${name} from core`),
+    );
+    const usesDriverApi = driverCode.some(({ edges }) =>
+      edges.some(({ to }) => to === "src/driver-api/index.ts"),
+    );
+
+    expect(usesDriverApi).toBe(true);
+    expect(fromCore).toEqual([]);
+  });
+
   it("passes with .structure-known.json as committed, which lists exactly the components and modules over their limits", async () => {
     const known = JSON.parse(
       readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
