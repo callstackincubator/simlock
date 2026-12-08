@@ -137,7 +137,7 @@ the status is stale.
 | [0101](0101-the-warm-pool-is-off-by-default-and-deprecated-and-leasing-serves-every-waiting-request.md) | The warm pool is off by default and deprecated, and leasing serves every waiting request | Accepted; narrows 0038 §1 and §6 |
 | [0103](0103-a-worker-may-sandbox-each-ios-simulator-it-leases.md) | A worker may sandbox each iOS simulator it leases | Accepted; narrows 0001 "Not a security boundary", 0048 §1 and 0064 §2 and §3 for a sandboxed worker |
 | [0104](0104-an-ios-copy-keeps-its-app-database-and-its-data-is-cloned-in-one-call.md) | An iOS copy keeps its app database, and its data is cloned in one call | Accepted; narrows 0061 §1 and §2, 0076 §3 and 0090 §3 |
-| [0105](0105-a-slim-lease-may-name-the-features-it-needs.md) | A slim lease may name the features it needs | Accepted — not yet implemented; narrows 0066 §2 and §3, 0060 §1 and §2, 0007 §8, 0083 §2 and §3 |
+| [0105](0105-a-slim-lease-may-name-the-features-it-needs.md) | A slim lease may name the features it needs | Accepted; narrows 0066 §2 and §3, 0060 §1 and §2, 0007 §8, 0083 §2 and §3 |
 | [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted; §3 and §5 narrowed by 0111 |
 | [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3 |
 | [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
