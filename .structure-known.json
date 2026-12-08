@@ -2,7 +2,7 @@
   "reachPercent": 20.23,
   "wideIndexes": {
     "src/contract": 216,
-    "src/core": 151
+    "src/core": 152
   },
   "busyModules": {
     "src/gateway": 9,

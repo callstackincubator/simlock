@@ -450,18 +450,23 @@ describe("Dispatcher: device.exec", () => {
     const record = built.registry.snapshot.devices.find((device) => device.id === lease?.deviceId);
     if (record === undefined) throw new Error("granted device is not in the registry");
 
-    const settled = await Promise.allSettled([
-      built.dispatcher.dispatch(
-        "device.exec",
-        { args: ["list", "devices"], leaseId: grant.lease.id, tool: "simctl" },
-        session({ principal: "tok_agent" }),
-      ),
-      built.dispatcher.dispatch(
-        "driver.passthrough",
-        { args: ["list", "devices"], tool: "simctl" },
-        session({ principal: "tok_agent" }),
-      ),
-    ]);
+    // why: one after the other, so the order of `calls` is the order of the requests, not of the lease folder's lookup.
+    const settled = [
+      await Promise.allSettled([
+        built.dispatcher.dispatch(
+          "device.exec",
+          { args: ["list", "devices"], leaseId: grant.lease.id, tool: "simctl" },
+          session({ principal: "tok_agent" }),
+        ),
+      ]),
+      await Promise.allSettled([
+        built.dispatcher.dispatch(
+          "driver.passthrough",
+          { args: ["list", "devices"], tool: "simctl" },
+          session({ principal: "tok_agent" }),
+        ),
+      ]),
+    ].flat();
 
     expect(calls.map((call) => call.device)).toEqual([toDriverDevice(record), undefined]);
     expect(calls[0]?.device).toMatchObject({ deviceId: record.driverDeviceId, physical: false });
@@ -564,9 +569,13 @@ describe("Dispatcher: device.exec", () => {
     expect(runner.calls).toEqual([]);
   });
 
-  it("tells the driver there is no terminal, so it can refuse what needs one", async () => {
+  it("tells the driver there is no terminal, so it can refuse what needs one, and where the lease's folder is", async () => {
     const seen: unknown[] = [];
     const { dispatcher, leaseId } = await withLease({
+      leaseFiles: {
+        folderOf: () => Promise.resolve("/lease-folder"),
+        openFile: () => Promise.reject(new Error("unused")),
+      },
       passthroughContextSink: seen,
       processRunner: new ScriptedProcessRunner([{ match: command }]),
     });
@@ -582,7 +591,10 @@ describe("Dispatcher: device.exec", () => {
       session({ principal: "tok_agent" }),
     );
 
-    expect(seen).toEqual([{ hasTerminal: false, platform: "ios" }, undefined]);
+    expect(seen).toEqual([
+      { hasTerminal: false, leaseFolder: "/lease-folder", platform: "ios" },
+      undefined,
+    ]);
   });
 
   it("escalates to SIGKILL when a timed-out command ignores SIGTERM", async () => {

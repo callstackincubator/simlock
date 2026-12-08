@@ -315,9 +315,11 @@ export async function composeWorker(
     state,
     systemStats,
   });
+  // why: what agent-device's daemon needs of the worker (a driver's `agentDeviceEnvironment`) reaches it as `driverEnvironment` and no lease's grant, which `virtualLeaseEnvironment` fills.
   const leaseEnvironment: Record<string, string> = Object.assign(
     {},
     ...drivers.map((driver) => driver.virtualLeaseEnvironment()),
+    ...drivers.map((driver) => driver.agentDeviceEnvironment?.() ?? {}),
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
