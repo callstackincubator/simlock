@@ -7,7 +7,7 @@ import {
   outputCapture,
   realCliEnvironmentPorts,
 } from "./test-index.js";
-import { FakeFarm, type FarmAnswer } from "./test-remote.js";
+import { FakeFarm, pushing, type FarmAnswer } from "./test-remote.js";
 
 const URL = "https://farm.example.com";
 const AGENT_A = { SIMLOCK_AGENT_ID: "agent-a", SIMLOCK_TOKEN: "slk_t", SIMLOCK_URL: URL };
@@ -284,5 +284,53 @@ describe("CLI: commands in remote mode", () => {
     );
     expect(hereCode).toBe(0);
     expect(here.stderr).not.toContain("no SIMLOCK_AGENT_ID");
+  });
+
+  it("asks a farm for bytes on a remote adb and writes each chunk of both streams through the byte sinks, never as text", async () => {
+    const wire = (stream: "stdout" | "stderr", hex: string) => ({
+      payload: { chunk: Buffer.from(hex, "hex").toString("base64"), encoding: "base64", stream },
+      push: "output",
+    });
+    const cases: {
+      name: string;
+      pushes: ReturnType<typeof wire>[];
+      stdout: string;
+      stderr: string;
+    }[] = [
+      {
+        name: "bytes that are not UTF-8",
+        pushes: [wire("stdout", "ff80")],
+        stdout: "ff80",
+        stderr: "",
+      },
+      { name: "stderr", pushes: [wire("stderr", "ff")], stdout: "", stderr: "ff" },
+      {
+        name: "one character split across two chunks",
+        pushes: [wire("stdout", "c3"), wire("stdout", "a9")],
+        stdout: "c3a9",
+        stderr: "",
+      },
+      { name: "no output", pushes: [], stdout: "", stderr: "" },
+    ];
+    for (const { name, pushes, stdout, stderr } of cases) {
+      const { code, farm, output } = await remote(["adb", "shell", "echo"], {
+        answers: {
+          "device.exec": () => pushing(pushes, { exitCode: 0 }),
+          "lease.list": () => ({ leases: [lease("lse_a", "agent-a")] }),
+          "status.get": () => statusOf("worker"),
+        },
+      });
+      expect(code, name).toBe(0);
+      const sent = farm.requests.find(({ type }) => type === "device.exec")?.payload;
+      expect(sent, name).toEqual({
+        args: ["shell", "echo"],
+        leaseId: "lse_a",
+        output: "bytes",
+        stdin: "",
+        tool: "adb",
+      });
+      expect(output.raw.stdout.toString("hex"), name).toBe(stdout);
+      expect(output.raw.stderr.toString("hex"), name).toBe(stderr);
+    }
   });
 });

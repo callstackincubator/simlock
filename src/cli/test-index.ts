@@ -357,6 +357,8 @@ export function fakeClient(overrides: Partial<SimlockAdminClient> = {}): Simlock
 export interface OutputCapture {
   stdout: string;
   stderr: string;
+  /** why: what went through `stdoutBytes` and `stderrBytes`, exactly as written: `stdout` and `stderr` decode them as UTF-8, which hides a byte that is not valid there. */
+  readonly raw: { stdout: Buffer; stderr: Buffer };
   environmentWith(overrides?: Partial<CliEnvironment>): CliEnvironment;
 }
 
@@ -367,7 +369,16 @@ export function outputCapture(
   const capture: OutputCapture = {
     stdout: "",
     stderr: "",
+    raw: { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
     environmentWith(overrides = {}) {
+      const stdoutBytes = (bytes: Uint8Array): void => {
+        capture.raw.stdout = Buffer.concat([capture.raw.stdout, bytes]);
+        capture.stdout += Buffer.from(bytes).toString("utf8");
+      };
+      const stderrBytes = (bytes: Uint8Array): void => {
+        capture.raw.stderr = Buffer.concat([capture.raw.stderr, bytes]);
+        capture.stderr += Buffer.from(bytes).toString("utf8");
+      };
       const stderrOut = { write: (value: string) => (capture.stderr += value) };
       const stdoutOut = { write: (value: string) => (capture.stdout += value) };
       if (ports === undefined) {
@@ -396,8 +407,8 @@ export function outputCapture(
           parentWatch: new FakeParentWatch(),
           stderr: stderrOut,
           stdout: stdoutOut,
-          stdoutBytes: (bytes) => (capture.stdout += Buffer.from(bytes).toString("utf8")),
-          stderrBytes: (bytes) => (capture.stderr += Buffer.from(bytes).toString("utf8")),
+          stdoutBytes,
+          stderrBytes,
           confirm: async () => true,
           webSocket: new FakeWebSocketClientConnector(),
           httpJson: new FakeHttpJsonClient(),
@@ -420,7 +431,7 @@ export function outputCapture(
         },
         env,
       );
-      return { ...base, ...overrides };
+      return { ...base, stdoutBytes, stderrBytes, ...overrides };
     },
   };
   return capture;
