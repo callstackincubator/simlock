@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EventBus } from "../bus/index.js";
-import { type Config } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
   type DeviceDataTable,

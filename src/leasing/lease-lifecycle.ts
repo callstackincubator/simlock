@@ -1,7 +1,8 @@
 import type { EventBus, EventMap } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { type AbsentReason, type DeviceRecord } from "../driver-api/index.js";
-import { type LeaseGrant, type LeaseRecord, type ReleasedLease } from "../core/index.js";
+import { type LeaseGrant, type LeaseRecord } from "../core/domain/index.js";
+import { type ReleasedLease } from "../core/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseIdleClock } from "./lease-idle-clock.js";
 

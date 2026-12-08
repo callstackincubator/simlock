@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
-import { capacityDevice, capacityDevices } from "../core/index.js";
+import { capacityDevice, capacityDevices } from "../core/capacity/index.js";
 import { DriverCrashError } from "../driver-api/index.js";
 import {
   request,

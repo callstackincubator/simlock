@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UnknownLeaseError } from "../core/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import { tokenIdentity } from "../auth/testing.js";
 import { DispatchError } from "../dispatch/index.js";
 import {

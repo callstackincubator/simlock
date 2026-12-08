@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ObservedDevice, VirtualDevice, VirtualState, Platform } from "../driver-api/index.js";
-import type { LeaseRecord } from "./domain.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { SerializedDecision } from "./domain/index.js";
 import { StartupConverger } from "./startup-converger.js";
 import { StartupRead } from "./startup-read.js";
 

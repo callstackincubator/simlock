@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { VirtualDevice } from "../../driver-api/index.js";
-import type { WaitingDemand } from "../domain.js";
+import type { WaitingDemand } from "../domain/index.js";
 import { WARM_POOL_TICK_MS } from "./converger.js";
 import {
   device,

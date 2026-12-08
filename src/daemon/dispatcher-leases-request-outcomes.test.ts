@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type Config } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
 import { BootTimeoutError, DriverCrashError } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { DispatcherOptions } from "./dispatcher.js";

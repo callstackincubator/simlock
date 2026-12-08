@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type DeviceRequest, UnknownModelError, type PhysicalDevice } from "../driver-api/index.js";
-import {
-  type LeaseGrant,
-  type LeaseProgress,
-  NoDriverError,
-  type MaxPerRequester,
-} from "../core/index.js";
+import { type LeaseGrant, type LeaseProgress } from "../core/domain/index.js";
+import { NoDriverError } from "../core/errors/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import {
   loadTestRegistry,
@@ -17,12 +14,9 @@ import {
 import { EventBus, type EventMap } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import {
-  NoCapacityError,
-  PhysicalCapabilityMissingError,
-} from "./lease-acquisition-coordinator.js";
+import { NoCapacityError, PhysicalCapabilityMissingError } from "./errors/index.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
-import { QueueTimeoutError, RequestCancelledError } from "./wait-queue.js";
+import { QueueTimeoutError, RequestCancelledError } from "./errors/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;

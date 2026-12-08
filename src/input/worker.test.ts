@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { isUnavailableInput } from "../driver-api/io/input/index.js";
 import { type DeviceRecord } from "../driver-api/index.js";
-import { type LeaseRecord } from "../core/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { FakeInputFactory } from "../driver-api/io/input/testing.js";
 import type { ModuleEndedLease, WorkerModule } from "../modules/index.js";
 import { fakeWorkerContext } from "../modules/testing.js";

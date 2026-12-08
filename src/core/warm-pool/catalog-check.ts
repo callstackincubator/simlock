@@ -1,7 +1,7 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { type DeviceMode, type Platform, type VirtualSpec } from "../../driver-api/index.js";
-import { specMode } from "../domain.js";
+import { specMode } from "../domain/index.js";
 import type { DriverCatalog, PlatformCatalog } from "../driver-catalog.js";
 import { stableError } from "../../shared/index.js";
 import type { LearnedKind } from "./learned.js";

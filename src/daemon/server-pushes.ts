@@ -4,7 +4,7 @@ import {
   type ComponentProgress,
   type SeedProgress,
 } from "../contract/relay/index.js";
-import type { LeaseProgress } from "../core/index.js";
+import type { LeaseProgress } from "../core/domain/index.js";
 import type { RequestId } from "../daemon-protocol/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";

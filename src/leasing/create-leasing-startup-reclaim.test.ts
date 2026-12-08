@@ -18,7 +18,7 @@ import { gibibyte, request, config, createHarness, flush } from "./test-create-l
 // serial erases before any other request could be served. These cover the shape
 // that replaced it: the lease is released registry-only on the convergence path,
 // and its reclaim proceeds in the background.
-import { NoCapacityError } from "./index.js";
+import { NoCapacityError } from "./errors/index.js";
 
 describe("createLeasing startup reclaim backgrounding (#43)", () => {
   it("converges without waiting for an in-flight destroy, and a fresh request is served immediately after", async () => {

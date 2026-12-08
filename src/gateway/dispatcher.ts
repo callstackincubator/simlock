@@ -36,7 +36,8 @@
 import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
-import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
+import { createUsageReader, type UsageReader } from "../core/usage/index.js";
+import { redactConfig } from "../core/config/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";

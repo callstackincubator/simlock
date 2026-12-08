@@ -1,68 +1,17 @@
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { PhysicalDevice, Platform, Driver, DriverRefusalReason } from "../driver-api/index.js";
+import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { NoDriverError } from "./driver-catalog.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { NoDriverError } from "./errors/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { errorMessage } from "../shared/index.js";
-
-export type DeviceNotEnrollableReason =
-  | DriverRefusalReason
-  | "enrolled-on-other-platform"
-  | "enrolled-under-other-id";
-
-export class DeviceNotEnrollableError extends Error {
-  constructor(
-    readonly platform: Platform,
-    readonly id: string,
-    readonly reason: DeviceNotEnrollableReason,
-    message: string,
-    readonly canonicalId?: string,
-  ) {
-    super(message);
-    this.name = "DeviceNotEnrollableError";
-  }
-}
-
-export class DeviceBusyError extends Error {
-  constructor(
-    readonly id: string,
-    readonly reason: "leased" | "reclaiming" | "busy",
-  ) {
-    super(
-      reason === "leased"
-        ? `${id} is leased: release it first`
-        : reason === "reclaiming"
-          ? `${id} is being reclaimed: try again when it finishes`
-          : `${id} is busy with another operation: try again in a moment`,
-    );
-    this.name = "DeviceBusyError";
-  }
-}
-
-export class UnknownEnrolledDeviceError extends Error {
-  constructor(readonly id: string) {
-    super(`${id} is not an enrolled device`);
-    this.name = "UnknownEnrolledDeviceError";
-  }
-}
-
-export class VirtualDeviceTagsError extends Error {
-  constructor(
-    readonly id: string,
-    readonly platform: Platform,
-  ) {
-    super(`${id} is a virtual device; its tags come from ${platform}.virtualTags`);
-    this.name = "VirtualDeviceTagsError";
-  }
-}
-
-export class PhysicalInspectionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PhysicalInspectionError";
-  }
-}
+import {
+  DeviceBusyError,
+  DeviceNotEnrollableError,
+  PhysicalInspectionError,
+  UnknownEnrolledDeviceError,
+  VirtualDeviceTagsError,
+} from "./errors/index.js";
 
 interface PhysicalEnrollmentResult {
   readonly device: PhysicalDevice;

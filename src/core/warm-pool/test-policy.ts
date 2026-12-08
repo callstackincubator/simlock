@@ -1,6 +1,6 @@
 import type { CapacityRefusalReason, RunningCapacity } from "../capacity/index.js";
 import type { DeviceClass, VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
-import { type LeaseRecord, type WaitingDemand, sameSpec } from "../domain.js";
+import { type LeaseRecord, type WaitingDemand, sameSpec } from "../domain/index.js";
 import { evaluate as plan, type ResolvedTarget, type WarmPolicyView } from "./policy.js";
 
 export const proposalsOf = (policyView: WarmPolicyView) => plan(policyView).proposals;

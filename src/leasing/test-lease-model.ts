@@ -1,5 +1,5 @@
 import { EventBus } from "../bus/index.js";
-import type { LeaseGrant } from "../core/index.js";
+import type { LeaseGrant } from "../core/domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import {
   loadTestRegistry,

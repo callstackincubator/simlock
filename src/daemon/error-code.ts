@@ -15,8 +15,8 @@ import {
   UnknownBaselineError,
   UnknownLeaseError,
   UnknownPassthroughToolError,
-  type LeaseRequestFailure,
-} from "../core/index.js";
+} from "../core/errors/index.js";
+import { type LeaseRequestFailure } from "../core/domain/index.js";
 import {
   ComponentNotOwnedError,
   InsufficientDiskSpaceError,
@@ -40,7 +40,7 @@ import {
   QueueTimeoutError,
   RequesterAlreadyLeasedError,
   ReplayedLeaseRequestError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
 import { ERROR_TABLE, type SimlockErrorCode } from "../contract/errors/index.js";
 import { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";

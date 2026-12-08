@@ -5,7 +5,8 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
-import { createCore, loadConfig } from "./index.js";
+import { createCore } from "./index.js";
+import { loadConfig } from "./config/index.js";
 import type { PhysicalDevice } from "../driver-api/index.js";
 import { retryConfig, createHarness, flush } from "./test-quarantine-coordinator.js";
 

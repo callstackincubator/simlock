@@ -4,15 +4,17 @@ import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import {
   type ComponentInstaller,
-  type Config,
   type Core,
   type CorePorts,
-  type LeaseGrant,
-  type LeaseRecord,
-  type LeaseRequestFailure,
   type ModelPreferences,
   type StartupRead,
 } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import {
+  type LeaseGrant,
+  type LeaseRecord,
+  type LeaseRequestFailure,
+} from "../core/domain/index.js";
 import {
   type DeviceMode,
   type DeviceSpec,

@@ -4,21 +4,20 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
+import { CapacityCoordinator } from "../core/capacity/index.js";
 import {
-  CapacityCoordinator,
-  type Config,
   DeviceOperationClaims,
   DeviceProvisioner,
   ComponentInstaller,
   DriverCatalog,
   type ModelPreferences,
-  specMode,
   type BaselineService,
   type CatalogReader,
   ManagedDeviceLifecycle,
   type Registry,
-  SerializedDecision,
 } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { specMode, SerializedDecision } from "../core/domain/index.js";
 import {
   DiskSpaceGuard,
   type Driver,
@@ -37,8 +36,8 @@ import { FakeDriver } from "../driver-api/testing.js";
 import {
   LeaseAcquisitionCoordinator,
   type LeaseAcquisitionCoordinatorOptions,
-  NoCapacityError,
 } from "./lease-acquisition-coordinator.js";
+import { NoCapacityError } from "./errors/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseRequestBook } from "./lease-request-book.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";

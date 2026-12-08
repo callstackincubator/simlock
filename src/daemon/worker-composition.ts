@@ -7,23 +7,22 @@ import { fitHostFacts, fitHostLoad } from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
+import { type Config, driverConfig } from "../core/config/index.js";
 import {
-  type Config,
   type ModelPreferences,
   type ServiceCheck,
   CleanupReaper,
   ComponentInstaller,
-  driverConfig,
   DriverCatalog,
   HostFactsReader,
   createCore,
-  latestPresence,
   loadInstanceId,
   Registry,
   Nuke,
-  SerializedDecision,
   sweepWriteLeftovers,
 } from "../core/index.js";
+import { latestPresence } from "../core/presence/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
 import {
   type DeviceClass,
   type DeviceMode,

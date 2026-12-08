@@ -1,7 +1,7 @@
 import { type DeviceRecord, toDriverDevice } from "../driver-api/index.js";
-import { sameSpec } from "../core/index.js";
+import { sameSpec } from "../core/domain/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { NoCapacityError, ProvisionFailedError } from "./acquisition-errors.js";
+import { NoCapacityError, ProvisionFailedError } from "./errors/index.js";
 import {
   boundFailureMessage,
   LEASE_FAILURE_MESSAGE_MAX_LENGTH,

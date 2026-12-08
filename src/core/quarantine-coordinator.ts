@@ -13,8 +13,8 @@ import {
   type Driver,
   toDriverDevice,
 } from "../driver-api/index.js";
-import { readPhysicalPresence } from "./physical-presence.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import { readPhysicalPresence } from "./presence/index.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { stableError } from "../shared/index.js";
 
 export interface QuarantineDriverCatalog {

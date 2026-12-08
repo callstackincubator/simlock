@@ -8,7 +8,7 @@ import {
   stringArray,
   type Validator,
 } from "../../shared/index.js";
-import { type DriverConfigEntry } from "../../core/index.js";
+import { type DriverConfigEntry } from "../../core/config/index.js";
 
 export interface IosDriverConfig {
   readonly slim: {

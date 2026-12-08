@@ -5,7 +5,9 @@ import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { loadTestRegistry } from "./testing.js";
 import { type DeviceRecord } from "../driver-api/index.js";
-import { Registry, RegistryEventError, transitionEnteredAt } from "./index.js";
+import { Registry } from "./index.js";
+import { RegistryEventError } from "./errors/index.js";
+import { transitionEnteredAt } from "./domain/index.js";
 import { physicalInput, seededWorld, spec, totalChanges } from "./test-registry.js";
 import { businessEvent, eventPayload } from "../test-support/events.js";
 

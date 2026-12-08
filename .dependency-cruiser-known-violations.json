@@ -34,9 +34,9 @@
   },
   {
     "type": "dependency",
-    "from": "src/core/config.test.ts",
+    "from": "src/core/config/config.test.ts",
     "to": "src/contract/schemas.ts",
-    "unresolvedTo": "../contract/schemas.js",
+    "unresolvedTo": "../../contract/schemas.js",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "error",

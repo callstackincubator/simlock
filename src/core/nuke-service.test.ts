@@ -5,12 +5,12 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { loadTestRegistry } from "./testing.js";
 import type { VirtualDevice } from "../driver-api/index.js";
-import type { LeaseRecord } from "./domain.js";
+import type { LeaseRecord } from "./domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { NukeService, type NukeDeviceLifecycle, type NukeRegistryView } from "./nuke-service.js";
 import { businessEvent } from "../test-support/events.js";
 

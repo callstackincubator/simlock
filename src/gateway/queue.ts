@@ -1,6 +1,6 @@
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import { type LeaseRecord, type LeaseProgress } from "../core/index.js";
+import { type LeaseRecord, type LeaseProgress } from "../core/domain/index.js";
 import { type DeviceRequest } from "../driver-api/index.js";
 import type { Platform } from "../contract/index.js";
 import {
@@ -10,10 +10,10 @@ import {
   type WaiterState,
 } from "../leasing/index.js";
 
-export type { LeaseProgress } from "../core/index.js";
+export type { LeaseProgress } from "../core/domain/index.js";
 export { lineOf } from "../leasing/index.js";
 export type { LeaseRequestOptions } from "../leasing/index.js";
-export { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/index.js";
+export { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/errors/index.js";
 
 /** why: `worker` is optional because this queue never grants; the coordinator stamps it later. */
 export type FleetLeaseRecord = LeaseRecord & {

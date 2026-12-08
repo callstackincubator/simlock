@@ -7,7 +7,7 @@ import { DiskSpaceGuard } from "../driver-api/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export const gibibyte = 1024 ** 3;
 export const timeoutMs = 60_000;

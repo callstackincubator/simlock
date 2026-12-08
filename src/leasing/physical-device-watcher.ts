@@ -1,15 +1,10 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { type AbsentReason, type PhysicalDevice, type Platform } from "../driver-api/index.js";
-import {
-  type Config,
-  type DeviceOperationClaims,
-  type DriverCatalog,
-  type PhysicalRead,
-  readPhysicalPresenceDetail,
-  type Registry,
-  type SerializedDecision,
-} from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type DeviceOperationClaims, type DriverCatalog, type Registry } from "../core/index.js";
+import { type PhysicalRead, readPhysicalPresenceDetail } from "../core/presence/index.js";
+import { type SerializedDecision } from "../core/domain/index.js";
 import { stableError } from "../shared/index.js";
 
 export interface PhysicalWatcherReleaser {

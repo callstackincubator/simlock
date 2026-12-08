@@ -5,15 +5,9 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import {
-  buildCapacityFigures,
-  type Config,
-  type ConfigOverrides,
-  type Core,
-  createCore,
-  loadConfig,
-  StartupRead,
-} from "./index.js";
+import { buildCapacityFigures } from "./capacity/index.js";
+import { type Core, createCore, StartupRead } from "./index.js";
+import { type Config, type ConfigOverrides, loadConfig } from "./config/index.js";
 import {
   type DriverRejection,
   DriverCrashError,

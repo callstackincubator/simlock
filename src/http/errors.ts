@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
-import { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/index.js";
+import { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import {
   CODES_WITH_DECLARED_DETAILS,

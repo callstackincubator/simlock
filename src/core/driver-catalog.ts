@@ -27,20 +27,7 @@ import {
   type ScreenSettings,
 } from "../driver-api/io/screen/index.js";
 import { stableError } from "../shared/index.js";
-
-export class NoDriverError extends Error {
-  constructor(readonly platform: Platform) {
-    super(`No driver registered for platform: ${platform}`);
-    this.name = "NoDriverError";
-  }
-}
-
-export class UnknownPassthroughToolError extends Error {
-  constructor(readonly tool: string) {
-    super(`No driver provides a ${tool} passthrough`);
-    this.name = "UnknownPassthroughToolError";
-  }
-}
+import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 export type ModelPreferences = Readonly<
   Partial<Record<Platform, Readonly<Partial<Record<DeviceClass, readonly string[]>>>>>

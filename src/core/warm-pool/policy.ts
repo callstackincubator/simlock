@@ -9,8 +9,8 @@ import {
   specMode,
   type TargetRefusal,
   type WaitingDemand,
-} from "../domain.js";
-import { compareLeastRecentlyUsed } from "../idle-order.js";
+} from "../domain/index.js";
+import { compareLeastRecentlyUsed } from "../domain/index.js";
 import type { LearnedKind } from "./learned.js";
 
 export type WarmProposal =

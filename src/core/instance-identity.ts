@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import { errorMessage } from "../shared/index.js";
+import { InstanceIdentityError } from "./errors/index.js";
 
 /** why: Owner-only, like the other files that hold secrets or state (`config.json`,
  * `state.db`, `admin.token`): the trust boundary is the OS user, and the id this
@@ -13,16 +14,6 @@ export interface InstanceIdentityOptions {
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
   readonly path: string;
-}
-
-export class InstanceIdentityError extends Error {
-  constructor(
-    message: string,
-    readonly path: string,
-  ) {
-    super(message);
-    this.name = "InstanceIdentityError";
-  }
 }
 
 /**

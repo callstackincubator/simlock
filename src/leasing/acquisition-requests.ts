@@ -4,12 +4,12 @@ import {
   parseOsConstraint,
   satisfies,
 } from "../contract/grammar/index.js";
+import { type ComponentInstallerProgress } from "../core/index.js";
 import {
-  type ComponentInstallerProgress,
   type LeaseProgress,
   type DeviceRequirement,
   type PhysicalRequest,
-} from "../core/index.js";
+} from "../core/domain/index.js";
 import {
   type DeviceRequest,
   type DriverCatalogEntry,

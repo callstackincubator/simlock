@@ -57,7 +57,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (value === null) {
       throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
     }
-    const { applyConfigChange, checkChangeKeys } = await import("../../core/index.js");
+    const { applyConfigChange, checkChangeKeys } = await import("../../core/config/index.js");
     try {
       checkChangeKeys([key]);
     } catch (error: unknown) {
@@ -120,7 +120,7 @@ async function setThroughDaemon(
   try {
     return await callRunningDaemon(context, LOST_MESSAGE, async (client) => {
       const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
-      const { isLiveChange } = await import("../../core/index.js");
+      const { isLiveChange } = await import("../../core/config/index.js");
       return { live: isLiveChange([key], rows), removed };
     });
   } catch (error: unknown) {

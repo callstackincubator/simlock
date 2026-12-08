@@ -9,7 +9,7 @@ import {
   type VirtualState,
   type DriverSource,
 } from "../../driver-api/index.js";
-import { SeedSettleFailedError, SeedSettlerStoppedError } from "../core-errors.js";
+import { SeedSettleFailedError, SeedSettlerStoppedError } from "../errors/index.js";
 import { stableError } from "../../shared/index.js";
 import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
 import type {

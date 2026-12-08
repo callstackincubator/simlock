@@ -2,7 +2,7 @@ import type { z } from "zod";
 
 import type { OPERATIONS } from "../contract/operations/index.js";
 import { toDriverDevice, type PassthroughCommand } from "../driver-api/index.js";
-import { UnknownLeaseError } from "../core/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import {
   LeaseFilesError,
   type LeaseFileView,

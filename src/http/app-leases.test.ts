@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { SerializedDecision } from "../core/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
+import { LeaseRequestBook } from "../leasing/index.js";
 import {
   NoCapacityError,
   RequesterAlreadyLeasedError,
-  LeaseRequestBook,
   RequestCancelledError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";

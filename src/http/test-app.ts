@@ -1,6 +1,6 @@
 import { EventBus } from "../bus/index.js";
 import { readsEveryLease } from "../contract/index.js";
-import { UnknownLeaseError } from "../core/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import { OwnerRoutedFactBus } from "../dispatch/index.js";
 import { classifyError } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";

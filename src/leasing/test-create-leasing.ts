@@ -1,4 +1,5 @@
-import { type ModelPreferences, type ComponentInstaller, type Config } from "../core/index.js";
+import { type ModelPreferences, type ComponentInstaller } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
 import { type DeviceMode, type VirtualSpec } from "../driver-api/index.js";
 import {
   type CapacityLimits,

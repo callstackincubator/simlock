@@ -18,7 +18,7 @@ import {
   SECRET_SETTING_KEYS,
   settingsRows,
   valueAt,
-} from "../core/index.js";
+} from "../core/config/index.js";
 import { ConfigError, errorMessage } from "../shared/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";

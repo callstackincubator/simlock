@@ -6,7 +6,7 @@ export {
   NoCapacityError,
   PhysicalCapabilityMissingError,
   ProvisionFailedError,
-} from "./lease-acquisition-coordinator.js";
+} from "./errors/index.js";
 export { LeaseHealthMonitor } from "./lease-health-monitor.js";
 export { type PhysicalDeviceWatcher } from "./physical-device-watcher.js";
 export {
@@ -19,23 +19,27 @@ export {
   type QueueControl,
 } from "./lease-ports.js";
 export {
-  IdempotencyConflictError,
   InMemoryLeaseRequestStore,
   LeaseRequestBook,
-  LeaseRequestForbiddenError,
-  ReplayedLeaseRequestError,
   type WaitingRequest,
 } from "./lease-request-book.js";
 export {
-  LeaseIdTakenError,
+  IdempotencyConflictError,
+  LeaseRequestForbiddenError,
+  ReplayedLeaseRequestError,
+} from "./errors/index.js";
+export {
   lineOf,
   type LeaseRequestOptions,
-  QueueTimeoutError,
   type QueuePlace,
-  RequestCancelledError,
   type HeldLease,
-  RequesterAlreadyLeasedError,
   requesterLimitDecision,
   type WaiterState,
   WaitQueue,
 } from "./wait-queue.js";
+export {
+  LeaseIdTakenError,
+  QueueTimeoutError,
+  RequestCancelledError,
+  RequesterAlreadyLeasedError,
+} from "./errors/index.js";

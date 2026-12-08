@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  ComponentInstallerClosedError,
-  type ComponentInstallerProgress,
-} from "./component-installer.js";
+import { type ComponentInstallerProgress } from "./component-installer.js";
+import { ComponentInstallerClosedError } from "./errors/index.js";
 import { DriverCrashError } from "../driver-api/index.js";
-import { ComponentInstallTimeoutError } from "./index.js";
+import { ComponentInstallTimeoutError } from "./errors/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import {
   gibibyte,

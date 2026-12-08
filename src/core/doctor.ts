@@ -1,5 +1,5 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { mayBeGranted } from "./domain.js";
+import { mayBeGranted } from "./domain/index.js";
 import {
   type DeviceRecord,
   type Platform,

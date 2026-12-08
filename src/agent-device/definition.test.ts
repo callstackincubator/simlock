@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { OPERATIONS } from "../contract/operations/index.js";
-import { type Config, loadConfig } from "../core/index.js";
+import { type Config, loadConfig } from "../core/config/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { agentDeviceDescriptor } from "./definition.js";

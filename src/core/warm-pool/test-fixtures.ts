@@ -12,7 +12,7 @@ import {
   type LeaseRecord,
   type TargetResolution,
   type WaitingDemand,
-} from "../domain.js";
+} from "../domain/index.js";
 import {
   type VirtualDevice,
   type VirtualSpec,
@@ -21,7 +21,7 @@ import {
   type DeviceRequest,
 } from "../../driver-api/index.js";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import { SerializedDecision } from "../serialized-decision.js";
+import { SerializedDecision } from "../domain/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";

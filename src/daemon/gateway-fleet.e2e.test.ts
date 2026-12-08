@@ -32,7 +32,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import type { ProtocolRange } from "../contract/protocol/index.js";
-import type { AlertDestination } from "../core/index.js";
+import type { AlertDestination } from "../core/config/index.js";
 import type { PassthroughCommand } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";

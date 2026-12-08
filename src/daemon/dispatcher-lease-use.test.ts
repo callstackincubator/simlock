@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { PassthroughRefusedError } from "../driver-api/index.js";
-import { UnknownLeaseError } from "../core/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { ModuleInputs } from "../modules/index.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";

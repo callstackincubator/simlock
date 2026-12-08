@@ -3,21 +3,26 @@ import type { BaselineEntry } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { StateDatabase } from "../state/index.js";
-import { assertVirtual } from "./domain.js";
+import { assertVirtual } from "./domain/index.js";
 import {
   type Platform,
   type VirtualDevice,
   type Driver,
   type DriverSource,
 } from "../driver-api/index.js";
-import { NoDriverError } from "./driver-catalog.js";
+import { NoDriverError } from "./errors/index.js";
 import type { ReclaimCoordinator, SavedSource } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
-import { DeviceBusyError } from "./physical-enrollment.js";
+import { DeviceBusyError } from "./errors/index.js";
 import type { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { errorMessage } from "../shared/index.js";
+import {
+  BaselineInUseError,
+  BaselineSaveFailedError,
+  UnknownBaselineError,
+} from "./errors/index.js";
 
 export interface BaselineSaveRequest {
   readonly leaseId: string;
@@ -31,26 +36,6 @@ export interface BaselineSaveResult {
   readonly leaseId: string;
 }
 
-/** why: the lease has ended and no baseline was kept, which the caller must be told apart from a refusal. */
-export class BaselineSaveFailedError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly leaseId: string,
-    readonly reason: string,
-  ) {
-    super(`baseline ${baselineName} was not saved: ${reason}. Lease ${leaseId} has ended.`);
-    this.name = "BaselineSaveFailedError";
-  }
-}
-
-/** why: a remove names a baseline the worker does not hold. */
-export class UnknownBaselineError extends Error {
-  constructor(readonly baselineName: string) {
-    super(`no baseline named "${baselineName}" on this worker`);
-    this.name = "UnknownBaselineError";
-  }
-}
-
 function savedPayload(entry: BaselineEntry) {
   return {
     mode: entry.mode,
@@ -62,17 +47,6 @@ function savedPayload(entry: BaselineEntry) {
     ...(entry.imageTag === undefined ? {} : { imageTag: entry.imageTag }),
     ...(entry.sizeBytes === undefined ? {} : { sizeBytes: entry.sizeBytes }),
   };
-}
-
-/** why: a remove would delete a device a lease holds, which no operation may do. */
-export class BaselineInUseError extends Error {
-  constructor(
-    readonly baselineName: string,
-    readonly leaseId: string,
-  ) {
-    super(`baseline ${baselineName} is in use by lease ${leaseId}`);
-    this.name = "BaselineInUseError";
-  }
 }
 
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */

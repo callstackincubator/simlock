@@ -8,7 +8,7 @@ import type { VirtualDevice } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import {
   spec,
   retryConfig,

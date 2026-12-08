@@ -1,5 +1,5 @@
 import { type DeviceRecord } from "../driver-api/index.js";
-import { type LeaseRecord } from "../core/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { MAX_INPUT_MESSAGE_BYTES } from "../driver-api/io/input/index.js";
 import {
   channelSocket,

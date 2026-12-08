@@ -17,8 +17,10 @@ import {
   createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
-  type ServiceCheck,
   loadConfigWithDefaults,
+} from "../core/config/index.js";
+import {
+  type ServiceCheck,
   loadInstanceId,
   registryOwner,
   warmPoolOwner,

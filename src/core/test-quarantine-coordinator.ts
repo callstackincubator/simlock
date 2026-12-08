@@ -11,7 +11,7 @@ import {
   type QuarantineRegistry,
   type QuarantineRetryConfig,
 } from "./quarantine-coordinator.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export const spec: VirtualSpec = {
   physical: false,

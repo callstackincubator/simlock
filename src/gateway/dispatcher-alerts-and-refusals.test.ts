@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:net";
-import { type AlertDestination } from "../core/index.js";
+import { type AlertDestination } from "../core/config/index.js";
 import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { harness, session } from "./test-dispatcher.js";

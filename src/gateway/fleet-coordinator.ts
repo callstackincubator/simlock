@@ -21,7 +21,8 @@ import type { BaselineSaveInput, BaselineSaveOutput, RotateOutput } from "../adm
 import type { EventBus } from "../bus/index.js";
 import type { Platform } from "../contract/index.js";
 import type { DeviceRequest } from "../driver-api/index.js";
-import type { LeaseRequestFailure, LeaseRequestLimits, MaxPerRequester } from "../core/index.js";
+import type { LeaseRequestFailure, LeaseRequestLimits } from "../core/domain/index.js";
+import type { MaxPerRequester } from "../core/config/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
 import type { Clock } from "../ports/clock/index.js";

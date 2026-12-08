@@ -1,7 +1,11 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
-import { ComponentInstallTimeoutError, NoDriverError, UnknownLeaseError } from "../core/index.js";
+import {
+  ComponentInstallTimeoutError,
+  NoDriverError,
+  UnknownLeaseError,
+} from "../core/errors/index.js";
 import {
   BootTimeoutError,
   DriverCrashError,
@@ -14,7 +18,7 @@ import {
   LeaseIdTakenError,
   NoCapacityError,
   RequesterAlreadyLeasedError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { classifyError, StartupFailedError } from "../daemon/error-code.js";
 import { DispatchError } from "../dispatch/index.js";
 import { DoctorUnavailableError, NukeUnavailableError } from "../daemon/dispatcher.js";

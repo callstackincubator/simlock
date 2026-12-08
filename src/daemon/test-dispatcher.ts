@@ -15,15 +15,15 @@ import { ringEventHistory } from "../history/testing.js";
 import {
   CleanupReaper,
   ComponentInstaller,
-  type Config,
   Doctor,
   type HostFacts,
-  type LatestPresence,
   Nuke,
   type CatalogReader,
   type MemoryPressureReader,
   type PassthroughResolver,
 } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LatestPresence } from "../core/presence/index.js";
 import { PassthroughRefusedError, type Driver, type VirtualSpec } from "../driver-api/index.js";
 import { businessEvent } from "../test-support/events.js";
 

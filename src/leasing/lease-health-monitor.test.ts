@@ -5,11 +5,11 @@ import { FakeClock } from "../ports/clock/index.js";
 import {
   DeviceOperationClaims,
   DriverCatalog,
-  type Config,
   Registry,
   ManagedDeviceLifecycle,
-  SerializedDecision,
 } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
 import {
   type ObservedDevice,
   type ObservedMark,
