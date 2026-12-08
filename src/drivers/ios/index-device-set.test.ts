@@ -62,19 +62,18 @@ describe("IosSimctlDriver device set", () => {
   }
 
   it.each([
-    ["unset", {}, deviceRoot, true, sourcesSetPath, false],
-    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath, false],
+    ["unset", {}, deviceRoot, true, sourcesSetPath],
+    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath],
     [
       "default",
       { deviceSet: "default" },
       join(coreSimulatorRoot, "Devices"),
       false,
       unownedSourcesSet,
-      true,
     ],
   ] as const)(
-    "the driver given deviceSet %s selects simctl scope and whether a ready device needs reboot before grant",
-    async (_case, config, devicesDir, scoped, sourcesSet, rebootBeforeGrant) => {
+    "the driver given deviceSet %s selects simctl scope and asks for no reboot before a grant",
+    async (_case, config, devicesDir, scoped, sourcesSet) => {
       const steps: Step[] = [
         { args: ["list", "-j", "devicetypes", "runtimes"], scoped: true, stdout: listFixture },
         {
@@ -159,7 +158,7 @@ describe("IosSimctlDriver device set", () => {
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
-      expect(driver.rebootReadyBeforeGrant).toBe(rebootBeforeGrant);
+      expect(driver).not.toHaveProperty("rebootReadyBeforeGrant");
       const device = { address: driverData.udid, deviceId: driverData.udid, driverData };
 
       await expect(
