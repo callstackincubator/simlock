@@ -16,13 +16,52 @@ const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
 
 interface RigOptions {
   readonly clock?: FakeClock;
+  readonly foldNames?: boolean;
   readonly freeDiskBytes?: number;
   readonly threshold?: number;
 }
 
+/** why: APFS and NTFS read two spellings of a name (case, composed or not, ς and σ) as one entry; the in-memory filesystem does not, so a test of what a link reaches there asks for the fold. */
+class FoldingFilesystem extends MemoryFilesystem {
+  async lstat(path: string) {
+    return super.lstat(await this.#spelled(path));
+  }
+
+  async readlink(path: string) {
+    return super.readlink(await this.#spelled(path));
+  }
+
+  // why: the exact spelling is tried first, so only a name that is not there, in a folder that is, asks for the folder's listing.
+  async #spelled(path: string): Promise<string> {
+    if (
+      await super.lstat(path).then(
+        () => true,
+        () => false,
+      )
+    )
+      return path;
+    const slash = path.lastIndexOf("/");
+    const folder = path.slice(0, slash);
+    if (
+      !(await super.lstat(folder).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return path;
+    const key = (name: string) => name.normalize("NFD").toUpperCase();
+    const names = await this.readdir(folder).catch(() => [] as string[]);
+    const name = path.slice(slash + 1);
+    const found = names.find((other) => key(other) === key(name));
+    return found === undefined ? path : `${folder}/${found}`;
+  }
+}
+
 function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = {}) {
   let issued = 0;
-  const filesystem = new MemoryFilesystem(options.freeDiskBytes);
+  const filesystem = options.foldNames
+    ? new FoldingFilesystem(options.freeDiskBytes)
+    : new MemoryFilesystem(options.freeDiskBytes);
   const files = createLeaseFiles({
     ...(limits === undefined ? {} : { limits }),
     archive: new NodeTreeArchive(filesystem),
@@ -100,6 +139,14 @@ describe("a folder put to a lease's files", () => {
       { linkname: "y", name: "x", type: "symlink" },
       { content: "y", name: "y" },
     ]);
+    // why: a link to a name the filesystem cannot hold answers ENAMETOOLONG, and nothing is there for it to lead to.
+    const longName = "s".repeat(300);
+    filesystem.defineFailure(`${await at()}/.upload-fixed/${longName}`, "ENAMETOOLONG");
+    const dangling = await putTar("dangling", [{ linkname: longName, name: "l", type: "symlink" }]);
+    const colon = await putTar("colon", [
+      { content: "t", name: "c:d/t" },
+      { linkname: "t", name: "c:d/l", type: "symlink" },
+    ]);
     const longPath = `${"p".repeat(60)}/${"q".repeat(60)}/file.txt`;
     const pax = await putTar("pax", [
       { name: "pax_global_header", type: "global" },
@@ -131,6 +178,10 @@ describe("a folder put to a lease's files", () => {
     expect(linked.status).toBe(201);
     expect(await filesystem.readlink(await at("linked/l"))).toBe("t");
     expect(await filesystem.readFile(await at("linked/d/up"))).toBe("t");
+    expect(dangling.status).toBe(201);
+    expect(await filesystem.readlink(await at("dangling/l"))).toBe(longName);
+    expect(colon.status).toBe(201);
+    expect(await filesystem.readlink(await at("colon/c:d/l"))).toBe("t");
     expect(overFile.status).toBe(201);
     expect(await filesystem.readlink(await at("over-file/x"))).toBe("y");
     expect(pax.status).toBe(201);
@@ -153,7 +204,7 @@ describe("a folder put to a lease's files", () => {
   });
 
   it("is refused with the entry and the reason when a tar holds one the lease's folder cannot take, or is no tar, and the target and the folder are as before", async () => {
-    const { at, filesystem, put, putTar } = rig();
+    const { at, filesystem, put, putTar } = rig(undefined, false, { foldNames: true });
     const unsafe = (entry: TarFixtureEntry, reason: string, shown = entry.name) =>
       ({
         body: tarOf([{ content: "ok", name: "fine" }, entry]),
@@ -208,15 +259,38 @@ describe("a folder put to a lease's files", () => {
         message: `a ${linkOut}`,
       },
       {
+        // why: the filesystem decides which spellings are one name, so a link goes through the link that another spelling names.
+        body: tarOf([
+          { linkname: "..", name: "x/B", type: "symlink" },
+          { linkname: "x/b/..", name: "A", type: "symlink" },
+        ]),
+        message: `A ${linkOut}`,
+      },
+      {
+        body: tarOf([
+          { linkname: "e\u0301", name: "a", type: "symlink" },
+          { linkname: "../x", name: "\u00e9", type: "symlink" },
+        ]),
+        message: `a ${linkOut}`,
+      },
+      {
+        body: tarOf([
+          { linkname: "..", name: "d/\u03c2", type: "symlink" },
+          { linkname: "d/\u03c3/..", name: "e", type: "symlink" },
+        ]),
+        message: `e ${linkOut}`,
+      },
+      ...["a/", "./"].map((unit) => ({
+        // why: every segment of a target costs a step, whether the disk is asked about it or not.
         body: tarOf(
           Array.from({ length: 51 }, (_, index) => ({
-            linkname: "a/".repeat(2_000),
+            linkname: unit.repeat(2_000),
             name: `l${String(index)}`,
             type: "symlink" as const,
           })),
         ),
-        message: `l50 ${linkOut}`,
-      },
+        message: `l49 ${linkOut}`,
+      })),
       unsafe({ linkname: "../..", name: ".//x", type: "symlink" }, linkOut),
       unsafe(
         { linkname: "a/".repeat(2_100), name: "long", type: "symlink" },

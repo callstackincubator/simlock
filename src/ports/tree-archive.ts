@@ -106,7 +106,7 @@ function checkEntry(name: string, type: string | null | undefined): void {
 }
 
 const MAX_LINK_HOPS = 40;
-// why: a walk of the disk costs one `lstat` a segment; the bound is for the whole folder, so a tar of long targets cannot keep the daemon walking.
+// why: a walk of the disk costs one step a segment, `.` and an empty one too; the bound is for the whole folder, so a tar of long targets cannot keep the daemon walking.
 const MAX_WALK_STEPS = 100_000;
 
 function targetLeadsOut(target: string): boolean {
@@ -117,19 +117,13 @@ function targetLeadsOut(target: string): boolean {
 type Walk = "out" | "crossed" | "inside";
 
 // why: the target of the link at `path`, or nothing when the path is no link or is not there.
-async function linkAt(
-  filesystem: Filesystem,
-  path: string,
-  budget: { steps: number },
-): Promise<string | undefined> {
-  budget.steps += 1;
-  // why: past the bound a path is read as leading out, so a tar of long targets cannot keep the daemon walking.
-  if (budget.steps > MAX_WALK_STEPS) return "/";
+async function linkAt(filesystem: Filesystem, path: string): Promise<string | undefined> {
   try {
     if ((await filesystem.lstat(path)).kind !== "symlink") return undefined;
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    // why: a name too long for the filesystem is a name nothing was stored under, so no link is there.
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") return undefined;
     throw error;
   }
   return filesystem.readlink(path);
@@ -142,23 +136,36 @@ function move(stack: string[], segment: string): "stayed" | "out" | "name" {
   return stack.pop() === undefined ? "out" : "stayed";
 }
 
-/** why: a path is followed as the machine reads it, one segment at a time with an `lstat` at each, so the filesystem decides which names are equal and where a link leads; `from` is the folder (as segments below `root`) the path is read from, and `budget` counts the `lstat` calls of the whole folder. */
-async function follow(
+/** why: a link's target is followed from the folder `from` it sits in; one that is absolute, has a `\\` or starts with a drive leads out whatever the disk holds. */
+function follow(
   filesystem: Filesystem,
   root: string,
   from: readonly string[],
   target: string,
   budget: { steps: number },
 ): Promise<Walk> {
-  if (targetLeadsOut(target)) return "out";
+  if (targetLeadsOut(target)) return Promise.resolve("out");
+  return walk(filesystem, root, from, target.split("/"), budget);
+}
+
+/** why: a path is followed as the machine reads it, one segment at a time with an `lstat` at each, so the filesystem decides which names are equal and where a link leads; `from` is the folder (as segments below `root`) the path is read from, and `budget` counts the segments of the whole folder. */
+async function walk(
+  filesystem: Filesystem,
+  root: string,
+  from: readonly string[],
+  pending: string[],
+  budget: { steps: number },
+): Promise<Walk> {
   const stack = [...from];
-  const pending = target.split("/");
   let hops = 0;
   for (let segment = pending.shift(); segment !== undefined; segment = pending.shift()) {
+    budget.steps += 1;
+    // why: past the bound a path is read as leading out, so a tar of long targets cannot keep the daemon walking.
+    if (budget.steps > MAX_WALK_STEPS) return "out";
     const moved = move(stack, segment);
     if (moved === "out") return "out";
     if (moved === "stayed") continue;
-    const through = await linkAt(filesystem, join(root, ...stack, segment), budget);
+    const through = await linkAt(filesystem, join(root, ...stack, segment));
     if (through === undefined) {
       stack.push(segment);
       continue;
@@ -394,13 +401,7 @@ export class NodeTreeArchive implements TreeArchive {
     const budget = { steps: 0 };
     for (const link of links) {
       // why: a link made below another link is written through it, so such a link leaves the folder as the first one does.
-      const parent = await follow(
-        this.#filesystem,
-        root,
-        [],
-        folderOf(link.relative).join("/"),
-        budget,
-      );
+      const parent = await walk(this.#filesystem, root, [], folderOf(link.relative), budget);
       if (parent !== "inside") throw leavesFolder(link.name);
       await this.#link(link);
     }
