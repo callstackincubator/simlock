@@ -68,3 +68,38 @@ describe("createLeasing: a lease's label reaches the driver's boot", () => {
     }
   });
 });
+
+describe("createLeasing: a ready device's lease is named and granted warm", () => {
+  /** why: the `nameForLease` calls and the grant's source after one lease request on a ready device. */
+  async function leaseReady(label: string | undefined) {
+    const harness = await createHarness({
+      driver: new FakeDriver({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(1_000),
+        platform: "ios",
+      }),
+    });
+    await seedReady(harness);
+    const before = harness.driver.calls.length;
+    await harness.engine.request(request, {
+      ownerId: "o",
+      requesterId: "r",
+      ...(label === undefined ? {} : { label }),
+    });
+    const calls = harness.driver.calls.slice(before);
+    const granted = harness.bus.replay().filter((event) => event.event === "lease.granted");
+    return {
+      booted: calls.some((call) => call.operation === "shutdown" || call.operation === "makeReady"),
+      names: calls.filter((call) => call.operation === "nameForLease"),
+      source: (granted.at(-1)?.payload as { source?: string } | undefined)?.source,
+    };
+  }
+
+  it("runs the driver's nameForLease once with the label before the grant, boots nothing, and grants warm", async () => {
+    const named = await leaseReady("feature-x");
+    expect(named.names).toHaveLength(1);
+    expect(named.names[0]!.arguments[1]).toBe("feature-x");
+    expect(named.booted).toBe(false);
+    expect(named.source).toBe("warm");
+  });
+});

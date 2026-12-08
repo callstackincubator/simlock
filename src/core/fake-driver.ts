@@ -53,6 +53,7 @@ export type FakeDriverOperation =
   | "installComponent"
   | "provision"
   | "makeReady"
+  | "nameForLease"
   | "reclaim"
   | "shutdown"
   | "destroy"
@@ -147,6 +148,8 @@ export class FakeDriverUnknownDeviceError extends Error {
 
 export class FakeDriver implements Driver {
   readonly platform: Platform;
+  /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
+  readonly nameForLease: Driver["nameForLease"];
   readonly #defaultModels: FakeDriverOptions["defaultModels"];
   readonly deviceRoot: string;
   readonly #availableOsVersions: Set<string>;
@@ -244,6 +247,12 @@ export class FakeDriver implements Driver {
     this.deviceTcp = options.deviceTcp;
     this.#passthrough = options.passthrough;
     this.platform = options.platform;
+    this.nameForLease =
+      options.platform === "ios"
+        ? async (device, label) => {
+            await this.#beforeCall("nameForLease", device, label);
+          }
+        : undefined;
     this.deviceRoot = options.deviceRoot ?? `/fake/${options.platform}`;
     this.#scriptedPhysicalDevices = options.physicalDevices;
     this.#install = options;

@@ -292,6 +292,10 @@ export interface Driver {
   readonly rebootReadyBeforeGrant?: boolean;
   /** why: a ready virtual device the driver cannot tell is still alive from its record (an Android emulator adb dropped) is confirmed with `makeReady` purpose `confirm` before it is granted. */
   readonly confirmReadyBeforeGrant?: boolean;
+  /** why: a driver that can show a lease's label as its simulator's name offers this, so a warm device is named without a boot; it never rejects for a rename that fails. */
+  readonly nameForLease?:
+    | ((device: VirtualDriverDevice, label: string) => Promise<void>)
+    | undefined;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;
