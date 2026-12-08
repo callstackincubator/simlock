@@ -371,6 +371,7 @@ describe("IosSimctlDriver slimTurnsOff", () => {
       { slim: {}, needs: ["game-center"], turnsOff: false },
       { slim: { exclude: [gamed] }, needs: ["game-center"], turnsOff: true },
       { slim: {}, needs: ["push", "game-center"], turnsOff: true },
+      { slim: {}, needs: ["game-center", "push"], turnsOff: true },
     ];
     for (const row of cases) {
       const driver = await createSlimDriver(new ScriptedProcessRunner([]), new FaultyFilesystem(), {
