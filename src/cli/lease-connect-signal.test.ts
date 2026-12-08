@@ -87,6 +87,7 @@ describe("CLI: simlock lease while it connects", () => {
       stderr: { write: (value: string) => (stderr += value) },
       stdout: { write: (value: string) => (stdout += value) },
       stdoutBytes: () => true,
+      stderrBytes: () => true,
       confirm: async () => true,
       webSocket: new FakeWebSocketClientConnector(),
       httpJson: new FakeHttpJsonClient(),

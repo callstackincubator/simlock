@@ -1,6 +1,6 @@
 import type { ApiFailure, Fetch } from "./api";
 import type { LostAnswer } from "./live/connection";
-import { checkIdentity, type IdentityOutcome } from "./identity-check";
+import { checkIdentity, type IdentityOutcome, type SessionRole } from "./identity-check";
 
 const STORAGE_KEY = "simlock.operatorToken";
 
@@ -10,7 +10,12 @@ export type SessionState =
   | { readonly kind: "none"; readonly refusedReason?: string; readonly signInUrl?: string }
   | { readonly kind: "checking" }
   | { readonly kind: "token"; readonly token: string }
-  | { readonly kind: "proxy"; readonly name: string; readonly signOutUrl?: string }
+  | {
+      readonly kind: "proxy";
+      readonly name: string;
+      readonly role?: SessionRole;
+      readonly signOutUrl?: string;
+    }
   | { readonly kind: "ended"; readonly signInUrl?: string };
 
 export interface SessionDeps {
@@ -42,7 +47,10 @@ export function createSession(storage: () => Storage, deps?: SessionDeps): Sessi
   let state: SessionState = token === undefined ? { kind: "none" } : { kind: "token", token };
   let inFlight: Promise<IdentityOutcome> | undefined;
 
+  // why: a re-check that finds the same person is no new session, so the state object stays and
+  // nothing that compares it (a pending Undo, the live connection) sees a change.
   const set = (next: SessionState) => {
+    if (same(state, next)) return;
     state = next;
     for (const listener of listeners) listener();
   };
@@ -155,9 +163,22 @@ export function createSession(storage: () => Storage, deps?: SessionDeps): Sessi
 }
 
 function proxyState(outcome: Extract<IdentityOutcome, { kind: "proxy" }>): SessionState {
-  return outcome.signOutUrl === undefined
-    ? { kind: "proxy", name: outcome.name }
-    : { kind: "proxy", name: outcome.name, signOutUrl: outcome.signOutUrl };
+  return {
+    kind: "proxy",
+    name: outcome.name,
+    ...(outcome.role === undefined ? {} : { role: outcome.role }),
+    ...(outcome.signOutUrl === undefined ? {} : { signOutUrl: outcome.signOutUrl }),
+  };
+}
+
+function same(a: SessionState, b: SessionState): boolean {
+  return (
+    a.kind === "proxy" &&
+    b.kind === "proxy" &&
+    a.name === b.name &&
+    a.role === b.role &&
+    a.signOutUrl === b.signOutUrl
+  );
 }
 
 function attempt<T>(call: () => T): T | undefined {

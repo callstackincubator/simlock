@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EventBus } from "../bus/index.js";
 import { SimlockError } from "../contract/index.js";
 import { QueueTimeoutError } from "../leasing/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import {

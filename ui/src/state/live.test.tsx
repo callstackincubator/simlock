@@ -49,7 +49,11 @@ describe("the live provider", () => {
       enrol: () => Promise.resolve(),
       setting: () => Promise.resolve(),
       preferences: {} as never,
-      session: { lost: () => undefined } as never,
+      session: {
+        lost: () => undefined,
+        state: () => ({ kind: "none" }),
+        subscribe: () => () => undefined,
+      } as never,
     };
     const node: ReactNode = (
       <ConsoleProvider {...services}>
