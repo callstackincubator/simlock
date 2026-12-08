@@ -16,9 +16,7 @@ export {
   UNAVAILABLE_INPUT_CONFIG,
   type DeviceInput,
   type DeviceInputFactory,
-  type InputControlRequest,
   type InputMessage,
-  type InputOrientation,
   type InputScreenConfig,
   type UnavailableDeviceInput,
 } from "./input.js";

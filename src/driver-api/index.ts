@@ -76,7 +76,6 @@ export {
   type PrerequisiteCheck,
   type PresentPhysical,
   type ReclaimResult,
-  type ReclaimStrategy,
   type RootRejectionReason,
   type SandboxRejectionReason,
   type VirtualDriverDevice,

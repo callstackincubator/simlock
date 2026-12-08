@@ -83,13 +83,7 @@ export {
 } from "./doctor.js";
 export { StartupRead, STARTUP_READ_LIMIT_MS } from "./startup-read.js";
 export { type HostFacts, HostFactsReader } from "./host-facts.js";
-export {
-  ensureOwnedRoot,
-  OWNED_ROOT_MARKER_FILE,
-  OwnedRootError,
-  type EnsureOwnedRootOptions,
-  type OwnedRootMarker,
-} from "./device-root/index.js";
+export { ensureOwnedRoot, OWNED_ROOT_MARKER_FILE, OwnedRootError } from "./device-root/index.js";
 export { InstanceIdentityError, loadInstanceId } from "./instance-identity.js";
 // fallow-ignore-next-line unused-type -- public options contract for the daemon composition root.
 export type { InstanceIdentityOptions } from "./instance-identity.js";
