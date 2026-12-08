@@ -7,6 +7,7 @@ import { completeHello, ScriptedConnection } from "../simlock-client/test-suppor
 import type { SentFrame } from "../simlock-client/test-support.js";
 import type { WorkerDirectory } from "./fleet-ports.js";
 import { GatewayRelay, type TwoWayRelay } from "./index.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { errorMessage } from "../shared/index.js";
 
@@ -89,6 +90,10 @@ export class FakeChannel implements LinkChannel {
     this.#writeController.error(new LinkChannelError("stopped"));
   }
 
+  failWritableWith(error: Error): void {
+    this.#writeController.error(error);
+  }
+
   failWritable(reason: LinkChannelErrorReason): void {
     this.#writeController.error(new LinkChannelError(reason));
   }
@@ -123,6 +128,8 @@ export async function setup(
     readonly idleMs?: number;
     readonly clock?: Clock;
     readonly proxyAuthHeader?: string;
+    /** why: a test that scripts how the host reads a channel error hands in its own session. */
+    readonly uplinkSession?: Pick<GatewayUplinkSession, "channelErrorReason">;
   } = {},
 ) {
   const connection = new FakeLink();
@@ -141,6 +148,7 @@ export async function setup(
     connection,
     relay: new GatewayRelay({
       directory,
+      ...(options.uplinkSession === undefined ? {} : { uplinkSession: options.uplinkSession }),
       ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
       ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
       ...(options.clock === undefined ? {} : { clock: options.clock }),

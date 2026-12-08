@@ -12,10 +12,12 @@ import { DispatchError } from "../dispatch/index.js";
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 import { type Clock, SystemClock, type TimerHandle } from "../ports/clock/index.js";
 import { isUplinkLost, liveClient, type WorkerDirectory } from "./fleet-ports.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 
 export interface GatewayRelayOptions {
   readonly directory: WorkerDirectory;
+  readonly uplinkSession?: Pick<GatewayUplinkSession, "channelErrorReason">;
   readonly deadlineMs?: number;
   readonly idleMs?: number;
   readonly clock?: Clock;

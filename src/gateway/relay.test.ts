@@ -272,6 +272,49 @@ describe("GatewayRelay on a byte channel", () => {
     expect(pulls).toBeLessThan(200);
   });
 
+  it("tells a channel's stop from a failure by the reason the host's uplink session reads from the error", async () => {
+    class ChannelEnd extends Error {
+      constructor(readonly reason: "stopped" | "other") {
+        super(`channel ended: ${reason}`);
+      }
+    }
+    const uplinkSession = {
+      channelErrorReason: (error: unknown) =>
+        error instanceof ChannelEnd && error.reason === "stopped"
+          ? ("stopped" as const)
+          : undefined,
+    };
+    const run = async (end: ChannelEnd) => {
+      const { connection, relay } = await setup({ uplinkSession });
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await sleep(5);
+          controller.enqueue(new Uint8Array(KIB));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const pending = relay.relay(WORKER_ID, call(body));
+      const request = await sentFrame(connection, "relay.request");
+      const channel = await openedChannel(connection);
+      await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
+
+      channel.failWritableWith(end);
+      connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
+      connection.reply(request.id, {});
+      return { cancelled: () => cancelled, outcome: await outcome(pending) };
+    };
+
+    const stopped = await run(new ChannelEnd("stopped"));
+    expect(stopped.outcome).toMatchObject({ state: "fulfilled" });
+    expect(stopped.cancelled()).toBe(true);
+
+    const failed = await run(new ChannelEnd("other"));
+    expect(failed.outcome).toMatchObject({ message: "channel ended: other", state: "rejected" });
+  });
+
   it("counts the wait for a channel against the deadline, sends no relay.request while it waits, and fails WORKER_UNREACHABLE with the deadline message", async () => {
     const { connection, relay } = await setup({ deadlineMs: 100, holdOpen: true });
 
