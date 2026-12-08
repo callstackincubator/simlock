@@ -1,9 +1,11 @@
 import { BootTimeoutError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 
 import { COMMAND_TIMEOUT_MS, Simctl, alreadyBooted } from "./simctl.js";
 
 const INSTALLER_POLL_MS = 1_000;
+const BOOT_RETRY_MS = 1_000;
 
 interface SimulatorBootOptions {
   readonly clock: Clock;
@@ -28,16 +30,7 @@ export class SimulatorBoot {
     bootEnvironment?: NodeJS.ProcessEnv,
   ): Promise<void> {
     const deadline = this.#clock.now() + bootstatusTimeoutMs;
-    const boot = await this.#simctl.invoke(
-      ["boot", udid],
-      this.#left(deadline),
-      set,
-      undefined,
-      bootEnvironment,
-    );
-    if (boot.kind === "timed-out") {
-      throw new BootTimeoutError(deviceId);
-    }
+    const boot = await this.#bootWithRetry(udid, deviceId, deadline, set, bootEnvironment);
     if (boot.result.code !== 0 && !alreadyBooted(boot.result.stderr)) {
       this.#simctl.assertSuccessful(["boot", udid], boot.result);
     }
@@ -53,6 +46,50 @@ export class SimulatorBoot {
 
     await this.#simctl.bestEffortShutdown(udid, set);
     throw new BootTimeoutError(deviceId);
+  }
+
+  /** why: throws when the boot timed out, so the caller reads a finished boot. */
+  async #bootWithRetry(
+    udid: string,
+    deviceId: string,
+    deadline: number,
+    set?: string,
+    bootEnvironment?: NodeJS.ProcessEnv,
+  ): Promise<{ readonly result: ProcessResult }> {
+    let boot = await this.#boot(udid, deadline, set, bootEnvironment);
+    let lastInterrupted: ProcessResult | undefined;
+    // why: under host load CoreSimulator interrupts a boot (EINTR) that the next one survives, so only that failure is run again, and only while the pause and a boot still fit the deadline.
+    while (
+      boot.kind === "finished" &&
+      interrupted(boot.result) &&
+      this.#left(deadline) > BOOT_RETRY_MS
+    ) {
+      lastInterrupted = boot.result;
+      await this.#pause(BOOT_RETRY_MS);
+      boot = await this.#boot(udid, deadline, set, bootEnvironment);
+    }
+    if (boot.kind === "timed-out") {
+      // why: a retry that ran out of time says nothing the interrupted boot did not, and its text is the cause.
+      if (lastInterrupted) this.#simctl.assertSuccessful(["boot", udid], lastInterrupted);
+      throw new BootTimeoutError(deviceId);
+    }
+    return boot;
+  }
+
+  #boot(udid: string, deadline: number, set?: string, bootEnvironment?: NodeJS.ProcessEnv) {
+    return this.#simctl.invoke(
+      ["boot", udid],
+      this.#left(deadline),
+      set,
+      undefined,
+      bootEnvironment,
+    );
+  }
+
+  async #pause(ms: number): Promise<void> {
+    await new Promise<void>((resolve) => {
+      this.#clock.setTimer(ms, resolve);
+    });
   }
 
   #left(deadline: number): number {
@@ -72,10 +109,12 @@ export class SimulatorBoot {
       }
       const remainingMs = deadline - this.#clock.now();
       if (remainingMs <= 0) break;
-      await new Promise<void>((resolve) => {
-        this.#clock.setTimer(Math.min(INSTALLER_POLL_MS, remainingMs), resolve);
-      });
+      await this.#pause(Math.min(INSTALLER_POLL_MS, remainingMs));
     }
     return false;
   }
+}
+
+function interrupted(result: { readonly code: number | null; readonly stderr: string }): boolean {
+  return result.code === 4 && /Interrupted system call/i.test(result.stderr);
 }
