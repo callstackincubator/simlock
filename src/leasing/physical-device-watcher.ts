@@ -9,8 +9,8 @@ import {
   readPhysicalPresenceDetail,
   type Registry,
   type SerializedDecision,
-  stableError,
 } from "../core/index.js";
+import { stableError } from "../shared/index.js";
 
 export interface PhysicalWatcherReleaser {
   admit<Result>(work: () => Promise<Result>): Promise<Result>;

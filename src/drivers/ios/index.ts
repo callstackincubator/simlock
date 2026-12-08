@@ -39,7 +39,7 @@ import {
   type DeviceTcp,
   type ScreenCapture,
 } from "../../driver-api/io/index.js";
-import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../../core/device-root/index.js";
+import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
