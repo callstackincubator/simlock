@@ -502,6 +502,17 @@ export async function seedSlimDevice(
   return registered;
 }
 
+/** why: the answer of a request that must settle by itself once the event loop has run to rest; a hang fails here, with a message, rather than by the test's timeout. */
+export async function grantedOnceSettled<T>(request: Promise<T>): Promise<T> {
+  const rest = (async () => {
+    for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    return undefined;
+  })();
+  const answer = await Promise.race([request, rest]);
+  if (answer === undefined) throw new Error("the request did not settle");
+  return answer as T;
+}
+
 export function session(overrides: Partial<DispatchSession> = {}): DispatchSession {
   return {
     manageEventSubscription: () => undefined,
