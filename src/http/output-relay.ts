@@ -31,6 +31,8 @@
 export interface RelayedChunk {
   readonly stream: "stdout" | "stderr";
   readonly chunk: string;
+  /** why: set when `chunk` is the base64 of a bytes-mode chunk (ADR 0108); a text chunk has none. */
+  readonly encoding?: "base64";
 }
 
 interface BufferedChunk {

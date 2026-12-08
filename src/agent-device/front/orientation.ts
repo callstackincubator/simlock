@@ -80,7 +80,7 @@ export async function answerOrientation(
       buildHttpSession(identity),
     );
   } catch (error) {
-    const code = mapError(error).code;
+    const code = mapError(error, context.classifyError).code;
     if (FORWARDED_CODES.has(code)) return undefined;
     if (code === "WORKER_UNREACHABLE") {
       return markUnreachableAnswer(frontReply(workerUnreachable(), read));

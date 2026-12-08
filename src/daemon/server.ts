@@ -14,13 +14,14 @@ import {
 import { type LinkConnection } from "../link/index.js";
 import { DaemonAlreadyRunningError } from "./connection-host.js";
 import { resolveAgentRole } from "../auth/index.js";
+import { Dispatcher } from "./dispatcher.js";
 import {
-  Dispatcher,
-  DispatchError,
   type ContractDispatcher,
+  DispatchError,
   type DispatchSession,
-} from "./dispatcher.js";
-import { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
+  OwnerRoutedFactBus,
+  type OwnerRoutedFacts,
+} from "../dispatch/index.js";
 import { StartupFailedError } from "./error-code.js";
 import { RelayConnection } from "./relay.js";
 import {

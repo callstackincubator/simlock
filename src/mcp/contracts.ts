@@ -86,6 +86,7 @@ export const runOnDeviceInputSchema = OPERATIONS["device.exec"].input.omit({
   leaseId: true,
   requesterId: true,
   stdinFile: true,
+  output: true,
 });
 
 export const runOnDeviceOutputSchema = z.object({

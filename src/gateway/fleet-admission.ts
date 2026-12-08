@@ -13,7 +13,7 @@ import {
   newLeaseRequestId,
   SerializedDecision,
 } from "../core/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   InMemoryLeaseRequestStore,
   LeaseRequestBook,

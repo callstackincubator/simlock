@@ -1,4 +1,4 @@
-import { DispatchError, type DispatchSession } from "./dispatch.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
   applyConfigChange,

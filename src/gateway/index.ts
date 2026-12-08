@@ -3,9 +3,8 @@
  * daemon that owns no devices and fronts the workers connected to it.
  *
  * Boundaries (§33, enforced by `pnpm lint`): nothing here imports `src/drivers`, and
- * from `src/core`'s index only the names `.oxlintrc.json` lists -- no registry, no capacity, no lifecycle. The only
- * daemon-side import is `daemon/dispatch.js`, the transport-facing dispatch contract, which is
- * itself core-free.
+ * from `src/core`'s index only the names `.oxlintrc.json` lists -- no registry, no capacity, no lifecycle. Nothing here imports the
+ * daemon: the transport-facing dispatch contract is `src/dispatch`, which is itself core-free.
  *
  * The barrel is what the daemon entrypoint assembles a gateway out of, not a mirror of every
  * module here: `WorkerRegistry`, `WorkerLink` and the aggregation functions are wired together

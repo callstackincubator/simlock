@@ -2,8 +2,7 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 import { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/index.js";
-import { classifyError } from "../daemon/error-code.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   CODES_WITH_DECLARED_DETAILS,
   ERROR_TABLE,
@@ -98,6 +97,9 @@ export function requestNotCancellable(
 /** why: No core signal carries a better estimate; a fixed value is honest about that. */
 export const NO_CAPACITY_RETRY_AFTER_SECONDS = 5;
 
+/** why: turns a thrown error into its contract code. The daemon composes it (`daemon/error-code.ts`) and hands it in, because the error classes it knows live in modules HTTP does not import. */
+export type ErrorClassifier = (error: unknown) => SimlockErrorCode | undefined;
+
 export interface MappedError {
   readonly status: HttpStatus;
   readonly code: string;
@@ -129,9 +131,9 @@ function tableEntry(code: SimlockErrorCode): (typeof ERROR_TABLE)[SimlockErrorCo
  * `LicenseNotAcceptedError`, a startup-convergence failure, and doctor/nuke unavailability all
  * fell through to `INTERNAL` here while the socket reported the real code.
  */
-export function mapError(error: unknown): MappedError {
+export function mapError(error: unknown, classifyError: ErrorClassifier): MappedError {
   const fromLibrary = libraryRefusal(error);
-  if (fromLibrary !== undefined) return mapError(fromLibrary);
+  if (fromLibrary !== undefined) return mapError(fromLibrary, classifyError);
   if (error instanceof HttpApiError) {
     return {
       status: error.status,
@@ -194,7 +196,7 @@ function isDetailsObject(error: unknown): error is DispatchError & {
 }
 
 export function errorResponse(c: Context, error: unknown): Response {
-  const mapped = mapError(error);
+  const mapped = mapError(error, c.get("classifyError") as ErrorClassifier);
   // why: the request log step reads the code here, so it never reads a body, which on a gateway may stream from a worker.
   c.set("errorCode", mapped.code);
   const response = c.json(

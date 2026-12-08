@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OPERATIONS, SimlockError, type OperationName } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   deviceFixture,
   hostFixture,
@@ -480,6 +480,33 @@ describe("GatewayDispatcher", () => {
     await expect(
       dispatcher.dispatch(operation, input, session({ role: "agent" })),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("lets a viewer read fleet workers, status, leases and redacted config while refusing worker mutations and secrets", async () => {
+    const { dispatcher, workers } = harness();
+    workers.connected("wrk_1", "mac-mini-1", "0.3.0");
+    const viewer = session({ principal: "tok_viewer", role: "viewer" });
+
+    await expect(dispatcher.dispatch("worker.list", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ id: "wrk_1" })],
+    });
+    await expect(dispatcher.dispatch("status.get", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ id: "wrk_1" })],
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, viewer)).resolves.toEqual({ leases: [] });
+    await expect(dispatcher.dispatch("config.get", {}, viewer)).resolves.toBeDefined();
+
+    for (const [operation, input] of [
+      ["config.get", { showSecrets: true }],
+      ["worker.drain", { workerId: "wrk_1" }],
+      ["worker.undrain", { workerId: "wrk_1" }],
+      ["worker.remove", { workerId: "wrk_1" }],
+      ["lease.request", { model: "iPhone 17", noWait: true, platform: "ios" }],
+    ] as const) {
+      await expect(dispatcher.dispatch(operation, input, viewer), operation).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
   });
 
   it("has an answer for every operation the contract declares", async () => {

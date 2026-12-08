@@ -16,7 +16,7 @@ import { NodeFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { NodeProcessRunner } from "../ports/process/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";

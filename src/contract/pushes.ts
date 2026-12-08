@@ -40,20 +40,31 @@ const progressPushSchema = z.object({
  * originating request's frame id exactly as `progress` is, so a connection with more than one
  * command in flight routes each chunk to its own call.
  *
- * `chunk` is text, not a line and not a frame: it is whatever the child wrote, decoded as
- * UTF-8, forwarded the moment it arrives. Nothing joins, splits, or buffers it -- ADR §19e
- * says output is streamed and never buffered, so there is no size cap and no last-line
- * flush to wait for. A consumer that wants lines splits them itself; a consumer that wants
- * bytes should know this is a lossy edge for binary output (a `simctl io ... screenshot`
- * writes its PNG to a path on the worker, not to stdout), which is why the field is a string
- * rather than base64 with an `encoding` discriminator: the common case stays free of a
- * decode step, and the uncommon one is not what this operation is for.
+ * Unless the caller asked for bytes (below), `chunk` is text, not a line and not a frame: it is
+ * whatever the child wrote, decoded as UTF-8, forwarded the moment it arrives. Nothing joins,
+ * splits, or buffers it -- ADR §19e says output is streamed and never buffered, so there is no
+ * size cap and no last-line flush to wait for. A consumer that wants lines splits them itself.
+ *
+ * ADR 0108: a caller that asked for `output: "bytes"` gets `encoding: "base64"` and `chunk` is
+ * the base64 of one read of the child's pipe. Bytes are opt-in, so the common case stays free of
+ * a decode step and a text caller never sees base64.
  */
-const outputPushSchema = z.object({
-  requestId: requestIdSchema,
-  stream: z.enum(["stdout", "stderr"]),
-  chunk: z.string(),
-});
+const outputPushSchema = z.union([
+  z.object({
+    requestId: requestIdSchema,
+    stream: z.enum(["stdout", "stderr"]),
+    // why: no length bound here: a chunk is one read of a pipe, and every transport that carries the push caps its line (the gateway's 8 MiB for a worker's frames), which is the bound.
+    chunk: z.string(),
+    encoding: z.undefined().optional(),
+  }),
+  z.object({
+    requestId: requestIdSchema,
+    stream: z.enum(["stdout", "stderr"]),
+    // why: no length bound here, for the same reason as the text arm above.
+    chunk: z.base64(),
+    encoding: z.literal("base64"),
+  }),
+]);
 
 /**
  * why: ADR 0005 §19a: a forwarded `device.exec`'s process now exists on the worker, keyed by the

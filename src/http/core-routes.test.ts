@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
 import { CORE_ROUTE_SEGMENTS } from "../contract/index.js";
-import { OwnerRoutedFactBus } from "../daemon/owner-routed-facts.js";
+import { OwnerRoutedFactBus } from "../dispatch/index.js";
+import { classifyError } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { fakeAuth } from "../auth/testing.js";
@@ -28,6 +29,7 @@ function buildApp(mounts: readonly HttpMount[] = []) {
   const dispatcher = new FakeDispatcher(clock);
   const registry = new FakeRegistry();
   return createHttpApp({
+    classifyError,
     clock,
     dispatch: (op, input, session) => dispatcher.dispatch(op, input, session) as never,
     eventBus,
