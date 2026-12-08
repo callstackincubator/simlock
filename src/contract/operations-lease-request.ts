@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineOperation } from "./operation-definition.js";
 import { parseOsConstraint } from "./grammar/index.js";
+import { SLIM_FEATURE_NAMES } from "./slim-features/index.js";
 import {
   baselineNameSchema,
   capabilityNameSchema,
@@ -188,6 +189,35 @@ function exceptRefusal(
   return undefined;
 }
 
+const NEEDS_MAX_NAMES = 32;
+
+/** why: one object-level check with no path (like `except`), so every transport, MCP included, answers `BAD_REQUEST` with the message as written; the names and bounds are ADR 0105 §2's, checked in this order. */
+function refuseBadNeeds(): <T extends { readonly needs?: readonly string[] | undefined }>(
+  input: T,
+  context: z.RefinementCtx,
+) => void {
+  return (input, context) => {
+    const { needs } = input;
+    if (needs === undefined) return;
+    const message = needsRefusal(needs);
+    if (message !== undefined) context.addIssue({ code: "custom", message });
+  };
+}
+
+function needsRefusal(needs: readonly string[]): string | undefined {
+  if (needs.length < 1 || needs.length > NEEDS_MAX_NAMES) {
+    return `needs names 1 to ${NEEDS_MAX_NAMES} features`;
+  }
+  const names: readonly string[] = SLIM_FEATURE_NAMES;
+  const unknown = needs.find((name) => !names.includes(name));
+  if (unknown !== undefined) {
+    return `needs: "${unknown}" is not a slim feature; known: ${names.join(", ")}`;
+  }
+  const twice = needs.find((name, index) => needs.indexOf(name) !== index);
+  if (twice !== undefined) return `needs names "${twice}" twice`;
+  return undefined;
+}
+
 const METADATA_MAX_KEYS = 16;
 const METADATA_KEY_MAX = 64;
 const METADATA_VALUE_MAX = 256;
@@ -291,6 +321,7 @@ const leaseRequestInputSchema = leaseRequestBaseSchema
   .superRefine(refuseBaselineWithClass())
   .superRefine(refuseBadOsVersion())
   .superRefine(refuseBadExcept())
+  .superRefine(refuseBadNeeds())
   .superRefine(refuseBadMetadata())
   .superRefine(refuseBadRunId())
   .superRefine(refuseBadLabel())
