@@ -174,7 +174,7 @@ describe("IosSimctlDriver boot deadline", () => {
 
   it("a simctl boot CoreSimulator interrupts every time is run again only while ios.full.bootTimeoutMs lasts, then fails with its code 4 (#2198)", async () => {
     const clock = new FakeClock();
-    const budgetMs = 286_500;
+    const budgetMs = 287_000;
     const udid = driverData.udid;
     const bootStarts: number[] = [];
     const scripted: ProcessRunner = {
@@ -204,7 +204,7 @@ describe("IosSimctlDriver boot deadline", () => {
     expect((failure as Error).message).toBe(
       `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
     );
-    // why: each boot takes 40 s and the pause 1 s, so the seventh ends with 500 ms left, too little for a pause and a boot.
+    // why: each boot takes 40 s and the pause 1 s, so the seventh ends with exactly 1 s left, which a pause would spend and leave the next boot 0 ms.
     const first = bootStarts[0]!;
     expect(
       bootStarts.map((start) => start - first),
