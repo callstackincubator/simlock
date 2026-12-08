@@ -178,6 +178,7 @@ const DEVICE_COLUMNS = [
   "except_categories",
   "hardware_serial",
   "tags",
+  "needs",
 ] as const;
 
 const LEASE_COLUMNS = [
@@ -211,6 +212,7 @@ const REQUEST_COLUMNS = [
   "image_tag",
   "baseline",
   "except_categories",
+  "needs",
   "class",
   "physical",
   "created_at",
@@ -294,10 +296,15 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     device.address ?? null,
     ...physicalColumns(device),
     ...baselineColumns(device),
-    device.except === undefined ? null : device.except.join(","),
+    commaList(device.except),
     device.physical ? (device.hardwareSerial ?? null) : null,
     device.physical ? tagsText(device.tags) : null,
+    device.physical ? null : commaList(device.needs),
   ];
+}
+
+function commaList(names: readonly string[] | undefined): string | null {
+  return names === undefined ? null : names.join(",");
 }
 
 const UPSERT_DEVICE = upsertSql("devices", DEVICE_COLUMNS, "id");
@@ -399,7 +406,8 @@ export function writeLeaseRequest(database: SqliteDatabase, record: LeaseRequest
       request.mode ?? null,
       request.imageTag ?? null,
       request.baseline ?? null,
-      request.except === undefined ? null : request.except.join(","),
+      commaList(request.except),
+      commaList(request.needs),
       request.class ?? null,
       flagValue(request.physical),
       record.createdAt,
@@ -558,6 +566,7 @@ function deviceFromRow(
     driverData: readDeviceData(database, deviceData, platform, id),
     ...present("leaseIdentity", reader.optOneOf("lease_identity", LEASE_IDENTITIES)),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     mode: reader.oneOf("mode", DEVICE_MODES),
     physical: false,
     spec: {
@@ -720,6 +729,7 @@ function requestFromRow(reader: RowReader): DeviceRequest {
     ...present("imageTag", reader.optText("image_tag")),
     ...present("baseline", reader.optText("baseline")),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     ...present("class", reader.optOneOf<DeviceClass>("class", DEVICE_CLASSES)),
     ...present("physical", reader.optFlag("physical")),
   };

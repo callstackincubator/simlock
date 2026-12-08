@@ -13,6 +13,7 @@
       "src/contract/operations",
       "src/contract/protocol",
       "src/contract/relay",
+      "src/contract/slim-features",
       "src/daemon-protocol",
       "src/ports/clock",
       "src/ports/link",
@@ -20,20 +21,26 @@
       "src/shared",
       "src/simlock-client"
     ],
-    "src/contract/events-page": ["src/contract", "src/contract/grammar"],
+    "src/contract/events-page": [
+      "src/contract",
+      "src/contract/grammar",
+      "src/contract/slim-features"
+    ],
     "src/contract/operations": [
       "src/contract",
       "src/contract/events-page",
       "src/contract/grammar",
-      "src/contract/relay"
+      "src/contract/relay",
+      "src/contract/slim-features"
     ],
     "src/contract/protocol": ["src/contract", "src/contract/errors"],
-    "src/contract/relay": ["src/contract", "src/contract/grammar"],
+    "src/contract/relay": ["src/contract", "src/contract/grammar", "src/contract/slim-features"],
     "src/core": [
       "src/auth/config",
       "src/contract",
       "src/contract/catalog",
       "src/contract/grammar",
+      "src/contract/slim-features",
       "src/driver-api",
       "src/driver-api/io/screen",
       "src/driver-api/io/tcp",
@@ -53,6 +60,7 @@
     "src/history": [
       "src/contract",
       "src/contract/grammar",
+      "src/contract/slim-features",
       "src/ports/filesystem",
       "src/ports/storage",
       "src/shared"
@@ -62,6 +70,7 @@
       "src/contract/errors",
       "src/contract/grammar",
       "src/contract/protocol",
+      "src/contract/slim-features",
       "src/driver-api/io/input",
       "src/shared"
     ],

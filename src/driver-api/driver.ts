@@ -39,6 +39,8 @@ export interface DeviceRequest extends Omit<ExactDeviceRequest, "defaultTag" | "
   readonly model?: string;
   readonly class?: DeviceClass;
   readonly physical?: boolean;
+  /** why: the slim features the lease needs (ADR 0105 §1); leasing hands them to `makeReady` only for a slim spec, and the device reports them whatever its mode. Not on `ExactDeviceRequest`: `resolveSpec` never reads it. */
+  readonly needs?: readonly string[];
 }
 
 export interface DriverDevice {

@@ -77,8 +77,9 @@ export class ManagedDeviceLifecycle {
     claim: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
-    return this.#makeReadyForLease(target, "shutdown", claim, except, label);
+    return this.#makeReadyForLease(target, "shutdown", claim, except, label, needs);
   }
 
   /**
@@ -98,7 +99,7 @@ export class ManagedDeviceLifecycle {
   }
 
   /**
-   * why: Shuts a ready device down and prepares it again with a lease's except list under the `boot`
+   * why: Shuts a ready device down and prepares it again with a lease's except list and needs under the `boot`
    * claim the caller took, and keeps the claim for the handoff. The record stays `ready`
    * throughout, so capacity and the warm pool see no change; the new boot is recorded in one
    * write with no transition and no event. `undefined` when the device is no longer a ready,
@@ -110,6 +111,7 @@ export class ManagedDeviceLifecycle {
     except: readonly string[],
     label?: string,
     restart = true,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, ["ready"], "boot", claim);
     if (claimed === undefined) return undefined;
@@ -119,6 +121,7 @@ export class ManagedDeviceLifecycle {
       if (restart) await driver.shutdown(toDriverDevice(claimed.device));
       ready = await driver.makeReady(toDriverDevice(claimed.device), {
         except,
+        ...(needs === undefined ? {} : { needs }),
         ...(label === undefined ? {} : { label }),
         mode: specMode(claimed.device.spec),
         purpose: restart ? "prepare" : "confirm",
@@ -192,8 +195,9 @@ export class ManagedDeviceLifecycle {
     claim?: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
-    return this.#makeReadyForLease(target, "provisioning", claim, except, label);
+    return this.#makeReadyForLease(target, "provisioning", claim, except, label, needs);
   }
 
   async shutdown(
@@ -335,6 +339,7 @@ export class ManagedDeviceLifecycle {
     existingClaim?: DeviceOperationClaim,
     except?: readonly string[],
     label?: string,
+    needs?: readonly string[],
   ): Promise<ReadyDeviceHandoff | undefined> {
     const claimed = await this.#claim(target, [expectedState], "boot", existingClaim);
     if (claimed === undefined) return undefined;
@@ -347,6 +352,7 @@ export class ManagedDeviceLifecycle {
           mode: specMode(claimed.device.spec),
           purpose: "prepare",
           ...(except === undefined ? {} : { except }),
+          ...(needs === undefined ? {} : { needs }),
           ...(label === undefined ? {} : { label }),
         });
     } catch (error: unknown) {

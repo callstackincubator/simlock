@@ -16,6 +16,7 @@ import {
   WARM_POOL_NAME_MAX,
 } from "../contract/index.js";
 import { INPUT_ORIENTATIONS } from "../contract/grammar/index.js";
+import { slimFeatureNameSchema } from "../contract/slim-features/index.js";
 import {
   EXEC_STDIN_MAX_LENGTH,
   LEASE_FILE_NAME_PATTERN,
@@ -37,6 +38,7 @@ const leasePayloadSchema = z.object({
   imageTag: z.string().optional(),
   mode: z.enum(["slim", "full"]).optional(),
   except: exceptCategoriesSchema.optional(),
+  needs: z.array(slimFeatureNameSchema).max(32).optional(),
   os: z.string(),
   platform: z.string(),
   requestId: z.string().optional(),
@@ -253,6 +255,8 @@ export const leaseRequestBodySchema = z
     metadata: z.record(z.string(), z.string()).optional(),
     // why: a coarse bound only; `lease.request`'s own check words the refusal (count, characters, repeats), as for the CLI and MCP.
     except: z.array(z.string().max(64)).max(64).optional(),
+    // why: a coarse bound only, as `except`'s; `lease.request`'s own check words the refusal (count, names, repeats).
+    needs: z.array(z.string().max(64)).max(64).optional(),
     noWait: z.boolean().optional(),
     // why: forwarded, not dropped: the dispatcher's `lease.request` handler alone decides whether this token may set it.
     owner: z.string().min(1).optional(),

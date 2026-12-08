@@ -437,6 +437,7 @@ function sameDeviceRequest(left: DeviceRequest, right: DeviceRequest): boolean {
   return (
     SAME_DEVICE_FIELDS.every((field) => left[field] === right[field]) &&
     (left.except ?? []).join(",") === (right.except ?? []).join(",") &&
+    sameNames(left.needs, right.needs) &&
     (left.physical === true) === (right.physical === true)
   );
 }
