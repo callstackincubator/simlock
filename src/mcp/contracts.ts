@@ -14,7 +14,7 @@ import {
 
 /**
  * why: `lease.request`'s input, minus the fields this tool never lets the caller set:
- * `requesterId` (session-controlled -- see `main.ts`'s requester resolution, never
+ * `requesterId` (session-controlled -- the CLI hands the server its id, never
  * caller-supplied, for the same reason the daemon never lets a request rename its own
  * principal), `fleetRequestId` (a gateway's own mark on its dispatch to a worker, ADR 0021) and
  * `metadata` (context for a gateway's admission command, ADR 0074 §3: not an agent session's need).

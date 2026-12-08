@@ -1,12 +1,11 @@
 {
-  "reachPercent": 20.31,
+  "reachPercent": 20.27,
   "wideIndexes": {
     "src/contract": 216,
     "src/core": 152
   },
   "busyModules": {
-    "src/gateway": 9,
-    "src/mcp": 7
+    "src/gateway": 9
   },
   "indexLoads": {
     "src/admin": [
