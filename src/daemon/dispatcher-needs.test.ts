@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { FakeDriver } from "../core/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, seedSlimDevice, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: lease.request with needs", () => {
@@ -71,5 +73,113 @@ describe("Dispatcher: lease.request with needs", () => {
         warm.eventBus.replay().find((event) => event.event === "lease.granted")?.payload,
       ).toMatchObject({ source: slimTurnsOff ? "booted" : "warm" });
     }
+
+    const granting = async (
+      input: Record<string, unknown>,
+      build: Parameters<typeof buildDispatcher>[0] = {},
+    ) => {
+      const built = await buildDispatcher({
+        ...build,
+        driverOptions: { slimmableOsVersions: ["26.5"], ...build.driverOptions },
+      });
+      const lease = await built.dispatcher.dispatch(
+        "lease.request",
+        { ...ask, ...input } as never,
+        session(),
+      );
+      const makeReady = built.driver.calls.filter((call) => call.operation === "makeReady").at(-1)
+        ?.arguments[1];
+      return { built, lease, makeReady };
+    };
+
+    const full = await granting({ mode: "full", needs });
+    expect(full.lease.device, "full").toMatchObject({ mode: "full", needs });
+    expect(full.makeReady, "full").not.toHaveProperty("needs");
+
+    const defaultFull = await granting(
+      { mode: undefined, needs },
+      { engine: { defaultModes: { ios: "full" } } },
+    );
+    expect(defaultFull.lease.device, "default full").toMatchObject({ mode: "full", needs });
+
+    const unslimmable = await granting(
+      { needs, osVersion: "18.4" },
+      { driverOptions: { availableOsVersions: ["18.4", "26.5"] } },
+    );
+    expect(unslimmable.lease.device, "unslimmable").toMatchObject({ mode: "full", needs });
+    expect(unslimmable.makeReady, "unslimmable").not.toHaveProperty("needs");
+
+    const both = await granting({ except: ["store"], needs });
+    expect(both.lease.device, "both").toMatchObject({ except: ["store"], needs });
+    expect(both.makeReady, "both").toMatchObject({ except: ["store"], needs });
+
+    const others = await buildDispatcher({
+      extraDrivers: [
+        new FakeDriver({
+          availableOsVersions: ["36"],
+          clock: new FakeClock(1_000),
+          platform: "android",
+        }),
+      ],
+      physicalDevices: [
+        {
+          createdAt: 1,
+          driverDeviceId: "00008110-001A2B3C4D5E",
+          enrolledApps: [],
+          id: "dev_phys",
+          spec: { class: "phone", model: "iPhone 15", osVersion: "18.4" },
+          state: "ready",
+        },
+      ],
+    });
+    await others.engine.convergeRunningCapacity();
+    others.driver.setPhysicalPresence("00008110-001A2B3C4D5E", true);
+    const android = await others.dispatcher.dispatch(
+      "lease.request",
+      { model: "Pixel 8", needs, osVersion: "36", platform: "android", requesterId: "a" },
+      session(),
+    );
+    expect(android.device, "android").toMatchObject({ needs });
+    const phone = await others.dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 15", needs, physical: true, platform: "ios", requesterId: "b" },
+      session(),
+    );
+    expect(phone.device, "physical").not.toHaveProperty("needs");
+
+    const bases = await buildDispatcher({
+      driverOptions: { slimmableOsVersions: ["26.5"] },
+      engine: { defaultModes: { ios: "full" } },
+    });
+    const baseline = async (name: string, mode: "slim" | "full", principal: string) => {
+      const lease = await bases.dispatcher.dispatch(
+        "lease.request",
+        { ...ask, mode, requesterId: principal },
+        session({ principal }),
+      );
+      await bases.dispatcher.dispatch(
+        "baseline.save",
+        { leaseId: lease.lease.id, name },
+        session({ principal, role: "admin" }),
+      );
+    };
+    await baseline("slim-base", "slim", "tok_a");
+    await baseline("full-base", "full", "tok_b");
+    const fromSlim = await bases.dispatcher.dispatch(
+      "lease.request",
+      { baseline: "slim-base", needs, platform: "ios" },
+      session({ principal: "tok_c" }),
+    );
+    expect(fromSlim.device, "slim baseline").toMatchObject({ mode: "slim", needs });
+    expect(
+      bases.driver.calls.filter((call) => call.operation === "makeReady").at(-1)?.arguments[1],
+      "slim baseline",
+    ).toMatchObject({ needs });
+    const fromFull = await bases.dispatcher.dispatch(
+      "lease.request",
+      { baseline: "full-base", needs, platform: "ios" },
+      session({ principal: "tok_d" }),
+    );
+    expect(fromFull.device, "full baseline").toMatchObject({ mode: "full", needs });
   });
 });
