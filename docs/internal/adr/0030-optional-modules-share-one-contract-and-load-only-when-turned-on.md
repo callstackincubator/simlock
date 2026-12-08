@@ -61,7 +61,7 @@ flowchart LR
 
 ## Decision
 
-### 1. A module is one definition in one registry
+### 1. A module is one line in each of the registry's two lists
 
 A new component, `src/modules/`, owns the extension point: its
 `index.ts` exports the types below and the host. A second component,
@@ -323,9 +323,11 @@ no shim, and the changelog says so.
 ### 8. Tests swap modules, not module parts
 
 `startDaemon` drops the `agentDeviceUpstream` and `agentDeviceHealth`
-options. It takes `optionalModules`, which replaces the registry. A
-module's `testing.ts` exports a definition backed by its fakes. A
-conformance suite runs over the registry with `describe.each`:
+options. It takes `optionalModules`, which replaces the registry's loader
+list (`module-registry/loaders/`). A module's `testing.ts` exports a
+definition backed by its fakes. A conformance suite runs over the loader
+list with `describe.each`, and checks that it names the same modules, in
+the same order and with the same config, as `optionalModuleDescriptors`:
 
 - a module turned off is not loaded and reports `off`;
 - creating a module starts nothing;
@@ -334,8 +336,8 @@ conformance suite runs over the registry with `describe.each`:
 
 ## Consequences
 
-- Adding an optional module is a directory, a `definition.ts` and one
-  registry line. `main.ts`, the core config, the doctor and the contract do
+- Adding an optional module is a directory with a `definition.ts` and a
+  `module.ts`, and one line in each of the registry's two lists. `main.ts`, the core config, the doctor and the contract do
   not change.
 - `agentDevice` in `config.json` becomes `capabilities.agent-device`, and
   `config.get` and the client's `SimlockConfig` change with it. The
