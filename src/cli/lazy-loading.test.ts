@@ -25,6 +25,26 @@ vi.mock("../module-registry/index.js", async (importOriginal) => {
   loaded.add("module-registry");
   return await importOriginal();
 });
+vi.mock("../agent-device/index.js", async (importOriginal) => {
+  loaded.add("agent-device");
+  return await importOriginal();
+});
+vi.mock("../fseventsd/index.js", async (importOriginal) => {
+  loaded.add("fseventsd");
+  return await importOriginal();
+});
+vi.mock("../input/index.js", async (importOriginal) => {
+  loaded.add("input");
+  return await importOriginal();
+});
+vi.mock("../stream/index.js", async (importOriginal) => {
+  loaded.add("stream");
+  return await importOriginal();
+});
+vi.mock("../tunnel/index.js", async (importOriginal) => {
+  loaded.add("tunnel");
+  return await importOriginal();
+});
 vi.mock("../lease-policy/index.js", async (importOriginal) => {
   loaded.add("lease-policy");
   return await importOriginal();
@@ -188,6 +208,10 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
     // why: validating takes only the auth strategies' config sections, so no strategy, token store or key fetcher loads.
     expect(loads).not.toContain("ports/keys");
     expect(loads).not.toContain("ports/storage");
+    // why: a module's index loads its worker and gateway code, and validating reads only its light definition.
+    for (const module of ["agent-device", "fseventsd", "input", "stream", "tunnel"]) {
+      expect(loads, module).not.toContain(module);
+    }
     expect(loads).not.toContain("ports/ws-uplink");
     expect(loads).not.toContain("admin");
     expect(loads).not.toContain("lease-policy");
