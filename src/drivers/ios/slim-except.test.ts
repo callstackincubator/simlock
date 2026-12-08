@@ -228,6 +228,18 @@ describe("IosSimctlDriver makeReady with needs", () => {
       [...wanted.values()].filter(Boolean).length;
     const plain = expectedWrite(allNames, []);
     const unset = withOff(plain, [apsd]);
+    // why: spelled out, not imported: every service of a multi-service feature (`storekit`, `siri`) the lease needs.
+    const storekit = [
+      "com.apple.storekitd",
+      "com.apple.itunesstored",
+      "com.apple.amsaccountsd",
+      "com.apple.amsengagementd",
+      "com.apple.amsondevicestoraged",
+      "com.apple.passd",
+      "com.apple.financed",
+    ];
+    const siri = ["com.apple.assistantd", "com.apple.corespeechd"];
+    const several = withOff(plain, [apsd, ...storekit, ...siri]);
     const grants: {
       readonly name: string;
       readonly run: Parameters<typeof bootWithExcept>[0];
@@ -258,6 +270,16 @@ describe("IosSimctlDriver makeReady with needs", () => {
         run: { needs: ["game-center"], readback: readbackOf(plain) },
         wanted: plain,
       },
+      {
+        name: "every service of storekit",
+        run: { needs: ["storekit"], readback: readbackOf(withOff(plain, storekit)) },
+        wanted: withOff(plain, storekit),
+      },
+      {
+        name: "several needs, each with several services",
+        run: { needs: ["push", "storekit", "siri"], readback: readbackOf(several) },
+        wanted: several,
+      },
     ];
     for (const grant of grants) {
       const { onSlimmed, onSlimSkipped, outcome, written } = await bootWithExcept(grant.run);
@@ -276,6 +298,14 @@ describe("IosSimctlDriver makeReady with needs", () => {
     expect(gameCenter.written?.["com.apple.gamed"]).toBe(false);
 
     const refusals = [
+      {
+        name: "the last service of a multi-service need reads back disabled",
+        run: {
+          needs: ["storekit"],
+          readback: readbackOf(new Map([...withOff(plain, storekit), [storekit.at(-1)!, true]])),
+        },
+        message: `1 kept labels are not enabled; first: ${storekit.at(-1)!}`,
+      },
       {
         name: "a needed label reads back disabled",
         run: { needs: ["push"], readback: readbackOf(new Map([...unset, [apsd, true]])) },

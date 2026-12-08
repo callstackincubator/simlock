@@ -372,6 +372,18 @@ describe("IosSimctlDriver slimTurnsOff", () => {
       { slim: { exclude: [gamed] }, needs: ["game-center"], turnsOff: true },
       { slim: {}, needs: ["push", "game-center"], turnsOff: true },
       { slim: {}, needs: ["game-center", "push"], turnsOff: true },
+      { slim: {}, needs: ["siri"], turnsOff: true },
+      {
+        slim: { categories: [], exclude: ["com.apple.corespeechd"] },
+        needs: ["siri"],
+        turnsOff: true,
+      },
+      {
+        slim: { categories: [], exclude: ["com.apple.passd"] },
+        needs: ["storekit"],
+        turnsOff: true,
+      },
+      { slim: { categories: [], exclude: [apsd] }, needs: ["siri", "storekit"], turnsOff: false },
     ];
     for (const row of cases) {
       const driver = await createSlimDriver(new ScriptedProcessRunner([]), new FaultyFilesystem(), {
