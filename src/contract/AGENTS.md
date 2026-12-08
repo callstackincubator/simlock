@@ -13,7 +13,6 @@ Shapes:
 - `lease.request`'s `runId` is held to `RUN_ID_PATTERN` by one object-level refinement with no path (`refuseBadRunId`), and the HTTP body by the same one: the same words on every transport. A gateway hands it on as sent; MCP's `lease_simulator` leaves it out.
 - `lease.request`'s `label` (1 to 64 UTF-16 units, no `Cc` character, U+2028 or U+2029) is held the same way (`refuseBadLabel`), the HTTP body by the same one. A gateway hands it on as sent, and MCP's `lease_simulator` keeps it.
 - `lease.request`'s `metadata` (ADR 0074 §3) is held to one object-level refinement too (`refuseBadMetadata`): the same words on every transport. A gateway hands it to its admission command alone; nothing else may read it.
-- `device.exec`'s `output` (`"text"` or `"bytes"`, ADR 0108) makes each `output` push's `chunk` base64 with `encoding: "base64"`; the push schema refuses a base64 chunk that is not valid base64, so the reader drops it.
 - Wire input is a claim: every field a gateway parses from a worker is bounded here (`fit*`, `CONSOLE_URL_MAX_LENGTH`, `relay.ts`).
 - One OS grammar (`os-range.ts`), one duration parser (`duration.ts`), one usage window (`usageWindow`, `usage-window.ts`), one events page query (`eventsPageQuery`, `events-page.ts`). Nobody else parses.
 - `inbox.ts` and `version-order.ts` import nothing at run time: the console imports each by its own path, not the index (the index carries zod).
