@@ -3,7 +3,7 @@ import type { Logger } from "../../ports/logging/index.js";
 import { type DeviceMode, type Platform, type VirtualSpec } from "../../driver-api/index.js";
 import { specMode } from "../domain.js";
 import type { DriverCatalog, PlatformCatalog } from "../driver-catalog.js";
-import { stableError } from "../stable-error.js";
+import { stableError } from "../../shared/index.js";
 import type { LearnedKind } from "./learned.js";
 
 /** why: the longest the pool waits for a catalog read, whatever bound the driver's own read has. */

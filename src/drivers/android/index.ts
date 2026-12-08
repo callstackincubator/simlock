@@ -4,7 +4,7 @@ import {
   ensureOwnedRoot,
   type EnsureOwnedRootOptions,
   OwnedRootError,
-} from "../../core/device-root/index.js";
+} from "../device-root/index.js";
 import {
   type LegacyDevice,
   type DriverAdvisory,

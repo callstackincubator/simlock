@@ -10,7 +10,7 @@ import {
   PhysicalInspectionError,
 } from "./physical-enrollment.js";
 import type { RegistrySnapshot } from "./registry.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/index.js";
 import { errorMessage } from "../shared/index.js";
 
 interface Attachment {
