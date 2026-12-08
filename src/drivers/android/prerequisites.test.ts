@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { type ProcessResult } from "../../ports/process/index.js";
 import {
-  type ProcessResult,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { androidPrerequisites } from "./prerequisites.js";
 
 const home = "/home/simlock";

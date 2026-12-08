@@ -187,6 +187,14 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
+    "passes the process family's testing entry in a test file and fails it in a daemon file",
+    [
+      ["passes", "src/daemon/x.test.ts", "../ports/process/testing.js"],
+      ["passes", "src/drivers/ios/test-slim.ts", "../../ports/process/testing.js"],
+      ["fails", "src/daemon/x.ts", "../ports/process/testing.js"],
+    ],
+  ],
+  [
     "guards a component that no config names, from the moment it has an index",
     [
       ["fails", "src/cli/x.ts", "../bus/event-file.js"],

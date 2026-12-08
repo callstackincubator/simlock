@@ -1,6 +1,6 @@
 import { afterEach, expect, describe, it } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { deviceRoot, sourcesSetPath, createSlimDriver } from "./test-slim.js";
 import {

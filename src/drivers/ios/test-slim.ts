@@ -9,7 +9,7 @@ import {
 } from "../../core/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { IosSimctlDriver, type SlimmedFact, type SlimSkippedFact } from "./index.js";

@@ -12,7 +12,7 @@ import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { OptionalModuleDefinition } from "../modules/index.js";
 import { pollUntil, stopDaemons } from "./test-main.js";

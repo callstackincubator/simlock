@@ -8,7 +8,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { tokenIdentity } from "../../auth/testing.js";
 import { FakeAgentDeviceHealth } from "../testing.js";
 import { agentDeviceLeaseMaxTtlMs } from "../shared/daemon-environment.js";

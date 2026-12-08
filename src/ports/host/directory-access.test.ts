@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PowerShellDirectoryAccessReader } from "./index.js";
-import { ScriptedProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 describe("PowerShellDirectoryAccessReader", () => {
   const ARGS = ["-NoProfile", "-NonInteractive", "-Command", /Get-Acl/] as const;

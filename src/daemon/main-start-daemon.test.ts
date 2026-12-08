@@ -20,7 +20,7 @@ import {
   TaskSchedulerServiceManager,
 } from "../ports/service/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { productionServiceCheck } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { start, stopDaemons } from "./test-main.js";

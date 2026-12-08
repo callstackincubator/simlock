@@ -10,7 +10,7 @@ import {
 } from "../../../core/index.js";
 import { FakeBytePipeLauncher } from "../../../ports/supervision/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
-import { ScriptedProcessRunner } from "../../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../../ports/process/testing.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import { createIosDeviceInput } from "./index.js";
 

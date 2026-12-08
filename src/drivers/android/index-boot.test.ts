@@ -7,11 +7,11 @@ import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunOptions,
   type ProcessRunner,
 } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { AndroidDriver, SdkMissingError } from "./index.js";
 import {
   androidFilesystem,
