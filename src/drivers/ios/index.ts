@@ -501,6 +501,10 @@ export class IosSimctlDriver implements Driver {
     return this.#slimBoot.settle(device, data, plan, write);
   }
 
+  slimTurnsOff(needs: readonly string[]): boolean {
+    return needs.length < 0;
+  }
+
   /** why: a warm lease's simulator is named in place, with no boot (#2079). */
   async nameForLease(device: DriverDevice, label: string): Promise<void> {
     await this.#rename(iosDriverData(device).udid, label);

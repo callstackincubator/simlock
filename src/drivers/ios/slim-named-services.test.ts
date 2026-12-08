@@ -354,3 +354,30 @@ describe("IosSimctlDriver makeReady writes the managed labels of a slim device",
     expect(failed.onSlimmed).not.toHaveBeenCalled();
   });
 });
+
+describe("IosSimctlDriver slimTurnsOff", () => {
+  it("answers whether a slim boot on this worker turns off a service of any of a lease's needs", async () => {
+    const gamed = "com.apple.gamed";
+    const apsd = "com.apple.apsd";
+    const cases: readonly {
+      readonly slim: Omit<IosDriverConfig["slim"], "bootTimeoutMs">;
+      readonly needs: readonly string[];
+      readonly turnsOff: boolean;
+    }[] = [
+      { slim: {}, needs: ["push"], turnsOff: true },
+      { slim: { categories: ["web"] }, needs: ["push"], turnsOff: false },
+      { slim: { include: [apsd] }, needs: ["push"], turnsOff: false },
+      { slim: { categories: [], exclude: [apsd] }, needs: ["push"], turnsOff: true },
+      { slim: {}, needs: ["game-center"], turnsOff: false },
+      { slim: { exclude: [gamed] }, needs: ["game-center"], turnsOff: true },
+      { slim: {}, needs: ["push", "game-center"], turnsOff: true },
+    ];
+    for (const row of cases) {
+      const driver = await createSlimDriver(new ScriptedProcessRunner([]), new FaultyFilesystem(), {
+        bootTimeoutMs: 300_000,
+        ...row.slim,
+      });
+      expect(driver.slimTurnsOff(row.needs), JSON.stringify(row)).toBe(row.turnsOff);
+    }
+  });
+});
