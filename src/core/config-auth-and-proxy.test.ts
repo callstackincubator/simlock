@@ -1,20 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { type AuthStrategyDefinition } from "../auth/index.js";
+import type { AuthStrategyConfig } from "../auth/config/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type Config, loadConfig } from "./index.js";
 import { dottedValue, configPath, createStats } from "./test-config.js";
 
 describe("loadConfig over the auth strategies' config keys", () => {
-  const fake: AuthStrategyDefinition = {
-    name: "fake",
-    config: {
-      key: "fake",
-      schema: z.object({ limit: z.number().int().positive() }),
-      defaults: { limit: 5 },
-    },
-    enabled: () => true,
-    create: () => ({ authenticate: async () => ({ kind: "not-mine", sawCredential: false }) }),
+  const fake: AuthStrategyConfig = {
+    key: "fake",
+    schema: z.object({ limit: z.number().int().positive() }),
+    defaults: { limit: 5 },
   };
 
   async function load(http: unknown) {
@@ -22,7 +17,7 @@ describe("loadConfig over the auth strategies' config keys", () => {
     await filesystem.mkdirp("/home/agent/.simlock");
     await filesystem.writeFileAtomic(configPath, JSON.stringify({ http }));
     return loadConfig({
-      authStrategies: [fake],
+      authConfigs: [fake],
       configPath,
       filesystem,
       systemStats: createStats(),

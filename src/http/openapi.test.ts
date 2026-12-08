@@ -2,7 +2,7 @@ import { validate } from "@readme/openapi-parser";
 import { describe, expect, it } from "vitest";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModuleDescriptors as optionalModules } from "../module-registry/index.js";
 import { buildOpenApiDocument } from "./openapi.js";
 
 describe("buildOpenApiDocument", () => {

@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentDeviceModule } from "../agent-device/definition.js";
+import { agentDeviceModule } from "../agent-device/index.js";
 import { agentDeviceModuleWith, FakeAgentDeviceHealth } from "../agent-device/testing.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";

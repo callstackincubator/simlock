@@ -1,5 +1,5 @@
 import type { OptionalModuleDefinition } from "../modules/index.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./module.js";
 import { createWorkerWith } from "./worker.js";
 import type { AgentDeviceHealthProbe } from "./host/health.js";
 import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./host/upstream.js";

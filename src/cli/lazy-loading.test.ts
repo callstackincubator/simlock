@@ -184,15 +184,10 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
   it("loads the config modules for the one command that validates a config file", async () => {
     // why: `config set` never connects, so everything it loads comes from validating the merge.
     const loads = await loadsDuring(() => runCommand(["config", "set", "leaseTtlMs", "60000"]));
-    expect(loads).toEqual(
-      expect.arrayContaining([
-        "core",
-        "module-registry",
-        "ports/keys",
-        "ports/logging",
-        "ports/storage",
-      ]),
-    );
+    expect(loads).toEqual(expect.arrayContaining(["core", "module-registry", "ports/logging"]));
+    // why: validating takes only the auth strategies' config sections, so no strategy, token store or key fetcher loads.
+    expect(loads).not.toContain("ports/keys");
+    expect(loads).not.toContain("ports/storage");
     expect(loads).not.toContain("ports/ws-uplink");
     expect(loads).not.toContain("admin");
     expect(loads).not.toContain("lease-policy");

@@ -1,4 +1,4 @@
-import type { AuthStrategyDefinition } from "../auth/index.js";
+import type { AuthStrategyConfig } from "../auth/config/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { LogLevel } from "../ports/logging/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
@@ -311,7 +311,7 @@ export interface ModuleConfigEntry {
 }
 
 export interface ConfigLayerOptions {
-  readonly authStrategies?: readonly AuthStrategyDefinition[];
+  readonly authConfigs?: readonly AuthStrategyConfig[];
   readonly driverSections?: readonly DriverConfigEntry[];
   readonly modules?: readonly ModuleConfigEntry[];
   readonly systemStats: SystemStats;

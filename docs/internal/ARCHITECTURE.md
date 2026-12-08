@@ -91,7 +91,7 @@ Arrows point from the optional to the required (architecture rule 15).
 | `core-not-drivers` | Core and leasing reach a platform only through the `Driver` interface |
 | `driver-api-not-core` | The driver contract imports nothing from core, leasing or the drivers |
 | `no-fs-or-process` | Everything under `src/` but `ports/` uses ports, never `fs` or `child_process` |
-| `definition-is-light` | A module's or a driver's definition file imports its own module only for types or by dynamic import |
+| `definition-is-light` | A module's or a driver's definition file imports its own module only for types, not even by dynamic import |
 | `auth-imports-little` | `src/auth` imports only ports and contract |
 | `modules-imports-little`, `modules-imports-bus-types-only` | `src/modules` imports only ports, contract, core, driver-api and shared, and the bus for types |
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |
