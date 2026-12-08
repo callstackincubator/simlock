@@ -506,8 +506,15 @@ describe.skipIf(
         const folder = (await readdir(leaseFiles)).find((name) => name.startsWith(`${hex}-`));
         expect(folder, "the lease's folder on the worker").toBeDefined();
         folders.set(side.leaseId, join(leaseFiles, folder as string, "photo.png"));
-        // why: the file is not an image, so addmedia may fail; the grant is made before it runs.
-        await env.cli(["simctl", "addmedia", "photo.png"], { ...side.remote, timeout: 120_000 });
+        // why: the file is not an image, so addmedia may fail; the grant is made before it runs. A handover credential may not call device.exec, so the call runs as the lease's requester with the worker's own token.
+        const { SIMLOCK_TOKEN: _handover, ...requester } = side.remote.env;
+        const added = await env.cli(["simctl", "addmedia", "photo.png"], {
+          env: requester,
+          timeout: 120_000,
+        });
+        expect(`${added.stdout} ${added.stderr}`, "addmedia reached the device").not.toContain(
+          "FORBIDDEN",
+        );
       }
 
       // why: the tunnel makes the worker listen on the port and issues lease A's simulator the grant for it.
@@ -576,7 +583,7 @@ describe.skipIf(
       }
 
       // why: agent-device falls back to its XCTest path under the sandbox, and its test runner is the one program of the worker's the profile lets run.
-      ok(await a.agent.run(["open"], { timeout: 330_000 }));
+      ok(await a.agent.run(["open", "com.apple.Preferences"], { timeout: 330_000 }));
       ok(await a.agent.run(["snapshot"], FIRST_SNAPSHOT));
       ok(await a.agent.run(["click", "100", "300"]));
       expect((await listLeases(env)).map((row) => row.id)).toContain(a.leaseId);
