@@ -55,6 +55,7 @@ function run(argv: readonly string[], sent: unknown[]) {
     readEventHistory: async () => [],
     readLogFile: async () => "",
     requesterId: "test-requester",
+    mcpRequesterId: "test-requester",
     runTool: async () => ({ outcome: "not-found" }),
     signals: { on: () => {}, off: () => {} } as unknown as CliEnvironment["signals"],
     sleep: async () => {},
