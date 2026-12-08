@@ -207,14 +207,14 @@ describe("CLI: commands in remote mode", () => {
     });
     expect(simctl.code).toBe(0);
     expect(execOf(simctl.farm)).toEqual([
-      { args: ["listapps"], leaseId: "lse_a", stdin: "", tool: "simctl" },
+      { args: ["listapps"], leaseId: "lse_a", output: "bytes", stdin: "", tool: "simctl" },
     ]);
     expect(simctl.touchedThisMachine).toBe(false);
     const adb = await remote(["adb", "--stdin", "shell", "echo"], {
       answers: leasesOf(["lse_a", "agent-a"]),
     });
     expect(execOf(adb.farm)).toEqual([
-      { args: ["shell", "echo"], leaseId: "lse_a", stdin: "piped", tool: "adb" },
+      { args: ["shell", "echo"], leaseId: "lse_a", output: "bytes", stdin: "piped", tool: "adb" },
     ]);
 
     const none =
@@ -257,7 +257,7 @@ describe("CLI: commands in remote mode", () => {
     });
     expect(named2.farm.requestTypes()).toEqual(["device.exec"]);
     expect(execOf(named2.farm)).toEqual([
-      { args: ["shell", "echo"], leaseId: "lse_x", stdin: "", tool: "adb" },
+      { args: ["shell", "echo"], leaseId: "lse_x", output: "bytes", stdin: "", tool: "adb" },
     ]);
 
     const noId = { SIMLOCK_TOKEN: "slk_t", SIMLOCK_URL: URL };

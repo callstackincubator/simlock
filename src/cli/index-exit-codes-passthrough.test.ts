@@ -87,6 +87,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "getprop"],
           leaseId: "lse_mine",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },
@@ -211,6 +212,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "getprop"],
           leaseId: "lse_named",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },
@@ -226,22 +228,27 @@ describe("CLI: exit codes", () => {
         {
           argv: ["adb", "shell", "cat"],
           readable: false,
-          expected: { args: ["shell", "cat"], stdin: "", tool: "adb" },
+          expected: { args: ["shell", "cat"], output: "bytes", stdin: "", tool: "adb" },
         },
         {
           argv: ["simctl", "list"],
           readable: false,
-          expected: { args: ["list"], stdin: "", tool: "simctl" },
+          expected: { args: ["list"], output: "bytes", stdin: "", tool: "simctl" },
         },
         {
           argv: ["adb", "--stdin", "shell", "cat"],
           readable: true,
-          expected: { args: ["shell", "cat"], stdin: "piped payload\n", tool: "adb" },
+          expected: {
+            args: ["shell", "cat"],
+            output: "bytes",
+            stdin: "piped payload\n",
+            tool: "adb",
+          },
         },
         {
           argv: ["simctl", "--stdin", "list"],
           readable: true,
-          expected: { args: ["list"], stdin: "piped payload\n", tool: "simctl" },
+          expected: { args: ["list"], output: "bytes", stdin: "piped payload\n", tool: "simctl" },
         },
       ];
 
@@ -295,7 +302,9 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["devices"], leaseId: "lse_mine", stdin: "", tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["devices"], leaseId: "lse_mine", output: "bytes", stdin: "", tool: "adb" },
+      ]);
     });
 
     it("spawns locally against a worker, accepting and ignoring --lease", async () => {
@@ -383,7 +392,14 @@ describe("CLI: exit codes", () => {
         ),
       ).resolves.toBe(0);
       expect(seen).toEqual([
-        { args: [], leaseId: "lse_only", requesterId: "test-requester", stdin: "", tool: "adb" },
+        {
+          args: [],
+          leaseId: "lse_only",
+          requesterId: "test-requester",
+          output: "bytes",
+          stdin: "",
+          tool: "adb",
+        },
       ]);
 
       const missingValue = outputCapture();
@@ -472,22 +488,34 @@ describe("CLI: exit codes", () => {
           }),
         ),
       ).resolves.toBe(0);
-      expect(seen).toEqual([{ args: ["devices"], leaseId: "lse_owned", stdin: "", tool: "adb" }]);
+      expect(seen).toEqual([
+        { args: ["devices"], leaseId: "lse_owned", output: "bytes", stdin: "", tool: "adb" },
+      ]);
     });
 
     it("takes --stdin before or after --lease, and passes it to the tool after the tool's first argument", async () => {
       const cases = [
         {
           argv: ["adb", "--stdin", "--lease", "lse_named", "shell", "cat"],
-          expected: { args: ["shell", "cat"], leaseId: "lse_named", stdin: "sent" },
+          expected: {
+            args: ["shell", "cat"],
+            leaseId: "lse_named",
+            output: "bytes",
+            stdin: "sent",
+          },
         },
         {
           argv: ["adb", "--lease", "lse_named", "--stdin", "shell", "cat"],
-          expected: { args: ["shell", "cat"], leaseId: "lse_named", stdin: "sent" },
+          expected: {
+            args: ["shell", "cat"],
+            leaseId: "lse_named",
+            output: "bytes",
+            stdin: "sent",
+          },
         },
         {
           argv: ["adb", "shell", "--stdin"],
-          expected: { args: ["shell", "--stdin"], leaseId: "lse_mine", stdin: "" },
+          expected: { args: ["shell", "--stdin"], leaseId: "lse_mine", output: "bytes", stdin: "" },
         },
       ];
 
@@ -576,6 +604,7 @@ describe("CLI: exit codes", () => {
           args: ["shell", "input", "text", "--lease"],
           leaseId: "lse_mine",
           requesterId: "test-requester",
+          output: "bytes",
           stdin: "",
           tool: "adb",
         },
