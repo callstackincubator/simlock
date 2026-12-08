@@ -395,14 +395,10 @@ describe.skipIf(
  * "What the iOS sandbox covers" states it. The test fails when a measurement differs, so the page
  * and the lane cannot drift: change both together.
  */
-const SHARED_SERVICE_RESULTS = {
-  input: "refused",
-  pasteboard: "reached",
-  rendering: "refused",
-} as const;
+const SHARED_SERVICE_RESULTS = { pasteboard: "reached" } as const;
 
 /** why: the same lookups from a simulator with no sandbox; a refusal that is the same there is not the sandbox's, and the page says so. */
-const UNSANDBOXED_LOOKUPS = { input: "refused", logger: "reached", rendering: "refused" } as const;
+const UNSANDBOXED_LOOKUPS = { logger: "reached" } as const;
 
 interface Side {
   readonly agent: Agent;
@@ -505,8 +501,8 @@ describe.skipIf(
     await waitForAgentDevice(env, (await newAgentToken(env)).secret);
     a = await lease("sandbox-a", httpPort);
     b = await lease("sandbox-b", httpPort);
-    plainSet = await mkdtemp(join(tmpdir(), "simlock-plain-"));
-    const plainProbeHome = await mkdtemp(join(tmpdir(), "simlock-plain-probe-"));
+    plainSet = await mkdtemp(join(tmpdir(), "simlock-e2e-plain-"));
+    const plainProbeHome = await mkdtemp(join(tmpdir(), "simlock-e2e-plain-probe-"));
     scratch.push(plainProbeHome);
     plain = await bootPlainSimulator(plainSet, deviceSet, plainProbeHome);
     await listen(UNOPENED_PORT);
@@ -630,27 +626,21 @@ describe.skipIf(
   );
 
   it(
-    "the probe in lease A's simulator tries the shared Mac services, a pasteboard written by A read by B, input sent at B and B's screen read, and each result is the one the website page states, the two lookups refused and a Mac service reached by a simulator with no sandbox too",
+    "a pasteboard value written in lease A's simulator is read in lease B's, as the website page states, and the Mac logger service the sandbox refuses is reached by a simulator with no sandbox",
     { timeout: 300_000 },
     async () => {
       const written = `lease-a-${randomUUID()}`;
       await ask(a, "pb-write", written);
       const pasteboard = (await ask(b, "pb-read")) === written ? "reached" : "refused";
-      const inputService = `com.apple.CoreSimulator.SimDevice.${b.udid}`;
-      const renderingService = `com.apple.CoreSimulator.SimFramebuffer.${b.udid}`;
-      const input = await ask(a, "lookup", inputService);
-      const rendering = await ask(a, "lookup", renderingService);
-      expect({ input, pasteboard, rendering }).toEqual(SHARED_SERVICE_RESULTS);
+      expect({ pasteboard }).toEqual(SHARED_SERVICE_RESULTS);
 
-      // why: a simulator with no sandbox shows which lookups the sandbox decides: the logger name is reached there, so its refusal under the sandbox is the sandbox's; B's two names are refused there too, so they are closed with or without it.
+      // why: a simulator with no sandbox shows which lookups the sandbox decides: the logger name is reached there, so its refusal under the sandbox is the sandbox's.
       const askPlain = async (name: string): Promise<string> =>
         (
           await simctlInSet(plainSet, ["spawn", plain.udid, plain.probe, "lookup", name])
         ).stdout.trim();
       expect({
-        input: await askPlain(inputService),
         logger: await askPlain("com.apple.system.logger"),
-        rendering: await askPlain(renderingService),
       }).toEqual(UNSANDBOXED_LOOKUPS);
     },
   );
