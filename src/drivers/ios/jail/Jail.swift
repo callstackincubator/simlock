@@ -71,12 +71,20 @@ typealias MakeCFString = @convention(c) (
 ) -> UnsafeRawPointer?
 
 var sharedStagingConstant: UnsafeRawPointer?
+var ownStagingPath: UnsafeMutablePointer<CChar>?
+var makeString: MakeCFString?
 var ownStagingParent: UnsafeRawPointer?
 var originalFileURL: FileURL?
 
+// why: the string is made at the first call, not when the library starts: the library's start runs
+// before the helper's frameworks start, and CoreFoundation used then recurses in malloc until the
+// stack runs out. A second string made by a racing thread is only leaked.
 let jailFileURL: FileURL = { receiver, selector, path, directory, base in
-  let given = path != nil && path == sharedStagingConstant ? ownStagingParent : path
-  return originalFileURL!(receiver, selector, given, directory, base)
+  guard path != nil, path == sharedStagingConstant, let ownStagingPath, let makeString else {
+    return originalFileURL!(receiver, selector, path, directory, base)
+  }
+  if ownStagingParent == nil { ownStagingParent = makeString(nil, ownStagingPath, 0x0800_0100) }
+  return originalFileURL!(receiver, selector, ownStagingParent ?? path, directory, base)
 }
 
 // why: a constant string is four words (class, flags, bytes, length); the one wanted is the main
@@ -116,15 +124,10 @@ func redirectStaging() {
     let url = objc_lookUpClass("NSURL"),
     let method = class_getClassMethod(url, sel_registerName("fileURLWithPath:isDirectory:relativeToURL:"))
   else { return }
-  var staging = folder + "/staging"
-  if let real = realpath(staging, nil) {
-    staging = String(cString: real)
-    free(real)
-  }
-  let makeString = unsafeBitCast(symbol, to: MakeCFString.self)
-  guard let own = makeString(nil, staging, 0x0800_0100) else { return }
+  let staging = folder + "/staging"
   sharedStagingConstant = constant
-  ownStagingParent = own
+  ownStagingPath = realpath(staging, nil) ?? strdup(staging)
+  makeString = unsafeBitCast(symbol, to: MakeCFString.self)
   originalFileURL = unsafeBitCast(
     method_setImplementation(method, unsafeBitCast(jailFileURL, to: IMP.self)), to: FileURL.self)
 }
