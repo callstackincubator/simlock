@@ -147,8 +147,9 @@ describe("connectSimlock: handshake", () => {
       needs: ["location"],
       platform: "ios",
     });
-    await expect(refusal).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await flushMicrotasks();
     expect(connection.lastSentOf("lease.request")).toBeUndefined();
+    await expect(refusal).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     const grantPromise = client.requestLease({
       model: "iPhone 17",

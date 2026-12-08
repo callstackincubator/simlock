@@ -77,6 +77,23 @@ describe("Dispatcher: lease.request with needs", () => {
       ).toMatchObject({ source: slimTurnsOff ? "booted" : "warm" });
     }
 
+    const cold = await buildDispatcher({ driverOptions: { slimmableOsVersions: ["26.5"] } });
+    const shutDown = await seedSlimDevice(cold, "shutdown");
+    const grantedCold = await cold.dispatcher.dispatch(
+      "lease.request",
+      { ...ask, needs },
+      session(),
+    );
+    expect(grantedCold.device, "shut-down device").toMatchObject({
+      id: shutDown.id,
+      mode: "slim",
+      needs,
+    });
+    expect(
+      cold.driver.calls.filter((call) => call.operation === "makeReady").at(-1)?.arguments[1],
+      "shut-down device",
+    ).toMatchObject({ needs, mode: "slim", purpose: "prepare" });
+
     const granting = async (
       input: Record<string, unknown>,
       build: Parameters<typeof buildDispatcher>[0] = {},

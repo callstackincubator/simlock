@@ -99,7 +99,7 @@ export class ManagedDeviceLifecycle {
   }
 
   /**
-   * why: Shuts a ready device down and prepares it again with a lease's except list under the `boot`
+   * why: Shuts a ready device down and prepares it again with a lease's except list and needs under the `boot`
    * claim the caller took, and keeps the claim for the handoff. The record stays `ready`
    * throughout, so capacity and the warm pool see no change; the new boot is recorded in one
    * write with no transition and no event. `undefined` when the device is no longer a ready,
