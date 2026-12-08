@@ -39,8 +39,8 @@ import {
   type SessionRoleResolver,
   type TokenOperations,
 } from "../auth/index.js";
-import { Dispatcher, type ContractDispatcher, type DispatcherOptions } from "./dispatcher.js";
-import { type OwnerRoutedFacts } from "./owner-routed-facts.js";
+import { Dispatcher, type DispatcherOptions } from "./dispatcher.js";
+import type { ContractDispatcher, OwnerRoutedFacts } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { type RelayTargets, type TwoWayRelayTargets } from "./relay.js";
 import { type Settings } from "./settings.js";

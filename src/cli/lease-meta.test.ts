@@ -61,6 +61,7 @@ function run(argv: readonly string[], sent: unknown[]) {
     stderr: { write: (value: string) => (stderr += value) },
     stdout: { write: () => true },
     stdoutBytes: () => true,
+    stderrBytes: () => true,
     tcpListeners: new FakeTcpListenerFactory(),
     tcpStreams: new FakeTcpStreamConnector(),
     validateConfig: async () => {},

@@ -1,4 +1,4 @@
-import { requestedDevice } from "../contract/index.js";
+import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import {
   effectiveAllowDownload,
   RuntimeMissingError,
@@ -6,7 +6,7 @@ import {
   type DeviceRequest,
 } from "../core/index.js";
 import { capacityReasonOf, NoCapacityError } from "../leasing/index.js";
-import { DispatchError, principalAsRequester } from "./dispatch.js";
+import { DispatchError, principalAsRequester } from "../dispatch/index.js";
 import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -183,7 +183,10 @@ export class LeaseHandlers {
     const lease = this.options.registry.snapshot.leases.find(
       (candidate) => candidate.id === input.leaseId,
     );
-    if (lease === undefined || (session.role !== "admin" && lease.ownerId !== session.principal)) {
+    if (
+      lease === undefined ||
+      (!readsEveryLease(session.role) && lease.ownerId !== session.principal)
+    ) {
       throw new UnknownLeaseError(input.leaseId);
     }
     return { lease: withUse(this.options, lease) };

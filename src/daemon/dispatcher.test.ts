@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { type CatalogReader } from "../core/index.js";
 import {
   OPERATIONS,
+  type OperationName,
   statusDeviceSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
 } from "../contract/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "./dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { HOST_SYSTEM, buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 
@@ -633,6 +634,12 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
       admin,
     );
     expect(week.token.expiresAt).toBe(1_000 + 7 * DAY_MS);
+    const viewer = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: DAY_MS, role: "viewer" },
+      admin,
+    );
+    expect(viewer.token.expiresAt).toBe(1_000 + DAY_MS);
     const edges = [60_000, 3650 * DAY_MS];
     for (const expiresInMs of edges) {
       const edge = await dispatcher.dispatch(
@@ -647,6 +654,7 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
     expect(listed.tokens.map((token) => token.expiresAt)).toEqual([
       undefined,
       1_000 + 7 * DAY_MS,
+      1_000 + DAY_MS,
       1_000 + 60_000,
       1_000 + 3650 * DAY_MS,
     ]);
@@ -666,7 +674,7 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
       code: "BAD_REQUEST",
       message: expect.stringContaining("A worker join token cannot expire"),
     });
-    expect(await tokens.list()).toHaveLength(4);
+    expect(await tokens.list()).toHaveLength(5);
   });
 
   it("revoking an unknown token id returns revoked: false rather than throwing", async () => {
@@ -995,5 +1003,62 @@ describe("Dispatcher: error codes", () => {
         session(),
       ),
     ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+  });
+});
+
+describe("Dispatcher: viewer role", () => {
+  it("reads fleet-wide state and redacted config, and refuses secrets, held-lease lookups and every write", async () => {
+    const { dispatcher } = await buildDispatcher();
+    const granted = await dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 17 Pro", platform: "ios" },
+      session({ principal: "agent-a", role: "agent" }),
+    );
+    const viewer = session({ principal: "tok_viewer", role: "viewer" });
+
+    await expect(dispatcher.dispatch("identity.get", {}, viewer)).resolves.toMatchObject({
+      principal: "tok_viewer",
+      role: "viewer",
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(
+      dispatcher.dispatch("lease.get", { leaseId: granted.lease.id }, viewer),
+    ).resolves.toMatchObject({ lease: expect.objectContaining({ id: granted.lease.id }) });
+    await expect(dispatcher.dispatch("status.get", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(dispatcher.dispatch("worker.list", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ connection: "connected" })],
+    });
+    await expect(dispatcher.dispatch("list.get", { kind: "devices" }, viewer)).resolves.toEqual(
+      expect.any(Array),
+    );
+    await expect(dispatcher.dispatch("config.get", {}, viewer)).resolves.toBeDefined();
+    await expect(dispatcher.dispatch("token.list", {}, viewer)).resolves.toEqual({ tokens: [] });
+
+    const refused: ReadonlyArray<readonly [OperationName, unknown]> = [
+      ["config.get", { showSecrets: true }],
+      ["lease.request", { model: "iPhone 17 Pro", platform: "ios" }],
+      ["lease.cancel", {}],
+      ["lease.renew", { leaseId: granted.lease.id }],
+      ["lease.release", { leaseId: granted.lease.id }],
+      ["lease.release-run", { runId: "nightly-1" }],
+      ["lease.release-all", {}],
+      ["device.exec", { args: ["list"], leaseId: granted.lease.id, tool: "simctl" }],
+      ["device.rotate", { leaseId: granted.lease.id, orientation: "portrait" }],
+      ["driver.passthrough", { args: ["list"], tool: "simctl" }],
+      ["doctor.run", {}],
+      ["cleanup.run", { dryRun: true }],
+      ["nuke.run", {}],
+      ["token.create", { role: "agent" }],
+      ["token.revoke", { id: "tok_1" }],
+    ];
+    for (const [operation, input] of refused) {
+      await expect(dispatcher.dispatch(operation, input, viewer), operation).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
   });
 });

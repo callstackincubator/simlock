@@ -26,7 +26,7 @@ import type {
   LeaseRequestLimits,
   MaxPerRequester,
 } from "../core/index.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";

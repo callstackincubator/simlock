@@ -11,7 +11,7 @@ import {
 } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";

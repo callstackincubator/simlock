@@ -690,6 +690,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -702,7 +703,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts({ classifyError, dispatch })],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -20,6 +20,7 @@ import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { type AuthEnv, requireAuth } from "./auth.js";
+import { classifyError } from "../daemon/error-code.js";
 import { errorResponse } from "./errors.js";
 
 describe("requireAuth over src/auth", () => {
@@ -48,6 +49,10 @@ describe("requireAuth over src/auth", () => {
 
   function appWithAuthFrom(auth: Auth) {
     const app = new Hono<AuthEnv>();
+    app.use("*", async (c, next) => {
+      (c as unknown as Context).set("classifyError", classifyError);
+      await next();
+    });
     app.onError((error, c) => errorResponse(c, error));
     app.get("/resource", requireAuth(auth), (c) => c.json({ ok: true }));
     return app;
@@ -110,6 +115,10 @@ describe("requireAuth's scope gate", () => {
 
   function appFor(identity: typeof scoped | ReturnType<typeof tokenIdentity>) {
     const app = new Hono<AuthEnv>();
+    app.use("*", async (c, next) => {
+      (c as unknown as Context).set("classifyError", classifyError);
+      await next();
+    });
     app.onError((error, c) => errorResponse(c, error));
     app.all("*", requireAuth(fakeAuth(new Map([["slk_x", identity]]))), (c) =>
       c.json({ ok: true }),

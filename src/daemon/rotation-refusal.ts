@@ -1,6 +1,6 @@
 import { FOLDABLE_MODELS, isRotatableModel, modelFamily } from "../contract/index.js";
 import type { DeviceSpec } from "../core/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 
 const SIMULATOR_NAMES = {
   tv: "an Apple TV simulator",
