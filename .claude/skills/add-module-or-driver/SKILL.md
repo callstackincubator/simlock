@@ -105,8 +105,8 @@ core (rules 1 to 3).
 - `src/drivers/AGENTS.md` lists what the core may assume of a driver and
   what every driver keeps: the owned root, every command scoped to it,
   data that stays opaque to the core.
-- A driver imports only core, ports and `shared`. Its facts reach the bus
-  through constructor callbacks.
+- A driver imports only `driver-api`, ports and `shared` (and `core/device-root`
+  until #2212 moves it). Its facts reach the bus through constructor callbacks.
 - Its settings are keys in its definition file, and it adds its entry to
   the registry: `src/driver-registry/AGENTS.md`.
 - No platform concept (a UDID, an AVD, an adb serial) appears outside its
