@@ -1,6 +1,6 @@
 # Shared
 
-Does: small pure helpers two or more components use, in families.
+Does: small pure helpers two or more components use.
 
 ## Rules
 
@@ -9,4 +9,4 @@ Does: small pure helpers two or more components use, in families.
 
 Families:
 
-- One directory per family: `error-message`, `failure-message`, `loopback-host`, `stable-error`, `validation`. Its index is the only file another component imports. No index sits above them, so a change to one family reruns only the tests that load it.
+- One directory per family: `error-message`, `failure-message`, `loopback-host`, `stable-error`, `validation`. Another component imports only its index; none sits above them, so a change reruns only the tests that load that family.

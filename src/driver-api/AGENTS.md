@@ -4,8 +4,8 @@ Does: the contract every driver implements and core and leasing call — the `Dr
 
 ## Rules
 
-- It imports ports, `shared`, the contract and the bus for types, and never core, leasing or the drivers (dependency rule `driver-api-not-core`). Core's own errors (the installer's, baselines', the seed settler's) live in `core/core-errors.ts`, not here.
-- `device.ts` holds the device record and spec types the registry stores and a driver reads; the state machine and the matching rules stay in `core/domain.ts`.
-- `io/` is a child component because the `Driver` interface names its types and they take a `DriverDevice`: a sibling would be a type loop. `io` is three families, `io/input/`, `io/screen/` and `io/tcp/`, each used by one optional module; no index sits above them, and an importer enters the family it uses through that family's `index.ts`. `driver.ts` imports each family only through its index; `io` files may import `driver.ts` for types.
-- `testing.ts` (`FakeDriver`, `fakeDeviceDataTable`, `driverContract`, `describeDeviceDataTable`) `io/tcp/testing.ts` (`FakeDeviceTcp`) and `io/input/testing.ts` (`FakeInputFactory`) are test-only entries.
-- An error's `name` and fields are what `classifyError` (`src/daemon/error-code.ts`) and the HTTP table read: renaming one changes its code on the wire.
+- It imports ports, `shared`, the contract and the bus for types, and never core, leasing or the drivers (`driver-api-not-core`). Core's own errors live in `core/core-errors.ts`.
+- `device.ts` holds the record and spec types; the state machine and matching stay in `core/domain.ts`.
+- `io/` is a child component because the `Driver` interface names its types and they take a `DriverDevice`: a sibling would be a type loop. It is three families (`input`, `screen`, `tcp`), each used by one optional module, with no index above them: an importer, `driver.ts` included, enters a family through its `index.ts`; `io` files may import `driver.ts` for types.
+- Each `testing.ts` is test-only.
+- `classifyError` (`src/daemon/error-code.ts`) and the HTTP table read an error's `name` and fields: renaming one changes its wire code.
