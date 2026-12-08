@@ -136,7 +136,8 @@ the status is stale.
 | [0099](0099-the-daemon-owns-config-json-while-it-runs-and-the-console-edits-settings-through-it.md) | The daemon owns config.json while it runs, and the console edits settings through it | Accepted; extends 0037 §3; narrows 0003 §11 |
 | [0101](0101-the-warm-pool-is-off-by-default-and-deprecated-and-leasing-serves-every-waiting-request.md) | The warm pool is off by default and deprecated, and leasing serves every waiting request | Accepted; narrows 0038 §1 and §6 |
 | [0104](0104-an-ios-copy-keeps-its-app-database-and-its-data-is-cloned-in-one-call.md) | An iOS copy keeps its app database, and its data is cloned in one call | Accepted; narrows 0061 §1 and §2, 0076 §3 and 0090 §3 |
-| [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted |
+| [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted; §3 and §5 narrowed by 0111 |
 | [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3 |
 | [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
 | [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md) | A viewer role reads the fleet without changing it | Accepted; narrows 0003 §3 and §5, 0011 §6, 0033 §2 and §4, and 0045 §2; extends 0093 §1 |
+| [0111](0111-a-shared-components-index-loads-only-what-is-listed-and-the-reach-figure-moves-in-fifths-of-a-point.md) | A shared component's index loads only what is listed, and the reach figure moves in fifths of a point | Accepted; narrows 0106 §3 and §5 |
