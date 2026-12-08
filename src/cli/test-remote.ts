@@ -6,7 +6,7 @@ export const NO_REPLY = Symbol("no reply");
 
 export type FarmAnswer = (payload: unknown) => unknown;
 
-export interface FarmPush {
+interface FarmPush {
   readonly push: string;
   readonly payload: Readonly<Record<string, unknown>>;
 }

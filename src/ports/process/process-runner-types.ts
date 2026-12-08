@@ -94,7 +94,7 @@ interface ProcessStreamBaseOptions {
 }
 
 /** why: the default, and what every caller got before bytes mode: the pipes are decoded as UTF-8, which joins a character split across two reads. */
-export interface TextProcessStreamOptions extends ProcessStreamBaseOptions {
+interface TextProcessStreamOptions extends ProcessStreamBaseOptions {
   readonly output?: "text";
   /**
    * why: Called with each chunk as it arrives. **May return a promise**, and if it does, this
@@ -109,7 +109,7 @@ export interface TextProcessStreamOptions extends ProcessStreamBaseOptions {
 }
 
 /** why: ADR 0108: the pipes get no encoding, so `onChunk` receives the child's bytes as one read of the pipe gave them. Backpressure, exit and kill behave as in text mode. */
-export interface BytesProcessStreamOptions extends ProcessStreamBaseOptions {
+interface BytesProcessStreamOptions extends ProcessStreamBaseOptions {
   readonly output: "bytes";
   readonly onChunk: (stream: "stdout" | "stderr", chunk: Uint8Array) => void | Promise<void>;
 }
