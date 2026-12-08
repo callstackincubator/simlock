@@ -1,7 +1,8 @@
 import { EventBus } from "../bus/index.js";
 import { readsEveryLease } from "../contract/index.js";
 import { UnknownLeaseError } from "../core/index.js";
-import { OwnerRoutedFactBus } from "../daemon/owner-routed-facts.js";
+import { OwnerRoutedFactBus } from "../dispatch/index.js";
+import { classifyError } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { Auth, Identity } from "../auth/index.js";
@@ -70,6 +71,7 @@ export function buildHarness(
   };
 
   const app = createHttpApp({
+    classifyError,
     clock,
     dispatch: (op, input, session) => dispatcher.dispatch(op, input, session) as never,
     eventBus,

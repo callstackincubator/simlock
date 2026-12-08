@@ -54,8 +54,8 @@ hook run it over `src/`, `e2e/` and `ui/`.
   `child_process`; leasing no driver, agent-device, `fs` or
   `child_process`; drivers no agent-device; agent-device no `fs` or
   `child_process`; only `daemon/main.ts` in the daemon imports the gateway;
-  the gateway no driver, `http/`, `cli/` or `mcp/`, and from `daemon/` only
-  `dispatch.ts`; the contract nothing outside itself. Test files keep the
+  the gateway no driver, `http/`, `cli/` or `mcp/`, and nothing from `daemon/`
+  (the dispatch kernel lives in `src/dispatch`); the contract nothing outside itself. Test files keep the
   exemption §4 gave them; a `testing.ts` file follows its module's rules.
 - **No cycles between components.** `.dependency-cruiser.cycles.mjs` fails
   any two directories under `src/` whose production files import each
@@ -96,9 +96,10 @@ untouched.
   config.
 - Cycles between components fail CI. The six known entries cover three
   loops: `http` and `daemon`, `gateway` and `daemon`, and `agent-device`
-  through `http` and `daemon`. The gateway loop comes from
-  `daemon/dispatch.ts`, which ADR 0018 §4 lets the gateway import, so
-  moving the dispatch contract out of `daemon/` is what removes it.
+  through `http` and `daemon`. The gateway loop came from
+  `daemon/dispatch.ts`, which ADR 0018 §4 let the gateway import; moving the
+  dispatch kernel to `src/dispatch` removed it (done), and the gateway
+  imports nothing from `daemon/`.
 - Import rules live in two tools, split by kind: paths and the graph in
   dependency-cruiser, imported names in oxlint. A reader asking "may this
   file import that path" reads one config, and "may it import that name"

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { UnknownLeaseError } from "../core/index.js";
 import { tokenIdentity } from "../auth/testing.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   agentAuth,
   type App,

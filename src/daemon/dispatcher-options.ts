@@ -36,7 +36,7 @@ import type {
   StatusLoad,
   StatusMemoryPressure,
 } from "../contract/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
 import type { Settings } from "./settings.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";

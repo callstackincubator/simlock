@@ -5,7 +5,7 @@ import type { AlertDestination } from "../core/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/net/index.js";

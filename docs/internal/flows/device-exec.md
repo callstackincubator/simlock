@@ -21,7 +21,7 @@ Runs the command on the machine that owns the device and streams its output back
 
 ## On a worker
 
-1. Pipeline — `runDispatch` (`src/daemon/dispatch.ts`): parse → role → `authorize`
+1. Pipeline — `runDispatch` (`src/dispatch/dispatch.ts`): parse → role → `authorize`
    → park on readiness → handler.
 2. Authorize — once, at the start:
    - `agent` session: `requesterId` present → `FORBIDDEN`; principal must equal

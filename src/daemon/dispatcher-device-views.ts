@@ -7,7 +7,7 @@ import {
   type PhysicalClass,
 } from "../core/index.js";
 import type { LeaseUseState } from "../leasing/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { DispatcherOptions } from "./dispatcher-options.js";
 
 // why: an agent token must not learn other principals' leases or requester ids; viewer and admin see all.

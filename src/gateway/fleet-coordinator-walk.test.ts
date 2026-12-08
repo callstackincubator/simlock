@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SimlockError } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import {
   grantFixture,

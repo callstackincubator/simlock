@@ -7,7 +7,7 @@ import {
   runDispatch,
   type DispatchPipeline,
   type DispatchSession,
-} from "./dispatch.js";
+} from "./index.js";
 
 function harness(handlers: DispatchPipeline["handlers"], level: LogLevel = "debug") {
   const clock = new FakeClock(1_000);

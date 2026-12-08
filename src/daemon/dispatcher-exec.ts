@@ -18,7 +18,7 @@ import {
   type StreamingProcessResult,
 } from "../ports/process/index.js";
 import type { TimerHandle } from "../ports/clock/index.js";
-import { DispatchError, type DispatchSession } from "./dispatch.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 /**

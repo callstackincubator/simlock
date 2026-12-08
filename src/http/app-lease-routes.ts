@@ -151,7 +151,7 @@ export function registerLeaseRoutes(
           if (result.kind === "exited") {
             send({ data: { exitCode: result.exitCode }, event: "exit" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",
@@ -202,7 +202,7 @@ export function registerLeaseRoutes(
           if (result.kind === "done") {
             send({ data: result.result, event: "result" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",

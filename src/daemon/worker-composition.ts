@@ -71,7 +71,7 @@ import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
@@ -743,6 +743,7 @@ export async function composeWorker(
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -751,7 +752,7 @@ export async function composeWorker(
       leaseRequests: leasing.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts({ classifyError, dispatch })],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,

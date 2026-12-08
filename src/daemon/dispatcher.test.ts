@@ -9,7 +9,7 @@ import {
 } from "../contract/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "./dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { HOST_SYSTEM, buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 

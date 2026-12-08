@@ -5,6 +5,7 @@ import type {
   OPERATIONS,
   OperationName,
   Role,
+  SimlockErrorCode,
   grantedDeviceSchema,
   workerViewSchema,
 } from "../contract/index.js";
@@ -162,6 +163,8 @@ export interface ModuleLeaseRoute {
 
 export interface MountDeps {
   readonly dispatch: ModuleDispatch;
+  // why: the daemon's one error classifier, so a mount reads a refusal as every transport does and imports no daemon file.
+  readonly classifyError: (error: unknown) => SimlockErrorCode | undefined;
 }
 
 export interface WorkerHooks {

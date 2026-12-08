@@ -37,7 +37,7 @@ export async function renewLease(
     } else context.map.setDeadline(leaseId, listed.ttlDeadline);
     return { kind: "renewed" };
   } catch (error) {
-    const code = mapError(error).code;
+    const code = mapError(error, context.classifyError).code;
     if (dropAttachedWhenRefused(context, entry.identity, error)) return { kind: "gone" };
     if (code === "UNKNOWN_LEASE") return { kind: "gone" };
     return { kind: "failed", message: errorMessage(error) };

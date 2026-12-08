@@ -17,8 +17,7 @@ import {
   type OperationName,
 } from "../contract/index.js";
 import type { HttpLeaseFiles } from "./app.js";
-import { DispatchError } from "../daemon/dispatch.js";
-import type { DispatchSession } from "../daemon/dispatcher.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { describeLeaseRequestFailure } from "../daemon/error-code.js";
 import { type Clock, FakeClock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
