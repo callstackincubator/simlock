@@ -63,6 +63,7 @@ export class JailBoot {
     const runtimeRoot = await this.#runtimeRoot(runtimeId);
     await filesystem.mkdirp(jail.leaseFilesRoot, { mode: 0o700 });
     await this.#plainStaging(join(folder, STAGING_FOLDER));
+    const jailFolderReal = await filesystem.realpath(folder);
     const values = [
       `UDID=${udid}`,
       `TOKEN=${token}`,
@@ -71,9 +72,9 @@ export class JailBoot {
       `LIBRARY=${await filesystem.realpath(join(jail.directory, "libsimlock-jail.dylib"))}`,
       `HOME=${await filesystem.realpath(jail.home)}`,
       `XCODE=${await this.#xcodeContents()}`,
-      `JAIL=${await filesystem.realpath(folder)}`,
+      `JAIL=${jailFolderReal}`,
       `LEASE_FILES=${await filesystem.realpath(jail.leaseFilesRoot)}`,
-      `STAGING=${await filesystem.realpath(join(folder, STAGING_FOLDER))}`,
+      `STAGING=${join(jailFolderReal, STAGING_FOLDER)}`,
     ];
     await this.#compile(udid, folder, values);
     await filesystem.writeFileAtomic(join(folder, "grants"), "");
@@ -89,7 +90,7 @@ export class JailBoot {
     };
   }
 
-  /** why: the profile grants read-write on this path, and a tenant can replace the empty folder with a link to a path of its choosing, so a boot compiles it only from a folder it made itself. */
+  /** why: the profile grants read-write on `staging` inside the jail folder, and a tenant can replace that folder with a link; a boot removes a link or a file there and makes a folder, and `STAGING` is built from the resolved jail folder, never from resolving `staging`, so a link planted later grants only the jail folder's own `staging` name. */
   async #plainStaging(path: string): Promise<void> {
     const { filesystem } = this.#options;
     const found = await filesystem.lstat(path).catch((error: unknown) => {

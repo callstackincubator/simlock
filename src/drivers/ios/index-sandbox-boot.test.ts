@@ -130,6 +130,31 @@ describe.skipIf(process.platform === "win32")(
       expect(compile?.args).toContain(`STAGING=${join(jailFolder, "staging")}`);
     });
 
+    it("prepare: a link the tenant plants at staging after the folder is made does not move the profile's staging path", async () => {
+      class LinkingFilesystem extends MemoryFilesystem {
+        override async mkdirp(path: string, options?: { readonly mode?: number }): Promise<void> {
+          await super.mkdirp(path, options);
+          if (path === join(jailFolder, "staging")) {
+            await this.rm(path);
+            this.defineSymlink(path, "/worker-secret");
+          }
+        }
+      }
+      const filesystem = new LinkingFilesystem();
+      await plantBootFiles(filesystem);
+      await filesystem.mkdirp("/worker-secret");
+      const table = new FakeProcessTable();
+      plantProcesses(table);
+      const runner = new ScriptedProcessRunner(bootScript());
+      const driver = await startSandboxed(runner, { processTable: table }, filesystem);
+
+      await driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+
+      const compile = runner.calls.find((call) => call.args.includes("compile"));
+      expect(compile?.args).toContain(`STAGING=${join(jailFolder, "staging")}`);
+      expect(compile?.args).not.toContain("STAGING=/worker-secret");
+    });
+
     it.each([
       ["recover", { mode: "full", purpose: "recover" }, [8081, 3000], false],
       ["prepare with no reversePorts", prepareFull, [], true],
