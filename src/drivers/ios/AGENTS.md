@@ -20,8 +20,7 @@ Resolve and boot:
 - A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can finish before the installer is ready.
 - Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. Nothing written off and no kept category: `full`, no readback.
 - Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off; `include` it.
-- Slim `except` (ADR 0066): an excepted category's labels are written `false`; an unknown name is `BAD_REQUEST`; a kept label not read back throws `KeptCategoriesError`.
-- Slim needs (ADR 0105): a lease's `needs` name slim features (`slim-features.ts`, simslim v0.15.0). A need whose service this worker would turn off is kept like an `except` category: written `false` last (it wins over `exclude`) and read back strictly, else `KeptCategoriesError`. A met need is not kept and adds no check. `slimTurnsOff(needs)` answers whether a need is off here.
+- Slim `except` (ADR 0066) and needs (ADR 0105): an excepted category's labels, and a need whose service this worker turns off, are written `false` last (a need wins over `exclude`) and must read back enabled, else `KeptCategoriesError`; a met need is not kept. An unknown `except` name is `BAD_REQUEST`.
 - A recovery boot writes no slim overrides and reads nothing back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns.
 - `launchdOverridesRoot` is outside the device set: `destroy` and each seed deletion remove their folder after `simctl delete`.
 - After every boot and before the readback, `runAfterBoot` (`boot-courtesies.ts`) runs the volume step, then the window step.
@@ -58,7 +57,6 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim them in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
-- **The overrides file is undocumented:** if Apple ignores it, the readback grants `full`.
 - **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
 - **A screen stream can freeze after a reboot under its lease:** reopen the Screen tab.
