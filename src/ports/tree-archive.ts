@@ -117,7 +117,14 @@ function targetLeadsOut(target: string): boolean {
 type Walk = "out" | "crossed" | "inside";
 
 // why: the target of the link at `path`, or nothing when the path is no link or is not there.
-async function linkAt(filesystem: Filesystem, path: string): Promise<string | undefined> {
+async function linkAt(
+  filesystem: Filesystem,
+  path: string,
+  budget: { steps: number },
+): Promise<string | undefined> {
+  budget.steps += 1;
+  // why: past the bound a path is read as leading out, so a tar of long targets cannot keep the daemon walking.
+  if (budget.steps > MAX_WALK_STEPS) return "/";
   try {
     if ((await filesystem.lstat(path)).kind !== "symlink") return undefined;
   } catch (error: unknown) {
@@ -151,9 +158,7 @@ async function follow(
     const moved = move(stack, segment);
     if (moved === "out") return "out";
     if (moved === "stayed") continue;
-    budget.steps += 1;
-    const through =
-      budget.steps > MAX_WALK_STEPS ? "/" : await linkAt(filesystem, join(root, ...stack, segment));
+    const through = await linkAt(filesystem, join(root, ...stack, segment), budget);
     if (through === undefined) {
       stack.push(segment);
       continue;
