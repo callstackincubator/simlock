@@ -138,5 +138,5 @@ the status is stale.
 | [0104](0104-an-ios-copy-keeps-its-app-database-and-its-data-is-cloned-in-one-call.md) | An iOS copy keeps its app database, and its data is cloned in one call | Accepted; narrows 0061 §1 and §2, 0076 §3 and 0090 §3 |
 | [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted |
 | [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3 |
-| [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted — not yet implemented; narrows 0005 §19a |
+| [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
 | [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md) | A viewer role reads the fleet without changing it | Accepted; narrows 0003 §3 and §5, 0011 §6, 0033 §2 and §4, and 0045 §2; extends 0093 §1 |
