@@ -7,7 +7,12 @@ import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js"
 import { NoopLogger } from "../ports/logging/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { tarOf } from "../test-support/tar.js";
-import { createLeaseFiles, LeaseFilesError, type LeaseAppFiles } from "./index.js";
+import {
+  createLeaseFiles,
+  LeaseFilesError,
+  type LeaseAppFiles,
+  type LeaseFilesLimits,
+} from "./index.js";
 
 const identity = {
   ambient: false,
@@ -35,6 +40,7 @@ interface RigOptions {
   /** why: what the driver does once it holds the archive: wait, or refuse. */
   readonly driver?: (signal: AbortSignal) => Promise<void>;
   /** why: the tars the app's container answers a pull with, by the path asked for; a path not in it is not there. */
+  readonly limits?: LeaseFilesLimits;
   readonly container?: Readonly<Record<string, Uint8Array<ArrayBuffer>>>;
 }
 
@@ -63,7 +69,7 @@ function rig(options: RigOptions = {}) {
       options.appFiles === undefined
         ? true
         : options.appFiles !== false && options.appFiles.supports,
-    read: async (_grant, request) => {
+    read: async (_grant, request, signal) => {
       const served = options.container?.[request.from];
       if (served === undefined) {
         throw new LeaseFilesError("UNKNOWN_FILE", `No ${request.from} in ${request.app}`, {
@@ -74,6 +80,7 @@ function rig(options: RigOptions = {}) {
       await filesystem.writeFileStream(request.archive, new Blob([served]).stream(), {
         mode: 0o600,
       });
+      await options.driver?.(signal);
     },
     write: async (_grant, request, signal) => {
       const file = await filesystem.openFile(request.archive);
@@ -94,6 +101,7 @@ function rig(options: RigOptions = {}) {
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
     idGenerator: { generate: () => "fixed" },
+    ...(options.limits === undefined ? {} : { limits: options.limits }),
     logger: new NoopLogger(),
   });
   const putFolder = (name: string, body: BodyInit) =>
@@ -518,6 +526,90 @@ describe("a pull into a lease's files", () => {
       { kind: "folder", name: "nothing", size: 0 },
     ]);
     expect(await filesystem.readdir(await stored("nothing"))).toEqual([]);
+    expect(await left()).toEqual([]);
+  });
+});
+
+describe("a pull's refusals", () => {
+  it("stores nothing for an archive cut inside an entry, a path that is not there, a file over the limit, a full lease, a short disk, a name another pull holds, `.` and a bad body, and leaves no archive", async () => {
+    const whole = tarOf([{ content: "x".repeat(600), name: "a.txt" }]);
+    const container = {
+      "Documents/a.txt": whole,
+      Big: tarOf([{ content: "y".repeat(1000), name: "Big" }]),
+      Cut: whole.subarray(0, 700),
+      Small: tarOf([{ content: "s", name: "Small" }]),
+    };
+    const limits = { fileBytes: 2_500, leaseBytes: 4_000, silenceMs: 330_000 };
+    const disk = new SwitchableDiskFilesystem();
+    const held = heldDriver(true);
+    let holding = false;
+    const { files, filesystem, left, pull, putFile } = rig({
+      container,
+      driver: (signal) => (holding ? held.driver(signal) : Promise.resolve()),
+      filesystem: disk,
+      limits,
+      threshold: 1_000,
+    });
+    const body = (from: string) => ({ app: "com.acme.app", from });
+    const accepted = await pull("got", body("Small"));
+    expect(accepted.status).toBe(201);
+    const stored = async () => (await filesystem.readdir(await files.folderOf(grant))).sort();
+    expect(await stored()).toEqual(["got"]);
+
+    const refused = async (name: string, request: unknown) => {
+      const answer = await pull(name, request);
+      return [answer.status, await answer.json()];
+    };
+    const cut = await refused("cut", body("Cut"));
+    const missing = await refused("missing", body("Nope"));
+    const big = await refused("big", body("Big"));
+    await putFile("held.bin", "z".repeat(2_000));
+    const full = await refused("full", body("Small"));
+    await filesystem.rm(join(await files.folderOf(grant), "held.bin"));
+    disk.free = 999;
+    const short = await refused("short", body("Small"));
+    disk.free = Number.MAX_SAFE_INTEGER;
+    const dot = await refused("dot", body("."));
+    const noFrom = await refused("nofrom", { app: "com.acme.app" });
+    holding = true;
+    const first = pull("busy", body("Small"));
+    await vi.waitFor(() => expect(held.seen.signal).toBeDefined());
+    const second = await refused("busy", body("Small"));
+    held.release();
+    await first;
+
+    expect(cut[0]).toBe(502);
+    expect(cut[1]).toMatchObject({ error: { app: "com.acme.app", code: "APP_FILES_FAILED" } });
+    expect(JSON.stringify(cut[1])).toContain("Copying out of com.acme.app failed: ");
+    expect(missing).toEqual([
+      404,
+      { error: { code: "UNKNOWN_FILE", message: "No Nope in com.acme.app", name: "Nope" } },
+    ]);
+    expect(big).toEqual([
+      413,
+      {
+        error: {
+          code: "FILE_TOO_LARGE",
+          message: "Big is over the 2 GiB limit for one pull",
+          name: "big",
+        },
+      },
+    ]);
+    expect(full[0]).toBe(413);
+    expect(full[1]).toMatchObject({ error: { code: "LEASE_FILES_FULL", leaseId: "ci" } });
+    expect(short[0]).toBe(422);
+    expect(short[1]).toMatchObject({ error: { code: "INSUFFICIENT_DISK_SPACE" } });
+    expect(dot).toEqual([
+      400,
+      { error: { code: "BAD_REQUEST", message: ". is not a path inside the app's container" } },
+    ]);
+    expect(noFrom).toEqual([
+      400,
+      { error: { code: "BAD_REQUEST", message: "The body must be JSON with app and from" } },
+    ]);
+    expect(second[0]).toBe(409);
+    expect(second[1]).toMatchObject({ error: { code: "FILE_BUSY", name: "busy" } });
+    expect(await stored()).toEqual(["busy", "got"]);
     expect(await left()).toEqual([]);
   });
 });
