@@ -289,6 +289,7 @@ export interface PassthroughRulesOptions {
       device: PhysicalDriverDevice,
       args: readonly string[],
       timeoutMs: number,
+      signal?: AbortSignal,
     ) => Promise<ProcessResult>;
   };
   readonly processRunner: ProcessRunner;
@@ -336,16 +337,17 @@ export class PassthroughRules {
     device: VirtualDriverDevice | PhysicalDriverDevice,
     args: readonly string[],
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<ProcessResult> {
     const options = this.#options;
     if (isPhysicalDriverDevice(device))
-      return await options.physical.runAdb(device, args, timeoutMs);
+      return await options.physical.runAdb(device, args, timeoutMs, signal);
     const { serial } = options.adbTools.dataFor(device);
     if (serial === "") throw new Error("the emulator is not running");
     return await options.processRunner.run(
       options.adb,
       ["-P", String(options.adbServerPort), "-s", serial, ...args],
-      { env: options.adbTools.env(), timeoutMs },
+      { env: options.adbTools.env(), timeoutMs, ...(signal === undefined ? {} : { signal }) },
     );
   }
 

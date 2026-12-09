@@ -9,7 +9,6 @@ import { tarOf } from "../test-support/tar.js";
 import { MemoryFilesystem, NodeFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
-import type { StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import {
   relayAdminSession,
@@ -25,8 +24,12 @@ import {
   sleep,
   startFleet as startFleet_,
   type FleetExec,
+  type FleetOptions,
 } from "./test-relay-support.js";
 import { buildCall } from "./test-relay-gateway.js";
+import { AppFilesError, type AppFiles } from "../driver-api/io/app-files/index.js";
+import type { PhysicalDriverDevice, VirtualDriverDevice } from "../driver-api/index.js";
+import { FakeAppFiles } from "../driver-api/io/app-files/testing.js";
 
 // why: the free disk of the host that runs the tests, below the worker's default disk-pressure threshold (10 GiB).
 class LowDiskFilesystem extends NodeFilesystem {
@@ -36,6 +39,13 @@ class LowDiskFilesystem extends NodeFilesystem {
 }
 
 const poll = <T>(read: () => T | Promise<T>, timeout = 5_000) => expect.poll(read, { timeout });
+
+// why: the iOS driver's appFiles takes a simulator and refuses a physical iPhone.
+class SimulatorOnlyAppFiles extends FakeAppFiles {
+  override supports(device?: VirtualDriverDevice | PhysicalDriverDevice): boolean {
+    return device?.physical === false;
+  }
+}
 
 describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
   const daemons: DaemonServer[] = [];
@@ -76,14 +86,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     await cleanUp(daemons, directories);
   });
 
-  const startFleet = (
-    execCommand?: FleetExec,
-    extra: {
-      readonly proxyAuth?: Record<string, unknown>;
-      readonly worker?: Partial<StartDaemonOptions>;
-      readonly gateway?: Partial<StartDaemonOptions>;
-    } = {},
-  ) =>
+  const startFleet = (execCommand?: FleetExec, extra: Omit<FleetOptions, "execCommand"> = {}) =>
     startFleet_(
       { daemons, directories, target, twoWayTarget },
       { ...(execCommand === undefined ? {} : { execCommand }), ...extra },
@@ -101,8 +104,10 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     limits?: LeaseFilesLimits,
     fileSilenceMs?: number,
     filesystem?: NodeFilesystem,
+    appFiles?: AppFiles,
   ) {
     const fleet = await startFleet(undefined, {
+      ...(appFiles === undefined ? {} : { appFiles }),
       worker: {
         ...(limits === undefined ? {} : { leaseFilesLimits: limits }),
         ...(filesystem === undefined ? {} : { filesystem }),
@@ -351,6 +356,150 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(
       await (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).json(),
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
+  }, 60_000);
+
+  // why: one rig runs a push, two refusals, a lease release and a worker stop, and the stop is polled until the gateway answers WORKER_UNREACHABLE.
+  it("through a gateway, a push reaches the worker's driver with an archive of the stored folder, and the driver's refusals (an unknown app, a path outside the app, a failed copy) and a stopped worker are answered", async () => {
+    const appFiles = new FakeAppFiles(new NodeFilesystem());
+    appFiles.installed = new Set(["com.acme.app"]);
+    const rig = await fileRig(undefined, undefined, undefined, appFiles);
+    const { call, worker } = rig;
+    await call("/fixtures/folder", {
+      body: tarOf([{ content: "A", name: "a.txt" }]),
+      method: "PUT",
+    });
+    const push = (path: string, app: string) =>
+      call(path, { body: JSON.stringify({ app, to: "Documents" }), method: "POST" });
+
+    const pushed = await push("/fixtures/push", "com.acme.app");
+    const unknown = await push("/fixtures/push", "com.acme.nope");
+    appFiles.failure = new Error("adb push exited 1");
+    const failed = await push("/fixtures/push", "com.acme.app");
+    appFiles.failure = new AppFilesError("BAD_REQUEST", "Documents is not a path inside the app");
+    const outside = await push("/fixtures/push", "com.acme.app");
+    appFiles.failure = undefined;
+    await rig.gateway.dispatch("lease.release", { leaseId: rig.leaseId }, rig.holder);
+    const next = await rig.newLease();
+    await worker.worker.stop("test");
+    await poll(
+      async () =>
+        (
+          await next.call("/fixtures/push", {
+            body: JSON.stringify({ app: "com.acme.app", to: "d" }),
+            method: "POST",
+          })
+        ).status,
+    ).toBe(503);
+
+    expect(pushed.status).toBe(200);
+    expect(await pushed.json()).toEqual({
+      app: "com.acme.app",
+      name: "fixtures",
+      to: "Documents",
+    });
+    expect(appFiles.writes).toHaveLength(1);
+    expect(appFiles.writes[0]?.app).toBe("com.acme.app");
+    expect(appFiles.writes[0]?.to).toBe("Documents");
+    const tree = new MemoryFilesystem();
+    await tree.mkdirp("/out");
+    await new NodeTreeArchive(tree).unpack(
+      "/out",
+      new Blob([appFiles.writes[0]?.archive ?? new Uint8Array()]).stream(),
+      { links: "refuse", strip: 0 },
+    );
+    expect(await tree.readFile("/out/a.txt")).toBe("A");
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: {
+        app: "com.acme.nope",
+        code: "UNKNOWN_APP",
+        message: "com.acme.nope is not installed on the leased device",
+      },
+    });
+    expect(outside.status).toBe(400);
+    expect(await outside.json()).toEqual({
+      error: { code: "BAD_REQUEST", message: "Documents is not a path inside the app" },
+    });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app failed: adb push exited 1",
+      },
+    });
+    expect(
+      await (
+        await next.call("/fixtures/push", {
+          body: JSON.stringify({ app: "com.acme.app", to: "d" }),
+          method: "POST",
+        })
+      ).json(),
+    ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
+  }, 60_000);
+
+  // why: the test starts two fleets, a gateway and a worker each, one after the other.
+  it("through a gateway, a push answers 409 APP_FILES_UNSUPPORTED when the worker's driver has no copy into apps, and when the lease is on a physical iPhone", async () => {
+    const unsupported = {
+      error: {
+        code: "APP_FILES_UNSUPPORTED",
+        message: "App files need an iOS simulator, an Android emulator or an Android phone",
+      },
+    };
+    const folder = { body: tarOf([{ content: "A", name: "a.txt" }]), method: "PUT" };
+    const push = JSON.stringify({ app: "com.acme.app", to: "Documents" });
+    const bare = await fileRig();
+    await bare.call("/fixtures/folder", folder);
+    const bareAnswer = await bare.call("/fixtures/push", { body: push, method: "POST" });
+
+    const appFiles = new SimulatorOnlyAppFiles(new NodeFilesystem());
+    const phoneId = "00008110-001A2B3C4D5E";
+    const fleet = await startFleet(undefined, {
+      appFiles,
+      driver: {
+        knownModels: ["iPhone 15"],
+        physicalDevices: [
+          { class: "phone", ids: [phoneId], model: "iPhone 15", osVersion: "18.4" },
+        ],
+        platform: "ios",
+      },
+    });
+    fleet.driver.setPhysicalPresence(phoneId, true);
+    await fleet.worker.worker.dispatch(
+      "device.add",
+      { id: phoneId, platform: "ios" },
+      relayAdminSession,
+    );
+    const { secret, token } = await fleet.gateway.dispatch(
+      "token.create",
+      { label: "phone-holder", role: "agent" },
+      relayAdminSession,
+    );
+    // why: the gateway learns the worker's enrolled devices from its next report, so the first requests can still find no physical match.
+    let granted: Awaited<ReturnType<typeof fleet.gateway.dispatch<"lease.request">>> | undefined;
+    await poll(async () => {
+      granted = await fleet.gateway.dispatch(
+        "lease.request",
+        { model: "iPhone 15", noWait: true, physical: true, platform: "ios" },
+        agent({ principal: token.id }),
+      );
+      return granted !== undefined;
+    }, 15_000).toBe(true);
+    const lease = granted as NonNullable<typeof granted>;
+    const callPhone = (path: string, init: RequestInit) =>
+      fetch(`http://127.0.0.1:${String(fleet.port)}/v1/leases/${lease.lease.id}/files${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${secret}` },
+      });
+    await callPhone("/fixtures/folder", folder);
+    const phoneAnswer = await callPhone("/fixtures/push", { body: push, method: "POST" });
+
+    expect(lease.device.physical).toBe(true);
+    expect(bareAnswer.status).toBe(409);
+    expect(await bareAnswer.json()).toEqual(unsupported);
+    expect(phoneAnswer.status).toBe(409);
+    expect(await phoneAnswer.json()).toEqual(unsupported);
+    expect(appFiles.writes).toEqual([]);
   }, 60_000);
 
   it("through a gateway, the get of a folder streams the worker's tar of it, and a name the worker does not hold answers its UNKNOWN_FILE", async () => {

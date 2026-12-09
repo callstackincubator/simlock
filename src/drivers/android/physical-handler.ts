@@ -145,12 +145,14 @@ export class AndroidPhysicalHandler {
     device: PhysicalDriverDevice,
     args: readonly string[],
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<ProcessResult> {
     const answer = await this.#gate.check();
     if (!answer.open) throw new Error(answer.message);
     return await this.#processRunner.run(this.#adb, ["-P", PORT, "-s", device.deviceId, ...args], {
       env: this.#env,
       timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
     });
   }
 

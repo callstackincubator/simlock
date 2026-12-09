@@ -40,7 +40,8 @@ import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
-import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
+import { appFilesRefusal } from "./app-files-refusal.js";
+import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
 import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
@@ -378,7 +379,32 @@ export async function composeWorker(
     tokens: auth.tokens,
     role: "worker",
   });
+  const deviceOfGrant = (leaseId: string) => {
+    const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
+    return registry.snapshot.devices.find((candidate) => candidate.id === lease?.deviceId);
+  };
   const leaseFiles = createLeaseFiles({
+    appFiles: {
+      supports: (grant) => {
+        const device = deviceOfGrant(grant.id);
+        return (
+          device !== undefined && catalog.supportsAppFiles(grant.platform, toDriverDevice(device))
+        );
+      },
+      write: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.writeAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error);
+        }
+      },
+    },
     archive: new NodeTreeArchive(filesystem),
     clock,
     dataDirectory,

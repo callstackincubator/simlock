@@ -1,10 +1,29 @@
-import { lstat, mkdtemp, readdir, readlink, realpath, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { tarOf, type TarFixtureEntry } from "../src/test-support/tar.js";
 import { ANDROID, DEVICE_READY_MS, IOS, withHttpDaemon } from "./helpers/index.js";
+
+// why: a folder the push tests send into the app; `files/` is the folder an Android app owns, so a push to `.` must land its entry there.
+async function writePayload(root: string): Promise<string> {
+  const payload = join(root, "payload");
+  await mkdir(join(payload, "files"), { recursive: true });
+  await writeFile(join(payload, "hello.txt"), "hello from a push");
+  await writeFile(join(payload, "files", "inner.txt"), "inner from a push");
+  return payload;
+}
 
 describe.skipIf(process.platform !== "darwin")(
   "the CLI against a worker's HTTP address (real simulator)",
@@ -188,6 +207,71 @@ describe.skipIf(process.platform !== "darwin")(
         }
       },
     );
+    it(
+      "files push of a stored folder into the installed app writes it into the simulator's data container, where a read finds each file",
+      { timeout: 600_000 },
+      async () => {
+        const { env, port } = await withHttpDaemon((httpPort) => ({
+          configOverrides: { http: { enabled: true, host: "127.0.0.1", port: httpPort } },
+          driver: "real",
+        }));
+        const clientHome = await mkdtemp(join(tmpdir(), "simlock-remote-push-"));
+        try {
+          const created = await env.cli(["token", "create", "--role", "agent"]);
+          expect(created.code, created.stderr).toBe(0);
+          const remote = {
+            env: {
+              SIMLOCK_AGENT_ID: "remote-push",
+              SIMLOCK_HOME: clientHome,
+              SIMLOCK_TOKEN: (created.json as { secret: string }).secret,
+              SIMLOCK_URL: `http://127.0.0.1:${String(port)}`,
+            },
+          };
+          const lease = await env.cli(["lease", "--platform", "ios", "--detach"], {
+            ...remote,
+            timeout: DEVICE_READY_MS,
+          });
+          expect(lease.code, `lease failed: ${lease.stdout} ${lease.stderr}`).toBe(0);
+          const { device, lease: held } = lease.json as {
+            device: { driverDeviceId: string };
+            lease: { id: string };
+          };
+
+          const put = await env.cli(["files", "put", IOS.app], { ...remote, timeout: 120_000 });
+          expect(put.code, `files put failed: ${put.stdout} ${put.stderr}`).toBe(0);
+          const install = await env.cli(["simctl", "install", "AppductPlayground.app"], {
+            ...remote,
+            timeout: 120_000,
+          });
+          expect(install.code, `simctl install failed: ${install.stderr}`).toBe(0);
+
+          const payload = await writePayload(clientHome);
+          const stored = await env.cli(["files", "put", payload], { ...remote, timeout: 120_000 });
+          expect(stored.code, `files put failed: ${stored.stdout} ${stored.stderr}`).toBe(0);
+          const pushed = await env.cli(
+            ["files", "push", "payload", "--app", IOS.bundleId, "--to", "Documents"],
+            { ...remote, timeout: 120_000 },
+          );
+          expect(pushed.code, `files push failed: ${pushed.stdout} ${pushed.stderr}`).toBe(0);
+
+          const container = await env.cli(
+            ["simctl", "get_app_container", device.driverDeviceId, IOS.bundleId, "data"],
+            { ...remote, timeout: 60_000 },
+          );
+          expect(container.code, `get_app_container failed: ${container.stderr}`).toBe(0);
+          const documents = join(container.stdout.trim(), "Documents");
+          expect(await readFile(join(documents, "hello.txt"), "utf8")).toBe("hello from a push");
+          expect(await readFile(join(documents, "files", "inner.txt"), "utf8")).toBe(
+            "inner from a push",
+          );
+
+          const released = await env.cli(["release", held.id], remote);
+          expect(released.code, released.stderr).toBe(0);
+        } finally {
+          await rm(clientHome, { force: true, recursive: true });
+        }
+      },
+    );
   },
 );
 
@@ -235,6 +319,77 @@ describe(
             timeout: 60_000,
           });
           expect(packages.stdout).toContain(`package:${ANDROID.bundleId}`);
+
+          const released = await env.cli(["release", leaseId], remote);
+          expect(released.code, released.stderr).toBe(0);
+        } finally {
+          await rm(clientHome, { force: true, recursive: true });
+        }
+      },
+    );
+    it(
+      "files push of a stored folder with files/ in it to . twice leaves each file readable through run-as, and the app folder and files keep the modes they had",
+      { timeout: 600_000 },
+      async () => {
+        const { env, port } = await withHttpDaemon((httpPort) => ({
+          configOverrides: { http: { enabled: true, host: "127.0.0.1", port: httpPort } },
+          driver: "real",
+        }));
+        const clientHome = await mkdtemp(join(tmpdir(), "simlock-remote-push-"));
+        try {
+          const created = await env.cli(["token", "create", "--role", "agent"]);
+          expect(created.code, created.stderr).toBe(0);
+          const remote = {
+            env: {
+              SIMLOCK_AGENT_ID: "remote-push",
+              SIMLOCK_HOME: clientHome,
+              SIMLOCK_TOKEN: (created.json as { secret: string }).secret,
+              SIMLOCK_URL: `http://127.0.0.1:${String(port)}`,
+            },
+          };
+          const lease = await env.cli(["lease", "--platform", "android", "--detach"], {
+            ...remote,
+            timeout: DEVICE_READY_MS,
+          });
+          expect(lease.code, `lease failed: ${lease.stdout} ${lease.stderr}`).toBe(0);
+          const leaseId = (lease.json as { lease: { id: string } }).lease.id;
+
+          const put = await env.cli(["files", "put", ANDROID.app], { ...remote, timeout: 120_000 });
+          expect(put.code, `files put failed: ${put.stdout} ${put.stderr}`).toBe(0);
+          const install = await env.cli(["adb", "install", "AppductPlayground.apk"], {
+            ...remote,
+            timeout: 120_000,
+          });
+          expect(install.code, `adb install failed: ${install.stdout} ${install.stderr}`).toBe(0);
+
+          const asApp = async (...command: string[]): Promise<string> => {
+            const ran = await env.cli(["adb", "shell", "run-as", ANDROID.bundleId, ...command], {
+              ...remote,
+              timeout: 60_000,
+            });
+            expect(
+              ran.code,
+              `run-as ${command.join(" ")} failed: ${ran.stdout} ${ran.stderr}`,
+            ).toBe(0);
+            return ran.stdout.trim();
+          };
+          await asApp("mkdir", "-p", "files");
+          const modes = async (): Promise<string> => await asApp("stat", "-c", "%a", ".", "files");
+          const before = await modes();
+
+          const payload = await writePayload(clientHome);
+          const stored = await env.cli(["files", "put", payload], { ...remote, timeout: 120_000 });
+          expect(stored.code, `files put failed: ${stored.stdout} ${stored.stderr}`).toBe(0);
+          for (const round of [1, 2]) {
+            const pushed = await env.cli(
+              ["files", "push", "payload", "--app", ANDROID.bundleId, "--to", "."],
+              { ...remote, timeout: 120_000 },
+            );
+            expect(pushed.code, `push ${String(round)}: ${pushed.stdout} ${pushed.stderr}`).toBe(0);
+            expect(await asApp("cat", "hello.txt")).toBe("hello from a push");
+            expect(await asApp("cat", "files/inner.txt")).toBe("inner from a push");
+          }
+          expect(await modes()).toBe(before);
 
           const released = await env.cli(["release", leaseId], remote);
           expect(released.code, released.stderr).toBe(0);

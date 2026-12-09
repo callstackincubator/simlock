@@ -17,12 +17,15 @@ import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
 
 const SILENCE_LIMIT_MS = 60_000;
+// why: a worker answers a push or pull after 300 s at most, and a gateway's relay waits 330 s for it (ADR 0100), so the answer is the only thing a push waits for.
+const PUSH_WAIT_MS = 360_000;
 
 type Environment = CommandContext["environment"];
 
 const FILES_USAGE =
   "Usage: simlock files put <file-or-folder> [--name <name>] [--lease <id>]\n" +
   "       simlock files get <name> [-o <file-or-folder>] [--lease <id>]\n" +
+  "       simlock files push <name> --app <id> --to <dir> [--lease <id>]\n" +
   "       simlock files list [--lease <id>]\n" +
   "       simlock files rm <name> [--lease <id>]\n";
 
@@ -41,6 +44,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { command, flagArgs } = parsed;
   if (command === "put") return runPut(flagArgs, context);
   if (command === "get") return runGet(flagArgs, context);
+  if (command === "push") return runPush(flagArgs, context);
   if (command === "list") return runList(flagArgs, context);
   if (command === "rm") return runRemove(flagArgs, context);
   throw new UsageError(withHelpHint(`Unknown files command: ${String(command)}`));
@@ -147,13 +151,14 @@ async function transfer<T>(
   environment: Environment,
   folder: Folder,
   work: (active: Transfer) => Promise<T>,
+  silenceLimitMs = SILENCE_LIMIT_MS,
 ): Promise<T> {
   const controller = new AbortController();
   let silent = false;
   let timer: TimerHandle | undefined;
   const restart = (): void => {
     if (timer !== undefined) environment.clock.cancel(timer);
-    timer = environment.clock.setTimer(SILENCE_LIMIT_MS, () => {
+    timer = environment.clock.setTimer(silenceLimitMs, () => {
       silent = true;
       controller.abort();
     });
@@ -182,7 +187,7 @@ async function transfer<T>(
     throw unreachable(
       folder.origin,
       silent
-        ? `No byte moved for ${String(SILENCE_LIMIT_MS / 1000)} s with ${folder.origin}`
+        ? `No byte moved for ${String(silenceLimitMs / 1000)} s with ${folder.origin}`
         : `No answer from ${folder.origin}`,
     );
   } finally {
@@ -379,6 +384,44 @@ async function getFolder(
     throw error;
   }
   return 0;
+}
+
+async function runPush(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment } = context;
+  const values = filesArgs(argv, environment, { app: { type: "string" }, to: { type: "string" } });
+  if (values.help) return 0;
+  const name = requiredPositional(values.positionals, "a name in the lease's folder");
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold`);
+  }
+  if (typeof values.app !== "string") throw new UsageError(withHelpHint("Expected --app <id>"));
+  if (typeof values.to !== "string") throw new UsageError(withHelpHint("Expected --to <dir>"));
+  await farmOf(environment);
+  const folder = await folderOf(context, values.lease);
+  const body = new TextEncoder().encode(JSON.stringify({ app: values.app, to: values.to }));
+  return transfer(
+    environment,
+    folder,
+    async (active) => {
+      const answered = await send(environment, folder, active, {
+        body: new Response(body).body as ReadableStream<Uint8Array>,
+        contentLength: body.byteLength,
+        contentType: "application/json",
+        method: "POST",
+        url: `${fileRoute(folder, name)}/push`,
+      });
+      const reply = JSON.parse(await new Response(answered.body).text()) as {
+        app: string;
+        name: string;
+        to: string;
+      };
+      environment.stdout.write(
+        `${JSON.stringify({ lease: folder.leaseId, name: reply.name, app: reply.app, to: reply.to })}\n`,
+      );
+      return 0;
+    },
+    PUSH_WAIT_MS,
+  );
 }
 
 async function runList(argv: readonly string[], context: CommandContext): Promise<number> {

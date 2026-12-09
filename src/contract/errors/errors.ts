@@ -163,6 +163,12 @@ export interface ErrorDetailsMap {
   NOT_A_FILE: { readonly name: string };
   /** why: ADR 0100: the name holds a file, and a folder was asked for. */
   NOT_A_FOLDER: { readonly name: string };
+  /** why: ADR 0100: a push names an app the leased device does not have. */
+  UNKNOWN_APP: { readonly app: string };
+  /** why: ADR 0100: the leased device is no iOS simulator, Android emulator or Android phone. */
+  APP_FILES_UNSUPPORTED: Record<string, never>;
+  /** why: ADR 0100: the driver's copy into an app failed, or did not end in 300 s. */
+  APP_FILES_FAILED: { readonly app: string };
   /** why: ADR 0067 §6: no byte of an upload's body arrived for 330 s. */
   UPLOAD_STALLED: { readonly name: string };
   /** why: ADR 0067 §2: another request is uploading the same file name. */
@@ -264,6 +270,8 @@ const CODES_WITH_DECLARED_DETAILS_BY_CODE: Record<CodeWithDeclaredDetails, true>
   UNKNOWN_FILE: true,
   NOT_A_FILE: true,
   NOT_A_FOLDER: true,
+  UNKNOWN_APP: true,
+  APP_FILES_FAILED: true,
   STDIN_FILE_FAILED: true,
   UPLOAD_STALLED: true,
   FILE_BUSY: true,
@@ -439,6 +447,14 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   UNKNOWN_FILE: { code: "UNKNOWN_FILE", kind: "domain", cliExitCode: 1, httpStatus: 404 },
   NOT_A_FILE: { code: "NOT_A_FILE", kind: "domain", cliExitCode: 1, httpStatus: 409 },
   NOT_A_FOLDER: { code: "NOT_A_FOLDER", kind: "domain", cliExitCode: 1, httpStatus: 409 },
+  UNKNOWN_APP: { code: "UNKNOWN_APP", kind: "domain", cliExitCode: 1, httpStatus: 404 },
+  APP_FILES_UNSUPPORTED: {
+    code: "APP_FILES_UNSUPPORTED",
+    kind: "domain",
+    cliExitCode: 1,
+    httpStatus: 409,
+  },
+  APP_FILES_FAILED: { code: "APP_FILES_FAILED", kind: "domain", cliExitCode: 1, httpStatus: 502 },
   STDIN_FILE_FAILED: { code: "STDIN_FILE_FAILED", kind: "domain", cliExitCode: 1, httpStatus: 500 },
   UPLOAD_STALLED: { code: "UPLOAD_STALLED", kind: "domain", cliExitCode: 1, httpStatus: 408 },
   FILE_BUSY: { code: "FILE_BUSY", kind: "domain", cliExitCode: 1, httpStatus: 409 },

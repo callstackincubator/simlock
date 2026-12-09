@@ -28,6 +28,8 @@ describe("NodeHttpStreamClient", () => {
       authorization: string | undefined;
       length: string | undefined;
       body: string;
+      method: string | undefined;
+      type: string | undefined;
     }[] = [];
     const base = await serve((request, response) => {
       const chunks: Buffer[] = [];
@@ -37,6 +39,8 @@ describe("NodeHttpStreamClient", () => {
           authorization: request.headers.authorization,
           body: Buffer.concat(chunks).toString("utf8"),
           length: request.headers["content-length"],
+          method: request.method,
+          type: request.headers["content-type"],
         });
         if (request.url === "/hang") return;
         response.writeHead(request.url === "/refused" ? 413 : 201).end("answer-bytes");
@@ -59,7 +63,20 @@ describe("NodeHttpStreamClient", () => {
       authorization: "Bearer sk_token",
       body: "file-bytes",
       length: "10",
+      method: "PUT",
+      type: undefined,
     });
+
+    await client.request({
+      body: new Response("{}").body as ReadableStream<Uint8Array>,
+      contentLength: 2,
+      contentType: "application/json",
+      method: "POST",
+      signal: new AbortController().signal,
+      token: "sk_token",
+      url: `${base}/posted`,
+    });
+    expect(received.at(-1)).toMatchObject({ body: "{}", method: "POST", type: "application/json" });
 
     const refused = await client.request({
       method: "GET",

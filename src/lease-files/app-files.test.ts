@@ -1,0 +1,460 @@
+import { basename } from "node:path";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { promiseState } from "../test-support/promise-state.js";
+import { tarOf } from "../test-support/tar.js";
+import { createLeaseFiles, LeaseFilesError, type LeaseAppFiles } from "./index.js";
+
+const identity = {
+  ambient: false,
+  name: "agent",
+  principal: "agent-1",
+  role: "agent",
+  via: "token",
+} as const;
+const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
+const lease = { deviceId: "dev-1", id: "ci" };
+
+interface Handed {
+  readonly app: string;
+  readonly to: string;
+  readonly archive: string;
+  readonly mode: number | undefined;
+  readonly tree: MemoryFilesystem;
+}
+
+interface RigOptions {
+  readonly appFiles?: false | { readonly supports: boolean };
+  readonly clock?: FakeClock;
+  readonly filesystem?: MemoryFilesystem;
+  readonly threshold?: number;
+  /** why: what the driver does once it holds the archive: wait, or refuse. */
+  readonly driver?: (signal: AbortSignal) => Promise<void>;
+}
+
+class SwitchableDiskFilesystem extends MemoryFilesystem {
+  free = Number.MAX_SAFE_INTEGER;
+  override diskFree(): Promise<number> {
+    return Promise.resolve(this.free);
+  }
+}
+
+// why: a file that a command shortens after the folder was listed is a fault the in-memory filesystem cannot make.
+class ShrinkingFilesystem extends MemoryFilesystem {
+  override async openFile(path: string) {
+    const file = await super.openFile(path);
+    return basename(path) === "shrinking.bin" ? { ...file, size: file.size + 5 } : file;
+  }
+}
+
+function rig(options: RigOptions = {}) {
+  const filesystem = options.filesystem ?? new MemoryFilesystem();
+  const clock = options.clock ?? new FakeClock(1_000);
+  const handed: Handed[] = [];
+  // why: the archive is read while the driver holds it, because it is removed once the push ends.
+  const appFiles: LeaseAppFiles = {
+    supports: () =>
+      options.appFiles === undefined
+        ? true
+        : options.appFiles !== false && options.appFiles.supports,
+    write: async (_grant, request, signal) => {
+      const file = await filesystem.openFile(request.archive);
+      const tree = new MemoryFilesystem();
+      await tree.mkdirp("/out");
+      await new NodeTreeArchive(tree).unpack("/out", file.read(), { links: "refuse", strip: 0 });
+      await file.close();
+      handed.push({ ...request, mode: (await filesystem.stat(request.archive)).mode, tree });
+      await options.driver?.(signal);
+    },
+  };
+  const files = createLeaseFiles({
+    ...(options.appFiles === false ? {} : { appFiles }),
+    archive: new NodeTreeArchive(filesystem),
+    clock,
+    dataDirectory: "/data",
+    diskPressureThreshold: () => options.threshold ?? 0,
+    filesystem,
+    findGrant: (id) => ({ ...grant, id }),
+    idGenerator: { generate: () => "fixed" },
+    logger: new NoopLogger(),
+  });
+  const putFolder = (name: string, body: BodyInit) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}/folder`, { body, method: "PUT" }),
+      identity,
+      lease,
+      name,
+      "folder",
+    );
+  const push = (name: string, body: unknown, signal?: AbortSignal) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}/push`, {
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+        ...(signal === undefined ? {} : { signal }),
+      }),
+      identity,
+      lease,
+      name,
+      "push",
+    );
+  const putFile = (name: string, body: string) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}`, { body, method: "PUT" }),
+      identity,
+      lease,
+      name,
+      "file",
+    );
+  const left = async () =>
+    (await filesystem.readdir(await files.folderOf(grant))).filter((entry) =>
+      entry.startsWith(".upload-"),
+    );
+  return { clock, files, filesystem, handed, left, push, putFile, putFolder };
+}
+
+describe("a push from a lease's files", () => {
+  it("hands the driver an archive of the stored folder's contents, answers 200 with the name, app and path, and leaves no archive", async () => {
+    const { files, filesystem, handed, push, putFolder } = rig();
+    await putFolder(
+      "fixtures",
+      tarOf([
+        { content: "A", name: "a.txt" },
+        { content: "B", name: "sub/b.txt" },
+      ]),
+    );
+
+    const answer = await push("fixtures", { app: "com.acme.app", to: "Documents" });
+
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ app: "com.acme.app", name: "fixtures", to: "Documents" });
+    expect(handed).toHaveLength(1);
+    expect(handed[0]?.app).toBe("com.acme.app");
+    expect(handed[0]?.to).toBe("Documents");
+    expect(handed[0]?.mode).toBe(0o600);
+    expect((await handed[0]?.tree.readdir("/out"))?.sort()).toEqual(["a.txt", "sub"]);
+    expect(await handed[0]?.tree.readFile("/out/a.txt")).toBe("A");
+    expect(await handed[0]?.tree.readFile("/out/sub/b.txt")).toBe("B");
+    const folder = await files.folderOf(grant);
+    expect(
+      (await filesystem.readdir(folder)).filter((entry) => entry.startsWith(".upload-")),
+    ).toEqual([]);
+  });
+});
+
+describe("a push's refusals", () => {
+  it("answers each bad input before the driver is called, accepts a body, a path and an app id at their bounds, and answers a path with a trailing slash as the path without it", async () => {
+    const { filesystem, files, handed, push, putFolder } = rig();
+    await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
+
+    const padded = (length: number) => '{"app":"a","to":"d"}'.padEnd(length);
+    for (const [body, echoed] of [
+      [{ app: "com.acme.app", to: "Documents/" }, "Documents"],
+      [{ app: "com.acme.app", to: "." }, "."],
+      [{ app: "com.acme.app", to: "it's/ä" }, "it's/ä"],
+      [{ app: "com.acme.app", to: "d".repeat(1024) }, "d".repeat(1024)],
+      [{ app: "a".repeat(255), to: "d" }, "d"],
+      [padded(16 * 1024), "d"],
+    ] as const) {
+      const accepted = await push("fixtures", body);
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toMatchObject({ name: "fixtures", to: echoed });
+    }
+    const acceptedCalls = handed.length;
+    expect(acceptedCalls).toBe(6);
+
+    const pathRefusal = (to: string) => `${to} is not a path inside the app's container`;
+    const bodyRefusal = "The body must be JSON with app and to";
+    const refused: readonly [string, unknown, number, string, string][] = [
+      ["absolute path", { app: "a", to: "/tmp/x" }, 400, "BAD_REQUEST", pathRefusal("/tmp/x")],
+      ["parent step", { app: "a", to: "../x" }, 400, "BAD_REQUEST", pathRefusal("../x")],
+      ["inner parent step", { app: "a", to: "a/../b" }, 400, "BAD_REQUEST", pathRefusal("a/../b")],
+      [
+        "inner current-folder step",
+        { app: "a", to: "a/./b" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("a/./b"),
+      ],
+      [
+        "leading current-folder step",
+        { app: "a", to: "./a" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("./a"),
+      ],
+      ["empty step", { app: "a", to: "a//b" }, 400, "BAD_REQUEST", pathRefusal("a//b")],
+      ["empty path", { app: "a", to: "" }, 400, "BAD_REQUEST", pathRefusal("")],
+      ["control character", { app: "a", to: "a\nb" }, 400, "BAD_REQUEST", pathRefusal("a\nb")],
+      [
+        "C1 control character",
+        { app: "a", to: "a\u0085b" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("a\u0085b"),
+      ],
+      [
+        "path over 1024 characters",
+        { app: "a", to: "d".repeat(1025) },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("d".repeat(1025)),
+      ],
+      [
+        "app with a space",
+        { app: "my app", to: "d" },
+        400,
+        "BAD_REQUEST",
+        "my app is not an app id",
+      ],
+      [
+        "app starting with a dash",
+        { app: "-x", to: "d" },
+        400,
+        "BAD_REQUEST",
+        "-x is not an app id",
+      ],
+      [
+        "app over 255 characters",
+        { app: "a".repeat(256), to: "d" },
+        400,
+        "BAD_REQUEST",
+        `${"a".repeat(256)} is not an app id`,
+      ],
+      ["body that is no JSON", "not json", 400, "BAD_REQUEST", bodyRefusal],
+      ["body that is null", "null", 400, "BAD_REQUEST", bodyRefusal],
+      ["body one byte over 16 KiB", padded(16 * 1024 + 1), 400, "BAD_REQUEST", bodyRefusal],
+      ["body without to", { app: "a" }, 400, "BAD_REQUEST", bodyRefusal],
+      ["body with a number for app", { app: 1, to: "d" }, 400, "BAD_REQUEST", bodyRefusal],
+      [
+        "body over 16 KiB",
+        { app: "a", extra: "x".repeat(16 * 1024), to: "d" },
+        400,
+        "BAD_REQUEST",
+        bodyRefusal,
+      ],
+    ];
+    for (const [title, body, status, code, message] of refused) {
+      const answer = await push("fixtures", body);
+      expect([title, answer.status, await answer.json()]).toEqual([
+        title,
+        status,
+        { error: { code, message } },
+      ]);
+    }
+    expect(handed).toHaveLength(acceptedCalls);
+
+    const unknown = await push("nope", { app: "a", to: "d" });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: { code: "UNKNOWN_FILE", message: "No file nope in this lease", name: "nope" },
+    });
+    expect((await filesystem.readdir(await files.folderOf(grant))).sort()).toEqual(["fixtures"]);
+  });
+
+  it("answers APP_FILES_UNSUPPORTED when the worker has no copy into apps or the device cannot take one", async () => {
+    for (const appFiles of [false, { supports: false }] as const) {
+      const { handed, push, putFolder } = rig({ appFiles });
+      await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
+      const answer = await push("fixtures", { app: "a", to: "d" });
+      expect(answer.status).toBe(409);
+      expect(await answer.json()).toEqual({
+        error: {
+          code: "APP_FILES_UNSUPPORTED",
+          message: "App files need an iOS simulator, an Android emulator or an Android phone",
+        },
+      });
+      expect(handed).toEqual([]);
+    }
+  });
+});
+
+describe("a push's archive", () => {
+  it("is a file under its own name, a folder's contents with an empty folder as itself, and nothing for an empty folder or a link that leads out", async () => {
+    const { files, filesystem, handed, push, putFile, putFolder } = rig();
+    await putFile("seed.db", "DB");
+    await putFolder("empty", tarOf([]));
+    await putFolder(
+      "mixed",
+      tarOf([
+        { content: "A", name: "a.txt" },
+        { name: "hollow", type: "directory" },
+      ]),
+    );
+    await filesystem.symlink("/etc", `${await files.folderOf(grant)}/mixed/escape`);
+
+    for (const name of ["seed.db", "empty", "mixed"]) {
+      expect((await push(name, { app: "a", to: "d" })).status).toBe(200);
+    }
+
+    const [file, empty, mixed] = handed;
+    expect(await file?.tree.readdir("/out")).toEqual(["seed.db"]);
+    expect(await file?.tree.readFile("/out/seed.db")).toBe("DB");
+    expect(await empty?.tree.readdir("/out")).toEqual([]);
+    expect((await mixed?.tree.readdir("/out"))?.sort()).toEqual(["a.txt", "hollow"]);
+    expect(await mixed?.tree.readdir("/out/hollow")).toEqual([]);
+  });
+
+  it("is refused as APP_FILES_FAILED for a file that shrinks while it is archived and as INSUFFICIENT_DISK_SPACE for a short disk, and is removed after these and after the driver's refusal", async () => {
+    const shrinking = rig({ filesystem: new ShrinkingFilesystem() });
+    await shrinking.putFile("shrinking.bin", "bytes");
+    const shrunk = await shrinking.push("shrinking.bin", { app: "com.acme.app", to: "d" });
+    expect(shrunk.status).toBe(502);
+    expect(await shrunk.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app failed: shrinking.bin changed while it was read",
+      },
+    });
+    expect(shrinking.handed).toEqual([]);
+    expect(await shrinking.left()).toEqual([]);
+
+    const disk = new SwitchableDiskFilesystem();
+    const low = rig({ filesystem: disk, threshold: 1_000 });
+    await low.putFile("seed.db", "DB");
+    const accepted = await low.push("seed.db", { app: "a", to: "d" });
+    expect(accepted.status).toBe(200);
+    disk.free = 999;
+    const short = await low.push("seed.db", { app: "a", to: "d" });
+    expect(short.status).toBe(422);
+    expect(await short.json()).toMatchObject({ error: { code: "INSUFFICIENT_DISK_SPACE" } });
+    expect(low.handed).toHaveLength(1);
+    expect(await low.left()).toEqual([]);
+
+    const refusing = rig({
+      driver: () =>
+        Promise.reject(
+          new LeaseFilesError(
+            "UNKNOWN_APP",
+            "com.acme.nope is not installed on the leased device",
+            {
+              app: "com.acme.nope",
+            },
+          ),
+        ),
+    });
+    await refusing.putFile("seed.db", "DB");
+    const unknown = await refusing.push("seed.db", { app: "com.acme.nope", to: "d" });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: {
+        app: "com.acme.nope",
+        code: "UNKNOWN_APP",
+        message: "com.acme.nope is not installed on the leased device",
+      },
+    });
+    expect(refusing.handed).toHaveLength(1);
+    expect(await refusing.left()).toEqual([]);
+  });
+});
+
+// why: a driver that holds the archive until the test lets it go, and that ends at once when its signal is aborted only if `obeys`.
+function heldDriver(obeys: boolean, failsAfterRelease = false) {
+  const seen: { signal?: AbortSignal } = {};
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    driver: (signal: AbortSignal) => {
+      seen.signal = signal;
+      if (obeys) {
+        signal.addEventListener("abort", () => release());
+      }
+      return gate.then(() => {
+        if (obeys && signal.aborted) throw signal.reason;
+        if (failsAfterRelease) throw new Error("the copy failed after the answer");
+      });
+    },
+    release: () => release(),
+    seen,
+  };
+}
+
+const ENDED = {
+  deviceId: "dev-1",
+  grantedAt: 1,
+  leaseId: "ci",
+  ownerId: "agent-1",
+  platform: "ios",
+  reason: "explicit",
+} as const;
+
+describe("a push's lifetime", () => {
+  it("answers after 300 s though the driver has not returned, runs on when the caller goes away, and ends with the lease, which waits for a driver that does not stop", async () => {
+    const slow = heldDriver(false, true);
+    const timing = rig({ driver: slow.driver });
+    await timing.putFile("seed.db", "DB");
+    const timed = timing.push("seed.db", { app: "com.acme.app", to: "d" });
+    const timedState = promiseState(timed);
+    await vi.waitFor(() => expect(timing.handed).toHaveLength(1));
+    timing.clock.advance(299_999);
+    await vi.waitFor(() => expect(slow.seen.signal?.aborted).toBe(false));
+    expect(timedState.state).toBe("pending");
+    timing.clock.advance(1);
+    await vi.waitFor(() => expect(timedState.state).toBe("fulfilled"));
+    const late = await timed;
+    expect(late.status).toBe(502);
+    expect(await late.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app did not finish in 300 s",
+      },
+    });
+    expect(slow.seen.signal?.aborted).toBe(true);
+    expect(await timing.left()).toEqual([".upload-fixed.tar"]);
+    slow.release();
+    await vi.waitFor(async () => expect(await timing.left()).toEqual([]));
+
+    const away = heldDriver(false);
+    const leaving = rig({ driver: away.driver });
+    await leaving.putFile("seed.db", "DB");
+    const caller = new AbortController();
+    const answered = leaving.push("seed.db", { app: "a", to: "d" }, caller.signal);
+    await vi.waitFor(() => expect(leaving.handed).toHaveLength(1));
+    caller.abort();
+    expect(away.seen.signal?.aborted).toBe(false);
+    away.release();
+    expect((await answered).status).toBe(200);
+    expect(await leaving.left()).toEqual([]);
+    leaving.clock.advance(300_000);
+    expect(away.seen.signal?.aborted).toBe(false);
+
+    const ending = heldDriver(true);
+    const ended = rig({ driver: ending.driver });
+    await ended.putFile("seed.db", "DB");
+    const running = ended.push("seed.db", { app: "a", to: "d" });
+    await vi.waitFor(() => expect(ended.handed).toHaveLength(1));
+    const leaseEnd = ended.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal);
+    const runningState = promiseState(running);
+    await vi.waitFor(() => expect(runningState.state).toBe("fulfilled"));
+    const refused = await running;
+    await leaseEnd;
+    expect(ending.seen.signal?.aborted).toBe(true);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+
+    const stubborn = heldDriver(false);
+    const waiting = rig({ driver: stubborn.driver });
+    await waiting.putFile("seed.db", "DB");
+    const copying = waiting.push("seed.db", { app: "a", to: "d" });
+    await vi.waitFor(() => expect(waiting.handed).toHaveLength(1));
+    const waited = promiseState(
+      waiting.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal),
+    );
+    await vi.waitFor(() => expect(stubborn.seen.signal?.aborted).toBe(true));
+    // why: a lease end that did not wait for the copy would finish within the memory filesystem's microtasks, which one turn of the event loop drains.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(waited.state).toBe("pending");
+    stubborn.release();
+    await vi.waitFor(() => expect(waited.state).toBe("fulfilled"));
+    await copying;
+  });
+});

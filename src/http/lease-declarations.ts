@@ -480,6 +480,27 @@ export const leaseFolderPutRoute = declareRoute({
   },
 });
 
+const leasePushReplySchema = z.object({ name: z.string(), app: z.string(), to: z.string() });
+
+export const leaseFilePushRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/files/{name}/push",
+  tag: "Leases",
+  summary: "Copy a stored file or folder into an app's data container",
+  role: "agent",
+  notes:
+    'The body is JSON, at most 16 KiB: `{ "app": "<app id>", "to": "<path in the container>" }`. `to` is relative to the app\'s data container, `.` for the container itself; a folder\'s contents go into `to`, a file goes into `to` under its name, and a file already there is replaced. Works on an iOS simulator, an Android emulator and an Android phone with a debuggable app. Answers after 300 s at most; stop the app before a push.',
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leasePushReplySchema,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE", "UNKNOWN_APP"],
+    409: ["APP_FILES_UNSUPPORTED"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    502: ["APP_FILES_FAILED"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
 export const leaseFolderGetRoute = declareRoute({
   method: "get",
   path: "/v1/leases/{id}/files/{name}/folder",
@@ -552,6 +573,7 @@ export const LEASE_ROUTES = [
   leaseFilePutRoute,
   leaseFolderGetRoute,
   leaseFolderPutRoute,
+  leaseFilePushRoute,
   leaseFileGetRoute,
   leaseFileDeleteRoute,
   leaseFileListRoute,

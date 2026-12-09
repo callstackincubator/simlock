@@ -10,6 +10,10 @@ import { errorMessage } from "../../shared/error-message/index.js";
 export interface UnpackOptions {
   readonly links: "refuse" | "skip";
   readonly strip: 0 | 1;
+  /** why: a copy into an app's data replaces a file of the same name, as `tar -x` does; the default refuses it. */
+  readonly replace?: boolean;
+  /** why: a caller that stops waiting ends the unpack with the signal's reason, in the middle of an entry too. */
+  readonly signal?: AbortSignal;
 }
 
 export interface PackOptions {
@@ -349,11 +353,18 @@ export class NodeTreeArchive implements TreeArchive {
       extractor.destroy(error);
     });
     source.pipe(extractor);
+    const { signal } = options;
+    // why: destroying the source ends the entry being written and the parser with the same error, which the catch below passes on as the caller's own.
+    const stop = () => source.destroy(signal?.reason as Error);
+    if (signal?.aborted === true) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
     try {
       return await this.#writeEntries(root, extractor, parsing, options);
     } catch (error: unknown) {
       if (error === bodyError || !parsing.has(error)) throw error;
       throw new TreeFormatError(errorMessage(error));
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
   }
 
@@ -367,18 +378,26 @@ export class NodeTreeArchive implements TreeArchive {
     const counted = { entries: 0 };
     // why: links are made after every file and folder, so none is ever written through.
     const links: PendingLink[] = [];
+    const checked = new Set<string>();
     for await (const entry of extractor) {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
       countEntry(counted, entry.header.name);
-      size += await withinVolumeLimit(entry.header.name, () => this.#place(root, entry, links));
+      size += await withinVolumeLimit(entry.header.name, () =>
+        this.#place(root, entry, { checked, links, replace: options.replace === true }),
+      );
     }
     for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
     return { size };
   }
 
   // why: one entry of the tar becomes a file, a folder or a link waiting for the end; the bytes it wrote are answered.
-  async #place(root: string, entry: Entry, links: PendingLink[]): Promise<number> {
+  async #place(
+    root: string,
+    entry: Entry,
+    state: { checked: Set<string>; links: PendingLink[]; replace: boolean },
+  ): Promise<number> {
+    const { replace } = state;
     const relative = entry.header.name.replace(/^(\.\/)+/, "");
     // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
     if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
@@ -386,8 +405,9 @@ export class NodeTreeArchive implements TreeArchive {
       return 0;
     }
     const path = join(root, relative);
+    await this.#requireNoLinkAbove(root, relative, entry.header.name, state.checked);
     if (entry.header.type === "symlink") {
-      await this.#queueLink(entry, path, relative, links);
+      await this.#queueLink(entry, path, relative, state);
       return 0;
     }
     if (entry.header.type === "directory") {
@@ -396,18 +416,50 @@ export class NodeTreeArchive implements TreeArchive {
       return 0;
     }
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+    if (replace) await this.#removeFile(path);
     const executable = ((entry.header.mode ?? 0) & EXECUTABLE) !== 0;
     return this.#filesystem.writeFileStream(path, bodyOf(entry), {
       mode: executable ? 0o755 : 0o644,
     });
   }
 
+  // why: a link that was in the folder before the unpack would carry a write below it out of the folder, so none of the folders above an entry may be one; a folder this unpack made is not asked twice.
+  async #requireNoLinkAbove(root: string, relative: string, name: string, checked: Set<string>) {
+    let current = root;
+    for (const segment of dirname(relative) === "." ? [] : dirname(relative).split(/[\\/]/)) {
+      current = join(current, segment);
+      if (checked.has(current)) continue;
+      const found = await this.#filesystem.lstat(current).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (found === undefined) return;
+      if (found.kind === "symlink") throw new TreeEntryError(name, "lies below a link");
+      checked.add(current);
+    }
+  }
+
+  // why: the file is removed, not opened for writing, so a link of that name is replaced and never followed out of the folder; a folder of that name stays and the write then fails.
+  async #removeFile(path: string): Promise<void> {
+    const found = await this.#filesystem.lstat(path).catch(() => undefined);
+    if (found !== undefined && (found.kind === "file" || found.kind === "symlink")) {
+      await this.#filesystem.rm(path);
+    }
+  }
+
   // why: a link waits for the end of the tar; its target is judged by its shape here, before any link exists, and its folder is made now so that a link of that folder's own name finds it taken.
-  async #queueLink(entry: Entry, path: string, relative: string, links: PendingLink[]) {
+  async #queueLink(
+    entry: Entry,
+    path: string,
+    relative: string,
+    state: { links: PendingLink[]; replace: boolean },
+  ) {
     const target = entry.header.linkname ?? "";
     if (linkLeavesFolder(target, depthOf(relative))) throw leavesFolder(entry.header.name);
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-    links.push({ name: entry.header.name, path, target });
+    // why: a copy that replaces files replaces a link of the same name too, so the same folder can be copied twice.
+    if (state.replace) await this.#removeFile(path);
+    state.links.push({ name: entry.header.name, path, target });
     entry.resume();
   }
 

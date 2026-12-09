@@ -2,9 +2,10 @@ import { join } from "node:path";
 
 import { LeaseFilesError } from "./errors.js";
 import { guardedBody } from "./guarded-body.js";
-import { DEFAULT_LIMITS } from "./limits.js";
+import { APP_FILES_TIMEOUT_MS, DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
 import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import type { TimerHandle } from "../ports/clock/index.js";
 import { TreeEntryError, TreeFormatError } from "../ports/filesystem/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -179,6 +180,81 @@ export class LeaseFolders {
     });
   }
 
+  /** why: the stored file or folder goes to the driver as a tar on the worker's disk, which is removed whatever the copy's end (ADR 0100 §3). The answer comes at 300 s even when the driver has not returned; the lease's end still waits for it. */
+  async push(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly to: string },
+  ): Promise<void> {
+    const { appFiles, clock } = this.#deps;
+    if (appFiles === undefined || !appFiles.supports(grant)) {
+      throw new LeaseFilesError(
+        "APP_FILES_UNSUPPORTED",
+        "App files need an iOS simulator, an Android emulator or an Android phone",
+        {},
+      );
+    }
+    const state = this.#stateOf(grant);
+    const running: RunningUpload = { abort: new AbortController(), received: 0 };
+    const copy = this.#track(state, grant, async () => {
+      state.uploads.add(running);
+      try {
+        await this.#copyIntoApp(grant, name, target, running.abort.signal);
+      } finally {
+        state.uploads.delete(running);
+      }
+    });
+    let timer: TimerHandle | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = clock.setTimer(APP_FILES_TIMEOUT_MS, () => {
+        const refusal = new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying into ${target.app} did not finish in ${String(APP_FILES_TIMEOUT_MS / 1000)} s`,
+          { app: target.app },
+        );
+        running.abort.abort(refusal);
+        reject(refusal);
+      });
+    });
+    try {
+      await Promise.race([copy, timedOut]);
+    } finally {
+      if (timer !== undefined) clock.cancel(timer);
+    }
+  }
+
+  async #copyIntoApp(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly to: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { appFiles, filesystem } = this.#deps;
+    const { stored, kind } = await this.#find(grant, name);
+    const folder = await this.folderOf(grant);
+    await this.#requireDisk(grant, name, folder);
+    const archive = join(folder, `.upload-${this.#deps.idGenerator.generate()}.tar`);
+    try {
+      try {
+        await filesystem.writeFileStream(
+          archive,
+          this.#deps.archive.pack(join(folder, stored), { links: "skip", top: kind === "file" }),
+          { mode: 0o600 },
+        );
+      } catch (error: unknown) {
+        if (!(error instanceof TreeEntryError)) throw error;
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying into ${target.app} failed: ${error.entry} ${error.reason}`,
+          { app: target.app },
+        );
+      }
+      await appFiles?.write(grant, { app: target.app, archive, to: target.to }, signal);
+    } finally {
+      await filesystem.rm(archive);
+    }
+  }
+
   async #find(
     grant: LeaseFilesGrant,
     name: string,
@@ -315,16 +391,8 @@ export class LeaseFolders {
     writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     const { filesystem } = this.#deps;
-    const diskPressureThreshold = this.#deps.diskPressureThreshold();
     const folder = await this.folderOf(grant);
-    const free = await filesystem.diskFree(folder);
-    if (free < diskPressureThreshold) {
-      throw new LeaseFilesError(
-        "INSUFFICIENT_DISK_SPACE",
-        `Not enough free disk space to store ${name}: the worker keeps ${gibibytes(diskPressureThreshold)} free, only ${gibibytes(free)} available`,
-        { availableBytes: free, platform: grant.platform, requiredBytes: diskPressureThreshold },
-      );
-    }
+    await this.#requireDisk(grant, name, folder);
     const stored = await this.#folderBytes(folder, name.toLowerCase());
     const upload: RunningUpload = { abort: new AbortController(), received: 0 };
     const others = () =>
@@ -369,6 +437,18 @@ export class LeaseFolders {
       throw error;
     } finally {
       state.uploads.delete(upload);
+    }
+  }
+
+  async #requireDisk(grant: LeaseFilesGrant, name: string, folder: string): Promise<void> {
+    const diskPressureThreshold = this.#deps.diskPressureThreshold();
+    const free = await this.#deps.filesystem.diskFree(folder);
+    if (free < diskPressureThreshold) {
+      throw new LeaseFilesError(
+        "INSUFFICIENT_DISK_SPACE",
+        `Not enough free disk space to store ${name}: the worker keeps ${gibibytes(diskPressureThreshold)} free, only ${gibibytes(free)} available`,
+        { availableBytes: free, platform: grant.platform, requiredBytes: diskPressureThreshold },
+      );
     }
   }
 
