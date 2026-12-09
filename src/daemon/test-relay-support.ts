@@ -336,6 +336,8 @@ export interface FleetOptions {
   readonly gateway?: Partial<StartDaemonOptions>;
   /** why: the worker's fake driver copies into an app through this. */
   readonly appFiles?: AppFiles;
+  /** why: a test serves another platform or a physical device from the worker's fake driver. */
+  readonly driver?: Partial<ConstructorParameters<typeof FakeDriver>[0]>;
 }
 
 export async function startFleet(context: FleetContext, options: FleetOptions = {}) {
@@ -394,6 +396,14 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     ...(options.appFiles === undefined ? {} : { appFiles: options.appFiles }),
   };
   if (execCommand !== undefined) allowRealProcesses();
+  const driver = new FakeDriver({
+    availableOsVersions: ["18.0"],
+    clock: new SystemClock(),
+    knownModels: ["Pixel-A"],
+    platform: "android",
+    ...driverOptions,
+    ...options.driver,
+  } as ConstructorParameters<typeof FakeDriver>[0]);
   const worker = await startWorker(
     directories,
     daemons,
@@ -408,15 +418,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
         diskPressure: { freeBytesThreshold: 0 },
         gateway: { label: "worker-a", token: secret, url: workerDials },
       },
-      drivers: [
-        new FakeDriver({
-          availableOsVersions: ["18.0"],
-          clock: new SystemClock(),
-          knownModels: ["Pixel-A"],
-          platform: "android",
-          ...driverOptions,
-        } as ConstructorParameters<typeof FakeDriver>[0]),
-      ],
+      drivers: [driver],
     },
   );
   let workerId = "";
@@ -432,7 +434,7 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     { timeout: 10_000 },
   );
   expect(relay).toBeDefined();
-  return { gateway, port, relay: relay as unknown as GatewayRelay, taps, worker, workerId };
+  return { driver, gateway, port, relay: relay as unknown as GatewayRelay, taps, worker, workerId };
 }
 
 export interface CountingProxy {
