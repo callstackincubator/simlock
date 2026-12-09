@@ -321,11 +321,11 @@ export class LeaseFolders {
         await file.close();
       }
       const [top] = await filesystem.readdir(unpacked);
-      // why: an entry that is itself a link is left out of an unpack, so nothing is there to store.
+      // why: an entry that is itself a link, a pipe or a name a tar cannot hold is left out of an unpack, so nothing is there to store.
       if (top === undefined) {
         throw new LeaseFilesError(
           "APP_FILES_FAILED",
-          `Copying out of ${target.app} failed: ${target.from} is a link, which a pull leaves out`,
+          `Copying out of ${target.app} failed: ${target.from} is not a file, a folder or a link that stays inside it, which is all a pull keeps`,
           { app: target.app },
         );
       }

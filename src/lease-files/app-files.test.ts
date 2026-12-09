@@ -566,6 +566,7 @@ describe("a pull's refusals", () => {
       Big: tarOf([{ content: "y".repeat(1000), name: "Big" }]),
       Cut: whole.subarray(0, 700),
       Linked: tarOf([{ linkname: "Small", name: "Linked", type: "symlink" }]),
+      Pipe: tarOf([{ name: "Pipe", type: "fifo" }]),
       Small: tarOf([{ content: "s", name: "Small" }]),
     };
     const limits = { fileBytes: 2_500, leaseBytes: 4_000, silenceMs: 330_000 };
@@ -602,6 +603,7 @@ describe("a pull's refusals", () => {
     const dot = await refused("dot", body("."));
     const noFrom = await refused("nofrom", { app: "com.acme.app" });
     const linked = await refused("linked", body("Linked"));
+    const piped = await refused("piped", body("Pipe"));
     const bodyRefusal = {
       error: { code: "BAD_REQUEST", message: "The body must be JSON with app and from" },
     };
@@ -668,7 +670,9 @@ describe("a pull's refusals", () => {
     ]);
     expect(linked[0]).toBe(502);
     expect(linked[1]).toMatchObject({ error: { app: "com.acme.app", code: "APP_FILES_FAILED" } });
-    expect(JSON.stringify(linked[1])).toContain("Linked is a link");
+    expect(JSON.stringify(linked[1])).toContain("Linked is not a file, a folder or a link");
+    expect(piped[0]).toBe(502);
+    expect(JSON.stringify(piped[1])).toContain("Pipe is not a file, a folder or a link");
     for (const [title, answer, expected] of badOnes) {
       expect([title, answer]).toEqual([title, [400, expected]]);
     }

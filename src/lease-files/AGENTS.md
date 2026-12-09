@@ -10,5 +10,4 @@ Does: stores a lease's uploads in a folder of the worker, serves them back (a fo
 - Names compare ignoring case: a PUT removes the other spellings, a lookup prefers the exact one, a DELETE removes all. One writer per lowercase name.
 - A lease's bytes count what is stored plus the other running uploads' received bytes, not the file a PUT replaces. The disk check runs once per upload or push, before its first byte.
 - A gateway holds no file: it puts the caller's lease id back in the worker's refusal.
-- A push or a pull goes through the driver (`appFiles`) as a tar on the worker's disk. Both answer before a gateway's relay gives up; `end` aborts the driver and waits for it.
 - `end` marks the lease ended, aborts its running uploads, waits for them and removes the folder; work finishing after it removes its own. Startup `sweep` removes every dead lease's folder and the upload files of the rest.
