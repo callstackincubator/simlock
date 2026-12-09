@@ -185,7 +185,14 @@ export class LeaseFolders {
     name: string,
     target: { readonly app: string; readonly to: string },
   ): Promise<void> {
-    const { filesystem } = this.#deps;
+    const { appFiles, filesystem } = this.#deps;
+    if (appFiles === undefined || !appFiles.supports(grant)) {
+      throw new LeaseFilesError(
+        "APP_FILES_UNSUPPORTED",
+        "App files need an iOS simulator, an Android emulator or an Android phone",
+        {},
+      );
+    }
     const { stored, kind } = await this.#find(grant, name);
     const folder = await this.folderOf(grant);
     const archive = join(folder, `.upload-${this.#deps.idGenerator.generate()}.tar`);
@@ -195,7 +202,7 @@ export class LeaseFolders {
         this.#deps.archive.pack(join(folder, stored), { links: "skip", top: kind === "file" }),
         { mode: 0o600 },
       );
-      await this.#deps.appFiles?.write(
+      await appFiles.write(
         grant,
         { app: target.app, archive, to: target.to },
         new AbortController().signal,
