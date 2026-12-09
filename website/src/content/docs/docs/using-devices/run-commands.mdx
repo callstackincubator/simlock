@@ -25,6 +25,14 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 simlock simctl listapps 6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90
 ```
 
+To run a program inside the simulator, name one of its own programs, such as `defaults`, `launchctl`, `log` or `notifyutil`, without a path:
+
+```sh
+simlock simctl spawn 6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90 defaults read -g AppleLocale
+```
+
+The simulator runs the programs its iOS runtime ships. To run your own code, build it into an app, install it and start it with `simctl launch`.
+
   </TabItem>
   <TabItem label="Android">
 
