@@ -310,7 +310,7 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
 
     await filesystem.symlink("sub/target", `${dir}/link`);
 
-    expect(await filesystem.readlink(`${dir}/link`)).toBe("sub/target");
+    expect(targetOf(await filesystem.readlink(`${dir}/link`))).toBe("sub/target");
     expect((await filesystem.lstat(`${dir}/link`)).kind).toBe("symlink");
     await expect(filesystem.symlink("x", `${dir}/link`)).rejects.toMatchObject({ code: "EEXIST" });
     await expect(filesystem.symlink("x", `${dir}/file`)).rejects.toMatchObject({ code: "EEXIST" });
