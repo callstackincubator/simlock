@@ -11,7 +11,7 @@ export interface ProtocolRange {
 const protocolRangeSchema = z.object({ min: z.number().int(), max: z.number().int() });
 
 /** why: Widen only once a second version is kept alive side by side with the first; a bump that leaves no shim behind moves both ends. */
-export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: 122, max: 122 };
+export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: 123, max: 123 };
 
 const LEGACY_DAEMON_PROTOCOL_VERSION = 2;
 

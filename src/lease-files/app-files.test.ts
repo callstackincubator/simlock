@@ -23,12 +23,19 @@ interface Handed {
   readonly tree: MemoryFilesystem;
 }
 
-function rig() {
+interface RigOptions {
+  readonly appFiles?: false | { readonly supports: boolean };
+}
+
+function rig(options: RigOptions = {}) {
   const filesystem = new MemoryFilesystem();
   const handed: Handed[] = [];
   // why: the archive is read while the driver holds it, because it is removed once the push ends.
   const appFiles: LeaseAppFiles = {
-    supports: () => true,
+    supports: () =>
+      options.appFiles === undefined
+        ? true
+        : options.appFiles !== false && options.appFiles.supports,
     write: async (_grant, request) => {
       const file = await filesystem.openFile(request.archive);
       const tree = new MemoryFilesystem();
@@ -39,7 +46,7 @@ function rig() {
     },
   };
   const files = createLeaseFiles({
-    appFiles,
+    ...(options.appFiles === false ? {} : { appFiles }),
     archive: new NodeTreeArchive(filesystem),
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
@@ -60,7 +67,7 @@ function rig() {
   const push = (name: string, body: unknown) =>
     files.handle(
       new Request(`http://worker/v1/leases/ci/files/${name}/push`, {
-        body: JSON.stringify(body),
+        body: typeof body === "string" ? body : JSON.stringify(body),
         headers: { "content-type": "application/json" },
         method: "POST",
       }),
@@ -97,5 +104,104 @@ describe("a push from a lease's files", () => {
     expect(
       (await filesystem.readdir(folder)).filter((entry) => entry.startsWith(".upload-")),
     ).toEqual([]);
+  });
+});
+
+describe("a push's refusals", () => {
+  it("answers each bad input before the driver is called, and an accepted path with a trailing slash as the path without it", async () => {
+    const { filesystem, files, handed, push, putFolder } = rig();
+    await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
+
+    for (const [to, echoed] of [
+      ["Documents/", "Documents"],
+      [".", "."],
+      ["it's/ä", "it's/ä"],
+    ] as const) {
+      const accepted = await push("fixtures", { app: "com.acme.app", to });
+      expect(accepted.status).toBe(200);
+      expect(await accepted.json()).toEqual({ app: "com.acme.app", name: "fixtures", to: echoed });
+    }
+    const acceptedCalls = handed.length;
+    expect(acceptedCalls).toBe(3);
+
+    const pathRefusal = (to: string) => `${to} is not a path inside the app's container`;
+    const bodyRefusal = "The body must be JSON with app and to";
+    const refused: readonly [string, unknown, number, string, string][] = [
+      ["absolute path", { app: "a", to: "/tmp/x" }, 400, "BAD_REQUEST", pathRefusal("/tmp/x")],
+      ["parent step", { app: "a", to: "../x" }, 400, "BAD_REQUEST", pathRefusal("../x")],
+      ["inner parent step", { app: "a", to: "a/../b" }, 400, "BAD_REQUEST", pathRefusal("a/../b")],
+      ["empty path", { app: "a", to: "" }, 400, "BAD_REQUEST", pathRefusal("")],
+      ["control character", { app: "a", to: "a\nb" }, 400, "BAD_REQUEST", pathRefusal("a\nb")],
+      [
+        "path over 1024 characters",
+        { app: "a", to: "d".repeat(1025) },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("d".repeat(1025)),
+      ],
+      [
+        "app with a space",
+        { app: "my app", to: "d" },
+        400,
+        "BAD_REQUEST",
+        "my app is not an app id",
+      ],
+      [
+        "app starting with a dash",
+        { app: "-x", to: "d" },
+        400,
+        "BAD_REQUEST",
+        "-x is not an app id",
+      ],
+      [
+        "app over 255 characters",
+        { app: "a".repeat(256), to: "d" },
+        400,
+        "BAD_REQUEST",
+        `${"a".repeat(256)} is not an app id`,
+      ],
+      ["body that is no JSON", "not json", 400, "BAD_REQUEST", bodyRefusal],
+      ["body without to", { app: "a" }, 400, "BAD_REQUEST", bodyRefusal],
+      ["body with a number for app", { app: 1, to: "d" }, 400, "BAD_REQUEST", bodyRefusal],
+      [
+        "body over 16 KiB",
+        { app: "a", extra: "x".repeat(16 * 1024), to: "d" },
+        400,
+        "BAD_REQUEST",
+        bodyRefusal,
+      ],
+    ];
+    for (const [title, body, status, code, message] of refused) {
+      const answer = await push("fixtures", body);
+      expect([title, answer.status, await answer.json()]).toEqual([
+        title,
+        status,
+        { error: { code, message } },
+      ]);
+    }
+    expect(handed).toHaveLength(acceptedCalls);
+
+    const unknown = await push("nope", { app: "a", to: "d" });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: { code: "UNKNOWN_FILE", message: "No file nope in this lease", name: "nope" },
+    });
+    expect((await filesystem.readdir(await files.folderOf(grant))).sort()).toEqual(["fixtures"]);
+  });
+
+  it("answers APP_FILES_UNSUPPORTED when the worker has no copy into apps or the device cannot take one", async () => {
+    for (const appFiles of [false, { supports: false }] as const) {
+      const { handed, push, putFolder } = rig({ appFiles });
+      await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
+      const answer = await push("fixtures", { app: "a", to: "d" });
+      expect(answer.status).toBe(409);
+      expect(await answer.json()).toEqual({
+        error: {
+          code: "APP_FILES_UNSUPPORTED",
+          message: "App files need an iOS simulator, an Android emulator or an Android phone",
+        },
+      });
+      expect(handed).toEqual([]);
+    }
   });
 });
