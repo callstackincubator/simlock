@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { tarOf } from "../test-support/tar.js";
 import { createLeaseFiles, LeaseFilesError, type LeaseAppFiles } from "./index.js";
 
@@ -318,5 +319,92 @@ describe("a push's archive", () => {
     });
     expect(refusing.handed).toHaveLength(1);
     expect(await refusing.left()).toEqual([]);
+  });
+});
+
+// why: a driver that holds the archive until the test lets it go, and that ends at once when its signal is aborted only if `obeys`.
+function heldDriver(obeys: boolean) {
+  const seen: { signal?: AbortSignal } = {};
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    driver: (signal: AbortSignal) => {
+      seen.signal = signal;
+      if (obeys) {
+        signal.addEventListener("abort", () => release());
+      }
+      return gate.then(() => {
+        if (obeys && signal.aborted) throw signal.reason;
+      });
+    },
+    release: () => release(),
+    seen,
+  };
+}
+
+describe("a push's lifetime", () => {
+  it("answers after 300 s though the driver has not returned, runs on when the caller goes away, and ends with the lease", async () => {
+    const slow = heldDriver(false);
+    const timing = rig({ driver: slow.driver });
+    await timing.putFile("seed.db", "DB");
+    const timed = timing.push("seed.db", { app: "com.acme.app", to: "d" });
+    const timedState = promiseState(timed);
+    await vi.waitFor(() => expect(timing.handed).toHaveLength(1));
+    timing.clock.advance(299_999);
+    await vi.waitFor(() => expect(slow.seen.signal?.aborted).toBe(false));
+    expect(timedState.state).toBe("pending");
+    timing.clock.advance(1);
+    await vi.waitFor(() => expect(timedState.state).toBe("fulfilled"));
+    const late = await timed;
+    expect(late.status).toBe(502);
+    expect(await late.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app did not finish in 300 s",
+      },
+    });
+    expect(slow.seen.signal?.aborted).toBe(true);
+    expect(await timing.left()).toEqual([".upload-fixed.tar"]);
+    slow.release();
+    await vi.waitFor(async () => expect(await timing.left()).toEqual([]));
+
+    const away = heldDriver(false);
+    const leaving = rig({ driver: away.driver });
+    await leaving.putFile("seed.db", "DB");
+    const caller = new AbortController();
+    const answered = leaving.push("seed.db", { app: "a", to: "d" }, caller.signal);
+    await vi.waitFor(() => expect(leaving.handed).toHaveLength(1));
+    caller.abort();
+    expect(away.seen.signal?.aborted).toBe(false);
+    away.release();
+    expect((await answered).status).toBe(200);
+    expect(await leaving.left()).toEqual([]);
+
+    const ending = heldDriver(true);
+    const ended = rig({ driver: ending.driver });
+    await ended.putFile("seed.db", "DB");
+    const running = ended.push("seed.db", { app: "a", to: "d" });
+    await vi.waitFor(() => expect(ended.handed).toHaveLength(1));
+    const leaseEnd = ended.files.leaseEnd.leaseEnded(
+      {
+        deviceId: "dev-1",
+        grantedAt: 1,
+        leaseId: "ci",
+        ownerId: "agent-1",
+        platform: "ios",
+        reason: "explicit",
+      },
+      new AbortController().signal,
+    );
+    const runningState = promiseState(running);
+    await vi.waitFor(() => expect(runningState.state).toBe("fulfilled"));
+    const refused = await running;
+    await leaseEnd;
+    expect(ending.seen.signal?.aborted).toBe(true);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
   });
 });
