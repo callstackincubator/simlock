@@ -613,3 +613,43 @@ describe("a pull's refusals", () => {
     expect(await left()).toEqual([]);
   });
 });
+
+describe("a pull's lifetime", () => {
+  it("answers after 300 s though the driver has not returned and then stores nothing, and ends with the lease, which waits for a driver that does not stop", async () => {
+    const container = { Small: tarOf([{ content: "s", name: "Small" }]) };
+    const slow = heldDriver(false);
+    const timing = rig({ container, driver: slow.driver });
+    const timed = timing.pull("got", { app: "com.acme.app", from: "Small" });
+    const timedState = promiseState(timed);
+    await vi.waitFor(() => expect(slow.seen.signal).toBeDefined());
+    timing.clock.advance(299_999);
+    expect(timedState.state).toBe("pending");
+    expect(slow.seen.signal?.aborted).toBe(false);
+    timing.clock.advance(1);
+    await vi.waitFor(() => expect(timedState.state).toBe("fulfilled"));
+    const late = await timed;
+    expect(late.status).toBe(502);
+    expect(await late.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying out of com.acme.app did not finish in 300 s",
+      },
+    });
+    expect(slow.seen.signal?.aborted).toBe(true);
+    slow.release();
+    await vi.waitFor(async () => expect(await timing.left()).toEqual([]));
+    expect(await timing.filesystem.readdir(await timing.files.folderOf(grant))).toEqual([]);
+
+    const ending = heldDriver(true);
+    const ended = rig({ container, driver: ending.driver });
+    const running = ended.pull("got", { app: "com.acme.app", from: "Small" });
+    await vi.waitFor(() => expect(ending.seen.signal).toBeDefined());
+    const leaseEnd = ended.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal);
+    const refused = await running;
+    await leaseEnd;
+    expect(ending.seen.signal?.aborted).toBe(true);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+  });
+});

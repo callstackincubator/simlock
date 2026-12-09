@@ -84,6 +84,25 @@ simlock files push fixtures --app com.acme.app --to Documents/fixtures
 - On iOS a path that leaves the app's folder is refused, and so is a file that would be written below a link already in the app's folder.
 - It ends within 300 seconds, with `APP_FILES_FAILED` when the copy has not finished.
 
+## Copy a file out of an app
+
+`simlock files pull` copies a file or folder of an app's data folder into your lease's folder, from where `simlock files get` fetches it. Use it for a database, a log or a screenshot the app wrote. It works on an iOS simulator, an Android emulator and an Android phone.
+
+```sh
+simlock files pull Documents/app.db --app com.acme.app
+simlock files get app.db -o app.db
+```
+
+```json
+{"lease":"lse_1","name":"app.db","size":4096,"kind":"file"}
+```
+
+- The path is relative to the app's data folder. The file or folder is stored under its last part; pass `--name` when that is not a name a lease can hold (`my file.db`).
+- A name that is already in the lease's folder is replaced, whatever it held. A pull that fails leaves nothing under the name.
+- A link that points outside the pulled folder is left out.
+- On Android the app must be a debuggable build, as for a push. A path that is not there fails with `UNKNOWN_FILE`.
+- The archive counts against the 2 GiB and 4 GiB limits, and it ends within 300 seconds, with `APP_FILES_FAILED` when the copy has not finished.
+
 ## On a sandboxed iOS worker
 
 When the worker runs with `ios.sandbox.enabled`, the simulator can read your lease's folder and nothing else of the worker. `simlock simctl install` and `simlock simctl addmedia` read the files you uploaded there, once the sandbox has opened the folder to the simulator. A path outside the folder is refused by the sandbox, and a folder the sandbox does not open within 2 seconds fails the command with `PASSTHROUGH_REFUSED`: run it again.
@@ -106,6 +125,11 @@ curl -X POST "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture/push" \
   -d '{"app":"com.acme.app","to":"Documents/fixture"}'
 # {"app":"com.acme.app","name":"fixture","to":"Documents/fixture"}
 
+curl -X POST "$SIMLOCK_URL/v1/leases/$LEASE/files/app.db/pull" \
+  -H "Authorization: Bearer $SIMLOCK_TOKEN" \
+  -d '{"app":"com.acme.app","from":"Documents/app.db"}'
+# {"name":"app.db","size":4096,"kind":"file"}   (201)
+
 curl "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Range: bytes=0-99" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" -o head.bin
 # 206, Content-Range: bytes 0-99/70000000
@@ -120,6 +144,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 - The lease's holder and an operator can use the files.
 - `PUT /v1/leases/{id}/files/{name}/folder` takes a tar of what is in a folder, with no top folder. It is unpacked as it arrives and appears under the name only when every entry was accepted.
 - `POST /v1/leases/{id}/files/{name}/push` takes the JSON body `{"app","to"}` (at most 16 KiB) and copies what the lease's folder holds under that name into the app. See [Copy a file into an app](#copy-a-file-into-an-app).
+- `POST /v1/leases/{id}/files/{name}/pull` takes the JSON body `{"app","from"}` (at most 16 KiB) and stores that path of the app's data folder under the name. See [Copy a file out of an app](#copy-a-file-out-of-an-app).
 - The body streams to disk; the file appears under its name once the whole body has arrived. A `PUT` that is cut leaves the previous file untouched.
 - `GET /v1/leases/{id}/files/{name}/folder` answers a tar of what is in a folder, with no top folder and no length, as `application/octet-stream`. A name that holds a file answers `NOT_A_FOLDER`, and the file route answers `NOT_A_FILE` for a folder.
 - `GET` answers the whole file, or one `Range` (`bytes=a-b`, `a-` or `-n`) as `206`. A start past the end is `416`.

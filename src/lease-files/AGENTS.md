@@ -1,6 +1,6 @@
 # Lease files
 
-Does: stores a lease's uploads in a folder of the worker, serves them back (a folder as a tar), copies them into an app's container, and removes the folder at lease end.
+Does: stores a lease's uploads in a folder of the worker, serves them back (a folder as a tar), copies them into an app's container and a path of one back, and removes the folder at lease end.
 
 ## Rules
 
@@ -11,4 +11,5 @@ Does: stores a lease's uploads in a folder of the worker, serves them back (a fo
 - A lease's bytes count what is stored plus the other running uploads' received bytes, not the file a PUT replaces. The disk check runs once per upload or push, before its first byte.
 - A gateway holds no file: it puts the caller's lease id back in the worker's refusal.
 - A push hands the driver a tar of the entry through `appFiles` and removes it after any end. It answers before a gateway's relay gives up, though the driver has not returned; `end` aborts it and waits for the driver.
+- A pull has the driver write a tar of the container path to `.upload-<id>.tar`, unpacks it into `.upload-<id>` and renames its one top entry into place, replacing what held the name; the archive's bytes count against the file and lease limits as the driver reports them, and one writer per name holds. It answers as a push does (300 s).
 - `end` marks the lease ended, aborts its running uploads, waits for them and removes the folder; work that finishes after it removes its own. Startup `sweep` removes every dead lease's folder and the upload files of the rest.
