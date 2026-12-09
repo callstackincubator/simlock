@@ -206,7 +206,8 @@ describe("a folder get from a lease's files", () => {
     const away = await getFolder("big");
     const reader = (away.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
-    await reader.cancel();
+    // why: a writer that never learns the reader went away never ends the cancel, so the cancel is awaited after the assertion that names the leak.
+    const cancelled = reader.cancel();
 
     expect(folder.status).toBe(200);
     expect(folder.headers.get("content-type")).toBe("application/octet-stream");
@@ -243,6 +244,7 @@ describe("a folder get from a lease's files", () => {
     await expect(treeOf(vanished)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(treeOf(shrunk)).rejects.toThrow("changed while it was read");
     await expect.poll(() => filesystem.closed).toBe(filesystem.opened);
+    await cancelled;
   });
 });
 

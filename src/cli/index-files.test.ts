@@ -637,13 +637,21 @@ describe("CLI: simlock files get <folder>", () => {
     expect(leftover.output.stderr).not.toContain("REMOTE_UNREACHABLE");
     expect(await leftover.filesystem.readFile("/work/project/copy.part/older")).toBe("older");
     expect(await leftover.filesystem.exists("/work/project/copy")).toBe(false);
-    for (const result of [cut, refused]) {
+    const garbled = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(new TextEncoder().encode("this is not a tar".repeat(100))),
+    );
+
+    for (const result of [cut, refused, garbled]) {
       expect(result.code).toBe(1);
       expect(JSON.parse(result.output.stderr).error.code).toBe("REMOTE_UNREACHABLE");
       expect(await result.filesystem.exists("/work/project/copy")).toBe(false);
       expect(await result.filesystem.exists("/work/project/copy.part")).toBe(false);
     }
     expect(JSON.parse(refused.output.stderr).error.message).toContain("../escape");
+    expect(JSON.parse(garbled.output.stderr).error.message).toContain(
+      "sent a folder this machine cannot take",
+    );
   });
 });
 
