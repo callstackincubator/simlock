@@ -105,6 +105,29 @@ describe("AndroidDriver", () => {
         expect(args).not.toContain("-gpu");
       }
     });
+
+    it("passes dnsServer as -dns-server <servers> on every launch, and passes nothing when unset", async () => {
+      const harness = await provisionedHarness({
+        emulator: { ...defaults, dnsServer: "10.0.0.53,10.0.1.53" },
+        emulatorFlags: ["-dns-server", "10.0.0.53,10.0.1.53"],
+      });
+      await harness.driver.makeReady(harness.device);
+      const launches = emulatorLaunchArgs(harness.runner);
+      expect(launches).toHaveLength(3);
+      for (const args of launches) {
+        expect(args.slice(0, seedLaunch.length + 2)).toEqual([
+          ...seedLaunch,
+          "-dns-server",
+          "10.0.0.53,10.0.1.53",
+        ]);
+      }
+
+      const unset = await provisionedHarness({ emulator: defaults });
+      await unset.driver.makeReady(unset.device);
+      for (const args of emulatorLaunchArgs(unset.runner)) {
+        expect(args).not.toContain("-dns-server");
+      }
+    });
   });
 
   it("deletes only the copy's folder, keeps the seed it came from, and stops nothing for a copy that never booted", async () => {

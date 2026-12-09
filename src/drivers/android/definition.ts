@@ -11,7 +11,7 @@ import { type DriverConfigEntry } from "../../core/config/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it
- * reaches the driver at construction and never from a lease request. Only these four settings
+ * reaches the driver at construction and never from a lease request. Only these settings
  * exist, each mapped to one fixed emulator flag by `emulatorLaunchFlags`, so config cannot add
  * `-port`, a different AVD home, or any other argument that would break containment.
  */
@@ -23,6 +23,11 @@ export interface AndroidEmulatorLaunchOptions {
   readonly bootAnimation: boolean;
   /** why: the CPU cores of every emulator made from now on; unset leaves the profile's own count. */
   readonly cores?: number;
+  /**
+   * why: the emulator does not follow the host's split DNS (a VPN that resolves internal hosts only through its own
+   * servers), so an app in it cannot reach those hosts; `-dns-server` gives it the servers. Unset leaves the host's.
+   */
+  readonly dnsServer?: string;
 }
 
 export interface AndroidDriverConfig {
@@ -58,6 +63,7 @@ export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
       audio: booleanValue,
       bootAnimation: booleanValue,
       cores: positiveInteger,
+      dnsServer: nonEmptyString,
     }),
     networkDevices: booleanValue,
   },
