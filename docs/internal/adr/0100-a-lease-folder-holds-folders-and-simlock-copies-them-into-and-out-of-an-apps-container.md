@@ -1,6 +1,6 @@
 # 0100. A lease's folder holds folders, and Simlock copies them into and out of an app's container
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Issue:** [#1636](https://github.com/callstackincubator/simlock/issues/1636) (request [#945](https://github.com/callstackincubator/simlock/issues/945))
 - **Narrows:** [ADR 0067](0067-a-lease-has-a-file-folder-on-its-worker-that-http-callers-fill-and-read.md)
