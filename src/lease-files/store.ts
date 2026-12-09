@@ -4,7 +4,13 @@ import { LeaseFilesError } from "./errors.js";
 import { guardedBody } from "./guarded-body.js";
 import { APP_FILES_TIMEOUT_MS, DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
-import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import type {
+  LeaseAppFiles,
+  LeaseFileEntry,
+  LeaseFileView,
+  LeaseFilesDeps,
+  LeaseFilesGrant,
+} from "./types.js";
 import type { TimerHandle } from "../ports/clock/index.js";
 import { TreeEntryError, TreeFormatError } from "../ports/filesystem/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
@@ -37,6 +43,12 @@ function tooLarge(name: string, kind: "file" | "folder"): LeaseFilesError {
     `${kind === "file" ? "File" : "Folder"} ${name} is over the 2 GiB limit for one ${kind}`,
     { name },
   );
+}
+
+function pullTooLarge(name: string, from: string): LeaseFilesError {
+  return new LeaseFilesError("FILE_TOO_LARGE", `${from} is over the 2 GiB limit for one pull`, {
+    name,
+  });
 }
 
 function sameName(names: readonly string[], name: string): string[] {
@@ -186,7 +198,29 @@ export class LeaseFolders {
     name: string,
     target: { readonly app: string; readonly to: string },
   ): Promise<void> {
-    const { appFiles, clock } = this.#deps;
+    this.#requireAppFiles(grant);
+    await this.#withinDeadline(grant, target.app, "into", (running) =>
+      this.#copyIntoApp(grant, name, target, running.abort.signal),
+    );
+  }
+
+  /** why: the path of the app's container comes back as a tar on the worker's disk and is unpacked beside the lease's files, then renamed into place, so a failed pull leaves nothing under the name (ADR 0100 §1, §3). */
+  async pull(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly from: string },
+  ): Promise<LeaseFileEntry> {
+    const appFiles = this.#requireAppFiles(grant);
+    const state = this.#stateOf(grant);
+    return this.#withWriter(state, name, () =>
+      this.#withinDeadline(grant, target.app, "out of", (running) =>
+        this.#copyOutOfApp(grant, appFiles, name, target, running, state),
+      ),
+    );
+  }
+
+  #requireAppFiles(grant: LeaseFilesGrant): LeaseAppFiles {
+    const { appFiles } = this.#deps;
     if (appFiles === undefined || !appFiles.supports(grant)) {
       throw new LeaseFilesError(
         "APP_FILES_UNSUPPORTED",
@@ -194,12 +228,22 @@ export class LeaseFolders {
         {},
       );
     }
+    return appFiles;
+  }
+
+  async #withinDeadline<T>(
+    grant: LeaseFilesGrant,
+    app: string,
+    direction: "into" | "out of",
+    work: (running: RunningUpload) => Promise<T>,
+  ): Promise<T> {
+    const { clock } = this.#deps;
     const state = this.#stateOf(grant);
     const running: RunningUpload = { abort: new AbortController(), received: 0 };
     const copy = this.#track(state, grant, async () => {
       state.uploads.add(running);
       try {
-        await this.#copyIntoApp(grant, name, target, running.abort.signal);
+        return await work(running);
       } finally {
         state.uploads.delete(running);
       }
@@ -209,17 +253,91 @@ export class LeaseFolders {
       timer = clock.setTimer(APP_FILES_TIMEOUT_MS, () => {
         const refusal = new LeaseFilesError(
           "APP_FILES_FAILED",
-          `Copying into ${target.app} did not finish in ${String(APP_FILES_TIMEOUT_MS / 1000)} s`,
-          { app: target.app },
+          `Copying ${direction} ${app} did not finish in ${String(APP_FILES_TIMEOUT_MS / 1000)} s`,
+          { app },
         );
         running.abort.abort(refusal);
         reject(refusal);
       });
     });
     try {
-      await Promise.race([copy, timedOut]);
+      return await Promise.race([copy, timedOut]);
     } finally {
       if (timer !== undefined) clock.cancel(timer);
+    }
+  }
+
+  async #copyOutOfApp(
+    grant: LeaseFilesGrant,
+    appFiles: LeaseAppFiles,
+    name: string,
+    target: { readonly app: string; readonly from: string },
+    running: RunningUpload,
+    state: GrantState,
+  ): Promise<LeaseFileEntry> {
+    const { filesystem } = this.#deps;
+    const folder = await this.folderOf(grant);
+    await this.#requireDisk(grant, name, folder);
+    const stored = await this.#folderBytes(folder, name.toLowerCase());
+    const id = this.#deps.idGenerator.generate();
+    const archive = join(folder, `.upload-${id}.tar`);
+    const unpacked = join(folder, `.upload-${id}`);
+    try {
+      await appFiles.read(
+        grant,
+        {
+          app: target.app,
+          archive,
+          from: target.from,
+          onBytes: (total) => {
+            const others = this.#otherBytes(state, running);
+            running.received = total;
+            if (total > this.#limits.fileBytes) throw pullTooLarge(name, target.from);
+            if (stored + others + total > this.#limits.leaseBytes) {
+              throw leaseFull(grant, stored + others);
+            }
+          },
+        },
+        running.abort.signal,
+      );
+      await filesystem.mkdir(unpacked, { mode: 0o700 });
+      const file = await filesystem.openFile(archive);
+      let size: number;
+      try {
+        ({ size } = await this.#deps.archive.unpack(unpacked, file.read(), {
+          links: "skip",
+          signal: running.abort.signal,
+          strip: 0,
+          top: true,
+        }));
+      } catch (error: unknown) {
+        if (!(error instanceof TreeEntryError || error instanceof TreeFormatError)) throw error;
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying out of ${target.app} failed: ${errorMessage(error)}`,
+          { app: target.app },
+        );
+      } finally {
+        await file.close();
+      }
+      const [top] = await filesystem.readdir(unpacked);
+      // why: the unpack leaves out a top entry that is a link, a pipe, a `._` file or a name with a `\`, so nothing is there to store.
+      if (top === undefined) {
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying out of ${target.app} failed: ${target.from} was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside that folder, with names it can copy.`,
+          { app: target.app },
+        );
+      }
+      const kind =
+        (await filesystem.lstat(join(unpacked, top))).kind === "directory" ? "folder" : "file";
+      await this.#clearName(grant, folder, name, kind);
+      if (state.ended) throw unknownLease(grant);
+      await filesystem.rename(join(unpacked, top), join(folder, name));
+      return { kind, name, size };
+    } finally {
+      await filesystem.rm(archive);
+      await filesystem.rm(unpacked);
     }
   }
 
@@ -365,6 +483,15 @@ export class LeaseFolders {
       throw tooLarge(name, kind);
     }
     const state = this.#stateOf(grant);
+    return this.#withWriter(state, name, () =>
+      this.#track(state, grant, () =>
+        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
+      ),
+    );
+  }
+
+  // why: one writer per lowercase name, whatever it writes.
+  async #withWriter<T>(state: GrantState, name: string, work: () => Promise<T>): Promise<T> {
     const slot = name.toLowerCase();
     if (state.writers.has(slot)) {
       throw new LeaseFilesError("FILE_BUSY", `File ${name} is being uploaded by another request`, {
@@ -373,9 +500,7 @@ export class LeaseFolders {
     }
     state.writers.add(slot);
     try {
-      return await this.#track(state, grant, () =>
-        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
-      );
+      return await work();
     } finally {
       state.writers.delete(slot);
     }
@@ -395,11 +520,7 @@ export class LeaseFolders {
     await this.#requireDisk(grant, name, folder);
     const stored = await this.#folderBytes(folder, name.toLowerCase());
     const upload: RunningUpload = { abort: new AbortController(), received: 0 };
-    const others = () =>
-      [...state.uploads].reduce(
-        (sum, running) => (running === upload ? sum : sum + running.received),
-        0,
-      );
+    const others = () => this.#otherBytes(state, upload);
     if (stored + others() + (contentLength ?? 0) > this.#limits.leaseBytes) {
       throw leaseFull(grant, stored + others());
     }
@@ -438,6 +559,14 @@ export class LeaseFolders {
     } finally {
       state.uploads.delete(upload);
     }
+  }
+
+  // why: a lease's bytes count what is stored plus what the other running uploads and pulls have received.
+  #otherBytes(state: GrantState, own: RunningUpload): number {
+    return [...state.uploads].reduce(
+      (sum, running) => (running === own ? sum : sum + running.received),
+      0,
+    );
   }
 
   async #requireDisk(grant: LeaseFilesGrant, name: string, folder: string): Promise<void> {

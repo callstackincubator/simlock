@@ -342,3 +342,201 @@ describe("the Android driver's copy into an app", () => {
     await stuck;
   });
 });
+
+describe("the Android driver's copy out of an app", () => {
+  const OUT = "/worker/out.tar";
+  const remote = `${FOLDER}/app.tar`;
+  const prepared = { match: adb("shell", `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`), result: ok };
+  const exists = (from: string, code = 0) => ({
+    match: adb("shell", `run-as ${APP} sh -c 'test -e "$0" || exit 44' ${from}`),
+    result: { code, stderr: "", stdout: "" },
+  });
+  const archiveStep = (arguments_: string, result = ok) => ({
+    match: adb("shell", `run-as ${APP} tar -c -C ${arguments_} > ${remote}`),
+    result,
+  });
+  const size = (stdout: string) => ({
+    match: adb("shell", `stat -c %s ${remote}`),
+    result: { code: 0, stderr: "", stdout },
+  });
+  const fetched = { match: adb("pull", remote, OUT), result: ok };
+
+  async function readRig(steps: ScriptedProcessExpectation[]) {
+    const filesystem = await androidFilesystem();
+    await filesystem.mkdirp("/worker");
+    const runner = new EmulatorExitingRunner(steps);
+    const driver = await createDriver(filesystem, runner, {});
+    const read = (
+      from: string,
+      onBytes: (total: number) => void = () => undefined,
+      signal = new AbortController().signal,
+    ) => driver.appFiles.read(emulator, { app: APP, archive: OUT, from, onBytes }, signal);
+    return { read, runner };
+  }
+
+  it("archives the path as the app into the shared folder, tells its size, fetches it with adb pull and removes the folder after each end, quotes a path with a space and a quote, takes a top-level path, and refuses a path that is not there or a test that fails, an unknown app, a build that is not debuggable, a tar that fails, a size that is no number, a size the caller does not admit (nothing is fetched) and an adb pull that fails, runs one copy on a device after another, and ends with an aborted signal's reason", async () => {
+    const told: number[] = [];
+    const file = await readRig([
+      probe,
+      exists("'files/a.txt'"),
+      prepared,
+      archiveStep("'files' 'a.txt'"),
+      size("20007424\n"),
+      fetched,
+      cleanup,
+    ]);
+    await file.read("files/a.txt", (total) => told.push(total));
+    expect(told).toEqual([20_007_424]);
+    expect(file.runner.calls.map((call) => call.args.at(-1))).toEqual([
+      ":",
+      `run-as ${APP} sh -c 'test -e "$0" || exit 44' 'files/a.txt'`,
+      `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`,
+      `run-as ${APP} tar -c -C 'files' 'a.txt' > ${remote}`,
+      `stat -c %s ${remote}`,
+      OUT,
+      `rm -rf '${FOLDER}'`,
+    ]);
+    expect(file.runner.calls.map((call) => call.options.timeoutMs)).toEqual([
+      30_000, 30_000, 30_000, 300_000, 30_000, 300_000, 30_000,
+    ]);
+
+    const top = await readRig([
+      probe,
+      exists("'Documents'"),
+      prepared,
+      archiveStep("'.' 'Documents'"),
+      size("1024"),
+      fetched,
+      cleanup,
+    ]);
+    await top.read("Documents");
+    expect(top.runner.calls).toHaveLength(7);
+
+    const quoted = `'my dir/it'"'"'s'`;
+    const odd = await readRig([
+      probe,
+      exists(quoted),
+      prepared,
+      archiveStep(`'my dir' 'it'"'"'s'`),
+      size("1024"),
+      fetched,
+      cleanup,
+    ]);
+    await odd.read("my dir/it's");
+    expect(odd.runner.calls).toHaveLength(7);
+
+    const failure = async (
+      steps: ScriptedProcessExpectation[],
+      onBytes?: (total: number) => void,
+    ) => {
+      const run = await readRig(steps);
+      const error = await run.read("files/a.txt", onBytes).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      return { error, run };
+    };
+    const cleaned = (run: { runner: { calls: { args: readonly string[] }[] } }) =>
+      run.runner.calls.at(-1)?.args.at(-1) === `rm -rf '${FOLDER}'`;
+
+    const missing = await failure([probe, exists("'files/a.txt'", 44)]);
+    expect(missing.error).toMatchObject({
+      code: "UNKNOWN_FILE",
+      message: `No files/a.txt in ${APP}`,
+    });
+    expect(missing.run.runner.calls).toHaveLength(2);
+    const unreadable = await failure([probe, exists("'files/a.txt'", 1)]);
+    expect(unreadable.error).toMatchObject({ code: "APP_FILES_FAILED" });
+    expect(unreadable.run.runner.calls).toHaveLength(2);
+    for (const [said, code] of [
+      [`run-as: unknown package: ${APP}`, "UNKNOWN_APP"],
+      [`run-as: package not an application: ${APP}`, "UNKNOWN_APP"],
+      [`run-as: package not debuggable: ${APP}`, "APP_FILES_FAILED"],
+    ] as const) {
+      const refused = await failure([{ ...probe, result: { code: 1, stderr: said, stdout: "" } }]);
+      expect(refused.error).toBeInstanceOf(AppFilesError);
+      expect(refused.error).toMatchObject({ code });
+    }
+    const steps = [probe, exists("'files/a.txt'"), prepared, archiveStep("'files' 'a.txt'")];
+    const cut = await failure([
+      ...steps.slice(0, 3),
+      archiveStep("'files' 'a.txt'", { code: 1, stderr: "tar: short write", stdout: "" }),
+      cleanup,
+    ]);
+    expect(cut.error).toMatchObject({ code: "APP_FILES_FAILED" });
+    expect((cut.error as Error).message).toContain("short write");
+    expect(cleaned(cut.run)).toBe(true);
+    const nan = await failure([...steps, size("many\n"), cleanup]);
+    expect(nan.error).toMatchObject({ code: "APP_FILES_FAILED" });
+    expect(cleaned(nan.run)).toBe(true);
+    const over = await failure([...steps, size("5000"), fetched, cleanup], () => {
+      throw new Error("over the limit");
+    });
+    expect(over.error).toEqual(new Error("over the limit"));
+    expect(over.run.runner.calls.some((call) => call.args.includes("pull"))).toBe(false);
+    expect(cleaned(over.run)).toBe(true);
+    const pullFails = await failure([
+      ...steps,
+      size("5000"),
+      { ...fetched, result: { code: 1, stderr: "device offline", stdout: "" } },
+      cleanup,
+    ]);
+    expect(pullFails.error).toMatchObject({ code: "APP_FILES_FAILED" });
+    expect((pullFails.error as Error).message).toContain("device offline");
+    expect(cleaned(pullFails.run)).toBe(true);
+
+    const once = [
+      probe,
+      exists("'files/a.txt'"),
+      prepared,
+      archiveStep("'files' 'a.txt'"),
+      size("1024"),
+      fetched,
+      cleanup,
+    ];
+    const queue = await readRig([
+      ...once.slice(0, 3),
+      { ...once[3], hangs: true } as ScriptedProcessExpectation,
+      cleanup,
+      ...once,
+    ]);
+    const stop = new AbortController();
+    const early = queue.read("files/a.txt", undefined, stop.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(queue.runner.calls).toHaveLength(4));
+    const late = queue.read("files/a.txt");
+    stop.abort(new Error("lease ended"));
+    await early;
+    await late;
+    expect(queue.runner.calls.map((call) => call.args.at(-1))).toEqual([
+      ":",
+      `run-as ${APP} sh -c 'test -e "$0" || exit 44' 'files/a.txt'`,
+      `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`,
+      `run-as ${APP} tar -c -C 'files' 'a.txt' > ${remote}`,
+      `rm -rf '${FOLDER}'`,
+      ":",
+      `run-as ${APP} sh -c 'test -e "$0" || exit 44' 'files/a.txt'`,
+      `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`,
+      `run-as ${APP} tar -c -C 'files' 'a.txt' > ${remote}`,
+      `stat -c %s ${remote}`,
+      OUT,
+      `rm -rf '${FOLDER}'`,
+    ]);
+
+    const hanging = await readRig([
+      probe,
+      exists("'files/a.txt'"),
+      prepared,
+      { ...archiveStep("'files' 'a.txt'"), hangs: true },
+      cleanup,
+    ]);
+    const controller = new AbortController();
+    const aborted = hanging.read("files/a.txt", undefined, controller.signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await vi.waitFor(() => expect(hanging.runner.calls).toHaveLength(4));
+    controller.abort(new Error("lease ended"));
+    expect(await aborted).toEqual(new Error("lease ended"));
+    expect(cleaned(hanging)).toBe(true);
+  });
+});

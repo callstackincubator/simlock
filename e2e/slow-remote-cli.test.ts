@@ -265,6 +265,22 @@ describe.skipIf(process.platform !== "darwin")(
             "inner from a push",
           );
 
+          const pulled = await env.cli(
+            ["files", "pull", "Documents", "--app", IOS.bundleId, "--name", "pulled"],
+            { ...remote, timeout: 120_000 },
+          );
+          expect(pulled.code, `files pull failed: ${pulled.stdout} ${pulled.stderr}`).toBe(0);
+          const target = join(clientHome, "pulled");
+          const got = await env.cli(["files", "get", "pulled", "-o", target], {
+            ...remote,
+            timeout: 120_000,
+          });
+          expect(got.code, `files get failed: ${got.stdout} ${got.stderr}`).toBe(0);
+          expect(await readFile(join(target, "hello.txt"), "utf8")).toBe("hello from a push");
+          expect(await readFile(join(target, "files", "inner.txt"), "utf8")).toBe(
+            "inner from a push",
+          );
+
           const released = await env.cli(["release", held.id], remote);
           expect(released.code, released.stderr).toBe(0);
         } finally {
@@ -390,6 +406,37 @@ describe(
             expect(await asApp("cat", "files/inner.txt")).toBe("inner from a push");
           }
           expect(await modes()).toBe(before);
+
+          const pulledFolder = await env.cli(
+            ["files", "pull", "files", "--app", ANDROID.bundleId, "--name", "pulled"],
+            { ...remote, timeout: 120_000 },
+          );
+          expect(
+            pulledFolder.code,
+            `files pull failed: ${pulledFolder.stdout} ${pulledFolder.stderr}`,
+          ).toBe(0);
+          const pulledFile = await env.cli(
+            ["files", "pull", "hello.txt", "--app", ANDROID.bundleId],
+            { ...remote, timeout: 120_000 },
+          );
+          expect(
+            pulledFile.code,
+            `files pull failed: ${pulledFile.stdout} ${pulledFile.stderr}`,
+          ).toBe(0);
+          const folderTarget = join(clientHome, "pulled");
+          const gotFolder = await env.cli(["files", "get", "pulled", "-o", folderTarget], {
+            ...remote,
+            timeout: 120_000,
+          });
+          expect(gotFolder.code, `files get failed: ${gotFolder.stdout} ${gotFolder.stderr}`).toBe(
+            0,
+          );
+          expect(await readFile(join(folderTarget, "inner.txt"), "utf8")).toBe("inner from a push");
+          const gotFile = await env.cli(["files", "get", "hello.txt"], {
+            ...remote,
+            timeout: 120_000,
+          });
+          expect(gotFile.stdout).toBe("hello from a push");
 
           const released = await env.cli(["release", leaseId], remote);
           expect(released.code, released.stderr).toBe(0);

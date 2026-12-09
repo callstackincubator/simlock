@@ -7,6 +7,7 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
 import type { PhysicalDevice } from "../driver-api/index.js";
 import { createCore } from "./index.js";
+import { latestPresence, readPhysicalPresenceDetail } from "./presence/index.js";
 import { loadConfig } from "./config/index.js";
 import { PhysicalEnrollment } from "./physical-enrollment.js";
 import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
@@ -105,6 +106,24 @@ describe("PhysicalEnrollment", () => {
     expect(device.enrolledApps).toEqual(["com.example.one", "com.example.two"]);
     expect(live(harness)[0]?.enrolledApps).toEqual(["com.example.one", "com.example.two"]);
     expect(live(harness)[0]?.driverDeviceId).toBe(UDID);
+  });
+
+  it("drops the presence an earlier read left for the device, when it enrols and when it re-enrols", async () => {
+    const harness = await build();
+    const remembersAbsent = () =>
+      readPhysicalPresenceDetail({ listPresentPhysical: async () => [] }, [
+        { driverDeviceId: UDID },
+      ]);
+    await remembersAbsent();
+    expect(latestPresence(UDID)).toEqual({ present: false, reason: "not-present" });
+
+    await harness.core.enrollment.add("ios", UDID);
+    const enrolled = latestPresence(UDID);
+    await remembersAbsent();
+    await harness.core.enrollment.add("ios", ALIAS);
+
+    expect(enrolled).toBeUndefined();
+    expect(latestPresence(UDID)).toBeUndefined();
   });
 
   it("re-enrolls with the model, OS version, class and apps the fake now reports, and the same registry ID", async () => {

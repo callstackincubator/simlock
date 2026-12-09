@@ -117,14 +117,14 @@ A lease's tunnel socket (`GET /v1/leases/{id}/tunnel`, on a worker with `capabil
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
-| `FILE_TOO_LARGE` | 1 | 413 | An upload to a lease is over 2 GiB: its `Content-Length`, or the bytes received when it has none (a folder: `Folder <name> is over the 2 GiB limit for one folder`). Nothing is stored. | Send a smaller file. |
-| `LEASE_FILES_FULL` | 1 | 413 | The upload would take the lease's folder past 4 GiB, counting every file in it and the uploads running at the same time. The message gives the bytes held. | Delete files with `DELETE /v1/leases/{id}/files/{name}`, or finish the other uploads first. |
-| `UNKNOWN_FILE` | 1 | 404 | The lease has no file with this name (names match ignoring case). | List the files with `GET /v1/leases/{id}/files`. |
+| `FILE_TOO_LARGE` | 1 | 413 | An upload to a lease is over 2 GiB: its `Content-Length`, or the bytes received when it has none (a folder: `Folder <name> is over the 2 GiB limit for one folder`; a pull: `<path> is over the 2 GiB limit for one pull`, counting the archive). Nothing is stored. | Send a smaller file. |
+| `LEASE_FILES_FULL` | 1 | 413 | The upload or pull would take the lease's folder past 4 GiB, counting every file in it and the uploads and pulls running at the same time. The message gives the bytes held. | Delete files with `DELETE /v1/leases/{id}/files/{name}`, or finish the other uploads first. |
+| `UNKNOWN_FILE` | 1 | 404 | The lease has no file with this name (names match ignoring case), or a pull names a path the app's data folder does not have (`No <path> in <app>`). | List the files with `GET /v1/leases/{id}/files`. |
 | `NOT_A_FILE` | 1 | 409 | The name holds a folder, and a file was asked for: `GET /v1/leases/{id}/files/{name}`, or `stdinFile` of an exec. | Download the folder with `GET /v1/leases/{id}/files/{name}/folder`, or `simlock files get`. |
 | `NOT_A_FOLDER` | 1 | 409 | The name holds a file, and a folder was asked for: `GET /v1/leases/{id}/files/{name}/folder`. | Download the file with `GET /v1/leases/{id}/files/{name}`. |
-| `UNKNOWN_APP` | 1 | 404 | A push names an app the leased device does not have: `POST /v1/leases/{id}/files/{name}/push`. | Install the app first. |
-| `APP_FILES_UNSUPPORTED` | 1 | 409 | A push on a lease that is not on an iOS simulator, an Android emulator or an Android phone. | Lease one of those devices. |
-| `APP_FILES_FAILED` | 1 | 502 | The copy into the app failed, or did not finish in 300 seconds. The message says why; on Android a build that is not debuggable fails here, with `run-as`'s words. | Stop the app, then push again; on Android use a debuggable build. |
+| `UNKNOWN_APP` | 1 | 404 | A push or a pull names an app the leased device does not have: `POST /v1/leases/{id}/files/{name}/push` or `.../pull`. | Install the app first. |
+| `APP_FILES_UNSUPPORTED` | 1 | 409 | A push or a pull on a lease that is not on an iOS simulator, an Android emulator or an Android phone. | Lease one of those devices. |
+| `APP_FILES_FAILED` | 1 | 502 | The copy into or out of the app failed, or did not finish in 300 seconds. The message says why; on Android a build that is not debuggable fails here, with `run-as`'s words. | Stop the app, then try again; on Android use a debuggable build. |
 | `FILE_BUSY` | 1 | 409 | Another request is uploading a file with this name. | Wait for it to finish, then upload again. |
 | `STDIN_FILE_FAILED` | 1 | 500 | The stored file named by `stdinFile` could not be read to its end, so the command was stopped. The stream ends with this error. | Run the command again. Upload the file again if it keeps failing. |
 | `UPLOAD_STALLED` | 1 | 408 | No byte of the upload's body arrived for 330 seconds. The previous file is kept. | Send the upload again from the start. |

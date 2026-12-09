@@ -47,7 +47,7 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
 }
 
 // why: thrown, not answered, so the HTTP layer writes the 413 through `errorResponse` and its `request` line names the code.
-function tooLarge(name: string, action: "file" | "folder" | "push"): DispatchError {
+function tooLarge(name: string, action: "file" | "folder" | "push" | "pull"): DispatchError {
   return new DispatchError(
     "FILE_TOO_LARGE",
     action === "folder"
@@ -61,12 +61,10 @@ function workerRequest(
   request: Request,
   workerLeaseId: string,
   name: string | undefined,
-  action: "file" | "folder" | "push",
+  action: "file" | "folder" | "push" | "pull",
 ): Request {
   const path = `/files/leases/${encodeURIComponent(workerLeaseId)}${
-    name === undefined
-      ? ""
-      : `/${encodeURIComponent(name)}${action === "folder" || action === "push" ? `/${action}` : ""}`
+    name === undefined ? "" : `/${encodeURIComponent(name)}${action === "file" ? "" : `/${action}`}`
   }`;
   return new Request(`http://simlock-worker${path}`, {
     headers: request.headers,

@@ -391,6 +391,19 @@ export async function composeWorker(
           device !== undefined && catalog.supportsAppFiles(grant.platform, toDriverDevice(device))
         );
       },
+      read: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.readAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error, { direction: "out of", from: request.from });
+        }
+      },
       write: async (grant, request, signal) => {
         const device = deviceOfGrant(grant.id);
         if (device === undefined) {

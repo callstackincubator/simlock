@@ -26,6 +26,7 @@ const FILES_USAGE =
   "Usage: simlock files put <file-or-folder> [--name <name>] [--lease <id>]\n" +
   "       simlock files get <name> [-o <file-or-folder>] [--lease <id>]\n" +
   "       simlock files push <name> --app <id> --to <dir> [--lease <id>]\n" +
+  "       simlock files pull <path> --app <id> [--name <name>] [--lease <id>]\n" +
   "       simlock files list [--lease <id>]\n" +
   "       simlock files rm <name> [--lease <id>]\n";
 
@@ -45,6 +46,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   if (command === "put") return runPut(flagArgs, context);
   if (command === "get") return runGet(flagArgs, context);
   if (command === "push") return runPush(flagArgs, context);
+  if (command === "pull") return runPull(flagArgs, context);
   if (command === "list") return runList(flagArgs, context);
   if (command === "rm") return runRemove(flagArgs, context);
   throw new UsageError(withHelpHint(`Unknown files command: ${String(command)}`));
@@ -420,6 +422,41 @@ async function runPush(argv: readonly string[], context: CommandContext): Promis
       );
       return 0;
     },
+    PUSH_WAIT_MS,
+  );
+}
+
+async function runPull(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment } = context;
+  const values = filesArgs(argv, environment, {
+    app: { type: "string" },
+    name: { type: "string" },
+  });
+  if (values.help) return 0;
+  const path = requiredPositional(values.positionals, "a path in the app's container");
+  const name = typeof values.name === "string" ? values.name : basename(path);
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold; pass --name`);
+  }
+  if (typeof values.app !== "string") throw new UsageError(withHelpHint("Expected --app <id>"));
+  await farmOf(environment);
+  const folder = await folderOf(context, values.lease);
+  const body = new TextEncoder().encode(JSON.stringify({ app: values.app, from: path }));
+  return transfer(
+    environment,
+    folder,
+    async (active) =>
+      printStored(
+        environment,
+        folder,
+        await send(environment, folder, active, {
+          body: new Response(body).body as ReadableStream<Uint8Array>,
+          contentLength: body.byteLength,
+          contentType: "application/json",
+          method: "POST",
+          url: `${fileRoute(folder, name)}/pull`,
+        }),
+      ),
     PUSH_WAIT_MS,
   );
 }

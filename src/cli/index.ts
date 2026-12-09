@@ -54,6 +54,8 @@ Commands:
                               Download a file or folder from the lease's folder; a file goes to stdout without -o
   files push <name> --app <id> --to <dir> [--lease <id>]
                               Copy a file or folder of the lease's folder into an app's data container
+  files pull <path> --app <id> [--name <name>] [--lease <id>]
+                              Copy a file or folder of an app's data container into the lease's folder
   files list [--lease <id>]   List the files in the lease's folder
   files rm <name> [--lease <id>]
                               Delete a file from the lease's folder

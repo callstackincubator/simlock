@@ -80,7 +80,7 @@ describe("DriverCatalog", () => {
     }
   });
 
-  it("hands a copy into an app to its driver's appFiles, and for a platform with none answers unsupported and a write APP_FILES_FAILED naming the platform", async () => {
+  it("hands a copy into an app to its driver's appFiles, and for a platform with none answers unsupported and a write or a read APP_FILES_FAILED naming the platform", async () => {
     const clock = new FakeClock();
     const appFiles = new FakeAppFiles(new MemoryFilesystem());
     const catalog = new DriverCatalog([
@@ -100,7 +100,31 @@ describe("DriverCatalog", () => {
         name: AppFilesError.name,
       }),
     );
+    await expect(
+      catalog.readAppFiles(
+        "ios",
+        device,
+        { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: () => undefined },
+        signal,
+      ),
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: "APP_FILES_FAILED",
+        message: "the ios driver copies nothing out of apps",
+        name: AppFilesError.name,
+      }),
+    );
     expect(appFiles.writes).toEqual([]);
+
+    const told: number[] = [];
+    appFiles.serve("com.acme.app", "a", new Uint8Array([1, 2, 3]));
+    await catalog.readAppFiles(
+      "android",
+      device,
+      { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: (total) => told.push(total) },
+      signal,
+    );
+    expect(told).toEqual([3]);
   });
 
   it("delegates an emulator port to a driver whose deviceTcp has the emulator members, and answers TUNNEL_UNSUPPORTED, naming the device, for one without them or without a deviceTcp", async () => {

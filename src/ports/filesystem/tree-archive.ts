@@ -12,6 +12,8 @@ export interface UnpackOptions {
   readonly strip: 0 | 1;
   /** why: a copy into an app's data replaces a file of the same name, as `tar -x` does; the default refuses it. */
   readonly replace?: boolean;
+  /** why: the tar's first name is the entry's own, as `pack` with `top` writes it; a link is judged from inside that entry, not from `root`, and the entry itself is never a link. */
+  readonly top?: boolean;
   /** why: a caller that stops waiting ends the unpack with the signal's reason, in the middle of an entry too. */
   readonly signal?: AbortSignal;
 }
@@ -110,11 +112,16 @@ const MAX_NAME_BYTES = 255;
 const MAX_PATH_BYTES = 1024;
 const KINDS = new Set(["file", "directory", "symlink"]);
 
-function checkEntry(name: string, type: string | null | undefined): void {
-  const segments = name.split("/");
-  if (name.startsWith("/") || segments.includes("..")) {
+// why: a name that leads out of the folder is refused whatever the caller asked for, since leaving it out would hide an attack as a gap.
+function requireInsideFolder(name: string): void {
+  if (name.startsWith("/") || name.split("/").includes("..")) {
     throw new TreeEntryError(name, "leads outside the folder");
   }
+}
+
+function checkEntry(name: string, type: string | null | undefined): void {
+  const segments = name.split("/");
+  requireInsideFolder(name);
   if (name.includes("\\")) throw new TreeEntryError(name, "has a \\ in its name");
   if (
     Buffer.byteLength(name) > MAX_PATH_BYTES ||
@@ -381,21 +388,48 @@ export class NodeTreeArchive implements TreeArchive {
     const checked = new Set<string>();
     for await (const entry of extractor) {
       entry.on("error", (error) => parsing.add(error));
-      checkEntry(entry.header.name, entry.header.type);
       countEntry(counted, entry.header.name);
+      if (!this.#entryKept(entry, options)) {
+        entry.resume();
+        continue;
+      }
       size += await withinVolumeLimit(entry.header.name, () =>
-        this.#place(root, entry, { checked, links, replace: options.replace === true }),
+        this.#place(root, entry, {
+          checked,
+          links,
+          replace: options.replace === true,
+          skipLeaving: options.links === "skip",
+          top: options.top === true,
+        }),
       );
     }
     for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
     return { size };
   }
 
+  // why: an entry no reader can take (a `\`, a name over the limits, a hard link, a FIFO) is refused when the caller can fix its sender, and left out, with everything under its name, when the tar was written by a command or an app (`skip`).
+  #entryKept(entry: Entry, options: UnpackOptions): boolean {
+    requireInsideFolder(entry.header.name);
+    try {
+      checkEntry(entry.header.name, entry.header.type);
+      return true;
+    } catch (error: unknown) {
+      if (options.links === "skip" && error instanceof TreeEntryError) return false;
+      throw error;
+    }
+  }
+
   // why: one entry of the tar becomes a file, a folder or a link waiting for the end; the bytes it wrote are answered.
   async #place(
     root: string,
     entry: Entry,
-    state: { checked: Set<string>; links: PendingLink[]; replace: boolean },
+    state: {
+      checked: Set<string>;
+      links: PendingLink[];
+      replace: boolean;
+      skipLeaving: boolean;
+      top: boolean;
+    },
   ): Promise<number> {
     const { replace } = state;
     const relative = entry.header.name.replace(/^(\.\/)+/, "");
@@ -452,10 +486,17 @@ export class NodeTreeArchive implements TreeArchive {
     entry: Entry,
     path: string,
     relative: string,
-    state: { links: PendingLink[]; replace: boolean },
+    state: { links: PendingLink[]; replace: boolean; skipLeaving: boolean; top: boolean },
   ) {
     const target = entry.header.linkname ?? "";
-    if (linkLeavesFolder(target, depthOf(relative))) throw leavesFolder(entry.header.name);
+    // why: with `top`, the first name is the pulled entry's own, so a link sits one folder less deep than the root makes it, and the entry itself, at depth -1, has no folder to stay in.
+    const depth = depthOf(relative) - (state.top ? 1 : 0);
+    if (depth < 0 || linkLeavesFolder(target, depth)) {
+      // why: a tar a command or an app wrote cannot be fixed by its reader, so a caller that asked for `skip` takes the folder without the link (ADR 0100 §2).
+      if (!state.skipLeaving) throw leavesFolder(entry.header.name);
+      entry.resume();
+      return;
+    }
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
     // why: a copy that replaces files replaces a link of the same name too, so the same folder can be copied twice.
     if (state.replace) await this.#removeFile(path);

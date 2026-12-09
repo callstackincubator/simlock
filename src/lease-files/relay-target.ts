@@ -4,7 +4,9 @@ import { LeaseFilesError } from "./errors.js";
 import { handleRequest } from "./handler.js";
 import type { LeaseFolders } from "./store.js";
 
-const PATH = /^\/files\/leases\/([^/]+)(?:\/([^/]+)(?:\/(folder|push))?)?$/;
+const PATH = /^\/files\/leases\/([^/]+)(?:\/([^/]+)(?:\/(folder|push|pull))?)?$/;
+
+const ACTIONS = ["folder", "push", "pull"] as const;
 
 /** why: the gateway names the worker's own lease id in the path, and the worker checks it as it checks any id from the wire. */
 export function relayTarget(store: LeaseFolders): (request: Request) => Promise<Response> {
@@ -13,6 +15,7 @@ export function relayTarget(store: LeaseFolders): (request: Request) => Promise<
     const [leaseId, name] = [match?.[1], match?.[2]].map((part) =>
       part === undefined ? undefined : decodeURIComponent(part),
     );
+    const action = ACTIONS.find((word) => word === match?.[3]) ?? "file";
     if (leaseId === undefined || !LEASE_ID_PATTERN.test(leaseId)) {
       const refusal = new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
       return Response.json(
@@ -20,12 +23,6 @@ export function relayTarget(store: LeaseFolders): (request: Request) => Promise<
         { status: ERROR_TABLE[refusal.code].httpStatus },
       );
     }
-    return handleRequest(
-      store,
-      request,
-      { id: leaseId },
-      name,
-      match?.[3] === "folder" || match?.[3] === "push" ? match[3] : "file",
-    );
+    return handleRequest(store, request, { id: leaseId }, name, action);
   };
 }

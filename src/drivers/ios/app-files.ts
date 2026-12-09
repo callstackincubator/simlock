@@ -68,6 +68,33 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
   };
 
   return {
+    read: async (device, request, signal) => {
+      const container = await containerOf(iosDriverData(device).udid, request.app, signal);
+      await requireInside(container, request.from);
+      const source = join(container, request.from);
+      const found = await filesystem.lstat(source).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (found === undefined) {
+        throw new AppFilesError("UNKNOWN_FILE", `No ${request.from} in ${request.app}`);
+      }
+      // why: the size is told as the bytes pass, so a caller's limit stops the copy before the whole archive is on the disk; so does the signal, which a lease's end and the 300 s limit abort.
+      let total = 0;
+      const counted = new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          signal.throwIfAborted();
+          total += chunk.byteLength;
+          request.onBytes(total);
+          controller.enqueue(chunk);
+        },
+      });
+      await filesystem.writeFileStream(
+        request.archive,
+        archive.pack(source, { links: "skip", top: true }).pipeThrough(counted),
+        { mode: 0o600 },
+      );
+    },
     supports: (device) => !device.physical,
     write: async (device, request, signal) => {
       const container = await containerOf(iosDriverData(device).udid, request.app, signal);

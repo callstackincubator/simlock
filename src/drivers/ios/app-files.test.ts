@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AppFilesError } from "../../driver-api/io/app-files/index.js";
 import { type VirtualDriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
-import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeTreeArchive } from "../../ports/filesystem/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
@@ -41,7 +41,7 @@ async function rig(
   const archived = async (entries: Parameters<typeof tarOf>[0]) => {
     await filesystem.writeFileStream(archive, new Response(tarOf(entries)).body as never);
   };
-  return { archived, filesystem, runner, write };
+  return { archived, driver, filesystem, runner, write };
 }
 
 describe("the iOS driver's copy into an app", () => {
@@ -170,5 +170,94 @@ describe("the iOS driver's copy into an app", () => {
     controller.abort(new Error("lease ended"));
     expect(await running).toEqual(new Error("lease ended"));
     expect(await hanging.filesystem.exists(`${CONTAINER}/Documents`)).toBe(false);
+  });
+});
+
+describe("the iOS driver's copy out of an app", () => {
+  it("archives a file or a folder of the container under its last part, leaves out a link that leads out, tells the size as the archive is written, and refuses a path that is not there, a link in the path that leads out, an unknown app and a size the caller does not admit, and stops writing the archive and ends the running simctl with an aborted signal's reason", async () => {
+    const { driver, filesystem } = await rig(undefined, 6);
+    await filesystem.mkdirp(`${CONTAINER}/Documents/sub`);
+    await filesystem.writeFileAtomic(`${CONTAINER}/Documents/a.txt`, "A");
+    await filesystem.writeFileAtomic(`${CONTAINER}/Documents/sub/b.txt`, "B");
+    await filesystem.mkdirp("/outside");
+    await filesystem.symlink("/outside", `${CONTAINER}/Documents/escape`);
+    await filesystem.symlink("/outside", `${CONTAINER}/link`);
+    const readFrom = (
+      appDriver: typeof driver,
+      from: string,
+      onBytes: (total: number) => void = () => undefined,
+      signal: AbortSignal = new AbortController().signal,
+    ) =>
+      appDriver.appFiles.read(
+        simulator,
+        { app: APP, archive: "/worker/out.tar", from, onBytes },
+        signal,
+      );
+    const unpacked = async () => {
+      const tree = new MemoryFilesystem();
+      await tree.mkdirp("/out");
+      const file = await filesystem.openFile("/worker/out.tar");
+      await new NodeTreeArchive(tree).unpack("/out", file.read(), { links: "refuse", strip: 0 });
+      await file.close();
+      return tree;
+    };
+
+    const totals: number[] = [];
+    await readFrom(driver, "Documents/a.txt", (total) => totals.push(total));
+    const file = await unpacked();
+    expect(await file.readdir("/out")).toEqual(["a.txt"]);
+    expect(await file.readFile("/out/a.txt")).toBe("A");
+    const whole = (await filesystem.stat("/worker/out.tar")).size;
+    expect(totals.at(-1)).toBe(whole);
+    expect(totals.length).toBeGreaterThan(1);
+    expect(totals[0]).toBeLessThan(whole);
+
+    await filesystem.rm("/worker/out.tar");
+    await readFrom(driver, "Documents");
+    const folder = await unpacked();
+    expect(await folder.readdir("/out")).toEqual(["Documents"]);
+    expect((await folder.readdir("/out/Documents")).sort()).toEqual(["a.txt", "sub"]);
+    expect(await folder.readFile("/out/Documents/sub/b.txt")).toBe("B");
+
+    await filesystem.rm("/worker/out.tar");
+    await expect(readFrom(driver, "Documents/nope.txt")).rejects.toMatchObject({
+      code: "UNKNOWN_FILE",
+      message: `No Documents/nope.txt in ${APP}`,
+    });
+    await expect(readFrom(driver, "link/x")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      readFrom(driver, "Documents/a.txt", () => {
+        throw new Error("over the limit");
+      }),
+    ).rejects.toEqual(new Error("over the limit"));
+
+    const stoppedAt: number[] = [];
+    const aborting = new AbortController();
+    await expect(
+      readFrom(
+        driver,
+        "Documents",
+        (total) => {
+          stoppedAt.push(total);
+          aborting.abort(new Error("lease ended"));
+        },
+        aborting.signal,
+      ),
+    ).rejects.toEqual(new Error("lease ended"));
+    expect(stoppedAt).toHaveLength(1);
+
+    const unknown = await rig({ result: { code: 2, stderr: "No such app", stdout: "" } });
+    await expect(readFrom(unknown.driver, "Documents")).rejects.toMatchObject({
+      code: "UNKNOWN_APP",
+    });
+
+    const hanging = await rig({ hangs: true });
+    const controller = new AbortController();
+    const running = readFrom(hanging.driver, "Documents", undefined, controller.signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    controller.abort(new Error("lease ended"));
+    expect(await running).toEqual(new Error("lease ended"));
   });
 });
