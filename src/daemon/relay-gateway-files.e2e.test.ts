@@ -438,6 +438,26 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
   }, 60_000);
 
+  it("through a gateway, a pull stores a file of the app's container in the lease's folder, where a get reads it", async () => {
+    const appFiles = new FakeAppFiles(new NodeFilesystem());
+    appFiles.serve(
+      "com.acme.app",
+      "Documents/out.txt",
+      tarOf([{ content: "hello", name: "out.txt" }]),
+    );
+    const rig = await fileRig(undefined, undefined, undefined, appFiles);
+
+    const pulled = await rig.call("/out.txt/pull", {
+      body: JSON.stringify({ app: "com.acme.app", from: "Documents/out.txt" }),
+      method: "POST",
+    });
+    const read = await rig.call("/out.txt");
+
+    expect(pulled.status).toBe(201);
+    expect(await pulled.json()).toEqual({ kind: "file", name: "out.txt", size: 5 });
+    expect(await read.text()).toBe("hello");
+  });
+
   // why: the test starts two fleets, a gateway and a worker each, one after the other.
   it("through a gateway, a push answers 409 APP_FILES_UNSUPPORTED when the worker's driver has no copy into apps, and when the lease is on a physical iPhone", async () => {
     const unsupported = {

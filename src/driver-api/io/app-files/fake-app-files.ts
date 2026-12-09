@@ -18,6 +18,8 @@ export class FakeAppFiles implements AppFiles {
 
   constructor(private readonly filesystem: Filesystem) {}
 
+  serve(_app: string, _from: string, _archive: Uint8Array<ArrayBuffer>): void {}
+
   supports(): boolean {
     return true;
   }
