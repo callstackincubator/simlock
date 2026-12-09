@@ -58,30 +58,29 @@ function normalizedPath(to: string): string {
 async function parseAppBody(
   request: Request,
   field: "to" | "from",
-): Promise<PushTarget | PullTarget> {
+): Promise<{ readonly app: string; readonly path: string }> {
   const shape = `The body must be JSON with app and ${field}`;
-  let parsed: unknown;
+  let body: Record<string, unknown>;
   try {
-    parsed = JSON.parse(await readBounded(request, shape));
+    body = (JSON.parse(await readBounded(request, shape)) ?? {}) as Record<string, unknown>;
   } catch (error: unknown) {
-    if (error instanceof LeaseFilesError) throw error;
-    throw badRequest(shape);
+    throw error instanceof LeaseFilesError ? error : badRequest(shape);
   }
-  const body = (parsed ?? {}) as Record<string, unknown>;
   const { app } = body;
   const path = body[field];
   if (typeof app !== "string" || typeof path !== "string") throw badRequest(shape);
   if (!APP_ID_PATTERN.test(app)) throw badRequest(`${app} is not an app id`);
-  const normalized = normalizedPath(path);
-  // why: a pull copies out the path it names, and the whole container is not one path of it.
-  if (field === "from" && normalized === ".") throw outsideContainer(path);
-  return field === "to" ? { app, to: normalized } : { app, from: normalized };
+  return { app, path: normalizedPath(path) };
 }
 
 export async function parsePush(request: Request): Promise<PushTarget> {
-  return (await parseAppBody(request, "to")) as PushTarget;
+  const { app, path } = await parseAppBody(request, "to");
+  return { app, to: path };
 }
 
 export async function parsePull(request: Request): Promise<PullTarget> {
-  return (await parseAppBody(request, "from")) as PullTarget;
+  const { app, path } = await parseAppBody(request, "from");
+  // why: a pull copies out the path it names, and the whole container is not one path of it.
+  if (path === ".") throw outsideContainer(path);
+  return { app, from: path };
 }
