@@ -216,6 +216,7 @@ describe("the iOS driver's copy out of an app", () => {
     expect((await folder.readdir("/out/Documents")).sort()).toEqual(["a.txt", "sub"]);
     expect(await folder.readFile("/out/Documents/sub/b.txt")).toBe("B");
 
+    await filesystem.rm("/worker/out.tar");
     await expect(readFrom(driver, "Documents/nope.txt")).rejects.toMatchObject({
       code: "UNKNOWN_FILE",
       message: `No Documents/nope.txt in ${APP}`,
