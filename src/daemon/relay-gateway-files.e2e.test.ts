@@ -27,7 +27,7 @@ import {
   type FleetExec,
 } from "./test-relay-support.js";
 import { buildCall } from "./test-relay-gateway.js";
-import type { AppFiles } from "../driver-api/io/app-files/index.js";
+import { AppFilesError, type AppFiles } from "../driver-api/io/app-files/index.js";
 import { FakeAppFiles } from "../driver-api/io/app-files/testing.js";
 
 // why: the free disk of the host that runs the tests, below the worker's default disk-pressure threshold (10 GiB).
@@ -358,7 +358,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
   }, 60_000);
 
   // why: one rig runs a push, two refusals, a lease release and a worker stop, and the stop is polled until the gateway answers WORKER_UNREACHABLE.
-  it("through a gateway, a push reaches the worker's driver with an archive of the stored folder, and the driver's refusals and a stopped worker are answered", async () => {
+  it("through a gateway, a push reaches the worker's driver with an archive of the stored folder, and the driver's refusals (an unknown app, a path outside the app, a failed copy) and a stopped worker are answered", async () => {
     const appFiles = new FakeAppFiles(new NodeFilesystem());
     appFiles.installed = new Set(["com.acme.app"]);
     const rig = await fileRig(undefined, undefined, undefined, appFiles);
@@ -374,6 +374,8 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const unknown = await push("/fixtures/push", "com.acme.nope");
     appFiles.failure = new Error("adb push exited 1");
     const failed = await push("/fixtures/push", "com.acme.app");
+    appFiles.failure = new AppFilesError("BAD_REQUEST", "Documents is not a path inside the app");
+    const outside = await push("/fixtures/push", "com.acme.app");
     appFiles.failure = undefined;
     await rig.gateway.dispatch("lease.release", { leaseId: rig.leaseId }, rig.holder);
     const next = await rig.newLease();
@@ -412,6 +414,10 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
         code: "UNKNOWN_APP",
         message: "com.acme.nope is not installed on the leased device",
       },
+    });
+    expect(outside.status).toBe(400);
+    expect(await outside.json()).toEqual({
+      error: { code: "BAD_REQUEST", message: "Documents is not a path inside the app" },
     });
     expect(failed.status).toBe(502);
     expect(await failed.json()).toEqual({

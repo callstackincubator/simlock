@@ -42,7 +42,7 @@ async function rig(
 }
 
 describe("the iOS driver's copy into an app", () => {
-  it("unpacks the archive into the container path, keeps what is there, replaces a file, and refuses an unknown app, a failed simctl and a path that leaves the container", async () => {
+  it("unpacks the archive into the container path, keeps what is there, replaces a file, refuses an unknown app, a failed simctl, a path that leaves the container and a physical device, and ends the running simctl with an aborted signal's reason", async () => {
     const archive = [
       { content: "A", name: "a.txt" },
       { content: "B", name: "sub/b.txt" },
@@ -110,9 +110,7 @@ describe("the iOS driver's copy into an app", () => {
     await linked.archived(archive);
     await expect(linked.write("link/x")).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await linked.filesystem.exists("/outside/x")).toBe(false);
-  });
 
-  it("is refused for a physical device, and an aborted signal ends the running simctl and rejects with its reason", async () => {
     const hanging = await rig({ hangs: true });
     await hanging.archived([{ content: "A", name: "a.txt" }]);
     const driver = await createDriver(new ScriptedProcessRunner([]), new FakeClock());

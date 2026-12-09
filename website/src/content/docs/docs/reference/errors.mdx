@@ -122,9 +122,9 @@ A lease's tunnel socket (`GET /v1/leases/{id}/tunnel`, on a worker with `capabil
 | `UNKNOWN_FILE` | 1 | 404 | The lease has no file with this name (names match ignoring case). | List the files with `GET /v1/leases/{id}/files`. |
 | `NOT_A_FILE` | 1 | 409 | The name holds a folder, and a file was asked for: `GET /v1/leases/{id}/files/{name}`, or `stdinFile` of an exec. | Download the folder with `GET /v1/leases/{id}/files/{name}/folder`, or `simlock files get`. |
 | `NOT_A_FOLDER` | 1 | 409 | The name holds a file, and a folder was asked for: `GET /v1/leases/{id}/files/{name}/folder`. | Download the file with `GET /v1/leases/{id}/files/{name}`. |
-| `UNKNOWN_APP` | 1 | 404 | A push names an app the leased device does not have: `POST /v1/leases/{id}/files/{name}/push`. On Android the app must also be debuggable. | Install the app first, and use a debuggable build on Android. |
+| `UNKNOWN_APP` | 1 | 404 | A push names an app the leased device does not have: `POST /v1/leases/{id}/files/{name}/push`. | Install the app first. |
 | `APP_FILES_UNSUPPORTED` | 1 | 409 | A push on a lease that is not on an iOS simulator, an Android emulator or an Android phone. | Lease one of those devices. |
-| `APP_FILES_FAILED` | 1 | 502 | The copy into the app failed, or did not finish in 300 seconds. The message says why. | Stop the app, then push again. |
+| `APP_FILES_FAILED` | 1 | 502 | The copy into the app failed, or did not finish in 300 seconds. The message says why; on Android a build that is not debuggable fails here, with `run-as`'s words. | Stop the app, then push again; on Android use a debuggable build. |
 | `FILE_BUSY` | 1 | 409 | Another request is uploading a file with this name. | Wait for it to finish, then upload again. |
 | `STDIN_FILE_FAILED` | 1 | 500 | The stored file named by `stdinFile` could not be read to its end, so the command was stopped. The stream ends with this error. | Run the command again. Upload the file again if it keeps failing. |
 | `UPLOAD_STALLED` | 1 | 408 | No byte of the upload's body arrived for 330 seconds. The previous file is kept. | Send the upload again from the start. |

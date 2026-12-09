@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AppFilesError } from "../../driver-api/io/app-files/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
-import { androidFilesystem, binaries, createDriver, EmulatorExitingRunner } from "./testing.js";
+import { promiseState } from "../../test-support/promise-state.js";
+import {
+  androidFilesystem,
+  binaries,
+  createDriver,
+  EmulatorExitingRunner,
+  PHYSICAL_DEVICE,
+} from "./testing.js";
 
 const APP = "com.acme.app";
 const FOLDER = "/data/local/tmp/simlock-app-files";
@@ -19,14 +27,21 @@ const adb = (...args: string[]) => ({
   command: binaries.adb,
 });
 
-async function rig(steps: ScriptedProcessExpectation[], size = 4096) {
+async function rig(
+  steps: ScriptedProcessExpectation[],
+  size = 4096,
+  options: Parameters<typeof createDriver>[2] = {},
+) {
   const filesystem = await androidFilesystem();
   await filesystem.mkdirp("/worker");
   await filesystem.writeFileAtomic(ARCHIVE, "x".repeat(size));
   const runner = new EmulatorExitingRunner(steps);
-  const driver = await createDriver(filesystem, runner);
-  const write = (to: string, signal = new AbortController().signal) =>
-    driver.appFiles.write(emulator, { app: APP, archive: ARCHIVE, to }, signal);
+  const driver = await createDriver(filesystem, runner, options);
+  const write = (
+    to: string,
+    signal = new AbortController().signal,
+    device: Parameters<typeof driver.appFiles.write>[0] = emulator,
+  ) => driver.appFiles.write(device, { app: APP, archive: ARCHIVE, to }, signal);
   return { runner, write };
 }
 
@@ -51,7 +66,7 @@ const extract = (to: string) => ({
 const cleanup = { match: adb("shell", `rm -rf '${FOLDER}'`), result: ok };
 
 describe("the Android driver's copy into an app", () => {
-  it("pushes the archive to the shared folder, extracts it as the app into the path, removes the folder after a failure too, skips the push for an empty archive, and refuses an unknown app, a build that is not debuggable and an adb failure", async () => {
+  it("pushes the archive to the shared folder, extracts it as the app into the path, removes the folder after a failure, a timeout, an abort and a removal that fails, quotes a path with a space and a quote, skips the push for an empty archive, refuses an unknown app, a build that is not debuggable, an adb failure, an emulator with no serial and a phone behind a closed gate, takes a phone, and runs copies on one device one after the other and on two devices together", async () => {
     const copied = await rig([probe, prepare, push, readable, extract("Documents/x"), cleanup]);
     await copied.write("Documents/x");
     expect(copied.runner.calls.map((call) => call.args.at(-1))).toContain(`rm -rf '${FOLDER}'`);
@@ -103,5 +118,181 @@ describe("the Android driver's copy into an app", () => {
       expect((failure as AppFilesError).message, claim).toContain(message);
     }
     expect(refusals).toHaveLength(3);
+
+    const quoted = await rig([
+      probe,
+      prepare,
+      push,
+      readable,
+      {
+        match: adb(
+          "shell",
+          "run-as",
+          APP,
+          "sh",
+          "-c",
+          `'mkdir -p '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && cd '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
+        ),
+        result: ok,
+      },
+      cleanup,
+    ]);
+    await quoted.write("my dir/it's");
+    expect(quoted.runner.calls).toHaveLength(6);
+
+    const unremovable = await rig([
+      probe,
+      prepare,
+      push,
+      readable,
+      extract("."),
+      { ...cleanup, result: { code: 1, stderr: "device offline", stdout: "" } },
+    ]);
+    await unremovable.write(".");
+    expect(unremovable.runner.calls).toHaveLength(6);
+
+    const unrunnable = await rig([probe, prepare, push, readable, extract(".")]);
+    await unrunnable.write(".");
+    expect(unrunnable.runner.calls.at(-1)?.args.at(-1)).toBe(`rm -rf '${FOLDER}'`);
+
+    const slow = await rig([
+      probe,
+      prepare,
+      {
+        ...push,
+        result: { code: null, endedBy: "timeout", signal: "SIGKILL", stderr: "", stdout: "" },
+      },
+      cleanup,
+    ]);
+    const timedOut = await slow.write(".").then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((timedOut as AppFilesError).code).toBe("APP_FILES_FAILED");
+    expect((timedOut as AppFilesError).message).toContain("adb push: timed out");
+    expect(slow.runner.calls.at(-1)?.args.at(-1)).toBe(`rm -rf '${FOLDER}'`);
+    expect(slow.runner.calls[2]?.options.timeoutMs).toBe(300_000);
+
+    const hanging = await rig([probe, prepare, { ...push, hangs: true }, cleanup]);
+    const controller = new AbortController();
+    const aborted = hanging.write(".", controller.signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await vi.waitFor(() => expect(hanging.runner.calls).toHaveLength(3));
+    controller.abort(new Error("lease ended"));
+    expect(await aborted).toEqual(new Error("lease ended"));
+    expect(hanging.runner.calls.at(-1)?.args.at(-1)).toBe(`rm -rf '${FOLDER}'`);
+
+    const noSerial = await rig([]);
+    await expect(
+      noSerial.write(".", undefined, {
+        ...emulator,
+        driverData: { ...emulator.driverData, serial: "" },
+      }),
+    ).rejects.toThrow("the emulator is not running");
+    expect(noSerial.runner.calls).toHaveLength(0);
+
+    const phoneAdb = (...args: string[]) => ({
+      args: ["-P", "5037", "-s", PHYSICAL_DEVICE.address, ...args],
+      command: binaries.adb,
+    });
+    const version = {
+      match: { args: ["version"], command: binaries.adb },
+      result: { code: 0, stderr: "", stdout: "Android Debug Bridge version 1.0.41\n" },
+    };
+    const openProbe = new FakeTcpProbe([5038, 5037]);
+    openProbe.replyWith("OKAY00040029");
+    const phone = await rig(
+      [
+        version,
+        { match: phoneAdb("shell", "run-as", APP, "sh", "-c", ":"), result: ok },
+        {
+          match: phoneAdb(
+            "shell",
+            `rm -rf '${FOLDER}' && mkdir -p '${FOLDER}' && chmod 755 '${FOLDER}'`,
+          ),
+          result: ok,
+        },
+        { match: phoneAdb("push", ARCHIVE, `${FOLDER}/archive.tar`), result: ok },
+        { match: phoneAdb("shell", "chmod", "644", `${FOLDER}/archive.tar`), result: ok },
+        {
+          match: phoneAdb(
+            "shell",
+            "run-as",
+            APP,
+            "sh",
+            "-c",
+            `'mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
+          ),
+          result: ok,
+        },
+        { match: phoneAdb("shell", `rm -rf '${FOLDER}'`), result: ok },
+      ],
+      4096,
+      { tcpProbe: openProbe },
+    );
+    await phone.write(".", undefined, PHYSICAL_DEVICE);
+    expect(phone.runner.calls.filter((call) => call.args.includes("-s"))).toHaveLength(6);
+
+    const closedProbe = new FakeTcpProbe([5038, 5037]);
+    closedProbe.replyWith("OKAY00040028");
+    const closed = await rig([version], 4096, { tcpProbe: closedProbe });
+    await expect(closed.write(".", undefined, PHYSICAL_DEVICE)).rejects.toThrow();
+    expect(closed.runner.calls.filter((call) => call.args.includes("-s"))).toHaveLength(0);
+
+    const full = [probe, prepare, push, readable, extract("."), cleanup];
+    const queue = await rig([probe, prepare, { ...push, hangs: true }, cleanup, ...full]);
+    const stop = new AbortController();
+    const early = queue.write(".", stop.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(queue.runner.calls).toHaveLength(3));
+    const late = queue.write(".");
+    stop.abort(new Error("lease ended"));
+    await early;
+    await late;
+    const remote = `${FOLDER}/archive.tar`;
+    const prepared = `rm -rf '${FOLDER}' && mkdir -p '${FOLDER}' && chmod 755 '${FOLDER}'`;
+    const extracted = `'mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${remote}'"'"''`;
+    const cleaned = `rm -rf '${FOLDER}'`;
+    expect(queue.runner.calls.map((call) => call.args.at(-1))).toEqual([
+      ":",
+      prepared,
+      remote,
+      cleaned,
+      ":",
+      prepared,
+      remote,
+      remote,
+      extracted,
+      cleaned,
+    ]);
+
+    const onSecond = [probe, prepare, push, readable, extract("."), cleanup].map((step) => ({
+      ...step,
+      match: {
+        ...step.match,
+        args: ["-P", "5038", "-s", "emulator-5588", ...step.match.args.slice(4)],
+      },
+    }));
+    const together = await rig([probe, prepare, { ...push, hangs: true }, ...onSecond, cleanup]);
+    const hold = new AbortController();
+    const stuck = together.write(".", hold.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(together.runner.calls).toHaveLength(3));
+    const other = together.write(".", undefined, {
+      ...emulator,
+      address: "emulator-5588",
+      deviceId: "simlock_two",
+      driverData: {
+        ...emulator.driverData,
+        avdName: "simlock_two",
+        port: 5588,
+        serial: "emulator-5588",
+      },
+    });
+    const finished = promiseState(other);
+    await vi.waitFor(() => expect(finished.state).toBe("fulfilled"));
+    expect(promiseState(stuck).state).toBe("pending");
+    hold.abort(new Error("lease ended"));
+    await stuck;
   });
 });

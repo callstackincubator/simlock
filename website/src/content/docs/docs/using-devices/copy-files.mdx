@@ -148,9 +148,9 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | `UNKNOWN_FILE` | 404 | 1 | No file has that name. | Check `simlock files list`. |
 | `NOT_A_FILE` | 409 | 1 | The name holds a folder, and a file was asked for (the file route, or `stdinFile`). | Ask the folder route, or `simlock files get`. |
 | `NOT_A_FOLDER` | 409 | 1 | The name holds a file, and the folder route was asked. | Ask the file route. |
-| `UNKNOWN_APP` | 404 | 1 | A push names an app the device does not have, or on Android one that is not debuggable. | Install the app, or use a debuggable build. |
+| `UNKNOWN_APP` | 404 | 1 | A push names an app the device does not have. | Install the app. |
 | `APP_FILES_UNSUPPORTED` | 409 | 1 | A push on a device that cannot take one. | Lease an iOS simulator, an Android emulator or an Android phone. |
-| `APP_FILES_FAILED` | 502 | 1 | The copy into the app failed or took over 300 seconds. | Stop the app and push again. |
+| `APP_FILES_FAILED` | 502 | 1 | The copy into the app failed or took over 300 seconds. On Android a build that is not debuggable fails here. | Stop the app and push again; on Android use a debuggable build. |
 | `UNKNOWN_LEASE` | 404 | 1 | The lease ended or is not yours. | Lease again. |
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |

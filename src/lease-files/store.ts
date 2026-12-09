@@ -216,8 +216,6 @@ export class LeaseFolders {
         reject(refusal);
       });
     });
-    // why: a copy that ends after the answer was given has no one to tell; its failure is the driver's to log.
-    copy.catch(() => undefined);
     try {
       await Promise.race([copy, timedOut]);
     } finally {

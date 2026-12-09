@@ -21,6 +21,7 @@ interface Handed {
   readonly app: string;
   readonly to: string;
   readonly archive: string;
+  readonly mode: number | undefined;
   readonly tree: MemoryFilesystem;
 }
 
@@ -64,7 +65,7 @@ function rig(options: RigOptions = {}) {
       await tree.mkdirp("/out");
       await new NodeTreeArchive(tree).unpack("/out", file.read(), { links: "refuse", strip: 0 });
       await file.close();
-      handed.push({ ...request, tree });
+      handed.push({ ...request, mode: (await filesystem.stat(request.archive)).mode, tree });
       await options.driver?.(signal);
     },
   };
@@ -133,6 +134,7 @@ describe("a push from a lease's files", () => {
     expect(handed).toHaveLength(1);
     expect(handed[0]?.app).toBe("com.acme.app");
     expect(handed[0]?.to).toBe("Documents");
+    expect(handed[0]?.mode).toBe(0o600);
     expect((await handed[0]?.tree.readdir("/out"))?.sort()).toEqual(["a.txt", "sub"]);
     expect(await handed[0]?.tree.readFile("/out/a.txt")).toBe("A");
     expect(await handed[0]?.tree.readFile("/out/sub/b.txt")).toBe("B");
@@ -144,21 +146,25 @@ describe("a push from a lease's files", () => {
 });
 
 describe("a push's refusals", () => {
-  it("answers each bad input before the driver is called, and an accepted path with a trailing slash as the path without it", async () => {
+  it("answers each bad input before the driver is called, accepts a body, a path and an app id at their bounds, and answers a path with a trailing slash as the path without it", async () => {
     const { filesystem, files, handed, push, putFolder } = rig();
     await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
 
-    for (const [to, echoed] of [
-      ["Documents/", "Documents"],
-      [".", "."],
-      ["it's/ä", "it's/ä"],
+    const padded = (length: number) => '{"app":"a","to":"d"}'.padEnd(length);
+    for (const [body, echoed] of [
+      [{ app: "com.acme.app", to: "Documents/" }, "Documents"],
+      [{ app: "com.acme.app", to: "." }, "."],
+      [{ app: "com.acme.app", to: "it's/ä" }, "it's/ä"],
+      [{ app: "com.acme.app", to: "d".repeat(1024) }, "d".repeat(1024)],
+      [{ app: "a".repeat(255), to: "d" }, "d"],
+      [padded(16 * 1024), "d"],
     ] as const) {
-      const accepted = await push("fixtures", { app: "com.acme.app", to });
+      const accepted = await push("fixtures", body);
       expect(accepted.status).toBe(200);
-      expect(await accepted.json()).toEqual({ app: "com.acme.app", name: "fixtures", to: echoed });
+      expect(await accepted.json()).toMatchObject({ name: "fixtures", to: echoed });
     }
     const acceptedCalls = handed.length;
-    expect(acceptedCalls).toBe(3);
+    expect(acceptedCalls).toBe(6);
 
     const pathRefusal = (to: string) => `${to} is not a path inside the app's container`;
     const bodyRefusal = "The body must be JSON with app and to";
@@ -166,8 +172,30 @@ describe("a push's refusals", () => {
       ["absolute path", { app: "a", to: "/tmp/x" }, 400, "BAD_REQUEST", pathRefusal("/tmp/x")],
       ["parent step", { app: "a", to: "../x" }, 400, "BAD_REQUEST", pathRefusal("../x")],
       ["inner parent step", { app: "a", to: "a/../b" }, 400, "BAD_REQUEST", pathRefusal("a/../b")],
+      [
+        "inner current-folder step",
+        { app: "a", to: "a/./b" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("a/./b"),
+      ],
+      [
+        "leading current-folder step",
+        { app: "a", to: "./a" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("./a"),
+      ],
+      ["empty step", { app: "a", to: "a//b" }, 400, "BAD_REQUEST", pathRefusal("a//b")],
       ["empty path", { app: "a", to: "" }, 400, "BAD_REQUEST", pathRefusal("")],
       ["control character", { app: "a", to: "a\nb" }, 400, "BAD_REQUEST", pathRefusal("a\nb")],
+      [
+        "C1 control character",
+        { app: "a", to: "a\u0085b" },
+        400,
+        "BAD_REQUEST",
+        pathRefusal("a\u0085b"),
+      ],
       [
         "path over 1024 characters",
         { app: "a", to: "d".repeat(1025) },
@@ -197,6 +225,8 @@ describe("a push's refusals", () => {
         `${"a".repeat(256)} is not an app id`,
       ],
       ["body that is no JSON", "not json", 400, "BAD_REQUEST", bodyRefusal],
+      ["body that is null", "null", 400, "BAD_REQUEST", bodyRefusal],
+      ["body one byte over 16 KiB", padded(16 * 1024 + 1), 400, "BAD_REQUEST", bodyRefusal],
       ["body without to", { app: "a" }, 400, "BAD_REQUEST", bodyRefusal],
       ["body with a number for app", { app: 1, to: "d" }, 400, "BAD_REQUEST", bodyRefusal],
       [
@@ -323,7 +353,7 @@ describe("a push's archive", () => {
 });
 
 // why: a driver that holds the archive until the test lets it go, and that ends at once when its signal is aborted only if `obeys`.
-function heldDriver(obeys: boolean) {
+function heldDriver(obeys: boolean, failsAfterRelease = false) {
   const seen: { signal?: AbortSignal } = {};
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
@@ -337,6 +367,7 @@ function heldDriver(obeys: boolean) {
       }
       return gate.then(() => {
         if (obeys && signal.aborted) throw signal.reason;
+        if (failsAfterRelease) throw new Error("the copy failed after the answer");
       });
     },
     release: () => release(),
@@ -346,7 +377,7 @@ function heldDriver(obeys: boolean) {
 
 describe("a push's lifetime", () => {
   it("answers after 300 s though the driver has not returned, runs on when the caller goes away, and ends with the lease", async () => {
-    const slow = heldDriver(false);
+    const slow = heldDriver(false, true);
     const timing = rig({ driver: slow.driver });
     await timing.putFile("seed.db", "DB");
     const timed = timing.push("seed.db", { app: "com.acme.app", to: "d" });
@@ -382,6 +413,8 @@ describe("a push's lifetime", () => {
     away.release();
     expect((await answered).status).toBe(200);
     expect(await leaving.left()).toEqual([]);
+    leaving.clock.advance(300_000);
+    expect(away.seen.signal?.aborted).toBe(false);
 
     const ending = heldDriver(true);
     const ended = rig({ driver: ending.driver });
