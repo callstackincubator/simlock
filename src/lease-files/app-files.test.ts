@@ -675,19 +675,19 @@ describe("a pull's refusals", () => {
     expect(linked[0]).toBe(502);
     expect(linked[1]).toMatchObject({ error: { app: "com.acme.app", code: "APP_FILES_FAILED" } });
     expect(JSON.stringify(linked[1])).toContain(
-      "Linked was left out of the pull. A pull keeps only files, folders and links that stay inside the app, with names it can copy.",
+      "Linked was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside the app, with names it can copy.",
     );
     expect(piped[0]).toBe(502);
     expect(JSON.stringify(piped[1])).toContain(
-      "Pipe was left out of the pull. A pull keeps only files, folders and links that stay inside the app, with names it can copy.",
+      "Pipe was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside the app, with names it can copy.",
     );
     expect(appleDouble[0]).toBe(502);
     expect(JSON.stringify(appleDouble[1])).toContain(
-      "._meta was left out of the pull. A pull keeps only files, folders and links that stay inside the app, with names it can copy.",
+      "._meta was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside the app, with names it can copy.",
     );
     expect(backslash[0]).toBe(502);
     expect(JSON.stringify(backslash[1])).toContain(
-      "a\\\\b was left out of the pull. A pull keeps only files, folders and links that stay inside the app, with names it can copy.",
+      "a\\\\b was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside the app, with names it can copy.",
     );
     for (const [title, answer, expected] of badOnes) {
       expect([title, answer]).toEqual([title, [400, expected]]);
