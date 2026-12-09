@@ -1,6 +1,7 @@
 import type { EventBus } from "../bus/index.js";
 import { quarantineCauseMessage } from "../contract/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
   type DeviceRecord,
@@ -9,11 +10,12 @@ import {
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
-import { readPhysicalPresence } from "./physical-presence.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { readPhysicalPresence } from "./presence/index.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface QuarantineDriverCatalog {
   get(platform: Platform): Driver;

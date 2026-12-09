@@ -2,12 +2,12 @@ import { join } from "node:path";
 
 import {
   booleanValue,
-  type DriverConfigEntry,
   nonEmptyString,
   objectValidator,
   positiveInteger,
   positiveNumber,
-} from "../../core/index.js";
+} from "../../shared/validation/index.js";
+import { type DriverConfigEntry } from "../../core/config/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it

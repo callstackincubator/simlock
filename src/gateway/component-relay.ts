@@ -12,15 +12,12 @@
  */
 import type { z } from "zod";
 
-import {
-  isSimlockError,
-  OPERATIONS,
-  WORKER_RESULT_MESSAGE_MAX_LENGTH,
-  type ComponentProgress,
-} from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { type ComponentProgress } from "../contract/relay/index.js";
+import { OPERATIONS, WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import {
   isUplinkLost,
   liveClient,
@@ -29,7 +26,7 @@ import {
   type WorkerDispatchTarget,
 } from "./fleet-ports.js";
 import type { WorkerView } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 type RelayOperation = (typeof OPERATIONS)["worker.install-component"];
 type RelayInput = z.infer<RelayOperation["input"]>;

@@ -1,14 +1,15 @@
 import { EventBus } from "../bus/index.js";
-import type { LeaseGrant } from "../core/index.js";
+import type { LeaseGrant } from "../core/domain/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
-  FakeDriver,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
   testStateOf,
 } from "../core/testing.js";
-import { type Clock, FakeClock, FakeSystemStats, type TimerHandle } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import { type Clock, FakeClock, type TimerHandle } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { StateDatabase } from "../state/index.js";
 import type { Random } from "../test-support/model.js";
 import { config, seedReady } from "./test-create-leasing.js";
@@ -24,7 +25,7 @@ const WAITS = ["no-wait", "wait", 50, 300, 1_500] as const;
 const ADVANCES = [1, 20, 60, 150, 400, 1_200, 6_000] as const;
 const TURNS = [0, 1, 2, 5] as const;
 const DRIVER_STEPS = ["provision", "makeReady", "shutdown", "destroy"] as const;
-/** why: Android has room for one device, so an Android request at the head of the line can hold back an iOS one behind it. */
+/** why: Android has room for one device, so a waiting Android request can be refused while an iOS one behind it fits. */
 const MAX_DEVICES = { android: 1, ios: 2 } as const;
 const LEASE_TTL_MS = 5_000;
 const LATENCY_MS = { destroy: 60, makeReady: 200, provision: 100, shutdown: 40 };

@@ -350,12 +350,14 @@ export interface NamedServices {
  * why: Every managed label (all categories, the never-disable labels and the worker's named
  * services) mapped to what the overrides file must say, last rule wins (ADR 0083 S1): `false`
  * for all; `true` for a label of a configured category (never-disable labels excepted); `true`
- * for an `exclude` name; `false` for an `include` name and for every label of a kept category.
+ * for an `exclude` name; `false` for an `include` name, for every label of a kept category and for
+ * every needed label (ADR 0105 §3: a need wins over `exclude`, as a kept category does).
  */
 export function overridesFor(
   categories: readonly SlimCategory[],
   keep: readonly SlimCategory[] = [],
   named: NamedServices = { exclude: [], include: [], recorded: [] },
+  needed: readonly string[] = [],
 ): ReadonlyMap<string, boolean> {
   const wanted = new Map<string, boolean>();
   for (const category of SLIM_CATEGORIES) {
@@ -376,6 +378,7 @@ export function overridesFor(
   for (const label of named.include) wanted.set(label, false);
   // why: an excepted category wins over a slimmed one that lists the same label (ADR 0066 §2).
   for (const label of labelsFor(keep)) wanted.set(label, false);
+  for (const label of needed) wanted.set(label, false);
   return wanted;
 }
 

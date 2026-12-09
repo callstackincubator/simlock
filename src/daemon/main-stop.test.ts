@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,25 +6,17 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer, Server } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registryOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeSqliteOpener,
-  NoopLogger,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import {
   STANDALONE_OFF,
@@ -64,8 +56,7 @@ describe("startDaemon stopped while starting", () => {
       ],
       deviceDataTables: fakeDeviceDataTables,
       filesystem,
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       socketPath,
       version: "1.2.3",
     });
@@ -103,8 +94,7 @@ describe("startDaemon HTTP gateway startup readiness", () => {
       await seedTokensDatabase(directory, [["tok_agent", secret, "agent"]]);
       const sink = new MemoryLogSink();
       const startPromise = startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         clock,
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         dataDirectory: directory,
@@ -501,14 +491,14 @@ describe("startDaemon stop with a warm target", () => {
       const daemon = await startUnlessPortLost(
         sink,
         startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           deviceDataTables: fakeDeviceDataTables,
           clock,
           configOverrides: {
             capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
             http: { enabled: true, host: "127.0.0.1", port },
             warmPool: {
+              enabled: true,
               maxConcurrentBoots: 1,
               targets: [{ count: 2, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
             },
@@ -548,6 +538,7 @@ describe("startDaemon stop with a creation inside the driver", () => {
       configOverrides: {
         capacity: { config: { maxRunning: 8 }, strategy: "fixed" },
         warmPool: {
+          enabled: true,
           targets: [{ count: 1, model: "iPhone 16", osVersion: "26.5", platform: "ios" }],
         },
       },
@@ -625,6 +616,7 @@ describe("startDaemon stop with a request queued behind a warm target's creation
             strategy: "fixed",
           },
           warmPool: {
+            enabled: true,
             // why: the default is a quarter of the host's CPUs, 1 on a CI runner, and the held android creation would then keep the iOS creation from starting.
             maxConcurrentBoots: 2,
             targets: [
@@ -708,8 +700,7 @@ describe("startDaemon HTTP gateway stop-during-start race (review finding S5)", 
       const restoreListen = delayTcpListen(200);
       try {
         const startPromise = startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           clock,
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           dataDirectory: directory,
@@ -776,8 +767,7 @@ describe("startDaemon socket race with HTTP enabled", () => {
     const filesystem = new MemoryFilesystem();
     const options = (port: number): StartDaemonOptions =>
       ({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         clock: new FakeClock(1_000),
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         dataDirectory: directory,
@@ -832,8 +822,7 @@ describe("startDaemon gateway uplink when the socket claim fails", () => {
     const { port } = gateway.address() as { readonly port: number };
     const options = (gatewayUrl?: string): StartDaemonOptions =>
       ({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         clock: new FakeClock(1_000),
         configOverrides:
           gatewayUrl === undefined
@@ -897,8 +886,7 @@ describe("startDaemon HTTP gateway bind failure", () => {
     try {
       await expect(
         startDaemon({
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           clock,
           configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
           dataDirectory: directory,
@@ -938,8 +926,7 @@ describe("startDaemon HTTP gateway bind failure", () => {
           drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
           deviceDataTables: fakeDeviceDataTables,
           filesystem: new MemoryFilesystem(),
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           logger,
           role,
           version: "1.2.3",

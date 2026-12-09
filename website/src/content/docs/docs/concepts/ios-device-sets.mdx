@@ -37,7 +37,7 @@ The cost is that every tool on the Mac sees every simulator:
 - `xcrun simctl shutdown all` stops every leased simulator. Simlock starts each one again under its lease, but its holder loses the apps it had running.
 - A leased simulator erased while it is stopped ends its lease.
 
-DeviceHub's Mac clipboard sync is off for every Simlock simulator in Xcode's set, so one agent's clipboard never reaches another's device. A lease is refused if Simlock cannot turn the sync off.
+DeviceHub's Mac clipboard sync is off for every Simlock simulator in Xcode's set, so one agent's clipboard never reaches another's device. If Simlock cannot turn the sync off, because the Mac refuses writes to DeviceHub's preferences, the boot goes on with a warning in the daemon log, `simlock doctor` warns `devicehub-clipboard-sync`, and the Mac clipboard may sync with the simulator. The warning clears after a boot that turns it off.
 
 Simulator.app has its own clipboard sync, which this setting does not reach. While Simulator.app is running, `simlock doctor` warns `simulator-app-clipboard-sync`, and clipboards may cross between simulators. Quit it, or turn off Simulator > Edit > Automatically Sync Pasteboard. With `ios.simulator.headless` set to `false` on a Mac without DeviceHub, Simlock opens Simulator.app itself, so that mode does not isolate clipboards.
 
@@ -48,7 +48,7 @@ With `default` and `ios.simulator.headless` set to `false`, every simulator Siml
 - DeviceHub's main window shows the newest simulator; the others are in its list. If you close the main window, DeviceHub shows no new simulators until you restart it.
 - If Simlock opened DeviceHub or Simulator.app, closing a window or quitting the app leaves the simulators running.
 - If you opened DeviceHub or Simulator.app yourself, quitting DeviceHub or closing a Simulator.app window shuts the simulator down. Simlock boots it again within about a minute, and whatever was running on it is lost.
-- A simulator booted for a lease with a [label](/simlock/docs/concepts/leases#lease-id-and-label) shows the label as its name.
+- A simulator leased with a [label](/simlock/docs/concepts/leases#lease-id-and-label), booted or already warm, shows the label as its name. A warm simulator is granted as it is, with no restart.
 
 Windows need `default`. With `simlock`, DeviceHub cannot see the simulators.
 
@@ -56,7 +56,7 @@ Windows need `default`. With `simlock`, DeviceHub cannot see the simulators.
 
 The setting is read when the daemon starts. iOS stays off, and `simlock doctor` says why, when:
 
-- **`device-set-changed`**: simulators from the old setting are still there. Clear them before you switch; the message names any that remain, with the `xcrun simctl delete` command for each.
+- **`device-set-changed`**: simulators from the old setting are still there. When they sit in Simlock's own set (you switched to `default`), `simlock nuke --delete-devices --platform ios` deletes them while iOS is off. Otherwise set the key back and clear them before you switch. The message says which, and names any that remain, with the `xcrun simctl delete` command for each.
 - **`invalid-device-set`**: the value is not exactly `simlock` or `default`, or it clashes: `default` with `drivers.ios.deviceRoot` set, or `ios.simulator.headless: false` with `simlock`.
 
 <Aside type="caution">

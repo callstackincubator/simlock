@@ -3,15 +3,15 @@ import {
   INPUT_TAG,
   isUnavailableInput,
   parseClientMessage,
-  toDriverDevice,
   UNAVAILABLE_INPUT_CONFIG,
   type DeviceInput,
-  type DeviceRecord,
   type InputScreenConfig,
   type UnavailableDeviceInput,
-} from "../core/index.js";
-import type { LeaseInputHandle, ModuleInputs } from "../modules/index.js";
-import type { Clock, LeaseSocket } from "../ports/index.js";
+} from "../driver-api/io/input/index.js";
+import { toDriverDevice, type DeviceRecord } from "../driver-api/index.js";
+import type { LeaseInputHandle, ModuleInputs, ModuleLeaseUse } from "../modules/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
 
 const MAX_SOCKETS_PER_LEASE = 8;
 // why: a device input that failed to open is not tried again for this long, so a client that
@@ -48,6 +48,7 @@ export interface InputSessions {
 
 export function createInputSessions(options: {
   readonly inputs: ModuleInputs;
+  readonly leaseUse: ModuleLeaseUse;
   readonly clock: Clock;
   readonly leaseExists: (leaseId: string) => boolean;
 }): InputSessions {
@@ -195,6 +196,8 @@ export function createInputSessions(options: {
         );
         return;
       }
+      // why: ADR 0094 §2: a message the device takes is use; an open socket, a dropped frame and a refused control are not.
+      options.leaseUse.touch(leaseId);
       opened.send(message).catch(() => undefined);
     });
   }

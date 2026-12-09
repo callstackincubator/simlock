@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { OwnedRootError } from "../../core/index.js";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { OwnedRootError } from "../device-root/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver, type WindowFailedFact } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";

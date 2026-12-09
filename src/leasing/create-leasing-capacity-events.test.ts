@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCapacityFigures } from "../core/index.js";
+import { buildCapacityFigures } from "../core/capacity/index.js";
 import { capacityChangedPayload } from "../core/testing.js";
 import { type EventMap } from "../bus/index.js";
 import { request, createHarness, seedReady, flush } from "./test-create-leasing.js";

@@ -1,18 +1,16 @@
-import { type DriverRejection, NoDriverError, UnknownPassthroughToolError } from "../core/index.js";
-import { type IpcConnection, type Logger } from "../ports/index.js";
+import { type DriverRejection } from "../driver-api/index.js";
+import { NoDriverError, UnknownPassthroughToolError } from "../core/errors/index.js";
+import type { IpcConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type RequestFrame, type RequestId } from "../daemon-protocol/index.js";
-import {
-  leaseRelease,
-  leaseReleaseRun,
-  type OperationName,
-  relayChannelSchema,
-} from "../contract/index.js";
+import { relayChannelSchema } from "../contract/relay/index.js";
+import { leaseRelease, leaseReleaseRun, type OperationName } from "../contract/operations/index.js";
 import { type LinkChannel } from "../link/index.js";
-import { type ContractDispatcher, type DispatchSession } from "./dispatcher.js";
+import { type ContractDispatcher, type DispatchSession } from "../dispatch/index.js";
 import { type Connection } from "./server-connection.js";
 import { parseInput, ProtocolError } from "./server-hello.js";
 import { ConnectionPushes } from "./server-pushes.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: Operations the socket hands to the dispatcher unchanged, with the connection's session.
 // `driver.passthrough` is resolution only: the daemon never runs the command. Spawning it here
@@ -23,6 +21,7 @@ import { errorMessage } from "../shared/index.js";
 // `UNSUPPORTED_IN_WORKER_MODE` (ADR 0012).
 const PASSTHROUGH_OPERATIONS: ReadonlySet<OperationName> = new Set<OperationName>([
   "lease.renew",
+  "lease.handover",
   "lease.cancel",
   "lease.get",
   "lease.list",
@@ -221,6 +220,7 @@ export class ConnectionRequests {
   }
   #session(connection: Connection): DispatchSession {
     return {
+      connectionClosed: connection.closedSignal.signal,
       isGatewayUplink: connection.isGatewayUplink,
       manageEventSubscription: (subscribe) =>
         this.options.pushes.manageEventSubscription(connection, subscribe),
@@ -232,6 +232,7 @@ export class ConnectionRequests {
         : {
             name: connection.session.name,
             via: connection.session.via,
+            ...(connection.session.scope === undefined ? {} : { scope: connection.session.scope }),
             ...(connection.session.signOutUrl === undefined
               ? {}
               : { signOutUrl: connection.session.signOutUrl }),

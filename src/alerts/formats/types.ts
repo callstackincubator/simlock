@@ -1,5 +1,5 @@
 import type { EventEnvelope } from "../../bus/index.js";
-import type { AlertDestination, AlertFormatName } from "../../core/index.js";
+import type { AlertDestination, AlertFormatName } from "../../core/config/index.js";
 
 /** why: the sample `Alerts.test` builds: shaped like an envelope, but never on the bus. */
 export interface AlertTestEnvelope {

@@ -1,19 +1,16 @@
+import { type Clock, type TimerHandle, SystemClock } from "../ports/clock/index.js";
+import type { IpcConnection, IpcConnector } from "../ports/link/index.js";
 import {
-  type Clock,
-  type IpcConnection,
-  type IpcConnector,
-  type TimerHandle,
   NodeWebSocketClientConnector,
-  SystemClock,
   type WebSocketClient,
   type WebSocketClientConnector,
   WebSocketRefusedError,
-} from "../ports/index.js";
-import { type AnySimlockError, SimlockError } from "../contract/index.js";
+} from "../ports/websocket/index.js";
+import { type AnySimlockError, SimlockError } from "../contract/errors/index.js";
 import type { ConnectOptions } from "./client.js";
 import { MAX_WIRE_LINE_CHARS } from "./wire.js";
 import { checkedFarmUrl, FarmUrlError, farmTokenFits } from "./farm-url.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 // why: ADR 0081 §4: the farm pings every 15 s, so a session that hears nothing for 45 s has lost its network without a close.
@@ -21,6 +18,8 @@ const SILENCE_TIMEOUT_MS = 45_000;
 const CLOSE_NORMAL = 1000;
 // why: the farm closes a session with this code when the token behind it was revoked.
 const CLOSE_TOKEN_REVOKED = 4003;
+// why: the farm gives this close reason when a handover session's lease ended, which is not a revoked token.
+const LEASE_ENDED_REASON = "lease ended";
 
 interface RemoteSessionOptions {
   readonly token: string;
@@ -139,10 +138,15 @@ function unreachable(origin: string, reason: string): SimlockError<"REMOTE_UNREA
 // why: a refusal at the upgrade is an HTTP answer: 401 and 403 are the farm judging the token, while anything else (a 404 where the path is not served, a proxy's 502) or no answer at all means the farm was not reached.
 function refusalOf(origin: string, error: unknown): AnySimlockError {
   if (error instanceof WebSocketRefusedError && error.status === 401) {
+    // why: an expired token is the one 401 the farm words for the person (`Token <id> expired at <time>`), and "create one" would hide that the token was real.
+    const refusal = farmMessage(error.body, "");
+    if (/^Token \S+ expired at /.test(refusal)) {
+      return new SimlockError("UNAUTHENTICATED", "protocol", refusal, {});
+    }
     return new SimlockError(
       "UNAUTHENTICATED",
       "protocol",
-      `${origin} refused the token: create one with \`simlock token create\` on the worker or gateway`,
+      `${origin} refused the token: create one with \`simlock token create\` on the worker or gateway, or ask the owner of the lease for a new handover credential if this one was handed over`,
       {},
     );
   }
@@ -192,7 +196,7 @@ class SessionLines implements IpcConnection {
       for (const listener of this.#data) listener(chunk);
     });
     socket.onPing(() => this.#listen());
-    socket.onClose((code) => this.#end(code));
+    socket.onClose((code, reason) => this.#end(code, reason));
     this.#listen();
   }
 
@@ -234,7 +238,7 @@ class SessionLines implements IpcConnection {
     });
   }
 
-  #end(code: number | undefined): void {
+  #end(code: number | undefined, reason = ""): void {
     if (this.#closed) return;
     this.#closed = true;
     if (this.#silence !== undefined) this.#clock.cancel(this.#silence);
@@ -242,7 +246,9 @@ class SessionLines implements IpcConnection {
       const revoked = new SimlockError(
         "UNAUTHENTICATED",
         "protocol",
-        `${this.#origin} ended the session: the token was revoked`,
+        `${this.#origin} ended the session: ${
+          reason === LEASE_ENDED_REASON ? "the lease ended" : "the token was revoked"
+        }`,
         {},
       );
       for (const listener of this.#errors) listener(revoked);

@@ -6,12 +6,8 @@ import {
   baselineNameSchema,
   imageTagSchema,
   exceptCategoriesSchema,
-  EXEC_STDIN_MAX_LENGTH,
-  LEASE_FILE_NAME_PATTERN,
-  INPUT_ORIENTATIONS,
   leaseIdSchema,
   leaseRequestFields,
-  OPERATIONS,
   refuseBadLabel,
   refuseBadRunId,
   refuseModelWithClass,
@@ -19,6 +15,13 @@ import {
   waitingRequestSchema,
   WARM_POOL_NAME_MAX,
 } from "../contract/index.js";
+import { INPUT_ORIENTATIONS } from "../contract/grammar/index.js";
+import { slimFeatureNameSchema } from "../contract/slim-features/index.js";
+import {
+  EXEC_STDIN_MAX_LENGTH,
+  LEASE_FILE_NAME_PATTERN,
+  OPERATIONS,
+} from "../contract/operations/index.js";
 import { declareRoute, firstValue, sseMessage } from "./routes.js";
 
 const leaseParamsSchema = z.object({ id: z.string() });
@@ -35,6 +38,7 @@ const leasePayloadSchema = z.object({
   imageTag: z.string().optional(),
   mode: z.enum(["slim", "full"]).optional(),
   except: exceptCategoriesSchema.optional(),
+  needs: z.array(slimFeatureNameSchema).max(32).optional(),
   os: z.string(),
   platform: z.string(),
   requestId: z.string().optional(),
@@ -139,7 +143,24 @@ export const leaseRenewRoute = declareRoute({
   errors: { 404: ["UNKNOWN_LEASE"] },
 });
 
-// why: `stdin` and `requesterId` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
+export const leaseHandoverRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/handovers",
+  tag: "Leases",
+  summary: "Hand a lease to an agent with a credential of its own",
+  role: "agent",
+  notes:
+    "The secret is shown once. It reaches this one lease, refuses exec, and ends with the lease and with its owner's token.",
+  status: 201,
+  request: { params: leaseParamsSchema },
+  reply: z.object({
+    secret: z.string(),
+    handover: z.object({ id: z.string(), leaseId: z.string(), createdAt: z.number() }),
+  }),
+  errors: { 403: ["FORBIDDEN"], 404: ["UNKNOWN_LEASE"] },
+});
+
+// why: `stdin`, `requesterId` and `output` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
 const execBodySchema = z
   .object({
     tool: z.string().min(1),
@@ -155,13 +176,21 @@ const execBodySchema = z
       .nullish()
       .transform((value) => value ?? undefined),
     requesterId: requesterIdSchema.nullish().transform((value) => value ?? undefined),
+    output: z
+      .enum(["text", "bytes"])
+      .nullish()
+      .transform((value) => value ?? undefined),
   })
   .strict();
 
 const execMessageSchema = sseMessage({
   error: z.object({ error: z.object({ code: z.string(), message: z.string() }) }),
   exit: z.object({ exitCode: z.number() }),
-  output: z.object({ chunk: z.string(), stream: z.enum(["stdout", "stderr"]) }),
+  output: z.object({
+    chunk: z.string(),
+    stream: z.enum(["stdout", "stderr"]),
+    encoding: z.literal("base64").optional(),
+  }),
 });
 
 export const leaseExecRoute = declareRoute({
@@ -171,7 +200,7 @@ export const leaseExecRoute = declareRoute({
   summary: "Run a tool against the lease's device",
   role: "agent",
   notes:
-    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error.",
+    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error. With `output` set to `bytes`, each output message carries the chunk as base64 and `encoding` is `base64`; otherwise the chunk is UTF-8 text and there is no `encoding`.",
   request: { params: leaseParamsSchema, json: execBodySchema },
   stream: execMessageSchema,
   errors: {
@@ -226,6 +255,8 @@ export const leaseRequestBodySchema = z
     metadata: z.record(z.string(), z.string()).optional(),
     // why: a coarse bound only; `lease.request`'s own check words the refusal (count, characters, repeats), as for the CLI and MCP.
     except: z.array(z.string().max(64)).max(64).optional(),
+    // why: a coarse bound only, as `except`'s; `lease.request`'s own check words the refusal (count, names, repeats).
+    needs: z.array(z.string().max(64)).max(64).optional(),
     noWait: z.boolean().optional(),
     // why: forwarded, not dropped: the dispatcher's `lease.request` handler alone decides whether this token may set it.
     owner: z.string().min(1).optional(),
@@ -305,7 +336,7 @@ export const leaseRequestListRoute = declareRoute({
   path: "/v1/lease-requests",
   tag: "Lease requests",
   summary: "Every request waiting for a device",
-  role: "admin",
+  role: "viewer",
   reply: requestsReplySchema,
 });
 
@@ -348,8 +379,8 @@ export const leaseListRoute = declareRoute({
   method: "get",
   path: "/v1/leases",
   tag: "Leases",
-  summary: "The caller's leases; an operator sees every lease",
-  role: "agent",
+  summary: "The caller's leases; a viewer or operator sees every lease",
+  role: "any",
   reply: OPERATIONS["lease.list"].output,
 });
 
@@ -358,8 +389,9 @@ export const leaseGetRoute = declareRoute({
   path: "/v1/leases/{id}",
   tag: "Leases",
   summary: "Read one lease",
-  role: "agent",
-  notes: "A lease the caller does not own answers 404, as an unknown one does.",
+  role: "any",
+  notes:
+    "Agents receive 404 for leases they do not own. Viewers and operators can read any lease. Unknown leases return 404 for all roles.",
   request: { params: leaseParamsSchema },
   reply: z.object({ lease: leasePayloadSchema }),
   errors: { 404: ["UNKNOWN_LEASE"] },
@@ -467,6 +499,7 @@ export const LEASE_ROUTES = [
   leaseListRoute,
   leaseGetRoute,
   leaseRenewRoute,
+  leaseHandoverRoute,
   leaseExecRoute,
   leaseRotateRoute,
   leaseFilePutRoute,

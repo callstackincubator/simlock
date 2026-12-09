@@ -93,6 +93,8 @@ export SIMLOCK_TOKEN=slk_d2FybS1wb29sLWFnZW50LXRva2VuLWV4YW1wbGUtMDM
    - `notices` lists device problems since the last renew, such as `{"event":"device_unhealthy"}` and `{"event":"device_recovered","attempts":1}`.
    - Losing your connection does nothing to the lease. A lease nobody renews expires at `expiresAt`.
 
+   To give an agent this one lease without your token, `POST $SIMLOCK_URL/v1/leases/$LEASE/handovers` (or `simlock lease handover $LEASE`) answers 201 with `{"secret":"slk_…","handover":{"id","leaseId","createdAt"}}`. The secret is shown once. With it as `Authorization: Bearer`, the agent reaches `/v1/leases` (its lease only) and the paths under `/v1/leases/$LEASE`, plus `/v1/identity`, `/v1/session` and `/v1/agent-device/*`, where every call is held to that lease ([agent-device](/simlock/docs/using-devices/agent-device#open-a-handed-over-lease)). Every other path, another lease, `exec`, a new lease request and another handover answer 403 `FORBIDDEN`. It stops working at once when the lease ends or the owner's token is revoked or expires, with 401 `Unknown bearer token`. See [Tokens and roles](/simlock/docs/concepts/tokens-and-roles#hand-one-lease-to-an-agent).
+
 4. **Run commands** with `exec` ([below](#run-a-command-on-the-device)).
 
 5. **Release the device:**
@@ -118,7 +120,7 @@ The body takes the same choices as `simlock lease` ([Lease a specific model or O
 | --- | --- |
 | `platform` | `ios` or `android`. Required. |
 | `device` or `class` | A model, or a kind of device. Not both. |
-| `os`, `mode`, `except`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), Android image tag. |
+| `os`, `mode`, `except`, `needs`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), slim features to keep running (a list), Android image tag. |
 | `baseline` | A saved baseline to copy ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). |
 | `physical` | `true` for an enrolled phone. |
 | `ttlMs`, `timeoutMs`, `noWait`, `allowDownload` | Lease time, queue wait, fail instead of waiting, allow a download. |
@@ -152,7 +154,14 @@ data: {"exitCode":0}
 - **Leave the device out.** Simlock adds it: the UDID for `simctl` (where the subcommand takes one), `-s <serial>` for `adb`, `--device <UDID>` for `devicectl`. Naming the lease's own device is accepted, except on a physical Android phone, which refuses any option before the subcommand.
 - **Paths are on the worker.** The command runs in the lease's folder, so a relative path names a file you uploaded: `{"tool":"adb","args":["push","fixture.bin","/data/local/tmp/fixture.bin"]}`. See [Copy files to and from a device](/simlock/docs/using-devices/copy-files). [agent-device](/simlock/docs/using-devices/agent-device) uploads apps for you.
 - **Input.** `stdin` in the body is sent once, at most 8,388,608 characters. Or name a stored file in `stdinFile`: the command reads its bytes, up to 2 GiB, then sees end of input. Through a gateway, the file must be on the lease's worker. There is no terminal: interactive commands, such as a bare `adb shell`, are refused.
-- **Output is text**, decoded as UTF-8. Binary output, such as a screenshot on stdout, is corrupted: write it to a file and download it.
+- **Text by default.** Chunks are decoded as UTF-8, so a byte that is not valid UTF-8 comes back as U+FFFD. For binary output, such as a screenshot on stdout, add `"output": "bytes"` to the body. Each `output` event then carries the chunk as base64, with `"encoding": "base64"`, and decodes to the bytes the command wrote:
+
+  ```text
+  event: output
+  data: {"chunk":"iVBORw0KGgo=","stream":"stdout","encoding":"base64"}
+  ```
+
+  `"output": "text"` or no `output` gives text and no `encoding`; any other value is refused with `400 BAD_REQUEST`.
 - **Time limit.** A command that runs over 10 minutes is stopped, and the stream ends with an `error` event `EXEC_TIMEOUT`. Disconnecting does not stop the command.
 - **Environment.** The command gets `PATH`, `HOME`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG`, every `LC_*`, `TERM`, `DEVELOPER_DIR`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `ANDROID_USER_HOME`, `ANDROID_AVD_HOME`, `ANDROID_PREFS_ROOT`, `ANDROID_SDK_HOME` and `JAVA_HOME`, plus what it needs to reach the device. Other variables of the daemon are not passed, but that does not make them secret: the command runs as the same user.
 - **Refused before anything runs**, with `422 PASSTHROUGH_REFUSED`: a command that names another device (`booted`, another UDID, `adb -s emulator-5556`, `-e`, `-d`, `-t`), every command `simlock simctl` and `simlock adb` refuse ([the list](/simlock/docs/using-devices/run-commands#commands-simlock-refuses)), `simctl` on an Android lease, and `adb` on an iOS one.
@@ -184,7 +193,7 @@ Each text message is one protocol line, and `hello` works as on the local socket
 | --- | --- |
 | `1009` | A message over 32 MiB. |
 | `1003` | A binary message. |
-| `4001` | A signed-in proxy identity's sign-in expired. |
+| `4001` | The sign-in of a proxy identity, or the token the session was opened with, expired. |
 | `4003` | `simlock token revoke` revoked the token. |
 
 A peer that stops answering pings is closed.
@@ -209,7 +218,7 @@ Send the same calls to the gateway, with a token made on the gateway. The gatewa
 
 ## Build your own tunnel client
 
-[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; anyone else gets `404`. A plain `GET` gets `426`.
+[`simlock tunnel`](/simlock/docs/using-devices/tunnels) covers most needs. Your own client opens `GET /v1/leases/<lease-id>/tunnel` as a WebSocket with your token, on the worker or the gateway. The lease's holder and an operator can open it; a viewer token gets `403`, and any other caller gets `404`. A plain `GET` gets `426`.
 
 Each message is one binary frame: a tag byte, a 4-byte big-endian connection number, and a payload, at most 65541 bytes in all. A longer frame is refused with `BAD_REQUEST`, and the socket closes with 4003.
 
@@ -250,7 +259,7 @@ Errors come back as JSON with an HTTP status:
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
 | `400` | `BAD_REQUEST` | The body names both `device` and `class`, a `ttlMs` above the maximum, or both `stdin` and `stdinFile`. A body that is not JSON gets `Invalid JSON body`. | Fix the body. |
-| `401` | `UNAUTHENTICATED` | The token is missing or unknown. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | The token is missing, unknown or expired. | Check the `Authorization` header; an expired token needs a new one. |
 | `403` | `FORBIDDEN` | The lease or request belongs to another token, or the route needs an operator token. | Use your own lease. |
 | `404` | `UNKNOWN_LEASE` | The lease has ended or never existed. | Request a new one. |
 | `404` | `UNKNOWN_FILE` | A `stdinFile` that names no file. | Upload it first. |

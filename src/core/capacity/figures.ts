@@ -1,4 +1,4 @@
-import type { VirtualDevice } from "../domain.js";
+import type { VirtualDevice } from "../../driver-api/index.js";
 import type {
   CapacityPlatform,
   RamBudget,

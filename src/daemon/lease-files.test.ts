@@ -3,15 +3,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { createLeaseFiles } from "../lease-files/index.js";
-import {
-  CryptoIdGenerator,
-  FakeClock,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NoopLogger,
-} from "../ports/index.js";
+import { CryptoIdGenerator } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { start } from "./test-main.js";
 import { runningDaemons } from "./test-server.js";
 

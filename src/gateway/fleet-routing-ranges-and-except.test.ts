@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromWireError, SimlockError } from "../contract/index.js";
+import { fromWireError, SimlockError } from "../contract/errors/index.js";
 import {
   catalogFixture,
   deviceFixture,
@@ -363,6 +363,19 @@ describe("FleetLeaseCoordinator routes an except request by each worker's slim s
     }
     return { ...made, clients };
   }
+
+  it("routes a needs request by capacity alone, whatever a worker slims, and gives the chosen worker the needs list", async () => {
+    // why: needs names features, not categories, so a worker that slims no category still takes the lease.
+    const { clients, coordinator } = fleet({
+      wrk_a: { categories: [], defaultMode: "full" },
+      wrk_b: { busy: true, categories: every, defaultMode: "slim" },
+    });
+
+    await coordinator.request({ ...REQUEST, needs: ["push"] }, requestOptions());
+
+    expect(clients.wrk_a?.lastRequestLeaseInput).toMatchObject({ needs: ["push"] });
+    expect(clients.wrk_b?.lastRequestLeaseInput).toBeUndefined();
+  });
 
   it("routes an except request by each worker's slim set and default mode, and gives the chosen worker the except list", async () => {
     const cases: {

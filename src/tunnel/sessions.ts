@@ -11,20 +11,22 @@ import {
   TUNNEL_WINDOW_BYTES,
   TUNNEL_WINDOW_LIMIT,
   type TunnelFrame,
-} from "../contract/index.js";
+} from "../contract/tunnel-frames/index.js";
 import {
   DeviceTcpError,
-  stableError,
-  toDriverDevice,
   unsupportedEmulatorPortMessage,
   unsupportedTunnelMessage,
-  type DeviceRecord,
   type DeviceReverse,
-} from "../core/index.js";
-import type { ModuleDeviceTcp } from "../modules/index.js";
-import type { Clock, LeaseSocket, Logger, TcpStream, TimerHandle } from "../ports/index.js";
+} from "../driver-api/io/tcp/index.js";
+import { toDriverDevice, type DeviceRecord } from "../driver-api/index.js";
+import type { ModuleDeviceTcp, ModuleLeaseUse } from "../modules/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { TcpStream } from "../ports/tcp/index.js";
 import { pendingStream } from "./pending-stream.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 const CLOSE_LEASE_ENDED = 4001;
 const CLOSE_GOING_AWAY = 1001;
@@ -49,6 +51,8 @@ type Tunnel = PortTunnel | EmulatorTunnel;
 
 interface Connection {
   readonly stream: TcpStream;
+  // why: ADR 0094 §2: only an emulator's adb connection carries use; a reverse's bytes (Metro's socket, an app's) never count.
+  readonly actsOnDevice: boolean;
   // why: how many bytes the worker may still send before the caller grants more credit.
   window: number;
   // why: how many bytes the caller may still send before the worker grants more credit.
@@ -149,6 +153,7 @@ export function createTunnelSessions(options: {
   readonly deviceTcp: ModuleDeviceTcp;
   readonly logger: Logger;
   readonly clock: Clock;
+  readonly leaseUse: ModuleLeaseUse;
 }): TunnelSessions {
   // why: the 8-tunnel limit counts every socket of one lease, so the count is the lease's, not the socket's.
   const counts = new Map<string, number>();
@@ -275,8 +280,9 @@ export function createTunnelSessions(options: {
       }
     }
 
-    function register(conn: number, stream: TcpStream): void {
+    function register(conn: number, stream: TcpStream, actsOnDevice: boolean): void {
       const connection: Connection = {
+        actsOnDevice,
         callerEnded: false,
         closed: false,
         deviceEnded: false,
@@ -343,7 +349,7 @@ export function createTunnelSessions(options: {
               target.devicePort,
               new AbortController().signal,
             );
-      register(conn, pendingStream(connecting));
+      register(conn, pendingStream(connecting), target.kind === "emulator");
       connecting.catch((error: unknown) => {
         const connection = connections.get(conn);
         if (connection === undefined) return;
@@ -396,6 +402,8 @@ export function createTunnelSessions(options: {
         drop(conn, connection);
         return;
       }
+      // why: ADR 0094 §2: the caller's bytes are the use; what the device sends is not (a remote `adb logcat` would hold the lease forever).
+      if (connection.actsOnDevice) options.leaseUse.touch(leaseId);
       connection.inbound += payload.length;
       const granted = new Uint8Array(4);
       new DataView(granted.buffer).setUint32(0, payload.length);
@@ -482,7 +490,7 @@ export function createTunnelSessions(options: {
           const conn = nextConnection;
           nextConnection += 2;
           socket.send(encodeTunnelFrame(TUNNEL_TAG.open, conn, JSON.stringify(tunnel)));
-          register(conn, stream);
+          register(conn, stream, false);
         });
       }
       socket.send(encodeTunnelFrame(TUNNEL_TAG.ready, 0, JSON.stringify({ tunnels })));

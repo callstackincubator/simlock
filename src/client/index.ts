@@ -1,10 +1,6 @@
-import {
-  NodeIpcTransport,
-  type Clock,
-  type IpcConnection,
-  type IpcConnector,
-  type WebSocketClientConnector,
-} from "../ports/index.js";
+import { NodeIpcTransport, type IpcConnection, type IpcConnector } from "../ports/link/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import {
   connectSimlockClient,
   type ConnectOptions,
@@ -40,6 +36,8 @@ export type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRecord,
   LeaseRequestInput,

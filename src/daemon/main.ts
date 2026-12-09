@@ -17,70 +17,69 @@ import {
   createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
-  type DeviceDataTable,
-  type Platform,
-  type ServiceCheck,
   loadConfigWithDefaults,
+} from "../core/config/index.js";
+import {
+  type ServiceCheck,
   loadInstanceId,
   registryOwner,
   warmPoolOwner,
   baselinesOwner,
 } from "../core/index.js";
-import { driversWithDefaults } from "../driver-registry/index.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { driversWithDefaults, driverConfigEntries } from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
-import { type Auth, createAuth, tokensOwner } from "../auth/index.js";
+import { indexLiveLeases } from "./live-leases.js";
+import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
+import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
+import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
+import { type Clock, SystemClock } from "../ports/clock/index.js";
+import { type Filesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  CryptoIdGenerator,
-  CryptoTokenSecrets,
-  JsonLinesLogger,
-  NodeFileLogSink,
-  type Clock,
-  type Filesystem,
   type HostInfo,
   type HostLoadProbe,
   productionHostLoadProbe,
   type HostSystem,
-  type IdGenerator,
-  type IpcConnector,
-  type IpcListenerFactory,
-  type Logger,
-  NodeFilesystem,
   PowerShellDirectoryAccessReader,
   type DirectoryAccessReader,
+  NodeHostInfo,
+  readPackageVersion,
+  type WorkerLockHandle,
+} from "../ports/host/index.js";
+import {
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
   filterSqliteExperimentalWarning,
   NodeSqliteOpener,
-  NodeHostInfo,
-  NodeIpcTransport,
-  NodeProcessRunner,
+  type SqliteSchemaOwner,
+} from "../ports/storage/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../ports/process/index.js";
+import {
   productionServiceManager,
   serviceDefinition,
   NodeNpmCli,
   type NpmCli,
-  NodeProcessSupervisor,
-  NodeSystemStats,
-  NodeTcpProbe,
   daemonDataDirectory,
   resolveDaemonSocketPath,
-  readPackageVersion,
   resolveSimlockHome,
-  NodeKeySetFetcher,
-  SystemClock,
-  type SystemStats,
-  type ProcessRunner,
-  type ProcessSupervisor,
-  type TcpProbe,
-  FetchWebhookPoster,
-  type WebhookPoster,
-  type WorkerLockHandle,
-  type SqliteSchemaOwner,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
+import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
+import { NodeTcpProbe, type TcpProbe } from "../ports/tcp/index.js";
+import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
   StateDrainStore,
@@ -89,6 +88,7 @@ import {
   StateEndedLeaseIds,
   FleetLeaseCoordinator,
   FleetLeaseIndex,
+  REBUILD_WINDOW_MS,
   GatewayDispatcher,
   GatewayOwnerRoutedFacts,
   GatewayRelay,
@@ -99,11 +99,10 @@ import {
   createUpgradeRouter,
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
-} from "../ports/uplink-websocket.js";
-import { classifyError } from "./error-code.js";
+} from "../ports/ws-uplink/index.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
-import { driverConfigEntries } from "../driver-registry/index.js";
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";
@@ -113,7 +112,6 @@ import {
   prepareDataDirectory,
   refuseWhenDaemonAnswers,
 } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
 import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-composition.js";
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {
@@ -124,7 +122,7 @@ import {
   type ServiceCheckHost,
 } from "./entry-support.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface StartDaemonOptions extends WorkerOptions {
   readonly clock?: Clock;
@@ -194,12 +192,13 @@ export function stateOwners(
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
-    ? [tokensOwner, drainedWorkersOwner, endedLeaseIdsOwner]
+    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner]
     : [
         registryOwner,
         warmPoolOwner,
         baselinesOwner,
         tokensOwner,
+        handoversOwner,
         iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
@@ -216,7 +215,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
@@ -449,6 +449,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   });
   const gatewayRequesterPrefix = `gw:${instanceId}:`;
   const leaseIndex = new FleetLeaseIndex(gatewayRequesterPrefix, logger.child("lease-index"));
+  const liveLeases = indexLiveLeases(leaseIndex, clock, clock.now(), REBUILD_WINDOW_MS);
+  await auth.bindLiveLeases(liveLeases);
   // why: `src/gateway` cannot see `core`'s `Config` (ADR 0005 §33), so the two lists of policy names
   // are separate declarations. This call is where they meet: a name `loadConfig` accepts that
   // the gateway's registry lacks fails `pnpm typecheck` here, not a daemon start.
@@ -468,6 +470,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
     retentionMs: config.gateway.disconnectedRetentionMs,
+    uplinkSession: gatewayUplinkSession,
     uplinks,
   } satisfies GatewayServiceOptions);
 
@@ -508,6 +511,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   const gatewayRelay = new GatewayRelay({
     clock,
     directory: gatewayService,
+    uplinkSession: gatewayUplinkSession,
     ...(config.http.proxyAuth === undefined
       ? {}
       : { proxyAuthHeader: config.http.proxyAuth.header }),
@@ -545,7 +549,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
 
   const hostLoadProbe =
     options.hostLoadProbe === undefined
-      ? productionHostLoadProbe({ dataDirectory, platform: process.platform })
+      ? productionHostLoadProbe({
+          dataDirectory,
+          platform: process.platform,
+          processRunner: options.processRunner,
+        })
       : options.hostLoadProbe;
   const hostLoad =
     hostLoadProbe === null
@@ -596,6 +604,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       ? {}
       : { testDestination: (destination: string) => (alerts as Alerts).test(destination) }),
     tokens: auth.tokens,
+    handovers: auth.handovers,
+    liveLeases,
     workers: gatewayService.workers,
     historyPath: join(dataDirectory, HISTORY_DB_NAME),
   });
@@ -680,6 +690,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -692,7 +703,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
-import { type ModelPreferences, RuntimeMissingError, type VirtualSpec } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
-import { IdempotencyConflictError } from "./lease-request-book.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { type ModelPreferences } from "../core/index.js";
+import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { IdempotencyConflictError } from "./errors/index.js";
 import {
   createHarness,
   seedReady,

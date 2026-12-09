@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { streamModule } from "../stream/index.js";
+import { streamDescriptor as streamModule } from "../stream/definition.js";
 import { createStreamMount } from "../stream/testing.js";
 import { agentAuth, buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
+import { eventPayload } from "../test-support/events.js";
 
 // why: the stream index exports only the definition, so a registry reads no module code; the real mount is reached through `testing.ts` to prove the listed route against the real handler.
 describe("the stream mount's listed route", () => {
@@ -95,7 +96,7 @@ describe("ETag on a JSON read under /v1", () => {
     expect(stream.headers.get("etag")).toBeNull();
     const framesPromise = readSseFrames(stream, 1);
     await Promise.resolve();
-    eventBus.emit("daemon.stopping", { reason: "live" }, "test");
+    eventBus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "live" }), "test");
     expect((await framesPromise)[0]?.event).toBe("daemon.stopping");
   });
 });

@@ -1,8 +1,11 @@
 import type { OptionalModuleDefinition } from "../modules/index.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./module.js";
 import { createWorkerWith } from "./worker.js";
 import type { AgentDeviceHealthProbe } from "./host/health.js";
 import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./host/upstream.js";
+
+// why: the slow lane (e2e) may import only a module's testing entry, and runs the same table on agent-device's own daemon (I10).
+export { leaseCases, leaseReplyFacts } from "./lease-cases.js";
 
 type Answer = { readonly body: unknown } | { readonly error: Error } | "never";
 
@@ -80,6 +83,8 @@ export interface FakeAllocateReplyEdit {
   readonly clientId?: string | undefined;
 }
 
+type AllocateStep = "hang" | { readonly lostReply: string };
+
 interface Gate {
   readonly promise: Promise<void>;
   open(): void;
@@ -107,6 +112,19 @@ function untilAborted(signal: AbortSignal): Promise<void> {
   });
 }
 
+function sameScope(
+  lease: FakeAgentDeviceLease,
+  params: Record<string, unknown>,
+  tenant: string | undefined,
+): boolean {
+  return (
+    lease.tenant === tenant &&
+    lease.scope.runId === params["runId"] &&
+    lease.scope.clientId === params["clientId"] &&
+    lease.scope.deviceKey === params["deviceKey"]
+  );
+}
+
 function scopeRequired(id: unknown): Response {
   return errorEnvelope(id, {
     code: "UNAUTHORIZED",
@@ -115,7 +133,8 @@ function scopeRequired(id: unknown): Response {
   });
 }
 
-async function readRpc(request: Request, tenantHeader: string | undefined) {
+// why: `/rpc` takes the tenant from `params.tenantId`, which the proxy stamps; the tenant header alone changes nothing (X40).
+async function readRpc(request: Request) {
   const body = (await request.json()) as {
     readonly id?: unknown;
     readonly method?: string;
@@ -124,7 +143,7 @@ async function readRpc(request: Request, tenantHeader: string | undefined) {
   const params = body.params ?? {};
   const meta = (params["meta"] ?? {}) as Record<string, unknown>;
   const stamped = params["tenantId"] ?? meta["tenantId"];
-  const tenant = tenantHeader ?? (typeof stamped === "string" ? stamped : undefined);
+  const tenant = typeof stamped === "string" ? stamped : undefined;
   return { id: body.id, meta, method: body.method ?? "", params, tenant };
 }
 
@@ -166,6 +185,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   readonly #openSessions = new Set<string>();
   readonly abortedCommands: string[] = [];
   readonly abortedReleases: string[] = [];
+  // why: the lease ids of scripted `hang` allocates whose caller gave up, so a test sees when a silent settle was cut.
+  readonly abortedAllocates: string[] = [];
   // why: the ids of releases whose request was hung up on before the fake answered, so a test can wait until the hang-up has reached the daemon side.
   readonly hungUpReleases: string[] = [];
   readonly refused: string[] = [];
@@ -200,6 +221,9 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #replyDeviceKey: string | undefined;
   #anyTenantReleases = false;
   #allocateGate: Gate | undefined;
+  readonly #allocateScript: AllocateStep[] = [];
+  readonly #issued = new Set<string>();
+  #sessionsByTenant = false;
   #commandGate: Gate | undefined;
   #streamChunks: readonly string[] | undefined;
   #restarts = 0;
@@ -209,6 +233,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #releaseWaitsForCommands = true;
   #commandsOutliveRequests = false;
   #hangRelease = false;
+  readonly #hung = new Set<Request>();
   #releaseBody: string | undefined;
   #replyEdit: FakeAllocateReplyEdit | undefined;
   #replyDevice: FakeReplyDevice | "none" | undefined;
@@ -289,6 +314,17 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   // why: a daemon that finds a lease whichever tenant names it lets a cross-tenant release through to agent-device; only the simlock release is guarded by the front's owner check.
   letAnyTenantRelease(): void {
     this.#anyTenantReleases = true;
+  }
+
+  // why: the rest of the allocates in the script go as written: `hang` answers nothing until the caller gives up, and `lostReply` makes the lease and answers that text, as a lost reply does.
+  scriptAllocates(...steps: readonly AllocateStep[]): void {
+    this.#allocateScript.push(...steps);
+  }
+
+  // why: a call naming no lease runs in the session its tenant opened, which agent-device finds by the tenant; only a test that asks for it gets that.
+  // fallow-ignore-next-line unused-class-member -- called by the handover tests.
+  findSessionsByTenant(): void {
+    this.#sessionsByTenant = true;
   }
 
   holdAllocate(): void {
@@ -412,6 +448,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     this.#sessionLeases.clear();
     this.#openSessions.clear();
     this.leases.clear();
+    // why: agent-device keeps the ids it issued in memory, so a restarted daemon forgets them.
+    this.#issued.clear();
   }
 
   rpcRequests(rpcMethod: string): readonly FakeAgentDeviceRequest[] {
@@ -464,11 +502,11 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
       return new Response("Not found", { status: 404 });
     }
-    return this.#rpc(request, tenantHeader);
+    return this.#rpc(request);
   }
 
-  async #rpc(request: Request, tenantHeader: string | undefined): Promise<Response> {
-    const call = await readRpc(request, tenantHeader);
+  async #rpc(request: Request): Promise<Response> {
+    const call = await readRpc(request);
     const { id, meta, method, params, tenant } = call;
     this.requests.push({ method: request.method, params, path: "/rpc", rpcMethod: method, tenant });
     const requestId = meta["requestId"];
@@ -494,7 +532,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   ): Promise<Response> {
     switch (method.replace(/^agent[_-]device\./, "")) {
       case "lease.allocate":
-        return this.#allocate(id, params, tenant);
+        return this.#allocate(request, id, params, tenant);
       case "lease.heartbeat":
         await this.onHeartbeat?.();
         return this.#heartbeat(id, params, tenant);
@@ -510,27 +548,27 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
           return reply;
         }
       default:
-        return this.#command(request, id, params, meta);
+        return this.#command(request, id, params, meta, tenant);
     }
   }
 
   async #allocate(
+    request: Request,
     id: unknown,
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
-    if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
-    const raw = this.#allocateBody;
-    this.#allocateBody = undefined;
-    if (raw !== undefined) return new Response(raw, { status: 200 });
-    const failure = this.#failAllocate;
-    this.#failAllocate = undefined;
-    if (failure !== undefined) return errorEnvelope(id, failure);
+    const step = await this.#allocateTurn(request, String(params["leaseId"]));
+    const scripted = this.#scriptedAllocateAnswer(id);
+    if (scripted !== undefined) return scripted;
     const leaseId = String(params["leaseId"]);
     const address = addressOf(params);
-    if (address !== undefined && this.#claimed(address)) {
+    const repeated = this.#repeatedAllocate(id, leaseId, params, tenant);
+    if (repeated !== undefined) return repeated;
+    if (this.#busy(params, address)) {
       return errorEnvelope(id, {
         code: "DEVICE_IN_USE",
+        details: { reason: "DEVICE_LEASE_BUSY" },
         message: "device is in use by another session",
       });
     }
@@ -559,6 +597,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       tenant,
       ttlMs: params["ttlMs"],
     });
+    this.#issued.add(leaseId);
+    if (step !== undefined) return new Response(step.lostReply, { status: 200 });
     return envelope(id, {
       data: {
         ...replyDevice(picked, address),
@@ -570,6 +610,91 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
           ttlMs: params["ttlMs"],
           ...(params["retainOnClose"] === true ? { retainOnClose: true } : {}),
         },
+      },
+      ok: true,
+    });
+  }
+
+  // why: agent-device refuses a device another session holds, by its address or by the device key the call names.
+  #busy(params: Record<string, unknown>, address: string | undefined): boolean {
+    const keyHeld =
+      present(params["deviceKey"]) &&
+      [...this.leases.values()].some((lease) => lease.scope.deviceKey === params["deviceKey"]);
+    return (address !== undefined && this.#claimed(address)) || keyHeld;
+  }
+
+  // why: a request's signal follows its caller's only while the request lives, so a garbage collection of an unanswered one would lose the caller's abort; the production upstream (`host/upstream.ts`) keeps each request until it settles, so the fake holds it the same way.
+  async #untilAborted(request: Request): Promise<void> {
+    this.#hung.add(request);
+    try {
+      await untilAborted(request.signal);
+    } finally {
+      this.#hung.delete(request);
+    }
+  }
+
+  // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
+  async #allocateTurn(
+    request: Request,
+    leaseId: string,
+  ): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+    // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
+    request.signal.throwIfAborted();
+    const step = this.#allocateScript.shift();
+    if (step === "hang") {
+      await this.#untilAborted(request);
+      this.abortedAllocates.push(leaseId);
+      throw new Error("aborted");
+    }
+    if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
+    return step;
+  }
+
+  #scriptedAllocateAnswer(id: unknown): Response | undefined {
+    const raw = this.#allocateBody;
+    this.#allocateBody = undefined;
+    if (raw !== undefined) return new Response(raw, { status: 200 });
+    const failure = this.#failAllocate;
+    this.#failAllocate = undefined;
+    return failure === undefined ? undefined : errorEnvelope(id, failure);
+  }
+
+  // why: agent-device 0.21.41 never issues an id twice, and answers a repeated allocate of a held lease, with the same id and scope, with the lease the first one made (v0.21.41 `allocateLease`).
+  #repeatedAllocate(
+    id: unknown,
+    leaseId: string,
+    params: Record<string, unknown>,
+    tenant: string | undefined,
+  ): Response | undefined {
+    const held = this.leases.get(leaseId);
+    if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
+      return this.#answerWith(id, held, true);
+    }
+    // why: an allocate with a new id and the scope of a live lease is answered with that lease under its own id, `reused: true` (`allocateOrRenewLease` marks every lease that was already active, v0.21.41 `handlers/lease.ts`).
+    const same =
+      held === undefined && !this.#issued.has(leaseId)
+        ? [...this.leases.values()].find((lease) => sameScope(lease, params, tenant))
+        : undefined;
+    if (same !== undefined) return this.#answerWith(id, same, true);
+    if (!this.#issued.has(leaseId)) return undefined;
+    return errorEnvelope(id, {
+      code: "INVALID_ARGS",
+      details: { reason: "LEASE_ID_IN_USE" },
+      message: "lease id already issued",
+    });
+  }
+
+  #answerWith(id: unknown, held: FakeAgentDeviceLease, reused: boolean): Response {
+    return envelope(id, {
+      data: {
+        lease: {
+          ...held.scope,
+          leaseId: held.leaseId,
+          tenantId: held.tenant,
+          ttlMs: held.ttlMs,
+          ...(held.retainOnClose ? { retainOnClose: true } : {}),
+        },
+        ...(reused ? { reused: true } : {}),
       },
       ok: true,
     });
@@ -617,7 +742,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const leaseId = String(params["leaseId"]);
     if (this.#hangRelease) {
       this.#hangRelease = false;
-      await untilAborted(request.signal);
+      await this.#untilAborted(request);
       this.abortedReleases.push(leaseId);
       throw new Error("aborted");
     }
@@ -629,9 +754,13 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (raw !== undefined) return new Response(raw, { status: 200 });
     if (tenant === undefined || !present(params["runId"])) return scopeRequired(id);
     const lease = this.leases.get(leaseId);
-    if (lease === undefined) return envelope(id, { ok: true, released: false });
+    if (lease === undefined) return envelope(id, { data: { released: false }, ok: true });
     if (!this.#anyTenantReleases && lease.tenant !== tenant) {
-      return errorEnvelope(id, { code: "LEASE_NOT_FOUND", message: "lease not found" });
+      return errorEnvelope(id, {
+        code: "UNAUTHORIZED",
+        details: { reason: "LEASE_SCOPE_MISMATCH" },
+        message: "lease scope mismatch",
+      });
     }
     const keys = ["leaseProvider", "clientId", "deviceKey"] as const;
     if (keys.some((key) => present(lease.scope[key]) && !present(params[key]))) {
@@ -656,7 +785,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       });
       await Promise.race([Promise.all(running.map((command) => command.ended)), aborted]);
     }
-    return envelope(id, { ok: true, released: true });
+    return envelope(id, { data: { released: true }, ok: true });
   }
 
   // fallow-ignore-next-line complexity -- one fake mirroring agent-device's command handling.
@@ -665,9 +794,14 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     id: unknown,
     params: Record<string, unknown>,
     meta: Record<string, unknown>,
+    tenant: string | undefined,
   ): Promise<Response> {
     const command = String(params["command"] ?? "");
-    const leaseId = meta["leaseId"];
+    const leaseId =
+      meta["leaseId"] ??
+      (tenant === undefined || !this.#sessionsByTenant
+        ? undefined
+        : [...this.leases.values()].find((lease) => lease.tenant === tenant)?.leaseId);
     if (this.#commandGate !== undefined) {
       const finish = gate();
       const running: RunningCommand = {
@@ -720,7 +854,12 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     }
     const status = this.#failCommandStatus;
     this.#failCommandStatus = undefined;
-    if (status !== undefined) return new Response(status.body, { status: status.status });
+    if (status !== undefined) {
+      return new Response(status.body, {
+        headers: { "content-type": "application/json" },
+        status: status.status,
+      });
+    }
     const inventory = this.#devicesAnswer;
     if (command === "devices" && inventory !== undefined) {
       if ("body" in inventory) return new Response(inventory.body, { status: 200 });

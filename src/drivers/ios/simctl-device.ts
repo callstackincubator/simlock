@@ -31,7 +31,7 @@ const DEVICE_FIRST_VERBS: ReadonlySet<string> = new Set([
   "upgrade",
 ]);
 
-/** why: These verbs take their own options first, then the device; only `-a` takes a separate value. */
+/** why: These verbs take their own options first, then the device; `-a` takes a separate value, and so does `launch`'s `-w`. */
 const DEVICE_AFTER_OPTIONS_VERBS: ReadonlySet<string> = new Set([
   "launch",
   "spawn",
@@ -39,7 +39,10 @@ const DEVICE_AFTER_OPTIONS_VERBS: ReadonlySet<string> = new Set([
   "pbpaste",
 ]);
 
-const OPTION_WITH_SEPARATE_VALUE = "-a";
+// why: simctl 27.2's `launch` takes the word after `-w` as its value (`sandbox-simctl.ts` reads it so too); `spawn`'s `-w` is a flag.
+function takesSeparateValue(verb: string, option: string | undefined): boolean {
+  return option === "-a" || (verb === "launch" && option === "-w");
+}
 
 const BOOTED = "booted";
 
@@ -52,7 +55,7 @@ export function fillSimctlDevice(args: readonly string[], udid: string): readonl
   let index = 1;
   if (DEVICE_AFTER_OPTIONS_VERBS.has(verb)) {
     while (args[index]?.startsWith("-") === true) {
-      index += args[index] === OPTION_WITH_SEPARATE_VALUE ? 2 : 1;
+      index += takesSeparateValue(verb, args[index]) ? 2 : 1;
     }
   } else if (!DEVICE_FIRST_VERBS.has(verb)) {
     return args;

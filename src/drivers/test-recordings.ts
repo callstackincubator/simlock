@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
-import type { ProcessResult } from "../ports/index.js";
+import type { ProcessResult } from "../ports/process/index.js";
 import { type RecordedCall, toolName, type ToolRecording } from "./recording-process-runner.js";
 
 const RECORDINGS_DIRECTORY = fileURLToPath(new URL("./recordings", import.meta.url));

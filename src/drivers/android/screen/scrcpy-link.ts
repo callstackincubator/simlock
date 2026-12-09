@@ -1,8 +1,10 @@
-import { ScreenUnavailableError } from "../../../core/index.js";
-import type { Clock, ProcessHandle, TcpStream } from "../../../ports/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/screen/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { ProcessHandle } from "../../../ports/process/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import { ChunkReader, openDeviceSocket } from "./adb-socket.js";
 import type { ScreenTarget } from "./session.js";
-import { errorMessage } from "../../../shared/index.js";
+import { errorMessage } from "../../../shared/error-message/index.js";
 
 // why: the server refuses to start unless its first argument equals the version it was built as, so
 // this must match the vendored jar byte for byte.

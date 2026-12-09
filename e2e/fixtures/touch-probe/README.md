@@ -1,6 +1,6 @@
 # Touch-probe fixture app
 
-A one-screen iOS simulator app for the foldable slow test (#1535). It draws a
+A one-screen iOS simulator app for the foldable slow test (#1535) and the clipboard check. It draws a
 red dot where it is touched and appends the touch's fraction of its window to
 `Documents/touches.txt`, one `x,y` line per touch that ends, so a test reads where a tap
 landed. The built app is committed so a test installs it without building.
@@ -31,6 +31,8 @@ xcrun simctl --set <device set> get_app_container <udid> dev.simlock.touch-probe
 
 ## Notes
 
+- A `--copy <text>` launch argument puts the text on the pasteboard, a copy made inside the simulator (the
+  clipboard check #2080 uses it).
 - Adopts the scene lifecycle, which iOS 27 requires.
 - Any orientation (the inner panel of a Duo is wider than tall), iPhone family, unsigned except for the ad hoc signature the
   simulator accepts.

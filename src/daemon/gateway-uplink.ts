@@ -1,7 +1,10 @@
 import { createLink, type LinkConnection } from "../link/index.js";
-import type { Clock, Logger, TimerHandle, UplinkConnector } from "../ports/index.js";
-import { NoopLogger, UplinkError } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { UplinkConnector } from "../ports/link/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { UplinkError } from "../ports/link/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UplinkBackoff {
   readonly initialMs: number;

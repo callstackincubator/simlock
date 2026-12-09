@@ -1,5 +1,6 @@
 import type { SimlockAdminClient } from "../../admin/index.js";
-import { isSimlockError, updateRequestedVersionSchema } from "../../contract/index.js";
+import { isSimlockError } from "../../contract/errors/index.js";
+import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";

@@ -13,7 +13,14 @@
           {
             "patterns": [
               {
-                "group": ["**/core/index.js"],
+                "group": [
+                  "**/core/index.js",
+                  "**/core/*/index.js",
+                  "**/driver-api/index.js",
+                  "**/driver-api/io/input/index.js",
+                  "**/driver-api/io/screen/index.js",
+                  "**/driver-api/io/tcp/index.js"
+                ],
                 "allowImportNames": [
                   "DeviceClass",
                   "DeviceRequest",
@@ -29,20 +36,17 @@
                   "UsageReader",
                   "baselineMismatch",
                   "createUsageReader",
-                  "findCatalogModel",
                   "fits",
                   "fitsPhysical",
-                  "modelClass",
                   "newLeaseRequestId",
                   "noPhysicalMatch",
-                  "pairedRuntimes",
                   "redactConfig",
                   "unmetNames"
                 ],
                 "message": "the gateway may import only the names its allow-list gives"
               },
               {
-                "group": ["**/leasing/index.js"],
+                "group": ["**/leasing/index.js", "**/leasing/*/index.js"],
                 "allowImportNames": [
                   "HeldLease",
                   "IdempotencyConflictError",

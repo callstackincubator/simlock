@@ -13,7 +13,7 @@ export interface RequestRow {
   readonly workerLeaseId?: string;
   readonly heldMs?: number;
   readonly endedAt?: number;
-  readonly endReason?: "explicit" | "killed" | "device-lost" | "expired";
+  readonly endReason?: "explicit" | "killed" | "device-lost" | "expired" | "idle";
   readonly probe: boolean;
   readonly declined?: true;
   readonly refusedAtAdmission?: true;

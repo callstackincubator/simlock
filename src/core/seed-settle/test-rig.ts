@@ -1,12 +1,12 @@
 import { expect } from "vitest";
 
-import { FakeSystemStats, JsonLinesLogger, MemoryLogSink } from "../../ports/index.js";
+import { FakeSystemStats } from "../../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import type { VirtualSpec } from "../domain.js";
-import type { DriverSettleResult, DriverSource } from "../driver.js";
-import { FakeDriver } from "../fake-driver.js";
-import { SerializedDecision } from "../serialized-decision.js";
+import type { VirtualSpec, DriverSettleResult, DriverSource } from "../../driver-api/index.js";
+import { FakeDriver } from "../../driver-api/testing.js";
+import { SerializedDecision } from "../domain/index.js";
 import { flush, createHarness } from "../test-component-installer.js";
 import { testConfig } from "../testing.js";
 import { createSeedSettler } from "./index.js";

@@ -1,5 +1,7 @@
-import type { Clock } from "../ports/index.js";
-import type { DeviceRecord, LeaseRecord, ObservedDevice, StartupRead } from "../core/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { DeviceRecord, ObservedDevice } from "../driver-api/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
+import type { StartupRead } from "../core/index.js";
 import type { StartupDeviceOutcome, StartupLeaseEnder } from "./lease-release-coordinator.js";
 
 export interface LeaseReconcilerRegistry {

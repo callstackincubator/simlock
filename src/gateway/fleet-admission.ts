@@ -3,23 +3,25 @@ import {
   admissionDeniedError,
   admissionFailedError,
   leaseEndedError,
-  type Platform,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
+import { type Platform } from "../contract/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import {
-  type DeviceRequest,
   type LeaseRequestFailure,
   type LeaseRequestLimits,
-  type MaxPerRequester,
   newLeaseRequestId,
   SerializedDecision,
-} from "../core/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+} from "../core/domain/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   InMemoryLeaseRequestStore,
   LeaseRequestBook,
   requesterLimitDecision,
 } from "../leasing/index.js";
-import type { Clock, IdGenerator, Logger } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import type { FleetDispatch } from "./fleet-dispatch.js";
 import type { FleetFacts } from "./fleet-facts.js";

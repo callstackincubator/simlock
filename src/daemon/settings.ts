@@ -1,10 +1,10 @@
-import { DispatchError, type DispatchSession } from "./dispatch.js";
-import { consoleUrlField, SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
+import { SETTINGS_FILE_PROBLEM_MAX, type SettingsRow } from "../contract/index.js";
 import {
   applyConfigChange,
   checkChangeKeys,
   checkConfigFile,
-  ConfigError,
   type Config,
   type ConfigChange,
   type ConfigLayerOptions,
@@ -18,11 +18,12 @@ import {
   SECRET_SETTING_KEYS,
   settingsRows,
   valueAt,
-} from "../core/index.js";
+} from "../core/config/index.js";
+import { ConfigError } from "../shared/validation/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
-import type { Filesystem } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 
 export interface SettingsAnswer {
   readonly rows: SettingsRow[];

@@ -1,13 +1,16 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
 import type { DaemonServer } from "../daemon/server.js";
-import { FakeClock, JsonLinesLogger, MemoryFilesystem, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { freeLoopbackPort, startOnFreePort } from "../test-support/loopback-port.js";
 import { sleep } from "../daemon/test-relay-support.js";
@@ -15,14 +18,13 @@ import { removeDirectory } from "../test-support/remove-directory.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 import type { AgentDeviceUpstream } from "./host/upstream.js";
 
-// why: the edge tests and the baseline tests share one daemon rig; its daemons and data directories are cleaned after each test of whichever file imports it.
-afterEach(async () => {
-  await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
-  await Promise.all(temporaryDirectories.splice(0).map((path) => removeDirectory(path)));
-});
-
 const runningDaemons: DaemonServer[] = [];
 const temporaryDirectories: string[] = [];
+
+async function cleanUp(): Promise<void> {
+  await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
+  await Promise.all(temporaryDirectories.splice(0).map((path) => removeDirectory(path)));
+}
 
 export const secrets = {
   one: "slk_test_agent_one",
@@ -77,6 +79,7 @@ export interface SetUpOptions {
   readonly drivers?: (clock: FakeClock) => FakeDriver[];
   readonly enabled?: boolean | "unset";
   readonly endWaitMs?: number;
+  readonly idleAfterMs?: number;
   readonly gatewayMode?: boolean;
   readonly maxRunning?: number;
   readonly slowStart?: boolean;
@@ -144,7 +147,22 @@ export function taggedAndroidDriver(clock: FakeClock): FakeDriver {
   });
 }
 
+/** why: only the timings a test names reach the config, so the rest keep their defaults (the idle limit is off unless set). */
+function leaseTimings(options: Pick<SetUpOptions, "endWaitMs" | "idleAfterMs">): {
+  endWaitMs?: number;
+  idleAfterMs?: number;
+} {
+  return {
+    ...(options.endWaitMs === undefined ? {} : { endWaitMs: options.endWaitMs }),
+    ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
+  };
+}
+
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
+  // why: the edge tests and the baseline tests share one daemon rig; its daemons and data
+  // directories are cleaned when the test that set it up ends. A hook this file registered when it
+  // loads would reach only the first test file of a worker that shares it between files.
+  onTestFinished(cleanUp);
   const directory = await mkdtemp(join(tmpdir(), "simlock-agent-device-edge-"));
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);
@@ -164,8 +182,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const launch = (port: number) =>
     startDaemon({
       clock,
-      directoryAccess: fakeDirectoryAccess(),
-      hostLoadProbe: null,
+      ...hostFakes(),
       configOverrides: {
         ...(options.enabled === "unset"
           ? {}
@@ -182,11 +199,11 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
         capacity: { config: { maxRunning: options.maxRunning ?? 4 }, strategy: "fixed" },
         ...(options.downloads === undefined ? {} : { downloads: { policy: options.downloads } }),
         http: { enabled: true, host: "127.0.0.1", port },
-        warmPool: { refillDelayMs: 0 },
+        warmPool: { enabled: true, refillDelayMs: 0 },
         lease: {
           defaultTtlMs,
           maxTtlMs,
-          ...(options.endWaitMs === undefined ? {} : { endWaitMs: options.endWaitMs }),
+          ...leaseTimings(options),
         },
       },
       ...(options.gatewayMode === true ? { role: "gateway" as const } : {}),
@@ -418,7 +435,7 @@ export function refusal(message: string, code = "INVALID_ARGS") {
 export function runCommand(
   rig: Rig,
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   fields: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
@@ -426,7 +443,12 @@ export function runCommand(
   return command(rig, name, undefined, options, {
     ...(n === undefined && meta === undefined
       ? {}
-      : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+      : {
+          meta: {
+            ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+            ...(meta as object),
+          },
+        }),
     ...rest,
   });
 }
@@ -450,9 +472,12 @@ export async function refused(
   rig: Rig,
   send: () => Promise<Response>,
   message: string,
+  status?: number,
 ): Promise<void> {
   const before = rig.fake.requests.length;
-  const answer = await envelopeOf(await send());
+  const response = await send();
+  if (status !== undefined) expect(response.status).toBe(status);
+  const answer = await envelopeOf(response);
   expect(answer.error).toMatchObject(refusal(message));
   expect(answer.result).toBeUndefined();
   // why: a refusal can follow the front's one read of a leased device's name from agent-device's device list; no command reaches it.

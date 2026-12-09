@@ -1,48 +1,42 @@
 import { testLeaseFiles } from "./test-lease-files.js";
-import { testConfig as configWithDefaults } from "../core/testing.js";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Socket, connect } from "node:net";
-import { expect } from "vitest";
 import {
-  FakeDriver,
+  testConfig as configWithDefaults,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
   testStateOf,
 } from "../core/testing.js";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Socket, connect } from "node:net";
+import { expect } from "vitest";
+import { FakeDriver } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
+import { CleanupReaper } from "../core/index.js";
+import { createLiveSettings, type Config } from "../core/config/index.js";
+import { type DriverRejection, type PassthroughCommand } from "../driver-api/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { IpcError, NodeIpcTransport, type IpcConnection } from "../ports/link/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import {
-  CleanupReaper,
-  createLiveSettings,
-  type Config,
-  type DriverRejection,
-  type PassthroughCommand,
-} from "../core/index.js";
-import { type ProtocolRange } from "../contract/index.js";
-import {
-  CryptoTokenSecrets,
-  FakeClock,
-  FakeSystemStats,
-  IpcError,
-  MemoryFilesystem,
-  FakeKeySetFetcher,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  type IpcConnection,
-  type Logger,
-  type ProcessRunner,
-  type ProcessStreamOptions,
-  type StreamingProcessHandle,
-  type StreamingProcessResult,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NoopLogger, type Logger } from "../ports/logging/index.js";
+import type {
+  ProcessRunner,
+  ProcessStreamOptions,
+  StreamingProcessHandle,
+  StreamingProcessResult,
+} from "../ports/process/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createConfigSettings } from "./settings.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
@@ -196,6 +190,8 @@ export async function createHarness(
     readonly processRunner?: ProcessRunner;
     // why: the running config's `idle` and `diskPressure` are live holders and `settings.set` is wired over a memory file, as a worker's start does (ADR 0099 §3), so a test saves a live key and sees the engine and the reaper use it.
     readonly liveSettings?: boolean;
+    // why: the warm pool is off by default (ADR 0101), so a test that needs it turns it on here.
+    readonly warmPool?: Partial<Config["warmPool"]>;
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
@@ -240,7 +236,11 @@ export async function createHarness(
         ? {}
         : { slimmableOsVersions: options.slimmableOsVersions }),
     });
-  const baseConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const defaultConfig = testServerConfig(options.lease, options.downloads, options.iosMaxDevices);
+  const baseConfig: Config =
+    options.warmPool === undefined
+      ? defaultConfig
+      : { ...defaultConfig, warmPool: { ...defaultConfig.warmPool, ...options.warmPool } };
   const live = options.liveSettings === true ? createLiveSettings(baseConfig) : undefined;
   const settingsFilesystem = new MemoryFilesystem();
   if (live !== undefined) await settingsFilesystem.mkdirp("/cfg");
@@ -537,7 +537,11 @@ export class ControllableStreamingRunner implements ProcessRunner {
     _args: readonly string[],
     options: ProcessStreamOptions,
   ): StreamingProcessHandle {
-    this.handle = new ControllableStreamingHandle(options.onChunk);
+    this.handle = new ControllableStreamingHandle(
+      options.output === "bytes"
+        ? (stream, chunk) => options.onChunk(stream, new TextEncoder().encode(chunk))
+        : options.onChunk,
+    );
     return this.handle;
   }
 }

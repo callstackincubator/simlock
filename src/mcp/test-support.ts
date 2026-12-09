@@ -24,6 +24,8 @@ import {
   type LeaseReleaseOutput,
   type LeaseReleaseRunInput,
   type LeaseReleaseRunOutput,
+  type LeaseHandoverInput,
+  type LeaseHandoverOutput,
   type LeaseRenewInput,
   type LeaseRecord,
   type LeaseRequestInput,
@@ -68,6 +70,8 @@ export class FakeSimlockClient implements SimlockClient {
   cancelLeaseImpl: (input: LeaseCancelInput) => Promise<LeaseCancelOutput> =
     notStubbed("cancelLease");
   renewLeaseImpl: (input: LeaseRenewInput) => Promise<LeaseRecord> = notStubbed("renewLease");
+  handoverLeaseImpl: (input: LeaseHandoverInput) => Promise<LeaseHandoverOutput> =
+    notStubbed("handoverLease");
   releaseLeaseImpl: (input: LeaseReleaseInput) => Promise<LeaseReleaseOutput> =
     notStubbed("releaseLease");
   releaseRunLeasesImpl: (input: LeaseReleaseRunInput) => Promise<LeaseReleaseRunOutput> =
@@ -76,7 +80,8 @@ export class FakeSimlockClient implements SimlockClient {
   runDoctorImpl: (input: DoctorRunInput) => Promise<DoctorReport> = notStubbed("runDoctor");
   resolvePassthroughImpl: (input: DriverPassthroughInput) => Promise<PassthroughCommand> =
     notStubbed("resolvePassthrough");
-  execImpl: (input: ExecInput, options: ExecOptions) => Promise<ExecOutput> = notStubbed("exec");
+  execImpl: (input: ExecInput, options: ExecOptions<string | Uint8Array>) => Promise<ExecOutput> =
+    notStubbed("exec");
   rotateImpl: (leaseId: string, orientation: RotateOutput["orientation"]) => Promise<RotateOutput> =
     notStubbed("rotate");
 
@@ -126,6 +131,11 @@ export class FakeSimlockClient implements SimlockClient {
     return this.#dead ? this.#deadConnection() : this.renewLeaseImpl(input);
   }
 
+  handoverLease(input: LeaseHandoverInput): Promise<LeaseHandoverOutput> {
+    this.calls.push({ input, method: "handoverLease" });
+    return this.#dead ? this.#deadConnection() : this.handoverLeaseImpl(input);
+  }
+
   releaseLease(input: LeaseReleaseInput): Promise<LeaseReleaseOutput> {
     this.calls.push({ input, method: "releaseLease" });
     return this.#dead ? this.#deadConnection() : this.releaseLeaseImpl(input);
@@ -151,7 +161,7 @@ export class FakeSimlockClient implements SimlockClient {
     return this.#dead ? this.#deadConnection() : this.resolvePassthroughImpl(input);
   }
 
-  exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  exec(input: ExecInput, options: ExecOptions<string | Uint8Array> = {}): Promise<ExecOutput> {
     this.calls.push({ input, method: "exec" });
     return this.#dead ? this.#deadConnection() : this.execImpl(input, options);
   }

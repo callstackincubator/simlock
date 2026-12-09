@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { request, createHarness, flush, settledOrPending } from "./test-create-leasing.js";
 
 describe("createLeasing a lease ID chosen by the requester", () => {

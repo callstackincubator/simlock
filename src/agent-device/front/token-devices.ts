@@ -1,7 +1,7 @@
 import type { Identity } from "../../auth/index.js";
 import { LEASE_HEADER } from "../shared/paths.js";
 import { asRecord } from "../shared/selectors.js";
-import { exchange, leaseCall, listLeases, type FrontContext } from "./context.js";
+import { exchange, leaseCall, listLeases, simlockIdOf, type FrontContext } from "./context.js";
 import type { HeldView } from "./front-map.js";
 
 export type TokenDevice = HeldView & { readonly leaseId: string };
@@ -25,12 +25,13 @@ export async function tokenDevices(
     throw new LeaseCheckFailed();
   }
   for (const entry of held) {
-    if (listed.some((lease) => lease.id === entry.leaseId)) continue;
-    if (context.link.stillHeld?.(entry.leaseId) !== true) context.map.markEnded(entry.leaseId);
+    const simlockId = simlockIdOf(context, entry.leaseId);
+    if (listed.some((lease) => lease.id === simlockId)) continue;
+    if (context.link.stillHeld?.(simlockId) !== true) context.map.markEnded(entry.leaseId);
   }
   return context.map
     .liveOf(identity.principal)
-    .filter((entry) => listed.some((lease) => lease.id === entry.leaseId));
+    .filter((entry) => listed.some((lease) => lease.id === simlockIdOf(context, entry.leaseId)));
 }
 
 // why: agent-device's allocate reply names no device, and it matches `--device` against the session's device by name alone, so each lease's name is read once from its device list, when a rule first needs it.

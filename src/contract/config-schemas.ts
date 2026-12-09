@@ -116,6 +116,7 @@ export const configSchema = z.object({
       z.object({ ios: z.number().optional(), android: z.number().optional() }),
     ]),
     endWaitMs: z.number(),
+    idleAfterMs: z.number(),
   }),
   exec: z.object({ timeoutMs: z.number() }),
   diskPressure: z.object({ freeBytesThreshold: z.number() }),
@@ -224,13 +225,14 @@ export const configSchema = z.object({
  * is a join token that resolves to no session role at all, only an uplink, so it is a third value
  * rather than a reuse of `agent`.
  */
-export const tokenRoleSchema = z.enum(["agent", "operator", "worker"]);
+export const tokenRoleSchema = z.enum(["agent", "viewer", "operator", "worker"]);
 
 export const tokenRecordSchema = z.object({
   id: z.string(),
   role: tokenRoleSchema,
   label: z.string().optional(),
   createdAt: z.number(),
+  expiresAt: z.number().int().optional(),
   // why: the uplink cuts a claimed worker id to 128 characters before the token is pinned to it.
   workerId: z.string().max(128).optional(),
 });

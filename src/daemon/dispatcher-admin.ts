@@ -1,5 +1,5 @@
 import type { TokenOperations } from "../auth/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -81,7 +81,11 @@ export class AdminHandlers {
   };
 
   readonly tokenCreate: Handler<"token.create"> = async (input) => {
-    const { record, secret } = await requireTokens(this.options).create(input.role, input.label);
+    const { record, secret } = await requireTokens(this.options).create(
+      input.role,
+      input.label,
+      input.expiresInMs,
+    );
     return { secret, token: record };
   };
 

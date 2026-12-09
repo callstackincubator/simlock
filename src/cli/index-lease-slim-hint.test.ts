@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { runCli, type CliEnvironment } from "./index.js";
 import { fakeClient, outputCapture, settle } from "./test-index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 
 const CATEGORIES = [
   "mdm",

@@ -1,19 +1,19 @@
 # Stream
 
-Does: serves a running device's live screen to operators at `GET /v1/stream/workers/{workerId}/devices/{deviceId}`, and a lease's screen to its holder or an operator at `GET /v1/leases/{id}/stream`, on a worker and through a gateway.
+Does: serves live screens for devices and leases, on a worker and through a gateway.
 
 ## Rules
 
 Who may watch:
 
 - The caller and the device are checked before any work; an agent and an unknown device get the same answer, and so does a path that names no stream.
-- A device path is for operators only. A lease path checks no owner here: the HTTP layer has already resolved the lease for the caller (owner or operator).
-- The relay door serves whatever the tenant: the gateway has already refused a non-operator on a device path and a non-owner on a lease path.
+- Operators and read-only viewers can watch any device or lease. Agents can watch their own lease. HTTP resolves and authorizes lease paths before entering the module.
+- The relay door trusts the gateway's device or lease authorization.
 - A gateway never takes a caller's word for the tenant: it builds it from its own `requesterPrefix` and the principal.
 
 Captures:
 
-- No platform name here: a driver offers `screenCapture` or not (`core/screen.ts`).
+- No platform name here: a driver offers `screenCapture` or not (`driver-api/io/screen/screen.ts`).
 - A capture is registered before it starts and its slot is read again after its first frame, so a capture never outlives its device's running state (`worker-link.test.ts`, `create.test.ts`).
 - One capture per device is shared by its viewers, by either path. A joiner gets the current meta and parameter sets, then the next key frame on.
 - A viewer that stops reading skips frames, slows nobody and is never cut off. A failure reaches every viewer; the next opens a fresh capture.
@@ -34,7 +34,7 @@ Gateway:
 
 Deadline (ADR 0033 §6):
 
-- A stream opened by an identity with `expiresAt` (a sign-in proxy's) ends at that time, on the host that checked the identity. A token or the local socket has none and is unbounded.
+- A stream opened by an identity with `expiresAt` (a sign-in proxy's, or an agent, viewer or operator token made with an expiry) ends at that time, on the host that checked the identity, however far off it is. A token with none or the local socket is unbounded.
 - The relay door sets no deadline: the gateway has already bounded the stream.
 
 Other:
@@ -53,7 +53,7 @@ On a worker:
 
 Through a gateway:
 
-1. The gateway's link refuses a non-operator on a device path and a worker that is not in the fleet.
+1. The gateway's link refuses a caller that is neither an operator nor a viewer on a device path, and refuses a worker that is not in the fleet.
 2. It relays the request to the worker's `stream` relay target, by device id or by the worker's own lease id.
 3. The worker serves it as a local request.
 4. The gateway checks the answer's headers, then relays; inactivity bounds the body, `expiresAt` each viewer.

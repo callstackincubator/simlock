@@ -1,38 +1,33 @@
-import { type Logger, NoopLogger, type TcpStream } from "../ports/index.js";
-import { classCandidates, pairedRuntimes } from "./catalog-match.js";
-import { DEVICE_CLASSES, type DeviceClass, type VirtualSpec, type Platform } from "./domain.js";
-import type {
-  ExactDeviceRequest,
-  Driver,
-  DriverCatalogEntry,
-  PassthroughCommand,
-  PassthroughContext,
-  PhysicalDriverDevice,
-  VirtualDriverDevice,
-} from "./driver.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import type { TcpStream } from "../ports/tcp/index.js";
+import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
+import {
+  DEVICE_CLASSES,
+  type DeviceClass,
+  type VirtualSpec,
+  type Platform,
+  type ExactDeviceRequest,
+  type Driver,
+  type DriverCatalogEntry,
+  type PassthroughCommand,
+  type PassthroughContext,
+  type PhysicalDriverDevice,
+  type VirtualDriverDevice,
+} from "../driver-api/index.js";
 import {
   DeviceTcpError,
   unsupportedEmulatorPortMessage,
   unsupportedTunnelMessage,
   type DeviceReverse,
-} from "./device-tcp.js";
-import type { DeviceInput, UnavailableDeviceInput } from "./input.js";
-import { type ScreenFeed, ScreenNotSupportedError, type ScreenSettings } from "./screen.js";
-import { stableError } from "./stable-error.js";
-
-export class NoDriverError extends Error {
-  constructor(readonly platform: Platform) {
-    super(`No driver registered for platform: ${platform}`);
-    this.name = "NoDriverError";
-  }
-}
-
-export class UnknownPassthroughToolError extends Error {
-  constructor(readonly tool: string) {
-    super(`No driver provides a ${tool} passthrough`);
-    this.name = "UnknownPassthroughToolError";
-  }
-}
+} from "../driver-api/io/tcp/index.js";
+import { type DeviceInput, type UnavailableDeviceInput } from "../driver-api/io/input/index.js";
+import {
+  type ScreenFeed,
+  ScreenNotSupportedError,
+  type ScreenSettings,
+} from "../driver-api/io/screen/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 export type ModelPreferences = Readonly<
   Partial<Record<Platform, Readonly<Partial<Record<DeviceClass, readonly string[]>>>>>

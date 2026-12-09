@@ -1,14 +1,16 @@
 import { EventBus, type EventEnvelope } from "../bus/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   MemoryUplinkTransport,
-  type Logger,
   type UplinkAuthOutcome,
   type UplinkAuthResult,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { GatewayService } from "./service.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { ScriptedWorkerClient } from "./test-support.js";
+import type { GatewayUplinkSession } from "./uplink-session.js";
 
 export const RETENTION_MS = 24 * 60 * 60_000;
 
@@ -44,6 +46,8 @@ export function fleet(
     readonly refreshIntervalMs?: number;
     /** why: leaves `connect` unset so the gateway builds its real client over the uplink. */
     readonly realConnect?: boolean;
+    /** why: a test that watches how the gateway builds its uplink hands in its own session; no `connect` is scripted then. */
+    readonly uplinkSession?: Pick<GatewayUplinkSession, "link" | "client">;
   } = {},
 ) {
   const clock = new FakeClock(1_000);
@@ -57,7 +61,8 @@ export function fleet(
     authenticate: async (credential, workerId) =>
       options.authenticate?.(credential, workerId) ?? "accept",
     clock,
-    ...(options.realConnect === true
+    uplinkSession: options.uplinkSession ?? gatewayUplinkSession,
+    ...(options.realConnect === true || options.uplinkSession !== undefined
       ? {}
       : {
           connect: async () => {

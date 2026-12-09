@@ -21,7 +21,7 @@
  * so it can flake under CPU contention alongside an unrelated file's own suite -- re-run this
  * file alone before treating a failure here as a real regression.
  */
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { NoProcessRunner, hostFakes } from "../test-support/host-fakes.js";
 import { createHmac } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { mkdtemp, readdir } from "node:fs/promises";
@@ -31,26 +31,31 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { ProtocolRange } from "../contract/index.js";
-import type { AlertDestination, PassthroughCommand } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import type { Filesystem, IpcConnector, IpcListenerFactory, NpmCli } from "../ports/index.js";
+import type { ProtocolRange } from "../contract/protocol/index.js";
+import type { AlertDestination } from "../core/config/index.js";
+import type { PassthroughCommand } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
-  FakeDirectoryAccessReader,
-  FakeHostInfo,
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
+  type NpmCli,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeIpcTransport,
-  NoopLogger,
-  ScriptedProcessRunner,
   resolveDaemonSocketPath,
-  SystemClock,
-} from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
+} from "../ports/service/index.js";
+import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { SystemClock } from "../ports/clock/index.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";
@@ -174,6 +179,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
         }),
         filesystem: new MemoryFilesystem(),
         hostInfo: new FakeHostInfo(GATEWAY_HOST),
+        processRunner: new NoProcessRunner(),
         logger: new NoopLogger(),
         version: "1.0.0-e2e",
         ...(alerts.poster === undefined ? {} : { webhookPoster: alerts.poster }),
@@ -203,8 +209,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     const filesystem = new MemoryFilesystem();
     const { port: picked, started: daemon } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
         },
@@ -272,9 +277,11 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     });
     options.onDriver?.(driver);
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
+      // why: `device.exec` runs a real child process on this worker; with fseventsd off below, it is the only one.
+      processRunner: new NodeProcessRunner(),
       configOverrides: {
+        capabilities: { fseventsd: { enabled: false } },
         gateway: {
           url: options.gatewayUrl ?? gatewayUrl(),
           token: options.token,
@@ -467,7 +474,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     expect(grant.lease.worker?.label).toBe("worker-b");
     expect(grant.lease.id.startsWith(`${grant.lease.worker?.id}.`)).toBe(true);
 
-    const chunks: string[] = [];
+    const chunks: (string | Uint8Array)[] = [];
     const result = await gateway.dispatch(
       "device.exec",
       { args: [], leaseId: grant.lease.id, tool: "adb" },
@@ -488,6 +495,47 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     await vi.waitFor(async () => {
       expect(await readdir(join(workerB.directory, "lease-files"))).toEqual([]);
     });
+  }, 30_000);
+
+  it("a gateway makes a handover credential for a lease on a worker, honours it over HTTP, and refuses it once the lease is released", async () => {
+    const gateway = await startGateway();
+    const { secret: token } = await gateway.dispatch(
+      "token.create",
+      { role: "worker", label: "worker-a" },
+      adminSession(),
+    );
+    await startWorker({ label: "worker-a", model: "Pixel-A", token, stdout: "" });
+    await vi.waitFor(async () => {
+      const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+      expect(workerServes(workers, "Pixel-A")).toBe(true);
+    });
+    const grant = await gateway.dispatch(
+      "lease.request",
+      { model: "Pixel-A", platform: "android", noWait: true },
+      agentSession(),
+    );
+    const { secret } = await gateway.dispatch(
+      "lease.handover",
+      { leaseId: grant.lease.id },
+      agentSession(),
+    );
+    const read = async () =>
+      fetch(`http://127.0.0.1:${String(gatewayPort)}/v1/leases/${grant.lease.id}`, {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+
+    // why: an open session keeps its scope past the lease's end, so each call of it is held to the live lease.
+    const held = agentSession({
+      scope: { grantedAt: grant.lease.grantedAt, handoverId: "hov_open", leaseId: grant.lease.id },
+      via: "handover",
+    });
+    const get = () => gateway.dispatch("lease.get", { leaseId: grant.lease.id }, held);
+    expect((await read()).status).toBe(200);
+    await expect(get()).resolves.toMatchObject({ lease: { id: grant.lease.id } });
+
+    await gateway.dispatch("lease.release", { leaseId: grant.lease.id }, agentSession());
+    await vi.waitFor(async () => expect((await read()).status).toBe(401));
+    await expect(get()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
   }, 30_000);
 
   it("reports a worker running and grants a no-wait lease on it, when the worker's socket claim is slow", async () => {
@@ -635,8 +683,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     await firstGateway.stop("test");
     daemons.splice(daemons.indexOf(firstGateway), 1);
     const restartedGateway = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         http: { enabled: true, host: "127.0.0.1", port: restartGatewayPort },
       },

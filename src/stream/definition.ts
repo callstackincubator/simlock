@@ -1,5 +1,5 @@
-import { integerInRange, objectValidator } from "../core/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import { integerInRange, objectValidator } from "../shared/validation/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface StreamModuleConfig {
   readonly fps: number;
@@ -24,7 +24,7 @@ const STREAM_OPTIONAL_HEADERS = {
     "5000 when the worker sends a key frame at least every 5 seconds, which lets a gateway share one relay between viewers; absent otherwise, and always absent from a gateway's answer.",
 };
 
-export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
+export const streamDescriptor: OptionalModuleDescriptor<StreamModuleConfig> = {
   config: {
     defaults: { bitrateKbps: 1_500, fps: 30, maxDimension: 720 },
     gatewayKeys: [],
@@ -40,7 +40,7 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
         method: "get",
         path: "/v1/stream/workers/{workerId}/devices/{deviceId}",
         description:
-          "Watch the screen of a running device, leased or not: operator tokens only. A single worker answers for its own id; a gateway relays to the named worker. Served only when capabilities.stream.enabled is true. A gateway keeps a worker's refusal with its code.",
+          "Watch the screen of a running device, leased or not: operator or viewer tokens only. A single worker answers for its own id; a gateway relays to the named worker. Served only when capabilities.stream.enabled is true. A gateway keeps a worker's refusal with its code.",
         statuses: {
           200: {
             description: "The picture, as a binary body of frames; its codec and size are headers.",
@@ -79,7 +79,7 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
         method: "get",
         path: "/v1/leases/{id}/stream",
         description:
-          "Watch the screen of a lease's device: the lease's holder or an operator. A lease the caller does not own answers 404, as an unknown one does. The last frame of a stream a lease end stopped is a 0x07 frame holding JSON {\"reason\"}: explicit, killed, expired or device-lost. Served only when capabilities.stream.enabled is true on the daemon that answers; through a gateway the lease's worker needs it too.",
+          "Watch the screen of a lease's device: the lease's holder, a viewer, or an operator. Agents receive 404 for leases they do not own; viewers and operators can stream any lease, and unknown leases return 404 for all roles. The last frame of a stream a lease end stopped is a 0x07 frame holding JSON {\"reason\"}: explicit, killed, expired, idle or device-lost. Served only when capabilities.stream.enabled is true on the daemon that answers; through a gateway the lease's worker needs it too.",
         statuses: {
           200: {
             description: "The picture, as a binary body of frames; its codec and size are headers.",
@@ -91,7 +91,7 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
             optionalHeaders: STREAM_OPTIONAL_HEADERS,
           },
           404: {
-            description: "No such lease, or not the caller's.",
+            description: "No such lease, or (for an agent) not the caller's.",
             errorCodes: ["UNKNOWN_LEASE"],
           },
           405: { description: "A stream is read, not written.", errorCodes: ["BAD_REQUEST"] },
@@ -116,7 +116,6 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
       },
     ],
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "stream",
+  viewerLeaseRoute: true,
 };

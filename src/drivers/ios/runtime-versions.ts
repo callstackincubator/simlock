@@ -1,4 +1,4 @@
-import { RuntimeMissingError, UnknownModelError } from "../../core/index.js";
+import { RuntimeMissingError, UnknownModelError } from "../../driver-api/index.js";
 import {
   type DeviceType,
   type Runtime,

@@ -1,11 +1,8 @@
-import {
-  RuntimeMissingError,
-  SeedSettleFailedError,
-  type SeedSettler,
-  type VirtualSpec,
-} from "../core/index.js";
-import { parseOsConstraint } from "../contract/index.js";
-import { DispatchError, type SeedKind } from "./dispatch.js";
+import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
+import { SeedSettleFailedError } from "../core/errors/index.js";
+import { type SeedSettler } from "../core/index.js";
+import { parseOsConstraint } from "../contract/grammar/index.js";
+import { DispatchError, type SeedKind } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 /** why: what `seed.make` needs of the worker: the lease's resolution of a kind, and the settler that makes and settles its seed (ADR 0090 §4). */

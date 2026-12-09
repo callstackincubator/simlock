@@ -91,6 +91,23 @@ describe("import-name rules enforced by oxlint", () => {
     expectLintPass("src/gateway/x.ts", `import { WaitQueue } from "../leasing/index.js";\n`);
   });
 
+  it("fails a gateway file importing a name outside its allow-list from driver-api's index or any of its three io families, and passes DeviceRequest", () => {
+    expectLintPass("src/gateway/x.ts", `import { DeviceRequest } from "../driver-api/index.js";\n`);
+    expectLintError("src/gateway/x.ts", `import { Driver } from "../driver-api/index.js";\n`);
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { encodeScreenFrame } from "../driver-api/io/screen/index.js";\n`,
+    );
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { encodeInputMessage } from "../driver-api/io/input/index.js";\n`,
+    );
+    expectLintError(
+      "src/gateway/x.ts",
+      `import { DeviceTcpError } from "../driver-api/io/tcp/index.js";\n`,
+    );
+  });
+
   it("passes a gateway test file importing a name outside the allow-list", () => {
     expectLintPass("src/gateway/x.test.ts", `import { Registry } from "../core/index.js";\n`);
   });
@@ -136,8 +153,8 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/gateway/x.ts", "./routing/index.js"],
       ["fails", "src/core/x.ts", "./warm-pool/policy.js"],
       ["passes", "src/core/x.ts", "./warm-pool/index.js"],
-      ["fails", "src/core/x.ts", "../contract/os-range.js"],
-      ["fails", "src/cli/x.ts", "../contract/duration.js"],
+      ["fails", "src/core/x.ts", "../contract/grammar/os-range.js"],
+      ["fails", "src/cli/x.ts", "../contract/grammar/duration.js"],
       ["passes", "src/core/x.ts", "../contract/index.js"],
       ["passes", "src/cli/x.ts", "../contract/index.js"],
     ],
@@ -154,25 +171,44 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     [["fails", "src/http/deep/x.ts", "../../core/capacity/limits.js"]],
   ],
   [
-    "fails a driver importing core's private driver file",
-    [["fails", "src/drivers/ios/x.ts", "../../core/driver.js"]],
+    "fails a driver importing core's private registry file",
+    [["fails", "src/drivers/ios/x.ts", "../../core/registry.js"]],
   ],
   [
     "fails a file importing a compiled private core file, and passes core's compiled index",
     [
-      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/driver.js"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/doctor.js"],
       ["passes", "e2e/fake-driver/x.ts", "../../dist/core/index.js"],
     ],
   ],
   [
-    "fails a file importing a compiled private core file while dist/ is not built",
-    [["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"]],
+    "fails a file importing a compiled private core file while dist/ is not built, and passes a compiled family index under src/ports and a compiled child index under core",
+    [
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/registry.js", "unbuilt"],
+      ["passes", "e2e/fake-driver/x.ts", "../../dist/ports/supervision/index.js", "unbuilt"],
+      ["passes", "e2e/fake-driver/x.ts", "../../dist/core/capacity/index.js", "unbuilt"],
+      ["fails", "e2e/fake-driver/x.ts", "../../dist/core/capacity/limits.js", "unbuilt"],
+      [
+        "fails",
+        "e2e/fake-driver/x.ts",
+        "../../dist/ports/supervision/process-supervisor.js",
+        "unbuilt",
+      ],
+    ],
   ],
   [
     "fails a cli or core file importing a private gateway file",
     [
       ["fails", "src/cli/x.ts", "../gateway/queue.js"],
       ["fails", "src/core/x.ts", "../gateway/queue.js"],
+    ],
+  ],
+  [
+    "passes the process family's testing entry in a test file and fails it in a daemon file",
+    [
+      ["passes", "src/daemon/x.test.ts", "../ports/process/testing.js"],
+      ["passes", "src/drivers/ios/test-slim.ts", "../../ports/process/testing.js"],
+      ["fails", "src/daemon/x.ts", "../ports/process/testing.js"],
     ],
   ],
   [
@@ -264,10 +300,11 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a gateway file importing the daemon server, and passes the dispatch contract",
+    "fails a gateway file importing anything from the daemon, and passes the dispatch kernel",
     [
       ["fails", "src/gateway/x.ts", "../daemon/server.js"],
-      ["passes", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["fails", "src/gateway/x.ts", "../daemon/dispatch.js"],
+      ["passes", "src/gateway/x.ts", "../dispatch/index.js"],
     ],
   ],
   [
@@ -299,22 +336,22 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a shared file importing a component, a package or a Node module, and passes its own siblings",
+    "fails a shared family file importing a component, a package or a Node module, and passes its own siblings",
     [
-      ["fails", "src/shared/x.ts", "../core/index.js"],
-      ["fails", "src/shared/x.ts", "zod", "unbuilt"],
-      ["fails", "src/shared/x.ts", "node:path"],
-      ["passes", "src/shared/x.ts", "./y.js"],
+      ["fails", "src/shared/validation/x.ts", "../../core/index.js"],
+      ["fails", "src/shared/stable-error/x.ts", "zod", "unbuilt"],
+      ["fails", "src/shared/error-message/x.ts", "node:path"],
+      ["passes", "src/shared/failure-message/x.ts", "./y.js"],
     ],
   ],
   [
-    "passes the CLI router, the updater and modules importing shared's index, and fails the router importing ports",
+    "passes the CLI router, the updater and modules importing a shared family's index, and fails the router importing ports",
     [
-      ["passes", "src/cli/errors.ts", "../shared/index.js"],
+      ["passes", "src/cli/errors.ts", "../shared/error-message/index.js"],
       ["passes", "src/cli/errors.ts", "../agent-identity/index.js"],
-      ["fails", "src/cli/errors.ts", "../ports/index.js"],
-      ["passes", "src/updater/x.ts", "../shared/index.js"],
-      ["passes", "src/modules/x.ts", "../shared/index.js"],
+      ["fails", "src/cli/errors.ts", "../ports/clock/index.js"],
+      ["passes", "src/updater/x.ts", "../shared/validation/index.js"],
+      ["passes", "src/modules/x.ts", "../shared/stable-error/index.js"],
     ],
   ],
   [
@@ -329,11 +366,15 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a test file outside core importing capacity's testing file or index through core",
+    "passes a file outside core importing a child component's index or testing file, and fails the same file importing past them",
     [
-      ["fails", "src/http/x.test.ts", "../core/capacity/testing.js"],
-      ["fails", "src/http/x.test.ts", "../core/capacity/index.js"],
-      ["fails", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/testing.js"],
+      ["passes", "src/http/x.test.ts", "../core/capacity/index.js"],
+      ["passes", "src/http/test-fakes.ts", "../core/capacity/testing.js"],
+      ["fails", "src/http/x.test.ts", "../core/capacity/limits.js"],
+      ["passes", "src/cli/x.ts", "../contract/operations/index.js"],
+      ["fails", "src/cli/x.ts", "../contract/operations/operations.js"],
+      ["fails", "src/cli/x.ts", "../contract/catalog/catalog-match.js"],
     ],
   ],
   [
@@ -447,7 +488,7 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["fails", "src/host-load/x.ts", "../leasing/index.js"],
       ["fails", "src/host-load/x.ts", "../gateway/index.js"],
       ["fails", "src/host-load/x.ts", "../contract/index.js"],
-      ["passes", "src/host-load/x.ts", "../ports/index.js"],
+      ["passes", "src/host-load/x.ts", "../ports/clock/index.js"],
     ],
   ],
   [
@@ -469,15 +510,25 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
     ],
   ],
   [
-    "fails a modules file importing anything outside ports, contract and core, and passes those three",
+    "fails a modules file importing anything outside ports, contract, core and driver-api, and passes those four",
     [
       ["fails", "src/modules/x.ts", "../leasing/index.js"],
       ["fails", "src/modules/x.ts", "../gateway/index.js"],
       ["fails", "src/modules/x.ts", "../agent-device/index.js"],
       ["fails", "src/modules/x.ts", "../bus/index.js"],
-      ["passes", "src/modules/x.ts", "../ports/index.js"],
+      ["passes", "src/modules/x.ts", "../ports/clock/index.js"],
       ["passes", "src/modules/x.ts", "../contract/index.js"],
       ["passes", "src/modules/x.ts", "../core/index.js"],
+      ["passes", "src/modules/x.ts", "../driver-api/index.js"],
+    ],
+  ],
+  [
+    "fails a driver-api file importing core, leasing or a driver, and passes ports",
+    [
+      ["passes", "src/driver-api/x.ts", "../ports/clock/index.js"],
+      ["fails", "src/driver-api/x.ts", "../core/index.js"],
+      ["fails", "src/driver-api/x.ts", "../leasing/index.js"],
+      ["fails", "src/driver-api/x.ts", "../drivers/ios/index.js"],
     ],
   ],
   [
@@ -502,6 +553,10 @@ const pathCases: readonly (readonly [string, readonly Expectation[]])[] = [
       ["passes", "src/daemon/main.ts", "../module-registry/index.js"],
       ["fails", "src/daemon/main.ts", "../modules/host.js"],
     ],
+  ],
+  [
+    "fails a ports file importing another family's file past its index",
+    [["fails", "src/ports/tcp/x.ts", "../process/node-process-runner.js"]],
   ],
 ];
 
@@ -568,8 +623,10 @@ describe("a module's definition.ts, read by the registry without loading the mod
       'import { heavy } from "./impl.js";\nexport const d = heavy;\n',
     "src/drivers/heavy/impl.ts": "export const heavy = 1;\n",
     "src/drivers/heavy/index.ts": "export {};\n",
-    "src/light/definition.ts":
-      'import type { Light } from "./impl.js";\nexport type D = Light;\nexport const load = () => import("./impl.js");\n',
+    "src/light/definition.ts": 'import type { Light } from "./impl.js";\nexport type D = Light;\n',
+    "src/lazy/definition.ts": 'export const load = () => import("./impl.js");\n',
+    "src/lazy/impl.ts": "export const lazy = 1;\n",
+    "src/lazy/index.ts": "export {};\n",
     "src/light/impl.ts": "export type Light = number;\n",
     "src/light/index.ts": "export {};\n",
     "src/module-registry/index.ts":
@@ -588,7 +645,7 @@ describe("a module's definition.ts, read by the registry without loading the mod
     return cruise(dir, ["src"]);
   }
 
-  it("dependency-cruiser fails a module's or a driver's definition.ts that imports a value from its own module, and passes a type-only and a dynamic-import one", () => {
+  it("dependency-cruiser fails a module's or a driver's definition.ts that imports a value from its own module, statically or by dynamic import, and passes a type-only one", () => {
     const found = worldViolations();
 
     expect(
@@ -596,6 +653,9 @@ describe("a module's definition.ts, read by the registry without loading the mod
     ).toEqual(["definition-is-light"]);
     expect(
       found.filter((v) => v.from === "src/drivers/heavy/definition.ts").map((v) => v.rule.name),
+    ).toEqual(["definition-is-light"]);
+    expect(
+      found.filter((v) => v.from === "src/lazy/definition.ts").map((v) => v.rule.name),
     ).toEqual(["definition-is-light"]);
     expect(found.filter((v) => v.from === "src/light/definition.ts")).toEqual([]);
   });
@@ -683,7 +743,7 @@ describe("src/auth imports little", () => {
     const dir = join(scratch, `auth-little-${counter++}`);
     const world: Record<string, string> = {
       "src/core/index.ts": "export const value = 1;\n",
-      "src/ports/index.ts": "export const port = 1;\n",
+      "src/ports/clock/index.ts": "export const port = 1;\n",
       "src/auth/index.ts": source,
     };
     for (const [path, contents] of Object.entries(world)) {
@@ -697,10 +757,10 @@ describe("src/auth imports little", () => {
       .map((v) => v.rule.name);
   }
 
-  it("dependency-cruiser fails a file in src/auth importing src/core/index.ts and passes one importing src/ports/index.ts", () => {
-    expect(authViolations('import { port } from "../ports/index.js";\nexport { port };\n')).toEqual(
-      [],
-    );
+  it("dependency-cruiser fails a file in src/auth importing src/core/index.ts and passes one importing src/ports/clock/index.ts", () => {
+    expect(
+      authViolations('import { port } from "../ports/clock/index.js";\nexport { port };\n'),
+    ).toEqual([]);
     expect(
       authViolations('import { value } from "../core/index.js";\nexport { value };\n'),
     ).toContain("auth-imports-little");
@@ -927,8 +987,7 @@ describe("the repo's known violations", () => {
 
   it("never grows past what the repo had when dependency-cruiser was adopted", () => {
     expect(read(".dependency-cruiser-known-violations.json").length).toBeLessThanOrEqual(24);
-    // why: two of the eight are the registry joining the existing daemon, http, agent-device cycle; they go when agent-device stops importing http.
-    expect(read(".dependency-cruiser-known-cycles.json").length).toBeLessThanOrEqual(8);
+    expect(read(".dependency-cruiser-known-cycles.json")).toEqual([]);
   });
 });
 
@@ -962,6 +1021,27 @@ describe("the time outside src/ports/", () => {
 
     expect(sources).toEqual(expect.arrayContaining(["src/core/registry.ts", "src/daemon/main.ts"]));
     expect(found).toEqual(KNOWN_TIME_READS);
+  });
+});
+
+describe("src/shared", () => {
+  it("has no index above its five families, and each family has an index of its own", () => {
+    const families = [
+      "error-message",
+      "failure-message",
+      "loopback-host",
+      "stable-error",
+      "validation",
+    ];
+    const directories = readdirSync(join(repoRoot, "src", "shared"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+
+    expect(existsSync(join(repoRoot, "src", "shared", "index.ts"))).toBe(false);
+    expect(directories.sort()).toEqual(families);
+    expect(
+      families.filter((family) => !existsSync(join(repoRoot, "src", "shared", family, "index.ts"))),
+    ).toEqual([]);
   });
 });
 

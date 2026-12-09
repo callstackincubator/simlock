@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { KeptCategoriesError } from "../../core/index.js";
-import { FakeClock, ScriptedProcessRunner, type Logger } from "../../ports/index.js";
+import { KeptCategoriesError } from "../../driver-api/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { SLIM_CATEGORIES, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import {
@@ -350,5 +352,51 @@ describe("IosSimctlDriver makeReady writes the managed labels of a slim device",
       }),
     );
     expect(failed.onSlimmed).not.toHaveBeenCalled();
+  });
+});
+
+describe("IosSimctlDriver slimTurnsOff", () => {
+  it("answers whether a slim boot on this worker turns off a service of any of a lease's needs", async () => {
+    const gamed = "com.apple.gamed";
+    const apsd = "com.apple.apsd";
+    const cases: readonly {
+      readonly slim: Omit<IosDriverConfig["slim"], "bootTimeoutMs">;
+      readonly needs: readonly string[];
+      readonly turnsOff: boolean;
+    }[] = [
+      { slim: {}, needs: ["push"], turnsOff: true },
+      { slim: { categories: ["web"] }, needs: ["push"], turnsOff: false },
+      { slim: { include: [apsd] }, needs: ["push"], turnsOff: false },
+      { slim: { categories: [], exclude: [apsd] }, needs: ["push"], turnsOff: true },
+      { slim: {}, needs: ["game-center"], turnsOff: false },
+      { slim: { exclude: [gamed] }, needs: ["game-center"], turnsOff: true },
+      { slim: {}, needs: ["push", "game-center"], turnsOff: true },
+      { slim: {}, needs: ["game-center", "push"], turnsOff: true },
+      { slim: {}, needs: ["siri"], turnsOff: true },
+      {
+        slim: { categories: [], exclude: ["com.apple.corespeechd"] },
+        needs: ["siri"],
+        turnsOff: true,
+      },
+      {
+        slim: { categories: [], exclude: ["com.apple.passd"] },
+        needs: ["storekit"],
+        turnsOff: true,
+      },
+      { slim: { categories: [], exclude: [apsd] }, needs: ["siri", "storekit"], turnsOff: false },
+    ];
+    for (const row of cases) {
+      const driver = await createSlimDriver(new ScriptedProcessRunner([]), new FaultyFilesystem(), {
+        bootTimeoutMs: 300_000,
+        ...row.slim,
+      });
+      expect(driver.slimTurnsOff(row.needs), JSON.stringify(row)).toBe(row.turnsOff);
+    }
+    const unconfigured = await createSlimDriver(
+      new ScriptedProcessRunner([]),
+      new FaultyFilesystem(),
+      undefined,
+    );
+    expect(unconfigured.slimTurnsOff(["push"]), "a driver built with no slim options").toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../ports/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 import { inTransaction } from "./database.js";
 
 const SIZE_STEP_ROWS = 1_000;

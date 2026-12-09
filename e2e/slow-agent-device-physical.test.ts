@@ -119,6 +119,7 @@ function defineSuite(platform: Platform, id: string): void {
               },
             },
             http: { enabled: true, host: "127.0.0.1", port: await freeLoopbackPort() },
+            warmPool: { enabled: true },
           },
           driver: "real",
         });

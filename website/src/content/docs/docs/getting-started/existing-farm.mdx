@@ -95,7 +95,7 @@ For an agent that uses MCP, give the server the same URL and token: see [Give yo
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
 | `No token: pass --token or set SIMLOCK_TOKEN` (`USAGE`) | 2 | A farm URL with no token. | Set `SIMLOCK_TOKEN`. |
-| `UNAUTHENTICATED` | 1 | The farm does not know the token: a typo, a revoked token, or a worker's token sent to the gateway. | Ask the operator for a token made on this farm. |
+| `UNAUTHENTICATED` | 1 | The farm does not know the token: a typo, a revoked or expired token, or a worker's token sent to the gateway. | Ask the operator for a token made on this farm. |
 | `REMOTE_UNREACHABLE` | 1 | The farm does not answer. | Check `SIMLOCK_URL` and that the farm is reachable from your machine. |
 | `REQUESTER_ALREADY_LEASED` | 13 | This requester already holds a lease. | Release it, or give each agent its own `SIMLOCK_AGENT_ID`. |
 | `` `simlock <command>` acts on this machine `` | 2 | A local-only command with `SIMLOCK_URL` set. | Run it on the daemon's machine, or unset `SIMLOCK_URL`. |

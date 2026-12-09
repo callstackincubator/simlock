@@ -1,19 +1,21 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Logger } from "../ports/index.js";
-import type { Config } from "./config.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { Config } from "./config/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
-import type { DeviceState, Platform } from "./domain.js";
 import type {
+  DeviceState,
+  Platform,
   Driver,
   DriverDevice,
   DriverRejection,
   DriverRejectionReason,
   DriverSource,
   PrerequisiteCheck,
-} from "./driver.js";
+} from "../driver-api/index.js";
 import type { CapacityReader, LeaseExpirer, WarmPoolReader } from "./core-ports.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import type { StartupRead } from "./startup-read.js";
 
 export type DoctorFinding =

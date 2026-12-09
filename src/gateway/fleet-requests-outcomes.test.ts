@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventBus, EventMap } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
-import { fromWireError, SimlockError } from "../contract/index.js";
+import { fromWireError, SimlockError } from "../contract/errors/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerReportedLease } from "./lease-index.js";

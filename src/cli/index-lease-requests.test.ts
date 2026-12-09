@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  FakeClock,
-  FakeDaemonLauncher,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  FakeSystemStats,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
 import { waitingRequestSchema } from "../contract/index.js";
 import type { DeviceRecoveredPush, DeviceUnhealthyPush } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
@@ -126,9 +124,10 @@ describe("CLI: token operations go through the daemon", () => {
     });
     const environment = outputCapture().environmentWith({ connectAdmin: async () => client });
     await runCli(["token", "create", "--role", "operator"], environment);
+    await runCli(["token", "create", "--role", "viewer", "--label", "dashboard"], environment);
     await runCli(["token", "list"], environment);
     await runCli(["token", "revoke", "tok_1"], environment);
-    expect(calls).toEqual(["create", "list", "revoke"]);
+    expect(calls).toEqual(["create", "create", "list", "revoke"]);
   });
 });
 
@@ -277,6 +276,14 @@ describe("CLI: lease pushes and exit codes (own logic, not the dispatcher's)", (
       value: ["store", "other"],
       lease: ["lease", "--platform", "ios", "--mode", "slim", "--detach"],
       flagArgs: ["--except", "store,other"],
+      envOverride: () => ({}),
+    },
+    {
+      flag: "--needs",
+      field: "needs",
+      value: ["push", "contacts"],
+      lease: ["lease", "--platform", "ios", "--mode", "slim", "--detach"],
+      flagArgs: ["--needs", "push,contacts"],
       envOverride: () => ({}),
     },
     {
@@ -435,51 +442,60 @@ describe("CLI: lease pushes and exit codes (own logic, not the dispatcher's)", (
 });
 
 describe("CLI: holder renew and release (ADR 0004 §2)", () => {
-  it("stops renewing when the lease is lost, and still does not re-release it", async () => {
-    const clock = new FakeClock(0);
-    const output = outputCapture();
-    let leaseLostListener:
-      | ((push: { leaseId: string; deviceId: string; reason: string }) => void)
-      | undefined;
-    let renewed = 0;
-    let released = false;
-    const client = fakeClient({
-      onLeaseLost: (listener) => {
-        leaseLostListener = listener;
-        return () => {};
-      },
-      renewLease: (input) => {
-        renewed += 1;
-        return Promise.resolve({
-          deviceId: "dev_1",
-          grantedAt: 0,
-          id: input.leaseId,
-          ownerId: "test-requester",
-          requesterId: "test-requester",
-          lastRenewedAt: 0,
-          idChosenByRequester: false,
-          ttlMs: 60_000,
-          ttlDeadline: clock.now() + 60_000,
-        });
-      },
-      releaseLease: () => {
-        released = true;
-        return Promise.resolve({ leaseId: "lse_1" });
-      },
-    });
-    const runPromise = runCli(
-      ["lease", "--platform", "ios", "--device", "iPhone 17 Pro"],
-      output.environmentWith({ clock, connectAdmin: async () => client }),
-    );
-    await settle();
-    leaseLostListener?.({ deviceId: "dev_1", leaseId: "lse_1", reason: "ttl-backstop" });
+  it.each(["ttl-backstop", "idle"])(
+    "stops renewing when the lease is lost for reason %s, reports that reason, and still does not re-release it",
+    async (reason) => {
+      const clock = new FakeClock(0);
+      const output = outputCapture();
+      let leaseLostListener:
+        | ((push: { leaseId: string; deviceId: string; reason: string }) => void)
+        | undefined;
+      let renewed = 0;
+      let released = false;
+      const client = fakeClient({
+        onLeaseLost: (listener) => {
+          leaseLostListener = listener;
+          return () => {};
+        },
+        renewLease: (input) => {
+          renewed += 1;
+          return Promise.resolve({
+            deviceId: "dev_1",
+            grantedAt: 0,
+            id: input.leaseId,
+            ownerId: "test-requester",
+            requesterId: "test-requester",
+            lastRenewedAt: 0,
+            idChosenByRequester: false,
+            ttlMs: 60_000,
+            ttlDeadline: clock.now() + 60_000,
+          });
+        },
+        releaseLease: () => {
+          released = true;
+          return Promise.resolve({ leaseId: "lse_1" });
+        },
+      });
+      const runPromise = runCli(
+        ["lease", "--platform", "ios", "--device", "iPhone 17 Pro"],
+        output.environmentWith({ clock, connectAdmin: async () => client }),
+      );
+      await settle();
+      leaseLostListener?.({ deviceId: "dev_1", leaseId: "lse_1", reason });
 
-    expect(await runPromise).toBe(14);
-    expect(released).toBe(false);
-    expect(clock.pendingTimerCount).toBe(0);
-    clock.advance(600_000);
-    expect(renewed).toBe(0);
-  });
+      expect(await runPromise).toBe(14);
+      expect(
+        output.stderr
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as Record<string, unknown>),
+      ).toContainEqual({ push: "lease-lost", deviceId: "dev_1", leaseId: "lse_1", reason });
+      expect(released).toBe(false);
+      expect(clock.pendingTimerCount).toBe(0);
+      clock.advance(600_000);
+      expect(renewed).toBe(0);
+    },
+  );
 });
 
 describe("simlock list --requests", () => {
@@ -864,8 +880,8 @@ describe("simlock lease: a request names a model, a class, or nothing", () => {
     expect(output.stdout).toBe(
       "Usage: simlock lease --platform <ios|android> [--device <model> | --class <class>]\n" +
         "                     [--os <version|range>] [--mode <slim|full>] [--image-tag <tag>] [--agent-id <id>]\n" +
-        "                     [--except <category,...>] [--baseline <name>] [--requires <capability,...>]\n" +
-        "                     [--timeout <duration>] [--lease-id <id>] [--physical]\n" +
+        "                     [--except <category,...>] [--needs <feature,...>] [--baseline <name>]\n" +
+        "                     [--requires <capability,...>] [--timeout <duration>] [--lease-id <id>] [--physical]\n" +
         "                     [--no-wait] [--detach] [--ttl <duration>] [--allow-download]\n" +
         "                     [--run <id>] [--label <text>] [--meta <key=value>]... [--export-env] [--bind-pid <pid>]\n",
     );

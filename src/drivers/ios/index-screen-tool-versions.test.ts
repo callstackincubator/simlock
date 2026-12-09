@@ -1,10 +1,8 @@
 import { afterEach, expect, describe, it } from "vitest";
-import {
-  MemoryFilesystem,
-  FakeBytePipeLauncher,
-  FakeClock,
-  ScriptedProcessRunner,
-} from "../../ports/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { deviceRoot, sourcesSetPath, instanceId } from "./test-slim.js";

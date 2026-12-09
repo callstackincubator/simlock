@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { FakeClock, type IdGenerator } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
 import { type EventBusLogger, EventBus, type EventMap, type EventName } from "./index.js";
+import { eventPayload } from "../test-support/events.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -60,6 +62,7 @@ const EVENT_NAMES: Record<EventName, true> = {
   "cleanup.executed": true,
   "doctor.reconciled": true,
   "driver.root-rejected": true,
+  "driver.sandbox-rejected": true,
   "driver.adb-server-rejected": true,
   "worker.connected": true,
   "worker.rejected": true,
@@ -93,11 +96,12 @@ describe("EventBus", () => {
     bus.subscribe("lease.expired", (envelope) => eventEnvelopes.push(envelope));
     bus.subscribeAll((envelope) => allEnvelopes.push(envelope));
 
-    bus.emit(
-      "lease.expired",
-      { leaseId: "lease-1", deviceId: "device-1", ownerId: "requester-1" },
-      "leases",
-    );
+    const payload = eventPayload("lease.expired", {
+      leaseId: "lease-1",
+      deviceId: "device-1",
+      ownerId: "requester-1",
+    });
+    bus.emit("lease.expired", payload, "leases");
 
     const expectedEnvelope = {
       id: expect.stringMatching(/^evt_/),
@@ -116,8 +120,16 @@ describe("EventBus", () => {
     const idGenerator: IdGenerator = { generate: () => `gen-${++next}` };
     const bus = new EventBus(new FakeClock(1), 10, undefined, idGenerator);
 
-    const first = bus.emit("daemon.stopping", { reason: "a" }, "daemon");
-    const second = bus.emit("daemon.stopping", { reason: "b" }, "daemon");
+    const first = bus.emit(
+      "daemon.stopping",
+      eventPayload("daemon.stopping", { reason: "a" }),
+      "daemon",
+    );
+    const second = bus.emit(
+      "daemon.stopping",
+      eventPayload("daemon.stopping", { reason: "b" }),
+      "daemon",
+    );
 
     expect([first.id, second.id]).toEqual(["evt_gen-1", "evt_gen-2"]);
     expect(bus.replay().map((entry) => entry.id)).toEqual(["evt_gen-1", "evt_gen-2"]);
@@ -125,7 +137,7 @@ describe("EventBus", () => {
 
   it("republish keeps the envelope's id and timestamp and mints the next seq", () => {
     const bus = new EventBus(new FakeClock(5_000));
-    bus.emit("daemon.stopping", { reason: "own" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "own" }), "daemon");
 
     const republished = (
       bus as unknown as {
@@ -211,7 +223,13 @@ describe("EventBus", () => {
     bus.subscribe("daemon.stopping", () => delivered.push("later handler"));
     bus.subscribeAll(() => delivered.push("global handler"));
 
-    expect(() => bus.emit("daemon.stopping", { reason: "shutdown" }, "daemon")).not.toThrow();
+    expect(() =>
+      bus.emit(
+        "daemon.stopping",
+        eventPayload("daemon.stopping", { reason: "shutdown" }),
+        "daemon",
+      ),
+    ).not.toThrow();
     expect(delivered).toEqual(["later handler", "global handler"]);
     expect(logger.error).toHaveBeenCalledWith("Event handler failed", {
       error,
@@ -232,7 +250,13 @@ describe("EventBus", () => {
     });
     bus.subscribe("daemon.stopping", () => delivered.push("later handler"));
 
-    expect(() => bus.emit("daemon.stopping", { reason: "shutdown" }, "daemon")).not.toThrow();
+    expect(() =>
+      bus.emit(
+        "daemon.stopping",
+        eventPayload("daemon.stopping", { reason: "shutdown" }),
+        "daemon",
+      ),
+    ).not.toThrow();
     expect(delivered).toEqual(["later handler"]);
   });
 
@@ -247,9 +271,9 @@ describe("EventBus", () => {
     });
     unsubscribeSecond = bus.subscribe("daemon.stopping", () => delivered.push("second"));
 
-    bus.emit("daemon.stopping", { reason: "first" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "first" }), "daemon");
     unsubscribeFirst();
-    bus.emit("daemon.stopping", { reason: "second" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "second" }), "daemon");
 
     expect(delivered).toEqual(["first", "remover", "second", "remover"]);
   });
@@ -260,8 +284,8 @@ describe("EventBus", () => {
     const unsubscribeGlobal = bus.subscribeAll(() => delivered.push("global"));
     bus.subscribe("daemon.stopping", () => unsubscribeGlobal());
 
-    bus.emit("daemon.stopping", { reason: "first" }, "daemon");
-    bus.emit("daemon.stopping", { reason: "second" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "first" }), "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "second" }), "daemon");
 
     expect(delivered).toEqual(["global"]);
   });
@@ -270,11 +294,11 @@ describe("EventBus", () => {
     const clock = new FakeClock(100);
     const bus = new EventBus(clock, 2);
 
-    bus.emit("daemon.stopping", { reason: "one" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "one" }), "daemon");
     clock.advance(10);
-    bus.emit("daemon.stopping", { reason: "two" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "two" }), "daemon");
     clock.advance(10);
-    bus.emit("daemon.stopping", { reason: "three" }, "daemon");
+    bus.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "three" }), "daemon");
 
     expect(bus.replay()).toMatchObject([
       { seq: 2, event: "daemon.stopping", payload: { reason: "two" } },

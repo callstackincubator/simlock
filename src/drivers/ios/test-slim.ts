@@ -2,18 +2,12 @@ import { join, resolve } from "node:path";
 
 import { expect, vi, type Mock } from "vitest";
 
-import {
-  OWNED_ROOT_MARKER_FILE,
-  type DriverDevice,
-  type OwnedRootMarker,
-} from "../../core/index.js";
-import {
-  FakeClock,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
-  type Filesystem,
-  type Logger,
-} from "../../ports/index.js";
+import { OWNED_ROOT_MARKER_FILE, type OwnedRootMarker } from "../device-root/index.js";
+import { type DriverDevice } from "../../driver-api/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { IosDriverConfig } from "./definition.js";
 import { IosSimctlDriver, type SlimmedFact, type SlimSkippedFact } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -101,7 +95,7 @@ export async function plantManagedDevice(filesystem: Filesystem): Promise<void> 
 export async function createSlimDriver(
   runner: ScriptedProcessRunner,
   filesystem: Filesystem,
-  slim: IosDriverConfig["slim"],
+  slim: IosDriverConfig["slim"] | undefined,
   onSlimmed?: (fact: SlimmedFact) => void,
   onSlimSkipped?: (fact: SlimSkippedFact) => void,
   slimByDefault = false,
@@ -121,7 +115,7 @@ export async function createSlimDriver(
     ...(logger === undefined ? {} : { logger }),
     launchdOverridesRoot: overridesRoot,
     processRunner: runner,
-    config: { slim },
+    ...(slim === undefined ? {} : { config: { slim } }),
     slimByDefault,
   });
 }

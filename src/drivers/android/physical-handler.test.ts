@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { PassthroughRefusedError } from "../../core/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";
 import {
-  FakeTcpListenerFactory,
-  FakeTcpProbe,
   type ProcessHandle,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
   type ProcessStreamOptions,
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type StreamingProcessHandle,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { AndroidDriver } from "./index.js";
 import { binaries, emulatorHelpListing } from "./testing.js";
 import {

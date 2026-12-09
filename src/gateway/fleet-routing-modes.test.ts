@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { createRoutingPolicy } from "./routing.js";
 import {
   catalogFixture,

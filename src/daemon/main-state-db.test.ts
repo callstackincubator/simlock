@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { queryState } from "./test-main-state.js";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -6,24 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { registryOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { androidDeviceDataTable } from "../drivers/android/index.js";
 import { iosDeviceDataTable } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  IpcError,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  NodeSqliteOpener,
-  NoopLogger,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { productionDeviceDataTables, resolveDeviceDataTables } from "./driver-discovery.js";
 import { STANDALONE_OFF, noRegistry, start, stopDaemons, writeModule } from "./test-main.js";
@@ -100,8 +93,7 @@ describe("startDaemon state.db", () => {
           dataDirectory: directory,
           deviceDataTables: fakeDeviceDataTables,
           drivers: [],
-          hostLoadProbe: null,
-          directoryAccess: fakeDirectoryAccess(),
+          ...hostFakes(),
           npm: noRegistry(),
           version: "1.2.3",
         } as StartDaemonOptions),

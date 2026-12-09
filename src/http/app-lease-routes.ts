@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import { componentInstallRoute } from "./admin-declarations.js";
 import type { Env, HttpAppContext } from "./app-types.js";
 import {
@@ -16,6 +16,7 @@ import {
   leaseExecRoute,
   leaseGetRoute,
   leaseListRoute,
+  leaseHandoverRoute,
   leaseRenewRoute,
   leaseReleaseRoute,
   leaseRotateRoute,
@@ -34,7 +35,7 @@ export function registerLeaseRoutes(
   app.openapi({ ...leaseGetRoute, middleware: [agentAuth] }, async (c) => {
     const identity = c.get("identity");
     const session = buildHttpSession(identity);
-    const lease = await findOwnedLease(deps, session, c.req.valid("param").id);
+    const lease = await findOwnedLease(deps, session, c.req.valid("param").id, "read");
     const device = findDevice(deps, lease);
     if (device === undefined) throw unknownLease(lease.id);
     // why: ADR 0004: `ttlMs` comes off the lease record itself, so a payload served after a daemon
@@ -74,10 +75,19 @@ export function registerLeaseRoutes(
       {
         expiresAt: new Date(renewed.ttlDeadline).toISOString(),
         leaseId: renewed.id,
-        notices: notices.drain(id),
+        notices: notices.drain(id, renewed.grantedAt),
       },
       200,
     );
+  });
+
+  app.openapi({ ...leaseHandoverRoute, middleware: [agentAuth] }, async (c) => {
+    const made = await deps.dispatch(
+      "lease.handover",
+      { leaseId: c.req.valid("param").id },
+      buildHttpSession(c.get("identity")),
+    );
+    return c.json(made, 201);
   });
 
   app.openapi({ ...leaseExecRoute, middleware: [agentAuth] }, async (c) => {
@@ -111,7 +121,12 @@ export function registerLeaseRoutes(
         { leaseId, ...body, ...(requesterId === undefined ? {} : { requesterId }) },
         buildHttpSession(identity, {
           onStarted: () => onStarted(),
-          onOutput: (stream, chunk) => relay.push({ chunk, stream }),
+          onOutput: (stream, chunk) =>
+            relay.push(
+              typeof chunk === "string"
+                ? { chunk, stream }
+                : { chunk: Buffer.from(chunk).toString("base64"), encoding: "base64", stream },
+            ),
         }),
       )
       .then(
@@ -136,7 +151,7 @@ export function registerLeaseRoutes(
           if (result.kind === "exited") {
             send({ data: { exitCode: result.exitCode }, event: "exit" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",
@@ -187,7 +202,7 @@ export function registerLeaseRoutes(
           if (result.kind === "done") {
             send({ data: result.result, event: "result" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",
@@ -202,17 +217,27 @@ export function registerLeaseRoutes(
 
   app.openapi({ ...leaseEventsRoute, middleware: [agentAuth] }, async (c) => {
     const identity = c.get("identity");
-    const lease = await findOwnedLease(deps, buildHttpSession(identity), c.req.valid("param").id);
+    // why: subscribing drains the lease's notice buffer, so it is a holder-or-operator call and refuses viewers.
+    const lease = await findOwnedLease(
+      deps,
+      buildHttpSession(identity),
+      c.req.valid("param").id,
+      "hold",
+    );
 
     return pipeSse(
       c,
       deps.clock,
       {
         subscribe(send, end) {
-          return notices.subscribe(lease.id, (notice) => {
-            send({ data: notice, event: notice.event });
-            if (notice.event === "lease_lost") end();
-          });
+          return notices.subscribe(
+            lease.id,
+            (notice) => {
+              send({ data: notice, event: notice.event });
+              if (notice.event === "lease_lost") end();
+            },
+            identity.scope?.grantedAt,
+          );
         },
       },
       identity.expiresAt,

@@ -1,15 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   PassthroughRefusedError,
   type PassthroughCommand,
   type PassthroughContext,
-} from "./driver.js";
-import type { DeviceTcp } from "./device-tcp.js";
-import { FakeDeviceTcp } from "./fake-device-tcp.js";
-import { FakeDriver } from "./fake-driver.js";
-import { DriverCatalog, NoDriverError, UnknownPassthroughToolError } from "./driver-catalog.js";
+} from "../driver-api/index.js";
+import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DriverCatalog } from "./driver-catalog.js";
+import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
 
 type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
 

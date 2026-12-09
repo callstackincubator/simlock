@@ -9,9 +9,11 @@ import {
   type PresentPhysical,
   type ReclaimResult,
   uninstallPlan,
-} from "../../core/index.js";
-import type { Filesystem, IdGenerator, ProcessResult } from "../../ports/index.js";
-import { errorMessage } from "../../shared/index.js";
+} from "../../driver-api/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export type DevicectlOutcome =
   | { readonly kind: "finished"; readonly result: ProcessResult }

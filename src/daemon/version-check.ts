@@ -1,6 +1,8 @@
 import { updateRequestedVersionSchema } from "../contract/index.js";
-import type { Clock, Logger, NpmCli, TimerHandle } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { NpmCli } from "../ports/service/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 

@@ -1,6 +1,10 @@
 import type { z } from "zod";
 
-import { describeRequestedDevice, problemCount } from "../../../src/contract/inbox";
+import {
+  describeRequestedDevice,
+  leaseEndsAt,
+  problemCount,
+} from "../../../src/contract/inbox/index";
 import type { inboxItemSchema } from "../../../src/contract/index";
 import { eventSummary, eventTone } from "./activity";
 import { type ConsoleEvent, eventWorkerId, timeOfDay } from "./events";
@@ -117,7 +121,7 @@ function waitedMs(item: Extract<InboxItem, { readonly request: unknown }>, now: 
 }
 
 function leftMs(item: Extract<InboxItem, { readonly lease: unknown }>, now: number): number {
-  return item.lease.ttlDeadline - now;
+  return leaseEndsAt(item.lease) - now;
 }
 
 function deviceWorkerName(device: {

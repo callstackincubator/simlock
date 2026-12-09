@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
-import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
-import { type DeviceDataTable, type Platform, Registry, RegistryLoadError } from "./index.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { Registry } from "./index.js";
+import { RegistryLoadError } from "./errors/index.js";
 import { spec, totalChanges } from "./test-registry.js";
+import { businessEvent } from "../test-support/events.js";
 
 describe("Registry: state.db rows", () => {
   async function world(
@@ -32,10 +36,11 @@ describe("Registry: state.db rows", () => {
         provisionDuration: 0,
         spec,
       });
-      await registry.transitionDevice(device.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: device.id },
-      });
+      await registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
       return device;
     };
     return { clock, open, readyDevice, registry, state };
@@ -176,10 +181,11 @@ describe("Registry: state.db rows", () => {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     await registry.createLeaseRequest({
       id: "req_grant",
       ownerId: "agent-1",
@@ -429,10 +435,11 @@ describe("Registry: state.db rows", () => {
     const first = await readyDevice("fk-first");
     const second = await readyDevice("fk-second");
     const shutdown = (id: string) =>
-      registry.transitionDevice(id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: id, initiator: "idle" },
-      });
+      registry.transitionDevice(
+        id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: id, initiator: "idle" }),
+      );
 
     await Promise.all([shutdown(first.id), shutdown(second.id)]);
 

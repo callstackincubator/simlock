@@ -14,7 +14,7 @@ In the console you can only watch; you cannot tap or type. To stream and send in
 
 ## Before you start
 
-- You can sign in to the console with an operator token, and screen streaming is on for the worker that holds the device (it is off by default). Both are set up in [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
+- You can sign in to the console with an operator or viewer token, and screen streaming is on for the worker that holds the device (it is off by default). Both are set up in [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
 - For a physical iPhone: the worker runs Xcode 27 or later, and the iPhone runs iOS 27 or later. Simulators stream on any Xcode the worker supports.
 - Nothing is captured until someone watches a device. Capture stops when the last viewer selects **Stop watching**, leaves the page, or the device stops running.
 
@@ -47,7 +47,7 @@ A device that is not running has no picture, and the page says why: shut down, s
 
 - **The first picture can take a while.** A simulator usually shows within seconds; a physical Android phone takes longer. The console waits up to 200 seconds.
 - **A phone with its screen off is woken first.** If it does not wake, you are told to turn it on. While a phone streams and charges, it is kept awake; its setting is put back when the stream ends. A phone that went dark off its charger shows no picture to a viewer who joins later.
-- **The picture ends when the device stops or is handed back.** When the device shuts down, loses its connection, is quarantined or deleted, or its lease ends, the stream stops, so nobody watches a device after it is handed back. A lease end shows why: "The lease was released.", "The lease expired.", "The lease was ended by an operator." or "The device was lost."
+- **The picture ends when the device stops or is handed back.** When the device shuts down, loses its connection, is quarantined or deleted, or its lease ends, the stream stops, so nobody watches a device after it is handed back. A lease end shows why: "The lease was released.", "The lease expired.", "The lease was ended by an operator.", "The lease ended: its device was not used for the worker's idle limit." or "The device was lost."
 - **A dropped stream reconnects.** If the stream ends without a reason, such as when your sign-in through a proxy expires, the page opens it again.
 - **A frozen device does not look live.** A stream with no new frame for 30 seconds ends with an error.
 - **Viewers share one capture.** Two tabs on one device capture it once. A viewer who joins can wait up to 5 seconds for its first picture. A slow tab, such as one in the background, skips frames and slows nobody else.

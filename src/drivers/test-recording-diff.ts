@@ -6,8 +6,8 @@ import {
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { AndroidDriver } from "./android/index.js";
 import { IosSimctlDriver } from "./ios/index.js";
 import { toolName } from "./recording-process-runner.js";

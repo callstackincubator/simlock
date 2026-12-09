@@ -1,14 +1,14 @@
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import {
   BaselineInUseError,
   BaselineSaveFailedError,
-  ComponentInUseError,
-  effectiveAllowDownload,
   UnknownBaselineError,
   UnknownLeaseError,
-  type ComponentInstallerProgress,
-} from "../core/index.js";
-import { DispatchError } from "./dispatch.js";
+} from "../core/errors/index.js";
+import { effectiveAllowDownload } from "../core/config/index.js";
+import { type ComponentInstallerProgress } from "../core/index.js";
+import { ComponentInUseError } from "../driver-api/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { describeEnrollmentError } from "./dispatcher-devices.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 

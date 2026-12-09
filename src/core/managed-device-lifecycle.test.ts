@@ -1,22 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
+import { assertVirtual } from "./domain/index.js";
 import {
-  assertVirtual,
   type DeviceState,
   type DeviceTransitionUpdate,
+  DriverCrashError,
+  type PhysicalDevice,
   type VirtualDevice,
-} from "./domain.js";
+} from "../driver-api/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import type { Registry } from "./registry.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 /** The registry's transition, narrowed to the virtual device every test here acts on. */
 async function transitionVirtual(
@@ -29,10 +31,13 @@ async function transitionVirtual(
   return assertVirtual(await registry.transitionDevice(deviceId, to, event, update));
 }
 
-async function createHarness() {
+async function createHarness(
+  makeDriver: (clock: FakeClock) => FakeDriver = (clock) =>
+    new FakeDriver({ clock, platform: "ios" }),
+) {
   const clock = new FakeClock(1_000);
   const eventBus = new EventBus(clock);
-  const driver = new FakeDriver({ clock, platform: "ios" });
+  const driver = makeDriver(clock);
   let nextId = 0;
   const registry = await loadTestRegistry({
     clock,
@@ -75,10 +80,7 @@ async function readyDevice(harness: Awaited<ReturnType<typeof createHarness>>) {
     harness.registry,
     harness.device.id,
     "ready",
-    {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: harness.device.id },
-    },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: harness.device.id }),
     { address: booted.address },
   );
 }
@@ -92,10 +94,12 @@ async function shutdownDevice(
     deviceId: ready.driverDeviceId,
     driverData: ready.driverData,
   });
-  return transitionVirtual(harness.registry, ready.id, "shutdown", {
-    event: "device.shutdown",
-    payload: { deviceId: ready.id, initiator: "test" },
-  });
+  return transitionVirtual(
+    harness.registry,
+    ready.id,
+    "shutdown",
+    businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+  );
 }
 
 describe("ManagedDeviceLifecycle", () => {
@@ -296,10 +300,12 @@ describe("ManagedDeviceLifecycle", () => {
       deviceId: ready.driverDeviceId,
       driverData: ready.driverData,
     });
-    const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ready.id, initiator: "test" },
-    });
+    const shutdown = await transitionVirtual(
+      harness.registry,
+      ready.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    );
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
     if (claim === undefined) throw new Error("expected boot claim");
 
@@ -313,6 +319,41 @@ describe("ManagedDeviceLifecycle", () => {
     await expect(
       harness.lifecycle.shutdown(handoff!.device, "test", "cleanup"),
     ).resolves.toMatchObject({ state: "shutdown" });
+  });
+
+  it("nameForLease calls the driver's method on the driver, and reports a rename that throws as a failure", async () => {
+    // why: a real driver keeps `this` state: a detached call would throw on every labelled warm lease.
+    class MethodDriver extends FakeDriver {
+      readonly renamed: { receiver: unknown; label: string }[] = [];
+      constructor(clock: FakeClock, failure?: Error) {
+        super({ clock, platform: "ios" });
+        Object.defineProperty(this, "nameForLease", {
+          value: function (this: MethodDriver, _device: unknown, label: string): Promise<void> {
+            this.renamed.push({ receiver: this, label });
+            return failure === undefined ? Promise.resolve() : Promise.reject(failure);
+          },
+        });
+      }
+    }
+    const rename = new Error("rename wedged");
+    const cases = [
+      { failure: undefined, expected: { handoff: { device: { state: "ready" } } } },
+      { failure: rename, expected: { failure: rename } },
+    ];
+    for (const c of cases) {
+      const harness = await createHarness((clock) => new MethodDriver(clock, c.failure));
+      const ready = await readyDevice(harness);
+      const claim = harness.claims.tryClaim(ready.id, "boot");
+      if (claim === undefined) throw new Error("expected boot claim");
+
+      const named = await harness.lifecycle.nameForLease(ready, claim, "feature-x");
+      named?.handoff.claim.release();
+
+      expect(named).toMatchObject(c.expected);
+      expect((harness.driver as MethodDriver).renamed).toEqual([
+        { receiver: harness.driver, label: "feature-x" },
+      ]);
+    }
   });
 
   it("rebootForLease ends its boot claim when recording the rebooted device throws", async () => {
@@ -392,10 +433,12 @@ describe("ManagedDeviceLifecycle", () => {
         deviceId: ready.driverDeviceId,
         driverData: ready.driverData,
       });
-      const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-        event: "device.shutdown",
-        payload: { deviceId: ready.id, initiator: "test" },
-      });
+      const shutdown = await transitionVirtual(
+        harness.registry,
+        ready.id,
+        "shutdown",
+        businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+      );
       expect(await harness.lifecycle.recoverLeased(shutdown, "lse_anything")).toBeUndefined();
       expect(harness.driver.calls.filter((call) => call.operation === "makeReady")).toHaveLength(1);
     });
@@ -539,7 +582,7 @@ describe("ManagedDeviceLifecycle", () => {
       harness.registry,
       harness.device.id,
       "ready",
-      { event: "device.ready", payload: { bootDuration: 0, deviceId: harness.device.id } },
+      businessEvent("device.ready", { bootDuration: 0, deviceId: harness.device.id }),
       {
         address: harness.device.driverDeviceId,
         driverData: harness.device.driverData,
@@ -551,10 +594,12 @@ describe("ManagedDeviceLifecycle", () => {
       deviceId: ready.driverDeviceId,
       driverData: ready.driverData,
     });
-    const shutdown = await transitionVirtual(harness.registry, ready.id, "shutdown", {
-      event: "device.shutdown",
-      payload: { deviceId: ready.id, initiator: "test" },
-    });
+    const shutdown = await transitionVirtual(
+      harness.registry,
+      ready.id,
+      "shutdown",
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+    );
     expect(shutdown.mode).toBe("slim");
     const claim = harness.claims.tryClaim(shutdown.id, "boot");
     if (claim === undefined) throw new Error("expected boot claim");
@@ -698,5 +743,42 @@ describe("ManagedDeviceLifecycle", () => {
 
       expect(makeReadyOptions(harness.driver).at(-1)).toEqual({ mode: "slim", purpose: "recover" });
     });
+  });
+});
+
+declare const lifecycle: ManagedDeviceLifecycle;
+declare const physicalDevice: PhysicalDevice;
+declare const virtualDevice: VirtualDevice;
+
+describe("the virtual-only lifecycle calls (ADR 0022 §4, §5)", () => {
+  /** why: never run: every line must fail to compile, or its `@ts-expect-error` is itself an error. */
+  function physicalCallsDoNotCompile(): void {
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.bootForLease(physicalDevice, undefined as never);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.bootWarm(physicalDevice, undefined as never);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.readyProvisionedForLease(physicalDevice);
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.shutdown(physicalDevice, "test", "cleanup");
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.destroy(physicalDevice, "test", "cleanup");
+    // @ts-expect-error a physical record is not a VirtualDevice
+    void lifecycle.recoverLeased(physicalDevice, "lse_1");
+  }
+
+  /** why: never run: the same calls with the virtual types are the ones that compile. */
+  function virtualCallsCompile(): void {
+    void lifecycle.bootForLease(virtualDevice, undefined as never);
+    void lifecycle.bootWarm(virtualDevice, undefined as never);
+    void lifecycle.readyProvisionedForLease(virtualDevice);
+    void lifecycle.shutdown(virtualDevice, "test", "cleanup");
+    void lifecycle.destroy(virtualDevice, "test", "cleanup");
+    void lifecycle.recoverLeased(virtualDevice, "lse_1");
+  }
+
+  it("take a VirtualDevice and refuse a PhysicalDevice at compile time", () => {
+    expect(physicalCallsDoNotCompile).toBeTypeOf("function");
+    expect(virtualCallsCompile).toBeTypeOf("function");
   });
 });
