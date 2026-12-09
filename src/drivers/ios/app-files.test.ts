@@ -111,6 +111,37 @@ describe("the iOS driver's copy into an app", () => {
     await expect(linked.write("link/x")).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await linked.filesystem.exists("/outside/x")).toBe(false);
 
+    const below = await rig();
+    await below.filesystem.mkdirp("/outside");
+    await below.filesystem.mkdirp(`${CONTAINER}/Documents`);
+    await below.filesystem.symlink("/outside", `${CONTAINER}/Documents/shared`);
+    await below.filesystem.symlink("/outside/new", `${CONTAINER}/Documents/a.txt`);
+    await below.archived([
+      { content: "A", name: "a.txt" },
+      { content: "V", name: "shared/victim.txt" },
+    ]);
+    await expect(below.write("Documents")).rejects.toMatchObject({ code: "APP_FILES_FAILED" });
+    expect(await below.filesystem.exists("/outside/victim.txt")).toBe(false);
+    expect(await below.filesystem.exists("/outside/new")).toBe(false);
+
+    const replaced = await rig();
+    await replaced.filesystem.mkdirp("/outside");
+    await replaced.filesystem.mkdirp(`${CONTAINER}/Documents`);
+    await replaced.filesystem.symlink("/outside/new", `${CONTAINER}/Documents/a.txt`);
+    await replaced.archived([{ content: "A", name: "a.txt" }]);
+    await replaced.write("Documents");
+    expect(await replaced.filesystem.exists("/outside/new")).toBe(false);
+    expect(await replaced.filesystem.readFile(`${CONTAINER}/Documents/a.txt`)).toBe("A");
+
+    const stopped = await rig();
+    await stopped.archived(archive);
+    const early = new AbortController();
+    early.abort(new Error("lease ended"));
+    await expect(stopped.write("Documents", early.signal)).rejects.toEqual(
+      new Error("lease ended"),
+    );
+    expect(await stopped.filesystem.exists(`${CONTAINER}/Documents/a.txt`)).toBe(false);
+
     const hanging = await rig({ hangs: true });
     await hanging.archived([{ content: "A", name: "a.txt" }]);
     const driver = await createDriver(new ScriptedProcessRunner([]), new FakeClock());

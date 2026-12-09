@@ -1,4 +1,4 @@
-import { join, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { AppFilesError, type AppFiles } from "../../driver-api/io/app-files/index.js";
 import type { Filesystem, TreeArchive } from "../../ports/filesystem/index.js";
@@ -60,7 +60,8 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
         throw error;
       }
-      if (real !== root && !real.startsWith(`${root}${sep}`)) {
+      const inside = relative(root, real);
+      if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
         throw new AppFilesError("BAD_REQUEST", `${to} is not a path inside the app's container`);
       }
     }
@@ -75,7 +76,12 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
       await filesystem.mkdirp(target);
       const file = await filesystem.openFile(request.archive);
       try {
-        await archive.unpack(target, file.read(), { links: "skip", replace: true, strip: 0 });
+        await archive.unpack(target, file.read(), {
+          links: "skip",
+          replace: true,
+          signal,
+          strip: 0,
+        });
       } catch (error: unknown) {
         if (error instanceof TreeEntryError || error instanceof TreeFormatError) {
           throw new AppFilesError("APP_FILES_FAILED", errorMessage(error));
