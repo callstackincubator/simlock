@@ -10,6 +10,8 @@ import { errorMessage } from "../../shared/error-message/index.js";
 export interface UnpackOptions {
   readonly links: "refuse" | "skip";
   readonly strip: 0 | 1;
+  /** why: a copy into an app's data replaces a file of the same name, as `tar -x` does; the default refuses it. */
+  readonly replace?: boolean;
 }
 
 export interface PackOptions {
@@ -371,14 +373,21 @@ export class NodeTreeArchive implements TreeArchive {
       entry.on("error", (error) => parsing.add(error));
       checkEntry(entry.header.name, entry.header.type);
       countEntry(counted, entry.header.name);
-      size += await withinVolumeLimit(entry.header.name, () => this.#place(root, entry, links));
+      size += await withinVolumeLimit(entry.header.name, () =>
+        this.#place(root, entry, links, options.replace === true),
+      );
     }
     for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
     return { size };
   }
 
   // why: one entry of the tar becomes a file, a folder or a link waiting for the end; the bytes it wrote are answered.
-  async #place(root: string, entry: Entry, links: PendingLink[]): Promise<number> {
+  async #place(
+    root: string,
+    entry: Entry,
+    links: PendingLink[],
+    replace: boolean,
+  ): Promise<number> {
     const relative = entry.header.name.replace(/^(\.\/)+/, "");
     // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
     if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
@@ -396,10 +405,17 @@ export class NodeTreeArchive implements TreeArchive {
       return 0;
     }
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
+    if (replace) await this.#removeFile(path);
     const executable = ((entry.header.mode ?? 0) & EXECUTABLE) !== 0;
     return this.#filesystem.writeFileStream(path, bodyOf(entry), {
       mode: executable ? 0o755 : 0o644,
     });
+  }
+
+  // why: the file is removed, not opened for writing, so a link of that name is replaced and never followed out of the folder; a folder of that name stays and the write then fails.
+  async #removeFile(path: string): Promise<void> {
+    const found = await this.#filesystem.stat(path).catch(() => undefined);
+    if (found !== undefined && found.kind === "file") await this.#filesystem.rm(path);
   }
 
   // why: a link waits for the end of the tar; its target is judged by its shape here, before any link exists, and its folder is made now so that a link of that folder's own name finds it taken.
