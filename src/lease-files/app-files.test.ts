@@ -65,7 +65,7 @@ class ShrinkingFilesystem extends MemoryFilesystem {
 class EndingFilesystem extends MemoryFilesystem {
   whenUnpacked: () => void = () => undefined;
   override async lstat(path: string) {
-    if (path.includes("/.upload-fixed/")) this.whenUnpacked();
+    if (path.replaceAll("\\", "/").includes("/.upload-fixed/")) this.whenUnpacked();
     return super.lstat(path);
   }
 }
@@ -515,7 +515,7 @@ describe("a push's lifetime", () => {
 });
 
 describe("a pull into a lease's files", () => {
-  it("stores a file or a folder of the app's container under the name, answers 201 with its kind and size, replaces what held the name, leaves out a link that leads out of the folder and leaves no archive", async () => {
+  it("stores a file or a folder of the app's container under the name, answers 201 with its kind and size, replaces what held the name, leaves out what leads out of the folder or that no tar may hold, keeps a link that stays inside it, and leaves no archive", async () => {
     const { files, filesystem, left, pull } = rig({
       container: {
         "Documents/a.txt": tarOf([{ content: "hello", name: "a.txt" }]),
@@ -524,6 +524,11 @@ describe("a pull into a lease's files", () => {
           { content: "AB", name: "Library/x.txt" },
           { content: "C", name: "Library/sub/y.txt" },
           { linkname: "../../outside", name: "Library/out", type: "symlink" },
+          { linkname: "../next-to-library", name: "Library/near", type: "symlink" },
+          { linkname: "../x.txt", name: "Library/sub/in", type: "symlink" },
+          { content: "Z", name: "Library/a\\b" },
+          { linkname: "x.txt", name: "Library/hard", type: "hardlink" },
+          { name: "Library/pipe", type: "fifo" },
         ]),
       },
     });
@@ -540,6 +545,7 @@ describe("a pull into a lease's files", () => {
       { kind: "folder", name: "got", size: 3 },
     ]);
     expect((await filesystem.readdir(await stored("got"))).sort()).toEqual(["sub", "x.txt"]);
+    expect(await filesystem.readlink(join(await stored("got"), "sub", "in"))).toBe("../x.txt");
     expect(await filesystem.readFile(join(await stored("got"), "sub", "y.txt"))).toBe("C");
 
     const empty = await pull("nothing", body("Empty"));
@@ -559,6 +565,7 @@ describe("a pull's refusals", () => {
       "Documents/a.txt": whole,
       Big: tarOf([{ content: "y".repeat(1000), name: "Big" }]),
       Cut: whole.subarray(0, 700),
+      Linked: tarOf([{ linkname: "Small", name: "Linked", type: "symlink" }]),
       Small: tarOf([{ content: "s", name: "Small" }]),
     };
     const limits = { fileBytes: 2_500, leaseBytes: 4_000, silenceMs: 330_000 };
@@ -594,6 +601,33 @@ describe("a pull's refusals", () => {
     disk.free = Number.MAX_SAFE_INTEGER;
     const dot = await refused("dot", body("."));
     const noFrom = await refused("nofrom", { app: "com.acme.app" });
+    const linked = await refused("linked", body("Linked"));
+    const bodyRefusal = {
+      error: { code: "BAD_REQUEST", message: "The body must be JSON with app and from" },
+    };
+    const badInputs = [
+      ["an app with a space", { app: "my app", from: "Small" }, "my app is not an app id"],
+      [
+        "an app over 255 characters",
+        { app: "a".repeat(256), from: "Small" },
+        `${"a".repeat(256)} is not an app id`,
+      ],
+      [
+        "a path over 1024 characters",
+        body("d".repeat(1025)),
+        `${"d".repeat(1025)} is not a path inside the app's container`,
+      ],
+      ["a body that is no JSON", "not json", undefined],
+      ["a body one byte over 16 KiB", '{"app":"a","from":"d"}'.padEnd(16 * 1024 + 1), undefined],
+    ] as const;
+    const badOnes = [];
+    for (const [title, request, message] of badInputs) {
+      badOnes.push([
+        title,
+        await refused("bad", request),
+        message === undefined ? bodyRefusal : { error: { code: "BAD_REQUEST", message } },
+      ]);
+    }
     holding = true;
     const first = pull("busy", body("Small"));
     await vi.waitFor(() => expect(held.seen.signal).toBeDefined());
@@ -632,12 +666,45 @@ describe("a pull's refusals", () => {
       400,
       { error: { code: "BAD_REQUEST", message: "The body must be JSON with app and from" } },
     ]);
+    expect(linked[0]).toBe(502);
+    expect(linked[1]).toMatchObject({ error: { app: "com.acme.app", code: "APP_FILES_FAILED" } });
+    expect(JSON.stringify(linked[1])).toContain("Linked is a link");
+    for (const [title, answer, expected] of badOnes) {
+      expect([title, answer]).toEqual([title, [400, expected]]);
+    }
     expect(second[0]).toBe(409);
     expect(second[1]).toMatchObject({ error: { code: "FILE_BUSY", name: "busy" } });
     expect(third[0]).toBe(413);
     expect(third[1]).toMatchObject({ error: { code: "LEASE_FILES_FULL", leaseId: "ci" } });
     expect(await stored()).toEqual(["busy", "got"]);
     expect(await left()).toEqual([]);
+
+    const unknownApp = rig({
+      container,
+      driver: () =>
+        Promise.reject(
+          new LeaseFilesError(
+            "UNKNOWN_APP",
+            "com.acme.nope is not installed on the leased device",
+            {
+              app: "com.acme.nope",
+            },
+          ),
+        ),
+    });
+    const noApp = await unknownApp.pull("got", { app: "com.acme.nope", from: "Small" });
+    expect([noApp.status, await noApp.json()]).toEqual([
+      404,
+      {
+        error: {
+          app: "com.acme.nope",
+          code: "UNKNOWN_APP",
+          message: "com.acme.nope is not installed on the leased device",
+        },
+      },
+    ]);
+    expect(await unknownApp.left()).toEqual([]);
+    expect(await unknownApp.filesystem.readdir(await unknownApp.files.folderOf(grant))).toEqual([]);
   });
 });
 

@@ -308,6 +308,7 @@ export class LeaseFolders {
           links: "skip",
           signal: running.abort.signal,
           strip: 0,
+          top: true,
         }));
       } catch (error: unknown) {
         if (!(error instanceof TreeEntryError || error instanceof TreeFormatError)) throw error;
@@ -320,13 +321,19 @@ export class LeaseFolders {
         await file.close();
       }
       const [top] = await filesystem.readdir(unpacked);
+      // why: an entry that is itself a link is left out of an unpack, so nothing is there to store.
+      if (top === undefined) {
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying out of ${target.app} failed: ${target.from} is a link, which a pull leaves out`,
+          { app: target.app },
+        );
+      }
       const kind =
-        (await filesystem.lstat(join(unpacked, top ?? ""))).kind === "directory"
-          ? "folder"
-          : "file";
+        (await filesystem.lstat(join(unpacked, top))).kind === "directory" ? "folder" : "file";
       await this.#clearName(grant, folder, name, kind);
       if (state.ended) throw unknownLease(grant);
-      await filesystem.rename(join(unpacked, top ?? ""), join(folder, name));
+      await filesystem.rename(join(unpacked, top), join(folder, name));
       return { kind, name, size };
     } finally {
       await filesystem.rm(archive);
