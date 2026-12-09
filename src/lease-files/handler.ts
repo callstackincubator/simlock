@@ -42,7 +42,7 @@ async function serve(
   }
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
-  if (action === "folder" && request.method !== "PUT") {
+  if (action === "folder" && request.method !== "PUT" && request.method !== "GET") {
     throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
   }
   if (request.method === "PUT") {
@@ -59,7 +59,14 @@ async function serve(
     await store.remove(grant, name);
     return new Response(null, { status: 204 });
   }
+  if (action === "folder") return serveFolder(await store.openFolder(grant, name));
   return serveFile(request, await store.openFile(grant, name));
+}
+
+function serveFolder(tar: ReadableStream<Uint8Array>): Response {
+  return new Response(tar, {
+    headers: { "cache-control": "no-store", "content-type": "application/octet-stream" },
+  });
 }
 
 async function serveFile(request: Request, file: LeaseFileView): Promise<Response> {

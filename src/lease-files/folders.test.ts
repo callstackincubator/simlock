@@ -334,21 +334,19 @@ describe("a folder put to a lease's files", () => {
     expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
   });
 
-  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder only by PUT", async () => {
+  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder by PUT and GET only", async () => {
     const { at, files, filesystem, put } = rig();
     const body = tarOf([{ linkname: "t", name: "l", type: "symlink" }]);
     expect((await put("ok", body)).status).toBe(201);
     filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EIO");
 
     const failed = put("broken", body);
-    const relayed = await Promise.all(
-      ["GET", "DELETE"].map((method) =>
-        files.relayTarget(new Request(`http://worker/files/leases/ci/ok/folder`, { method })),
-      ),
+    const relayed = await files.relayTarget(
+      new Request(`http://worker/files/leases/ci/ok/folder`, { method: "DELETE" }),
     );
 
     await expect(failed).rejects.toMatchObject({ code: "EIO" });
-    expect(relayed.map((answer) => answer.status)).toEqual([400, 400]);
+    expect(relayed.status).toBe(400);
     expect(await filesystem.readdir(await at())).toEqual(["ok"]);
   });
 

@@ -161,6 +161,16 @@ export class LeaseFolders {
     return { name: stored, ...file };
   }
 
+  /** why: the folder `name` as a tar of what is in it; a link that leads out, and what is no file, folder or link, is left out (ADR 0100 §2). */
+  async openFolder(grant: LeaseFilesGrant, name: string): Promise<ReadableStream<Uint8Array>> {
+    const stored = lookup(await this.#names(grant, true), name);
+    if (stored === undefined) throw unknownFile(name);
+    return this.#deps.archive.pack(join(this.#pathOf(grant), stored), {
+      links: "skip",
+      top: false,
+    });
+  }
+
   async list(grant: LeaseFilesGrant): Promise<readonly LeaseFileEntry[]> {
     const folder = this.#pathOf(grant);
     const files: LeaseFileEntry[] = [];
