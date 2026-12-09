@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { once } from "node:events";
-import { Readable } from "node:stream";
+import { Readable, type Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { Entry } from "tar-stream";
 
@@ -51,6 +51,20 @@ function bodyOf(entry: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
       else controller.enqueue(new Uint8Array(next.value));
     },
   });
+}
+
+// why: a reader that went away destroys the archive, and its open entry then closes without a `drain`, so the writer waits for either and stops on the second.
+async function drained(sink: Writable): Promise<void> {
+  const stop = new AbortController();
+  try {
+    await Promise.race([
+      once(sink, "drain", { signal: stop.signal }),
+      once(sink, "close", { signal: stop.signal }),
+    ]);
+  } finally {
+    stop.abort();
+  }
+  if (sink.destroyed) throw new Error("The reader of the archive went away");
 }
 
 /** why: an entry the lease's folder cannot take, named by its path in the tar and the reason a person reads after it. */
@@ -216,7 +230,7 @@ export class NodeTreeArchive implements TreeArchive {
       if (file.size > 0) {
         for await (const chunk of file.read({ end: file.size - 1, start: 0 })) {
           sent += chunk.byteLength;
-          if (!sink.write(chunk)) await once(sink, "drain");
+          if (!sink.write(chunk)) await drained(sink);
         }
       }
       if (sent !== file.size) {
