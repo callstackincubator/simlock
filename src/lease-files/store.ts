@@ -195,13 +195,23 @@ export class LeaseFolders {
     }
     const { stored, kind } = await this.#find(grant, name);
     const folder = await this.folderOf(grant);
+    await this.#requireDisk(grant, name, folder);
     const archive = join(folder, `.upload-${this.#deps.idGenerator.generate()}.tar`);
     try {
-      await filesystem.writeFileStream(
-        archive,
-        this.#deps.archive.pack(join(folder, stored), { links: "skip", top: kind === "file" }),
-        { mode: 0o600 },
-      );
+      try {
+        await filesystem.writeFileStream(
+          archive,
+          this.#deps.archive.pack(join(folder, stored), { links: "skip", top: kind === "file" }),
+          { mode: 0o600 },
+        );
+      } catch (error: unknown) {
+        if (!(error instanceof TreeEntryError)) throw error;
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying into ${target.app} failed: ${error.entry} ${error.reason}`,
+          { app: target.app },
+        );
+      }
       await appFiles.write(
         grant,
         { app: target.app, archive, to: target.to },
@@ -348,16 +358,8 @@ export class LeaseFolders {
     writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     const { filesystem } = this.#deps;
-    const diskPressureThreshold = this.#deps.diskPressureThreshold();
     const folder = await this.folderOf(grant);
-    const free = await filesystem.diskFree(folder);
-    if (free < diskPressureThreshold) {
-      throw new LeaseFilesError(
-        "INSUFFICIENT_DISK_SPACE",
-        `Not enough free disk space to store ${name}: the worker keeps ${gibibytes(diskPressureThreshold)} free, only ${gibibytes(free)} available`,
-        { availableBytes: free, platform: grant.platform, requiredBytes: diskPressureThreshold },
-      );
-    }
+    await this.#requireDisk(grant, name, folder);
     const stored = await this.#folderBytes(folder, name.toLowerCase());
     const upload: RunningUpload = { abort: new AbortController(), received: 0 };
     const others = () =>
@@ -402,6 +404,18 @@ export class LeaseFolders {
       throw error;
     } finally {
       state.uploads.delete(upload);
+    }
+  }
+
+  async #requireDisk(grant: LeaseFilesGrant, name: string, folder: string): Promise<void> {
+    const diskPressureThreshold = this.#deps.diskPressureThreshold();
+    const free = await this.#deps.filesystem.diskFree(folder);
+    if (free < diskPressureThreshold) {
+      throw new LeaseFilesError(
+        "INSUFFICIENT_DISK_SPACE",
+        `Not enough free disk space to store ${name}: the worker keeps ${gibibytes(diskPressureThreshold)} free, only ${gibibytes(free)} available`,
+        { availableBytes: free, platform: grant.platform, requiredBytes: diskPressureThreshold },
+      );
     }
   }
 

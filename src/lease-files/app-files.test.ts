@@ -289,7 +289,7 @@ describe("a push's archive", () => {
     expect(accepted.status).toBe(200);
     disk.free = 999;
     const short = await low.push("seed.db", { app: "a", to: "d" });
-    expect(short.status).toBe(507);
+    expect(short.status).toBe(422);
     expect(await short.json()).toMatchObject({ error: { code: "INSUFFICIENT_DISK_SPACE" } });
     expect(low.handed).toHaveLength(1);
     expect(await low.left()).toEqual([]);
