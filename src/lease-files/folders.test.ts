@@ -130,9 +130,13 @@ const BACKSLASH_NAME = "back\\slash";
 
 // why: a file a command changes or removes while a folder is read, and a caller that goes away, are faults the in-memory filesystem has no way to make.
 class FaultyFilesystem extends MemoryFilesystem {
-  readonly faults = new Map<string, "vanish" | "shrink" | "grow">();
+  readonly faults = new Map<string, "vanish" | "shrink" | "grow" | "gate">();
   opened = 0;
   closed = 0;
+  openGate: () => void = () => undefined;
+  readonly #gate = new Promise<void>((resolve) => {
+    this.openGate = resolve;
+  });
 
   // why: the in-memory filesystem reads `\` as a separator, and a Linux disk holds a name with one, as a command may have made it.
   override async readdir(path: string) {
@@ -155,6 +159,22 @@ class FaultyFilesystem extends MemoryFilesystem {
       this.closed += 1;
       await file.close();
     };
+    if (fault === "gate") {
+      // why: the second chunk of a file arrives only when the test opens the gate, so a reader can go away while the writer awaits the file's read, not the sink's drain.
+      const gate = this.#gate;
+      const read = () => {
+        const chunks = [new Uint8Array(1000).fill(1), new Uint8Array(1000).fill(2)];
+        return new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const next = chunks.shift();
+            if (next === undefined) return controller.close();
+            if (next[0] === 2) await gate;
+            controller.enqueue(next);
+          },
+        });
+      };
+      return { ...file, close, read, size: 2000 };
+    }
     if (fault === "shrink") return { ...file, close, size: file.size + 5 };
     if (fault === "grow") return { ...file, close, size: file.size - 3 };
     return { ...file, close };
@@ -203,9 +223,16 @@ describe("a folder get from a lease's files", () => {
     const grown = await getFolder("growing");
     const vanished = await getFolder("vanishing");
     const shrunk = await getFolder("shrinking");
+    await putTar("gated", [{ content: "x".repeat(2000), name: "f" }]);
+    filesystem.faults.set("gated/f", "gate");
     const away = await getFolder("big");
     const reader = (away.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
+    const awayMidRead = await getFolder("gated");
+    const midReader = (awayMidRead.body as ReadableStream<Uint8Array>).getReader();
+    await midReader.read();
+    const midCancelled = midReader.cancel();
+    filesystem.openGate();
     // why: a writer that never learns the reader went away never ends the cancel, so the cancel is awaited after the assertion that names the leak.
     const cancelled = reader.cancel();
 
@@ -245,6 +272,7 @@ describe("a folder get from a lease's files", () => {
     await expect(treeOf(shrunk)).rejects.toThrow("changed while it was read");
     await expect.poll(() => filesystem.closed).toBe(filesystem.opened);
     await cancelled;
+    await midCancelled;
   });
 });
 

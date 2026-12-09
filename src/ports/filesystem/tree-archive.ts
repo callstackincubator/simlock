@@ -53,8 +53,9 @@ function bodyOf(entry: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
   });
 }
 
-// why: a reader that went away destroys the archive, and its open entry then closes without a `drain`, so the writer waits for either and stops on the second.
+// why: a reader that went away destroys the archive, and its open entry then closes without a `drain`, so the writer stops at once on a destroyed entry, and otherwise waits for either event and stops on the second.
 async function drained(sink: Writable): Promise<void> {
+  if (sink.destroyed) throw new Error("The reader of the archive went away");
   const stop = new AbortController();
   try {
     await Promise.race([
