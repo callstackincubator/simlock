@@ -27,10 +27,20 @@ simulator app and sends it archives through `device.exec`.
 2. **Reading and writing a tree is one port.** Simlock parses the tar
    itself and writes each entry through the `Filesystem` port, so one set
    of rules decides what an entry may be on every OS. An entry that would
-   land outside its folder is refused. A symbolic link that leads out of
-   the folder, and anything that is no file, folder or link, fails an
-   upload and is left out of a download, a push and a pull: a sender can fix
-   its own folder, a reader cannot fix what a command or an app wrote.
+   land outside its folder is refused. A link is judged by the shape of its
+   target and never by resolving a path, so no filesystem's rule for equal
+   names can lead one out: after empty and `.` segments are dropped, a
+   target is `..` as many times as the link sits deep in the folder at
+   most, then names only. An absolute target, a `\`, a drive prefix, an
+   empty target and a `..` after a name are refused, and so are targets
+   that would stay inside, such as `a/../b`. An upload writes every file
+   and folder first, then makes each link with a plain `symlink` that
+   replaces nothing; a link that takes the name of another entry, in the
+   volume's own reading of names, is refused. A link that fails the shape,
+   and anything that is no file, folder or link, fails an upload and is
+   left out of a download, a push and a pull, and a tar holds its links
+   after its files and folders: a sender can fix its own folder, a reader
+   cannot fix what a command or an app wrote.
 3. **Simlock copies between a lease's folder and an app's data
    container.** The driver does it, through one optional driver capability
    beside `deviceTcp`, which takes or gives an archive: one tar file on the

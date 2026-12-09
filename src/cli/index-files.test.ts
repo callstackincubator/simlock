@@ -1,9 +1,9 @@
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeHttpStreamClient } from "../ports/http/index.js";
-import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamAnswer, HttpStreamRequest } from "../ports/http/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
@@ -33,6 +33,8 @@ interface Options {
   readonly leavesPartial?: boolean;
   // why: files already in the working folder before the command runs.
   readonly existing?: Readonly<Record<string, string>>;
+  // why: what a test needs in the working folder that a file with contents cannot say: a link, a socket, a file that fails when it is read.
+  readonly prepare?: (filesystem: MemoryFilesystem) => Promise<void>;
 }
 
 async function workerRoutes(request: HttpStreamRequest): Promise<HttpStreamAnswer> {
@@ -58,8 +60,10 @@ async function files(
   stream.reply = reply;
   await filesystem.writeFileAtomic("/work/project/big.bin", "");
   for (const [name, contents] of Object.entries(options.existing ?? {})) {
+    await filesystem.mkdirp(dirname(`/work/project/${name}`));
     await filesystem.writeFileAtomic(`/work/project/${name}`, contents);
   }
+  await options.prepare?.(filesystem);
   if (options.leavesPartial === true) {
     const written = filesystem.writeFileStream.bind(filesystem);
     filesystem.writeFileStream = async (path, body, writeOptions) => {
@@ -106,7 +110,7 @@ describe("CLI: simlock files", () => {
     let uploaded = "";
     const put = await files(["files", "put", "app-debug.apk"], async (request) => {
       uploaded = await drain(request);
-      return answer(201, { name: "app-debug.apk", size: 9 });
+      return answer(201, { kind: "file", name: "app-debug.apk", size: 9 });
     });
     expect(put.code).toBe(0);
     expect(put.stream.requests).toEqual([
@@ -114,6 +118,7 @@ describe("CLI: simlock files", () => {
     ]);
     expect(uploaded).toBe("apk-bytes");
     expect(JSON.parse(put.output.stdout)).toEqual({
+      kind: "file",
       lease: "lse_1",
       name: "app-debug.apk",
       size: 9,
@@ -299,7 +304,6 @@ describe("CLI: simlock files", () => {
 
     const refused: [string, readonly string[], string, Options?][] = [
       ["a missing local file", ["put", "nothing.apk"], "No file nothing.apk"],
-      ["a folder", ["put", "build"], "build is a folder; a folder cannot be uploaded yet (#1636)"],
       [
         "local mode",
         ["put", "app-debug.apk"],
@@ -332,6 +336,203 @@ describe("CLI: simlock files", () => {
     expect(named_lease.stream.requests.map(({ url }) => url)).toEqual([
       `${URL}/v1/leases/lse_9/files/app-debug.apk`,
     ]);
+  });
+});
+
+describe("CLI: simlock files put <folder>", () => {
+  it("packs the folder, sends it as one tar to the folder route and prints the reply with its lease and kind", async () => {
+    let sentTar = new Uint8Array();
+    const result = await files(
+      ["files", "put", "MyApp.app"],
+      async (request) => {
+        sentTar = new Uint8Array(await new Response(request.body).arrayBuffer());
+        return answer(201, { kind: "folder", name: "MyApp.app", size: 12 });
+      },
+      {
+        existing: { "MyApp.app/Info.plist": "plist", "MyApp.app/bin/run": "binary" },
+        prepare: async (filesystem) => {
+          await filesystem.mkdirp("/work/project/MyApp.app/cache");
+          // why: a link sorts before the files it comes after in the tar.
+          await filesystem.symlink("bin/run", "/work/project/MyApp.app/a-link");
+          await filesystem.symlink("../Info.plist", "/work/project/MyApp.app/bin/up");
+        },
+      },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stream.requests).toEqual([
+      { method: "PUT", token: "slk_t", url: `${URL}/v1/leases/lse_1/files/MyApp.app/folder` },
+    ]);
+    expect(JSON.parse(result.output.stdout)).toEqual({
+      kind: "folder",
+      lease: "lse_1",
+      name: "MyApp.app",
+      size: 12,
+    });
+    const unpacked = new MemoryFilesystem();
+    await unpacked.mkdirp("/out");
+    await new NodeTreeArchive(unpacked).unpack("/out", new Response(sentTar).body!, {
+      links: "refuse",
+      strip: 0,
+    });
+    expect(await unpacked.readFile("/out/Info.plist")).toBe("plist");
+    expect(await unpacked.readFile("/out/bin/run")).toBe("binary");
+    expect(await unpacked.readdir("/out/cache")).toEqual([]);
+    expect(await unpacked.readlink("/out/a-link")).toBe("bin/run");
+    expect(await unpacked.readlink("/out/bin/up")).toBe("../Info.plist");
+    const names = Buffer.from(sentTar).toString("latin1");
+    expect(names.indexOf("a-link")).toBeGreaterThan(names.indexOf("bin/run"));
+
+    const folderUrl = (name: string) => `${URL}/v1/leases/lse_1/files/${name}/folder`;
+    const stored = async (request: HttpStreamRequest) => {
+      await new Response(request.body).arrayBuffer();
+      return answer(201, { kind: "folder", name: "ok", size: 0 });
+    };
+    const mkdir = (path: string) => async (filesystem: MemoryFilesystem) =>
+      filesystem.mkdirp(`/work/project/${path}`);
+    const sent: [string, readonly string[], Options | undefined, string][] = [
+      ["an empty folder", ["put", "empty"], { prepare: mkdir("empty") }, folderUrl("empty")],
+      [
+        "a trailing /",
+        ["put", "MyApp.app/"],
+        { existing: { "MyApp.app/a": "a" } },
+        folderUrl("MyApp.app"),
+      ],
+      [
+        "--name",
+        ["put", "MyApp.app", "--name", "fixtures"],
+        { existing: { "MyApp.app/a": "a" } },
+        folderUrl("fixtures"),
+      ],
+    ];
+    for (const [title, words, options, url] of sent) {
+      const result = await files(["files", ...words], stored, options);
+      expect(result.code, title).toBe(0);
+      expect(
+        result.stream.requests.map((request) => request.url),
+        title,
+      ).toEqual([url]);
+    }
+
+    const refusedBeforeSending: [string, readonly string[], Options, string][] = [
+      [
+        "a name a lease cannot hold",
+        ["put", "."],
+        {},
+        ". is not a file name a lease can hold; pass --name",
+      ],
+      [
+        "a name with a space",
+        ["put", "my folder"],
+        { prepare: mkdir("my folder") },
+        "my folder is not a file name a lease can hold; pass --name",
+      ],
+      [
+        "a link that leads out",
+        ["put", "bad"],
+        {
+          prepare: async (fs) => {
+            await fs.mkdirp("/work/project/bad");
+            await fs.symlink("../outside", "/work/project/bad/l");
+          },
+        },
+        "bad: l is a link whose target the folder cannot keep",
+      ],
+      [
+        "a link with a .. after a name",
+        ["put", "bad"],
+        {
+          prepare: async (fs) => {
+            await fs.mkdirp("/work/project/bad/x");
+            await fs.symlink("..", "/work/project/bad/x/b");
+            await fs.symlink("b/..", "/work/project/bad/x/c");
+          },
+        },
+        "bad: x/c is a link whose target the folder cannot keep",
+      ],
+      [
+        "a \\ in a name",
+        ["put", "bad"],
+        {
+          // why: the in-memory filesystem reads a \\ in a path as a separator, so the name comes from the folder's listing.
+          prepare: async (fs) => {
+            await fs.mkdirp("/work/project/bad");
+            fs.readdir = async () => ["a\\b"];
+          },
+        },
+        "bad: a\\b has a \\ in its name",
+      ],
+      [
+        "a socket",
+        ["put", "bad"],
+        {
+          prepare: async (fs) => {
+            await fs.mkdirp("/work/project/bad");
+            fs.defineOther("/work/project/bad/s");
+          },
+        },
+        "bad: s is not a file, folder or link",
+      ],
+    ];
+    for (const [title, words, options, message] of refusedBeforeSending) {
+      const result = await files(["files", ...words], stored, options);
+      expect(result.code, title).toBe(2);
+      expect(JSON.parse(result.output.stderr).error.message, title).toBe(message);
+      expect(result.stream.requests, title).toEqual([]);
+    }
+
+    const refusedByTheFarm = await files(
+      ["files", "put", "MyApp.app"],
+      async () => answer(413, { error: { code: "LEASE_FILES_FULL", message: "full" } }),
+      { existing: { "MyApp.app/a": "a" } },
+    );
+    expect(refusedByTheFarm.code).toBe(1);
+    expect(JSON.parse(refusedByTheFarm.output.stderr).error).toEqual({
+      code: "LEASE_FILES_FULL",
+      message: "full",
+    });
+
+    const silent = new FakeClock(0);
+    const stalled = await files(
+      ["files", "put", "MyApp.app"],
+      async (request) => {
+        silent.advance(60_000);
+        expect(request.signal.aborted, "after 60 s with no byte").toBe(true);
+        throw new Error("aborted");
+      },
+      { clock: silent, existing: { "MyApp.app/a": "a" } },
+    );
+    expect(JSON.parse(stalled.output.stderr).error.code).toBe("REMOTE_UNREACHABLE");
+
+    const failing: [string, Options, string][] = [
+      [
+        "a folder unreadable part way",
+        {
+          existing: { "MyApp.app/a": "a" },
+          prepare: async (fs) => {
+            fs.openFile = async () => {
+              throw Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+            };
+          },
+        },
+        "EACCES: denied",
+      ],
+      [
+        "a file that shrinks while it is read",
+        {
+          existing: { "MyApp.app/a": "abc" },
+          prepare: async (fs) => {
+            const opened = fs.openFile.bind(fs);
+            fs.openFile = async (path) => ({ ...(await opened(path)), size: 9 });
+          },
+        },
+        "MyApp.app: a changed while it was read",
+      ],
+    ];
+    for (const [title, options, message] of failing) {
+      const result = await files(["files", "put", "MyApp.app"], stored, options);
+      expect(result.code, title).toBe(1);
+      expect(JSON.parse(result.output.stderr).error.message, title).toBe(message);
+    }
   });
 });
 
@@ -378,8 +579,6 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
 
   const fileHint = (path: string) =>
     `${JSON.stringify({ notice: `${path} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${path}\` and name it by its file name` })}\n`;
-  const folderHint = (path: string) =>
-    `${JSON.stringify({ notice: `${path} is a folder on this machine, and the command ran on the worker; a folder cannot be uploaded yet (#1636): install it with agent-device, or from a path on the worker` })}\n`;
 
   it("prints one hint for the first argument that names a path here, keeps the tool's exit code, and prints none on success, for no such path, or in local mode", async () => {
     const cases: [
@@ -394,7 +593,7 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
         "a local folder",
         ["simctl", "install", "booted", "./MyApp.app"],
         1,
-        folderHint("./MyApp.app"),
+        fileHint("./MyApp.app"),
       ],
       ["exit 0", ["simctl", "install", "booted", "./MyApp.app"], 0, ""],
       ["no such local path", ["adb", "install", "missing.apk"], 1, ""],

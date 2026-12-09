@@ -50,7 +50,7 @@ import {
   NodeProcessTable,
 } from "../ports/supervision/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import { NodeTreeArchive, type Filesystem } from "../ports/filesystem/index.js";
 import {
   type HostLoadProbe,
   productionHostLoadProbe,
@@ -379,6 +379,7 @@ export async function composeWorker(
     role: "worker",
   });
   const leaseFiles = createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
     clock,
     dataDirectory,
     diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,

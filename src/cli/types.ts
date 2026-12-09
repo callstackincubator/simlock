@@ -12,7 +12,7 @@ import type {
   ServiceDefinition,
   ServiceManager,
 } from "../ports/service/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpJsonClient, HttpStreamClient } from "../ports/http/index.js";
 import type { TcpListenerFactory, TcpStreamConnector } from "../ports/tcp/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -140,6 +140,8 @@ export interface CliEnvironment {
   readonly httpJson: HttpJsonClient;
   /** why: `simlock files` moves a file of any size over HTTP, which the capped GET of `httpJson` cannot. */
   readonly httpStream: HttpStreamClient;
+  /** why: `simlock files put <folder>` packs a folder as a tar stream; the package loads on the first call. */
+  readonly archive: TreeArchive;
   readonly tcpStreams: TcpStreamConnector;
   /** why: a `forward` tunnel listens on the caller's loopback port; the adapter loads on first use. */
   readonly tcpListeners: TcpListenerFactory;
@@ -177,6 +179,7 @@ export interface CliEnvironmentPorts {
   readonly webSocket?: WebSocketClientConnector;
   readonly httpJson?: HttpJsonClient;
   readonly httpStream?: HttpStreamClient;
+  readonly archive?: TreeArchive;
   readonly tcpStreams?: TcpStreamConnector;
   readonly tcpListeners?: TcpListenerFactory;
   readonly processRunner?: ProcessRunner;

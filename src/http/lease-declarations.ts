@@ -431,7 +431,11 @@ export const leaseReleaseRoute = declareRoute({
 
 const leaseFileParamsSchema = z.object({ id: z.string(), name: z.string() });
 
-const leaseFileSchema = z.object({ name: z.string(), size: z.number().int() });
+const leaseFileSchema = z.object({
+  name: z.string(),
+  size: z.number().int(),
+  kind: z.enum(["file", "folder"]),
+});
 
 export const leaseFilePutRoute = declareRoute({
   method: "put",
@@ -441,6 +445,27 @@ export const leaseFilePutRoute = declareRoute({
   role: "agent",
   notes:
     "The body is the file's raw bytes: up to 2 GiB a file and 4 GiB a lease, streamed to disk. The same name again replaces the file; names match ignoring case. An upload is cut only after 330 s with no byte.",
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leaseFileSchema,
+  status: 201,
+  errors: {
+    404: ["UNKNOWN_LEASE"],
+    408: ["UPLOAD_STALLED"],
+    409: ["FILE_BUSY"],
+    413: ["FILE_TOO_LARGE", "LEASE_FILES_FULL"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
+export const leaseFolderPutRoute = declareRoute({
+  method: "put",
+  path: "/v1/leases/{id}/files/{name}/folder",
+  tag: "Leases",
+  summary: "Upload a folder to the lease's folder",
+  role: "agent",
+  notes:
+    "The body is a tar of what is in the folder, with no top folder; it is unpacked as it arrives and appears under the name only when every entry was accepted.",
   request: { params: leaseFileParamsSchema, octetBody: true },
   reply: leaseFileSchema,
   status: 201,
@@ -503,6 +528,7 @@ export const LEASE_ROUTES = [
   leaseExecRoute,
   leaseRotateRoute,
   leaseFilePutRoute,
+  leaseFolderPutRoute,
   leaseFileGetRoute,
   leaseFileDeleteRoute,
   leaseFileListRoute,

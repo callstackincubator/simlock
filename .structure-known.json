@@ -116,6 +116,7 @@
       "src/driver-api/io/input",
       "src/shared/error-message"
     ],
+    "src/ports/filesystem": ["src/shared/error-message"],
     "src/ports/link": ["src/shared/error-message"],
     "src/ports/service": ["src/shared/error-message"],
     "src/ports/storage": ["src/shared/error-message"],

@@ -17,7 +17,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher } from "../ports/service/index.js";
 import { FakeParentWatch } from "../ports/supervision/index.js";
 import { isEndpointAbsent, MemoryIpcTransport } from "../ports/link/index.js";
-import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeTreeArchive, type Filesystem } from "../ports/filesystem/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js";
@@ -412,6 +412,7 @@ export function outputCapture(
           webSocket: new FakeWebSocketClientConnector(),
           httpJson: new FakeHttpJsonClient(),
           httpStream: new FakeHttpStreamClient(),
+          archive: new NodeTreeArchive(new MemoryFilesystem()),
           tcpListeners: new FakeTcpListenerFactory(),
           tcpStreams: new FakeTcpStreamConnector(),
           ...overrides,

@@ -4,7 +4,8 @@ import { LeaseFilesError } from "./errors.js";
 import { guardedBody } from "./guarded-body.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
-import type { LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import { TreeEntryError, TreeFormatError } from "../ports/filesystem/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 function folderKey(id: string, grantedAt: number): string {
@@ -29,13 +30,11 @@ function gibibytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
-function tooLarge(name: string): LeaseFilesError {
+function tooLarge(name: string, kind: "file" | "folder"): LeaseFilesError {
   return new LeaseFilesError(
     "FILE_TOO_LARGE",
-    `File ${name} is over the 2 GiB limit for one file`,
-    {
-      name,
-    },
+    `${kind === "file" ? "File" : "Folder"} ${name} is over the 2 GiB limit for one ${kind}`,
+    { name },
   );
 }
 
@@ -46,6 +45,17 @@ function sameName(names: readonly string[], name: string): string[] {
 // why: the exact spelling wins; else the first spelling in byte order, which `names` is sorted by.
 function lookup(names: readonly string[], name: string): string | undefined {
   return names.includes(name) ? name : sameName(names, name)[0];
+}
+
+// why: an entry the tar holds, or bytes that are no tar, are the caller's to fix: 400, not an error of the worker.
+function refusal(name: string, error: unknown): unknown {
+  if (error instanceof TreeEntryError) {
+    return new LeaseFilesError("BAD_REQUEST", `Folder ${name}: ${error.entry} ${error.reason}`, {});
+  }
+  if (error instanceof TreeFormatError) {
+    return new LeaseFilesError("BAD_REQUEST", "The body is not a tar archive", {});
+  }
+  return error;
 }
 
 function unknownLease(grant: LeaseFilesGrant): LeaseFilesError {
@@ -151,27 +161,32 @@ export class LeaseFolders {
     return { name: stored, ...file };
   }
 
-  async list(
-    grant: LeaseFilesGrant,
-  ): Promise<readonly { readonly name: string; readonly size: number }[]> {
+  async list(grant: LeaseFilesGrant): Promise<readonly LeaseFileEntry[]> {
     const folder = this.#pathOf(grant);
-    const files = [];
-    for (const name of await this.#names(grant)) {
-      files.push({ name, size: await this.#sizeOf(join(folder, name)) });
+    const files: LeaseFileEntry[] = [];
+    for (const name of await this.#names(grant, true)) {
+      const path = join(folder, name);
+      const isFolder =
+        (await this.#deps.filesystem.lstat(path).catch(() => undefined))?.kind === "directory";
+      files.push(
+        isFolder
+          ? { kind: "folder", name, size: await this.#folderBytes(path, undefined) }
+          : { kind: "file", name, size: await this.#sizeOf(path) },
+      );
     }
     return files;
   }
 
   async remove(grant: LeaseFilesGrant, name: string): Promise<void> {
-    const spellings = sameName(await this.#names(grant), name);
+    const spellings = sameName(await this.#names(grant, true), name);
     if (spellings.length === 0) throw unknownFile(name);
     for (const spelling of spellings) {
       await this.#deps.filesystem.rm(join(this.#pathOf(grant), spelling));
     }
   }
 
-  // why: only regular files whose names pass the name rule are the lease's files; a command may have left a subfolder or `my file.png` beside them.
-  async #names(grant: LeaseFilesGrant): Promise<string[]> {
+  // why: only regular files whose names pass the name rule are the lease's files; a command may have left a subfolder or `my file.png` beside them. A name a put replaces is held by a folder too.
+  async #names(grant: LeaseFilesGrant, withFolders = false): Promise<string[]> {
     const { filesystem } = this.#deps;
     const folder = this.#pathOf(grant);
     const entries = await filesystem.readdir(folder).catch((error: unknown) => {
@@ -182,7 +197,9 @@ export class LeaseFolders {
     for (const entry of entries) {
       if (!isFileName(entry)) continue;
       const details = await filesystem.lstat(join(folder, entry)).catch(() => undefined);
-      if (details?.kind === "file") names.push(entry);
+      if (details?.kind === "file" || (withFolders && details?.kind === "directory")) {
+        names.push(entry);
+      }
     }
     return names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
@@ -192,9 +209,49 @@ export class LeaseFolders {
     name: string,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
+  ): Promise<LeaseFileEntry> {
+    const stored = await this.#write(grant, name, "file", body, contentLength, (path, guarded) =>
+      this.#deps.filesystem.writeFileStream(path, guarded, { mode: 0o600 }),
+    );
+    return { ...stored, kind: "file" };
+  }
+
+  async putFolder(
+    grant: LeaseFilesGrant,
+    name: string,
+    body: ReadableStream<Uint8Array>,
+    contentLength: number | undefined,
+  ): Promise<LeaseFileEntry> {
+    const stored = await this.#write(
+      grant,
+      name,
+      "folder",
+      body,
+      contentLength,
+      async (path, guarded) => {
+        await this.#deps.filesystem.mkdir(path, { mode: 0o700 });
+        try {
+          return (await this.#deps.archive.unpack(path, guarded, { links: "refuse", strip: 0 }))
+            .size;
+        } catch (error: unknown) {
+          throw refusal(name, error);
+        }
+      },
+    );
+    return { ...stored, kind: "folder" };
+  }
+
+  // why: a file and a folder share the name's writer slot, the disk and size checks and the running-upload count; only what writes the temporary entry differs.
+  async #write(
+    grant: LeaseFilesGrant,
+    name: string,
+    kind: "file" | "folder",
+    body: ReadableStream<Uint8Array>,
+    contentLength: number | undefined,
+    writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     if (contentLength !== undefined && contentLength > this.#limits.fileBytes) {
-      throw tooLarge(name);
+      throw tooLarge(name, kind);
     }
     const state = this.#stateOf(grant);
     const slot = name.toLowerCase();
@@ -206,7 +263,7 @@ export class LeaseFolders {
     state.writers.add(slot);
     try {
       return await this.#track(state, grant, () =>
-        this.#receive(grant, name, state, body, contentLength),
+        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
       );
     } finally {
       state.writers.delete(slot);
@@ -216,9 +273,11 @@ export class LeaseFolders {
   async #receive(
     grant: LeaseFilesGrant,
     name: string,
+    kind: "file" | "folder",
     state: GrantState,
     body: ReadableStream<Uint8Array>,
     contentLength: number | undefined,
+    writeInto: (path: string, body: ReadableStream<Uint8Array>) => Promise<number>,
   ): Promise<{ readonly name: string; readonly size: number }> {
     const { filesystem } = this.#deps;
     const diskPressureThreshold = this.#deps.diskPressureThreshold();
@@ -244,14 +303,14 @@ export class LeaseFolders {
     state.uploads.add(upload);
     const temporary = join(folder, `.upload-${this.#deps.idGenerator.generate()}`);
     try {
-      const size = await filesystem.writeFileStream(
+      const size = await writeInto(
         temporary,
         guardedBody(body, {
           clock: this.#deps.clock,
           onChunk: (chunk) => {
             const beforeThis = others();
             upload.received += chunk.byteLength;
-            if (upload.received > this.#limits.fileBytes) throw tooLarge(name);
+            if (upload.received > this.#limits.fileBytes) throw tooLarge(name, kind);
             if (stored + beforeThis + upload.received > this.#limits.leaseBytes) {
               throw leaseFull(grant, stored + beforeThis);
             }
@@ -265,11 +324,8 @@ export class LeaseFolders {
           signal: upload.abort.signal,
           silenceMs: this.#limits.silenceMs,
         }),
-        { mode: 0o600 },
       );
-      for (const other of sameName(await this.#names(grant), name)) {
-        if (other !== name) await filesystem.rm(join(folder, other));
-      }
+      await this.#clearName(grant, folder, name, kind);
       if (state.ended) throw unknownLease(grant);
       await filesystem.rename(temporary, join(folder, name));
       return { name, size };
@@ -278,6 +334,23 @@ export class LeaseFolders {
       throw error;
     } finally {
       state.uploads.delete(upload);
+    }
+  }
+
+  // why: the rename replaces a file of the exact name in one step, so the name never answers 404 in between; every other spelling, and a folder, goes first.
+  async #clearName(
+    grant: LeaseFilesGrant,
+    folder: string,
+    name: string,
+    kind: "file" | "folder",
+  ): Promise<void> {
+    const { filesystem } = this.#deps;
+    for (const held of sameName(await this.#names(grant, true), name)) {
+      const replacedByRename =
+        kind === "file" &&
+        held === name &&
+        (await filesystem.lstat(join(folder, held)).catch(() => undefined))?.kind === "file";
+      if (!replacedByRename) await filesystem.rm(join(folder, held));
     }
   }
 

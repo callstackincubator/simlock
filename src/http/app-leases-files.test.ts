@@ -1,10 +1,11 @@
 import { createHash, randomFillSync } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { tarOf } from "../test-support/tar.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
-import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import { agentAuth, buildHarness, operatorAuth, otherAgentAuth } from "./test-app.js";
 import { makeLease, sequenceIdGenerator } from "./test-fakes.js";
 
@@ -24,13 +25,15 @@ async function filesRig(
 ) {
   const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-lease-files-"));
   filesRoots.push(dataDirectory);
+  const filesystem = options.filesystem ?? new NodeFilesystem();
   const rig = buildHarness({
     leaseFiles: ({ clock, logger }) =>
       createLeaseFiles({
+        archive: new NodeTreeArchive(filesystem),
         clock,
         dataDirectory,
         diskPressureThreshold: () => options.diskPressureThreshold ?? 0,
-        filesystem: options.filesystem ?? new NodeFilesystem(),
+        filesystem,
         findGrant: (leaseId) =>
           leaseId === "lse_1" ? { grantedAt: 1_000, id: leaseId, platform: "ios" } : undefined,
         idGenerator: sequenceIdGenerator("up"),
@@ -172,7 +175,7 @@ describe("a lease's files on a worker", () => {
     for (const [name, bytes] of cases) {
       const response = await put(name, bytes);
       expect(response.status).toBe(201);
-      expect(await response.json()).toEqual({ name, size: bytes.length });
+      expect(await response.json()).toEqual({ kind: "file", name, size: bytes.length });
       const download = await get(name);
       expect(download.status).toBe(200);
       expect(sha256(new Uint8Array(await download.arrayBuffer()))).toBe(sha256(bytes));
@@ -435,13 +438,17 @@ describe("a lease's files on a worker", () => {
     await writeFile(join(leaseFolder, "sub", "inner.txt"), "x");
     await writeFile(join(leaseFolder, "my file.png"), "x");
     expect(await files()).toEqual([
-      { name: "a.txt", size: 1 },
-      { name: "b.txt", size: 2 },
+      { kind: "file", name: "a.txt", size: 1 },
+      { kind: "file", name: "b.txt", size: 2 },
+      { kind: "folder", name: "sub", size: 1 },
     ]);
 
     const removed = await remove("a.txt");
     expect(removed.status).toBe(204);
-    expect(await files()).toEqual([{ name: "b.txt", size: 2 }]);
+    expect(await files()).toEqual([
+      { kind: "file", name: "b.txt", size: 2 },
+      { kind: "folder", name: "sub", size: 1 },
+    ]);
 
     const unknown = await remove("a.txt");
     expect(unknown.status).toBe(404);
@@ -563,6 +570,34 @@ describe("a lease's files on a worker", () => {
     });
   });
 
+  it("a lease holder PUTs a tar to the folder route and sees it listed as a folder; a refused entry, a bad name and a caller that does not hold the lease get their errors", async () => {
+    const { leaseFolder, list, put } = await filesRig();
+    const tar = tarOf([
+      { content: "<plist/>", name: "Info.plist" },
+      { name: "bin", type: "directory" },
+      { content: "#!/bin/sh", mode: 0o755, name: "bin/run" },
+    ]);
+
+    const stored = await put("MyApp.app/folder", tar);
+    const outside = await put("Bad.app/folder", tarOf([{ content: "x", name: "../x" }]));
+    const badName = await put(".hidden/folder", tar);
+    const stranger = await put("Other.app/folder", tar, otherAgentAuth);
+
+    expect(stored.status).toBe(201);
+    expect(await stored.json()).toEqual({ kind: "folder", name: "MyApp.app", size: 17 });
+    expect(await readFile(join(leaseFolder, "MyApp.app", "bin", "run"), "utf8")).toBe("#!/bin/sh");
+    expect(await (await list()).json()).toEqual({
+      files: [{ kind: "folder", name: "MyApp.app", size: 17 }],
+    });
+    expect(outside.status).toBe(400);
+    expect(await outside.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", message: "Folder Bad.app: ../x leads outside the folder" },
+    });
+    expect(badName.status).toBe(400);
+    expect(stranger.status).toBe(404);
+    expect(await folderEntries(leaseFolder)).toEqual(["MyApp.app"]);
+  });
+
   it("a caller that does not hold the lease gets 404 UNKNOWN_LEASE on every file route, and an operator is served", async () => {
     const { app, put, list, get } = await filesRig();
     expect((await put("mine.bin", "mine")).status).toBe(201);
@@ -585,7 +620,9 @@ describe("a lease's files on a worker", () => {
         );
       }
     }
-    expect(await (await list()).json()).toEqual({ files: [{ name: "mine.bin", size: 4 }] });
+    expect(await (await list()).json()).toEqual({
+      files: [{ kind: "file", name: "mine.bin", size: 4 }],
+    });
     expect(new TextDecoder().decode(await (await get("mine.bin")).arrayBuffer())).toBe("mine");
 
     const statuses: number[] = [];

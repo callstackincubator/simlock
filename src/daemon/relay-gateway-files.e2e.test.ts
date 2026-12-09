@@ -1,10 +1,11 @@
 import { request as httpRequest } from "node:http";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { LeaseFilesLimits } from "../lease-files/index.js";
 import { TYPE } from "../link/testing.js";
+import { tarOf } from "../test-support/tar.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
@@ -237,7 +238,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const put = await call("/fixture.bin", { body: "bytes", method: "PUT" });
 
     expect(put.status).toBe(201);
-    expect(await put.json()).toEqual({ name: "fixture.bin", size: 5 });
+    expect(await put.json()).toEqual({ kind: "file", name: "fixture.bin", size: 5 });
   }, 30_000);
 
   it("through a gateway, a lease holder's PUT, GET, list and DELETE reach the lease's worker and answer as on a worker", async () => {
@@ -279,7 +280,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const tooLarge = await declare("/huge.bin", 2 * 1024 * MIB + 1);
 
     expect(put.status).toBe(201);
-    expect(await put.json()).toEqual({ name: "fixture.tar", size: 20 * MIB });
+    expect(await put.json()).toEqual({ kind: "file", name: "fixture.tar", size: 20 * MIB });
     expect(get.status).toBe(200);
     expect(digestOf([new Uint8Array(await get.arrayBuffer())])).toBe(digestOf([bytes]));
     expect(get.headers.get("content-length")).toBe(String(20 * MIB));
@@ -287,7 +288,9 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(ranged.headers.get("content-length")).toBe("10");
     expect(ranged.headers.get("content-range")).toBe(`bytes 10-19/${String(20 * MIB)}`);
     expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(bytes.subarray(10, 20));
-    expect(await listed.json()).toMatchObject({ files: [{ name: "fixture.tar", size: 20 * MIB }] });
+    expect(await listed.json()).toMatchObject({
+      files: [{ kind: "file", name: "fixture.tar", size: 20 * MIB }],
+    });
     expect(deleted.status).toBe(204);
     expect(await after.json()).toEqual({ files: [] });
     expect(many.map((response) => response.status)).toEqual(names.map(() => 201));
@@ -304,6 +307,51 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     });
     expect(channelsOpened()).toBe(opened);
   }, 120_000);
+
+  // why: one rig runs a folder put, two refusals and a worker stop, and the stop is polled until the gateway answers WORKER_UNREACHABLE.
+  it("through a gateway, the put of a folder reaches the lease's worker, which stores the tar's tree under the name", async () => {
+    const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: MIB, silenceMs: 330_000 });
+    const { call, worker } = rig;
+    const tar = tarOf([
+      { content: "<plist/>", name: "Info.plist" },
+      { name: "bin", type: "directory" },
+      { content: "#!/bin/sh", mode: 0o755, name: "bin/run" },
+    ]);
+
+    const put = await call("/MyApp.app/folder", { body: tar, method: "PUT" });
+
+    expect(put.status).toBe(201);
+    expect(await put.json()).toEqual({ kind: "folder", name: "MyApp.app", size: 17 });
+    const root = join(worker.directory, "lease-files");
+    const [leaseFolder] = await readdir(root);
+    const app = join(root, leaseFolder ?? "", "MyApp.app");
+    expect(await readFile(join(app, "Info.plist"), "utf8")).toBe("<plist/>");
+    expect(await readFile(join(app, "bin", "run"), "utf8")).toBe("#!/bin/sh");
+
+    const full = await call("/Big.app/folder", {
+      body: tarOf([{ content: "b".repeat(MIB), name: "big" }]),
+      method: "PUT",
+    });
+    const declared = await rig.declare("/Huge.app/folder", 2 * 1024 * MIB + 1);
+    await rig.gateway.dispatch("lease.release", { leaseId: rig.leaseId }, rig.holder);
+    const next = await rig.newLease();
+    await worker.worker.stop("test");
+    await poll(
+      async () => (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).status,
+    ).toBe(503);
+
+    expect(full.status).toBe(413);
+    const fullBody = (await full.json()) as { error: { code: string; message: string } };
+    expect(fullBody.error).toMatchObject({ code: "LEASE_FILES_FULL", leaseId: rig.leaseId });
+    expect(fullBody.error.message).toContain(`Lease ${rig.leaseId} holds`);
+    expect(declared.status).toBe(413);
+    expect(JSON.parse(declared.body)).toMatchObject({
+      error: { code: "FILE_TOO_LARGE", name: "Huge.app" },
+    });
+    expect(
+      await (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).json(),
+    ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
+  }, 60_000);
 
   it("through a gateway, a PUT of a name whose upload is still arriving gets 409 FILE_BUSY, once that upload has reached the worker late and is still arriving", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: 512 * MIB, silenceMs: 330_000 });
@@ -329,7 +377,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ error: { code: "FILE_BUSY", name: "busy.bin" } });
     expect(first.status).toBe(201);
-    expect(await first.json()).toEqual({ name: "busy.bin", size: 1 });
+    expect(await first.json()).toEqual({ kind: "file", name: "busy.bin", size: 1 });
   }, 30_000);
 
   it("through a gateway, a caller that does not hold the lease gets 404 UNKNOWN_LEASE, and a lease whose worker is gone gets 503 WORKER_UNREACHABLE", async () => {
@@ -413,7 +461,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     );
 
     expect(slow.status).toBe(201);
-    expect(await slow.json()).toEqual({ name: "slow.bin", size: pieces * KIB });
+    expect(await slow.json()).toEqual({ kind: "file", name: "slow.bin", size: pieces * KIB });
     expect(stalled).toMatchObject({ state: "fulfilled", value: { status: 408 } });
     const body = await (stalled as { value: Response }).value.json();
     expect(body).toEqual({
@@ -424,7 +472,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       },
     });
     expect((await (await call("")).json()) as { files: { name: string }[] }).toEqual({
-      files: [{ name: "slow.bin", size: pieces * KIB }],
+      files: [{ kind: "file", name: "slow.bin", size: pieces * KIB }],
     });
   }, 30_000);
 
