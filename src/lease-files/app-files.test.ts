@@ -305,18 +305,25 @@ describe("a push's refusals", () => {
     expect((await filesystem.readdir(await files.folderOf(grant))).sort()).toEqual(["fixtures"]);
   });
 
-  it("answers APP_FILES_UNSUPPORTED when the worker has no copy into apps or the device cannot take one", async () => {
+  it("answers APP_FILES_UNSUPPORTED to a push or a pull when the worker has no copy into apps or the device cannot take one", async () => {
+    const unsupported = {
+      error: {
+        code: "APP_FILES_UNSUPPORTED",
+        message: "App files need an iOS simulator, an Android emulator or an Android phone",
+      },
+    };
     for (const appFiles of [false, { supports: false }] as const) {
-      const { handed, push, putFolder } = rig({ appFiles });
+      const { handed, pull, push, putFolder } = rig({
+        appFiles,
+        container: { x: tarOf([{ content: "A", name: "x" }]) },
+      });
       await putFolder("fixtures", tarOf([{ content: "A", name: "a.txt" }]));
       const answer = await push("fixtures", { app: "a", to: "d" });
       expect(answer.status).toBe(409);
-      expect(await answer.json()).toEqual({
-        error: {
-          code: "APP_FILES_UNSUPPORTED",
-          message: "App files need an iOS simulator, an Android emulator or an Android phone",
-        },
-      });
+      expect(await answer.json()).toEqual(unsupported);
+      const pulled = await pull("got", { app: "a", from: "x" });
+      expect(pulled.status).toBe(409);
+      expect(await pulled.json()).toEqual(unsupported);
       expect(handed).toEqual([]);
     }
   });

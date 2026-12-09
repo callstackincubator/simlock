@@ -210,11 +210,11 @@ export class LeaseFolders {
     name: string,
     target: { readonly app: string; readonly from: string },
   ): Promise<LeaseFileEntry> {
-    this.#requireAppFiles(grant);
+    const appFiles = this.#requireAppFiles(grant);
     const state = this.#stateOf(grant);
     return this.#withWriter(state, name, () =>
       this.#withinDeadline(grant, target.app, "out of", (running) =>
-        this.#copyOutOfApp(grant, name, target, running, state),
+        this.#copyOutOfApp(grant, appFiles, name, target, running, state),
       ),
     );
   }
@@ -269,13 +269,13 @@ export class LeaseFolders {
 
   async #copyOutOfApp(
     grant: LeaseFilesGrant,
+    appFiles: LeaseAppFiles,
     name: string,
     target: { readonly app: string; readonly from: string },
     running: RunningUpload,
     state: GrantState,
   ): Promise<LeaseFileEntry> {
     const { filesystem } = this.#deps;
-    const appFiles = this.#requireAppFiles(grant);
     const folder = await this.folderOf(grant);
     await this.#requireDisk(grant, name, folder);
     const stored = await this.#folderBytes(folder, name.toLowerCase());
