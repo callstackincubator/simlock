@@ -3,7 +3,7 @@ import { LeaseFilesError } from "./errors.js";
 import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";
 import { requireFileName } from "./names.js";
-import { parsePush } from "./push-request.js";
+import { parsePull, parsePush } from "./push-request.js";
 import { parseRange } from "./range.js";
 import type { LeaseFileView, LeaseFilesAction, LeaseFilesGrant, LeaseFilesLease } from "./types.js";
 
@@ -44,6 +44,7 @@ async function serve(
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
   if (action === "push") return servePush(store, request, grant, name);
+  if (action === "pull") return servePull(store, request, grant, name);
   if (request.method === "PUT") return serveUpload(store, request, grant, name, action);
   if (action === "folder") {
     if (request.method !== "GET") {
@@ -84,6 +85,16 @@ async function servePush(
   const target = await parsePush(request);
   await store.push(grant, name, target);
   return Response.json({ app: target.app, name, to: target.to });
+}
+
+async function servePull(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+): Promise<Response> {
+  const target = await parsePull(request);
+  return Response.json(await store.pull(grant, name, target), { status: 201 });
 }
 
 function serveFolder(tar: ReadableStream<Uint8Array>): Response {

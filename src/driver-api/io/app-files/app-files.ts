@@ -3,7 +3,7 @@ import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver.js"
 /** why: the refusals a driver's copy into an app names; the worker's composition turns each into the lease-files code of the same name. */
 export class AppFilesError extends Error {
   constructor(
-    readonly code: "UNKNOWN_APP" | "BAD_REQUEST" | "APP_FILES_FAILED",
+    readonly code: "UNKNOWN_APP" | "UNKNOWN_FILE" | "BAD_REQUEST" | "APP_FILES_FAILED",
     message: string,
   ) {
     super(message);
@@ -18,6 +18,14 @@ export interface AppFilesWrite {
   readonly archive: string;
 }
 
+/** why: what a copy out of an app's data container takes: `from` is a normalized path relative to the container, `archive` the new file the driver writes a tar with one top entry to, and `onBytes` is told the archive's size before those bytes are written and stops the copy by throwing. */
+export interface AppFilesRead {
+  readonly app: string;
+  readonly from: string;
+  readonly archive: string;
+  readonly onBytes: (total: number) => void;
+}
+
 // why: an optional driver member beside `deviceTcp`; a platform whose devices cannot take a copy into an app leaves it out, and the lease's push is refused as unsupported (ADR 0100).
 export interface AppFiles {
   supports(device: VirtualDriverDevice | PhysicalDriverDevice): boolean;
@@ -25,6 +33,12 @@ export interface AppFiles {
   write(
     device: VirtualDriverDevice | PhysicalDriverDevice,
     request: AppFilesWrite,
+    signal: AbortSignal,
+  ): Promise<void>;
+  // why: an aborted `signal` ends the running step and rejects with its reason; a path that is not there is `UNKNOWN_FILE`.
+  read(
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+    request: AppFilesRead,
     signal: AbortSignal,
   ): Promise<void>;
 }

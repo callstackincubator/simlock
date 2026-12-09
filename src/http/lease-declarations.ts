@@ -501,6 +501,27 @@ export const leaseFilePushRoute = declareRoute({
   },
 });
 
+export const leaseFilePullRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/files/{name}/pull",
+  tag: "Leases",
+  summary: "Copy a file or folder of an app's data container into the lease's folder",
+  role: "agent",
+  notes:
+    'The body is JSON, at most 16 KiB: `{ "app": "<app id>", "from": "<path in the container>" }`. `from` is relative to the app\'s data container. It is stored under `{name}`, replacing what holds that name, and answers like an upload. A link that leads out of the container is left out. Works on an iOS simulator, an Android emulator and an Android phone with a debuggable app. Answers after 300 s at most.',
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leaseFileSchema,
+  status: 201,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE", "UNKNOWN_APP"],
+    409: ["APP_FILES_UNSUPPORTED", "FILE_BUSY"],
+    413: ["FILE_TOO_LARGE", "LEASE_FILES_FULL"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    502: ["APP_FILES_FAILED"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
 export const leaseFolderGetRoute = declareRoute({
   method: "get",
   path: "/v1/leases/{id}/files/{name}/folder",
@@ -574,6 +595,7 @@ export const LEASE_ROUTES = [
   leaseFolderGetRoute,
   leaseFolderPutRoute,
   leaseFilePushRoute,
+  leaseFilePullRoute,
   leaseFileGetRoute,
   leaseFileDeleteRoute,
   leaseFileListRoute,

@@ -51,6 +51,16 @@ export interface LeaseAppFiles {
     request: { readonly app: string; readonly to: string; readonly archive: string },
     signal: AbortSignal,
   ): Promise<void>;
+  read(
+    grant: LeaseFilesGrant,
+    request: {
+      readonly app: string;
+      readonly from: string;
+      readonly archive: string;
+      readonly onBytes: (total: number) => void;
+    },
+    signal: AbortSignal,
+  ): Promise<void>;
 }
 
 /** why: what a put answers and a list holds: a folder's size is the sum of its files'. */
@@ -67,8 +77,8 @@ export interface LeaseFileView {
   close(): Promise<void>;
 }
 
-/** why: what a request does with the name: the file it names, the folder of that name as a tar stream, or a copy of it into an app's container. */
-export type LeaseFilesAction = "file" | "folder" | "push";
+/** why: what a request does with the name: the file it names, the folder of that name as a tar stream, a copy of it into an app's container, or a copy of an app's container path into the lease's folder. */
+export type LeaseFilesAction = "file" | "folder" | "push" | "pull";
 
 export interface LeaseFiles {
   handle(

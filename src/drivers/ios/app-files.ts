@@ -68,6 +68,7 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
   };
 
   return {
+    read: () => Promise.reject(new AppFilesError("APP_FILES_FAILED", "not built yet")),
     supports: (device) => !device.physical,
     write: async (device, request, signal) => {
       const container = await containerOf(iosDriverData(device).udid, request.app, signal);

@@ -1,1 +1,6 @@
-export { AppFilesError, type AppFiles, type AppFilesWrite } from "./app-files.js";
+export {
+  AppFilesError,
+  type AppFiles,
+  type AppFilesRead,
+  type AppFilesWrite,
+} from "./app-files.js";

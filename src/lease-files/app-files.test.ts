@@ -61,6 +61,7 @@ function rig(options: RigOptions = {}) {
       options.appFiles === undefined
         ? true
         : options.appFiles !== false && options.appFiles.supports,
+    read: () => Promise.reject(new Error("a push reads nothing out of an app")),
     write: async (_grant, request, signal) => {
       const file = await filesystem.openFile(request.archive);
       const tree = new MemoryFilesystem();

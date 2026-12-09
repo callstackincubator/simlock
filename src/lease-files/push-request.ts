@@ -11,11 +11,16 @@ export interface PushTarget {
   readonly to: string;
 }
 
+export interface PullTarget {
+  readonly app: string;
+  readonly from: string;
+}
+
 function badRequest(message: string): LeaseFilesError {
   return new LeaseFilesError("BAD_REQUEST", message, {});
 }
 
-async function readBounded(request: Request): Promise<string> {
+async function readBounded(request: Request, shape: string): Promise<string> {
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -25,7 +30,7 @@ async function readBounded(request: Request): Promise<string> {
     total += value.byteLength;
     if (total > MAX_BODY_BYTES) {
       await reader.cancel();
-      throw badRequest("The body must be JSON with app and to");
+      throw badRequest(shape);
     }
     chunks.push(value);
   }
@@ -45,18 +50,32 @@ function normalizedPath(to: string): string {
   return trimmed;
 }
 
-/** why: the body of a push is wire input: bounded to 16 KiB and checked for shape before any path or app id reaches a command line (safety rule 10). */
-export async function parsePush(request: Request): Promise<PushTarget> {
-  const shape = "The body must be JSON with app and to";
+// why: the body of a push or a pull is wire input: bounded to 16 KiB and checked for shape before any path or app id reaches a command line (safety rule 10).
+async function parseAppBody(
+  request: Request,
+  field: "to" | "from",
+): Promise<PushTarget | PullTarget> {
+  const shape = `The body must be JSON with app and ${field}`;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readBounded(request));
+    parsed = JSON.parse(await readBounded(request, shape));
   } catch (error: unknown) {
     if (error instanceof LeaseFilesError) throw error;
     throw badRequest(shape);
   }
-  const { app, to } = (parsed ?? {}) as Record<string, unknown>;
-  if (typeof app !== "string" || typeof to !== "string") throw badRequest(shape);
+  const body = (parsed ?? {}) as Record<string, unknown>;
+  const { app } = body;
+  const path = body[field];
+  if (typeof app !== "string" || typeof path !== "string") throw badRequest(shape);
   if (!APP_ID_PATTERN.test(app)) throw badRequest(`${app} is not an app id`);
-  return { app, to: normalizedPath(to) };
+  const normalized = normalizedPath(path);
+  return field === "to" ? { app, to: normalized } : { app, from: normalized };
+}
+
+export async function parsePush(request: Request): Promise<PushTarget> {
+  return (await parseAppBody(request, "to")) as PushTarget;
+}
+
+export async function parsePull(request: Request): Promise<PullTarget> {
+  return (await parseAppBody(request, "from")) as PullTarget;
 }

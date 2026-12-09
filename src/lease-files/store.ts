@@ -4,7 +4,13 @@ import { LeaseFilesError } from "./errors.js";
 import { guardedBody } from "./guarded-body.js";
 import { APP_FILES_TIMEOUT_MS, DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
-import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
+import type {
+  LeaseAppFiles,
+  LeaseFileEntry,
+  LeaseFileView,
+  LeaseFilesDeps,
+  LeaseFilesGrant,
+} from "./types.js";
 import type { TimerHandle } from "../ports/clock/index.js";
 import { TreeEntryError, TreeFormatError } from "../ports/filesystem/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
@@ -186,7 +192,29 @@ export class LeaseFolders {
     name: string,
     target: { readonly app: string; readonly to: string },
   ): Promise<void> {
-    const { appFiles, clock } = this.#deps;
+    this.#requireAppFiles(grant);
+    await this.#withinDeadline(grant, target.app, "into", (running) =>
+      this.#copyIntoApp(grant, name, target, running.abort.signal),
+    );
+  }
+
+  /** why: the path of the app's container comes back as a tar on the worker's disk and is unpacked beside the lease's files, then renamed into place, so a failed pull leaves nothing under the name (ADR 0100 §1, §3). */
+  async pull(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly from: string },
+  ): Promise<LeaseFileEntry> {
+    this.#requireAppFiles(grant);
+    const state = this.#stateOf(grant);
+    return this.#withWriter(state, name, () =>
+      this.#withinDeadline(grant, target.app, "out of", (running) =>
+        this.#copyOutOfApp(grant, name, target, running, state),
+      ),
+    );
+  }
+
+  #requireAppFiles(grant: LeaseFilesGrant): LeaseAppFiles {
+    const { appFiles } = this.#deps;
     if (appFiles === undefined || !appFiles.supports(grant)) {
       throw new LeaseFilesError(
         "APP_FILES_UNSUPPORTED",
@@ -194,12 +222,22 @@ export class LeaseFolders {
         {},
       );
     }
+    return appFiles;
+  }
+
+  async #withinDeadline<T>(
+    grant: LeaseFilesGrant,
+    app: string,
+    direction: "into" | "out of",
+    work: (running: RunningUpload) => Promise<T>,
+  ): Promise<T> {
+    const { clock } = this.#deps;
     const state = this.#stateOf(grant);
     const running: RunningUpload = { abort: new AbortController(), received: 0 };
     const copy = this.#track(state, grant, async () => {
       state.uploads.add(running);
       try {
-        await this.#copyIntoApp(grant, name, target, running.abort.signal);
+        return await work(running);
       } finally {
         state.uploads.delete(running);
       }
@@ -209,17 +247,71 @@ export class LeaseFolders {
       timer = clock.setTimer(APP_FILES_TIMEOUT_MS, () => {
         const refusal = new LeaseFilesError(
           "APP_FILES_FAILED",
-          `Copying into ${target.app} did not finish in ${String(APP_FILES_TIMEOUT_MS / 1000)} s`,
-          { app: target.app },
+          `Copying ${direction} ${app} did not finish in ${String(APP_FILES_TIMEOUT_MS / 1000)} s`,
+          { app },
         );
         running.abort.abort(refusal);
         reject(refusal);
       });
     });
     try {
-      await Promise.race([copy, timedOut]);
+      return await Promise.race([copy, timedOut]);
     } finally {
       if (timer !== undefined) clock.cancel(timer);
+    }
+  }
+
+  async #copyOutOfApp(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly from: string },
+    running: RunningUpload,
+    state: GrantState,
+  ): Promise<LeaseFileEntry> {
+    const { filesystem } = this.#deps;
+    const appFiles = this.#requireAppFiles(grant);
+    const folder = await this.folderOf(grant);
+    await this.#requireDisk(grant, name, folder);
+    const id = this.#deps.idGenerator.generate();
+    const archive = join(folder, `.upload-${id}.tar`);
+    const unpacked = join(folder, `.upload-${id}`);
+    try {
+      await appFiles.read(
+        grant,
+        {
+          app: target.app,
+          archive,
+          from: target.from,
+          onBytes: (total) => {
+            running.received = total;
+          },
+        },
+        running.abort.signal,
+      );
+      await filesystem.mkdir(unpacked, { mode: 0o700 });
+      const file = await filesystem.openFile(archive);
+      let size: number;
+      try {
+        ({ size } = await this.#deps.archive.unpack(unpacked, file.read(), {
+          links: "skip",
+          signal: running.abort.signal,
+          strip: 0,
+        }));
+      } finally {
+        await file.close();
+      }
+      const [top] = await filesystem.readdir(unpacked);
+      const kind =
+        (await filesystem.lstat(join(unpacked, top ?? ""))).kind === "directory"
+          ? "folder"
+          : "file";
+      await this.#clearName(grant, folder, name, kind);
+      if (state.ended) throw unknownLease(grant);
+      await filesystem.rename(join(unpacked, top ?? ""), join(folder, name));
+      return { kind, name, size };
+    } finally {
+      await filesystem.rm(archive);
+      await filesystem.rm(unpacked);
     }
   }
 
@@ -365,6 +457,15 @@ export class LeaseFolders {
       throw tooLarge(name, kind);
     }
     const state = this.#stateOf(grant);
+    return this.#withWriter(state, name, () =>
+      this.#track(state, grant, () =>
+        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
+      ),
+    );
+  }
+
+  // why: one writer per lowercase name, whatever it writes.
+  async #withWriter<T>(state: GrantState, name: string, work: () => Promise<T>): Promise<T> {
     const slot = name.toLowerCase();
     if (state.writers.has(slot)) {
       throw new LeaseFilesError("FILE_BUSY", `File ${name} is being uploaded by another request`, {
@@ -373,9 +474,7 @@ export class LeaseFolders {
     }
     state.writers.add(slot);
     try {
-      return await this.#track(state, grant, () =>
-        this.#receive(grant, name, kind, state, body, contentLength, writeInto),
-      );
+      return await work();
     } finally {
       state.writers.delete(slot);
     }
