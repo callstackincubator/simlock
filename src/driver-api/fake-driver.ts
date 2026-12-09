@@ -43,6 +43,7 @@ import {
   UnknownModelError,
   uninstallPlan,
 } from "./driver.js";
+import type { AppFiles } from "./io/app-files/index.js";
 import type { DeviceTcp } from "./io/tcp/index.js";
 import type { DeviceInputFactory } from "./io/input/index.js";
 import type { ScreenCapture } from "./io/screen/index.js";
@@ -125,6 +126,7 @@ export interface FakeDriverOptions {
   readonly screenCapture?: ScreenCapture;
   readonly input?: DeviceInputFactory;
   readonly deviceTcp?: DeviceTcp;
+  readonly appFiles?: AppFiles;
   readonly passthrough?: (
     tool: string,
     device: VirtualDriverDevice | PhysicalDriverDevice | undefined,
@@ -200,6 +202,7 @@ export class FakeDriver implements Driver {
   readonly screenCapture: ScreenCapture | undefined;
   readonly input: DeviceInputFactory | undefined;
   readonly deviceTcp: DeviceTcp | undefined;
+  readonly appFiles: AppFiles | undefined;
   readonly #passthrough: FakeDriverOptions["passthrough"];
   #nextDeviceNumber = 1;
   readonly #pendingMakeReady: (() => void)[] = [];
@@ -247,6 +250,7 @@ export class FakeDriver implements Driver {
     this.screenCapture = options.screenCapture;
     this.input = options.input;
     this.deviceTcp = options.deviceTcp;
+    this.appFiles = options.appFiles;
     this.#passthrough = options.passthrough;
     this.platform = options.platform;
     this.deviceRoot = options.deviceRoot ?? `/fake/${options.platform}`;

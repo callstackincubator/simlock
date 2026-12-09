@@ -56,6 +56,7 @@ import {
   leaseFilePutRoute,
   leaseFolderGetRoute,
   leaseFolderPutRoute,
+  leaseFilePushRoute,
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
@@ -441,7 +442,7 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     c: Context<Env>,
     id: string,
     name: string | undefined,
-    action: "file" | "folder" = "file",
+    action: "file" | "folder" | "push" = "file",
   ) => {
     const identity = c.get("identity");
     const lease = await findOwnedLease(deps, buildHttpSession(identity), id, "hold");
@@ -461,6 +462,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   app.openapi({ ...leaseFolderPutRoute, middleware: [agentAuth] }, (c) => {
     const { id, name } = c.req.valid("param");
     return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
+  });
+  app.openapi({ ...leaseFilePushRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "push") as never;
   });
   app.openapi({ ...leaseFolderGetRoute, middleware: [agentAuth] }, (c) => {
     const { id, name } = c.req.valid("param");

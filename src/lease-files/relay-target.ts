@@ -4,7 +4,7 @@ import { LeaseFilesError } from "./errors.js";
 import { handleRequest } from "./handler.js";
 import type { LeaseFolders } from "./store.js";
 
-const PATH = /^\/files\/leases\/([^/]+)(?:\/([^/]+)(?:\/(folder))?)?$/;
+const PATH = /^\/files\/leases\/([^/]+)(?:\/([^/]+)(?:\/(folder|push))?)?$/;
 
 /** why: the gateway names the worker's own lease id in the path, and the worker checks it as it checks any id from the wire. */
 export function relayTarget(store: LeaseFolders): (request: Request) => Promise<Response> {
@@ -25,7 +25,7 @@ export function relayTarget(store: LeaseFolders): (request: Request) => Promise<
       request,
       { id: leaseId },
       name,
-      match?.[3] === "folder" ? "folder" : "file",
+      match?.[3] === "folder" || match?.[3] === "push" ? match[3] : "file",
     );
   };
 }

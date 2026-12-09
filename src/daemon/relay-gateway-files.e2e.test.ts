@@ -27,6 +27,8 @@ import {
   type FleetExec,
 } from "./test-relay-support.js";
 import { buildCall } from "./test-relay-gateway.js";
+import type { AppFiles } from "../driver-api/io/app-files/index.js";
+import { FakeAppFiles } from "../driver-api/io/app-files/testing.js";
 
 // why: the free disk of the host that runs the tests, below the worker's default disk-pressure threshold (10 GiB).
 class LowDiskFilesystem extends NodeFilesystem {
@@ -101,8 +103,10 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     limits?: LeaseFilesLimits,
     fileSilenceMs?: number,
     filesystem?: NodeFilesystem,
+    appFiles?: AppFiles,
   ) {
     const fleet = await startFleet(undefined, {
+      ...(appFiles === undefined ? {} : { appFiles }),
       worker: {
         ...(limits === undefined ? {} : { leaseFilesLimits: limits }),
         ...(filesystem === undefined ? {} : { filesystem }),
@@ -350,6 +354,80 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     });
     expect(
       await (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).json(),
+    ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
+  }, 60_000);
+
+  // why: one rig runs a push, two refusals, a lease release and a worker stop, and the stop is polled until the gateway answers WORKER_UNREACHABLE.
+  it("through a gateway, a push reaches the worker's driver with an archive of the stored folder, and the driver's refusals and a stopped worker are answered", async () => {
+    const appFiles = new FakeAppFiles(new NodeFilesystem());
+    appFiles.installed = new Set(["com.acme.app"]);
+    const rig = await fileRig(undefined, undefined, undefined, appFiles);
+    const { call, worker } = rig;
+    await call("/fixtures/folder", {
+      body: tarOf([{ content: "A", name: "a.txt" }]),
+      method: "PUT",
+    });
+    const push = (path: string, app: string) =>
+      call(path, { body: JSON.stringify({ app, to: "Documents" }), method: "POST" });
+
+    const pushed = await push("/fixtures/push", "com.acme.app");
+    const unknown = await push("/fixtures/push", "com.acme.nope");
+    appFiles.failure = new Error("adb push exited 1");
+    const failed = await push("/fixtures/push", "com.acme.app");
+    appFiles.failure = undefined;
+    await rig.gateway.dispatch("lease.release", { leaseId: rig.leaseId }, rig.holder);
+    const next = await rig.newLease();
+    await worker.worker.stop("test");
+    await poll(
+      async () =>
+        (
+          await next.call("/fixtures/push", {
+            body: JSON.stringify({ app: "com.acme.app", to: "d" }),
+            method: "POST",
+          })
+        ).status,
+    ).toBe(503);
+
+    expect(pushed.status).toBe(200);
+    expect(await pushed.json()).toEqual({
+      app: "com.acme.app",
+      name: "fixtures",
+      to: "Documents",
+    });
+    expect(appFiles.writes).toHaveLength(1);
+    expect(appFiles.writes[0]?.app).toBe("com.acme.app");
+    expect(appFiles.writes[0]?.to).toBe("Documents");
+    const tree = new MemoryFilesystem();
+    await tree.mkdirp("/out");
+    await new NodeTreeArchive(tree).unpack(
+      "/out",
+      new Blob([appFiles.writes[0]?.archive ?? new Uint8Array()]).stream(),
+      { links: "refuse", strip: 0 },
+    );
+    expect(await tree.readFile("/out/a.txt")).toBe("A");
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: {
+        app: "com.acme.nope",
+        code: "UNKNOWN_APP",
+        message: "com.acme.nope is not installed on the leased device",
+      },
+    });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app failed: adb push exited 1",
+      },
+    });
+    expect(
+      await (
+        await next.call("/fixtures/push", {
+          body: JSON.stringify({ app: "com.acme.app", to: "d" }),
+          method: "POST",
+        })
+      ).json(),
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
   }, 60_000);
 

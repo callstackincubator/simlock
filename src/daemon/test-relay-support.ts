@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { expect, vi } from "vitest";
 
 import { FakeDriver } from "../driver-api/testing.js";
+import type { AppFiles } from "../driver-api/io/app-files/index.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayRelay } from "../gateway/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
@@ -333,6 +334,8 @@ export interface FleetOptions {
   readonly worker?: Partial<StartDaemonOptions>;
   // why: a test gives the gateway options of its own, such as a lower file silence bound.
   readonly gateway?: Partial<StartDaemonOptions>;
+  /** why: the worker's fake driver copies into an app through this. */
+  readonly appFiles?: AppFiles;
 }
 
 export async function startFleet(context: FleetContext, options: FleetOptions = {}) {
@@ -384,8 +387,12 @@ export async function startFleet(context: FleetContext, options: FleetOptions = 
     { label: "worker-a", role: "worker" },
     relayAdminSession,
   );
-  const driverOptions =
-    execCommand === undefined ? {} : { passthrough: () => execCommand, passthroughTools: ["adb"] };
+  const driverOptions = {
+    ...(execCommand === undefined
+      ? {}
+      : { passthrough: () => execCommand, passthroughTools: ["adb"] }),
+    ...(options.appFiles === undefined ? {} : { appFiles: options.appFiles }),
+  };
   if (execCommand !== undefined) allowRealProcesses();
   const worker = await startWorker(
     directories,

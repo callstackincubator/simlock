@@ -14,6 +14,7 @@ import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
 } from "../driver-api/index.js";
+import { AppFilesError, type AppFilesWrite } from "../driver-api/io/app-files/index.js";
 import {
   DeviceTcpError,
   unsupportedEmulatorPortMessage,
@@ -127,6 +128,29 @@ export class DriverCatalog {
     const factory = this.#drivers.get(platform)?.input;
     if (factory === undefined) return { unavailable: `${platform} devices take no input` };
     return await factory.open(device, signal);
+  }
+
+  supportsAppFiles(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): boolean {
+    return this.#drivers.get(platform)?.appFiles?.supports(device) ?? false;
+  }
+
+  async writeAppFiles(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+    request: AppFilesWrite,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const appFiles = this.#drivers.get(platform)?.appFiles;
+    if (appFiles === undefined) {
+      throw new AppFilesError(
+        "APP_FILES_FAILED",
+        `the ${platform} driver copies nothing into apps`,
+      );
+    }
+    await appFiles.write(device, request, signal);
   }
 
   supportsDeviceTcp(
