@@ -37,6 +37,7 @@ export class NodeHttpStreamClient implements HttpStreamClient {
         {
           headers: {
             authorization: `Bearer ${request.token}`,
+            ...(request.contentType === undefined ? {} : { "content-type": request.contentType }),
             ...(request.contentLength === undefined
               ? {}
               : { "content-length": String(request.contentLength) }),

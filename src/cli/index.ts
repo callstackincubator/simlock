@@ -52,6 +52,8 @@ Commands:
                               Upload a file to the lease's folder on its worker (needs --url)
   files get <name> [-o <file-or-folder>] [--lease <id>]
                               Download a file or folder from the lease's folder; a file goes to stdout without -o
+  files push <name> --app <id> --to <dir> [--lease <id>]
+                              Copy a file or folder of the lease's folder into an app's data container
   files list [--lease <id>]   List the files in the lease's folder
   files rm <name> [--lease <id>]
                               Delete a file from the lease's folder
