@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -34,6 +34,8 @@ interface RigOptions {
   readonly threshold?: number;
   /** why: what the driver does once it holds the archive: wait, or refuse. */
   readonly driver?: (signal: AbortSignal) => Promise<void>;
+  /** why: the tars the app's container answers a pull with, by the path asked for; a path not in it is not there. */
+  readonly container?: Readonly<Record<string, Uint8Array<ArrayBuffer>>>;
 }
 
 class SwitchableDiskFilesystem extends MemoryFilesystem {
@@ -61,7 +63,18 @@ function rig(options: RigOptions = {}) {
       options.appFiles === undefined
         ? true
         : options.appFiles !== false && options.appFiles.supports,
-    read: () => Promise.reject(new Error("a push reads nothing out of an app")),
+    read: async (_grant, request) => {
+      const served = options.container?.[request.from];
+      if (served === undefined) {
+        throw new LeaseFilesError("UNKNOWN_FILE", `No ${request.from} in ${request.app}`, {
+          name: request.from,
+        });
+      }
+      request.onBytes(served.byteLength);
+      await filesystem.writeFileStream(request.archive, new Blob([served]).stream(), {
+        mode: 0o600,
+      });
+    },
     write: async (_grant, request, signal) => {
       const file = await filesystem.openFile(request.archive);
       const tree = new MemoryFilesystem();
@@ -104,6 +117,18 @@ function rig(options: RigOptions = {}) {
       name,
       "push",
     );
+  const pull = (name: string, body: unknown) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}/pull`, {
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      identity,
+      lease,
+      name,
+      "pull",
+    );
   const putFile = (name: string, body: string) =>
     files.handle(
       new Request(`http://worker/v1/leases/ci/files/${name}`, { body, method: "PUT" }),
@@ -116,7 +141,7 @@ function rig(options: RigOptions = {}) {
     (await filesystem.readdir(await files.folderOf(grant))).filter((entry) =>
       entry.startsWith(".upload-"),
     );
-  return { clock, files, filesystem, handed, left, push, putFile, putFolder };
+  return { clock, files, filesystem, handed, left, pull, push, putFile, putFolder };
 }
 
 describe("a push from a lease's files", () => {
@@ -457,5 +482,42 @@ describe("a push's lifetime", () => {
     stubborn.release();
     await vi.waitFor(() => expect(waited.state).toBe("fulfilled"));
     await copying;
+  });
+});
+
+describe("a pull into a lease's files", () => {
+  it("stores a file or a folder of the app's container under the name, answers 201 with its kind and size, replaces what held the name and leaves no archive", async () => {
+    const { files, filesystem, left, pull } = rig({
+      container: {
+        "Documents/a.txt": tarOf([{ content: "hello", name: "a.txt" }]),
+        Empty: tarOf([{ name: "Empty", type: "directory" }]),
+        Library: tarOf([
+          { content: "AB", name: "Library/x.txt" },
+          { content: "C", name: "Library/sub/y.txt" },
+        ]),
+      },
+    });
+    const body = (from: string) => ({ app: "com.acme.app", from });
+    const stored = async (name: string) => join(await files.folderOf(grant), name);
+
+    const file = await pull("got", body("Documents/a.txt"));
+    expect([file.status, await file.json()]).toEqual([201, { kind: "file", name: "got", size: 5 }]);
+    expect(await filesystem.readFile(await stored("got"))).toBe("hello");
+
+    const folder = await pull("got", body("Library"));
+    expect([folder.status, await folder.json()]).toEqual([
+      201,
+      { kind: "folder", name: "got", size: 3 },
+    ]);
+    expect((await filesystem.readdir(await stored("got"))).sort()).toEqual(["sub", "x.txt"]);
+    expect(await filesystem.readFile(join(await stored("got"), "sub", "y.txt"))).toBe("C");
+
+    const empty = await pull("nothing", body("Empty"));
+    expect([empty.status, await empty.json()]).toEqual([
+      201,
+      { kind: "folder", name: "nothing", size: 0 },
+    ]);
+    expect(await filesystem.readdir(await stored("nothing"))).toEqual([]);
+    expect(await left()).toEqual([]);
   });
 });
