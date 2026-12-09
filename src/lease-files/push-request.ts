@@ -38,8 +38,12 @@ async function readBounded(request: Request, shape: string): Promise<string> {
 }
 
 // why: the path is relative to the container and holds no step up, so no later command or driver call meets an absolute path or a `..`.
+function outsideContainer(path: string): LeaseFilesError {
+  return badRequest(`${path} is not a path inside the app's container`);
+}
+
 function normalizedPath(to: string): string {
-  const refusal = badRequest(`${to} is not a path inside the app's container`);
+  const refusal = outsideContainer(to);
   if (to.length === 0 || to.length > MAX_PATH_LENGTH || CONTROL_CHARACTER.test(to)) throw refusal;
   if (to === ".") return to;
   const trimmed = to.endsWith("/") ? to.slice(0, -1) : to;
@@ -69,6 +73,8 @@ async function parseAppBody(
   if (typeof app !== "string" || typeof path !== "string") throw badRequest(shape);
   if (!APP_ID_PATTERN.test(app)) throw badRequest(`${app} is not an app id`);
   const normalized = normalizedPath(path);
+  // why: a pull copies out the path it names, and the whole container is not one path of it.
+  if (field === "from" && normalized === ".") throw outsideContainer(path);
   return field === "to" ? { app, to: normalized } : { app, from: normalized };
 }
 

@@ -45,6 +45,12 @@ function tooLarge(name: string, kind: "file" | "folder"): LeaseFilesError {
   );
 }
 
+function pullTooLarge(name: string, from: string): LeaseFilesError {
+  return new LeaseFilesError("FILE_TOO_LARGE", `${from} is over the 2 GiB limit for one pull`, {
+    name,
+  });
+}
+
 function sameName(names: readonly string[], name: string): string[] {
   return names.filter((candidate) => candidate.toLowerCase() === name.toLowerCase());
 }
@@ -272,6 +278,7 @@ export class LeaseFolders {
     const appFiles = this.#requireAppFiles(grant);
     const folder = await this.folderOf(grant);
     await this.#requireDisk(grant, name, folder);
+    const stored = await this.#folderBytes(folder, name.toLowerCase());
     const id = this.#deps.idGenerator.generate();
     const archive = join(folder, `.upload-${id}.tar`);
     const unpacked = join(folder, `.upload-${id}`);
@@ -283,7 +290,12 @@ export class LeaseFolders {
           archive,
           from: target.from,
           onBytes: (total) => {
+            const others = this.#otherBytes(state, running);
             running.received = total;
+            if (total > this.#limits.fileBytes) throw pullTooLarge(name, target.from);
+            if (stored + others + total > this.#limits.leaseBytes) {
+              throw leaseFull(grant, stored + others);
+            }
           },
         },
         running.abort.signal,
@@ -297,6 +309,13 @@ export class LeaseFolders {
           signal: running.abort.signal,
           strip: 0,
         }));
+      } catch (error: unknown) {
+        if (!(error instanceof TreeEntryError || error instanceof TreeFormatError)) throw error;
+        throw new LeaseFilesError(
+          "APP_FILES_FAILED",
+          `Copying out of ${target.app} failed: ${errorMessage(error)}`,
+          { app: target.app },
+        );
       } finally {
         await file.close();
       }
@@ -494,11 +513,7 @@ export class LeaseFolders {
     await this.#requireDisk(grant, name, folder);
     const stored = await this.#folderBytes(folder, name.toLowerCase());
     const upload: RunningUpload = { abort: new AbortController(), received: 0 };
-    const others = () =>
-      [...state.uploads].reduce(
-        (sum, running) => (running === upload ? sum : sum + running.received),
-        0,
-      );
+    const others = () => this.#otherBytes(state, upload);
     if (stored + others() + (contentLength ?? 0) > this.#limits.leaseBytes) {
       throw leaseFull(grant, stored + others());
     }
@@ -537,6 +552,14 @@ export class LeaseFolders {
     } finally {
       state.uploads.delete(upload);
     }
+  }
+
+  // why: a lease's bytes count what is stored plus what the other running uploads and pulls have received.
+  #otherBytes(state: GrantState, own: RunningUpload): number {
+    return [...state.uploads].reduce(
+      (sum, running) => (running === own ? sum : sum + running.received),
+      0,
+    );
   }
 
   async #requireDisk(grant: LeaseFilesGrant, name: string, folder: string): Promise<void> {
