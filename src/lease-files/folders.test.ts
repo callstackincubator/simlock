@@ -127,6 +127,8 @@ function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = 
 }
 
 const BACKSLASH_NAME = "back\\slash";
+// why: the archive joins paths with the host's separator, so on Windows a path reaches the filesystem with `\` between its parts.
+const slashed = (path: string) => path.replaceAll("\\", "/");
 
 // why: a file a command changes or removes while a folder is read, and a caller that goes away, are faults the in-memory filesystem has no way to make.
 class FaultyFilesystem extends MemoryFilesystem {
@@ -141,7 +143,7 @@ class FaultyFilesystem extends MemoryFilesystem {
   // why: the in-memory filesystem reads `\` as a separator, and a Linux disk holds a name with one, as a command may have made it.
   override async readdir(path: string) {
     const names = await super.readdir(path);
-    return path.endsWith("/MyApp.app") ? [...names, BACKSLASH_NAME] : names;
+    return slashed(path).endsWith("/MyApp.app") ? [...names, BACKSLASH_NAME] : names;
   }
 
   override async lstat(path: string) {
@@ -151,7 +153,7 @@ class FaultyFilesystem extends MemoryFilesystem {
   }
 
   override async openFile(path: string) {
-    const fault = [...this.faults].find(([suffix]) => path.endsWith(`/${suffix}`))?.[1];
+    const fault = [...this.faults].find(([suffix]) => slashed(path).endsWith(`/${suffix}`))?.[1];
     if (fault === "vanish") throw Object.assign(new Error(`gone: ${path}`), { code: "ENOENT" });
     const file = await super.openFile(path);
     this.opened += 1;
@@ -601,7 +603,7 @@ describe("a folder put to a lease's files", () => {
     let looks = 0;
     vi.spyOn(filesystem, "lstat").mockImplementation(async (path) => {
       // why: the first look is the listing's, the second is the clearing's.
-      looks += path.endsWith("/b.txt") ? 1 : 0;
+      looks += slashed(path).endsWith("/b.txt") ? 1 : 0;
       if (looks === 2) await filesystem.rm(path);
       return lstat(path);
     });
