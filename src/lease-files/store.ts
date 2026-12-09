@@ -5,8 +5,8 @@ import { guardedBody } from "./guarded-body.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import { isFileName } from "./names.js";
 import type { LeaseFileEntry, LeaseFileView, LeaseFilesDeps, LeaseFilesGrant } from "./types.js";
-import { TreeEntryError, TreeFormatError } from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import { TreeEntryError, TreeFormatError } from "../ports/filesystem/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 function folderKey(id: string, grantedAt: number): string {
   return `${Buffer.from(id, "utf8").toString("hex")}-${String(grantedAt)}`;

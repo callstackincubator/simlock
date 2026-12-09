@@ -37,7 +37,7 @@ export function registerLeaseRequestRoutes(
     return c.json({ request: serializeRequest(outcome.view) }, 201);
   });
 
-  // why: operator-role in effect: `list.get` is an admin operation, so an agent token gets `FORBIDDEN`/403 from the shared dispatcher.
+  // why: `list.get` needs a viewer or operator session (`role: "viewer"`, `operations/operations-admin.ts`), so an agent token gets `FORBIDDEN`/403 from the shared dispatcher.
   app.openapi({ ...leaseRequestListRoute, middleware: [agentAuth] }, async (c) => {
     const requests = await deps.dispatch(
       "list.get",

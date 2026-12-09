@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   scope,
   adminSession,
@@ -161,9 +161,14 @@ export function batch(rig: Rig, n: number | undefined, steps: readonly Record<st
 
 export function heartbeat(
   rig: Rig,
-  n: number,
+  n: number | string,
   extra: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
-  return rpc(rig, "agent_device.lease.heartbeat", { ...scope, leaseId: hex(n), ...extra }, options);
+  return rpc(
+    rig,
+    "agent_device.lease.heartbeat",
+    { ...scope, leaseId: typeof n === "string" ? n : hex(n), ...extra },
+    options,
+  );
 }

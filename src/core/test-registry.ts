@@ -1,8 +1,9 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import type { VirtualSpec } from "./index.js";
+import type { VirtualSpec } from "../driver-api/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 export const spec: VirtualSpec = {
   physical: false,
@@ -61,10 +62,11 @@ export async function seededWorld() {
       provisionDuration: 0,
       spec,
     });
-    await registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     return device;
   };
   const lease = (deviceId: string, leaseId = `lse_${deviceId}`) =>

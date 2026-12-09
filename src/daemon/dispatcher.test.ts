@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CatalogReader } from "../core/index.js";
+import { statusDeviceSchema } from "../contract/index.js";
 import {
-  OPERATIONS,
-  statusDeviceSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
-} from "../contract/index.js";
-import { FakeClock } from "../ports/index.js";
-import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "./dispatcher.js";
+} from "../contract/worker-view/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DispatchError } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { HOST_SYSTEM, buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 
@@ -619,6 +619,63 @@ describe("Dispatcher: token.create | token.list | token.revoke", () => {
     expect((await tokens.list()).length).toBe(0);
   });
 
+  it("token.create with expiresInMs stores expiresAt as now plus the lifetime, token.list shows it, and a lifetime outside 1 minute to 3650 days or on a worker token is refused", async () => {
+    const { dispatcher, tokens } = await buildDispatcher();
+    const admin = session({ role: "admin" });
+    const DAY_MS = 86_400_000;
+
+    const plain = await dispatcher.dispatch("token.create", { role: "agent" }, admin);
+    expect(plain.token).not.toHaveProperty("expiresAt");
+
+    const week = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: 7 * DAY_MS, role: "agent" },
+      admin,
+    );
+    expect(week.token.expiresAt).toBe(1_000 + 7 * DAY_MS);
+    const viewer = await dispatcher.dispatch(
+      "token.create",
+      { expiresInMs: DAY_MS, role: "viewer" },
+      admin,
+    );
+    expect(viewer.token.expiresAt).toBe(1_000 + DAY_MS);
+    const edges = [60_000, 3650 * DAY_MS];
+    for (const expiresInMs of edges) {
+      const edge = await dispatcher.dispatch(
+        "token.create",
+        { expiresInMs, label: `edge-${expiresInMs}`, role: "operator" },
+        admin,
+      );
+      expect(edge.token.expiresAt).toBe(1_000 + expiresInMs);
+    }
+
+    const listed = await dispatcher.dispatch("token.list", {}, admin);
+    expect(listed.tokens.map((token) => token.expiresAt)).toEqual([
+      undefined,
+      1_000 + 7 * DAY_MS,
+      1_000 + DAY_MS,
+      1_000 + 60_000,
+      1_000 + 3650 * DAY_MS,
+    ]);
+
+    const rangeMessage = "expiresInMs must be between 1 minute and 3650 days";
+    for (const expiresInMs of [0, 59_999, 3650 * DAY_MS + 1]) {
+      await expect(
+        dispatcher.dispatch("token.create", { expiresInMs, role: "agent" }, admin),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: rangeMessage,
+      });
+    }
+    await expect(
+      dispatcher.dispatch("token.create", { expiresInMs: DAY_MS, role: "worker" }, admin),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("A worker join token cannot expire"),
+    });
+    expect(await tokens.list()).toHaveLength(5);
+  });
+
   it("revoking an unknown token id returns revoked: false rather than throwing", async () => {
     const { dispatcher } = await buildDispatcher();
     const result = await dispatcher.dispatch(
@@ -945,5 +1002,62 @@ describe("Dispatcher: error codes", () => {
         session(),
       ),
     ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+  });
+});
+
+describe("Dispatcher: viewer role", () => {
+  it("reads fleet-wide state and redacted config, and refuses secrets, held-lease lookups and every write", async () => {
+    const { dispatcher } = await buildDispatcher();
+    const granted = await dispatcher.dispatch(
+      "lease.request",
+      { model: "iPhone 17 Pro", platform: "ios" },
+      session({ principal: "agent-a", role: "agent" }),
+    );
+    const viewer = session({ principal: "tok_viewer", role: "viewer" });
+
+    await expect(dispatcher.dispatch("identity.get", {}, viewer)).resolves.toMatchObject({
+      principal: "tok_viewer",
+      role: "viewer",
+    });
+    await expect(dispatcher.dispatch("lease.list", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(
+      dispatcher.dispatch("lease.get", { leaseId: granted.lease.id }, viewer),
+    ).resolves.toMatchObject({ lease: expect.objectContaining({ id: granted.lease.id }) });
+    await expect(dispatcher.dispatch("status.get", {}, viewer)).resolves.toMatchObject({
+      leases: [expect.objectContaining({ id: granted.lease.id })],
+    });
+    await expect(dispatcher.dispatch("worker.list", {}, viewer)).resolves.toMatchObject({
+      workers: [expect.objectContaining({ connection: "connected" })],
+    });
+    await expect(dispatcher.dispatch("list.get", { kind: "devices" }, viewer)).resolves.toEqual(
+      expect.any(Array),
+    );
+    await expect(dispatcher.dispatch("config.get", {}, viewer)).resolves.toBeDefined();
+    await expect(dispatcher.dispatch("token.list", {}, viewer)).resolves.toEqual({ tokens: [] });
+
+    const refused: ReadonlyArray<readonly [OperationName, unknown]> = [
+      ["config.get", { showSecrets: true }],
+      ["lease.request", { model: "iPhone 17 Pro", platform: "ios" }],
+      ["lease.cancel", {}],
+      ["lease.renew", { leaseId: granted.lease.id }],
+      ["lease.release", { leaseId: granted.lease.id }],
+      ["lease.release-run", { runId: "nightly-1" }],
+      ["lease.release-all", {}],
+      ["device.exec", { args: ["list"], leaseId: granted.lease.id, tool: "simctl" }],
+      ["device.rotate", { leaseId: granted.lease.id, orientation: "portrait" }],
+      ["driver.passthrough", { args: ["list"], tool: "simctl" }],
+      ["doctor.run", {}],
+      ["cleanup.run", { dryRun: true }],
+      ["nuke.run", {}],
+      ["token.create", { role: "agent" }],
+      ["token.revoke", { id: "tok_1" }],
+    ];
+    for (const [operation, input] of refused) {
+      await expect(dispatcher.dispatch(operation, input, viewer), operation).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
   });
 });

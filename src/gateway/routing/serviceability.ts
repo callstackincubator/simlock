@@ -1,5 +1,6 @@
 import type { Platform } from "../../contract/index.js";
-import { type DeviceClass, noPhysicalMatch } from "../../core/index.js";
+import { type DeviceClass } from "../../driver-api/index.js";
+import { noPhysicalMatch } from "../../core/domain/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 import {

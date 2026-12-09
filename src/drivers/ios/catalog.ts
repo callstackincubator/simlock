@@ -6,7 +6,7 @@ import {
   UnsupportedRequestOptionError,
   type DeviceClass,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 
 import { Simctl } from "./simctl.js";
 

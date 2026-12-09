@@ -1,7 +1,7 @@
 import { type InboxItem, inGroupOrder, inboxSubject, minutesAndSeconds } from "./inbox";
 import { platformSlots } from "./fleet";
 import { agentKind, shortHolder, type AgentKind } from "./holder";
-import { isExpiring } from "../../../src/contract/inbox";
+import { isExpiring } from "../../../src/contract/inbox/index";
 import { type LeaseRecord, type LeaseRowView, leaseRows } from "./leases";
 import type { FiguresState } from "./figures";
 import { formatCount } from "./paging";
@@ -279,7 +279,7 @@ function queueOf(
   };
 }
 
-// why: the same rule the Leases filter and the Inbox use, against the daemon's clock, soonest first.
+// why: the Leases filter's rule, by the TTL deadline alone and against the daemon's clock, soonest first.
 function endingOf(
   leases: readonly LeaseRecord[],
   workers: readonly WorkerView[],

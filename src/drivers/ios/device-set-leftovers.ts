@@ -1,8 +1,8 @@
 import { join } from "node:path";
 
-import { OwnedRootError } from "../../core/index.js";
-import type { Filesystem } from "../../ports/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { OwnedRootError } from "../device-root/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export const UDID_PATTERN = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 const MARK_FILE_NAME = "simlock-mark.json";
@@ -25,7 +25,7 @@ export async function refuseOwnSetLeftovers(filesystem: Filesystem, root: string
   if (udids.length === 0) return;
 
   throw new OwnedRootError(
-    `Refusing the ios device set: Simlock's own set at ${root} still holds ${String(udids.length)} simulator(s) (${udids.join(", ")}). Set drivers.ios.deviceSet back to simlock, ${SWITCH_STEPS} Delete any that remain with \`xcrun simctl --set ${root} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(root, "sources")} delete <udid>\`.`,
+    `Refusing the ios device set: Simlock's own set at ${root} still holds ${String(udids.length)} simulator(s) (${udids.join(", ")}). Run \`simlock nuke --delete-devices --platform ios\`: it deletes them while iOS is refused, with drivers.ios.deviceSet and ios.simulator.headless as they are, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${root} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(root, "sources")} delete <udid>\`.`,
     "device-set-changed",
     root,
     "ios",

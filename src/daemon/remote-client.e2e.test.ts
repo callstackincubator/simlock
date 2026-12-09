@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,10 +6,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { connectSimlock } from "../client/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import { NodeFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";
@@ -36,8 +39,7 @@ describe("the typed client over a worker's session path", () => {
     directories.push(directory);
     const { port, started } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
         dataDirectory: directory,
         deviceDataTables: fakeDeviceDataTables,

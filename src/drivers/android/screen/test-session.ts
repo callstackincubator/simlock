@@ -1,16 +1,13 @@
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/screen/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
+import { type ProcessResult } from "../../../ports/process/index.js";
 import {
-  type PhysicalDriverDevice,
-  ScreenUnavailableError,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
-import {
-  FakeClock,
-  MemoryFilesystem,
-  type ProcessResult,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-  type TcpStream,
-} from "../../../ports/index.js";
+} from "../../../ports/process/testing.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 
 import { createAndroidScreenCapture, type ScreenTarget } from "./session.js";
 import { codecId, concatBytes, sessionPacket } from "./test-scrcpy.js";
@@ -233,7 +230,9 @@ export class FakeTarget implements ScreenTarget {
     return await this.runner.run(ADB, args);
   }
 
-  async spawn(args: readonly string[]): Promise<import("../../../ports/index.js").ProcessHandle> {
+  async spawn(
+    args: readonly string[],
+  ): Promise<import("../../../ports/process/index.js").ProcessHandle> {
     if (this.spawnDelayMs > 0) await this.#sleep(this.spawnDelayMs);
     if (this.refuses(args)) throw new ScreenUnavailableError(GATE_REFUSAL);
     this.log.push(args.join(" "));

@@ -1,9 +1,15 @@
+import { registryLiveLeases } from "./live-leases.js";
 import type { z } from "zod";
 
-import type { OPERATIONS, OperationName } from "../contract/index.js";
-import type { Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
-import { identityGet, runDispatch, type DispatchSession, type ErasedHandler } from "./dispatch.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import {
+  identityGet,
+  runDispatch,
+  type DispatchSession,
+  type ErasedHandler,
+} from "../dispatch/index.js";
 import { AdminHandlers } from "./dispatcher-admin.js";
 import { ComponentHandlers } from "./dispatcher-components.js";
 import { DeviceHandlers } from "./dispatcher-devices.js";
@@ -15,7 +21,6 @@ import type { DispatcherOptions, WorkerOperationName } from "./dispatcher-option
 import { SeedHandlers } from "./dispatcher-seed.js";
 import { StatusHandlers } from "./dispatcher-status.js";
 
-export { DispatchError, type ContractDispatcher, type DispatchSession } from "./dispatch.js";
 export type { CapabilitySource, DispatcherOptions } from "./dispatcher-options.js";
 export { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher-admin.js";
 
@@ -72,6 +77,7 @@ export class Dispatcher {
       "lease.cancel": this.#leases.leaseCancel,
       "lease.renew": this.#leases.leaseRenew,
       "lease.release": this.#leases.leaseRelease,
+      "lease.handover": this.#leases.leaseHandover,
       "lease.list": this.#leases.leaseList,
       "lease.get": this.#leases.leaseGet,
       "driver.passthrough": this.#exec.driverPassthrough,
@@ -148,6 +154,7 @@ export class Dispatcher {
           this.options.queue.pendingRequestOwner(requesterId, platform),
       },
       awaitReady: () => this.options.awaitReady(),
+      liveLeases: registryLiveLeases(this.options.registry),
       onOutputMismatch: (operationName, issues) => {
         this.#logger.error("Operation output failed contract validation", {
           operation: operationName,

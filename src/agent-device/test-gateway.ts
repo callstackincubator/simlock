@@ -1,35 +1,33 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { startDaemon, type StartDaemonOptions } from "../daemon/main.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { DaemonServer } from "../daemon/server.js";
-import type { WebSocketUplinkListenerFactory } from "../ports/uplink-websocket.js";
+import type { WebSocketUplinkListenerFactory } from "../ports/ws-uplink/index.js";
 import type { GatewayRelay } from "../gateway/index.js";
-import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  type Filesystem,
-} from "../ports/index.js";
+import { workerRefreshesSettled } from "../gateway/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem, type Filesystem } from "../ports/filesystem/index.js";
 import { seedTokensDatabase } from "../auth/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "./testing.js";
 
 export const runningDaemons: DaemonServer[] = [];
 const temporaryDirectories: string[] = [];
 
-afterEach(async () => {
+async function cleanUp(): Promise<void> {
   await Promise.all(runningDaemons.splice(0).map((daemon) => daemon.stop("test")));
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { force: true, recursive: true })),
   );
-});
+}
 
 export const secrets = {
   direct: "slk_test_agent_direct_on_worker",
@@ -139,6 +137,7 @@ export interface SetUpOptions {
   readonly leaseTtlCapMs?: number;
   readonly maxTtlMs?: number;
   readonly defaultTtlMs?: number;
+  readonly idleAfterMs?: number;
   readonly workers?: readonly WorkerSpec[];
 }
 
@@ -181,6 +180,10 @@ function driverFor(
 
 // fallow-ignore-next-line complexity -- one rig that starts a gateway and any number of workers over a real uplink.
 export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
+  // why: the gateway's and its workers' daemons and folders are cleaned when the test that set
+  // them up ends. A hook this file registered when it loads would reach only the first test file of
+  // a worker that shares it between files.
+  onTestFinished(cleanUp);
   const directory = await mkdtemp(join(tmpdir(), "sl-gw-"));
   temporaryDirectories.push(directory);
   const clock = new FakeClock(1_000);
@@ -201,8 +204,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
   const startGateway = async (port: number): Promise<DaemonServer> => {
     const started = await startDaemon({
       clock,
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         ...(options.agentDevice === "unset"
           ? {}
@@ -257,12 +259,11 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
     const launch = (directPort: number | undefined) =>
       startDaemon({
         clock: workerClock,
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { "agent-device": { enabled: spec.capability !== "off" } },
           capacity: { config: { maxRunning: spec.maxRunning ?? 4 }, strategy: "fixed" },
-          warmPool: { refillDelayMs: 0 },
+          warmPool: { enabled: true, refillDelayMs: 0 },
           ...(directPort === undefined
             ? {
                 gateway: {
@@ -272,7 +273,11 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
                 },
               }
             : { http: { enabled: true, host: "127.0.0.1", port: directPort } }),
-          lease: { defaultTtlMs, maxTtlMs: workerMaxTtlMs },
+          lease: {
+            defaultTtlMs,
+            maxTtlMs: workerMaxTtlMs,
+            ...(options.idleAfterMs === undefined ? {} : { idleAfterMs: options.idleAfterMs }),
+          },
         },
         dataDirectory: workerDirectory,
         deviceDataTables: fakeDeviceDataTables,
@@ -342,7 +347,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
       member.driver.setPhysicalPresence(phoneSerial, true);
     }
   }
-  for (const member of members) if (member.spec.direct !== true) await untilRead(rig, member);
+  for (const member of members) if (member.spec.direct !== true) await untilRead(rig, member, true);
   return rig;
 }
 
@@ -351,11 +356,14 @@ export async function viewOf(rig: Rig, label: string) {
   return workers.find((worker) => worker.label === label);
 }
 
-// why: a worker is usable for a gateway request only once its view carries capacity, capabilities and a catalog that has been read.
-export async function untilRead(rig: Rig, member: Member): Promise<void> {
+// why: a worker is usable for a gateway request only once its view carries capacity, capabilities and a catalog that has been read. A worker whose dial failed redials on the rig's fake clock, which only moves when this wait moves it; set-up asks for that (`redial`) after about two seconds without a connection, as `untilRedialed` does. Every other caller leaves the clocks alone, so a test that gives a worker its own clock or a slow dial keeps its timing.
+export async function untilRead(rig: Rig, member: Member, redial = false): Promise<void> {
+  let polls = 0;
   await vi.waitFor(
     async () => {
       const view = await viewOf(rig, member.label);
+      polls += 1;
+      if (redial && view?.connection !== "connected" && polls > 40) await advance(rig, 1_000, 500);
       expect(view?.connection).toBe("connected");
       expect(view?.capacity).toBeDefined();
       expect(view?.capabilities).toBeDefined();
@@ -394,6 +402,8 @@ export async function advance(rig: Rig, ms: number, step = 5_000): Promise<void>
     rig.clock.advance(by);
     for (const member of rig.members) if (member.clock !== rig.clock) member.clock.advance(by);
     await sleep(15);
+    // why: a worker slower than the pause is read again on the next step, and two missed reads in a row close its link (#2143).
+    await workerRefreshesSettled(1_000);
   }
 }
 
@@ -481,14 +491,14 @@ export function release(
 
 export function heartbeat(
   target: { readonly origin: string },
-  n: number,
+  n: number | string,
   extra: Record<string, unknown> = {},
   options: Omit<SendOptions, "body"> = {},
 ): Promise<Response> {
   return rpc(
     target,
     "agent_device.lease.heartbeat",
-    { ...scope, leaseId: hex(n), ...extra },
+    { ...scope, leaseId: typeof n === "string" ? n : hex(n), ...extra },
     options,
   );
 }
@@ -496,7 +506,7 @@ export function heartbeat(
 export function command(
   target: { readonly origin: string },
   name: string,
-  n: number | undefined,
+  n: number | string | undefined,
   options: Omit<SendOptions, "body"> = {},
   extra: Record<string, unknown> = {},
 ): Promise<Response> {
@@ -508,7 +518,12 @@ export function command(
       command: name,
       ...(n === undefined && meta === undefined
         ? {}
-        : { meta: { ...(n === undefined ? {} : { leaseId: hex(n) }), ...(meta as object) } }),
+        : {
+            meta: {
+              ...(n === undefined ? {} : { leaseId: typeof n === "string" ? n : hex(n) }),
+              ...(meta as object),
+            },
+          }),
       ...rest,
     },
     options,
@@ -724,9 +739,24 @@ export function leaveOutOfNextListing(
   return { cut: () => cut };
 }
 
-export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
-  await rig.restart();
-  // why: the worker's redial delay doubles with each restart in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth restart can outrun.
+// why: the gateway closes the worker's socket as a network drop does; the worker redials only when its clock moves.
+export async function dropUplink(rig: Rig, member: Member): Promise<void> {
+  const view = await viewOf(rig, member.label);
+  expect(view?.id).toBeDefined();
+  await rig.uplinks.closeWorkerLink(view?.id as string);
+  await vi.waitFor(
+    async () => expect((await viewOf(rig, member.label))?.connection).toBe("disconnected"),
+    { timeout: 10_000 },
+  );
+}
+
+export async function untilConnected(rig: Rig, member: Member): Promise<void> {
+  await advance(rig, 2_000, 500);
+  await untilRead(rig, member);
+}
+
+// why: the worker's redial delay doubles with each drop in a row and carries jitter, so the clock moves on until the worker is back instead of by a sum that a fourth drop can outrun; a long clock jump drops the uplink as a missed ping does.
+export async function untilRedialed(rig: Rig, member: Member): Promise<void> {
   await vi.waitFor(
     async () => {
       const view = await viewOf(rig, member.label);
@@ -736,7 +766,33 @@ export async function restarted(rig: Rig, member: Member, leases: number): Promi
     { interval: 20, timeout: 30_000 },
   );
   await untilRead(rig, member);
+}
+
+export async function restarted(rig: Rig, member: Member, leases: number): Promise<void> {
+  await rig.restart();
+  await untilRedialed(rig, member);
   await expect.poll(async () => (await fleetLeases(rig)).length).toBe(leases);
+}
+
+// why: a worker restart keeps the leases its state holds, and agent-device forgets its own.
+export async function restartedWorker(
+  rig: Rig,
+  original: Member,
+  leaseIds: readonly string[] = [hex(1)],
+): Promise<Member> {
+  const stopped = await original.daemon;
+  await stopped.stop("test");
+  runningDaemons.splice(runningDaemons.indexOf(stopped), 1);
+  await vi.waitFor(async () =>
+    expect((await viewOf(rig, original.label))?.connection).toBe("disconnected"),
+  );
+  original.fake.restart();
+  const member = await rig.addWorker(original.spec, original);
+  await untilRead(rig, member);
+  await expect
+    .poll(async () => (await fleetLeases(rig)).map((lease) => lease.id))
+    .toEqual(leaseIds);
+  return member;
 }
 
 export function commandsReceived(member: Member): number {

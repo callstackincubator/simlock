@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
-import { type Config } from "./config.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { type Config } from "./config/index.js";
 import { Doctor, type DoctorFinding } from "./doctor.js";
-import { FakeDriver } from "./fake-driver.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { SerializedDecision } from "./domain/index.js";
 import { config, loadRegistry } from "./test-doctor.js";
 
 // why: pure logic with many cases: Doctor's drift, stall and finding classification, built

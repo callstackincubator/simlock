@@ -105,7 +105,8 @@ const STRICT_AREAS = [
   /^src\/leasing\//,
   /^src\/contract\//,
   /^src\/core\/cleanup\//,
-  /^src\/core\/(?:registry|serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|device-root|physical-enrollment|startup-converger)\.ts$/,
+  /^src\/drivers\/device-root\//,
+  /^src\/core\/(?:registry|domain\/serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|physical-enrollment|startup-converger)\.ts$/,
 ];
 // why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
 // implementer's stage is its mode, and a refactor is tagged as a build.
@@ -930,7 +931,8 @@ const SLOW_LANE_RULES = [
     reason:
       "Refused: the slow lane runs only through `scripts/slow-e2e.sh <test files>`, which holds " +
       "the machine-wide lock (delivery rule 16). Run the fast e2e lane with `pnpm test:e2e " +
-      "<files>`, and leave the slow lane to the hardware verifier.",
+      "<files>`, and leave the slow lane to the hardware verifier. The `run-slow-lane` skill " +
+      "holds the steps.",
   },
   {
     when: (words) =>
@@ -939,8 +941,9 @@ const SLOW_LANE_RULES = [
       SLOW_LANE_SCRIPTS.has(pnpmOperands(words.slice(1)).find((w) => w !== "run")),
     reason:
       "Refused: the slow lane runs only through `scripts/slow-e2e.sh <test files>`, which holds " +
-      "the machine-wide lock (delivery rule 16). Run it through the script, or report the " +
-      "lines that need it under `hardware`.",
+      "the machine-wide lock (delivery rule 16). Run it through the script (the " +
+      "`run-slow-lane` skill holds the steps), or report the lines that need it under " +
+      "`hardware`.",
   },
   {
     when: (words) => startsSlowLane(words) && !SLOW_LANE_AGENTS.has(input.agent_type ?? ""),

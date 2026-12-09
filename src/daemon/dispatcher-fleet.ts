@@ -1,21 +1,24 @@
 import { z } from "zod";
 
+import { inboxItems } from "../contract/inbox/index.js";
+import { waitingRequestSchema } from "../contract/index.js";
 import {
-  inboxItems,
-  OPERATIONS,
-  type OperationName,
-  waitingRequestSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
   workerViewFields,
-} from "../contract/index.js";
-import { DispatchError, type DispatchSession, type ErasedHandler } from "./dispatch.js";
+} from "../contract/worker-view/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
+import {
+  DispatchError,
+  type DispatchSession,
+  type ErasedHandler,
+  type SessionRelays,
+} from "../dispatch/index.js";
 import { requireTokens } from "./dispatcher-admin.js";
 import type { ComponentHandlers } from "./dispatcher-components.js";
 import type { LeaseHandlers } from "./dispatcher-leases.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import type { StatusHandlers } from "./dispatcher-status.js";
-import type { RelayConnection } from "./relay.js";
 
 export class FleetHandlers {
   /**
@@ -130,7 +133,7 @@ export class FleetHandlers {
     };
   };
 
-  #relays(session: DispatchSession): RelayConnection {
+  #relays(session: DispatchSession): SessionRelays {
     if (session.isGatewayUplink !== true) {
       throw new DispatchError("FORBIDDEN", "Only the gateway's own uplink session may relay");
     }

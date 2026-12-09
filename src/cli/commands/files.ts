@@ -8,18 +8,11 @@ import {
   withHelpHint,
 } from "../args.js";
 import { connectDaemonClient, checkedFarm } from "../connect.js";
-import {
-  ERROR_TABLE,
-  isSimlockError,
-  LEASE_FILE_NAME_PATTERN,
-  SimlockError,
-} from "../../contract/index.js";
-import {
-  TreeEntryError,
-  type HttpStreamAnswer,
-  type HttpStreamRequest,
-  type TimerHandle,
-} from "../../ports/index.js";
+import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/errors/index.js";
+import { LEASE_FILE_NAME_PATTERN } from "../../contract/operations/index.js";
+import type { HttpStreamAnswer, HttpStreamRequest } from "../../ports/http/index.js";
+import { TreeEntryError } from "../../ports/filesystem/index.js";
+import type { TimerHandle } from "../../ports/clock/index.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
 

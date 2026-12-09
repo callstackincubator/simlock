@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeTcpProbe } from "../../ports/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { AndroidPhysicalHandler } from "./physical-handler.js";
 import {
   sdk,

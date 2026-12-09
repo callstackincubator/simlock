@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type DeviceRequest, UnknownLeaseError } from "../core/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
 import {
   END_WAIT_MS,
   type Harness,
@@ -227,7 +228,7 @@ describe("lease-end participants (#469)", () => {
     [
       "nuke",
       (harness: Harness) => harness.engine.nuke(false),
-      { releasedLeaseIds: [], removedBaselines: [] },
+      { releasedLeaseIds: [], removedBaselines: [], deletedSeeds: [] },
     ],
     ["settle()", (harness: Harness) => harness.engine.settle(), undefined],
   ] as const)(

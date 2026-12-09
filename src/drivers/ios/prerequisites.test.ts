@@ -4,9 +4,11 @@ import {
   type ProcessResult,
   type ProcessRunner,
   ProcessSpawnError,
+} from "../../ports/process/index.js";
+import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/index.js";
+} from "../../ports/process/testing.js";
 import { iosPrerequisites } from "./prerequisites.js";
 
 function xcodebuild(args: readonly string[], result: ProcessResult): ScriptedProcessExpectation {

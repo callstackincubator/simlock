@@ -1,5 +1,8 @@
 import type { EventBus } from "../bus/index.js";
-import type { Clock, Filesystem, Logger, SystemStats } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
   buildCapacityFigures,
@@ -11,7 +14,7 @@ import {
 } from "./capacity/index.js";
 import { CleanupExecutor, type CleanupActionExecutor } from "./cleanup-executor.js";
 import type { ComponentInstaller } from "./component-installer.js";
-import type { Config } from "./config.js";
+import type { Config } from "./config/index.js";
 import type {
   CapacityReader,
   WarmKindForgetter,
@@ -29,8 +32,15 @@ import {
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
-import type { DeviceMode, Platform, TargetResolution, WaitingDemand } from "./domain.js";
-import type { DeviceRequest, Driver, DriverRejection, PrerequisiteCheck } from "./driver.js";
+import type {
+  DeviceMode,
+  Platform,
+  DeviceRequest,
+  Driver,
+  DriverRejection,
+  PrerequisiteCheck,
+} from "../driver-api/index.js";
+import type { TargetResolution, WaitingDemand } from "./domain/index.js";
 import { DriverCatalog, type ModelPreferences } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { type AcquisitionMaintenance, type LeaseMaintenance, NukeService } from "./nuke-service.js";
@@ -39,14 +49,14 @@ import { PhysicalEnrollment } from "./physical-enrollment.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { StartupConverger } from "./startup-converger.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { readStartup, type StartupRead } from "./startup-read.js";
 import { BaselineService } from "./baselines.js";
 import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
 import { WarmPool } from "./warm-pool/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type CoreConfig = DoctorConfig &
   Pick<Config, "capacity" | "devices" | "diskPressure" | "health" | "idle">;
@@ -70,6 +80,8 @@ interface CoreOptions {
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
   readonly driverRejections?: readonly DriverRejection[] | undefined;
+  /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
+  readonly refusedDrivers?: readonly Driver[] | undefined;
   readonly eventBus: EventBus;
   /** why: the seed settler reads free disk, as the reaper does (ADR 0090 §2). */
   readonly filesystem: Pick<Filesystem, "diskFree">;
@@ -390,6 +402,7 @@ export function createCore(options: CoreOptions): Core {
     baselines: { removeAll: (platform) => baselines.removeAll(platform) },
     devices: deviceLifecycle,
     drivers: options.drivers,
+    ...(options.refusedDrivers === undefined ? {} : { refusedDrivers: options.refusedDrivers }),
     leases: leaseMaintenance.leases,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     registry,
@@ -452,6 +465,23 @@ export function createCore(options: CoreOptions): Core {
     },
     quarantineRestore: { restore: (include) => quarantine.restore(include) },
     registry,
+    unsandboxedDeletion: {
+      // why: a failed shutdown or delete must not stop the daemon from starting; the next start finds the device unsandboxed again (ADR 0103 §3).
+      deleteUnsandboxed: async (device) => {
+        try {
+          const stopped = await deviceLifecycle.shutdown(device, "unsandboxed", "cleanup");
+          if (stopped !== undefined) {
+            await deviceLifecycle.destroy(stopped, "unsandboxed", "cleanup");
+          }
+        } catch (error: unknown) {
+          options.logger?.warn("Could not delete an unsandboxed device at start", {
+            deviceId: device.id,
+            error: stableError(error),
+            platform: device.spec.platform,
+          });
+        }
+      },
+    },
     spentDeviceDeletion: {
       // why: A failed delete must not stop the daemon from starting: the device stays `shutdown`
       // and ungrantable, and the next start (or the idle delete rule) tries again.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   heartbeat,
   advance,
@@ -204,7 +204,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     const released = await envelopeOf(await release(rig, 1));
 
-    expect(released.result).toMatchObject({ ok: true, released: true });
+    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
     expect(heldAtDaemonRelease).toEqual([hex(1)]);
     expect(await leases(rig)).toEqual([]);
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
@@ -214,7 +214,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await expect.poll(async () => leases(rig)).toEqual([]);
     const afterClose = await envelopeOf(await release(rig, 2));
 
-    expect(afterClose.result).toMatchObject({ ok: true, released: false });
+    expect(afterClose.result).toMatchObject({ data: { released: false }, ok: true });
     expect(heldAtDaemonRelease).toEqual([]);
     expect(await leases(rig)).toEqual([]);
     await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);
@@ -238,8 +238,8 @@ describe("the agent-device front, through the whole worker daemon", () => {
         ok: true,
       });
       expect((await envelopeOf(await release(rig, 1))).result).toMatchObject({
+        data: { released: true },
         ok: true,
-        released: true,
       });
       expect(await leases(rig)).toEqual([]);
       await expect.poll(async () => liveStates(rig)).toEqual(["ready"]);

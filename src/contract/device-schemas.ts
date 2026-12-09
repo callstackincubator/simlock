@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { slimFeatureNameSchema } from "./slim-features/index.js";
 
 import {
   CONTROL_CHARACTERS,
@@ -46,6 +47,8 @@ export const exceptCategoriesSchema = z
   .array(z.string().regex(EXCEPT_NAME_PATTERN))
   .min(1)
   .max(EXCEPT_MAX_NAMES);
+
+const needsSchema = z.array(slimFeatureNameSchema).min(1).max(32);
 
 export const physicalClassSchema = z.enum(["phone", "tablet"]);
 
@@ -239,6 +242,7 @@ export const deviceRecordSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     leaseIdentity: leaseIdentitySchema.optional(),
     transitionAgeMs: z.number().optional(),
@@ -262,6 +266,7 @@ export const statusDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
     driverDeviceId: z.string().optional(),
     servesDefaultMode: z.boolean(),
@@ -302,6 +307,7 @@ export const grantedDeviceSchema = z
     physical: z.boolean(),
     mode: deviceModeSchema.optional(),
     except: exceptCategoriesSchema.optional(),
+    needs: needsSchema.optional(),
     class: physicalClassSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, false));

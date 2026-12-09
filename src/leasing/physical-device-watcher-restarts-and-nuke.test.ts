@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type PhysicalDevice } from "../core/index.js";
+import { type PhysicalDevice } from "../driver-api/index.js";
 import {
   type Harness,
   absentHarness,
@@ -25,6 +25,7 @@ import {
   tick,
   watcherOf,
 } from "./test-physical-device-watcher.js";
+import { businessEvent } from "../test-support/events.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -113,10 +114,15 @@ describe("PhysicalDeviceWatcher around restarts and doctor", () => {
     const harness = await reopen(first, () => undefined);
     back(harness, "UDID-A");
     await harness.engine.convergeRunningCapacity();
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: device.id, duration: 0, strategy: "uninstall" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.reclaimed", {
+        deviceId: device.id,
+        duration: 0,
+        strategy: "uninstall",
+      }),
+    );
     startWatcher(harness);
     await tick(harness);
     expect(readsOf(harness.driver)).toEqual([["UDID-A"]]);

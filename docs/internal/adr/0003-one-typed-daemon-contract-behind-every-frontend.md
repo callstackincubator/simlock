@@ -1,6 +1,6 @@
 # 0003. One typed daemon contract behind every frontend
 
-- **Status:** Accepted
+- **Status:** Accepted; §3 and §5 narrowed by [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md)
 - **Date:** 2026-09-03
 - **Issue:** [#71](https://github.com/callstackincubator/simlock/issues/71)
   (part of [#70](https://github.com/callstackincubator/simlock/issues/70))
@@ -72,8 +72,8 @@ keeps private types out of the public package surface.
 Request handling leaves `DaemonServer`. A transport-independent dispatcher
 takes an operation name, a raw input, and a session, and in order: parses
 the input, rejects a session whose role is below the operation's role with
-`FORBIDDEN`, runs the `authorize` hook, parks on startup readiness, calls the
-handler, parses the output. Handlers never see a role check or a raw payload.
+`FORBIDDEN`, runs the `authorize` hook, parks on startup readiness, checks again that a
+scoped session's lease is live, calls the handler, parses the output. Handlers never see a role check or a raw payload.
 
 The socket server becomes framing plus session lifecycle. The HTTP app
 becomes routing plus a bearer-token-to-session adapter and calls the same

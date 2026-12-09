@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { tokenIdentity } from "../auth/testing.js";
 import { WorkerView } from "../modules/index.js";
 import { fakeGatewayContext } from "../modules/testing.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./index.js";
 import {
   phoneSerial,
   setUpWithPhone,
@@ -27,6 +27,8 @@ import {
   forwarded,
   refused,
 } from "./test-support.js";
+import { classifyError } from "../daemon/error-code.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { bothDrivers, commandsReceived, flagsOf } from "./test-edge-request-rules.js";
 
 // why: the decomposed front's gateway adoption is exercised at its HTTP mount with a fake fleet view.
@@ -369,10 +371,12 @@ describe("the agent-device front's request rules", () => {
         },
       ],
     } as never);
-    const handle = module.mount!({
-      dispatch: (() =>
-        Promise.resolve({ leases: [{ id: leaseId, ttlDeadline: 121_000 }] })) as never,
-    });
+    const handle = module.mount!(
+      moduleMountDeps(
+        (() => Promise.resolve({ leases: [{ id: leaseId, ttlDeadline: 121_000 }] })) as never,
+        classifyError,
+      ),
+    );
     const adopted = await envelopeOf(
       await handle(
         new Request("http://simlock.test/v1/agent-device/rpc", {

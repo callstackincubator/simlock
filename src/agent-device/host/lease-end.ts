@@ -1,5 +1,5 @@
 import type { EndedLease, LeaseEndParticipant } from "../../leasing/index.js";
-import type { Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 import { readReleaseScope, type ReleaseScope } from "../shared/release-scope.js";
 import {
   classifyCall,
@@ -8,8 +8,10 @@ import {
   leaseIdOf,
   readReply,
   readRpcBody,
+  type RpcRead,
   replyData,
 } from "../shared/rpc.js";
+import type { AttachedLeases } from "./attached-lease.js";
 import type { AgentDeviceUpstream } from "./upstream.js";
 
 // why: the ids of ended leases are remembered so a late reply writes nothing; the cap keeps that memory bounded.
@@ -20,6 +22,13 @@ const MAX_SESSION_NAMES = 64;
 const FOLDER_PART = /^[A-Za-z0-9._-]+$/;
 // why: agent-device writes each character of a tenant or `--session` name outside this set as `_` in its folder name, so the folder is found by the same rewrite, and no separator survives it.
 const UNSAFE_FOLDER_CHARACTER = /[^A-Za-z0-9._-]/g;
+
+// why: agent-device logs a lease call under the `session` it was sent, outside any tenant, so every lease call is sent this one and its folder is the lease's tenant's.
+const LEASE_SESSION = "lease";
+
+function leaseCallSession(tenantId: string): string {
+  return `${tenantId}:${LEASE_SESSION}`;
+}
 
 interface Served {
   readonly tenantId: string;
@@ -49,7 +58,7 @@ export class ReleaseScopeRecord {
     if (served === undefined) return [];
     return [
       ...(FOLDER_PART.test(leaseId) ? [leaseId] : []),
-      ...[leaseId, ...served.sessions].map((name) =>
+      ...[leaseId, LEASE_SESSION, ...served.sessions].map((name) =>
         `${served.tenantId}_${name}`.replace(UNSAFE_FOLDER_CHARACTER, "_"),
       ),
     ];
@@ -59,7 +68,6 @@ export class ReleaseScopeRecord {
     return this.#scopes.get(leaseId);
   }
 
-  // fallow-ignore-next-line unused-class-member -- called by the participant in this file.
   allocating(leaseId: string): Promise<ReleaseScope | undefined> | undefined {
     return this.#allocating.get(leaseId);
   }
@@ -139,8 +147,8 @@ export function recordingFetch(
   record: ReleaseScopeRecord,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
-    const named = await nameCall(request);
-    const reply = upstream.fetch(request);
+    const { named, forwarded } = await nameCall(request);
+    const reply = upstream.fetch(forwarded);
     if (named?.tenantId !== undefined) {
       record.serve(named.leaseId, named.tenantId, named.session);
     }
@@ -157,23 +165,56 @@ interface NamedCall {
   readonly session: string | undefined;
 }
 
-async function nameCall(request: Request): Promise<NamedCall | undefined> {
+interface NamedRequest {
+  readonly named: NamedCall | undefined;
+  readonly forwarded: Request;
+}
+
+async function nameCall(request: Request): Promise<NamedRequest> {
+  const unnamed = { forwarded: request, named: undefined };
   if (request.method !== "POST" || !new URL(request.url).pathname.endsWith("/rpc")) {
-    return undefined;
+    return unnamed;
   }
   const read = await readRpcBody(request.clone());
-  if (read.kind !== "request") return undefined;
+  if (read.kind !== "request") return unnamed;
   const kind = classifyCall(read.method, read.params);
-  const leaseId = leaseIdOf(read.params["leaseId"]) ?? commandLeaseId(read.params);
-  if (leaseId === undefined) return undefined;
   const tenantId = read.params["tenantId"];
-  const session = read.params["session"];
+  const forwarded = leaseCallRequest(request, read, kind);
+  const leaseId = leaseIdOf(read.params["leaseId"]) ?? commandLeaseId(read.params);
+  if (leaseId === undefined) return { forwarded, named: undefined };
   return {
-    kind,
-    leaseId,
-    session: kind === "command" && typeof session === "string" ? session : undefined,
-    tenantId: typeof tenantId === "string" ? tenantId : undefined,
+    forwarded,
+    named: {
+      kind,
+      leaseId,
+      session: commandSession(kind, read.params["session"]),
+      tenantId: typeof tenantId === "string" ? tenantId : undefined,
+    },
   };
+}
+
+function commandSession(kind: CallClass, session: unknown): string | undefined {
+  return kind === "command" && typeof session === "string" ? session : undefined;
+}
+
+function leaseCallRequest(
+  request: Request,
+  read: Extract<RpcRead, { kind: "request" }>,
+  kind: CallClass,
+): Request {
+  const tenantId = read.params["tenantId"];
+  if (typeof tenantId !== "string") return request;
+  if (kind !== "allocate" && kind !== "heartbeat" && kind !== "release") return request;
+  const session = leaseCallSession(tenantId);
+  const { body, params } = read;
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    body: JSON.stringify({ ...body, params: { ...params, session } }),
+    headers,
+    method: request.method,
+    signal: request.signal,
+  });
 }
 
 const ABORTED = Symbol("aborted");
@@ -210,26 +251,38 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
     readonly upstream: AgentDeviceUpstream,
     readonly record: ReleaseScopeRecord,
     readonly folders: SessionFolders,
+    // why: a handed-over lease's agent-device lease is the attach's, so its end is the attach's too.
+    readonly attached?: AttachedLeases,
   ) {}
 
   async leaseEnded(ended: EndedLease, signal: AbortSignal): Promise<void> {
     const { leaseId } = ended;
     this.record.own(leaseId);
+    const attached = this.attached?.end(ended, signal);
     try {
       await this.#end(leaseId, signal);
     } finally {
       try {
-        await this.#removeFolders(leaseId);
+        await this.#removeFolders(leaseId, await attached);
       } finally {
         this.record.drop(leaseId);
       }
     }
   }
 
-  async #removeFolders(leaseId: string): Promise<void> {
+  // why: every folder of an attached lease starts with its tenant, and no folder of another lease does (X36); the owner's folders are named by the record.
+  async #removeFolders(leaseId: string, attachedTenant: string | undefined): Promise<void> {
     const { directory, filesystem } = this.folders;
+    const attached =
+      attachedTenant === undefined
+        ? []
+        : (await readNames(filesystem, directory)).filter((name) =>
+            name.startsWith(`${attachedTenant}_`),
+          );
     await Promise.all(
-      this.record.folderNames(leaseId).map((name) => filesystem.rm(`${directory}/${name}`)),
+      [...this.record.folderNames(leaseId), ...attached].map((name) =>
+        filesystem.rm(`${directory}/${name}`),
+      ),
     );
   }
 
@@ -253,32 +306,20 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
   }
 
   async #release(leaseId: string, scope: ReleaseScope, signal: AbortSignal): Promise<void> {
-    const current = this.upstream.current();
-    if (current.state !== "running") return;
-    let text: string;
+    let text: string | undefined;
     try {
-      const response = await this.upstream.fetch(
-        new Request(`${current.baseUrl}/rpc`, {
-          body: JSON.stringify({
-            id: "simlock-lease-end",
-            jsonrpc: "2.0",
-            method: "agent_device.lease.release",
-            params: { ...scope, leaseId },
-          }),
-          headers: {
-            authorization: `Bearer ${current.token}`,
-            "content-type": "application/json",
-            "x-agent-device-tenant": scope.tenantId,
-          },
-          method: "POST",
-          signal,
-        }),
+      text = await sendRpc(
+        this.upstream,
+        "agent_device.lease.release",
+        { ...scope, leaseId, session: leaseCallSession(scope.tenantId) },
+        scope.tenantId,
+        signal,
       );
-      text = await response.text();
     } catch (error) {
       if (signal.aborted) return;
       throw error;
     }
+    if (text === undefined) return;
     const reading = readReply(text);
     if (reading.kind === "success") return;
     throw new Error(
@@ -286,5 +327,40 @@ export class AgentDeviceLeaseEnd implements LeaseEndParticipant {
         ? `agent-device refused the lease release: ${reading.code ?? "no code"}`
         : "agent-device did not answer the lease release",
     );
+  }
+}
+
+// why: a call simlock makes to agent-device itself, with the daemon's own token and the tenant of the lease it is about, bypassing the proxy.
+export async function sendRpc(
+  upstream: AgentDeviceUpstream,
+  method: string,
+  params: Record<string, unknown>,
+  tenant: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const current = upstream.current();
+  if (current.state !== "running") return undefined;
+  const response = await upstream.fetch(
+    new Request(`${current.baseUrl}/rpc`, {
+      body: JSON.stringify({ id: "simlock-lease-end", jsonrpc: "2.0", method, params }),
+      headers: {
+        authorization: `Bearer ${current.token}`,
+        "content-type": "application/json",
+        "x-agent-device-tenant": tenant,
+      },
+      method: "POST",
+      signal,
+    }),
+  );
+  return response.text();
+}
+
+// why: a `sessions` folder agent-device never made is nothing to remove, and any other failure to read it fails the end as a failure to remove does.
+async function readNames(filesystem: Filesystem, directory: string): Promise<string[]> {
+  try {
+    return await filesystem.readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }

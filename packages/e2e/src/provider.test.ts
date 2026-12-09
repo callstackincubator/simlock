@@ -850,7 +850,11 @@ async function checkSpelling(
 
   let withCredentials: unknown;
   const asked = request();
-  await provider(farm().load, {
+  // why: the log carries the lease id; a fixed hex id cannot spell the "!x9z" secret checked below.
+  const everyHexDigit = farm({
+    allocate: (options) => grant(options, { leaseId: "0123456789abcdef0123456789abcdef" }),
+  });
+  await provider(everyHexDigit.load, {
     url: spelled(scheme, user, password, closedUrl.slice("http://".length)),
     setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
       try {
@@ -870,7 +874,7 @@ async function checkSpelling(
     password,
     decodeURIComponent(password),
     encodeURIComponent(password),
-    ...(user === "admin" ? ["123"] : []),
+    ...(user === "admin" ? ["!x9z"] : []),
   ]) {
     if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
   }
@@ -1133,7 +1137,7 @@ describe("createProvider acquire runs setup", () => {
       ["http:/", "user", "hunter2"],
       ["http:///", "user", "hunter2"],
       ["http:\\\\", "user", "hunter2"],
-      ["http://", "admin", "admin123"],
+      ["http://", "admin", "admin!x9z"],
       ["ht\ttp://", "user", "hun\tter2"],
     ];
     for (const spelling of spellings) await checkSpelling(spelling, url);

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ComponentInstallProgress } from "../core/index.js";
-import { FakeClock, ScriptedProcessRunner } from "../ports/index.js";
+import type { ComponentInstallProgress } from "../driver-api/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { runInstallerProcess } from "./installer-process.js";
 
 const command = "installer";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { NoCapacityError } from "./index.js";
+import { NoCapacityError } from "./errors/index.js";
 import {
   END_WAIT_MS,
   TestParticipant,

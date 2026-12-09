@@ -1,14 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
-import {
-  FakeNpmCli,
-  FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
-  type NpmOutcome,
-} from "../ports/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
+import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
 import { createDaemonProbe } from "../updater/index.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import {

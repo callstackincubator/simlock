@@ -6,7 +6,7 @@ const LEASES: readonly StaleKey[] = [["leases"], ["workers"], ["lease"], ["inbox
 const REQUESTS: readonly StaleKey[] = [["lease-requests"], ["inbox"]];
 const WORKERS: readonly StaleKey[] = [["workers"], ["inbox"]];
 const BASELINES: readonly StaleKey[] = [["baselines"]];
-const SETTINGS: readonly StaleKey[] = [["settings"]];
+const SETTINGS: readonly StaleKey[] = [["settings"], ["config"]];
 const NONE: readonly StaleKey[] = [];
 
 function hasLeaseId(payload: unknown): boolean {

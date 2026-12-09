@@ -1,7 +1,7 @@
 import { LEASE_ID_PATTERN, type Platform } from "../contract/index.js";
 import type { HeldLease } from "../leasing/index.js";
-import type { Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 
 /**
  * why: `FleetLeaseIndex`: the gateway's own record of which leases *it* issued (ADR 0005 §14, §16,

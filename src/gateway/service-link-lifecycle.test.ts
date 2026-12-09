@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
+import { createLink, type LinkOptions } from "../link/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { REJECTION_COALESCE_WINDOW_MS } from "./service.js";
 import {
@@ -337,6 +338,35 @@ describe("GatewayService", () => {
     expect(workerEnd.closed).toBe(false);
     await workerEnd.write(chunk);
     await vi.waitFor(() => expect(workerEnd.closed).toBe(true));
+
+    await harness.service.stop();
+  });
+
+  it("opens a worker's uplink through the host's uplink session: a link at the gateway end, then a client with the 8 MiB reply cap", async () => {
+    const worker = new ScriptedWorkerClient();
+    const linked: LinkOptions["end"][] = [];
+    const opened: Array<{ principal: string; maxLineChars: number }> = [];
+    const harness = fleet({
+      uplinkSession: {
+        link: (transport, options) => {
+          linked.push(options.end);
+          return createLink(transport, options);
+        },
+        client: async ({ principal, maxLineChars }) => {
+          opened.push({ maxLineChars, principal });
+          return worker.asClient();
+        },
+      },
+    });
+    await harness.service.start();
+
+    await harness.join("wrk_1", worker);
+
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected"),
+    );
+    expect(linked).toEqual(["gateway"]);
+    expect(opened).toEqual([{ maxLineChars: REPLY_LINE_CAP, principal: "gw:instance-1" }]);
 
     await harness.service.stop();
   });

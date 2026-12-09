@@ -1,5 +1,5 @@
 import { slackFormat } from "./slack/index.js";
-import type { AlertFormatName } from "../../core/index.js";
+import type { AlertFormatName } from "../../core/config/index.js";
 import { genericFormat } from "./generic/index.js";
 import type { AlertFormatDefinition } from "./types.js";
 

@@ -1,1 +1,1 @@
-export { inputModule } from "./definition.js";
+export { inputModule } from "./module.js";

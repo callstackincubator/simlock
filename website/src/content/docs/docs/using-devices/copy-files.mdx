@@ -62,6 +62,10 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 A `simlock simctl` or `simlock adb` that fails after naming a path that exists on your machine prints a `notice` on stderr with the `simlock files put` command to run. It names the folder the same way: upload it with `simlock files put`.
 
+## On a sandboxed iOS worker
+
+When the worker runs with `ios.sandbox.enabled`, the simulator can read your lease's folder and nothing else of the worker. `simlock simctl install` and `simlock simctl addmedia` read the files you uploaded there, once the sandbox has opened the folder to the simulator. A path outside the folder is refused by the sandbox, and a folder the sandbox does not open within 2 seconds fails the command with `PASSTHROUGH_REFUSED`: run it again.
+
 ## Over HTTP
 
 The same calls, with raw bytes in the body. They work on a worker and on a gateway, which relays each one to the lease's worker.

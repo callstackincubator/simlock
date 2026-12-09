@@ -3,26 +3,21 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import type { EventBus } from "../bus/index.js";
-import {
-  isNewerVersion,
-  updateFailureSchema,
-  type UpdateFailure,
-  type UpdateState,
-} from "../contract/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
+import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Settings } from "./settings.js";
-import {
-  isMissingPathError,
-  type Clock,
-  type DaemonRole,
-  type Filesystem,
-  type LaunchedUpdater,
-  type NpmCli,
-  type UpdaterLauncher,
-} from "../ports/index.js";
-import { errorMessage } from "../shared/index.js";
+import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type {
+  DaemonRole,
+  LaunchedUpdater,
+  NpmCli,
+  UpdaterLauncher,
+} from "../ports/service/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;

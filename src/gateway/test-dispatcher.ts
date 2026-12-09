@@ -1,24 +1,27 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/index.js";
+import type { AlertDestination } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink, type WebhookPoster } from "../ports/index.js";
-import { FakeWebhookPoster } from "../ports/testing.js";
-import type { TokenOperations } from "../auth/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import type { WebhookPoster } from "../ports/http/index.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
+import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
+import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const gatewayConfig = testConfig(
   {
@@ -34,7 +37,7 @@ class FakeTokens implements TokenOperations {
   readonly created: string[] = [];
   readonly revoked: string[] = [];
 
-  async create(role: "agent" | "operator" | "worker", label?: string) {
+  async create(role: "agent" | "operator" | "worker", label?: string, expiresInMs?: number) {
     this.created.push(role);
     return {
       record: {
@@ -43,6 +46,7 @@ class FakeTokens implements TokenOperations {
         id: "tok_1",
         role,
         ...(label === undefined ? {} : { label }),
+        ...(expiresInMs === undefined ? {} : { expiresAt: 1 + expiresInMs }),
       },
       secret: "slk_secret",
     };
@@ -68,6 +72,35 @@ class FakeTokens implements TokenOperations {
     this.revoked.push(id);
     return id === "tok_1";
   }
+}
+
+class FakeHandovers implements HandoverOperations {
+  readonly records: HandoverRecord[] = [];
+
+  async create(lease: { leaseId: string; grantedAt: number; ownerId: string }) {
+    const record: HandoverRecord = {
+      id: `hov_${String(this.records.length + 1)}`,
+      hash: "unused",
+      leaseId: lease.leaseId,
+      leaseGrantedAt: lease.grantedAt,
+      ownerId: lease.ownerId,
+      createdAt: 1_000,
+    };
+    this.records.push(record);
+    return { record, secret: `slk_handover_${String(this.records.length)}` };
+  }
+
+  async verify(): Promise<undefined> {
+    return undefined;
+  }
+
+  async list(): Promise<HandoverRecord[]> {
+    return this.records;
+  }
+
+  async remove(): Promise<void> {}
+
+  async removeForOwner(): Promise<void> {}
 }
 
 export const GATEWAY_REQUESTER_PREFIX = "gw:instance-1:";
@@ -150,6 +183,7 @@ export function harness(
     retentionMs: 24 * 60 * 60_000,
   });
   const tokens = new FakeTokens(options.tokenRecords);
+  const handovers = new FakeHandovers();
   const closedUplinkTokens: string[] = [];
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
@@ -213,7 +247,8 @@ export function harness(
     errorCode: (error) => (error instanceof DispatchError ? error.code : undefined),
     logger: new JsonLinesLogger({ clock, module: "gateway", sink: logSink }),
     ...(alerts === undefined ? {} : { testDestination: (name) => alerts.test(name) }),
-    ...(options.withoutTokens === true ? {} : { tokens }),
+    ...(options.withoutTokens === true ? {} : { handovers, tokens }),
+    liveLeases: indexLiveLeases(leaseIndex, clock, clock.now(), 60_000),
     workers,
   });
   return {
@@ -226,6 +261,7 @@ export function harness(
     directory,
     dispatcher,
     eventBus,
+    handovers,
     leaseIndex,
     tokens,
     update,

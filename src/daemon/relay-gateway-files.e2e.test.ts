@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { LeaseFilesLimits } from "../lease-files/index.js";
 import { TYPE } from "../link/testing.js";
 import { tarOf } from "../test-support/tar.js";
-import { NodeFilesystem } from "../ports/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
 import type { StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
@@ -308,6 +308,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(channelsOpened()).toBe(opened);
   }, 120_000);
 
+  // why: one rig runs a folder put, two refusals and a worker stop, and the stop is polled until the gateway answers WORKER_UNREACHABLE.
   it("through a gateway, the put of a folder reaches the lease's worker, which stores the tar's tree under the name", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: MIB, silenceMs: 330_000 });
     const { call, worker } = rig;

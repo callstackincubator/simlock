@@ -1,7 +1,6 @@
-import { type Clock, CryptoIdGenerator, type IdGenerator } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { byTimeThenSeq } from "./order.js";
-
-export const LEASE_FAILURE_MESSAGE_MAX_LENGTH = 2_048;
 
 export interface CapacityFiguresPayload {
   readonly running: number;
@@ -37,17 +36,21 @@ export interface EventMap {
   "lease.released": {
     readonly leaseId: string;
     readonly deviceId: string;
-    readonly reason: "explicit" | "killed" | "device-lost";
+    readonly reason: "explicit" | "killed" | "device-lost" | "idle";
     /** why: ADR 0003 §8: the released lease's owner, so a `lease-lost` push can be routed to every
      * live connection whose principal owns it -- the registry no longer has the lease to look
      * this up from by the time this event fires (`beginRelease` already removed it), so it
      * travels on the event instead. */
     readonly ownerId: string;
+    /** why: ADR 0098 §3: with the lease id it names this one lease, so a push never reaches a handover session of an earlier lease that held the same id. Optional: events stored before this field existed lack it. */
+    readonly grantedAt?: number;
   };
   "lease.expired": {
     readonly leaseId: string;
     readonly deviceId: string;
     readonly ownerId: string;
+    /** why: ADR 0098 §3: see `lease.released`. */
+    readonly grantedAt?: number;
   };
   "lease.rejected": {
     readonly requestId: string;
@@ -422,6 +425,11 @@ export interface EventMap {
     readonly platform: string;
     readonly root: string;
     readonly reason: string;
+  };
+  "driver.sandbox-rejected": {
+    readonly platform: "ios";
+    readonly reason: string;
+    readonly detail: string;
   };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
 }

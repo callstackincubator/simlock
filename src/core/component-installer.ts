@@ -1,31 +1,27 @@
 import type { EventBus } from "../bus/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  type Logger,
-  NoopLogger,
-  type TimerHandle,
-} from "../ports/index.js";
-import type { DeviceSpec, Platform } from "./domain.js";
-import {
-  ComponentBusyError,
+  type DeviceSpec,
+  type Platform,
   ComponentInUseError,
   type ComponentInstallProgress,
   type ComponentInstallResult,
-  ComponentInstallTimeoutError,
   ComponentNotOwnedError,
   type ComponentReceipt,
   type ComponentRemoval,
   type DiskSpaceGuard,
   type Driver,
   type DriverComponent,
-  RuntimeMissingError,
   sameReceipt,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 
 export type ComponentInstallerProgress =
   | ComponentInstallProgress
@@ -106,14 +102,6 @@ export interface ComponentRemoveOutcome {
   readonly residue?: string;
 }
 
-export class ComponentBeingRemovedError extends RuntimeMissingError {
-  constructor(platform: Platform, version: string) {
-    super(platform, version);
-    this.message = `${platform} ${version} is being removed; no new device is created on it`;
-    this.name = "ComponentBeingRemovedError";
-  }
-}
-
 interface Removal {
   readonly abort: AbortController;
   readonly version: string;
@@ -121,13 +109,6 @@ interface Removal {
 }
 
 const MAX_LISTED_INSTALLS = 16;
-
-export class ComponentInstallerClosedError extends Error {
-  constructor(operation: "install" | "removal" = "install") {
-    super(`The daemon is stopping; the component ${operation} was ended`);
-    this.name = "ComponentInstallerClosedError";
-  }
-}
 
 /**
  * why: Where one install is. `waiting`: behind another install on its platform. `front`: at the head

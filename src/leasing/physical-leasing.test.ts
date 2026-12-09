@@ -1,22 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
+import { type DeviceRequest, UnknownModelError, type PhysicalDevice } from "../driver-api/index.js";
+import { type LeaseGrant, type LeaseProgress } from "../core/domain/index.js";
+import { NoDriverError } from "../core/errors/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
-  type DeviceRequest,
-  type LeaseGrant,
-  type LeaseProgress,
-  NoDriverError,
-  type MaxPerRequester,
-  type PhysicalDevice,
-  UnknownModelError,
-} from "../core/index.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "../core/testing.js";
+  loadTestRegistry,
+  testComponentWiring,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
+} from "../core/testing.js";
 import { EventBus, type EventMap } from "../bus/index.js";
-import { FakeClock, FakeSystemStats } from "../ports/index.js";
-import {
-  NoCapacityError,
-  PhysicalCapabilityMissingError,
-} from "./lease-acquisition-coordinator.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { NoCapacityError, PhysicalCapabilityMissingError } from "./errors/index.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
-import { QueueTimeoutError, RequestCancelledError } from "./wait-queue.js";
+import { QueueTimeoutError, RequestCancelledError } from "./errors/index.js";
+import { businessEvent } from "../test-support/events.js";
 
 const gibibyte = 1024 ** 3;
 
@@ -32,59 +33,31 @@ const virtualRequest = {
   platform: "ios",
 } as const satisfies DeviceRequest;
 
-function config(leaseOverrides: object = {}): TestEngineConfig {
+function config(leaseOverrides: object = {}, warmPoolEnabled = false): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: 10_000 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 3_600_000,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
       ...leaseOverrides,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 2,
-        },
-        ramBudget: {
-          androidBytesPerDevice: 4 * gibibyte,
-          iosBytesPerDevice: gibibyte,
-        },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
     warmPool: {
-      enabled: false,
+      ...base.warmPool,
+      enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
     },
   };
 }
@@ -92,6 +65,7 @@ function config(leaseOverrides: object = {}): TestEngineConfig {
 async function createHarness(
   options: {
     readonly reclaimEstimateMs?: number;
+    readonly warmPoolEnabled?: boolean;
     readonly lease?: { readonly maxPerRequester?: MaxPerRequester };
   } = {},
 ) {
@@ -120,7 +94,7 @@ async function createHarness(
   const engine = createTestEngine({
     ...wiring,
     clock,
-    config: config(options.lease),
+    config: config(options.lease, options.warmPoolEnabled),
     drivers: [driver],
     eventBus: bus,
     idGenerator: { generate: () => `request-${nextId++}` },
@@ -179,10 +153,11 @@ async function startReclaiming(harness: Harness, device: PhysicalDevice): Promis
 }
 
 async function finishReclaim(harness: Harness, device: PhysicalDevice): Promise<void> {
-  await harness.registry.transitionDevice(device.id, "ready", {
-    event: "device.reclaimed",
-    payload: { deviceId: device.id, duration: 0, strategy: "uninstall" },
-  });
+  await harness.registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "uninstall" }),
+  );
 }
 
 function asking(requesterId: string, extra: object = {}) {
@@ -1027,8 +1002,8 @@ function holdDecisions(harness: Harness): () => Promise<void> {
 }
 
 describe("createLeasing: waking the queue", () => {
-  it("drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
-    const harness = await createHarness({ reclaimEstimateMs: 34_000 });
+  it("with the pool on drives only the virtual head, and not a virtual waiter behind it, when the queue is woken", async () => {
+    const harness = await createHarness({ reclaimEstimateMs: 34_000, warmPoolEnabled: true });
     await harness.engine.request(virtualRequest, asking("holder"));
     const holding = harness.registry.snapshot.devices[0];
     if (holding === undefined) throw new Error("no device");

@@ -1,6 +1,6 @@
 import type { Identity } from "../auth/index.js";
 import { withCallersLeaseId } from "./callers-lease-id.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { MAX_FILE_BYTES } from "../lease-files/index.js";
 import type { HttpLeaseFiles } from "../http/app.js";
 

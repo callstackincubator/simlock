@@ -5,11 +5,13 @@ import {
   type DeviceInputFactory,
   type InputMessage,
   type InputScreenConfig,
-  type PhysicalDriverDevice,
-  ScreenUnavailableError,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
-import type { Clock, Logger, ProcessHandle, TcpStream } from "../../../ports/index.js";
+} from "../../../driver-api/io/input/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/screen/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { Logger } from "../../../ports/logging/index.js";
+import type { ProcessHandle } from "../../../ports/process/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import {
   type ChunkReader,
   CLOSE_DEADLINE_MS,
@@ -33,7 +35,7 @@ import {
 } from "./keycodes.js";
 import { keycodePacket, scrollPacket, touchPacket } from "./packets.js";
 import { readScreenSize, type ScreenSize } from "./display-size.js";
-import { errorMessage } from "../../../shared/index.js";
+import { errorMessage } from "../../../shared/error-message/index.js";
 
 const BUTTON_KEYCODES = {
   app_switcher: KEYCODE_APP_SWITCH,

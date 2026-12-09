@@ -6,9 +6,13 @@ Does: turns a credential into an identity. The token store, the per-start admin 
 
 Strategies (ADR 0033):
 
-- `authenticateRequest` asks the enabled strategies in registry order (`strategies/index.ts`): `token`, then `proxy`, so a good `slk_` token wins. The first answer other than `not-mine` ends the list, and the refusal's message and details come from the strategy.
+- `authenticateRequest` asks the enabled strategies in registry order (`strategies/index.ts`): `handover`, `token`, then `proxy`, so a good `slk_` token wins. The first answer other than `not-mine` ends the list, and the refusal's message and details come from the strategy.
 - `not-mine` means the strategy's credential is absent. It is not a refusal: the next strategy is asked.
 - `strategies/conformance.test.ts` runs every registered strategy: `not-mine` without its credential, `via` equal to its name.
+
+The handover strategy (ADR 0098):
+
+- An owner whose id starts `tok_` is checked: a missing or expired token refuses it, and the owner's `expiresAt` is the identity's. `tokens.revoke` deletes the owner's rows.
 
 The proxy strategy:
 
@@ -24,6 +28,7 @@ The proxy strategy:
 
 Tokens and the uplink:
 
+- A token made with an expiry is refused as expired from `expiresAt` on (`isExpired`, `tokens.ts`), with its own 401 message; the row stays listed until revoked. An unexpired one's identity carries `expiresAt`. A worker join token never has one.
 - A worker join token is `forbidden` on HTTP and accepted only by `authenticateUplink`.
 - The claimed worker id is checked against the id alphabet before any pin, so `*`, `.`, `..` and an empty id never reach the store.
 - A join token is pinned to the first worker id it is accepted with, and a worker id to one live token. Re-pairing is `token revoke` + `token create`.
@@ -32,11 +37,11 @@ Tokens and the uplink:
 
 Socket:
 
-- At `hello`, no credential is `agent`. A credential that is neither an operator token nor the admin secret is `AdminAuthenticationFailedError`, never a quiet `agent`.
+- At `hello`, no credential is `agent`. A `viewer` token resolves to `viewer`, an `operator` token or the admin secret resolves to `admin`, and any other credential is `AdminAuthenticationFailedError`, never a quiet `agent`.
 - The admin secret's hash lives in memory from construction; the plaintext is written to `admin.token` only by `persist`, which the daemon calls after the socket claim.
 
 ## Adding a strategy
 
 1. A directory under `strategies/`, and one line in `strategies/index.ts`: its place in the list is its priority.
 2. A fixture in `strategies/conformance.test.ts`.
-3. If it owns a config key under `http`: the mirror in the contract's `configSchema`. `src/core/config.ts` validates and defaults the key from the definition.
+3. If it owns a config key under `http`: its section (key, schema, defaults) in `config/`, listed in `authStrategyConfigs` and named by the definition's `config`, mirrored in the contract's `configSchema`. Core's config reads only `config/`, so loading config loads no strategy.

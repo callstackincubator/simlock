@@ -1,15 +1,20 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import {
   createSlimDriver,
   deviceRoot,
   driverData,
   flushMicrotasks221,
+  instanceId,
   simctl,
   simctlArgs,
   waitForCalls,
 } from "./test-slim.js";
+import { IosSimctlDriver } from "./index.js";
+import { memorySourceDatabase } from "./testing.js";
 import { RecordingLogger, UNSCOPED_LEGACY_CALLS, scopedRunners } from "./test-index.js";
 
 afterEach(() => {
@@ -105,6 +110,70 @@ describe("IosSimctlDriver naming a simulator at its boot", () => {
 
     expect(device.address).toBe(udid);
     expect(runner.calls.map((call) => call.args)).toEqual(c.expected);
+    expect(logger.warnings).toEqual(c.warned === undefined ? [] : [c.warned]);
+  });
+
+  it.each([
+    { name: "the simlock set", set: "simlock", args: simctlArgs("rename", udid, "feature-x") },
+    {
+      name: "Xcode's set",
+      set: "default",
+      args: ["simctl", "rename", udid, "feature-x"],
+    },
+    {
+      name: "a rename that exits non-zero",
+      set: "simlock",
+      args: simctlArgs("rename", udid, "feature-x"),
+      rename: { code: 1, stderr: "Invalid device", stdout: "" },
+      warned: `could not rename ${udid} to feature-x: Invalid device`,
+    },
+    {
+      name: "a rename that hangs past 5 s",
+      set: "simlock",
+      args: simctlArgs("rename", udid, "feature-x"),
+      rename: "hangs" as const,
+      warned: `could not rename ${udid} to feature-x: timed out after 5000ms`,
+    },
+  ])("nameForLease runs simctl rename once with the label and resolves: $name", async (c) => {
+    const runner = new ScriptedProcessRunner([
+      {
+        match: { args: c.args, command: "xcrun" },
+        ...(c.rename === "hangs"
+          ? { hangs: true }
+          : c.rename === undefined
+            ? {}
+            : { result: c.rename }),
+      },
+    ]);
+    if (c.set === "simlock") scopedRunners.push(runner);
+    const clock = new FakeClock();
+    const logger = new RecordingLogger();
+    const driver = await IosSimctlDriver.create({
+      database: await memorySourceDatabase(),
+      clock,
+      coreSimulatorRoot: "/Users/u/Library/Developer/CoreSimulator",
+      driverConfig: c.set === "simlock" ? { deviceRoot } : { deviceSet: "default" },
+      filesystem: new MemoryFilesystem(),
+      idGenerator: { generate: () => "device-1" },
+      instanceId,
+      logger,
+      processRunner: runner,
+      simlockHome: "/home/.simlock",
+    });
+
+    const named = driver.nameForLease({ address: udid, deviceId: udid, driverData }, "feature-x");
+    if (c.rename === "hangs") {
+      const state = promiseState(named);
+      await waitForCalls(runner, 1);
+      clock.advance(4_999);
+      await flushMicrotasks221();
+      expect(state.state).toBe("pending");
+      clock.advance(1);
+      await flushMicrotasks221();
+    }
+    await expect(named).resolves.toBeUndefined();
+
+    expect(runner.calls.map((call) => call.args)).toEqual([c.args]);
     expect(logger.warnings).toEqual(c.warned === undefined ? [] : [c.warned]);
   });
 });

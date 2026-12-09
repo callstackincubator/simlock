@@ -12,7 +12,7 @@ import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
 import type { CommandContext } from "../tree.js";
 import { writeDoctorFindings } from "./doctor.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const USAGE =
   "Usage: simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mcp] [--json]\n";

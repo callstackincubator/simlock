@@ -1,2 +1,2 @@
-export { agentDeviceModule } from "./definition.js";
+export { agentDeviceModule } from "./module.js";
 export { LEASE_ENDED_MESSAGE } from "./shared/replies.js";

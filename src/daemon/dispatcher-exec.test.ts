@@ -2,24 +2,21 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  PassthroughRefusedError,
-  type PassthroughResolver,
-  toDriverDevice,
-} from "../core/index.js";
+import { PassthroughRefusedError, toDriverDevice } from "../driver-api/index.js";
+import { type PassthroughResolver } from "../core/index.js";
 import {
   ExecOutputDeliveryStalledError,
-  FakeClock,
   NodeProcessRunner,
-  NodeProcessSupervisor,
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type ProcessRunner,
   type StreamingProcessHandle,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { buildDispatcher, flush, session } from "./test-dispatcher.js";
 
 interface RecordedPassthrough {
@@ -450,18 +447,23 @@ describe("Dispatcher: device.exec", () => {
     const record = built.registry.snapshot.devices.find((device) => device.id === lease?.deviceId);
     if (record === undefined) throw new Error("granted device is not in the registry");
 
-    const settled = await Promise.allSettled([
-      built.dispatcher.dispatch(
-        "device.exec",
-        { args: ["list", "devices"], leaseId: grant.lease.id, tool: "simctl" },
-        session({ principal: "tok_agent" }),
-      ),
-      built.dispatcher.dispatch(
-        "driver.passthrough",
-        { args: ["list", "devices"], tool: "simctl" },
-        session({ principal: "tok_agent" }),
-      ),
-    ]);
+    // why: one after the other, so the order of `calls` is the order of the requests, not of the lease folder's lookup.
+    const settled = [
+      await Promise.allSettled([
+        built.dispatcher.dispatch(
+          "device.exec",
+          { args: ["list", "devices"], leaseId: grant.lease.id, tool: "simctl" },
+          session({ principal: "tok_agent" }),
+        ),
+      ]),
+      await Promise.allSettled([
+        built.dispatcher.dispatch(
+          "driver.passthrough",
+          { args: ["list", "devices"], tool: "simctl" },
+          session({ principal: "tok_agent" }),
+        ),
+      ]),
+    ].flat();
 
     expect(calls.map((call) => call.device)).toEqual([toDriverDevice(record), undefined]);
     expect(calls[0]?.device).toMatchObject({ deviceId: record.driverDeviceId, physical: false });
@@ -564,9 +566,13 @@ describe("Dispatcher: device.exec", () => {
     expect(runner.calls).toEqual([]);
   });
 
-  it("tells the driver there is no terminal, so it can refuse what needs one", async () => {
+  it("tells the driver there is no terminal, so it can refuse what needs one, and where the lease's folder is", async () => {
     const seen: unknown[] = [];
     const { dispatcher, leaseId } = await withLease({
+      leaseFiles: {
+        folderOf: () => Promise.resolve("/lease-folder"),
+        openFile: () => Promise.reject(new Error("unused")),
+      },
       passthroughContextSink: seen,
       processRunner: new ScriptedProcessRunner([{ match: command }]),
     });
@@ -582,7 +588,10 @@ describe("Dispatcher: device.exec", () => {
       session({ principal: "tok_agent" }),
     );
 
-    expect(seen).toEqual([{ hasTerminal: false, platform: "ios" }, undefined]);
+    expect(seen).toEqual([
+      { hasTerminal: false, leaseFolder: "/lease-folder", platform: "ios" },
+      undefined,
+    ]);
   });
 
   it("escalates to SIGKILL when a timed-out command ignores SIGTERM", async () => {
@@ -665,83 +674,175 @@ describe("Dispatcher: device.exec", () => {
     // default, and a short guard would leave one slow child-process spawn on a busy machine
     // between it and a false failure.
 
-    it("delivers every chunk in full, in order, even when the child starts late and one delivery stalls past the exit grace window", async () => {
-      const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
-      try {
-        const go = join(folder, "go");
-        const seen: string[] = [];
-        let releaseFirst!: () => void;
-        const firstDelivery = new Promise<void>((resolve) => {
-          releaseFirst = resolve;
-        });
-        const processRunner = new NodeProcessRunner({
-          exitDeferralCapMs: 30_000,
-          exitGraceMs: 300,
-        });
-        const spawned = vi.spyOn(processRunner, "spawnStreaming");
-        // why: the child writes its second chunk only once the test holds the first, so a slow
-        // start or a busy event loop can neither skip the stalled state nor merge the two chunks;
-        // the 15 s exit is an orphan guard.
-        const { dispatcher, leaseId } = await withLease({
-          passthroughOverride: realCommand(
-            "const fs = require('node:fs');" +
-              "process.stdout.write('before-exit-A');" +
-              "setTimeout(() => process.exit(1), 15000);" +
-              "setInterval(() => { if (fs.existsSync(" +
-              JSON.stringify(go) +
-              ")) { process.stdout.write('before-exit-B'); process.exit(0); } }, 10);",
-          ),
-          processRunner,
-        });
+    it("delivers every chunk in full, in order, as text or as bytes, even when the child starts late and one delivery stalls past the exit grace window", async () => {
+      for (const output of ["text", "bytes"] as const) {
+        const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
+        try {
+          const go = join(folder, "go");
+          const seen: (string | Uint8Array)[] = [];
+          let releaseFirst!: () => void;
+          const firstDelivery = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          const processRunner = new NodeProcessRunner({
+            exitDeferralCapMs: 30_000,
+            exitGraceMs: 300,
+          });
+          const spawned = vi.spyOn(processRunner, "spawnStreaming");
+          // why: the child writes its second chunk only once the test holds the first, so a slow
+          // start or a busy event loop can neither skip the stalled state nor merge the two chunks;
+          // the 15 s exit is an orphan guard.
+          const { dispatcher, leaseId } = await withLease({
+            passthroughOverride: realCommand(
+              "const fs = require('node:fs');" +
+                "process.stdout.write('before-exit-A');" +
+                "setTimeout(() => process.exit(1), 15000);" +
+                "setInterval(() => { if (fs.existsSync(" +
+                JSON.stringify(go) +
+                ")) { process.stdout.write('before-exit-B'); process.exit(0); } }, 10);",
+            ),
+            processRunner,
+          });
 
-        const pending = dispatcher.dispatch(
-          "device.exec",
-          { args: [], leaseId, tool: "simctl" },
-          session({
-            onOutput: (_stream, chunk) => {
-              seen.push(chunk);
-              // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
-              // this handle used to settle on regardless.
-              return seen.length === 1 ? firstDelivery : undefined;
-            },
-            principal: "tok_agent",
-          }),
-        );
+          const pending = dispatcher.dispatch(
+            "device.exec",
+            { args: [], leaseId, tool: "simctl", ...(output === "bytes" ? { output } : {}) },
+            session({
+              onOutput: (_stream, chunk) => {
+                seen.push(chunk);
+                // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
+                // this handle used to settle on regardless.
+                return seen.length === 1 ? firstDelivery : undefined;
+              },
+              principal: "tok_agent",
+            }),
+          );
 
-        await vi.waitFor(() => expect(seen).toEqual(["before-exit-A"]), {
-          interval: 10,
-          timeout: 10_000,
-        });
-        writeFileSync(go, "");
-        const child = spawned.mock.results[0]?.value as { readonly pid: number };
-        const supervisor = new NodeProcessSupervisor({
-          platform: process.platform,
-          processRunner,
-        });
-        await vi.waitFor(() => expect(supervisor.isAlive(child.pid)).toBe(false), {
-          interval: 10,
-          timeout: 10_000,
-        });
-        // why: the exit grace starts at the child's exit, so this sleep starts there too; a
-        // correct runner never settles in it, so a slow host cannot fail it.
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        let settledEarly = false;
-        void pending.then(() => {
-          settledEarly = true;
-        });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(
-          settledEarly,
-          "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
-        ).toBe(false);
+          const texts = () =>
+            seen.map((chunk) =>
+              typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"),
+            );
+          await vi.waitFor(() => expect(texts()).toEqual(["before-exit-A"]), {
+            interval: 10,
+            timeout: 10_000,
+          });
+          writeFileSync(go, "");
+          const child = spawned.mock.results[0]?.value as { readonly pid: number };
+          const supervisor = new NodeProcessSupervisor({
+            platform: process.platform,
+            processRunner,
+          });
+          await vi.waitFor(() => expect(supervisor.isAlive(child.pid)).toBe(false), {
+            interval: 10,
+            timeout: 10_000,
+          });
+          // why: the exit grace starts at the child's exit, so this sleep starts there too; a
+          // correct runner never settles in it, so a slow host cannot fail it.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          let settledEarly = false;
+          void pending.then(() => {
+            settledEarly = true;
+          });
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(
+            settledEarly,
+            "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
+          ).toBe(false);
 
-        releaseFirst();
-        await expect(pending).resolves.toEqual({ exitCode: 0 });
-        expect(seen).toEqual(["before-exit-A", "before-exit-B"]);
-      } finally {
-        rmSync(folder, { force: true, recursive: true });
+          releaseFirst();
+          await expect(pending).resolves.toEqual({ exitCode: 0 });
+          expect(texts()).toEqual(["before-exit-A", "before-exit-B"]);
+          expect(seen.every((chunk) => (typeof chunk === "string") === (output === "text"))).toBe(
+            true,
+          );
+        } finally {
+          rmSync(folder, { force: true, recursive: true });
+        }
       }
     }, 30_000);
+
+    it("hands each chunk of both streams over as the child's raw bytes when asked for bytes, a 4 MiB output whole, as text otherwise, and refuses another value before anything runs", async () => {
+      const script =
+        "process.stdout.write(Buffer.from('89504e47ff80', 'hex'));" +
+        "process.stderr.write(Buffer.from('ff', 'hex'));";
+      const run = async (extra: Record<string, string>) => {
+        const processRunner = new NodeProcessRunner();
+        const spawned = vi.spyOn(processRunner, "spawnStreaming");
+        const { dispatcher, leaseId } = await withLease({
+          passthroughOverride: realCommand(script),
+          processRunner,
+        });
+        const seen: Record<"stdout" | "stderr", (string | Uint8Array)[]> = {
+          stderr: [],
+          stdout: [],
+        };
+        const outcome = await dispatcher
+          .dispatch(
+            "device.exec",
+            { args: [], leaseId, tool: "simctl", ...extra },
+            session({
+              onOutput: (stream, chunk) => {
+                seen[stream].push(chunk);
+              },
+              principal: "tok_agent",
+            }),
+          )
+          .then(
+            (result) => result,
+            (error: unknown) => error,
+          );
+        return { outcome, seen, spawned };
+      };
+      const joined = (chunks: (string | Uint8Array)[]): string | Uint8Array =>
+        typeof chunks[0] === "string"
+          ? chunks.join("")
+          : new Uint8Array(Buffer.concat(chunks as Uint8Array[]));
+
+      const bytes = await run({ output: "bytes" });
+      expect(bytes.outcome).toEqual({ exitCode: 0 });
+      expect(joined(bytes.seen.stdout)).toEqual(
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x80]),
+      );
+      expect(joined(bytes.seen.stderr)).toEqual(new Uint8Array([0xff]));
+      for (const extra of [{}, { output: "text" }]) {
+        const text = await run(extra);
+        expect(text.outcome).toEqual({ exitCode: 0 });
+        expect(joined(text.seen.stdout)).toBe("\ufffdPNG\ufffd\ufffd");
+        expect(joined(text.seen.stderr)).toBe("\ufffd");
+      }
+
+      const refused = await run({ output: "binary" });
+      expect(classifyError(refused.outcome)).toBe("BAD_REQUEST");
+      expect(refused.spawned).not.toHaveBeenCalled();
+
+      // why: a screenshot or a pulled file is megabytes, and the push carrying a chunk is capped at 8 MiB as base64 by the gateway's worker link.
+      const large = new NodeProcessRunner();
+      const { dispatcher, leaseId } = await withLease({
+        passthroughOverride: realCommand(
+          "process.stdout.write(Buffer.alloc(4 * 1024 * 1024, 0xab));",
+        ),
+        processRunner: large,
+      });
+      let total = 0;
+      let largest = 0;
+      let wrong = 0;
+      await dispatcher.dispatch(
+        "device.exec",
+        { args: [], leaseId, output: "bytes", tool: "simctl" },
+        session({
+          onOutput: (_stream, chunk) => {
+            const bytes = chunk as Uint8Array;
+            total += bytes.length;
+            largest = Math.max(largest, Buffer.from(bytes).toString("base64").length);
+            wrong += bytes.filter((byte) => byte !== 0xab).length;
+          },
+          principal: "tok_agent",
+        }),
+      );
+      expect(total).toBe(4 * 1024 * 1024);
+      expect(wrong).toBe(0);
+      expect(largest).toBeLessThan(8 * 1024 * 1024);
+    });
 
     it("fails device.exec loudly, rather than answering a truncated exit code, when a chunk's delivery never resolves", async () => {
       const { dispatcher, leaseId } = await withLease({
@@ -775,7 +876,7 @@ describe("Dispatcher: device.exec", () => {
         ),
         processRunner,
       });
-      const seen: string[] = [];
+      const seen: (string | Uint8Array)[] = [];
 
       const pending = dispatcher.dispatch(
         "device.exec",

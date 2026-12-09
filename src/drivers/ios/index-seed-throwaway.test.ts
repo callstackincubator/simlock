@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import {
@@ -20,12 +22,14 @@ import {
   logsRoot,
   scopedRunners,
   listInvocation,
+  plantLanguageSettings,
   plantSeedClone,
   seedUdid,
   sourcesSimctl,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
+  copyCreate,
 } from "./test-index.js";
 
 afterEach(() => {
@@ -116,19 +120,20 @@ describe("IosSimctlDriver seed throwaway", () => {
         {
           ...step(inSet("clone", throwawayUdid, name, world.sourcesSet), `${seedUdid}\n`),
           onSpawn: () => {
-            void filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}`);
+            void filesystem.mkdirp(`${world.sourcesSet}/${seedUdid}/data`);
           },
         },
         step(inSet("delete", throwawayUdid)),
         ...hub(`Delete :DevicePreferences:${throwawayUdid}`),
         step(
-          simctlIn(world, world.sourcesSet, "clone", seedUdid, driverData.name, world.devicesDir),
+          inSet("create", driverData.name, driverData.deviceTypeId, driverData.runtimeId),
           `${copyUdid}\n`,
         ),
       ]);
       scopedRunners.push(runner);
       if (!world.isDefault) await plantManagedDevice(filesystem);
       await filesystem.mkdirp(`${world.devicesDir}/${throwawayUdid}/data`);
+      await plantLanguageSettings(filesystem, { root: world.devicesDir });
       await filesystem.mkdirp(`${world.devicesDir}/${copyUdid}/data`);
       await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({
@@ -162,7 +167,7 @@ describe("IosSimctlDriver seed throwaway", () => {
     const [create, boot, bootstatus, listapps, shutdown, clone, remove] = whole;
     const failed = { code: 1, stderr: "boom", stdout: "" };
     const copy = {
-      match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+      match: copyCreate(),
       result: { code: 0, stderr: "", stdout: `${copyUdid}\n` },
     };
     const failures = [
@@ -263,6 +268,7 @@ describe("IosSimctlDriver seed throwaway", () => {
       scopedRunners.push(runner);
       await plantManagedDevice(filesystem);
       await plantSeedClone(filesystem);
+      await plantLanguageSettings(filesystem);
       await filesystem.mkdirp(`${deviceRoot}/${copyUdid}/data`);
       if (failure.absent !== true) await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({

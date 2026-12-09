@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { hasEvent, historyEventsWhen } from "./test-main-history.js";
 import { queryState } from "./test-main-state.js";
 import { existsSync } from "node:fs";
@@ -6,26 +6,19 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DriverCrashError, registryOwner, baselinesOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { registryOwner, baselinesOwner } from "../core/index.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
-import {
-  FakeClock,
-  FakeHostInfo,
-  FakeSystemStats,
-  JsonLinesLogger,
-  MemoryFilesystem,
-  MemoryLogSink,
-  NodeSqliteOpener,
-  NoopLogger,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeHostInfo } from "../ports/host/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
 import { runningDaemons, temporaryDirectories } from "./test-server.js";
@@ -85,6 +78,7 @@ describe("startDaemon wires core and leasing together", () => {
       deletedDevices: [grant.device.id],
       releasedLeaseIds: [grant.lease.id],
       removedBaselines: [],
+      deletedSeeds: [],
     });
   });
 
@@ -251,8 +245,7 @@ describe("startDaemon wires core and leasing together", () => {
     ]);
 
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -297,8 +290,7 @@ describe("startDaemon wires core and leasing together", () => {
     state.close();
 
     const daemon = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       clock,
       configOverrides: STANDALONE_OFF,
       dataDirectory: directory,
@@ -323,8 +315,7 @@ describe("startDaemon wires core and leasing together", () => {
     temporaryDirectories.push(directory);
     const options = () =>
       ({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         clock,
         configOverrides: STANDALONE_OFF,
         dataDirectory: directory,
@@ -380,8 +371,7 @@ describe("startDaemon wires core and leasing together", () => {
     const driver = new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" });
     const options = () =>
       ({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         clock,
         configOverrides: STANDALONE_OFF,
         dataDirectory: directory,

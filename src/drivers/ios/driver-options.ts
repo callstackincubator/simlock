@@ -1,20 +1,19 @@
 import { join } from "node:path";
-import { OwnedRootError, type ScreenCapture } from "../../core/index.js";
+import { OwnedRootError } from "../device-root/index.js";
+import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
 import type {
   BytePipeLauncher,
-  Clock,
-  Filesystem,
-  IdGenerator,
-  Logger,
-  ProcessRunner,
+  ProcessSupervisor,
   ProcessTable,
-  SqliteDatabase,
-  SqliteOpener,
-  TcpListenerFactory,
-  TcpProbe,
-  TcpStreamConnector,
-} from "../../ports/index.js";
-import type { DeviceInputFactory } from "../../core/index.js";
+} from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
 import type { SilenceFailedFact, WindowFailedFact } from "./boot-courtesies.js";
 import type { SlimmedFact, SlimSkippedFact } from "./slim-boot.js";
 import { defaultIosDeviceRoot, type IosDriverConfig } from "./definition.js";
@@ -32,6 +31,8 @@ export interface IosSimctlDriverOptions {
   readonly processRunner: ProcessRunner;
   /** why: a settle judges its copy idle from the copy's own process tree (ADR 0090); with none given the driver offers no `settleSeed`. */
   readonly processTable?: ProcessTable;
+  /** why: a sandboxed worker ends a deleted simulator's leftover processes by pid; with none given it ends none. */
+  readonly processSupervisor?: ProcessSupervisor;
   readonly simlockHome: string;
   readonly uid?: number;
   /** why: the daemon's pid is named in the staging directory of a new root. */
@@ -43,6 +44,15 @@ export interface IosSimctlDriverOptions {
   readonly sqliteOpener?: SqliteOpener;
   // why: where launchd_sim keeps each simulator's overrides folder; a test points it elsewhere.
   readonly launchdOverridesRoot?: string;
+  /** why: where the build put the sandbox's files (`dist/jail/`) and the environment its programs run with; with none given a sandboxed worker refuses iOS (`missing-files`). */
+  readonly jail?: {
+    readonly directory: string;
+    readonly baseEnvironment: NodeJS.ProcessEnv;
+    /** why: the home folder of the user the worker runs as, which the profile lets a simulator read agent-device's runner from. */
+    readonly home: string;
+    /** why: where every lease's folder lives (`<dataDir>/lease-files`), which the profile lets a granted simulator read. */
+    readonly leaseFilesRoot: string;
+  };
   readonly onSlimmed?: (fact: SlimmedFact) => void;
   readonly onSlimSkipped?: (fact: SlimSkippedFact) => void;
   /** why: the driver's own keys of the `ios` config section; with no `slim` the driver slims nothing, with no `simulator` it keeps audio on and opens no window. */

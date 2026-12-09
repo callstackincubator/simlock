@@ -1,9 +1,11 @@
 import { afterEach, expect, describe, it } from "vitest";
-import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
-import { MemoryFilesystem, ScriptedProcessRunner, FakeClock } from "../../ports/index.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { appDatabaseBytes, memorySourceDatabase, plantBytes } from "./testing.js";
 import {
   deviceRoot,
   sourcesSetPath,
@@ -26,12 +28,10 @@ import {
   UNSCOPED_LEGACY_CALLS,
   createDriver,
   deviceListResponse,
-  launchServicesFiles,
   legacyUdid,
   listDevicesInvocation,
   listFixture,
   listInvocation,
-  plantLaunchServices,
   plantSeedClone,
   prepareFull,
   scopedRunners,
@@ -39,6 +39,7 @@ import {
   seededDatabase,
   sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 /**
@@ -73,6 +74,43 @@ describe("IosSimctlDriver", () => {
     } as const;
     const cloneInvocation = simctl("clone", driverData.udid, baselineName, sourcesSetPath);
 
+    it("keeps the app database of the baseline's simulator and records it when it holds a lineage UDID, and saves a baseline whose simulator has none", async () => {
+      const csstore = "data/var/db/lsd/com.apple.LaunchServices-33554481-v2.csstore";
+      const body = Buffer.from(`/Devices/${driverData.udid.toUpperCase()}/data`, "latin1");
+      const cases = [
+        { name: "a database", bytes: appDatabaseBytes(body), kept: true },
+        { name: "no database", bytes: undefined, kept: false },
+      ];
+      for (const attempt of cases) {
+        const database = await memorySourceDatabase();
+        const filesystem = new MemoryFilesystem();
+        await plantManagedDevice(filesystem);
+        await filesystem.mkdirp(`${sourcesSetPath}/${cloneUdid}/data`);
+        if (attempt.bytes !== undefined) {
+          await plantBytes(filesystem, `${sourcesSetPath}/${cloneUdid}/${csstore}`, attempt.bytes);
+        }
+        const runner = new ScriptedProcessRunner([
+          { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+          { match: simctl("shutdown", driverData.udid) },
+          { match: cloneInvocation, result: { code: 0, stderr: "", stdout: `${cloneUdid}\n` } },
+        ]);
+        const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+
+        await expect(driver.saveSource(device), attempt.name).resolves.toMatchObject({
+          sourceId: "device-1",
+        });
+
+        expect(
+          await filesystem.exists(`${sourcesSetPath}/${cloneUdid}/${csstore}`),
+          attempt.name,
+        ).toBe(attempt.kept);
+        expect(
+          database.prepare("SELECT relative_path, kind FROM ios_source_files").all(),
+          attempt.name,
+        ).toEqual(attempt.kept ? [{ kind: "file", relative_path: csstore }] : []);
+      }
+    });
+
     it("keeps a shut-down copy of the device in the sources set as a ready baseline source with its disabled.plist, and a failing clone keeps no row", async () => {
       const database = await memorySourceDatabase();
       const rowsAtShutdown: unknown[] = [];
@@ -85,7 +123,6 @@ describe("IosSimctlDriver", () => {
       );
       await filesystem.mkdirp(`${sourcesSetPath}/${cloneUdid}/data`);
       await filesystem.writeFileAtomic(`${sourcesSetPath}/${cloneUdid}/data/state`, "12345");
-      await plantLaunchServices(filesystem, `${sourcesSetPath}/${cloneUdid}`);
       const runner = new ScriptedProcessRunner([
         { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
         {
@@ -117,9 +154,6 @@ describe("IosSimctlDriver", () => {
       expect(await filesystem.readFile(overridesPath(cloneUdid))).toBe(
         overridesPlist({ "a.b": true }),
       );
-      expect(await launchServicesFiles(filesystem, `${sourcesSetPath}/${cloneUdid}`)).toEqual([
-        "com.apple.LaunchServices.unregisteredtypes-501.db",
-      ]);
       await expect(driver.listSources()).resolves.toEqual([
         {
           id: "device-1",
@@ -232,13 +266,12 @@ describe("IosSimctlDriver", () => {
       await filesystem.writeFileAtomic(overridesPath(seedUdid), overridesPlist({ "a.b": true }));
       await filesystem.writeFileAtomic(recordPath(seedUdid), '["a.b"]');
     }
-    await plantLaunchServices(filesystem, `${deviceRoot}/${driverData.udid}`);
     await plantSeedClone(filesystem);
     filesystem.failing = failing;
     const runner = new ScriptedProcessRunner([
       { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
     ]);
@@ -260,10 +293,6 @@ describe("IosSimctlDriver", () => {
 
     await expect(driver.provision(spec)).resolves.toMatchObject({ deviceId: driverData.udid });
 
-    expect(
-      await launchServicesFiles(filesystem, `${deviceRoot}/${driverData.udid}`),
-      "a copy of a seed loses the LaunchServices database that names the seed's folder",
-    ).toEqual(["com.apple.LaunchServices.unregisteredtypes-501.db"]);
     const copied = failing === undefined && seedHas;
     expect(await filesystem.exists(overridesPath(driverData.udid))).toBe(copied);
     expect(await filesystem.exists(recordPath(driverData.udid))).toBe(copied);
@@ -289,7 +318,7 @@ describe("IosSimctlDriver", () => {
         result: { code: 0, stderr: "", stdout: listFixture },
       },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
       {
@@ -320,7 +349,7 @@ describe("IosSimctlDriver", () => {
         result: { code: 0, stderr: "", stdout: listFixture },
       },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 1, stderr: "Invalid runtime", stdout: "" },
       },
     ]);
@@ -569,28 +598,49 @@ describe("IosSimctlDriver", () => {
   });
 
   it.each([
-    { name: "removal succeeds", method: "destroy" as const, failing: undefined, deleteCode: 0 },
+    {
+      name: "removal succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
+    },
     {
       name: "rm throws, which is logged and does not fail the destroy",
       method: "destroy" as const,
       failing: "rm" as const,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
     {
       name: "simctl delete fails, so the folder is kept and the error thrown",
       method: "destroy" as const,
       failing: undefined,
       deleteCode: 1,
+      deleteStderr: "no",
+      resolves: false,
+    },
+    {
+      name: "simctl delete answers Invalid device for a simulator already gone, so the destroy succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 148,
+      deleteStderr: `Invalid device: ${driverData.udid}\n`,
+      resolves: true,
     },
     {
       name: "destroyLegacy removes it too",
       method: "destroyLegacy" as const,
       failing: undefined,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
   ])(
     "removes the overrides folder of a destroyed simulator after simctl delete: $name",
-    async ({ method, failing, deleteCode }) => {
+    async ({ method, failing, deleteCode, deleteStderr, resolves }) => {
       const udid = method === "destroy" ? driverData.udid : legacyUdid;
       const args = (verb: string) =>
         method === "destroy" ? simctlArgs(verb, udid) : ["simctl", verb, udid];
@@ -598,7 +648,7 @@ describe("IosSimctlDriver", () => {
         { match: { args: args("shutdown"), command: "xcrun" } },
         {
           match: { args: args("delete"), command: "xcrun" },
-          result: { code: deleteCode, stderr: "no", stdout: "" },
+          result: { code: deleteCode, stderr: deleteStderr, stdout: "" },
         },
       ]);
       const filesystem = new FaultyFilesystem();
@@ -624,12 +674,12 @@ describe("IosSimctlDriver", () => {
 
       const destroyed = driver[method](device);
 
-      if (deleteCode === 0) {
+      if (resolves) {
         await expect(destroyed).resolves.toBeUndefined();
       } else {
         await expect(destroyed).rejects.toBeInstanceOf(DriverCrashError);
       }
-      const removed = deleteCode === 0 && failing === undefined;
+      const removed = resolves && failing === undefined;
       expect(await filesystem.exists(overridesFolder(udid))).toBe(!removed);
       expect(await filesystem.exists(overridesFolder("other-udid"))).toBe(true);
       expect(logger.warnings).toEqual(

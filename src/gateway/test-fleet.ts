@@ -2,14 +2,11 @@ import type { AdmissionOptions } from "./admission.js";
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
-import type { MaxPerRequester } from "../core/index.js";
-import {
-  FakeClock,
-  ScriptedProcessRunner,
-  type Logger,
-  type ProcessResult,
-  type ProcessRunOptions,
-} from "../ports/index.js";
+import type { MaxPerRequester } from "../core/config/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { type ProcessResult, type ProcessRunOptions } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import type { Logger } from "../ports/logging/index.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import { FleetLeaseIndex } from "./lease-index.js";
@@ -21,7 +18,7 @@ import {
   statusFixture,
 } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const GATEWAY_PREFIX = "gw:instance-1:";
 

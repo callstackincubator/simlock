@@ -1,7 +1,10 @@
 import type { Identity } from "../auth/index.js";
 import type { Platform } from "../contract/index.js";
 import type { LeaseEndParticipant } from "../leasing/index.js";
-import type { Clock, Filesystem, IdGenerator, Logger, TreeArchive } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { IdGenerator } from "../ports/ids/index.js";
+import type { Logger } from "../ports/logging/index.js";
 
 /** why: the live grant a lease folder belongs to; `grantedAt` keeps two grants of one lease id apart. */
 export interface LeaseFilesGrant {

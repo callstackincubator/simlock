@@ -1,4 +1,5 @@
-import { LEASE_ID_PATTERN, ERROR_TABLE } from "../contract/index.js";
+import { LEASE_ID_PATTERN } from "../contract/index.js";
+import { ERROR_TABLE } from "../contract/errors/index.js";
 import { LeaseFilesError } from "./errors.js";
 import { handleRequest } from "./handler.js";
 import type { LeaseFolders } from "./store.js";

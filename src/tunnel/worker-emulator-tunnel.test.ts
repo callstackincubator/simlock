@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FakeTcpPeer } from "../ports/index.js";
+import type { FakeTcpPeer } from "../ports/tcp/index.js";
 import { attach, frame, frames, hello, setup } from "./test-worker.js";
 
 describe("a worker's tunnel socket with an emulator tunnel", () => {
@@ -68,6 +68,68 @@ describe("a worker's tunnel socket with an emulator tunnel", () => {
       }),
     );
     expect(other.deviceTcp.emulatorConnections).toHaveLength(0);
+  });
+});
+
+describe("a worker's tunnel socket and the lease's idle clock", () => {
+  it("tells the worker a lease's device was used for the caller's bytes on an emulator adb connection, and for no byte the device sends, reverse's or forward tunnel's bytes, open socket or idle adb connection", async () => {
+    const { deviceTcp, touched, worker } = await setup();
+    deviceTcp.emulatorPortsListening.add("adb");
+    deviceTcp.listening.add(5173);
+    deviceTcp.listening.add(9229);
+    const socket = await attach(worker);
+    socket.receive(
+      frame(
+        0x01,
+        0,
+        JSON.stringify({
+          tunnels: [
+            { kind: "emulator", emulatorPort: "adb" },
+            { kind: "reverse", devicePort: 5173 },
+            { kind: "forward", devicePort: 9229 },
+          ],
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(frames(socket)).toHaveLength(1));
+    expect(touched).toEqual([]);
+
+    socket.receive(frame(0x02, 2, JSON.stringify({ kind: "emulator", emulatorPort: "adb" })));
+    await vi.waitFor(() => expect(deviceTcp.emulatorConnections).toHaveLength(1));
+    expect(touched).toEqual([]);
+
+    const adb = deviceTcp.emulatorConnections[0]!.peer;
+    socket.receive(frame(0x03, 2, "from the caller"));
+    await vi.waitFor(() => expect(adb.writtenText()).toBe("from the caller"));
+    expect(touched).toEqual(["L-1"]);
+    adb.send("from adb");
+    await vi.waitFor(() =>
+      expect(frames(socket).at(-1)).toEqual({ body: "from adb", conn: 2, tag: 0x03 }),
+    );
+    expect(touched).toEqual(["L-1"]);
+
+    const metro = deviceTcp.openFromDevice(5173);
+    await vi.waitFor(() => expect(frames(socket).at(-1)?.tag).toBe(0x02));
+    metro.send("from the app");
+    socket.receive(frame(0x03, 1, "to the app"));
+    await vi.waitFor(() => expect(metro.writtenText()).toBe("to the app"));
+    await vi.waitFor(() =>
+      expect(frames(socket).at(-1)).toEqual({ body: "from the app", conn: 1, tag: 0x03 }),
+    );
+    expect(touched).toEqual(["L-1"]);
+
+    socket.receive(frame(0x02, 4, JSON.stringify({ kind: "forward", devicePort: 9229 })));
+    await vi.waitFor(() =>
+      expect(deviceTcp.connections.some((open) => open.devicePort === 9229)).toBe(true),
+    );
+    const debugger9229 = deviceTcp.connections.find((open) => open.devicePort === 9229)!.peer;
+    socket.receive(frame(0x03, 4, "to the device"));
+    await vi.waitFor(() => expect(debugger9229.writtenText()).toBe("to the device"));
+    debugger9229.send("from the device");
+    await vi.waitFor(() =>
+      expect(frames(socket).at(-1)).toEqual({ body: "from the device", conn: 4, tag: 0x03 }),
+    );
+    expect(touched).toEqual(["L-1"]);
   });
 });
 

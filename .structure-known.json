@@ -1,0 +1,124 @@
+{
+  "reachPercent": 16.61,
+  "wideIndexes": {
+    "src/contract": 87
+  },
+  "busyModules": {},
+  "indexLoads": {
+    "src/admin": [
+      "src/contract",
+      "src/contract/errors",
+      "src/contract/events-page",
+      "src/contract/grammar",
+      "src/contract/operations",
+      "src/contract/protocol",
+      "src/contract/relay",
+      "src/contract/slim-features",
+      "src/daemon-protocol",
+      "src/ports/clock",
+      "src/ports/link",
+      "src/ports/websocket",
+      "src/shared/error-message",
+      "src/shared/loopback-host",
+      "src/simlock-client"
+    ],
+    "src/contract/events-page": [
+      "src/contract",
+      "src/contract/grammar",
+      "src/contract/slim-features"
+    ],
+    "src/contract/operations": [
+      "src/contract",
+      "src/contract/events-page",
+      "src/contract/grammar",
+      "src/contract/relay",
+      "src/contract/slim-features"
+    ],
+    "src/contract/protocol": ["src/contract", "src/contract/errors"],
+    "src/contract/relay": ["src/contract", "src/contract/grammar", "src/contract/slim-features"],
+    "src/core/capacity": ["src/shared/validation"],
+    "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared/validation"],
+    "src/core/config": [
+      "src/auth/config",
+      "src/contract",
+      "src/contract/catalog",
+      "src/contract/grammar",
+      "src/contract/slim-features",
+      "src/core/capacity",
+      "src/core/capacity/strategies",
+      "src/core/capacity/strategies/fixed",
+      "src/core/capacity/strategies/resource",
+      "src/core/domain",
+      "src/core/errors",
+      "src/core/warm-pool",
+      "src/driver-api",
+      "src/ports/logging",
+      "src/shared/stable-error",
+      "src/shared/validation"
+    ],
+    "src/core/domain": [
+      "src/contract",
+      "src/contract/catalog",
+      "src/contract/grammar",
+      "src/contract/slim-features",
+      "src/core/errors",
+      "src/driver-api"
+    ],
+    "src/core/errors": ["src/driver-api"],
+    "src/core/warm-pool": [
+      "src/contract",
+      "src/contract/catalog",
+      "src/contract/grammar",
+      "src/contract/slim-features",
+      "src/core/capacity",
+      "src/core/capacity/strategies",
+      "src/core/capacity/strategies/fixed",
+      "src/core/capacity/strategies/resource",
+      "src/core/domain",
+      "src/core/errors",
+      "src/driver-api",
+      "src/ports/logging",
+      "src/shared/stable-error",
+      "src/shared/validation"
+    ],
+    "src/driver-api/io/input": ["src/contract/grammar"],
+    "src/drivers/android/screen": [
+      "src/driver-api",
+      "src/driver-api/io/screen",
+      "src/drivers/android",
+      "src/shared/error-message"
+    ],
+    "src/drivers/device-root": ["src/shared/error-message"],
+    "src/history": [
+      "src/contract",
+      "src/contract/grammar",
+      "src/contract/slim-features",
+      "src/ports/filesystem",
+      "src/ports/storage",
+      "src/shared/error-message"
+    ],
+    "src/leasing/errors": [
+      "src/contract",
+      "src/contract/catalog",
+      "src/contract/grammar",
+      "src/contract/slim-features",
+      "src/core/domain",
+      "src/core/errors",
+      "src/driver-api",
+      "src/shared/error-message"
+    ],
+    "src/modules": [
+      "src/contract",
+      "src/contract/errors",
+      "src/contract/grammar",
+      "src/contract/protocol",
+      "src/contract/slim-features",
+      "src/driver-api/io/input",
+      "src/shared/error-message"
+    ],
+    "src/ports/link": ["src/shared/error-message"],
+    "src/ports/service": ["src/shared/error-message"],
+    "src/ports/storage": ["src/shared/error-message"],
+    "src/ports/supervision": ["src/ports/process", "src/shared/error-message"]
+  }
+}

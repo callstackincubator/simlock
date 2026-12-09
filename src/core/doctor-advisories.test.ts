@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { EventBus } from "../bus/index.js";
 import { DRIVER_DETAIL_MAX } from "../contract/index.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
   Doctor,
   type DoctorFinding,
   type DoctorReport,
   type OptionalModuleFinding,
 } from "./doctor.js";
-import type { PrerequisiteCheck } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import type { PrerequisiteCheck } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { SerializedDecision } from "./domain/index.js";
 import { loadTestRegistry } from "./testing.js";
 import {
   config,
@@ -21,6 +22,7 @@ import {
   rootRejection,
   sequence,
 } from "./test-doctor.js";
+import { businessEvent } from "../test-support/events.js";
 
 function withAdvisories(
   driver: FakeDriver,
@@ -172,10 +174,11 @@ describe("Doctor", () => {
         provisionDuration: 0,
         spec: { physical: false, model: "Phone", osVersion: "1", platform: "ios" },
       });
-      await registry.transitionDevice(registered.id, "ready", {
-        event: "device.ready",
-        payload: { bootDuration: 0, deviceId: registered.id },
-      });
+      await registry.transitionDevice(
+        registered.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: registered.id }),
+      );
       const driver = Object.assign(new FakeDriver({ clock, platform: "ios" }), {
         advisories: () => Promise.reject(new Error("advisories boom")),
       });

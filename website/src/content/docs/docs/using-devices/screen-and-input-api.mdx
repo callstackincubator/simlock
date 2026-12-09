@@ -15,7 +15,7 @@ To watch in the browser instead, see [Watch a device's screen](/simlock/docs/usi
 ## Before you start
 
 - On the worker, the operator turned on `capabilities.stream.enabled` for the screen and `capabilities.input.enabled` for input; both are off by default. Through a gateway, each must be on at the gateway and at the lease's worker. See [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http).
-- You hold a lease, and a token: the lease's holder, or an operator for any lease. The examples use the variables from [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
+- You hold a lease, and a token: for input, the lease's holder or an operator; for the screen, also a viewer token, which reads any lease's screen. The examples use the variables from [Lease over the HTTP API](/simlock/docs/using-devices/http-api).
 
 | Device | Screen | Input |
 | --- | --- | --- |
@@ -28,8 +28,8 @@ To watch in the browser instead, see [Watch a device's screen](/simlock/docs/usi
 
 | Who | Route | Works on |
 | --- | --- | --- |
-| The lease's holder (or an operator) | `GET /v1/leases/<lease-id>/stream` | A worker or a gateway |
-| An operator, for any running device | `GET /v1/stream/workers/<worker-id>/devices/<device-id>` | A worker (its own id only) or a gateway |
+| The lease's holder, an operator or a viewer | `GET /v1/leases/<lease-id>/stream` | A worker or a gateway |
+| An operator or a viewer, for any running device | `GET /v1/stream/workers/<worker-id>/devices/<device-id>` | A worker (its own id only) or a gateway |
 
 An agent token reads a screen only through its own lease.
 
@@ -41,7 +41,7 @@ curl -sS -N "$SIMLOCK_URL/v1/leases/$LEASE/stream" \
 **Check:** bytes keep arriving while the device is running.
 
 - The body is H.264 frames in Simlock's own framing, made for the console's player. It runs until you close the request, or the device stops or its lease ends.
-- When a lease end stops the stream, the last frame has tag `0x07` and holds JSON like `{"reason":"explicit"}`, then the body ends. The reason is `explicit` (released), `expired`, `killed` (ended by an operator) or `device-lost`. Other ends send no such frame.
+- When a lease end stops the stream, the last frame has tag `0x07` and holds JSON like `{"reason":"explicit"}`, then the body ends. The reason is `explicit` (released), `expired`, `killed` (ended by an operator), `idle` (the device went unused) or `device-lost`. Other ends send no such frame.
 - The size headers give the picture's size when the stream opens; a meta frame in the body gives each later size, such as after a rotation or a fold. Read every meta frame, or the picture stretches until you reconnect.
 - A worker's answer carries `simlock-stream-keyframe-ms: 5000`, a promise of a key frame at least every 5 seconds. A gateway shares one relayed stream between viewers only for a worker that makes the promise, and its own answer never carries the header. You can ignore it.
 
@@ -83,6 +83,8 @@ From your client:
 
 A message is dropped, and the socket stays open, when it is not valid JSON, has an unknown tag, a position outside 0 to 1 or an unknown orientation, or is over 64 KiB. Up to 8 sockets can share one lease's input. A socket that does not answer a ping within 15 seconds is closed.
 
+A message the device takes counts as use of the lease and restarts its idle clock ([The idle limit](/simlock/docs/concepts/leases#the-idle-limit)). A dropped message, an open socket with no message, and the screen stream do not.
+
 ### On Android
 
 - **Taps and scrolls** land on the screen as it is now, in its current rotation. Right after a rotation, a tap may use the old size for up to 2 seconds; the socket then gets a new `0x82`.
@@ -121,6 +123,8 @@ curl -sS -X POST "$SIMLOCK_URL/v1/leases/$LEASE/rotate" \
 
 `orientation` is `portrait`, `portrait_upside_down`, `landscape_left` or `landscape_right`. Through a gateway, use the gateway's lease id. The same from the command line: `simlock rotate landscape-left` ([CLI reference](/simlock/docs/reference/cli#simlock-rotate)); from Node: `client.rotate(leaseId, orientation)`. A foldable iPhone Duo turns with `agent-device orientation` instead.
 
+A rotation counts as use of the lease, like input.
+
 ## When it fails
 
 Screen stream:
@@ -138,6 +142,7 @@ Input socket, before it opens:
 | Answer | Cause |
 | --- | --- |
 | `401` | No token. |
+| `403` | A viewer token: input is for the lease's holder or an operator. |
 | `404 UNKNOWN_LEASE` | The lease is not yours, or does not exist. |
 | `404` | Input is off on the daemon you called. |
 | `426` | A plain `GET` without an upgrade. |
@@ -148,7 +153,7 @@ Input socket, once open:
 
 | Close code | Reason | When |
 | --- | --- | --- |
-| 4001 | `explicit`, `killed`, `expired` or `device-lost` | The lease ended. Through a gateway, `lease ended` if the worker did not say why within 2 seconds. |
+| 4001 | `explicit`, `killed`, `expired`, `idle` or `device-lost` | The lease ended. Through a gateway, `lease ended` if the worker did not say why within 2 seconds. |
 | 1011 | `Worker <id> stopped answering` | Through a gateway, the worker stopped answering for 15 seconds or lost its connection. |
 | 1001 | `Simlock is stopping` | The daemon is stopping. |
 | 1013 | `Input is unavailable for this lease` | A 9th socket, a failure to reach the device's input, or a reconnect within 10 seconds of a failed open. |

@@ -1,6 +1,7 @@
 import type { EventBus } from "../../bus/index.js";
 import type { StateDatabase } from "../../state/index.js";
-import { type Clock, type Logger, NoopLogger, type TimerHandle } from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../../ports/logging/index.js";
 import {
   capacityDevice,
   capacityDevices,
@@ -14,17 +15,19 @@ import {
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
-  type LeaseRecord,
   type Platform,
+  type DeviceRequest,
+} from "../../driver-api/index.js";
+import {
+  type LeaseRecord,
   sameSpec,
   type TargetResolution,
   type WaitingDemand,
-} from "../domain.js";
-import type { DeviceRequest } from "../driver.js";
+} from "../domain/index.js";
 import type { DriverCatalog } from "../driver-catalog.js";
 import type { ManagedDeviceLifecycle } from "../managed-device-lifecycle.js";
-import type { SerializedDecision } from "../serialized-decision.js";
-import { stableError } from "../stable-error.js";
+import type { SerializedDecision } from "../domain/index.js";
+import { stableError } from "../../shared/stable-error/index.js";
 import type { CurrentBaseline } from "../baselines.js";
 import { DEFAULT_BASELINE_LEARN_AFTER, type WarmPoolConfig, type WarmTarget } from "./config.js";
 import {

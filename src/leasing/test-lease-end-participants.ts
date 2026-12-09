@@ -1,16 +1,22 @@
 import { expect } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { type Config, type DriverDevice, type LeaseGrant, type Registry } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseGrant } from "../core/domain/index.js";
+import { type Registry } from "../core/index.js";
+import { type DriverDevice } from "../driver-api/index.js";
+import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
 import {
-  FakeDriver,
-  type FakeDriverOptions,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
   testStateOf,
+  testConfig,
+  testResourceCapacity,
 } from "../core/testing.js";
 import { type StateDatabase } from "../state/index.js";
-import { FakeClock, FakeSystemStats, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { type EndedLease, type LeaseEndParticipant } from "./lease-ports.js";
 import { createTestEngine, type TestEngine, type TestEngineConfig } from "./testing.js";
 
@@ -93,56 +99,24 @@ interface EngineOptions {
 
 function config(options: EngineOptions): TestEngineConfig {
   const ios = options.ios ?? { maxDevices: 1, maxRunning: 1 };
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: PROBE_MS,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 48 * 60 * 60_000, shutdownAfterMs: 24 * 60 * 60_000 },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, stableObservations: 2 },
+    idle: { ...base.idle, deleteAfterMs: 48 * 60 * 60_000, shutdownAfterMs: 24 * 60 * 60_000 },
     lease: {
+      ...base.lease,
       defaultTtlMs: 3_600_000,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
       endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
       endWaitMs: END_WAIT_MS,
       ...options.lease,
     },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios,
-          maxRunning: ios.maxRunning + 1,
-        },
-        ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
-      },
-    },
-    warmPool: {
-      enabled: true,
-      maxConcurrentBoots: 1,
-      refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
-    },
+    capacity: testResourceCapacity({
+      limits: { android: { maxDevices: 1, maxRunning: 1 }, ios, maxRunning: ios.maxRunning + 1 },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
+    warmPool: { ...base.warmPool, enabled: true, maxConcurrentBoots: 1, refillDelayMs: 0 },
   };
 }
 

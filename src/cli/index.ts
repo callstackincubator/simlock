@@ -3,7 +3,7 @@
 // are answered without loading the control plane (see `lazy-loading.test.ts`).
 import { COMMANDS, resolveCommand } from "./tree.js";
 import { errorExitCode, UsageError, withHelpHint, writeError } from "./errors.js";
-import type { DaemonFlag } from "../ports/index.js";
+import type { DaemonFlag } from "../ports/service/index.js";
 import type { CliEnvironment, RemoteFarm } from "./types.js";
 
 export type { CliEnvironment, CliEnvironmentPorts } from "./types.js";
@@ -155,7 +155,7 @@ function extractGlobalFlags(argv: readonly string[]): {
   return { allowInsecureHttp, daemonFlag, rest, token: values.token, url: values.url };
 }
 
-/** why: the ports barrel is loaded here, not statically, so `simlock --help` answers without
+/** why: the ports families are loaded here, not statically, so `simlock --help` answers without
  * touching it; only a real command builds an environment. A `SIMLOCK_HOME` whose socket path
  * exceeds the platform limit throws `SocketPathTooLongError`, and this runs inside `runCli`'s
  * try, where that throw becomes the single structured error line the CLI reference promises instead
@@ -164,29 +164,28 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
   const [
     { join, dirname },
     { fileURLToPath },
-    ports,
+    { SystemClock },
+    { NodeFilesystem },
+    { NodeIpcTransport },
+    { NodeProcessRunner },
+    { launcherFor, productionServiceManager, resolveDaemonHome, resolveSimlockHome },
+    { NodeSystemStats },
     { buildCliEnvironment },
     { homedir, userInfo },
   ] = await Promise.all([
     import("node:path"),
     import("node:url"),
-    import("../ports/index.js"),
+    import("../ports/clock/index.js"),
+    import("../ports/filesystem/index.js"),
+    import("../ports/link/index.js"),
+    import("../ports/process/index.js"),
+    import("../ports/service/index.js"),
+    import("../ports/stats/index.js"),
     import("./environment.js"),
     import("node:os"),
   ]);
-  const {
-    launcherFor,
-    NodeFilesystem,
-    NodeIpcTransport,
-    NodeProcessRunner,
-    NodeSystemStats,
-    SystemClock,
-    productionServiceManager,
-    resolveDaemonHome,
-    resolveSimlockHome,
-  } = ports;
   const root = resolveSimlockHome(process.env);
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
   const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {
@@ -297,7 +296,7 @@ async function gatewayHintFor(
   if (environment.daemonHome.role !== "worker" || !environment.daemonHome.gatewayPresent) {
     return undefined;
   }
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE"
     ? GATEWAY_ALSO_HERE_HINT
     : undefined;
@@ -313,7 +312,7 @@ async function refuseWhenNoGateway(
   // why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
   const passthrough = path[0] === "adb" || path[0] === "simctl";
   if (!passthrough && rest.some(isHelp)) return;
-  const { gatewayNotPresentError } = await import("../contract/index.js");
+  const { gatewayNotPresentError } = await import("../contract/errors/index.js");
   throw gatewayNotPresentError();
 }
 
@@ -328,8 +327,8 @@ export async function runCli(
     const { allowInsecureHttp, token, url: urlFlag, daemonFlag, rest } = extractGlobalFlags(argv);
     flag = daemonFlag;
     if (rest[0] === "--version" || rest[0] === "-v") {
-      // why: loaded here, not statically, so only this request pays for the ports barrel, as a real command does.
-      const { readPackageVersion } = await import("../ports/index.js");
+      // why: loaded here, not statically, so only this request pays for the host family, as a real command does.
+      const { readPackageVersion } = await import("../ports/host/index.js");
       (environment?.stdout ?? process.stdout).write(`${readPackageVersion()}\n`);
       return 0;
     }

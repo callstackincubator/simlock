@@ -30,6 +30,24 @@ describe("GatewayDispatcher", () => {
     );
   });
 
+  it("shows a worker's idle fields on its lease through the gateway's lease.get, lease.list, list.get and status.get", async () => {
+    const { dispatcher, workers } = harness();
+    workers.connected("wrk_1", undefined, undefined);
+    const idle = { idleDeadline: 1_801_000, lastUsedAt: 1_000 };
+    workers.refresh("wrk_1", {
+      devices: [deviceFixture("dev_1", "leased")],
+      leases: [{ ...leaseFixture("lease_1", "dev_1"), ...idle }],
+    });
+
+    const { lease } = await dispatcher.dispatch("lease.get", { leaseId: "lease_1" }, session());
+    const { leases } = await dispatcher.dispatch("lease.list", {}, session());
+    const fleet = await dispatcher.dispatch("list.get", { kind: "leases" }, session());
+    const status = await dispatcher.dispatch("status.get", {}, session());
+    for (const record of [lease, leases[0], (fleet as object[])[0], status.leases?.[0]]) {
+      expect(record).toMatchObject(idle);
+    }
+  });
+
   it("lease.get reads one lease by its gateway id for its owner or an admin, a worker's own local lease for an admin only, and answers UNKNOWN_LEASE otherwise", async () => {
     const { dispatcher, leaseIndex, workers } = harness();
     workers.connected("wrk_1", "mac-mini-1", undefined);

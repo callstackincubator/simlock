@@ -1,0 +1,19 @@
+id: port-picked-then-bound
+language: TypeScript
+severity: error
+message: >-
+  a port picked now and bound later can be taken in between: start on it with
+  startOnFreePort(start) or withHttpDaemon(...), which bind and retry, or say why the port must
+  be free and unbound in a "why:" comment above (testing 5)
+files:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/test-*.ts"
+  - "**/testing.ts"
+  - "src/test-support/**"
+  - "e2e/helpers/**"
+ignores:
+  - "**/*.pin.test.ts"
+rule:
+  kind: call_expression
+  has: { field: function, regex: "^freeLoopbackPort$" }

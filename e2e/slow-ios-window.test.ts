@@ -11,6 +11,7 @@ import {
   deviceStreamUrl,
   expectClipboardIsolated,
   readScreenFrames as readFrames,
+  assertDeviceHubReadable,
   selectedInDeviceHub,
   waitFor,
   withDaemon,
@@ -21,6 +22,9 @@ import {
 const execFileAsync = promisify(execFile);
 
 const FRAME_BOUND = 120_000;
+
+/** why: a warm lease with a label shows the label as its simulator's name (#2079). */
+const WARM_LABEL = "clipboard-warm-label";
 
 async function frontmostApp(): Promise<string> {
   const { stdout } = await execFileAsync("osascript", [
@@ -62,7 +66,7 @@ describe.skipIf(process.platform !== "darwin")(
             ios: { simulator: { headless: false } },
             warmPool:
               path === "warm"
-                ? { targets: [{ count: 1, model: "iPhone 16", platform: "ios" }] }
+                ? { enabled: true, targets: [{ count: 1, model: "iPhone 16", platform: "ios" }] }
                 : { enabled: false },
           },
           driver: "real",
@@ -92,6 +96,7 @@ describe.skipIf(process.platform !== "darwin")(
               "iPhone 16",
               "--agent-id",
               `clipboard-${path}`,
+              ...(path === "warm" ? ["--label", WARM_LABEL] : []),
               "--detach",
             ],
             { timeout: DEVICE_READY_MS },
@@ -102,7 +107,26 @@ describe.skipIf(process.platform !== "darwin")(
             lease: { id: string };
           };
           udid = grant.device.driverDeviceId;
-          if (path === "warm") expect(grant.device.id).toBe(warmId);
+          if (path === "warm") {
+            expect(grant.device.id).toBe(warmId);
+            const granted = await env.expectEvents(["lease.granted"], { since: "1h" });
+            expect(
+              granted.find(
+                (entry) => (entry.payload as { leaseId?: string }).leaseId === grant.lease.id,
+              )?.payload,
+              "a warm simulator is granted with no restart",
+            ).toMatchObject({ source: "warm" });
+            const listed = JSON.parse(
+              (await execFileAsync("xcrun", ["simctl", "list", "devices", "-j"])).stdout,
+            ) as { devices: Record<string, { name: string; udid: string }[]> };
+            expect(
+              Object.values(listed.devices)
+                .flat()
+                .find((device) => device.udid === udid)?.name,
+              "the label is the simulator's name",
+            ).toBe(WARM_LABEL);
+          }
+          await assertDeviceHubReadable();
           // why: a warm pool refills after the grant, and the refill's boot selects its own simulator.
           await waitFor(
             async () => {
@@ -183,6 +207,7 @@ describe.skipIf(process.platform !== "darwin")(
             lease: { id: string };
           };
 
+          await assertDeviceHubReadable();
           await waitFor(async () => (await selectedInDeviceHub()) === grant.device.driverDeviceId, {
             interval: 1_000,
             label: "DeviceHub selected the leased simulator",
@@ -207,13 +232,13 @@ describe.skipIf(process.platform !== "darwin")(
 
           await env.cli(["release", grant.lease.id]).catch(() => undefined);
         } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
+            .catch(() => undefined);
           await execFileAsync("osascript", [
             "-e",
             `tell application id "com.apple.dt.Devices" to quit`,
           ]).catch(() => undefined);
-          await env
-            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
-            .catch(() => undefined);
         }
       },
     );
@@ -265,8 +290,29 @@ describe.skipIf(process.platform !== "darwin")(
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
             .catch(() => undefined);
+          await execFileAsync("osascript", [
+            "-e",
+            `tell application id "com.apple.dt.Devices" to quit`,
+          ]).catch(() => undefined);
         }
       },
     );
+    // why: only a real DeviceHub, started by the cases' window step, can be left running; pgrep
+    // exits 1 when nothing matches, which execFile rejects, and that is the pass. The quit is an
+    // AppleEvent the app answers before it exits, so the check polls for a few seconds.
+    it("leaves DeviceHub not running when the file's cases are done", async () => {
+      let running = "";
+      const readRunning = async (): Promise<string> =>
+        execFileAsync("pgrep", ["-x", "DeviceHub"]).then(
+          ({ stdout }) => stdout.trim(),
+          () => "",
+        );
+      await waitFor(async () => (running = await readRunning()) === "", {
+        interval: 500,
+        label: () => `DeviceHub still running as pid ${running}`,
+        timeout: 15_000,
+      });
+      expect(running, "DeviceHub is still running").toBe("");
+    });
   },
 );

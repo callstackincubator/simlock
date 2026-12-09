@@ -1,17 +1,16 @@
 import { join } from "node:path";
 
 import type { EventBus, EventEnvelope } from "../bus/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { type Filesystem, isMissingPathError } from "../ports/filesystem/index.js";
 import {
-  type Clock,
-  type Filesystem,
-  isMissingPathError,
   isLockError,
-  type Logger,
   passesQuickCheck,
   type SqliteDatabase,
   type SqliteOpener,
   SqliteUnavailableError,
-} from "../ports/index.js";
+} from "../ports/storage/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import {
   BUSY_TIMEOUT_MS,
   configureDatabase,
@@ -29,7 +28,7 @@ import { pruneHistory, totalEventBytes } from "./prune.js";
 import { rebuildProjections } from "./rebuild.js";
 import { setAsideDamagedHistory } from "./set-aside.js";
 import { isMarkedRebuilding, migrateProjection } from "./versions.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { HISTORY_DB_NAME } from "./names.js";
 export { HISTORY_PROJECTIONS, openUsageReads } from "./projections/index.js";

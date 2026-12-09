@@ -1,9 +1,11 @@
 import type { z } from "zod";
 
-import type { DispatchSession } from "../daemon/dispatcher.js";
-import type { LeaseProgress } from "../core/index.js";
-import { OPERATIONS } from "../contract/index.js";
-import type { ComponentProgress, OperationName, Role } from "../contract/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
+import type { LeaseProgress } from "../core/domain/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
+import type { Role } from "../contract/index.js";
+import type { OperationName } from "../contract/operations/index.js";
 import type { Identity } from "../auth/index.js";
 
 /**
@@ -18,12 +20,16 @@ export type HttpDispatch = <Op extends OperationName>(
   session: DispatchSession,
 ) => Promise<z.infer<(typeof OPERATIONS)[Op]["output"]>>;
 
-/** ADR §5's socket roles map onto HTTP's pre-existing bearer-token roles one for one: an
- * `operator` token is what already grants HTTP's admin-only routes (`/v1/leases`,
- * `/v1/devices`, `/v1/events`...), so it resolves to the contract's `"admin"`; an `agent`
- * token resolves to `"agent"`. */
+// why: exhaustive over `Identity["role"]` so a new role can never fall through to `agent`.
 function toRole(identityRole: Identity["role"]): Role {
-  return identityRole === "operator" ? "admin" : "agent";
+  switch (identityRole) {
+    case "operator":
+      return "admin";
+    case "viewer":
+      return "viewer";
+    case "agent":
+      return "agent";
+  }
 }
 
 const VIA_VALUES = OPERATIONS["identity.get"].output.shape.via.options;
@@ -54,7 +60,10 @@ export function buildHttpSession(
      * that implementation through structurally, since `void` accepts an ignored return value --
      * so this type is where the property is defined that a future implementation still returns
      * a promise, not just a hope that it will. */
-    readonly onOutput?: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>;
+    readonly onOutput?: (
+      stream: "stdout" | "stderr",
+      chunk: string | Uint8Array,
+    ) => void | Promise<void>;
     /** ADR 0005 §19e: the exec route opens its event stream here rather than on the first
      * chunk, so a command that prints nothing still gets a `200` and its keepalives. The
      * component install route opens its stream here too, once the install has admitted the
@@ -73,6 +82,7 @@ export function buildHttpSession(
     name: identity.name,
     role: toRole(identity.role),
     via: toVia(identity.via),
+    ...(identity.scope === undefined ? {} : { scope: identity.scope }),
     ...(identity.signOutUrl === undefined ? {} : { signOutUrl: identity.signOutUrl }),
     ...(extra?.onProgress === undefined ? {} : { onProgress: extra.onProgress }),
     ...(extra?.onRequestAdmitted === undefined

@@ -2,19 +2,19 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryLogSink,
   FakeNpmCli,
   FakeUpdaterLauncher,
-  NodeFilesystem,
-  NodeIpcTransport,
   resolveDaemonSocketPath,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import { linkPair } from "../link/testing.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import { SimlockWire } from "../simlock-client/wire.js";
@@ -32,6 +32,7 @@ import {
   stopTestDaemons,
   temporaryDirectories,
 } from "./test-server.js";
+import { businessEvent } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
 
@@ -216,10 +217,11 @@ describe("DaemonServer startup readiness", () => {
       provisionDuration: 0,
       spec,
     });
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.ready",
-      payload: { bootDuration: 0, deviceId: device.id },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+    );
     const lease = await harness.registry.createLease({
       deviceId: device.id,
       requesterId: "agent-1",
@@ -228,10 +230,11 @@ describe("DaemonServer startup readiness", () => {
       ttlDeadline: 61_000,
     });
     await harness.registry.beginRelease(lease.id);
-    await harness.registry.transitionDevice(device.id, "ready", {
-      event: "device.reclaimed",
-      payload: { deviceId: device.id, duration: 0, strategy: "erase" },
-    });
+    await harness.registry.transitionDevice(
+      device.id,
+      "ready",
+      businessEvent("device.reclaimed", { deviceId: device.id, duration: 0, strategy: "erase" }),
+    );
     harness.clock.advance(harness.config.idle.shutdownAfterMs + 1);
     const startPromise = harness.daemon.start();
 
@@ -436,7 +439,7 @@ describe("DaemonServer relays during startup", () => {
           ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
           : undefined,
     };
-    return new GatewayRelay({ directory });
+    return new GatewayRelay({ directory, uplinkSession: gatewayUplinkSession });
   }
 
   it("a relay sent while the worker is still starting holds its channel, and its 8 MiB upload, twice the 4 MiB window, only finishes once startup converges and arrives in full", async () => {

@@ -1,6 +1,6 @@
 import { type OpenAPIHono, z } from "@hono/zod-openapi";
 
-import type { ModuleHttpResponse, OptionalModuleDefinition } from "../modules/index.js";
+import type { ModuleHttpResponse, OptionalModuleDescriptor } from "../modules/index.js";
 import { BEARER_SCHEME } from "./routes.js";
 
 function errorBody(codes: readonly string[]) {
@@ -46,7 +46,7 @@ function responseOf(response: ModuleHttpResponse) {
 type RouteConfig = Parameters<OpenAPIHono["openAPIRegistry"]["registerPath"]>[0];
 
 export function moduleRoutes(
-  definitions: readonly OptionalModuleDefinition<unknown>[],
+  definitions: readonly OptionalModuleDescriptor<unknown>[],
 ): readonly RouteConfig[] {
   return definitions.flatMap((definition) =>
     (definition.http?.routes ?? []).map((route) => {

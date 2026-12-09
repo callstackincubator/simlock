@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeClock } from "../ports/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { agentDeviceModuleWith, FakeAgentDevice } from "../agent-device/testing.js";
 import { fakeModule } from "../modules/testing.js";
 import type { DaemonServer } from "./server.js";
@@ -408,8 +408,17 @@ describe("optional modules: HTTP routes", () => {
     expect(anonymous.status).toBe(401);
   });
 
-  it("a module named like a core route (status) or lease sub-route (renew, exec, rotate, files) fails the start, with HTTP off too, and POST /v1/leases/{id}/renew still renews", async () => {
-    for (const name of ["status", "renew", "exec", "rotate", "files"]) {
+  it("a module named like a core route's first segment (status) fails the start, with HTTP off too", async () => {
+    const accepted = await start({ modules: definitions(fakeModule({ name: "stat" })) });
+    expect(accepted.daemon).toBeDefined();
+
+    await expect(start({ modules: definitions(fakeModule({ name: "status" })) })).rejects.toThrow(
+      "status",
+    );
+  });
+
+  it("a module named like a core lease sub-route (renew, exec, rotate, files, events, handovers) fails the start, and POST /v1/leases/{id}/renew still renews", async () => {
+    for (const name of ["renew", "exec", "rotate", "files", "events", "handovers"]) {
       await expect(start({ modules: definitions(fakeModule({ name })) })).rejects.toThrow(name);
     }
 

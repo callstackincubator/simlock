@@ -1,18 +1,16 @@
 import type { CapacityRefusalReason, RunningCapacity } from "../capacity/index.js";
+import { type VirtualDevice, type VirtualSpec, type Platform } from "../../driver-api/index.js";
 import {
-  type VirtualDevice,
-  type VirtualSpec,
   fits,
   type LeaseRecord,
   mayBeGranted,
   readySince,
   sameSpec,
   specMode,
-  type Platform,
   type TargetRefusal,
   type WaitingDemand,
-} from "../domain.js";
-import { compareLeastRecentlyUsed } from "../idle-order.js";
+} from "../domain/index.js";
+import { compareLeastRecentlyUsed } from "../domain/index.js";
 import type { LearnedKind } from "./learned.js";
 
 export type WarmProposal =

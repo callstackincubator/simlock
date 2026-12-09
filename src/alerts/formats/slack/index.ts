@@ -1,4 +1,4 @@
-import type { AlertEventName } from "../../../core/index.js";
+import type { AlertEventName } from "../../../core/config/index.js";
 import type { AlertFormatDefinition } from "../types.js";
 import { SLACK_MESSAGES } from "./messages.js";
 import { part } from "./units.js";

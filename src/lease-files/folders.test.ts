@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, MemoryFilesystem, NodeTreeArchive, NoopLogger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
 import { createLeaseFiles, type LeaseFilesLimits } from "./index.js";
