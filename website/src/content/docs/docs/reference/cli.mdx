@@ -289,7 +289,7 @@ simlock files pull <path> --app <app-id> [--name <name>] [--lease <lease-id>]
 | --- | --- | --- |
 | `--name <name>` | The name the file or folder gets in the lease's folder (`pull`: the path's last part by default): 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit | The file's own name |
 | `-o <file-or-folder>` | Write the downloaded file or folder here, whole or not at all. A folder's target must not exist | A file's bytes go to stdout; a folder is written to `./<name>` |
-| `--app <app-id>` | `push` and `pull`:  the app whose data folder receives or gives the copy: letters, digits, `.`, `_` or `-`, starting with a letter or digit, up to 255 | Required |
+| `--app <app-id>` | `push` and `pull`: the app whose data folder receives or gives the copy: letters, digits, `.`, `_` or `-`, starting with a letter or digit, up to 255 | Required |
 | `--to <path>` | `push` only: a path inside the app's data folder, relative, with no `..`, up to 1024 characters; `.` is the folder itself | Required |
 | `--lease <lease-id>` | The lease whose folder to use | The only lease held by your requester id |
 

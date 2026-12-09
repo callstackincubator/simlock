@@ -37,11 +37,11 @@ async function readBounded(request: Request, shape: string): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-// why: the path is relative to the container and holds no step up, so no later command or driver call meets an absolute path or a `..`.
 function outsideContainer(path: string): LeaseFilesError {
   return badRequest(`${path} is not a path inside the app's container`);
 }
 
+// why: the path is relative to the container and holds no step up, so no later command or driver call meets an absolute path or a `..`.
 function normalizedPath(to: string): string {
   const refusal = outsideContainer(to);
   if (to.length === 0 || to.length > MAX_PATH_LENGTH || CONTROL_CHARACTER.test(to)) throw refusal;

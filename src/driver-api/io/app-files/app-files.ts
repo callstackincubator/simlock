@@ -1,6 +1,6 @@
 import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver.js";
 
-/** why: the refusals a driver's copy into an app names; the worker's composition turns each into the lease-files code of the same name. */
+/** why: the refusals a driver's copy into or out of an app names; the worker's composition turns each into the lease-files code of the same name. */
 export class AppFilesError extends Error {
   constructor(
     readonly code: "UNKNOWN_APP" | "UNKNOWN_FILE" | "BAD_REQUEST" | "APP_FILES_FAILED",
@@ -26,7 +26,7 @@ export interface AppFilesRead {
   readonly onBytes: (total: number) => void;
 }
 
-// why: an optional driver member beside `deviceTcp`; a platform whose devices cannot take a copy into an app leaves it out, and the lease's push is refused as unsupported (ADR 0100).
+// why: an optional driver member beside `deviceTcp`; a platform whose devices cannot take a copy into or out of an app leaves it out, and the lease's push or pull is refused as unsupported (ADR 0100).
 export interface AppFiles {
   supports(device: VirtualDriverDevice | PhysicalDriverDevice): boolean;
   // why: an aborted `signal` ends the running step and rejects with its reason.

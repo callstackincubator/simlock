@@ -167,16 +167,16 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | Error | HTTP | Exit | Cause | Fix |
 | --- | --- | --- | --- | --- |
 | `BAD_REQUEST` | 400 | 2 | The name breaks the rules above, or a folder's tar has an entry that is refused (the message names it) or is no tar. | Rename with `--name`, or fix the entry. |
-| `FILE_TOO_LARGE` | 413 | 1 | The file is over 2 GiB. Through a gateway, a `Content-Length` over 2 GiB is refused at the gateway. | Split or shrink it. |
+| `FILE_TOO_LARGE` | 413 | 1 | The file is over 2 GiB, or the archive of a pull is. Through a gateway, a `Content-Length` over 2 GiB is refused at the gateway. | Split or shrink it. |
 | `LEASE_FILES_FULL` | 413 | 1 | The folder would pass 4 GiB. | Remove files with `simlock files rm`. |
 | `FILE_BUSY` | 409 | 1 | Another upload to that name is running. | Wait for it, or use another name. |
 | `UPLOAD_STALLED` | 408 | 1 | No byte arrived for 330 seconds. | Retry on a steadier link. |
-| `UNKNOWN_FILE` | 404 | 1 | No file has that name. | Check `simlock files list`. |
+| `UNKNOWN_FILE` | 404 | 1 | No file has that name, or a pull names a path the app does not have. | Check `simlock files list`, or the path in the app. |
 | `NOT_A_FILE` | 409 | 1 | The name holds a folder, and a file was asked for (the file route, or `stdinFile`). | Ask the folder route, or `simlock files get`. |
 | `NOT_A_FOLDER` | 409 | 1 | The name holds a file, and the folder route was asked. | Ask the file route. |
-| `UNKNOWN_APP` | 404 | 1 | A push names an app the device does not have. | Install the app. |
-| `APP_FILES_UNSUPPORTED` | 409 | 1 | A push on a device that cannot take one. | Lease an iOS simulator, an Android emulator or an Android phone. |
-| `APP_FILES_FAILED` | 502 | 1 | The copy into the app failed or took over 300 seconds. On Android a build that is not debuggable fails here. | Stop the app and push again; on Android use a debuggable build. |
+| `UNKNOWN_APP` | 404 | 1 | A push or a pull names an app the device does not have. | Install the app. |
+| `APP_FILES_UNSUPPORTED` | 409 | 1 | A push or a pull on a device that cannot take one. | Lease an iOS simulator, an Android emulator or an Android phone. |
+| `APP_FILES_FAILED` | 502 | 1 | The copy into or out of the app failed or took over 300 seconds. On Android a build that is not debuggable fails here. | Stop the app and try again; on Android use a debuggable build. |
 | `UNKNOWN_LEASE` | 404 | 1 | The lease ended or is not yours. | Lease again. |
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |

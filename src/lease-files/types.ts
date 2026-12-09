@@ -37,13 +37,13 @@ export interface LeaseFilesDeps {
   readonly logger: Logger;
   readonly idGenerator: IdGenerator;
   readonly findGrant: (leaseId: string) => LeaseFilesGrant | undefined;
-  /** why: absent on a worker with no driver that copies into an app; a push is then `APP_FILES_UNSUPPORTED`. */
+  /** why: absent on a worker with no driver that copies into or out of an app; a push or a pull is then `APP_FILES_UNSUPPORTED`. */
   readonly appFiles?: LeaseAppFiles;
   /** why: for tests only; nothing in config sets it. */
   readonly limits?: LeaseFilesLimits;
 }
 
-/** why: the driver's copy into an app, as the worker's composition hands it over for the lease's device; lease-files never sees a driver. */
+/** why: the driver's copy into and out of an app, as the worker's composition hands it over for the lease's device; lease-files never sees a driver. */
 export interface LeaseAppFiles {
   supports(grant: LeaseFilesGrant): boolean;
   write(

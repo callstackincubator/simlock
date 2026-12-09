@@ -408,7 +408,7 @@ export interface Driver {
   readonly input?: DeviceInputFactory | undefined;
   // why: optional like `input`: a platform whose device cannot reach a port on the worker leaves it out, and a tunnel is then refused as unsupported.
   readonly deviceTcp?: DeviceTcp | undefined;
-  // why: optional like `deviceTcp`: a platform whose devices cannot take a copy into an app's data container leaves it out, and a lease's push is then refused as unsupported.
+  // why: optional like `deviceTcp`: a platform whose devices cannot take a copy into or out of an app's data container leaves it out, and a lease's push or pull is then refused as unsupported.
   readonly appFiles?: AppFiles | undefined;
   /** why: `device.exec` has no pseudo-terminal (ADR 0005 §19c), so a driver may refuse there what it allows locally. */
   passthrough?(

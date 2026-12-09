@@ -334,7 +334,7 @@ export interface FleetOptions {
   readonly worker?: Partial<StartDaemonOptions>;
   // why: a test gives the gateway options of its own, such as a lower file silence bound.
   readonly gateway?: Partial<StartDaemonOptions>;
-  /** why: the worker's fake driver copies into an app through this. */
+  /** why: the worker's fake driver copies into and out of an app through this. */
   readonly appFiles?: AppFiles;
   /** why: a test serves another platform or a physical device from the worker's fake driver. */
   readonly driver?: Partial<ConstructorParameters<typeof FakeDriver>[0]>;
