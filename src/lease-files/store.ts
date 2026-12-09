@@ -325,7 +325,7 @@ export class LeaseFolders {
       if (top === undefined) {
         throw new LeaseFilesError(
           "APP_FILES_FAILED",
-          `Copying out of ${target.app} failed: ${target.from} was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside the app, with names it can copy.`,
+          `Copying out of ${target.app} failed: ${target.from} was left out of the pull. A pull keeps only files and folders, and the links inside a folder that stay inside that folder, with names it can copy.`,
           { app: target.app },
         );
       }
