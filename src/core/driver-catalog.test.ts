@@ -115,6 +115,16 @@ describe("DriverCatalog", () => {
       }),
     );
     expect(appFiles.writes).toEqual([]);
+
+    const told: number[] = [];
+    appFiles.serve("com.acme.app", "a", new Uint8Array([1, 2, 3]));
+    await catalog.readAppFiles(
+      "android",
+      device,
+      { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: (total) => told.push(total) },
+      signal,
+    );
+    expect(told).toEqual([3]);
   });
 
   it("delegates an emulator port to a driver whose deviceTcp has the emulator members, and answers TUNNEL_UNSUPPORTED, naming the device, for one without them or without a deviceTcp", async () => {

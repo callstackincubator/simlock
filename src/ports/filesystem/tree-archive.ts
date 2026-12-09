@@ -384,7 +384,12 @@ export class NodeTreeArchive implements TreeArchive {
       checkEntry(entry.header.name, entry.header.type);
       countEntry(counted, entry.header.name);
       size += await withinVolumeLimit(entry.header.name, () =>
-        this.#place(root, entry, { checked, links, replace: options.replace === true }),
+        this.#place(root, entry, {
+          checked,
+          links,
+          replace: options.replace === true,
+          skipLeaving: options.links === "skip",
+        }),
       );
     }
     for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
@@ -395,7 +400,7 @@ export class NodeTreeArchive implements TreeArchive {
   async #place(
     root: string,
     entry: Entry,
-    state: { checked: Set<string>; links: PendingLink[]; replace: boolean },
+    state: { checked: Set<string>; links: PendingLink[]; replace: boolean; skipLeaving: boolean },
   ): Promise<number> {
     const { replace } = state;
     const relative = entry.header.name.replace(/^(\.\/)+/, "");
@@ -452,10 +457,15 @@ export class NodeTreeArchive implements TreeArchive {
     entry: Entry,
     path: string,
     relative: string,
-    state: { links: PendingLink[]; replace: boolean },
+    state: { links: PendingLink[]; replace: boolean; skipLeaving: boolean },
   ) {
     const target = entry.header.linkname ?? "";
-    if (linkLeavesFolder(target, depthOf(relative))) throw leavesFolder(entry.header.name);
+    if (linkLeavesFolder(target, depthOf(relative))) {
+      // why: a tar a command or an app wrote cannot be fixed by its reader, so a caller that asked for `skip` takes the folder without the link (ADR 0100 §2).
+      if (!state.skipLeaving) throw leavesFolder(entry.header.name);
+      entry.resume();
+      return;
+    }
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
     // why: a copy that replaces files replaces a link of the same name too, so the same folder can be copied twice.
     if (state.replace) await this.#removeFile(path);

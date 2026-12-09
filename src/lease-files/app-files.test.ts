@@ -41,6 +41,8 @@ interface RigOptions {
   readonly driver?: (signal: AbortSignal) => Promise<void>;
   /** why: the tars the app's container answers a pull with, by the path asked for; a path not in it is not there. */
   readonly limits?: LeaseFilesLimits;
+  /** why: copies that run at once on one lease name their archives apart; a test that looks for one name leaves this off. */
+  readonly distinctIds?: boolean;
   readonly container?: Readonly<Record<string, Uint8Array<ArrayBuffer>>>;
 }
 
@@ -59,10 +61,20 @@ class ShrinkingFilesystem extends MemoryFilesystem {
   }
 }
 
+// why: the lease ends between the unpacking and the rename, a moment no driver or timer reaches from outside.
+class EndingFilesystem extends MemoryFilesystem {
+  whenUnpacked: () => void = () => undefined;
+  override async lstat(path: string) {
+    if (path.includes("/.upload-fixed/")) this.whenUnpacked();
+    return super.lstat(path);
+  }
+}
+
 function rig(options: RigOptions = {}) {
   const filesystem = options.filesystem ?? new MemoryFilesystem();
   const clock = options.clock ?? new FakeClock(1_000);
   const handed: Handed[] = [];
+  let ids = 0;
   // why: the archive is read while the driver holds it, because it is removed once the push ends.
   const appFiles: LeaseAppFiles = {
     supports: () =>
@@ -100,7 +112,9 @@ function rig(options: RigOptions = {}) {
     diskPressureThreshold: () => options.threshold ?? 0,
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
-    idGenerator: { generate: () => "fixed" },
+    idGenerator: {
+      generate: () => (options.distinctIds === true ? `id-${String(ids++)}` : "fixed"),
+    },
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     logger: new NoopLogger(),
   });
@@ -494,7 +508,7 @@ describe("a push's lifetime", () => {
 });
 
 describe("a pull into a lease's files", () => {
-  it("stores a file or a folder of the app's container under the name, answers 201 with its kind and size, replaces what held the name and leaves no archive", async () => {
+  it("stores a file or a folder of the app's container under the name, answers 201 with its kind and size, replaces what held the name, leaves out a link that leads out of the folder and leaves no archive", async () => {
     const { files, filesystem, left, pull } = rig({
       container: {
         "Documents/a.txt": tarOf([{ content: "hello", name: "a.txt" }]),
@@ -502,6 +516,7 @@ describe("a pull into a lease's files", () => {
         Library: tarOf([
           { content: "AB", name: "Library/x.txt" },
           { content: "C", name: "Library/sub/y.txt" },
+          { linkname: "../../outside", name: "Library/out", type: "symlink" },
         ]),
       },
     });
@@ -531,7 +546,7 @@ describe("a pull into a lease's files", () => {
 });
 
 describe("a pull's refusals", () => {
-  it("stores nothing for an archive cut inside an entry, a path that is not there, a file over the limit, a full lease, a short disk, a name another pull holds, `.` and a bad body, and leaves no archive", async () => {
+  it("stores nothing for an archive cut inside an entry, a path that is not there, a file over the limit, a full lease, a lease the running pulls fill, a short disk, a name another pull holds, `.` and a bad body, and leaves no archive", async () => {
     const whole = tarOf([{ content: "x".repeat(600), name: "a.txt" }]);
     const container = {
       "Documents/a.txt": whole,
@@ -545,6 +560,7 @@ describe("a pull's refusals", () => {
     let holding = false;
     const { files, filesystem, left, pull, putFile } = rig({
       container,
+      distinctIds: true,
       driver: (signal) => (holding ? held.driver(signal) : Promise.resolve()),
       filesystem: disk,
       limits,
@@ -574,7 +590,9 @@ describe("a pull's refusals", () => {
     holding = true;
     const first = pull("busy", body("Small"));
     await vi.waitFor(() => expect(held.seen.signal).toBeDefined());
+    holding = false;
     const second = await refused("busy", body("Small"));
+    const third = await refused("third", body("Small"));
     held.release();
     await first;
 
@@ -609,13 +627,15 @@ describe("a pull's refusals", () => {
     ]);
     expect(second[0]).toBe(409);
     expect(second[1]).toMatchObject({ error: { code: "FILE_BUSY", name: "busy" } });
+    expect(third[0]).toBe(413);
+    expect(third[1]).toMatchObject({ error: { code: "LEASE_FILES_FULL", leaseId: "ci" } });
     expect(await stored()).toEqual(["busy", "got"]);
     expect(await left()).toEqual([]);
   });
 });
 
 describe("a pull's lifetime", () => {
-  it("answers after 300 s though the driver has not returned and then stores nothing, and ends with the lease, which waits for a driver that does not stop", async () => {
+  it("answers after 300 s though the driver has not returned and then stores nothing, ends with the lease, which waits for a driver that does not stop, and stores nothing when the lease ends before the rename", async () => {
     const container = { Small: tarOf([{ content: "s", name: "Small" }]) };
     const slow = heldDriver(false);
     const timing = rig({ container, driver: slow.driver });
@@ -651,5 +671,14 @@ describe("a pull's lifetime", () => {
     expect(ending.seen.signal?.aborted).toBe(true);
     expect(refused.status).toBe(404);
     expect(await refused.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+
+    const racing = new EndingFilesystem();
+    const raced = rig({ container, filesystem: racing });
+    racing.whenUnpacked = () => {
+      void raced.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal);
+    };
+    const afterEnd = await raced.pull("got", { app: "com.acme.app", from: "Small" });
+    expect(afterEnd.status).toBe(404);
+    expect(await afterEnd.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
   });
 });

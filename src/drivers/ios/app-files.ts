@@ -88,18 +88,11 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
           controller.enqueue(chunk);
         },
       });
-      try {
-        await filesystem.writeFileStream(
-          request.archive,
-          archive.pack(source, { links: "skip", top: true }).pipeThrough(counted),
-          { mode: 0o600 },
-        );
-      } catch (error: unknown) {
-        if (error instanceof TreeEntryError) {
-          throw new AppFilesError("APP_FILES_FAILED", errorMessage(error));
-        }
-        throw error;
-      }
+      await filesystem.writeFileStream(
+        request.archive,
+        archive.pack(source, { links: "skip", top: true }).pipeThrough(counted),
+        { mode: 0o600 },
+      );
     },
     supports: (device) => !device.physical,
     write: async (device, request, signal) => {

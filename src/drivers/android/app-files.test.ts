@@ -374,7 +374,7 @@ describe("the Android driver's copy out of an app", () => {
     return { read, runner };
   }
 
-  it("archives the path as the app into the shared folder, tells its size, fetches it with adb pull and removes the folder after each end, quotes a path with a space and a quote, takes a top-level path, and refuses a path that is not there, an unknown app, a build that is not debuggable, a tar that fails, a size that is no number, a size the caller does not admit (nothing is fetched) and an adb pull that fails, and ends with an aborted signal's reason", async () => {
+  it("archives the path as the app into the shared folder, tells its size, fetches it with adb pull and removes the folder after each end, quotes a path with a space and a quote, takes a top-level path, and refuses a path that is not there or a test that fails, an unknown app, a build that is not debuggable, a tar that fails, a size that is no number, a size the caller does not admit (nothing is fetched) and an adb pull that fails, runs one copy on a device after another, and ends with an aborted signal's reason", async () => {
     const told: number[] = [];
     const file = await readRig([
       probe,
@@ -445,6 +445,9 @@ describe("the Android driver's copy out of an app", () => {
       message: `No files/a.txt in ${APP}`,
     });
     expect(missing.run.runner.calls).toHaveLength(2);
+    const unreadable = await failure([probe, exists("'files/a.txt'", 1)]);
+    expect(unreadable.error).toMatchObject({ code: "APP_FILES_FAILED" });
+    expect(unreadable.run.runner.calls).toHaveLength(2);
     for (const [said, code] of [
       [`run-as: unknown package: ${APP}`, "UNKNOWN_APP"],
       [`run-as: package not an application: ${APP}`, "UNKNOWN_APP"],
@@ -481,6 +484,43 @@ describe("the Android driver's copy out of an app", () => {
     expect(pullFails.error).toMatchObject({ code: "APP_FILES_FAILED" });
     expect((pullFails.error as Error).message).toContain("device offline");
     expect(cleaned(pullFails.run)).toBe(true);
+
+    const once = [
+      probe,
+      exists("'files/a.txt'"),
+      prepared,
+      archiveStep("'files' 'a.txt'"),
+      size("1024"),
+      fetched,
+      cleanup,
+    ];
+    const queue = await readRig([
+      ...once.slice(0, 3),
+      { ...once[3], hangs: true } as ScriptedProcessExpectation,
+      cleanup,
+      ...once,
+    ]);
+    const stop = new AbortController();
+    const early = queue.read("files/a.txt", undefined, stop.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(queue.runner.calls).toHaveLength(4));
+    const late = queue.read("files/a.txt");
+    stop.abort(new Error("lease ended"));
+    await early;
+    await late;
+    expect(queue.runner.calls.map((call) => call.args.at(-1))).toEqual([
+      ":",
+      `run-as ${APP} sh -c 'test -e "$0" || exit 44' 'files/a.txt'`,
+      `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`,
+      `run-as ${APP} tar -c -C 'files' 'a.txt' > ${remote}`,
+      `rm -rf '${FOLDER}'`,
+      ":",
+      `run-as ${APP} sh -c 'test -e "$0" || exit 44' 'files/a.txt'`,
+      `rm -rf '${FOLDER}' && mkdir '${FOLDER}'`,
+      `run-as ${APP} tar -c -C 'files' 'a.txt' > ${remote}`,
+      `stat -c %s ${remote}`,
+      OUT,
+      `rm -rf '${FOLDER}'`,
+    ]);
 
     const hanging = await readRig([
       probe,
