@@ -151,7 +151,9 @@ class FaultyFilesystem extends MemoryFilesystem {
   }
 
   override async openFile(path: string) {
-    const fault = [...this.faults].find(([suffix]) => path.endsWith(`/${suffix}`))?.[1];
+    // why: the archive joins paths with the host's separator, so on Windows a path reaches the filesystem with `\\` between its parts.
+    const slashed = path.replaceAll("\\", "/");
+    const fault = [...this.faults].find(([suffix]) => slashed.endsWith(`/${suffix}`))?.[1];
     if (fault === "vanish") throw Object.assign(new Error(`gone: ${path}`), { code: "ENOENT" });
     const file = await super.openFile(path);
     this.opened += 1;
