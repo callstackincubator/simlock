@@ -438,7 +438,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
   }, 60_000);
 
-  it("through a gateway, a pull stores a file of the app's container in the lease's folder, where a get reads it", async () => {
+  it("through a gateway, a pull stores a file of the app's container in the lease's folder, where a get reads it, and answers UNKNOWN_FILE for a path that is not there and the driver's failure as APP_FILES_FAILED", async () => {
     const appFiles = new FakeAppFiles(new NodeFilesystem());
     appFiles.serve(
       "com.acme.app",
@@ -446,16 +446,37 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       tarOf([{ content: "hello", name: "out.txt" }]),
     );
     const rig = await fileRig(undefined, undefined, undefined, appFiles);
+    const pull = (from: string) =>
+      rig.call("/out.txt/pull", {
+        body: JSON.stringify({ app: "com.acme.app", from }),
+        method: "POST",
+      });
 
-    const pulled = await rig.call("/out.txt/pull", {
-      body: JSON.stringify({ app: "com.acme.app", from: "Documents/out.txt" }),
-      method: "POST",
-    });
+    const pulled = await pull("Documents/out.txt");
     const read = await rig.call("/out.txt");
+    const missing = await pull("Documents/nope.txt");
+    appFiles.failure = new Error("adb pull exited 1");
+    const failed = await pull("Documents/out.txt");
 
     expect(pulled.status).toBe(201);
     expect(await pulled.json()).toEqual({ kind: "file", name: "out.txt", size: 5 });
     expect(await read.text()).toBe("hello");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({
+      error: {
+        code: "UNKNOWN_FILE",
+        message: "No Documents/nope.txt in com.acme.app",
+        name: "Documents/nope.txt",
+      },
+    });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying out of com.acme.app failed: adb pull exited 1",
+      },
+    });
   });
 
   // why: the test starts two fleets, a gateway and a worker each, one after the other.
