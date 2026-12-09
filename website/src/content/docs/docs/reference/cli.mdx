@@ -448,7 +448,7 @@ simlock status [--json]
 
 ## simlock list
 
-List one kind of record as JSON. Needs the admin role. See [See what the worker is doing](/simlock/docs/worker/monitoring).
+List one kind of record as JSON. The local CLI uses the daemon's admin credential by default. Remote CLI access accepts an operator or viewer token. See [See what the worker is doing](/simlock/docs/worker/monitoring).
 
 ```text
 simlock list [--devices|--leases|--rules|--requests]
