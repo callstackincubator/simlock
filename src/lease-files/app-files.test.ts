@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
@@ -45,7 +47,7 @@ class SwitchableDiskFilesystem extends MemoryFilesystem {
 class ShrinkingFilesystem extends MemoryFilesystem {
   override async openFile(path: string) {
     const file = await super.openFile(path);
-    return path.endsWith("/shrinking.bin") ? { ...file, size: file.size + 5 } : file;
+    return basename(path) === "shrinking.bin" ? { ...file, size: file.size + 5 } : file;
   }
 }
 
@@ -375,8 +377,17 @@ function heldDriver(obeys: boolean, failsAfterRelease = false) {
   };
 }
 
+const ENDED = {
+  deviceId: "dev-1",
+  grantedAt: 1,
+  leaseId: "ci",
+  ownerId: "agent-1",
+  platform: "ios",
+  reason: "explicit",
+} as const;
+
 describe("a push's lifetime", () => {
-  it("answers after 300 s though the driver has not returned, runs on when the caller goes away, and ends with the lease", async () => {
+  it("answers after 300 s though the driver has not returned, runs on when the caller goes away, and ends with the lease, which waits for a driver that does not stop", async () => {
     const slow = heldDriver(false, true);
     const timing = rig({ driver: slow.driver });
     await timing.putFile("seed.db", "DB");
@@ -421,17 +432,7 @@ describe("a push's lifetime", () => {
     await ended.putFile("seed.db", "DB");
     const running = ended.push("seed.db", { app: "a", to: "d" });
     await vi.waitFor(() => expect(ended.handed).toHaveLength(1));
-    const leaseEnd = ended.files.leaseEnd.leaseEnded(
-      {
-        deviceId: "dev-1",
-        grantedAt: 1,
-        leaseId: "ci",
-        ownerId: "agent-1",
-        platform: "ios",
-        reason: "explicit",
-      },
-      new AbortController().signal,
-    );
+    const leaseEnd = ended.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal);
     const runningState = promiseState(running);
     await vi.waitFor(() => expect(runningState.state).toBe("fulfilled"));
     const refused = await running;
@@ -439,5 +440,21 @@ describe("a push's lifetime", () => {
     expect(ending.seen.signal?.aborted).toBe(true);
     expect(refused.status).toBe(404);
     expect(await refused.json()).toMatchObject({ error: { code: "UNKNOWN_LEASE" } });
+
+    const stubborn = heldDriver(false);
+    const waiting = rig({ driver: stubborn.driver });
+    await waiting.putFile("seed.db", "DB");
+    const copying = waiting.push("seed.db", { app: "a", to: "d" });
+    await vi.waitFor(() => expect(waiting.handed).toHaveLength(1));
+    const waited = promiseState(
+      waiting.files.leaseEnd.leaseEnded(ENDED, new AbortController().signal),
+    );
+    await vi.waitFor(() => expect(stubborn.seen.signal?.aborted).toBe(true));
+    // why: a lease end that did not wait for the copy would finish within the memory filesystem's microtasks, which one turn of the event loop drains.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(waited.state).toBe("pending");
+    stubborn.release();
+    await vi.waitFor(() => expect(waited.state).toBe("fulfilled"));
+    await copying;
   });
 });

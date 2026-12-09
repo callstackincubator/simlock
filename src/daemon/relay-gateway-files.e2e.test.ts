@@ -478,13 +478,11 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     // why: the gateway learns the worker's enrolled devices from its next report, so the first requests can still find no physical match.
     let granted: Awaited<ReturnType<typeof fleet.gateway.dispatch<"lease.request">>> | undefined;
     await poll(async () => {
-      granted = await fleet.gateway
-        .dispatch(
-          "lease.request",
-          { model: "iPhone 15", noWait: true, physical: true, platform: "ios" },
-          agent({ principal: token.id }),
-        )
-        .catch(() => undefined);
+      granted = await fleet.gateway.dispatch(
+        "lease.request",
+        { model: "iPhone 15", noWait: true, physical: true, platform: "ios" },
+        agent({ principal: token.id }),
+      );
       return granted !== undefined;
     }, 15_000).toBe(true);
     const lease = granted as NonNullable<typeof granted>;
