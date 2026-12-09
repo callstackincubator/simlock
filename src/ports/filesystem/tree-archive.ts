@@ -274,7 +274,7 @@ export class NodeTreeArchive implements TreeArchive {
     for (const child of names) {
       const name = prefix === "" ? child : `${prefix}/${child}`;
       const childPath = join(path, child);
-      checkEntry(name, undefined);
+      if (!this.#nameKept(name, walk.options)) continue;
       countEntry(counted, name);
       const details = await this.#filesystem.lstat(childPath);
       if (details.kind === "directory") {
@@ -284,6 +284,17 @@ export class NodeTreeArchive implements TreeArchive {
       const entry = await this.#leaf(childPath, name, details, walk);
       if (entry?.kind === "symlink") links.push(entry);
       else if (entry !== undefined) yield entry;
+    }
+  }
+
+  // why: a name no reader can take (a `\`, a name over the limits) is refused when the folder is one the caller can fix, and left out when it was written by a command (`skip`), with everything under it.
+  #nameKept(name: string, options: PackOptions): boolean {
+    try {
+      checkEntry(name, undefined);
+      return true;
+    } catch (error: unknown) {
+      if (options.links === "skip" && error instanceof TreeEntryError) return false;
+      throw error;
     }
   }
 

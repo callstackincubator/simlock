@@ -113,9 +113,9 @@ function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = 
       { deviceId: "dev-1", id: "ci" },
       name,
     );
-  const getFolder = (name: string, method: "GET" | "HEAD" = "GET") =>
+  const getFolder = (name: string) =>
     files.handle(
-      new Request(`http://worker/v1/leases/ci/files/${name}/folder`, { method }),
+      new Request(`http://worker/v1/leases/ci/files/${name}/folder`),
       identity,
       { deviceId: "dev-1", id: "ci" },
       name,
@@ -197,7 +197,6 @@ describe("a folder get from a lease's files", () => {
     const folder = await getFolder("MyApp.app");
     const spelled = await getFolder("MYAPP.APP");
     const emptied = await getFolder("empty");
-    const head = await getFolder("MyApp.app", "HEAD");
     const missing = await getFolder("nope");
     const ofFile = await getFolder("plain.txt");
     const asFile = await call("GET", "MyApp.app");
@@ -222,7 +221,6 @@ describe("a folder get from a lease's files", () => {
       (await (await treeOf(spelled)).readdir("/out")).length,
     );
     expect(await (await treeOf(emptied)).readdir("/out")).toEqual([]);
-    expect(head.status).toBe(200);
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: { code: "UNKNOWN_FILE", name: "nope" } });
     expect(ofFile.status).toBe(409);

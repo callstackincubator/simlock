@@ -66,6 +66,14 @@ function unknownFile(name: string): LeaseFilesError {
   return new LeaseFilesError("UNKNOWN_FILE", `No file ${name} in this lease`, { name });
 }
 
+function notAFile(name: string): LeaseFilesError {
+  return new LeaseFilesError("NOT_A_FILE", `${name} is a folder, not a file`, { name });
+}
+
+function notAFolder(name: string): LeaseFilesError {
+  return new LeaseFilesError("NOT_A_FOLDER", `${name} is a file, not a folder`, { name });
+}
+
 function leaseFull(grant: LeaseFilesGrant, usedBytes: number): LeaseFilesError {
   return new LeaseFilesError(
     "LEASE_FILES_FULL",
@@ -155,20 +163,37 @@ export class LeaseFolders {
   }
 
   async openFile(grant: LeaseFilesGrant, name: string): Promise<LeaseFileView> {
-    const stored = lookup(await this.#names(grant), name);
-    if (stored === undefined) throw unknownFile(name);
+    const { stored, kind } = await this.#find(grant, name);
+    if (kind === "directory") throw notAFile(name);
     const file = await this.#deps.filesystem.openFile(join(this.#pathOf(grant), stored));
     return { name: stored, ...file };
   }
 
   /** why: the folder `name` as a tar of what is in it; a link that leads out, and what is no file, folder or link, is left out (ADR 0100 §2). */
   async openFolder(grant: LeaseFilesGrant, name: string): Promise<ReadableStream<Uint8Array>> {
-    const stored = lookup(await this.#names(grant, true), name);
-    if (stored === undefined) throw unknownFile(name);
+    const { stored, kind } = await this.#find(grant, name);
+    if (kind === "file") throw notAFolder(name);
     return this.#deps.archive.pack(join(this.#pathOf(grant), stored), {
       links: "skip",
       top: false,
     });
+  }
+
+  async #find(
+    grant: LeaseFilesGrant,
+    name: string,
+  ): Promise<{ readonly stored: string; readonly kind: "file" | "directory" }> {
+    const stored = lookup(await this.#names(grant, true), name);
+    const details =
+      stored === undefined
+        ? undefined
+        : await this.#deps.filesystem
+            .lstat(join(this.#pathOf(grant), stored))
+            .catch(() => undefined);
+    if (stored === undefined || (details?.kind !== "file" && details?.kind !== "directory")) {
+      throw unknownFile(name);
+    }
+    return { kind: details.kind, stored };
   }
 
   async list(grant: LeaseFilesGrant): Promise<readonly LeaseFileEntry[]> {
