@@ -323,7 +323,7 @@ export class NodeTreeArchive implements TreeArchive {
   async unpack(
     root: string,
     stream: ReadableStream<Uint8Array>,
-    _options: UnpackOptions,
+    options: UnpackOptions,
   ): Promise<UnpackResult> {
     const { extract } = await import("tar-stream");
     const extractor = extract();
@@ -338,7 +338,7 @@ export class NodeTreeArchive implements TreeArchive {
     });
     source.pipe(extractor);
     try {
-      return await this.#writeEntries(root, extractor, parsing);
+      return await this.#writeEntries(root, extractor, parsing, options);
     } catch (error: unknown) {
       if (error === bodyError || !parsing.has(error)) throw error;
       throw new TreeFormatError(errorMessage(error));
@@ -349,6 +349,7 @@ export class NodeTreeArchive implements TreeArchive {
     root: string,
     extractor: ReturnType<Awaited<typeof import("tar-stream")>["extract"]>,
     parsing: Set<unknown>,
+    options: UnpackOptions,
   ): Promise<UnpackResult> {
     let size = 0;
     const counted = { entries: 0 };
@@ -360,7 +361,7 @@ export class NodeTreeArchive implements TreeArchive {
       countEntry(counted, entry.header.name);
       size += await withinVolumeLimit(entry.header.name, () => this.#place(root, entry, links));
     }
-    for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link));
+    for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
     return { size };
   }
 
@@ -399,7 +400,7 @@ export class NodeTreeArchive implements TreeArchive {
   }
 
   // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal;
-  async #link(link: PendingLink) {
+  async #link(link: PendingLink, options: UnpackOptions) {
     try {
       await this.#filesystem.symlink(link.target, link.path);
     } catch (error: unknown) {
@@ -408,6 +409,8 @@ export class NodeTreeArchive implements TreeArchive {
         throw new TreeEntryError(link.name, "is a link that takes the name of another entry");
       }
       if (code !== "EPERM") throw error;
+      // why: a Windows account that may not create links still takes the folder when the caller asked for what can be kept.
+      if (options.links === "skip") return;
       throw new TreeEntryError(link.name, "is a link, which this machine cannot store");
     }
   }
