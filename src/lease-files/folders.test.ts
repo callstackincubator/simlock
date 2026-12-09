@@ -52,7 +52,7 @@ class FoldingFilesystem extends MemoryFilesystem {
   // why: each segment that exists under another spelling is read as that spelling; what does not exist yet keeps its own.
   async #spelled(path: string): Promise<string> {
     const key = (name: string) => name.normalize("NFD").toUpperCase();
-    const segments = path.split("/").slice(1);
+    const segments = path.replaceAll("\\", "/").split("/").slice(1);
     let resolved = "";
     for (const [index, segment] of segments.entries()) {
       const names = await this.readdir(resolved === "" ? "/" : resolved).catch(() => undefined);
@@ -423,7 +423,7 @@ describe("a folder put to a lease's files", () => {
     const rename = filesystem.rename.bind(filesystem);
     const during: { name: string; status: number; body: string }[] = [];
     vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
-      const name = to.slice(to.lastIndexOf("/") + 1);
+      const name = to.slice(Math.max(to.lastIndexOf("/"), to.lastIndexOf("\\")) + 1);
       const answer = await call("GET", name);
       during.push({ body: await answer.text(), name, status: answer.status });
       await rename(from, to);
