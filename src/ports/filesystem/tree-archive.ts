@@ -268,23 +268,34 @@ export class NodeTreeArchive implements TreeArchive {
       readonly prefix: string;
     },
   ): AsyncGenerator<PackedEntry, void> {
-    const { counted, depth, links, prefix } = walk;
     const names = (await this.#filesystem.readdir(path)).sort();
-    if (names.length === 0 && prefix !== "") yield { kind: "directory", name: prefix };
-    for (const child of names) {
-      const name = prefix === "" ? child : `${prefix}/${child}`;
-      const childPath = join(path, child);
-      if (!this.#nameKept(name, walk.options)) continue;
-      countEntry(counted, name);
-      const details = await this.#filesystem.lstat(childPath);
-      if (details.kind === "directory") {
-        yield* this.#folder(childPath, { ...walk, depth: depth + 1, prefix: name });
-        continue;
-      }
-      const entry = await this.#leaf(childPath, name, details, walk);
-      if (entry?.kind === "symlink") links.push(entry);
-      else if (entry !== undefined) yield entry;
+    if (names.length === 0 && walk.prefix !== "") yield { kind: "directory", name: walk.prefix };
+    for (const child of names) yield* this.#child(path, child, walk);
+  }
+
+  async *#child(
+    path: string,
+    child: string,
+    walk: {
+      readonly counted: { entries: number };
+      readonly depth: number;
+      readonly links: PackedEntry[];
+      readonly options: PackOptions;
+      readonly prefix: string;
+    },
+  ): AsyncGenerator<PackedEntry, void> {
+    const name = walk.prefix === "" ? child : `${walk.prefix}/${child}`;
+    const childPath = join(path, child);
+    if (!this.#nameKept(name, walk.options)) return;
+    countEntry(walk.counted, name);
+    const details = await this.#filesystem.lstat(childPath);
+    if (details.kind === "directory") {
+      yield* this.#folder(childPath, { ...walk, depth: walk.depth + 1, prefix: name });
+      return;
     }
+    const entry = await this.#leaf(childPath, name, details, walk);
+    if (entry?.kind === "symlink") walk.links.push(entry);
+    else if (entry !== undefined) yield entry;
   }
 
   // why: a name no reader can take (a `\`, a name over the limits) is refused when the folder is one the caller can fix, and left out when it was written by a command (`skip`), with everything under it.
