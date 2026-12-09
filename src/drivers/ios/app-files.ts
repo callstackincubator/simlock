@@ -79,10 +79,11 @@ export function createIosAppFiles(options: IosAppFilesOptions): AppFiles {
       if (found === undefined) {
         throw new AppFilesError("UNKNOWN_FILE", `No ${request.from} in ${request.app}`);
       }
-      // why: the size is told as the bytes pass, so a caller's limit stops the copy before the whole archive is on the disk.
+      // why: the size is told as the bytes pass, so a caller's limit stops the copy before the whole archive is on the disk; so does the signal, which a lease's end and the 300 s limit abort.
       let total = 0;
       const counted = new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
+          signal.throwIfAborted();
           total += chunk.byteLength;
           request.onBytes(total);
           controller.enqueue(chunk);
