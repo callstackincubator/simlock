@@ -1,7 +1,8 @@
 # 0112. A macOS service runs Node through `/usr/bin/env`
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-09
+- **Accepted:** by the maintainer on 2026-12-09
 - **Issue:** [#2015](https://github.com/callstackincubator/simlock/issues/2015)
   (from request [#2008](https://github.com/callstackincubator/simlock/issues/2008))
 - **Narrows:** [ADR 0041](0041-the-daemon-can-run-under-the-users-service-manager.md)
