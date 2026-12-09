@@ -1,6 +1,6 @@
 # Lease files
 
-Does: stores the files and folders a lease's holder uploads in a folder of the worker, serves a file back (with byte ranges), lists and deletes them, and removes the folder when the lease ends.
+Does: stores what a lease's holder uploads in a folder of the worker, serves a file (with byte ranges) or a folder as a tar, lists and deletes them, and removes the folder when the lease ends.
 
 ## Rules
 

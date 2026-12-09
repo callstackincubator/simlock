@@ -159,6 +159,10 @@ export interface ErrorDetailsMap {
   /** why: ADR 0067 §4: an upload would take a lease's folder past 4 GiB. */
   LEASE_FILES_FULL: { readonly leaseId: string; readonly usedBytes: number };
   UNKNOWN_FILE: { readonly name: string };
+  /** why: ADR 0100: the name holds a folder, and a file was asked for (the file route, `stdinFile`). */
+  NOT_A_FILE: { readonly name: string };
+  /** why: ADR 0100: the name holds a file, and a folder was asked for. */
+  NOT_A_FOLDER: { readonly name: string };
   /** why: ADR 0067 §6: no byte of an upload's body arrived for 330 s. */
   UPLOAD_STALLED: { readonly name: string };
   /** why: ADR 0067 §2: another request is uploading the same file name. */
@@ -258,6 +262,8 @@ const CODES_WITH_DECLARED_DETAILS_BY_CODE: Record<CodeWithDeclaredDetails, true>
   FILE_TOO_LARGE: true,
   LEASE_FILES_FULL: true,
   UNKNOWN_FILE: true,
+  NOT_A_FILE: true,
+  NOT_A_FOLDER: true,
   STDIN_FILE_FAILED: true,
   UPLOAD_STALLED: true,
   FILE_BUSY: true,
@@ -431,6 +437,8 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   FILE_TOO_LARGE: { code: "FILE_TOO_LARGE", kind: "domain", cliExitCode: 1, httpStatus: 413 },
   LEASE_FILES_FULL: { code: "LEASE_FILES_FULL", kind: "domain", cliExitCode: 1, httpStatus: 413 },
   UNKNOWN_FILE: { code: "UNKNOWN_FILE", kind: "domain", cliExitCode: 1, httpStatus: 404 },
+  NOT_A_FILE: { code: "NOT_A_FILE", kind: "domain", cliExitCode: 1, httpStatus: 409 },
+  NOT_A_FOLDER: { code: "NOT_A_FOLDER", kind: "domain", cliExitCode: 1, httpStatus: 409 },
   STDIN_FILE_FAILED: { code: "STDIN_FILE_FAILED", kind: "domain", cliExitCode: 1, httpStatus: 500 },
   UPLOAD_STALLED: { code: "UPLOAD_STALLED", kind: "domain", cliExitCode: 1, httpStatus: 408 },
   FILE_BUSY: { code: "FILE_BUSY", kind: "domain", cliExitCode: 1, httpStatus: 409 },

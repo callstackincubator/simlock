@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { once } from "node:events";
-import { Readable } from "node:stream";
+import { Readable, type Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { Entry } from "tar-stream";
 
@@ -51,6 +51,21 @@ function bodyOf(entry: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
       else controller.enqueue(new Uint8Array(next.value));
     },
   });
+}
+
+// why: a reader that went away destroys the archive, and its open entry then closes without a `drain`, so the writer stops at once on a destroyed entry, and otherwise waits for either event and stops on the second.
+async function drained(sink: Writable): Promise<void> {
+  if (sink.destroyed) throw new Error("The reader of the archive went away");
+  const stop = new AbortController();
+  try {
+    await Promise.race([
+      once(sink, "drain", { signal: stop.signal }),
+      once(sink, "close", { signal: stop.signal }),
+    ]);
+  } finally {
+    stop.abort();
+  }
+  if (sink.destroyed) throw new Error("The reader of the archive went away");
 }
 
 /** why: an entry the lease's folder cannot take, named by its path in the tar and the reason a person reads after it. */
@@ -216,7 +231,7 @@ export class NodeTreeArchive implements TreeArchive {
       if (file.size > 0) {
         for await (const chunk of file.read({ end: file.size - 1, start: 0 })) {
           sent += chunk.byteLength;
-          if (!sink.write(chunk)) await once(sink, "drain");
+          if (!sink.write(chunk)) await drained(sink);
         }
       }
       if (sent !== file.size) {
@@ -254,22 +269,44 @@ export class NodeTreeArchive implements TreeArchive {
       readonly prefix: string;
     },
   ): AsyncGenerator<PackedEntry, void> {
-    const { counted, depth, links, prefix } = walk;
     const names = (await this.#filesystem.readdir(path)).sort();
-    if (names.length === 0 && prefix !== "") yield { kind: "directory", name: prefix };
-    for (const child of names) {
-      const name = prefix === "" ? child : `${prefix}/${child}`;
-      const childPath = join(path, child);
+    if (names.length === 0 && walk.prefix !== "") yield { kind: "directory", name: walk.prefix };
+    for (const child of names) yield* this.#child(path, child, walk);
+  }
+
+  async *#child(
+    path: string,
+    child: string,
+    walk: {
+      readonly counted: { entries: number };
+      readonly depth: number;
+      readonly links: PackedEntry[];
+      readonly options: PackOptions;
+      readonly prefix: string;
+    },
+  ): AsyncGenerator<PackedEntry, void> {
+    const name = walk.prefix === "" ? child : `${walk.prefix}/${child}`;
+    const childPath = join(path, child);
+    if (!this.#nameKept(name, walk.options)) return;
+    countEntry(walk.counted, name);
+    const details = await this.#filesystem.lstat(childPath);
+    if (details.kind === "directory") {
+      yield* this.#folder(childPath, { ...walk, depth: walk.depth + 1, prefix: name });
+      return;
+    }
+    const entry = await this.#leaf(childPath, name, details, walk);
+    if (entry?.kind === "symlink") walk.links.push(entry);
+    else if (entry !== undefined) yield entry;
+  }
+
+  // why: a name no reader can take (a `\`, a name over the limits) is refused when the folder is one the caller can fix, and left out when it was written by a command (`skip`), with everything under it.
+  #nameKept(name: string, options: PackOptions): boolean {
+    try {
       checkEntry(name, undefined);
-      countEntry(counted, name);
-      const details = await this.#filesystem.lstat(childPath);
-      if (details.kind === "directory") {
-        yield* this.#folder(childPath, { ...walk, depth: depth + 1, prefix: name });
-        continue;
-      }
-      const entry = await this.#leaf(childPath, name, details, walk);
-      if (entry?.kind === "symlink") links.push(entry);
-      else if (entry !== undefined) yield entry;
+      return true;
+    } catch (error: unknown) {
+      if (options.links === "skip" && error instanceof TreeEntryError) return false;
+      throw error;
     }
   }
 
@@ -298,7 +335,7 @@ export class NodeTreeArchive implements TreeArchive {
   async unpack(
     root: string,
     stream: ReadableStream<Uint8Array>,
-    _options: UnpackOptions,
+    options: UnpackOptions,
   ): Promise<UnpackResult> {
     const { extract } = await import("tar-stream");
     const extractor = extract();
@@ -313,7 +350,7 @@ export class NodeTreeArchive implements TreeArchive {
     });
     source.pipe(extractor);
     try {
-      return await this.#writeEntries(root, extractor, parsing);
+      return await this.#writeEntries(root, extractor, parsing, options);
     } catch (error: unknown) {
       if (error === bodyError || !parsing.has(error)) throw error;
       throw new TreeFormatError(errorMessage(error));
@@ -324,6 +361,7 @@ export class NodeTreeArchive implements TreeArchive {
     root: string,
     extractor: ReturnType<Awaited<typeof import("tar-stream")>["extract"]>,
     parsing: Set<unknown>,
+    options: UnpackOptions,
   ): Promise<UnpackResult> {
     let size = 0;
     const counted = { entries: 0 };
@@ -335,7 +373,7 @@ export class NodeTreeArchive implements TreeArchive {
       countEntry(counted, entry.header.name);
       size += await withinVolumeLimit(entry.header.name, () => this.#place(root, entry, links));
     }
-    for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link));
+    for (const link of links) await withinVolumeLimit(link.name, () => this.#link(link, options));
     return { size };
   }
 
@@ -374,7 +412,7 @@ export class NodeTreeArchive implements TreeArchive {
   }
 
   // why: `symlink` never replaces what is there, so a link that takes the name of another entry, or of another link, fails `EEXIST` whatever spelling the volume reads as equal;
-  async #link(link: PendingLink) {
+  async #link(link: PendingLink, options: UnpackOptions) {
     try {
       await this.#filesystem.symlink(link.target, link.path);
     } catch (error: unknown) {
@@ -383,6 +421,8 @@ export class NodeTreeArchive implements TreeArchive {
         throw new TreeEntryError(link.name, "is a link that takes the name of another entry");
       }
       if (code !== "EPERM") throw error;
+      // why: a Windows account that may not create links still takes the folder when the caller asked for what can be kept.
+      if (options.links === "skip") return;
       throw new TreeEntryError(link.name, "is a link, which this machine cannot store");
     }
   }

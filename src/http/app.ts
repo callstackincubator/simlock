@@ -54,6 +54,7 @@ import {
   leaseFileGetRoute,
   leaseFileListRoute,
   leaseFilePutRoute,
+  leaseFolderGetRoute,
   leaseFolderPutRoute,
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
@@ -458,6 +459,10 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
   };
   app.openapi({ ...leaseFolderPutRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
+  });
+  app.openapi({ ...leaseFolderGetRoute, middleware: [agentAuth] }, (c) => {
     const { id, name } = c.req.valid("param");
     return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
   });

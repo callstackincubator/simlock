@@ -50,8 +50,8 @@ Commands:
                               Reach this machine's ports from a leased Android device
   files put <file-or-folder> [--name <name>] [--lease <id>]
                               Upload a file to the lease's folder on its worker (needs --url)
-  files get <name> [-o <file>] [--lease <id>]
-                              Download a file from the lease's folder; stdout without -o
+  files get <name> [-o <file-or-folder>] [--lease <id>]
+                              Download a file or folder from the lease's folder; a file goes to stdout without -o
   files list [--lease <id>]   List the files in the lease's folder
   files rm <name> [--lease <id>]
                               Delete a file from the lease's folder

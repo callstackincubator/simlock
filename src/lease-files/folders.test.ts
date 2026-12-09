@@ -18,6 +18,7 @@ const grant = { grantedAt: 1, id: "ci", platform: "ios" } as const;
 
 interface RigOptions {
   readonly clock?: FakeClock;
+  readonly filesystem?: MemoryFilesystem;
   readonly foldNames?: boolean;
   readonly freeDiskBytes?: number;
   readonly threshold?: number;
@@ -68,9 +69,11 @@ class FoldingFilesystem extends MemoryFilesystem {
 
 function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = {}) {
   let issued = 0;
-  const filesystem = options.foldNames
-    ? new FoldingFilesystem(options.freeDiskBytes)
-    : new MemoryFilesystem(options.freeDiskBytes);
+  const filesystem =
+    options.filesystem ??
+    (options.foldNames
+      ? new FoldingFilesystem(options.freeDiskBytes)
+      : new MemoryFilesystem(options.freeDiskBytes));
   const files = createLeaseFiles({
     ...(limits === undefined ? {} : { limits }),
     archive: new NodeTreeArchive(filesystem),
@@ -110,10 +113,170 @@ function rig(limits?: LeaseFilesLimits, counting = false, options: RigOptions = 
       { deviceId: "dev-1", id: "ci" },
       name,
     );
+  const getFolder = (name: string) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}/folder`),
+      identity,
+      { deviceId: "dev-1", id: "ci" },
+      name,
+      "folder",
+    );
   const putTar = (name: string, entries: readonly TarFixtureEntry[]) => put(name, tarOf(entries));
   const at = async (path = "") => `${await files.folderOf(grant)}/${path}`.replace(/\/$/, "");
-  return { at, call, files, filesystem, put, putTar };
+  return { at, call, files, filesystem, getFolder, put, putTar };
 }
+
+const BACKSLASH_NAME = "back\\slash";
+// why: the archive joins paths with the host's separator, so on Windows a path reaches the filesystem with `\` between its parts.
+const slashed = (path: string) => path.replaceAll("\\", "/");
+
+// why: a file a command changes or removes while a folder is read, and a caller that goes away, are faults the in-memory filesystem has no way to make.
+class FaultyFilesystem extends MemoryFilesystem {
+  readonly faults = new Map<string, "vanish" | "shrink" | "grow" | "gate">();
+  opened = 0;
+  closed = 0;
+  openGate: () => void = () => undefined;
+  readonly #gate = new Promise<void>((resolve) => {
+    this.openGate = resolve;
+  });
+
+  // why: the in-memory filesystem reads `\` as a separator, and a Linux disk holds a name with one, as a command may have made it.
+  override async readdir(path: string) {
+    const names = await super.readdir(path);
+    return slashed(path).endsWith("/MyApp.app") ? [...names, BACKSLASH_NAME] : names;
+  }
+
+  override async lstat(path: string) {
+    return path.endsWith(BACKSLASH_NAME)
+      ? { kind: "file" as const, mode: 0o644, uid: 0 }
+      : super.lstat(path);
+  }
+
+  override async openFile(path: string) {
+    const fault = [...this.faults].find(([suffix]) => slashed(path).endsWith(`/${suffix}`))?.[1];
+    if (fault === "vanish") throw Object.assign(new Error(`gone: ${path}`), { code: "ENOENT" });
+    const file = await super.openFile(path);
+    this.opened += 1;
+    const close = async () => {
+      this.closed += 1;
+      await file.close();
+    };
+    if (fault === "gate") {
+      // why: the second chunk of a file arrives only when the test opens the gate, so a reader can go away while the writer awaits the file's read, not the sink's drain.
+      const gate = this.#gate;
+      const read = () => {
+        const chunks = [new Uint8Array(1000).fill(1), new Uint8Array(1000).fill(2)];
+        return new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            const next = chunks.shift();
+            if (next === undefined) return controller.close();
+            if (next[0] === 2) await gate;
+            controller.enqueue(next);
+          },
+        });
+      };
+      return { ...file, close, read, size: 2000 };
+    }
+    if (fault === "shrink") return { ...file, close, size: file.size + 5 };
+    if (fault === "grow") return { ...file, close, size: file.size - 3 };
+    return { ...file, close };
+  }
+}
+
+async function treeOf(answer: Response): Promise<MemoryFilesystem> {
+  const tree = new MemoryFilesystem();
+  await tree.mkdirp("/out");
+  await new NodeTreeArchive(tree).unpack("/out", answer.body as ReadableStream<Uint8Array>, {
+    links: "refuse",
+    strip: 0,
+  });
+  return tree;
+}
+
+describe("a folder get from a lease's files", () => {
+  it("is the folder's tar with what a command left that no tar may hold missing, and a file and a folder are each refused on the other's route", async () => {
+    const filesystem = new FaultyFilesystem();
+    const { at, call, getFolder, put, putTar } = rig(undefined, false, { filesystem });
+    await putTar("MyApp.app", [
+      { content: "<plist/>", name: "Info.plist" },
+      { name: "d", type: "directory" },
+      { content: "#!/bin/sh", mode: 0o755, name: "d/run" },
+      { linkname: "Info.plist", name: "inner", type: "symlink" },
+    ]);
+    await putTar("empty", []);
+    await put("plain.txt", "bytes", "file");
+    const app = await at("MyApp.app");
+    await filesystem.symlink("../../outside", `${app}/out`);
+    filesystem.defineOther(`${app}/sock`);
+    await putTar("vanishing", [{ content: "abc", name: "f" }]);
+    await putTar("shrinking", [{ content: "abc", name: "f" }]);
+    await putTar("growing", [{ content: "abcdef", name: "f" }]);
+    await putTar("big", [{ content: "x".repeat(500_000), name: "f" }]);
+    filesystem.faults.set("vanishing/f", "vanish");
+    filesystem.faults.set("shrinking/f", "shrink");
+    filesystem.faults.set("growing/f", "grow");
+
+    const folder = await getFolder("MyApp.app");
+    const spelled = await getFolder("MYAPP.APP");
+    const emptied = await getFolder("empty");
+    const missing = await getFolder("nope");
+    const ofFile = await getFolder("plain.txt");
+    const asFile = await call("GET", "MyApp.app");
+    const grown = await getFolder("growing");
+    const vanished = await getFolder("vanishing");
+    const shrunk = await getFolder("shrinking");
+    await putTar("gated", [{ content: "x".repeat(2000), name: "f" }]);
+    filesystem.faults.set("gated/f", "gate");
+    const away = await getFolder("big");
+    const reader = (away.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    const awayMidRead = await getFolder("gated");
+    const midReader = (awayMidRead.body as ReadableStream<Uint8Array>).getReader();
+    await midReader.read();
+    const midCancelled = midReader.cancel();
+    filesystem.openGate();
+    // why: a writer that never learns the reader went away never ends the cancel, so the cancel is awaited after the assertion that names the leak.
+    const cancelled = reader.cancel();
+
+    expect(folder.status).toBe(200);
+    expect(folder.headers.get("content-type")).toBe("application/octet-stream");
+    expect(folder.headers.get("cache-control")).toBe("no-store");
+    expect(folder.headers.get("content-length")).toBeNull();
+    const tree = await treeOf(folder);
+    expect((await tree.readdir("/out")).sort()).toEqual(["Info.plist", "d", "inner"]);
+    expect(await tree.readFile("/out/Info.plist")).toBe("<plist/>");
+    expect((await tree.lstat("/out/d/run")).mode & 0o777).toBe(0o755);
+    expect(await tree.readlink("/out/inner")).toBe("Info.plist");
+    expect((await tree.readdir("/out")).length).toBe(
+      (await (await treeOf(spelled)).readdir("/out")).length,
+    );
+    expect(await (await treeOf(emptied)).readdir("/out")).toEqual([]);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "UNKNOWN_FILE", name: "nope" } });
+    expect(ofFile.status).toBe(409);
+    expect(await ofFile.json()).toEqual({
+      error: {
+        code: "NOT_A_FOLDER",
+        message: "plain.txt is a file, not a folder",
+        name: "plain.txt",
+      },
+    });
+    expect(asFile.status).toBe(409);
+    expect(await asFile.json()).toEqual({
+      error: {
+        code: "NOT_A_FILE",
+        message: "MyApp.app is a folder, not a file",
+        name: "MyApp.app",
+      },
+    });
+    expect(await (await treeOf(grown)).readFile("/out/f")).toBe("abc");
+    await expect(treeOf(vanished)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(treeOf(shrunk)).rejects.toThrow("changed while it was read");
+    await expect.poll(() => filesystem.closed).toBe(filesystem.opened);
+    await cancelled;
+    await midCancelled;
+  });
+});
 
 describe("a folder put to a lease's files", () => {
   it("is stored as the tar's tree under its name, whatever it holds and whatever it replaces", async () => {
@@ -334,21 +497,19 @@ describe("a folder put to a lease's files", () => {
     expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
   });
 
-  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder only by PUT", async () => {
+  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder by PUT and GET only", async () => {
     const { at, files, filesystem, put } = rig();
     const body = tarOf([{ linkname: "t", name: "l", type: "symlink" }]);
     expect((await put("ok", body)).status).toBe(201);
     filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EIO");
 
     const failed = put("broken", body);
-    const relayed = await Promise.all(
-      ["GET", "DELETE"].map((method) =>
-        files.relayTarget(new Request(`http://worker/files/leases/ci/ok/folder`, { method })),
-      ),
+    const relayed = await files.relayTarget(
+      new Request(`http://worker/files/leases/ci/ok/folder`, { method: "DELETE" }),
     );
 
     await expect(failed).rejects.toMatchObject({ code: "EIO" });
-    expect(relayed.map((answer) => answer.status)).toEqual([400, 400]);
+    expect(relayed.status).toBe(400);
     expect(await filesystem.readdir(await at())).toEqual(["ok"]);
   });
 
@@ -442,7 +603,7 @@ describe("a folder put to a lease's files", () => {
     let looks = 0;
     vi.spyOn(filesystem, "lstat").mockImplementation(async (path) => {
       // why: the first look is the listing's, the second is the clearing's.
-      looks += path.endsWith("/b.txt") ? 1 : 0;
+      looks += slashed(path).endsWith("/b.txt") ? 1 : 0;
       if (looks === 2) await filesystem.rm(path);
       return lstat(path);
     });

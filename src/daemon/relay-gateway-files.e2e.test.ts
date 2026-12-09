@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { LeaseFilesLimits } from "../lease-files/index.js";
 import { TYPE } from "../link/testing.js";
 import { tarOf } from "../test-support/tar.js";
-import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
 import type { StartDaemonOptions } from "./main.js";
@@ -352,6 +352,38 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       await (await next.call("/Gone.app/folder", { body: tar, method: "PUT" })).json(),
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
   }, 60_000);
+
+  it("through a gateway, the get of a folder streams the worker's tar of it, and a name the worker does not hold answers its UNKNOWN_FILE", async () => {
+    const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: MIB, silenceMs: 330_000 });
+    const { call } = rig;
+    await call("/MyApp.app/folder", {
+      body: tarOf([
+        { content: "<plist/>", name: "Info.plist" },
+        { name: "bin", type: "directory" },
+        { content: "#!/bin/sh", mode: 0o755, name: "bin/run" },
+      ]),
+      method: "PUT",
+    });
+
+    const got = await call("/MyApp.app/folder");
+
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toBe("application/octet-stream");
+    expect(got.headers.get("cache-control")).toBe("no-store");
+    const received = new MemoryFilesystem();
+    await received.mkdirp("/out");
+    await new NodeTreeArchive(received).unpack("/out", got.body as ReadableStream<Uint8Array>, {
+      links: "refuse",
+      strip: 0,
+    });
+    expect(await received.readFile("/out/Info.plist")).toBe("<plist/>");
+    expect(await received.readFile("/out/bin/run")).toBe("#!/bin/sh");
+    const missing = await call("/Nope.app/folder");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({
+      error: { code: "UNKNOWN_FILE", name: "Nope.app" },
+    });
+  });
 
   it("through a gateway, a PUT of a name whose upload is still arriving gets 409 FILE_BUSY, once that upload has reached the worker late and is still arriving", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: 512 * MIB, silenceMs: 330_000 });

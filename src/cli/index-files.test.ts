@@ -7,6 +7,7 @@ import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js"
 import type { HttpStreamAnswer, HttpStreamRequest } from "../ports/http/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
+import { tarOf, type TarFixtureEntry } from "../test-support/tar.js";
 import { FakeFarm } from "./test-remote.js";
 
 const URL = "https://farm.example.com";
@@ -533,6 +534,124 @@ describe("CLI: simlock files put <folder>", () => {
       expect(result.code, title).toBe(1);
       expect(JSON.parse(result.output.stderr).error.message, title).toBe(message);
     }
+  });
+});
+
+describe("CLI: simlock files get <folder>", () => {
+  const folderUrl = `${URL}/v1/leases/lse_1/files/MyApp.app`;
+  const entries: readonly TarFixtureEntry[] = [
+    { content: "plist", name: "Info.plist" },
+    { name: "bin", type: "directory" },
+    { content: "binary", mode: 0o755, name: "bin/run" },
+    { linkname: "Info.plist", name: "alias", type: "symlink" },
+  ];
+  // why: the file route answers a folder's name with NOT_A_FILE, and the folder route with its tar.
+  const serving =
+    (tar: BodyInit | ReadableStream<Uint8Array>) =>
+    async (request: HttpStreamRequest): Promise<HttpStreamAnswer> =>
+      request.url.endsWith("/folder")
+        ? { body: new Response(tar).body as ReadableStream<Uint8Array>, status: 200 }
+        : answer(409, {
+            error: { code: "NOT_A_FILE", message: "MyApp.app is a folder, not a file" },
+          });
+
+  it("writes the folder at -o or ./<name> whole or not at all, and leaves out a link this machine cannot create", async () => {
+    const byDefault = await files(["files", "get", "MyApp.app"], serving(tarOf(entries)));
+    const named = await files(["files", "get", "MyApp.app", "-o", "copy"], serving(tarOf(entries)));
+    const noLink = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(tarOf(entries)),
+      {
+        prepare: async (filesystem) => {
+          filesystem.defineFailure("/work/project/copy.part/alias", "EPERM");
+        },
+      },
+    );
+    const taken = await files(
+      ["files", "get", "MyApp.app", "-o", "build"],
+      serving(tarOf(entries)),
+    );
+    const takenByDefault = await files(["files", "get", "MyApp.app"], serving(tarOf(entries)), {
+      existing: { "MyApp.app/old": "old" },
+    });
+    const leftover = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(tarOf(entries)),
+      {
+        existing: { "copy.part/older": "older" },
+      },
+    );
+    let sent = false;
+    const cut = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent) controller.error(new Error("socket hang up"));
+            else controller.enqueue(tarOf(entries).subarray(0, 700));
+            sent = true;
+          },
+        }),
+      ),
+    );
+    const refused = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(
+        tarOf([
+          { content: "x", name: "ok" },
+          { content: "y", name: "../escape" },
+        ]),
+      ),
+    );
+
+    for (const result of [byDefault, named]) {
+      expect(result.code).toBe(0);
+      expect(result.output.stdout).toBe("");
+    }
+    expect(byDefault.stream.requests.map(({ url }) => url)).toEqual([
+      folderUrl,
+      `${folderUrl}/folder`,
+    ]);
+    for (const [result, path] of [
+      [byDefault, "/work/project/MyApp.app"],
+      [named, "/work/project/copy"],
+    ] as const) {
+      expect(await result.filesystem.readFile(`${path}/Info.plist`)).toBe("plist");
+      expect(await result.filesystem.readFile(`${path}/bin/run`)).toBe("binary");
+      expect(await result.filesystem.readlink(`${path}/alias`)).toBe("Info.plist");
+      expect(await result.filesystem.exists(`${path}.part`)).toBe(false);
+    }
+    expect(noLink.code).toBe(0);
+    expect(await noLink.filesystem.readdir("/work/project/copy")).toEqual(["Info.plist", "bin"]);
+    for (const result of [taken, takenByDefault]) {
+      expect(result.code).toBe(2);
+      expect(result.stream.requests.map(({ url }) => url)).toEqual([folderUrl]);
+    }
+    expect(JSON.parse(taken.output.stderr)).toEqual({
+      error: { code: "USAGE", message: "build exists; name a folder that does not exist with -o" },
+    });
+    expect(JSON.parse(takenByDefault.output.stderr).error.message).toBe(
+      "MyApp.app exists; name a folder that does not exist with -o",
+    );
+    expect(leftover.code).toBe(1);
+    expect(leftover.output.stderr).not.toContain("REMOTE_UNREACHABLE");
+    expect(await leftover.filesystem.readFile("/work/project/copy.part/older")).toBe("older");
+    expect(await leftover.filesystem.exists("/work/project/copy")).toBe(false);
+    const garbled = await files(
+      ["files", "get", "MyApp.app", "-o", "copy"],
+      serving(new TextEncoder().encode("this is not a tar".repeat(100))),
+    );
+
+    for (const result of [cut, refused, garbled]) {
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.output.stderr).error.code).toBe("REMOTE_UNREACHABLE");
+      expect(await result.filesystem.exists("/work/project/copy")).toBe(false);
+      expect(await result.filesystem.exists("/work/project/copy.part")).toBe(false);
+    }
+    expect(JSON.parse(refused.output.stderr).error.message).toContain("../escape");
+    expect(JSON.parse(garbled.output.stderr).error.message).toContain(
+      "sent a folder this machine cannot take",
+    );
   });
 });
 

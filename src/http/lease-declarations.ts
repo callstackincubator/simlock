@@ -205,6 +205,7 @@ export const leaseExecRoute = declareRoute({
   stream: execMessageSchema,
   errors: {
     404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FILE"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
     504: ["EXEC_TIMEOUT"],
   },
@@ -479,6 +480,23 @@ export const leaseFolderPutRoute = declareRoute({
   },
 });
 
+export const leaseFolderGetRoute = declareRoute({
+  method: "get",
+  path: "/v1/leases/{id}/files/{name}/folder",
+  tag: "Leases",
+  summary: "Download a folder from the lease's folder",
+  role: "agent",
+  notes:
+    "Answers a tar of what is in the folder, with no top folder and no length, streamed as it is read. A link that leads out of the folder, and anything that is no file, folder or link, is left out.",
+  request: { params: leaseFileParamsSchema },
+  binaryReply: true,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FOLDER"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
 export const leaseFileGetRoute = declareRoute({
   method: "get",
   path: "/v1/leases/{id}/files/{name}",
@@ -490,7 +508,11 @@ export const leaseFileGetRoute = declareRoute({
   request: { params: leaseFileParamsSchema },
   binaryReply: true,
   alsoStatus: 206,
-  errors: { 404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"], 503: ["WORKER_UNREACHABLE"] },
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FILE"],
+    503: ["WORKER_UNREACHABLE"],
+  },
 });
 
 export const leaseFileDeleteRoute = declareRoute({
@@ -528,6 +550,7 @@ export const LEASE_ROUTES = [
   leaseExecRoute,
   leaseRotateRoute,
   leaseFilePutRoute,
+  leaseFolderGetRoute,
   leaseFolderPutRoute,
   leaseFileGetRoute,
   leaseFileDeleteRoute,

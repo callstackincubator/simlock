@@ -263,6 +263,7 @@ Errors come back as JSON with an HTTP status:
 | `403` | `FORBIDDEN` | The lease or request belongs to another token, or the route needs an operator token. | Use your own lease. |
 | `404` | `UNKNOWN_LEASE` | The lease has ended or never existed. | Request a new one. |
 | `404` | `UNKNOWN_FILE` | A `stdinFile` that names no file. | Upload it first. |
+| `409` | `NOT_A_FILE` | A `stdinFile` that names a folder. | Name a file. |
 | `409` | `REQUESTER_ALREADY_LEASED` | The token holds or waits for as many leases as it may (with a per-platform limit: on that platform). | Release or cancel it first. |
 | `409` | `REQUEST_NOT_CANCELLABLE` | Cancelling a request Simlock already started on. | Release the lease instead. |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | A body without `Content-Type: application/json`. | Add the header. |

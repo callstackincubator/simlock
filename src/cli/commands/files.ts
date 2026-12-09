@@ -11,7 +11,7 @@ import { connectDaemonClient, checkedFarm } from "../connect.js";
 import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/errors/index.js";
 import { LEASE_FILE_NAME_PATTERN } from "../../contract/operations/index.js";
 import type { HttpStreamAnswer, HttpStreamRequest } from "../../ports/http/index.js";
-import { TreeEntryError } from "../../ports/filesystem/index.js";
+import { TreeEntryError, TreeFormatError } from "../../ports/filesystem/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
@@ -22,7 +22,7 @@ type Environment = CommandContext["environment"];
 
 const FILES_USAGE =
   "Usage: simlock files put <file-or-folder> [--name <name>] [--lease <id>]\n" +
-  "       simlock files get <name> [-o <file>] [--lease <id>]\n" +
+  "       simlock files get <name> [-o <file-or-folder>] [--lease <id>]\n" +
   "       simlock files list [--lease <id>]\n" +
   "       simlock files rm <name> [--lease <id>]\n";
 
@@ -171,7 +171,12 @@ async function transfer<T>(
   try {
     return await work({ signal: controller.signal, watch });
   } catch (error: unknown) {
-    if (isSimlockError(error) || isLocalFileError(error) || error instanceof TreeEntryError) {
+    if (
+      isSimlockError(error) ||
+      isLocalFileError(error) ||
+      error instanceof TreeEntryError ||
+      error instanceof UsageError
+    ) {
       throw error;
     }
     throw unreachable(
@@ -298,10 +303,18 @@ async function runGet(argv: readonly string[], context: CommandContext): Promise
   const name = requiredPositional(values.positionals, "a file name");
   const folder = await folderOf(context, values.lease);
   return transfer(environment, folder, async (active) => {
-    const answered = await send(environment, folder, active, {
-      method: "GET",
-      url: fileRoute(folder, name),
-    });
+    let answered: HttpStreamAnswer;
+    try {
+      answered = await send(environment, folder, active, {
+        method: "GET",
+        url: fileRoute(folder, name),
+      });
+    } catch (error: unknown) {
+      if (isSimlockError(error) && error.code === "NOT_A_FILE") {
+        return getFolder(environment, folder, active, name, values.output);
+      }
+      throw error;
+    }
     if (typeof values.output === "string") {
       const target = resolve(environment.workingDirectory, values.output);
       // why: the bytes land beside the target and move into place whole, so a download that fails never leaves a part of the file under its name.
@@ -330,6 +343,42 @@ async function runGet(argv: readonly string[], context: CommandContext): Promise
     }
     return 0;
   });
+}
+
+// why: the name holds a folder, so it comes as one tar that is unpacked beside the target and moved into place whole, and a download that fails never leaves a part of the folder under its name.
+async function getFolder(
+  environment: Environment,
+  folder: Folder,
+  active: Transfer,
+  name: string,
+  output: unknown,
+): Promise<number> {
+  const given = typeof output === "string" ? output : name;
+  const target = resolve(environment.workingDirectory, given);
+  if (await environment.filesystem.exists(target)) {
+    throw new UsageError(`${given} exists; name a folder that does not exist with -o`);
+  }
+  const answered = await send(environment, folder, active, {
+    method: "GET",
+    url: `${fileRoute(folder, name)}/folder`,
+  });
+  const partial = `${target}.part`;
+  // why: `mkdir` fails `EEXIST` on a `.part` another run left; that folder is not this run's to delete.
+  await environment.filesystem.mkdir(partial);
+  try {
+    await environment.archive.unpack(partial, answered.body, { links: "skip", strip: 0 });
+    await environment.filesystem.rename(partial, target);
+  } catch (error: unknown) {
+    await environment.filesystem.rm(partial).catch(() => undefined);
+    if (error instanceof TreeEntryError || error instanceof TreeFormatError) {
+      throw unreachable(
+        folder.origin,
+        `The farm at ${folder.origin} sent a folder this machine cannot take: ${error.message}`,
+      );
+    }
+    throw error;
+  }
+  return 0;
 }
 
 async function runList(argv: readonly string[], context: CommandContext): Promise<number> {

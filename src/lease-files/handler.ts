@@ -4,7 +4,7 @@ import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";
 import { requireFileName } from "./names.js";
 import { parseRange } from "./range.js";
-import type { LeaseFileView, LeaseFilesAction, LeaseFilesLease } from "./types.js";
+import type { LeaseFileView, LeaseFilesAction, LeaseFilesGrant, LeaseFilesLease } from "./types.js";
 
 export async function handleRequest(
   store: LeaseFolders,
@@ -42,24 +42,41 @@ async function serve(
   }
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
-  if (action === "folder" && request.method !== "PUT") {
-    throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
-  }
-  if (request.method === "PUT") {
-    const body = request.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-    const length = contentLengthOf(request);
-    return Response.json(
-      action === "folder"
-        ? await store.putFolder(grant, name, body, length)
-        : await store.put(grant, name, body, length),
-      { status: 201 },
-    );
+  if (request.method === "PUT") return serveUpload(store, request, grant, name, action);
+  if (action === "folder") {
+    if (request.method !== "GET") {
+      throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
+    }
+    return serveFolder(await store.openFolder(grant, name));
   }
   if (request.method === "DELETE") {
     await store.remove(grant, name);
     return new Response(null, { status: 204 });
   }
   return serveFile(request, await store.openFile(grant, name));
+}
+
+async function serveUpload(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+  action: LeaseFilesAction,
+): Promise<Response> {
+  const body = request.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+  const length = contentLengthOf(request);
+  return Response.json(
+    action === "folder"
+      ? await store.putFolder(grant, name, body, length)
+      : await store.put(grant, name, body, length),
+    { status: 201 },
+  );
+}
+
+function serveFolder(tar: ReadableStream<Uint8Array>): Response {
+  return new Response(tar, {
+    headers: { "cache-control": "no-store", "content-type": "application/octet-stream" },
+  });
 }
 
 async function serveFile(request: Request, file: LeaseFileView): Promise<Response> {
