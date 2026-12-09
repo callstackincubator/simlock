@@ -353,7 +353,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     ).toMatchObject({ error: { code: "WORKER_UNREACHABLE" } });
   }, 60_000);
 
-  it("through a gateway, the get of a folder streams the worker's tar of it", async () => {
+  it("through a gateway, the get of a folder streams the worker's tar of it, and a name the worker does not hold answers its UNKNOWN_FILE", async () => {
     const rig = await fileRig({ fileBytes: 32 * MIB, leaseBytes: MIB, silenceMs: 330_000 });
     const { call } = rig;
     await call("/MyApp.app/folder", {
@@ -378,6 +378,11 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     });
     expect(await received.readFile("/out/Info.plist")).toBe("<plist/>");
     expect(await received.readFile("/out/bin/run")).toBe("#!/bin/sh");
+    const missing = await call("/Nope.app/folder");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({
+      error: { code: "UNKNOWN_FILE", name: "Nope.app" },
+    });
   });
 
   it("through a gateway, a PUT of a name whose upload is still arriving gets 409 FILE_BUSY, once that upload has reached the worker late and is still arriving", async () => {
