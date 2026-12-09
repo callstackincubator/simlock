@@ -79,7 +79,7 @@ the status is stale.
 | [0038](0038-the-warm-pool-learns-its-kinds-from-leases-and-boots-for-every-queued-request.md) | The warm pool learns its kinds from leases, and boots for every queued request | Accepted; §3, §8 and an alternative narrowed by 0051; §4 narrowed by 0050 (proposed); §1, §4, §5 and §8 narrowed by 0062; §2 and §3 narrowed by 0069; §1 and §6 narrowed by 0101; the rest binds only a worker that turns the pool on, per 0101 |
 | [0039](0039-joined-workers-refuse-their-own-http-listener.md) | Joined workers refuse their own HTTP listener | Accepted — not yet implemented; narrowed by 0046 |
 | [0040](0040-every-http-route-is-declared-once-and-the-openapi-document-is-built-from-the-declarations.md) | Every HTTP route is declared once, and the OpenAPI document is built from the declarations | Accepted — not yet implemented; its stream-route example stale since 0045 |
-| [0041](0041-the-daemon-can-run-under-the-users-service-manager.md) | The daemon can run under the user's service manager | Accepted — not yet implemented |
+| [0041](0041-the-daemon-can-run-under-the-users-service-manager.md) | The daemon can run under the user's service manager | Accepted — not yet implemented; §3 narrowed by 0112 (proposed) on macOS |
 | [0042](0042-simlock-updates-itself-through-a-frozen-call-and-a-detached-updater.md) | Simlock updates itself through a frozen call and a detached updater | Accepted — not yet implemented; narrows 0009's `takes-requests` stage |
 | [0043](0043-physical-devices-reach-agent-device-through-a-second-daemon.md) | Physical devices reach agent-device through a second daemon on the worker | Accepted — not yet implemented; supersedes 0023 §3–4 in part; §4 narrowed by 0046 |
 | [0044](0044-the-console-reads-what-its-page-shows-and-events-mark-it-stale.md) | The console reads what its page shows, and events mark it stale | Accepted — not yet implemented; supersedes 0013 §3 |
@@ -143,3 +143,4 @@ the status is stale.
 | [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
 | [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md) | A viewer role reads the fleet without changing it | Accepted; narrows 0003 §3 and §5, 0011 §6, 0033 §2 and §4, and 0045 §2; extends 0093 §1 |
 | [0111](0111-a-shared-components-index-loads-only-what-is-listed-and-the-reach-figure-moves-in-fifths-of-a-point.md) | A shared component's index loads only what is listed, and the reach figure moves in fifths of a point | Accepted; narrows 0106 §3 and §5 |
+| [0112](0112-a-macos-service-runs-node-through-usr-bin-env.md) | A macOS service runs Node through `/usr/bin/env` | Proposed; narrows 0041 §3 on macOS |
