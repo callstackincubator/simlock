@@ -76,14 +76,14 @@
     "openapi": "TURBO_TELEMETRY_DISABLED=1 turbo run //#build:daemon:run && node scripts/openapi.mjs"
   },
   "dependencies": {
-    "@agent-device/proxy": "0.21.43",
+    "@agent-device/proxy": "0.21.46",
     "@hono/node-server": "2.1.11",
-    "@hono/zod-openapi": "1.6.3",
+    "@hono/zod-openapi": "1.6.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "hono": "^4.13.13",
-    "jose": "6.2.18",
-    "tar-stream": "3.1.7",
-    "ws": "8.23.0",
+    "jose": "6.3.0",
+    "tar-stream": "3.3.0",
+    "ws": "8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -113,7 +113,7 @@
     "fallow": "^3.35.0",
     "happy-dom": "^21.0.4",
     "lefthook": "^2.1.10",
-    "oxfmt": "^0.80.0",
+    "oxfmt": "^0.81.0",
     "oxlint": "^1.74.0",
     "pixelmatch": "8.0.0",
     "pngjs": "7.0.0",
