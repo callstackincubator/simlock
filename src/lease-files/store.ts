@@ -179,6 +179,32 @@ export class LeaseFolders {
     });
   }
 
+  /** why: the stored file or folder goes to the driver as a tar on the worker's disk, which is removed whatever the copy's end (ADR 0100 §3). */
+  async push(
+    grant: LeaseFilesGrant,
+    name: string,
+    target: { readonly app: string; readonly to: string },
+  ): Promise<void> {
+    const { filesystem } = this.#deps;
+    const { stored, kind } = await this.#find(grant, name);
+    const folder = await this.folderOf(grant);
+    const archive = join(folder, `.upload-${this.#deps.idGenerator.generate()}.tar`);
+    try {
+      await filesystem.writeFileStream(
+        archive,
+        this.#deps.archive.pack(join(folder, stored), { links: "skip", top: kind === "file" }),
+        { mode: 0o600 },
+      );
+      await this.#deps.appFiles?.write(
+        grant,
+        { app: target.app, archive, to: target.to },
+        new AbortController().signal,
+      );
+    } finally {
+      await filesystem.rm(archive);
+    }
+  }
+
   async #find(
     grant: LeaseFilesGrant,
     name: string,

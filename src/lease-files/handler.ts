@@ -42,6 +42,7 @@ async function serve(
   }
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
+  if (action === "push") return servePush(store, request, grant, name);
   if (request.method === "PUT") return serveUpload(store, request, grant, name, action);
   if (action === "folder") {
     if (request.method !== "GET") {
@@ -71,6 +72,17 @@ async function serveUpload(
       : await store.put(grant, name, body, length),
     { status: 201 },
   );
+}
+
+async function servePush(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+): Promise<Response> {
+  const { app, to } = (await request.json()) as { app: string; to: string };
+  await store.push(grant, name, { app, to });
+  return Response.json({ app, name, to });
 }
 
 function serveFolder(tar: ReadableStream<Uint8Array>): Response {
