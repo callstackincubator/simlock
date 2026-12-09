@@ -1,6 +1,6 @@
 # Driver API
 
-Does: the contract every driver implements and core and leasing call — the `Driver` interface, the device records, the errors a driver throws, and, in `io/`, the wire of a device's live channels (screen frames, input messages, device TCP, the copy into an app's container).
+Does: the contract every driver implements and core and leasing call — the `Driver` interface, the device records, the errors a driver throws, and, in `io/`, the wire of a device's live channels (screen frames, input messages, device TCP, app files).
 
 ## Rules
 

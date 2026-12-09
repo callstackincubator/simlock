@@ -1,13 +1,14 @@
 # Lease files
 
-Does: stores what a lease's holder uploads in a folder of the worker, serves a file (with byte ranges) or a folder as a tar, lists and deletes them, and removes the folder when the lease ends.
+Does: stores a lease's uploads in a folder of the worker, serves them back (a folder as a tar), copies them into an app's container, and removes the folder at lease end.
 
 ## Rules
 
-- The module imports no `node:fs`: every read and write goes through the `Filesystem` port. It never checks an owner; the HTTP layer resolves the lease for the caller and passes the lease's grant.
-- A lease's folder is `<dataDir>/lease-files/<hex(lease id)>-<grantedAt>/`, so a new lease with a reused id starts empty and two ids that differ only in case never share a folder.
-- An upload goes to `.upload-<id>` in the folder and is renamed into place only after the whole body arrived (folders unpack as they arrive). A cut or stalled body, or a refused entry, leaves nothing visible.
-- Names are compared ignoring case: a PUT removes the other spellings, a lookup prefers the exact spelling, a DELETE removes every spelling. One writer per lowercase name (`FILE_BUSY`).
-- A lease's bytes count what is stored plus the other running uploads' received bytes; the file a PUT replaces is not counted. The disk check runs once per upload, before the first byte is stored.
-- A gateway holds no file. The worker names its own lease id in a refusal; the gateway puts the caller's back.
-- `end` marks the lease ended, aborts its running uploads, waits for them and removes the folder; an upload or folder creation that finishes after that removes its own work. `sweep` at startup removes every folder whose lease is not live, upload temporary files included.
+- It imports no `node:fs` (the `Filesystem` port) and never checks an owner: the HTTP layer resolves the lease and passes its grant.
+- A lease's folder is `<dataDir>/lease-files/<hex(lease id)>-<grantedAt>/`: a reused id starts empty, and ids that differ in case never share one.
+- An upload goes to `.upload-<id>` and is renamed into place only after the whole body arrived (folders unpack as it arrives). A cut or stalled body, or a refused entry, leaves nothing.
+- Names compare ignoring case: a PUT removes the other spellings, a lookup prefers the exact one, a DELETE removes all. One writer per lowercase name (`FILE_BUSY`).
+- A lease's bytes count what is stored plus the other running uploads' received bytes, not the file a PUT replaces. The disk check runs once per upload or push, before its first byte.
+- A gateway holds no file: it puts the caller's lease id back in the worker's refusal.
+- A push hands the driver a tar of the entry through `appFiles` and removes it after any end. It answers before a gateway's relay gives up, though the driver has not returned; `end` aborts it and waits for the driver.
+- `end` marks the lease ended, aborts its running uploads, waits for them and removes the folder; work that finishes after it removes its own. Startup `sweep` removes every dead lease's folder and the upload files of the rest.
