@@ -1,4 +1,4 @@
-# 0112. A component is named by its class, and a lease downloads the one its model needs
+# 0114. A component is named by its class, and a lease downloads the one its model needs
 
 - **Status:** Proposed
 - **Date:** 2026-12-09
