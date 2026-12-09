@@ -69,42 +69,47 @@ Android has no `vision`).
 - **iOS** (#2255): `phone` and `tablet` install the iOS runtime, `watch`
   watchOS, `tv` tvOS, `vision` visionOS. #2255 owns the download command
   and the floors.
-- **Android** (#2256): a class installs the image of the kind its
-  library profiles take, for the host's own CPU: `phone` and `tablet`
-  `google_apis`, `watch` Wear OS, `tv` Android TV, `auto` Automotive
-  without Play, `desktop` Android desktop. An image tag names another
-  image of the same class (`google-tv`, `android-automotive-playstore`,
-  `google_apis_playstore`); a tag of another class is refused. Where
-  Google publishes a class under more than one tag across levels (Wear OS
-  is `android-wear` up to 35 and `android-wear-signed` at 36), the class
-  tries its tags in a fixed order and takes the first one Google has.
+- **Android** (#2256): an image tag's class comes from its name, by
+  prefix: Wear OS, TV (Android TV and Google TV), Automotive and desktop
+  tags each name their class, a few name none (XR, glasses, ChromeOS),
+  and every other tag is a phone tag, so a phone tag Google adds needs no
+  release. A class with no tag installs its default tag for the host's
+  own CPU: `google_apis` for `phone` and `tablet`, Android TV for `tv`,
+  Automotive without Play for `auto`, Android desktop for `desktop`.
+  Where Google publishes a class under more than one tag across levels
+  (Wear OS is `android-wear` up to 35 and `android-wear-signed` at 36),
+  the class tries its tags in a fixed order and takes the first one
+  Google has. A named tag must be of the class asked.
 
 On Android the class and the tag together name the component, since two
-images of one class can sit at one level.
+images of one class can sit at one level. The record keeps the tag the
+install put on disk.
 
-### 3. A lease downloads the component its model fits
+### 3. A lease downloads the component its model needs, by model or by class
 
-A lease whose model, by name or by class, cannot be served from what is
-installed, at an exact level, with downloads allowed, installs the
-component that fits the model and boots on it. Licence consent, the
-download policy, the disk check and the time limit are unchanged. A lease
-with an image tag downloads that tag when it fits the model. A request
-with no exact level downloads nothing, as today for a phone.
+A lease at an exact level, with downloads allowed, whose model cannot be
+served from what is installed installs the component that fits the model
+and boots on it. A lease that names a class and finds no model of it
+with an installed runtime takes the class's first default model and goes
+on the same way. This holds on both platforms and for every class,
+phones included. A lease with an image tag downloads that tag when it
+fits the model. A lease with no exact level downloads nothing, as today.
+Licence consent, the download policy, the disk check and the time limit
+are unchanged.
 
-### 4. A device counts against the components of its class
+### 4. A device still counts against every component of its version
 
-The in-use count and the provisioning claim match a device to a component
-by platform, version and the class of the device's model (ADR 0015 §3:
-looked up in the catalog, not stored). On Android a device that names an
-image tag counts against that tag only; one that names none counts
-against every component of its class at its level, so a removal is never
-allowed under a device that might use it.
+The in-use count, the provisioning claim and the removal mark stay by
+platform and version: a device's class is a catalog read, which is driver
+I/O, and these run inside the decision lock. So a phone device on Android
+36 blocks removing the TV image of 36, and the reverse. That is the safe
+side: a removal is never allowed under a device that might use it.
 
 ### 5. Old records are phone records
 
-Every record written before this change is of class `phone`: until now
-Simlock installed only phone software. The migration says so and changes
-nothing else.
+Every record written before this change is of class `phone`, and on
+Android of tag `google_apis`: until now Simlock installed nothing else.
+The migration says so and changes nothing else.
 
 ## Consequences
 
@@ -117,12 +122,13 @@ nothing else.
   registry migration.
 - `component list` shows a class on every row, so watchOS 11 and iOS 11
   are two rows a reader can tell apart.
-- A phone device on a level no longer blocks removing that level's TV
-  image, and the reverse.
-- The Android class-to-tag table is data that follows Google's naming. A
-  tag Google adds or renames is not installed until a release adds it;
-  `--image-tag` still reaches it on a lease, and `sdkmanager` by hand
-  still works.
+- A lease by class with an exact `--os` and downloads allowed now
+  downloads on a worker that lacks the level, phones and iOS included,
+  where it used to be refused at once.
+- The Android default tags follow Google's naming. A class whose tag
+  Google renames is not installed by `--class` alone until a release adds
+  the name; `--image-tag` reaches it when the new name keeps its class's
+  prefix, and `sdkmanager` by hand still works.
 
 ## Alternatives considered
 
@@ -134,6 +140,13 @@ nothing else.
   and the operator must know Google's tag names.
 - **Install by hand, no lease download.** Rejected by the maintainer: a
   lease for any class but phone would keep failing on a fresh worker.
+- **Download for model leases only.** Rejected by the maintainer: most
+  agents ask by class, and they would keep failing on a fresh worker.
+- **Count a component's devices by class.** Rejected: the class of a
+  device's model is a catalog read, and the count runs under the decision
+  lock, where no driver I/O may run.
+- **A fixed list of tags per class.** Rejected: Google adds phone tags
+  and renames others, and each would need a release.
 - **Read Google's package listing to pick the Wear OS tag.** Rejected:
   the driver never reads the `sdkmanager` catalog, and a fixed try order
   needs no network read before the install.
