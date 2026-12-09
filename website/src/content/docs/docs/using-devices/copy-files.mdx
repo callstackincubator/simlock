@@ -64,6 +64,25 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 A `simlock simctl` or `simlock adb` that fails after naming a path that exists on your machine prints a `notice` on stderr with the `simlock files put` command to run. It names the folder the same way: upload it with `simlock files put`.
 
+## Copy a file into an app
+
+`simlock files push` copies a stored file or folder into an app's data folder on the device, for a fixture, a database or a saved login the app reads at start. It works on an iOS simulator, an Android emulator and an Android phone.
+
+```sh
+simlock files put fixtures
+simlock files push fixtures --app com.acme.app --to Documents/fixtures
+```
+
+```json
+{"app":"com.acme.app","name":"fixtures","to":"Documents/fixtures"}
+```
+
+- `--to` is a path inside the app's data folder; `.` is the folder itself. The contents of a stored folder go into `--to`, a stored file goes into `--to` under its name, and a file that is already there is replaced. Nothing else there is touched.
+- Stop the app first. An app that is running can keep its own copy of the data and write over what you pushed.
+- On Android the app must be a debuggable build: Simlock reaches its folder with `run-as`, which refuses any other. A phone must be unlocked.
+- On iOS a link inside the folder is left out, and a path that leaves the app's folder is refused.
+- It ends within 300 seconds, with `APP_FILES_FAILED` when the copy has not finished.
+
 ## On a sandboxed iOS worker
 
 When the worker runs with `ios.sandbox.enabled`, the simulator can read your lease's folder and nothing else of the worker. `simlock simctl install` and `simlock simctl addmedia` read the files you uploaded there, once the sandbox has opened the folder to the simulator. A path outside the folder is refused by the sandbox, and a folder the sandbox does not open within 2 seconds fails the command with `PASSTHROUGH_REFUSED`: run it again.
@@ -81,6 +100,11 @@ tar -cf - -C MyApp.app . | curl -X PUT "$SIMLOCK_URL/v1/leases/$LEASE/files/MyAp
   -H "Authorization: Bearer $SIMLOCK_TOKEN" --data-binary @-
 # {"name":"MyApp.app","size":1048576,"kind":"folder"}   (201)
 
+curl -X POST "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture/push" \
+  -H "Authorization: Bearer $SIMLOCK_TOKEN" \
+  -d '{"app":"com.acme.app","to":"Documents/fixture"}'
+# {"app":"com.acme.app","name":"fixture","to":"Documents/fixture"}
+
 curl "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Range: bytes=0-99" \
   -H "Authorization: Bearer $SIMLOCK_TOKEN" -o head.bin
 # 206, Content-Range: bytes 0-99/70000000
@@ -94,6 +118,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 
 - The lease's holder and an operator can use the files.
 - `PUT /v1/leases/{id}/files/{name}/folder` takes a tar of what is in a folder, with no top folder. It is unpacked as it arrives and appears under the name only when every entry was accepted.
+- `POST /v1/leases/{id}/files/{name}/push` takes the JSON body `{"app","to"}` (at most 16 KiB) and copies what the lease's folder holds under that name into the app. See [Copy a file into an app](#copy-a-file-into-an-app).
 - The body streams to disk; the file appears under its name once the whole body has arrived. A `PUT` that is cut leaves the previous file untouched.
 - `GET /v1/leases/{id}/files/{name}/folder` answers a tar of what is in a folder, with no top folder and no length, as `application/octet-stream`. A name that holds a file answers `NOT_A_FOLDER`, and the file route answers `NOT_A_FILE` for a folder.
 - `GET` answers the whole file, or one `Range` (`bytes=a-b`, `a-` or `-n`) as `206`. A start past the end is `416`.
@@ -123,6 +148,9 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | `UNKNOWN_FILE` | 404 | 1 | No file has that name. | Check `simlock files list`. |
 | `NOT_A_FILE` | 409 | 1 | The name holds a folder, and a file was asked for (the file route, or `stdinFile`). | Ask the folder route, or `simlock files get`. |
 | `NOT_A_FOLDER` | 409 | 1 | The name holds a file, and the folder route was asked. | Ask the file route. |
+| `UNKNOWN_APP` | 404 | 1 | A push names an app the device does not have, or on Android one that is not debuggable. | Install the app, or use a debuggable build. |
+| `APP_FILES_UNSUPPORTED` | 409 | 1 | A push on a device that cannot take one. | Lease an iOS simulator, an Android emulator or an Android phone. |
+| `APP_FILES_FAILED` | 502 | 1 | The copy into the app failed or took over 300 seconds. | Stop the app and push again. |
 | `UNKNOWN_LEASE` | 404 | 1 | The lease ended or is not yours. | Lease again. |
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |
