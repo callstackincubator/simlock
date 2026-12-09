@@ -6,12 +6,14 @@ import { pipeline } from "node:stream/promises";
 const CONNECT_TIMEOUT_MS = 10_000;
 
 export interface HttpStreamRequest {
-  readonly method: "GET" | "PUT" | "DELETE";
+  readonly method: "GET" | "PUT" | "POST" | "DELETE";
   readonly url: string;
   readonly token: string;
   /** why: streamed as it is read, so a file of any size never sits in memory. */
   readonly body?: ReadableStream<Uint8Array> | undefined;
   readonly contentLength?: number | undefined;
+  /** why: sent as the `Content-Type` header; a JSON body names itself. */
+  readonly contentType?: string | undefined;
   /** why: the caller owns the wait once the connection is made (how long a silence it bears), so it ends the call by aborting. */
   readonly signal: AbortSignal;
 }

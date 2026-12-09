@@ -738,3 +738,99 @@ describe("CLI: a remote simctl or adb that fails after naming a path on this mac
     }
   });
 });
+
+describe("CLI: simlock files push", () => {
+  it("prints the reply of a push, waits 360 s for it, and refuses a missing option or a name no lease holds before it sends anything", async () => {
+    const sent: { url: string; type: string | undefined; body: string }[] = [];
+    const pushed = await files(
+      ["files", "push", "fixtures", "--app", "com.acme.app", "--to", "Documents/"],
+      async (request) => {
+        sent.push({
+          body: await drain(request),
+          type: request.contentType,
+          url: request.url,
+        });
+        return answer(200, { app: "com.acme.app", name: "fixtures", to: "Documents" });
+      },
+    );
+    expect(pushed.code).toBe(0);
+    expect(pushed.stream.requests).toEqual([
+      { method: "POST", token: "slk_t", url: `${URL}/v1/leases/lse_1/files/fixtures/push` },
+    ]);
+    expect(sent).toEqual([
+      {
+        body: JSON.stringify({ app: "com.acme.app", to: "Documents/" }),
+        type: "application/json",
+        url: `${URL}/v1/leases/lse_1/files/fixtures/push`,
+      },
+    ]);
+    expect(JSON.parse(pushed.output.stdout)).toEqual({
+      app: "com.acme.app",
+      lease: "lse_1",
+      name: "fixtures",
+      to: "Documents",
+    });
+
+    const slow = new FakeClock(0);
+    const late = await files(
+      ["files", "push", "fixtures", "--app", "a", "--to", "d"],
+      async () => {
+        slow.advance(200_000);
+        return answer(200, { app: "a", name: "fixtures", to: "d" });
+      },
+      { clock: slow },
+    );
+    expect(late.code).toBe(0);
+
+    const silent = new FakeClock(0);
+    const abortedAfter: boolean[] = [];
+    const none = await files(
+      ["files", "push", "fixtures", "--app", "a", "--to", "d"],
+      async (request) => {
+        silent.advance(359_999);
+        abortedAfter.push(request.signal.aborted);
+        silent.advance(1);
+        abortedAfter.push(request.signal.aborted);
+        throw new Error("aborted");
+      },
+      { clock: silent },
+    );
+    expect(abortedAfter, "after 359.999 s and after 360 s").toEqual([false, true]);
+    expect(none.code).toBe(1);
+    expect(JSON.parse(none.output.stderr).error.code).toBe("REMOTE_UNREACHABLE");
+
+    const refusedBeforeSending: [string, readonly string[], string][] = [
+      ["no --app", ["fixtures", "--to", "d"], "--app"],
+      ["no --to", ["fixtures", "--app", "a"], "--to"],
+      [
+        "a name no lease holds",
+        ["my folder", "--app", "a", "--to", "d"],
+        "my folder is not a file name a lease can hold",
+      ],
+    ];
+    for (const [title, words, message] of refusedBeforeSending) {
+      const refused = await files(["files", "push", ...words]);
+      expect(refused.code, title).toBe(2);
+      expect(refused.output.stderr, title).toContain(message);
+      expect(refused.stream.requests, title).toEqual([]);
+    }
+
+    const failures: [string, number, string, number][] = [
+      ["BAD_REQUEST", 400, "BAD_REQUEST", 2],
+      ["UNKNOWN_APP", 404, "UNKNOWN_APP", 1],
+      ["APP_FILES_UNSUPPORTED", 409, "APP_FILES_UNSUPPORTED", 1],
+      ["APP_FILES_FAILED", 502, "APP_FILES_FAILED", 1],
+      ["UNKNOWN_FILE", 404, "UNKNOWN_FILE", 1],
+    ];
+    for (const [title, status, code, exit] of failures) {
+      const result = await files(
+        ["files", "push", "fixtures", "--app", "a", "--to", "d"],
+        async () => answer(status, { error: { code, message: `m ${code}` } }),
+      );
+      expect(result.code, title).toBe(exit);
+      expect(JSON.parse(result.output.stderr), title).toEqual({
+        error: { code, message: `m ${code}` },
+      });
+    }
+  });
+});
