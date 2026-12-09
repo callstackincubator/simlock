@@ -49,6 +49,8 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
    Without `-o`, the bytes go to stdout. With `-o`, the file is written whole or not at all.
 
+   A folder comes back the same way, one a command wrote included: `simlock files get fixtures -o back` writes it to `back`, or to `./fixtures` without `-o`. The target must not exist (exit 2, `back exists; name a folder that does not exist with -o`). The folder appears under its name only when every entry arrived, so a failed download leaves nothing but, when another run left one, its `back.part`, which you remove first. Links that lead out of the folder, a link this machine cannot create, a `\` in a name and sockets are left out.
+
 4. List and remove files:
 
    ```sh
@@ -93,6 +95,7 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 - The lease's holder and an operator can use the files.
 - `PUT /v1/leases/{id}/files/{name}/folder` takes a tar of what is in a folder, with no top folder. It is unpacked as it arrives and appears under the name only when every entry was accepted.
 - The body streams to disk; the file appears under its name once the whole body has arrived. A `PUT` that is cut leaves the previous file untouched.
+- `GET /v1/leases/{id}/files/{name}/folder` answers a tar of what is in a folder, with no top folder and no length, as `application/octet-stream`. A name that holds a file answers `NOT_A_FOLDER`, and the file route answers `NOT_A_FILE` for a folder.
 - `GET` answers the whole file, or one `Range` (`bytes=a-b`, `a-` or `-n`) as `206`. A start past the end is `416`.
 - An `exec` call can send a stored file as the command's input with `stdinFile`: see [Lease over the HTTP API](/simlock/docs/using-devices/http-api#run-a-command-on-the-device).
 
@@ -118,6 +121,8 @@ curl -X DELETE "$SIMLOCK_URL/v1/leases/$LEASE/files/fixture.tar" -H "Authorizati
 | `FILE_BUSY` | 409 | 1 | Another upload to that name is running. | Wait for it, or use another name. |
 | `UPLOAD_STALLED` | 408 | 1 | No byte arrived for 330 seconds. | Retry on a steadier link. |
 | `UNKNOWN_FILE` | 404 | 1 | No file has that name. | Check `simlock files list`. |
+| `NOT_A_FILE` | 409 | 1 | The name holds a folder, and a file was asked for (the file route, or `stdinFile`). | Ask the folder route, or `simlock files get`. |
+| `NOT_A_FOLDER` | 409 | 1 | The name holds a file, and the folder route was asked. | Ask the file route. |
 | `UNKNOWN_LEASE` | 404 | 1 | The lease ended or is not yours. | Lease again. |
 | `INSUFFICIENT_DISK_SPACE` | 422 | 12 | The worker's disk is nearly full. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
 | `REMOTE_UNREACHABLE` | — | 1 | No byte moved for 60 seconds. | Retry. |
