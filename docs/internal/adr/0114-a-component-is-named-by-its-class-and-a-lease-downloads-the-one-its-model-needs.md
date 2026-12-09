@@ -12,7 +12,8 @@
   §4: `google_apis` is no longer the only image Simlock downloads, and a
   TV model is no longer always `downloadable: false` (§3 here).
 - **Depends on:** [ADR 0015](0015-a-lease-request-is-a-set-of-constraints.md)
-  §3 (a model's class is a catalog fact) and ADR 0025 §3 (one `fits`).
+  §3 (a model's class is a catalog fact; a profile tag it does not know
+  still has no class) and ADR 0025 §3 (one `fits`).
 
 ## Context
 
@@ -55,8 +56,9 @@ class is one of ADR 0015's seven and defaults to `phone`, so every name
 written before this record means what it meant. Every place that names a
 component takes the class: the install, list and remove operations, the
 gateway's install on workers, the record Simlock keeps of an install, the
-install's join key, the in-use count, the provisioning claim, the
-component events and the refusal that asks for a download.
+install's join key, the driver's lookup of what is installed, the
+component events and the refusal that asks for a download. The in-use
+count and the provisioning claim do not (§4).
 
 A platform maps classes to its components. Several classes may share one
 component: on iOS `phone` and `tablet` both name the iOS runtime, and on
@@ -79,7 +81,9 @@ Android has no `vision`).
   Where Google publishes a class under more than one tag across levels
   (Wear OS is `android-wear` up to 35 and `android-wear-signed` at 36),
   the class tries its tags in a fixed order and takes the first one
-  Google has. A named tag must be of the class asked.
+  Google has. A named tag must be of the class asked. With no tag named,
+  only the class's default tags count as installed, so a Play image never
+  stands in for the plain image a model needs.
 
 On Android the class and the tag together name the component, since two
 images of one class can sit at one level. The record keeps the tag the
@@ -120,8 +124,8 @@ The migration says so and changes nothing else.
   feature lands first carries it, and the other adds only its classes.
 - The components table's key changes, which is a table rebuild in the
   registry migration.
-- `component list` shows a class on every row, so watchOS 11 and iOS 11
-  are two rows a reader can tell apart.
+- `component list` shows a class on every row whose image serves one, so
+  watchOS 11 and iOS 11 are two rows a reader can tell apart.
 - A lease by class with an exact `--os` and downloads allowed now
   downloads on a worker that lacks the level, phones and iOS included,
   where it used to be refused at once.
