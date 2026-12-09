@@ -4,7 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { tarOf } from "../test-support/tar.js";
-import { createLeaseFiles, type LeaseAppFiles } from "./index.js";
+import { createLeaseFiles, LeaseFilesError, type LeaseAppFiles } from "./index.js";
 
 const identity = {
   ambient: false,
@@ -25,10 +25,31 @@ interface Handed {
 
 interface RigOptions {
   readonly appFiles?: false | { readonly supports: boolean };
+  readonly clock?: FakeClock;
+  readonly filesystem?: MemoryFilesystem;
+  readonly threshold?: number;
+  /** why: what the driver does once it holds the archive: wait, or refuse. */
+  readonly driver?: (signal: AbortSignal) => Promise<void>;
+}
+
+class SwitchableDiskFilesystem extends MemoryFilesystem {
+  free = Number.MAX_SAFE_INTEGER;
+  override diskFree(): Promise<number> {
+    return Promise.resolve(this.free);
+  }
+}
+
+// why: a file that a command shortens after the folder was listed is a fault the in-memory filesystem cannot make.
+class ShrinkingFilesystem extends MemoryFilesystem {
+  override async openFile(path: string) {
+    const file = await super.openFile(path);
+    return path.endsWith("/shrinking.bin") ? { ...file, size: file.size + 5 } : file;
+  }
 }
 
 function rig(options: RigOptions = {}) {
-  const filesystem = new MemoryFilesystem();
+  const filesystem = options.filesystem ?? new MemoryFilesystem();
+  const clock = options.clock ?? new FakeClock(1_000);
   const handed: Handed[] = [];
   // why: the archive is read while the driver holds it, because it is removed once the push ends.
   const appFiles: LeaseAppFiles = {
@@ -36,21 +57,22 @@ function rig(options: RigOptions = {}) {
       options.appFiles === undefined
         ? true
         : options.appFiles !== false && options.appFiles.supports,
-    write: async (_grant, request) => {
+    write: async (_grant, request, signal) => {
       const file = await filesystem.openFile(request.archive);
       const tree = new MemoryFilesystem();
       await tree.mkdirp("/out");
       await new NodeTreeArchive(tree).unpack("/out", file.read(), { links: "refuse", strip: 0 });
       await file.close();
       handed.push({ ...request, tree });
+      await options.driver?.(signal);
     },
   };
   const files = createLeaseFiles({
     ...(options.appFiles === false ? {} : { appFiles }),
     archive: new NodeTreeArchive(filesystem),
-    clock: new FakeClock(1_000),
+    clock,
     dataDirectory: "/data",
-    diskPressureThreshold: () => 0,
+    diskPressureThreshold: () => options.threshold ?? 0,
     filesystem,
     findGrant: (id) => ({ ...grant, id }),
     idGenerator: { generate: () => "fixed" },
@@ -64,19 +86,32 @@ function rig(options: RigOptions = {}) {
       name,
       "folder",
     );
-  const push = (name: string, body: unknown) =>
+  const push = (name: string, body: unknown, signal?: AbortSignal) =>
     files.handle(
       new Request(`http://worker/v1/leases/ci/files/${name}/push`, {
         body: typeof body === "string" ? body : JSON.stringify(body),
         headers: { "content-type": "application/json" },
         method: "POST",
+        ...(signal === undefined ? {} : { signal }),
       }),
       identity,
       lease,
       name,
       "push",
     );
-  return { files, filesystem, handed, push, putFolder };
+  const putFile = (name: string, body: string) =>
+    files.handle(
+      new Request(`http://worker/v1/leases/ci/files/${name}`, { body, method: "PUT" }),
+      identity,
+      lease,
+      name,
+      "file",
+    );
+  const left = async () =>
+    (await filesystem.readdir(await files.folderOf(grant))).filter((entry) =>
+      entry.startsWith(".upload-"),
+    );
+  return { clock, files, filesystem, handed, left, push, putFile, putFolder };
 }
 
 describe("a push from a lease's files", () => {
@@ -203,5 +238,85 @@ describe("a push's refusals", () => {
       });
       expect(handed).toEqual([]);
     }
+  });
+});
+
+describe("a push's archive", () => {
+  it("is a file under its own name, a folder's contents with an empty folder as itself, and nothing for an empty folder or a link that leads out", async () => {
+    const { files, filesystem, handed, push, putFile, putFolder } = rig();
+    await putFile("seed.db", "DB");
+    await putFolder("empty", tarOf([]));
+    await putFolder(
+      "mixed",
+      tarOf([
+        { content: "A", name: "a.txt" },
+        { name: "hollow", type: "directory" },
+      ]),
+    );
+    await filesystem.symlink("/etc", `${await files.folderOf(grant)}/mixed/escape`);
+
+    for (const name of ["seed.db", "empty", "mixed"]) {
+      expect((await push(name, { app: "a", to: "d" })).status).toBe(200);
+    }
+
+    const [file, empty, mixed] = handed;
+    expect(await file?.tree.readdir("/out")).toEqual(["seed.db"]);
+    expect(await file?.tree.readFile("/out/seed.db")).toBe("DB");
+    expect(await empty?.tree.readdir("/out")).toEqual([]);
+    expect((await mixed?.tree.readdir("/out"))?.sort()).toEqual(["a.txt", "hollow"]);
+    expect(await mixed?.tree.readdir("/out/hollow")).toEqual([]);
+  });
+
+  it("is refused as APP_FILES_FAILED for a file that shrinks while it is archived and as INSUFFICIENT_DISK_SPACE for a short disk, and is removed after these and after the driver's refusal", async () => {
+    const shrinking = rig({ filesystem: new ShrinkingFilesystem() });
+    await shrinking.putFile("shrinking.bin", "bytes");
+    const shrunk = await shrinking.push("shrinking.bin", { app: "com.acme.app", to: "d" });
+    expect(shrunk.status).toBe(502);
+    expect(await shrunk.json()).toEqual({
+      error: {
+        app: "com.acme.app",
+        code: "APP_FILES_FAILED",
+        message: "Copying into com.acme.app failed: shrinking.bin changed while it was read",
+      },
+    });
+    expect(shrinking.handed).toEqual([]);
+    expect(await shrinking.left()).toEqual([]);
+
+    const disk = new SwitchableDiskFilesystem();
+    const low = rig({ filesystem: disk, threshold: 1_000 });
+    await low.putFile("seed.db", "DB");
+    const accepted = await low.push("seed.db", { app: "a", to: "d" });
+    expect(accepted.status).toBe(200);
+    disk.free = 999;
+    const short = await low.push("seed.db", { app: "a", to: "d" });
+    expect(short.status).toBe(507);
+    expect(await short.json()).toMatchObject({ error: { code: "INSUFFICIENT_DISK_SPACE" } });
+    expect(low.handed).toHaveLength(1);
+    expect(await low.left()).toEqual([]);
+
+    const refusing = rig({
+      driver: () =>
+        Promise.reject(
+          new LeaseFilesError(
+            "UNKNOWN_APP",
+            "com.acme.nope is not installed on the leased device",
+            {
+              app: "com.acme.nope",
+            },
+          ),
+        ),
+    });
+    await refusing.putFile("seed.db", "DB");
+    const unknown = await refusing.push("seed.db", { app: "com.acme.nope", to: "d" });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({
+      error: {
+        app: "com.acme.nope",
+        code: "UNKNOWN_APP",
+        message: "com.acme.nope is not installed on the leased device",
+      },
+    });
+    expect(refusing.handed).toHaveLength(1);
+    expect(await refusing.left()).toEqual([]);
   });
 });
