@@ -401,7 +401,7 @@ export async function composeWorker(
         try {
           await catalog.readAppFiles(grant.platform, toDriverDevice(device), request, signal);
         } catch (error: unknown) {
-          throw appFilesRefusal(request.app, error);
+          throw appFilesRefusal(request.app, error, { direction: "out of", from: request.from });
         }
       },
       write: async (grant, request, signal) => {
