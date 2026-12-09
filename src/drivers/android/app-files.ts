@@ -2,6 +2,7 @@ import { AppFilesError, type AppFiles } from "../../driver-api/io/app-files/inde
 import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 type AndroidDevice = VirtualDriverDevice | PhysicalDriverDevice;
 
@@ -13,6 +14,7 @@ export interface AndroidAppFilesOptions {
     timeoutMs: number,
     signal?: AbortSignal,
   ) => Promise<ProcessResult>;
+  readonly warn: (message: string, detail: Record<string, unknown>) => void;
 }
 
 // why: a world-traversable folder the shell may write and an app may read; the app's own data is reached only through `run-as`.
@@ -51,6 +53,27 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
     throw new AppFilesError("APP_FILES_FAILED", `${what}: ${detail}`.slice(0, MESSAGE_LENGTH));
   };
 
+  // why: the folder is removed whether the copy succeeded, failed or was aborted, and its own failure is logged and never hides the copy's.
+  const removeFolder = async (device: AndroidDevice): Promise<void> => {
+    try {
+      const removed = await options.runAdb(
+        device,
+        ["shell", `rm -rf ${quote(FOLDER)}`],
+        STEP_TIMEOUT_MS,
+      );
+      if (removed.code === 0 && removed.endedBy === undefined) return;
+      options.warn("Removing an app copy's device folder failed", {
+        deviceId: device.deviceId,
+        stderr: removed.stderr.trim().slice(0, MESSAGE_LENGTH),
+      });
+    } catch (error: unknown) {
+      options.warn("Removing an app copy's device folder failed", {
+        deviceId: device.deviceId,
+        error: errorMessage(error).slice(0, MESSAGE_LENGTH),
+      });
+    }
+  };
+
   const copy = async (
     device: AndroidDevice,
     request: { readonly app: string; readonly to: string; readonly archive: string },
@@ -59,11 +82,11 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
     const { app, archive, to } = request;
     const probe = await step(device, signal, ["shell", "run-as", app, "sh", "-c", ":"]);
     const said = `${probe.stderr}${probe.stdout}`;
-    if (probe.code !== 0 && /unknown package|not installed/i.test(said)) {
+    if (probe.code !== 0 && /unknown package|not installed|not an application/i.test(said)) {
       throw new AppFilesError("UNKNOWN_APP", `${app} is not installed`);
     }
     requireOk(probe, "run-as");
-    if ((await options.filesystem.stat(archive)).size <= EMPTY_TAR_BYTES) return;
+    const empty = (await options.filesystem.stat(archive)).size <= EMPTY_TAR_BYTES;
     const remote = `${FOLDER}/archive.tar`;
     try {
       requireOk(
@@ -73,18 +96,27 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
         ]),
         "preparing the device folder",
       );
-      requireOk(await step(device, signal, ["push", archive, remote], PUSH_TIMEOUT_MS), "adb push");
-      requireOk(await step(device, signal, ["shell", "chmod", "644", remote]), "chmod");
-      const script = `mkdir -p ${quote(to)} && cd ${quote(to)} && tar -x -f ${quote(remote)}`;
+      if (!empty) {
+        requireOk(
+          await step(device, signal, ["push", archive, remote], PUSH_TIMEOUT_MS),
+          "adb push",
+        );
+        requireOk(await step(device, signal, ["shell", "chmod", "644", remote]), "chmod");
+      }
+      // why: `umask 022` keeps the folder `run-as` checks (`.`, and `files`) from becoming group- or world-writable, which makes `run-as` refuse the app; an archive with no entry only makes the folder.
+      const make = `umask 022; mkdir -p ${quote(to)}`;
+      const script = empty ? make : `${make} && cd ${quote(to)} && tar -x -f ${quote(remote)}`;
       requireOk(
-        await step(device, signal, ["shell", "run-as", app, "sh", "-c", quote(script)]),
+        await step(
+          device,
+          signal,
+          ["shell", "run-as", app, "sh", "-c", quote(script)],
+          PUSH_TIMEOUT_MS,
+        ),
         "tar",
       );
     } finally {
-      // why: the folder is removed whether the copy succeeded, failed or was aborted, and its own failure must not hide the copy's.
-      await options
-        .runAdb(device, ["shell", `rm -rf ${quote(FOLDER)}`], STEP_TIMEOUT_MS)
-        .catch(() => undefined);
+      await removeFolder(device);
     }
   };
 

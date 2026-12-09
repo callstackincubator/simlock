@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { AppFilesError } from "../../driver-api/io/app-files/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
@@ -59,26 +61,62 @@ const extract = (to: string) => ({
     APP,
     "sh",
     "-c",
-    `'mkdir -p '"'"'${to}'"'"' && cd '"'"'${to}'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
+    `'umask 022; mkdir -p '"'"'${to}'"'"' && cd '"'"'${to}'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
   ),
   result: ok,
 });
 const cleanup = { match: adb("shell", `rm -rf '${FOLDER}'`), result: ok };
 
 describe("the Android driver's copy into an app", () => {
-  it("pushes the archive to the shared folder, extracts it as the app into the path, removes the folder after a failure, a timeout, an abort and a removal that fails, quotes a path with a space and a quote, skips the push for an empty archive, refuses an unknown app, a build that is not debuggable, an adb failure, an emulator with no serial and a phone behind a closed gate, takes a phone, and runs copies on one device one after the other and on two devices together", async () => {
+  it("pushes the archive to the shared folder, extracts it as the app into the path, removes the folder after a failure, a timeout, an abort and a removal that fails, quotes a path with a space and a quote, makes the folder and pushes nothing for an empty archive, refuses a package that is no application as an unknown app, logs a removal that fails, refuses an unknown app, a build that is not debuggable, an adb failure, an emulator with no serial and a phone behind a closed gate, takes a phone, and runs copies on one device one after the other and on two devices together", async () => {
     const copied = await rig([probe, prepare, push, readable, extract("Documents/x"), cleanup]);
     await copied.write("Documents/x");
     expect(copied.runner.calls.map((call) => call.args.at(-1))).toContain(`rm -rf '${FOLDER}'`);
 
-    const empty = await rig([probe], 1024);
-    await empty.write(".");
-    expect(empty.runner.calls).toHaveLength(1);
+    expect(copied.runner.calls[4]?.options.timeoutMs).toBe(300_000);
+
+    const empty = await rig(
+      [
+        probe,
+        prepare,
+        {
+          match: adb(
+            "shell",
+            "run-as",
+            APP,
+            "sh",
+            "-c",
+            `'umask 022; mkdir -p '"'"'Documents'"'"''`,
+          ),
+          result: ok,
+        },
+        cleanup,
+      ],
+      1024,
+    );
+    await empty.write("Documents");
+    expect(empty.runner.calls.map((call) => call.args.includes("push"))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
 
     const refusals: [string, ScriptedProcessExpectation[], string, string][] = [
       [
         "an unknown app",
         [{ ...probe, result: { code: 1, stderr: `run-as: unknown package: ${APP}`, stdout: "" } }],
+        "UNKNOWN_APP",
+        "",
+      ],
+      [
+        "a package that is no application",
+        [
+          {
+            ...probe,
+            result: { code: 1, stderr: `run-as: package not an application: ${APP}`, stdout: "" },
+          },
+        ],
         "UNKNOWN_APP",
         "",
       ],
@@ -117,7 +155,7 @@ describe("the Android driver's copy into an app", () => {
       expect((failure as AppFilesError).code, claim).toBe(code);
       expect((failure as AppFilesError).message, claim).toContain(message);
     }
-    expect(refusals).toHaveLength(3);
+    expect(refusals).toHaveLength(4);
 
     const quoted = await rig([
       probe,
@@ -131,7 +169,7 @@ describe("the Android driver's copy into an app", () => {
           APP,
           "sh",
           "-c",
-          `'mkdir -p '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && cd '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
+          `'umask 022; mkdir -p '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && cd '"'"'my dir/it'"'"'"'"'"'"'"'"'s'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
         ),
         result: ok,
       },
@@ -140,16 +178,24 @@ describe("the Android driver's copy into an app", () => {
     await quoted.write("my dir/it's");
     expect(quoted.runner.calls).toHaveLength(6);
 
-    const unremovable = await rig([
-      probe,
-      prepare,
-      push,
-      readable,
-      extract("."),
-      { ...cleanup, result: { code: 1, stderr: "device offline", stdout: "" } },
-    ]);
+    const sink = new MemoryLogSink();
+    const unremovable = await rig(
+      [
+        probe,
+        prepare,
+        push,
+        readable,
+        extract("."),
+        { ...cleanup, result: { code: 1, stderr: "device offline", stdout: "" } },
+      ],
+      4096,
+      { logger: new JsonLinesLogger({ clock: new FakeClock(), sink }) },
+    );
     await unremovable.write(".");
     expect(unremovable.runner.calls).toHaveLength(6);
+    expect(
+      sink.records.filter((record) => record.level === "warn").map((record) => record.fields),
+    ).toEqual([{ deviceId: "simlock_one", stderr: "device offline" }]);
 
     const unrunnable = await rig([probe, prepare, push, readable, extract(".")]);
     await unrunnable.write(".");
@@ -223,7 +269,7 @@ describe("the Android driver's copy into an app", () => {
             APP,
             "sh",
             "-c",
-            `'mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
+            `'umask 022; mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${FOLDER}/archive.tar'"'"''`,
           ),
           result: ok,
         },
@@ -252,7 +298,7 @@ describe("the Android driver's copy into an app", () => {
     await late;
     const remote = `${FOLDER}/archive.tar`;
     const prepared = `rm -rf '${FOLDER}' && mkdir -p '${FOLDER}' && chmod 755 '${FOLDER}'`;
-    const extracted = `'mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${remote}'"'"''`;
+    const extracted = `'umask 022; mkdir -p '"'"'.'"'"' && cd '"'"'.'"'"' && tar -x -f '"'"'${remote}'"'"''`;
     const cleaned = `rm -rf '${FOLDER}'`;
     expect(queue.runner.calls.map((call) => call.args.at(-1))).toEqual([
       ":",

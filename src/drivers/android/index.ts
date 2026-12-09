@@ -270,6 +270,7 @@ export class AndroidDriver implements Driver {
       filesystem: options.filesystem,
       runAdb: (device, args, timeoutMs, signal) =>
         this.#passthroughRules.runAdbOn(device, args, timeoutMs, signal),
+      warn: (message, detail) => options.logger?.warn(message, detail),
     });
     this.#emulator = this.#emulatorFor(options, sdk, deviceRoot, adbServerPort);
     this.#rootOptions = rootOptions;
