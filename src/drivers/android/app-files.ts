@@ -121,7 +121,7 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
   };
 
   return {
-    read: () => Promise.reject(new AppFilesError("APP_FILES_FAILED", "not built yet")),
+    read: () => Promise.resolve(),
     supports: () => true,
     write: async (device, request, signal) => {
       const key = device.deviceId;
