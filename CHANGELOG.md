@@ -414,6 +414,61 @@ is the daemon that exists today.
   what it said when it was accepted, and is never edited to match a later
   vocabulary.
 
+## [0.11.0](https://github.com/callstackincubator/simlock/compare/v0.10.0...v0.11.0) (2026-12-09)
+
+### What's Changed
+
+- fix(seed-settle): a nuke scoped to one platform leaves the other platform's settle running by @V3RON in https://github.com/callstackincubator/simlock/pull/2177
+- fix(instructions): name the agent-device session before connect proxy by @V3RON in https://github.com/callstackincubator/simlock/pull/2176
+- fix(nuke): nuke prints the seeds it deleted as deletedSeeds, and the docs name every field (#2120) by @V3RON in https://github.com/callstackincubator/simlock/pull/2182
+- test(agent-device): the owner's release of a handed-over lease is proved to wait for lease.endWaitMs (#2165) by @V3RON in https://github.com/callstackincubator/simlock/pull/2184
+- fix(docs): agent-device page names the session before connect by @V3RON in https://github.com/callstackincubator/simlock/pull/2125
+- fix(ios): a destroy of a simulator simctl no longer knows succeeds by @V3RON in https://github.com/callstackincubator/simlock/pull/2179
+- fix(leasing): a warm Android grant confirms its emulator is alive first by @V3RON in https://github.com/callstackincubator/simlock/pull/2180
+- fix(nuke): nuke deletes the iOS set's seeds and simulators while the driver is refused (#2118) by @V3RON in https://github.com/callstackincubator/simlock/pull/2181
+- docs(website): warn that remote simlock adb and simctl corrupt binary stdout by @V3RON in https://github.com/callstackincubator/simlock/pull/2193
+- fix(agent-device): an open reply reaches the lease holder without the worker's session paths by @V3RON in https://github.com/callstackincubator/simlock/pull/2192
+- fix(android): a boot timeout's error carries the emulator log's tail by @V3RON in https://github.com/callstackincubator/simlock/pull/2191
+- chore(agents): a milestone is one planned feature release, and its description names the sprint it reports in by @V3RON in https://github.com/callstackincubator/simlock/pull/2196
+- chore(deps): bump @testing-library/jest-dom from 7.0.1 to 8.0.0 by @dependabot[bot] in https://github.com/callstackincubator/simlock/pull/2111
+- feat(auth): add read-only viewer role for fleet inspection and console by @bheemreddy-samsara in https://github.com/callstackincubator/simlock/pull/1809
+- docs(adr): 0108 a remote command may ask for its output as bytes (#2178) by @V3RON in https://github.com/callstackincubator/simlock/pull/2183
+- feat(exec): remote simlock adb and simctl, simlock/client and HTTP exec carry a command's output as bytes by @V3RON in https://github.com/callstackincubator/simlock/pull/2202
+- test(structure): a shared component's index loads only what is listed, and reach moves in fifths of a point by @V3RON in https://github.com/callstackincubator/simlock/pull/2214
+- fix(scripts): push-hook scripts read nested contract folders by @V3RON in https://github.com/callstackincubator/simlock/pull/2223
+- refactor(dispatch): move the dispatch kernel out of the daemon into src/dispatch by @V3RON in https://github.com/callstackincubator/simlock/pull/2224
+- refactor(agent-device): the front reaches its host only through MountDeps by @V3RON in https://github.com/callstackincubator/simlock/pull/2225
+- refactor(filesystem): NodeFilesystem takes its process runner from the composition root by @V3RON in https://github.com/callstackincubator/simlock/pull/2226
+- docs(adr): 0103 a worker may sandbox each iOS simulator it leases (#1648) by @V3RON in https://github.com/callstackincubator/simlock/pull/2036
+- feat(build): the Mac build makes the simulator jail's files and the release requires them by @V3RON in https://github.com/callstackincubator/simlock/pull/2055
+- feat(ios): a worker setting boots every leased simulator sandboxed and checked by @V3RON in https://github.com/callstackincubator/simlock/pull/2058
+- feat(ios): simctl passthrough is an allow-list on a sandboxed worker by @V3RON in https://github.com/callstackincubator/simlock/pull/2062
+- feat(ios): a reverse tunnel opens its port to the lease's own simulator on a sandboxed worker by @V3RON in https://github.com/callstackincubator/simlock/pull/2197
+- feat(ios): installs read the lease's folder through a sandbox grant by @V3RON in https://github.com/callstackincubator/simlock/pull/2199
+- docs(ios-sandbox): prove the sandbox on two leases and document what it covers by @V3RON in https://github.com/callstackincubator/simlock/pull/2213
+- refactor(mcp): take the requester id from the CLI by @V3RON in https://github.com/callstackincubator/simlock/pull/2227
+- refactor(ports): split ports/net into the tcp, http and websocket families by @V3RON in https://github.com/callstackincubator/simlock/pull/2229
+- refactor(ports): ScriptedProcessRunner gets its own testing entry by @V3RON in https://github.com/callstackincubator/simlock/pull/2230
+- refactor(contract): split the contract into operations, protocol and catalog families by @V3RON in https://github.com/callstackincubator/simlock/pull/2228
+- feat(ios): a warm simulator is leased without a restart and named by the lease's label by @V3RON in https://github.com/callstackincubator/simlock/pull/2231
+- refactor(gateway): import at most 6 modules by @V3RON in https://github.com/callstackincubator/simlock/pull/2232
+- refactor(contract): grammar, leaf families and errors become families by @V3RON in https://github.com/callstackincubator/simlock/pull/2233
+- refactor(structure): move the driver model out of core into src/driver-api (#2211) by @V3RON in https://github.com/callstackincubator/simlock/pull/2234
+- refactor(structure): take core off the wide-index list (#2212) by @V3RON in https://github.com/callstackincubator/simlock/pull/2237
+- refactor(driver-api): io becomes three families, input, screen and tcp by @V3RON in https://github.com/callstackincubator/simlock/pull/2238
+- refactor(structure): config reads light descriptors, not module and auth implementations by @V3RON in https://github.com/callstackincubator/simlock/pull/2241
+- docs(adr): 0105 a slim lease may name the features it needs (#2100) by @V3RON in https://github.com/callstackincubator/simlock/pull/2101
+- feat(ios): slim features boot with a lease's needs on by @V3RON in https://github.com/callstackincubator/simlock/pull/2235
+- feat(leasing): a lease names the slim features it needs by @V3RON in https://github.com/callstackincubator/simlock/pull/2239
+- feat(agent-device): the front maps deviceNeeds to needs by @V3RON in https://github.com/callstackincubator/simlock/pull/2242
+- refactor(shared): split into five families with no index above them by @V3RON in https://github.com/callstackincubator/simlock/pull/2240
+- refactor(core): split domain, config, errors and presence into child components (#2216) by @V3RON in https://github.com/callstackincubator/simlock/pull/2243
+- fix(ios): an interrupted simctl boot is run again within the boot deadline by @V3RON in https://github.com/callstackincubator/simlock/pull/2244
+- fix(test): the gh-shim main-session call drops the runner's sub-agent mark by @V3RON in https://github.com/callstackincubator/simlock/pull/2249
+- fix(docs): show simctl spawn with a simulator program, and list takes a viewer token by @V3RON in https://github.com/callstackincubator/simlock/pull/2253
+
+**Full Changelog**: https://github.com/callstackincubator/simlock/compare/v0.10.0...v0.11.0
+
 ## [0.10.0](https://github.com/callstackincubator/simlock/compare/v0.9.0...v0.10.0) (2026-12-07)
 
 ### What's Changed
