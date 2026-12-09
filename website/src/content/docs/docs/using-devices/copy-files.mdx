@@ -80,7 +80,8 @@ simlock files push fixtures --app com.acme.app --to Documents/fixtures
 - `--to` is a path inside the app's data folder; `.` is the folder itself. The contents of a stored folder go into `--to`, a stored file goes into `--to` under its name, and a file that is already there is replaced. Nothing else there is touched.
 - Stop the app first. An app that is running can keep its own copy of the data and write over what you pushed.
 - On Android the app must be a debuggable build: Simlock reaches its folder with `run-as`, which refuses any other. A phone must be unlocked.
-- On iOS a link inside the folder is left out, and a path that leaves the app's folder is refused.
+- A link in a stored folder is copied when it points inside that folder, and left out when it points outside it.
+- On iOS a path that leaves the app's folder is refused, and so is a file that would be written below a link already in the app's folder.
 - It ends within 300 seconds, with `APP_FILES_FAILED` when the copy has not finished.
 
 ## On a sandboxed iOS worker

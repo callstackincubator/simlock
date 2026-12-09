@@ -26,10 +26,13 @@ async function rig(
   outcome: Partial<ScriptedProcessExpectation> = {
     result: { code: 0, stderr: "", stdout: `${CONTAINER}\n` },
   },
+  lookups = 1,
 ) {
   const filesystem = new MemoryFilesystem();
   await filesystem.mkdirp(CONTAINER);
-  const runner = new ScriptedProcessRunner([{ match: lookup, ...outcome }]);
+  const runner = new ScriptedProcessRunner(
+    Array.from({ length: lookups }, () => ({ match: lookup, ...outcome })),
+  );
   const driver = await createDriver(runner, new FakeClock(), filesystem);
   const archive = "/worker/archive.tar";
   await filesystem.mkdirp("/worker");
@@ -42,7 +45,7 @@ async function rig(
 }
 
 describe("the iOS driver's copy into an app", () => {
-  it("unpacks the archive into the container path, keeps what is there, replaces a file, refuses an unknown app, a failed simctl, a path that leaves the container and a physical device, and ends the running simctl with an aborted signal's reason", async () => {
+  it("unpacks the archive into the container path, keeps what is there, replaces a file and a link, copies a link inside the folder again, refuses an unknown app, a failed simctl, a path that leaves the container and a physical device, and ends the running simctl with an aborted signal's reason", async () => {
     const archive = [
       { content: "A", name: "a.txt" },
       { content: "B", name: "sub/b.txt" },
@@ -132,6 +135,15 @@ describe("the iOS driver's copy into an app", () => {
     await replaced.write("Documents");
     expect(await replaced.filesystem.exists("/outside/new")).toBe(false);
     expect(await replaced.filesystem.readFile(`${CONTAINER}/Documents/a.txt`)).toBe("A");
+
+    const again = await rig(undefined, 2);
+    await again.archived([
+      { content: "A", name: "a.txt" },
+      { linkname: "a.txt", name: "current", type: "symlink" },
+    ]);
+    await again.write("Documents");
+    await again.write("Documents");
+    expect(await again.filesystem.readFile(`${CONTAINER}/Documents/current`)).toBe("A");
 
     const stopped = await rig();
     await stopped.archived(archive);

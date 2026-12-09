@@ -397,7 +397,7 @@ export class NodeTreeArchive implements TreeArchive {
     entry: Entry,
     state: { checked: Set<string>; links: PendingLink[]; replace: boolean },
   ): Promise<number> {
-    const { links, replace } = state;
+    const { replace } = state;
     const relative = entry.header.name.replace(/^(\.\/)+/, "");
     // why: `tar` on macOS adds `./` as the top entry and `._name` files of resource metadata; neither is part of the folder.
     if (relative === "" || relative === "." || basename(relative).startsWith("._")) {
@@ -407,7 +407,7 @@ export class NodeTreeArchive implements TreeArchive {
     const path = join(root, relative);
     await this.#requireNoLinkAbove(root, relative, entry.header.name, state.checked);
     if (entry.header.type === "symlink") {
-      await this.#queueLink(entry, path, relative, links);
+      await this.#queueLink(entry, path, relative, state);
       return 0;
     }
     if (entry.header.type === "directory") {
@@ -448,11 +448,18 @@ export class NodeTreeArchive implements TreeArchive {
   }
 
   // why: a link waits for the end of the tar; its target is judged by its shape here, before any link exists, and its folder is made now so that a link of that folder's own name finds it taken.
-  async #queueLink(entry: Entry, path: string, relative: string, links: PendingLink[]) {
+  async #queueLink(
+    entry: Entry,
+    path: string,
+    relative: string,
+    state: { links: PendingLink[]; replace: boolean },
+  ) {
     const target = entry.header.linkname ?? "";
     if (linkLeavesFolder(target, depthOf(relative))) throw leavesFolder(entry.header.name);
     await this.#filesystem.mkdirp(dirname(path), { mode: 0o755 });
-    links.push({ name: entry.header.name, path, target });
+    // why: a copy that replaces files replaces a link of the same name too, so the same folder can be copied twice.
+    if (state.replace) await this.#removeFile(path);
+    state.links.push({ name: entry.header.name, path, target });
     entry.resume();
   }
 
