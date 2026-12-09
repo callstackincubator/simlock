@@ -4,13 +4,15 @@
 - **Date:** 2026-12-09
 - **Issue:** [#2255](https://github.com/callstackincubator/simlock/issues/2255) (request [#2194](https://github.com/callstackincubator/simlock/issues/2194))
 - **Narrows:** [ADR 0085](0085-an-ios-simulator-takes-keys-on-every-runtime-and-the-app-switcher-and-lock.md)
-  Decision 3 (`home` launches SpringBoard, `back` is dropped): on a
-  watch, a TV or a Vision Pro, `home` launches that family's home app,
-  and on a TV `back` is the remote's Menu button.
+  Decision 3 (`home` launches SpringBoard, `back` is dropped, and the
+  helper never presses Home alone): on a TV `home` launches the TV's home
+  app and `back` is the remote's Menu button; on a watch `home` is one
+  Home (Crown) press the helper sends, since the watch's home app ignores
+  a launch.
 - **Depends on:** [ADR 0015](0015-a-lease-request-is-a-set-of-constraints.md)
   (classes, and a model's class read from the catalog), [ADR
   0007](0007-a-lease-request-chooses-the-device-mode.md) §4 (a slim
-  request a driver cannot slim fits full devices), and ADR 0112 of
+  request a driver cannot slim fits full devices), and ADR 0114 of
   [#2256](https://github.com/callstackincubator/simlock/issues/2256)
   (PR [#2258](https://github.com/callstackincubator/simlock/pull/2258): a
   component is named by platform, class and version).
@@ -55,7 +57,7 @@ family's own word (`watchOS 11.0 is not installed`).
 
 Class to family is fixed: `phone` and `tablet` are iOS, `watch` watchOS,
 `tv` tvOS, `vision` visionOS. A download fetches the family of the
-component's class (ADR 0112) with `xcodebuild -downloadPlatform
+component's class (ADR 0114) with `xcodebuild -downloadPlatform
 <family>`; the iOS 16 download floor binds iOS only. A download that
 exits non-zero is judged by what it installed, not by its exit code.
 
@@ -69,8 +71,9 @@ The input buttons gain the remote and the watch's side button, under
 names shared with #2256 for a later Android TV and Wear OS feature. On
 tvOS the remote buttons are keys the helper already sends; `back` is the
 Menu button. On a watch a scroll turns the Digital Crown and
-`side_button` presses the side button. `home` launches each family's home
-app. A visionOS lease takes no input: its input channel answers
+`side_button` presses the side button. `home` is one Crown press on a
+watch (its home app ignores `simctl launch`) and launches the home app on
+a TV. A visionOS lease takes no input: its input channel answers
 unavailable, as a physical iPhone's does, until a later feature makes
 pointer and pinch work.
 
