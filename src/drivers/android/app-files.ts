@@ -1,4 +1,8 @@
-import { AppFilesError, type AppFiles } from "../../driver-api/io/app-files/index.js";
+import {
+  AppFilesError,
+  type AppFiles,
+  type AppFilesRead,
+} from "../../driver-api/io/app-files/index.js";
 import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";
@@ -32,7 +36,6 @@ function quote(value: string): string {
 
 /** why: ADR 0100 §4: the archive goes to the device with `adb push` and is unpacked by `tar` running as the app (`run-as`), so no file travels through `adb shell` and no device state outside the app's own folder changes. */
 export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles {
-  // why: the shared folder holds one copy at a time, so copies on one device run one after another.
   const queues = new Map<string, Promise<unknown>>();
 
   const step = async (
@@ -74,18 +77,26 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
     }
   };
 
-  const copy = async (
+  const requireApp = async (
     device: AndroidDevice,
-    request: { readonly app: string; readonly to: string; readonly archive: string },
     signal: AbortSignal,
+    app: string,
   ): Promise<void> => {
-    const { app, archive, to } = request;
     const probe = await step(device, signal, ["shell", "run-as", app, "sh", "-c", ":"]);
     const said = `${probe.stderr}${probe.stdout}`;
     if (probe.code !== 0 && /unknown package|not installed|not an application/i.test(said)) {
       throw new AppFilesError("UNKNOWN_APP", `${app} is not installed`);
     }
     requireOk(probe, "run-as");
+  };
+
+  const copy = async (
+    device: AndroidDevice,
+    request: { readonly app: string; readonly to: string; readonly archive: string },
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const { app, archive, to } = request;
+    await requireApp(device, signal, app);
     const empty = (await options.filesystem.stat(archive)).size <= EMPTY_TAR_BYTES;
     const remote = `${FOLDER}/archive.tar`;
     try {
@@ -120,20 +131,75 @@ export function createAndroidAppFiles(options: AndroidAppFilesOptions): AppFiles
     }
   };
 
-  return {
-    read: () => Promise.resolve(),
-    supports: () => true,
-    write: async (device, request, signal) => {
-      const key = device.deviceId;
-      const turn = (queues.get(key) ?? Promise.resolve()).catch(() => undefined);
-      const mine = turn.then(() => copy(device, request, signal));
-      const tail = mine.catch(() => undefined);
-      queues.set(key, tail);
-      try {
-        await mine;
-      } finally {
-        if (queues.get(key) === tail) queues.delete(key);
+  // why: the shared folder holds one copy at a time, so a copy in either direction waits for the one before it on the device.
+  const inTurn = async (device: AndroidDevice, work: () => Promise<void>): Promise<void> => {
+    const key = device.deviceId;
+    const turn = (queues.get(key) ?? Promise.resolve()).catch(() => undefined);
+    const mine = turn.then(work);
+    const tail = mine.catch(() => undefined);
+    queues.set(key, tail);
+    try {
+      await mine;
+    } finally {
+      if (queues.get(key) === tail) queues.delete(key);
+    }
+  };
+
+  // why: the archive is made on the device by `tar` running as the app, into a file the device's shell opened, because an app cannot create a file in the shared folder; `adb pull` then fetches it (ADR 0100 §3).
+  const copyOut = async (
+    device: AndroidDevice,
+    request: AppFilesRead,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const { app, archive, from, onBytes } = request;
+    await requireApp(device, signal, app);
+    const found = await step(device, signal, [
+      "shell",
+      `run-as ${app} sh -c 'test -e "$0" || exit 44' ${quote(from)}`,
+    ]);
+    if (found.code === 44) {
+      throw new AppFilesError("UNKNOWN_FILE", `No ${from} in ${app}`);
+    }
+    requireOk(found, "test");
+    const slash = from.lastIndexOf("/");
+    const parent = slash < 0 ? "." : from.slice(0, slash);
+    const remote = `${FOLDER}/app.tar`;
+    try {
+      requireOk(
+        await step(device, signal, ["shell", `rm -rf ${quote(FOLDER)} && mkdir ${quote(FOLDER)}`]),
+        "preparing the device folder",
+      );
+      requireOk(
+        await step(
+          device,
+          signal,
+          [
+            "shell",
+            `run-as ${app} tar -c -C ${quote(parent)} ${quote(from.slice(slash + 1))} > ${remote}`,
+          ],
+          PUSH_TIMEOUT_MS,
+        ),
+        "tar",
+      );
+      const sized = await step(device, signal, ["shell", `stat -c %s ${remote}`]);
+      requireOk(sized, "stat");
+      const bytes = sized.stdout.trim();
+      if (!/^\d+$/.test(bytes)) {
+        throw new AppFilesError(
+          "APP_FILES_FAILED",
+          `stat: ${bytes.slice(0, MESSAGE_LENGTH)} is no size`,
+        );
       }
-    },
+      onBytes(Number(bytes));
+      requireOk(await step(device, signal, ["pull", remote, archive], PUSH_TIMEOUT_MS), "adb pull");
+    } finally {
+      await removeFolder(device);
+    }
+  };
+
+  return {
+    read: (device, request, signal) => inTurn(device, () => copyOut(device, request, signal)),
+    supports: () => true,
+    write: (device, request, signal) => inTurn(device, () => copy(device, request, signal)),
   };
 }
