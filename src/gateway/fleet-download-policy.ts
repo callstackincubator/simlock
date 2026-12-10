@@ -19,11 +19,19 @@ export function refuseDownload(
   if (osVersion === undefined) return undefined;
   const platform = waiter.request.platform;
   const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
-  if (
-    downloads.policy === "workers" ||
-    (constraint !== undefined && allows(constraint, osVersion))
-  ) {
-    return undefined;
+  const allowed =
+    downloads.policy === "workers" || (constraint !== undefined && allows(constraint, osVersion));
+  const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
+  const missing = `Runtime missing for ${platform} ${osVersion}`;
+  if (allowed) {
+    // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
+    return waiter.options.noWait === true
+      ? new DispatchError(
+          verdict.code,
+          `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
+          details("no-wait"),
+        )
+      : undefined;
   }
   const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
   const policy =
@@ -32,8 +40,8 @@ export function refuseDownload(
       : `this gateway lets lease requests install only ${platform} ${constraint ?? "none"}`;
   return new DispatchError(
     verdict.code,
-    `Runtime missing for ${platform} ${osVersion}: ${policy}; an operator can install it with: ${command}`,
-    { ...verdict.details, reason: "gateway-policy" },
+    `${missing}: ${policy}; an operator can install it with: ${command}`,
+    details("gateway-policy"),
   );
 }
 
