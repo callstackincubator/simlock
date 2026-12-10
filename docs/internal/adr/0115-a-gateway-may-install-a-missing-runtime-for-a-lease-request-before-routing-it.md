@@ -1,6 +1,6 @@
 # 0115. A gateway may install a missing runtime for a lease request before routing it
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Accepted:** by the maintainer on 2026-12-10, in the #2262 spec session
 - **Issue:** #2262 (request #2072). Shapes, messages, limits and state are in the feature's design tables, not here.
