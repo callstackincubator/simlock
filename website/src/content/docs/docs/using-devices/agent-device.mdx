@@ -75,6 +75,8 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 </Steps>
 
+On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. If it cannot, the worker's log says so and the first `open` builds the runner as before.
+
 **Check:** `simlock worker list` ends each worker's line with `agent-device available`. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
 
 ```text
