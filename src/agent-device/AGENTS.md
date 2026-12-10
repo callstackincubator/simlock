@@ -7,7 +7,7 @@ Does: runs two agent-device daemons per worker (the simulator daemon over Simloc
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
-- The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. `RunnerPrebuild` runs `xcrun simctl` itself ([ADR 0116](../../docs/internal/adr/0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md)).
+- The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. `RunnerPrebuild` runs `xcrun simctl` itself (ADR 0116).
 - Front map, renewals, release scopes and idle-ended set live in memory only.
 
 On and off:
@@ -18,7 +18,6 @@ On and off:
 
 The two daemons:
 
-- On macOS with iOS on, `RunnerPrebuild` builds agent-device's iOS runner in the background after the simulator daemon's first start, from a throwaway simulator in a private set. Its failures are `warn` logs, never a finding; the next start deletes a throwaway a stop left.
 - The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
 - A pid from an earlier run's record is signalled only after its role's whole marker matches the end of its command line (`--simlock-home`, and `--simlock-role=phones` for the phone daemon), and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start to reap.
@@ -32,16 +31,16 @@ The two daemons:
 Front:
 
 - The front serves the `agent` role only.
-- `checkRequest` runs before anything is forwarded: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
+- `checkRequest` runs before any forwarding: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
 - A `devices` answer is cut to the token's leases.
 - An `open` reply loses its four worker-path keys.
 - The host sets the tenant and overwrites the client's. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call whose lease header names a lease the token does not hold is refused 403.
 - A heartbeat is forwarded with `ttlMs` raised to the ceiling (`agentDeviceLeaseMaxTtlMs`), then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time, and answers again; a failed re-allocate is retryable and keeps the lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and a lease simlock no longer holds release the simlock lease: "ended by simlock".
 - On a gateway, a lease `lease.list` omits is ended only when the index lost it (`HostLink.stillHeld`); a worker's list is final.
 - A release goes to agent-device first, then `lease.release`.
-- After a standalone worker restarts, the token's front-made leases are rebuilt into its map (`adoptable`), so a live lease keeps working.
+- After a standalone worker restarts, the token's front-made leases are rebuilt into its map (`adoptable`).
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, never past `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
-- A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release of its own for a lease it ended.
+- A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release for a lease it ended.
 - A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses the step.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed. Everything else forwards it.
@@ -51,7 +50,7 @@ A handover identity (ADR 0098 §4): `open` leases nothing; every call is held to
 Lease end and stop:
 
 - `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, sends `agent_device.lease.release` with the recorded scope under leasing's signal, then removes that lease's folders under its daemon's `sessions` folder: agent-device removes none itself.
-- Each daemon start empties that daemon's `sessions` folder before agent-device runs: it holds the previous daemon's sessions.
+- Each daemon start empties its `sessions` folder before agent-device runs: it holds the previous daemon's sessions.
 
 Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serves-agent-device-by-default-with-a-private-profile.md)):
 
