@@ -19,15 +19,15 @@ Trust in a worker:
 Leases:
 
 - The gateway never decides a lease is gone; only the worker's relayed fact or answer ends it. It runs no TTL timer.
-- A gateway sends `allowDownload: false` on every `lease.request`, always (`fleet-download-policy`). It may first ask one worker to install a missing runtime (ADR 0115), then route the request.
+- Every `lease.request` carries `allowDownload: false`; a missing runtime is first installed on one worker (ADR 0115).
 - No gateway request waits in a worker queue: every dispatch is `noWait: true`.
 - Only the gateway's prefix `gw:<instance id>:` marks its leases; the lease index (and so `release-all`) and retention read it.
 - In the first minute after a start, a generated lease id the index lacks answers `WORKER_UNREACHABLE` until its worker reports.
 - The lease index is rebuilt from each view's leases. An entry goes only when consecutive snapshots lack it; it is kept across a disconnect and forgotten with the view.
 - A lease the worker answered released or `UNKNOWN_LEASE` is not added back by a later snapshot that still lists it. A worker's `UNKNOWN_LEASE` drops the entry.
 - A refusal is remembered against the worker's `viewLoadKey`; the worker is asked again once its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`.
-- A worker's failure before its first progress push sends the request on to another worker or back to the queue. After a progress push it is the request's own end (`worker-failed`): device work had started.
-- A granted lease id unlike the forwarded `leaseId` is not believed: it is released on the worker and the request tries again.
+- A worker's failure before its first progress push sends the request on to another worker or the queue. After one it ends `worker-failed`.
+- A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, but not a lease past its last reported deadline on a disconnected worker.
 - `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
