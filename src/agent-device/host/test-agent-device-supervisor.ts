@@ -247,7 +247,7 @@ export function isDaemonEntry(arg: string | undefined): boolean {
   return arg === internalEntry || arg === fallbackEntry;
 }
 
-async function installAgentDevice(
+export async function installAgentDevice(
   filesystem: MemoryFilesystem,
   simlockHome: string,
   options: Options,
