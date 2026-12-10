@@ -14,6 +14,7 @@ import {
   type DiskSpaceGuard,
   type Driver,
   type DriverComponent,
+  RuntimeMissingError,
   sameReceipt,
 } from "../driver-api/index.js";
 import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
@@ -32,6 +33,8 @@ export interface ComponentInstallRequest {
   readonly platform: Platform;
   readonly component: string;
   readonly requesterId?: string;
+  /** why: ADR 0115 §1: the model a lease asked for; set, the call first checks that the model can run `component`, and downloads only when a download would fix that. */
+  readonly model?: string;
   readonly stillNeeded?: () => Promise<boolean>;
   readonly onProgress?: (progress: ComponentInstallerProgress) => void;
   /**
@@ -174,11 +177,40 @@ export class ComponentInstaller {
 
   install(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     if (this.#closed) return Promise.reject(new ComponentInstallerClosedError());
+    let driver: Driver;
     try {
-      this.options.drivers.get(request.platform);
+      driver = this.options.drivers.get(request.platform);
     } catch (error: unknown) {
       return Promise.reject(error);
     }
+    if (request.model === undefined) return this.#admit(request);
+    return this.#modelCanRun(driver, request, request.model).then(
+      (outcome) => outcome ?? this.#admit(request),
+    );
+  }
+
+  /**
+   * why: ADR 0115 §1: a lease's install names its model, and only the worker's driver knows each model's range. This runs before the call queues, outside the lock, and writes nothing: a model that already runs the version needs no download, and a refusal downloads nothing and raises no event.
+   */
+  async #modelCanRun(
+    driver: Driver,
+    request: ComponentInstallRequest,
+    model: string,
+  ): Promise<ComponentInstallOutcome | undefined> {
+    try {
+      const spec = await driver.resolveSpec({
+        model,
+        osVersion: request.component,
+        platform: request.platform,
+      });
+      return { outcome: "already-installed", version: spec.osVersion };
+    } catch (error: unknown) {
+      if (error instanceof RuntimeMissingError && error.component !== undefined) return undefined;
+      throw error;
+    }
+  }
+
+  #admit(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     return new Promise<ComponentInstallOutcome>((resolve, reject) => {
       const queue = this.#queue(request.platform);
       const install = this.#joinable(queue, request.component) ?? this.#enqueue(queue, request);

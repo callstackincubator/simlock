@@ -101,6 +101,7 @@ export class FleetDispatch {
       clock: options.clock,
       directory: options.directory,
       onSettled: () => this.dispatch(),
+      outcomes: options.outcomes,
       queue: options.queue,
       requesterPrefix: options.leaseIndex.requesterPrefix,
       views: options.views,
@@ -258,6 +259,10 @@ export class FleetDispatch {
     request: RoutableRequest,
   ): boolean {
     if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
+    if (this.#installs.has(waiter)) {
+      this.#installs.recheck(waiter);
+      return true;
+    }
     const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
     if (version === undefined) return false;
     this.#installs.start(waiter, version, request);

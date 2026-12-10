@@ -428,6 +428,46 @@ describe("Dispatcher: component.install", () => {
     ]);
   });
 
+  it("records the requester a gateway's uplink names on the install and its events, refuses it from any other session, and keeps the downloads policy absolute", async () => {
+    const requesterId = "gw:instance-1:agent-1";
+    const uplink = admin({ isGatewayUplink: true, principal: "tok_gateway" });
+    const started = async (
+      callSession: DispatchSession,
+      input: { readonly requesterId?: string },
+      downloadsPolicy: "never" | "on-request" = "on-request",
+    ) => {
+      const { dispatcher, eventBus } = await buildDispatcher({ downloadsPolicy });
+      const payloads: unknown[] = [];
+      eventBus.subscribeAll((envelope) => {
+        if (envelope.event === "component.install-started") payloads.push(envelope.payload);
+      });
+      const result = await dispatcher
+        .dispatch("component.install", { platform: "ios", version: "27.0", ...input }, callSession)
+        .catch((caught: unknown) => caught);
+      return { payloads, result };
+    };
+
+    const named = await started(uplink, { requesterId });
+    expect(named.payloads).toEqual([{ componentId: "27.0", platform: "ios", requesterId }]);
+
+    const unnamed = await started(uplink, {});
+    expect(unnamed.payloads).toEqual([
+      { componentId: "27.0", platform: "ios", requesterId: "tok_gateway" },
+    ]);
+
+    const socket = await started(admin(), { requesterId });
+    expect(socket.payloads).toEqual([]);
+    expect(classifyError(socket.result)).toBe("FORBIDDEN");
+    expect(socket.result).toMatchObject({
+      message:
+        "Only the gateway's own uplink session may set component.install's `requesterId` field",
+    });
+
+    const never = await started(uplink, { requesterId }, "never");
+    expect(never.payloads).toEqual([]);
+    expect(classifyError(never.result)).toBe("DOWNLOADS_DISABLED");
+  });
+
   it("reports a driver's percentage as a fraction clamped to 0..1, and leaves out one that is not a number", async () => {
     const { dispatcher } = await buildDispatcher({
       driverOptions: { installProgress: [Number.NaN, -5, 50, 150] },
