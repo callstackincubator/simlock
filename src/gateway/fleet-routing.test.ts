@@ -867,6 +867,8 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
   const exact = { ...REQUEST, osVersion: "16.4" };
   const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
   const never = "this gateway does not let lease requests start installs";
+  const noWait =
+    "this gateway installs it only for a request that may wait; send it again without --no-wait";
   const only = (platform: string, constraint: string) =>
     `this gateway lets lease requests install only ${platform} ${constraint}`;
   const install = (platform: string, version: string, worker: string) =>
@@ -876,9 +878,10 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
     readonly name: string;
     readonly request: Parameters<FleetLeaseCoordinator["request"]>[0];
     readonly allowDownload?: boolean;
+    readonly noWait?: boolean;
     readonly downloads?: GatewayDownloads;
     /** why: set, the request is refused with this reason and message (after `Runtime missing for <platform> <version>: `); unset, it gets a plain RUNTIME_MISSING. */
-    readonly refusal?: { readonly reason: "gateway-policy"; readonly message: string };
+    readonly refusal?: { readonly reason: "gateway-policy" | "no-wait"; readonly message: string };
   }
   const ROWS: readonly PolicyRow[] = [
     {
@@ -931,6 +934,40 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         message: `${only("android", ">=34")}; ${install("android", "33", "wrk_b")}`,
       },
     },
+    { name: "policy workers", downloads: { policy: "workers" }, request: exact },
+    {
+      name: "policy workers with --no-wait",
+      downloads: { policy: "workers" },
+      noWait: true,
+      request: exact,
+      refusal: { reason: "no-wait", message: noWait },
+    },
+    {
+      name: "an allowlist that covers the version with --no-wait",
+      downloads: { allow: { ios: ">=16.0 <26" }, policy: "allowlist" },
+      noWait: true,
+      request: exact,
+      refusal: { reason: "no-wait", message: noWait },
+    },
+    {
+      name: "policy never with --no-wait: the policy is checked first",
+      noWait: true,
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "a version outside the allowlist with --no-wait: the policy is checked first",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      noWait: true,
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", ">=17.0 <26")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
   ];
 
   it.each(ROWS)(
@@ -946,7 +983,13 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
       directory.add("wrk_b", client);
 
       const error = await coordinator
-        .request(request, requestOptions({ allowDownload: expected.allowDownload ?? true }))
+        .request(
+          request,
+          requestOptions({
+            allowDownload: expected.allowDownload ?? true,
+            noWait: expected.noWait ?? false,
+          }),
+        )
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(DispatchError);
