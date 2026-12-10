@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { CATALOG_NAME_MAX } from "./catalog/index.js";
 import {
   baselineEntrySchema,
   baselineNameSchema,
@@ -148,7 +149,6 @@ export const daemonUpdateFields = {
   latestVersion: updateVersionSchema.nullable(),
 };
 
-export const CATALOG_NAME_MAX = 256;
 const CATALOG_ALIASES_PER_MODEL_MAX = 32;
 const CATALOG_ALIASED_MODELS_MAX = 4096;
 const CATALOG_IMAGE_FIELD_MAX = 128;
