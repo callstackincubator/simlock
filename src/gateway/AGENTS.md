@@ -19,7 +19,7 @@ Trust in a worker:
 Leases:
 
 - The gateway never decides a lease is gone; only the worker's relayed fact or answer ends it. It runs no TTL timer.
-- Every `lease.request` carries `allowDownload: false`; a missing runtime is first installed on one worker (ADR 0115).
+- Every `lease.request` carries `allowDownload: false` (ADR 0115).
 - No gateway request waits in a worker queue: every dispatch is `noWait: true`.
 - Only the gateway's prefix `gw:<instance id>:` marks its leases; the lease index (and so `release-all`) and retention read it.
 - In the first minute after a start, a generated lease id the index lacks answers `WORKER_UNREACHABLE` until its worker reports.
@@ -54,7 +54,7 @@ Relay:
 
 1. `GatewayDispatcher` fills and caps `ttlMs` from the gateway's own `lease` config.
 2. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id, then it stores the request and emits `lease.requested`. With `gateway.admission.command` set, it runs outside the lock; no decision refuses the request (ADR 0074 §1).
-3. It walks the open requests by priority, then oldest first, on admit, on any view change and after each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve; `select` picks among workers not claimed this pass and not refused at their current view.
+3. It walks the open requests by priority, then oldest first, on admit, on any view change and after each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass and not refused at their current view.
 4. No pick: a `noWait` request ends `NO_CAPACITY`; any other queues in the gateway (`lease.queued`).
 5. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it starts another walk without that worker.
 6. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, then `request.granted` is emitted. The worker's view is re-read before any answer.

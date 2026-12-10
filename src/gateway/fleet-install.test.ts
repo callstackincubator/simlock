@@ -18,7 +18,7 @@ import {
   saturatedIos,
   tick,
 } from "./test-fleet.js";
-import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
+import { catalogFixture, grantFixture, ScriptedWorkerClient } from "./test-support.js";
 
 const DOWNLOADS_TIMEOUT_MS = 600_000;
 const MISSING = { ...REQUEST, osVersion: "16.4" };
@@ -35,7 +35,7 @@ describe("FleetLeaseCoordinator installs a missing runtime for a lease request, 
     client.installComponentHandler = async (input, options) => {
       installs.push(input);
       options.onProgress?.({ stage: "waiting" });
-      options.onProgress?.({ fraction: 0.5, stage: "downloading" });
+      options.onProgress?.({ fraction: 0.456, stage: "downloading" });
       waitingDuringInstall = coordinator.waitingRequests();
       return {
         component: input.version,
@@ -68,13 +68,36 @@ describe("FleetLeaseCoordinator installs a missing runtime for a lease request, 
     expect(waitingDuringInstall).toEqual([
       expect.objectContaining({ stage: "installing", workerId: "wrk_a" }),
     ]);
+    expect(waitingDuringInstall[0]).not.toHaveProperty("queuePosition");
+    expect(waitingDuringInstall[0]).not.toHaveProperty("reason");
     expect(progress).toEqual([
       { component: "16.4", stage: "downloading", waiting: true },
-      { component: "16.4", percent: 50, stage: "downloading", waiting: false },
+      { component: "16.4", percent: 46, stage: "downloading", waiting: false },
     ]);
     expect(directory.catalogRefreshCalls).toEqual(["wrk_a"]);
     expect(grant.lease.worker?.id).toBe("wrk_a");
     expect(coordinator.waitingRequests()).toEqual([]);
+  });
+});
+
+describe("FleetLeaseCoordinator installs nothing for a request it refuses for another reason (ADR 0115 §1)", () => {
+  it("ends a request for a model no worker lists with UNKNOWN_MODEL and asks no worker to install", async () => {
+    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+    const asked: ComponentInstallInput[] = [];
+    client.installComponentHandler = async (input) => {
+      asked.push(input);
+      return installed(input);
+    };
+
+    const outcome = await coordinator
+      .request({ ...MISSING, model: "iPhone 99" }, requestOptions({ allowDownload: true }))
+      .catch((caught: unknown) => caught);
+
+    expect(outcome).toMatchObject({ code: "UNKNOWN_MODEL" });
+    expect(asked).toEqual([]);
   });
 });
 
@@ -222,6 +245,13 @@ describe("FleetLeaseCoordinator picks the worker to install on (ADR 0115 §3)", 
       asked: "wrk_a",
     },
     {
+      name: "the worker with more free disk, over one installing a different component",
+      worker: { wrk_a: { freeDiskBytes: GB }, wrk_b: { freeDiskBytes: 50 * GB } },
+      setup: (workers) =>
+        workers.refresh("wrk_a", { installs: [{ ...installingNow[0], component: "17.0" }] }),
+      asked: "wrk_b",
+    },
+    {
       name: "a worker with a disk reading, over one with none",
       worker: { wrk_b: { freeDiskBytes: 1 } },
       setup: () => {},
@@ -267,6 +297,41 @@ describe("FleetLeaseCoordinator picks the worker to install on (ADR 0115 §3)", 
         workers.refresh("wrk_b", { capabilities: [...capability] });
       },
       options: { requires: ["agent-device"] },
+      asked: "wrk_b",
+    },
+    {
+      name: "not a worker that lists no such model",
+      worker: { wrk_a: { models: ["iPad Pro"] } },
+      setup: () => {},
+      asked: "wrk_b",
+    },
+    {
+      name: "not a worker with no catalog for the platform",
+      worker: { wrk_a: { platform: "android" } },
+      setup: () => {},
+      asked: "wrk_b",
+    },
+    {
+      name: "not a worker that cannot keep the categories the request excepts",
+      setup: (workers) => {
+        for (const [workerId, slimCategories] of [
+          ["wrk_a", []],
+          ["wrk_b", ["store"]],
+        ] as const) {
+          workers.refresh(workerId, {
+            catalog: catalogFixture([
+              {
+                defaultMode: "slim",
+                models: ["iPhone 17"],
+                platform: "ios",
+                runtimes: ["26.0"],
+                slimCategories: [...slimCategories],
+              },
+            ]).platforms,
+          });
+        }
+      },
+      request: { ...MISSING, except: ["store"] },
       asked: "wrk_b",
     },
     {
@@ -570,9 +635,13 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
   it("keeps a request waiting while the installing worker's catalog lacks the version, then grants it once listed, and ends it not-served when the catalog lists the version but no pair", async () => {
     for (const listsPair of [true, false]) {
       const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
-      const client = new ScriptedWorkerClient();
-      directory.add("wrk_a", client);
+      const refusing = new ScriptedWorkerClient();
+      refusing.installComponentHandler = failing(refusal);
+      directory.add("wrk_a", refusing);
       connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+      const client = new ScriptedWorkerClient();
+      directory.add("wrk_b", client);
+      connectWorker(workers, "wrk_b", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
       let installCalls = 0;
       client.installComponentHandler = async (input) => {
         installCalls += 1;
@@ -589,7 +658,7 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
       expect(state.state).toBe("pending");
       expect(coordinator.waitingRequests()).toEqual([expect.objectContaining({ stage: "queued" })]);
 
-      connectWorker(workers, "wrk_a", {
+      connectWorker(workers, "wrk_b", {
         downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
         refreshOnly: true,
         runtimes: ["26.0", "16.4"],
@@ -601,12 +670,12 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
 
       expect(installCalls).toBe(1);
       if (listsPair) {
-        expect((result as { lease: { worker?: { id: string } } }).lease.worker?.id).toBe("wrk_a");
+        expect((result as { lease: { worker?: { id: string } } }).lease.worker?.id).toBe("wrk_b");
       } else {
         expect(result).toMatchObject({
           code: "RUNTIME_MISSING",
           details: { reason: "not-served" },
-          message: missing("worker wrk_a installed it, but no worker pairs iPhone 17 with it"),
+          message: missing("worker wrk_b installed it, but no worker pairs iPhone 17 with it"),
         });
       }
     }

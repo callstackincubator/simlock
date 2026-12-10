@@ -328,6 +328,14 @@ describe("ComponentInstaller", () => {
         installed: [],
       },
       {
+        name: "a version the model can already run is answered at once while another install holds the platform",
+        component: "26.5",
+        model: "iPhone 17",
+        outcome: { outcome: "already-installed", version: "26.5" },
+        installed: ["27.1"],
+        busy: true,
+      },
+      {
         name: "a version out of the model's range is refused",
         component: "16.4",
         model: "iPhone 17",
@@ -362,6 +370,11 @@ describe("ComponentInstaller", () => {
       });
       if ("failure" in row) harness.ios.failOn("resolveSpec", 1, row.failure);
 
+      if ("busy" in row) {
+        harness.ios.holdInstalls();
+        track(harness.installer.install(ios("27.1")));
+        await flush();
+      }
       const call = track(
         harness.installer.install(ios(row.component, "model" in row ? { model: row.model } : {})),
       );
@@ -375,6 +388,7 @@ describe("ComponentInstaller", () => {
         expect(call.result(), row.name).toEqual(row.outcome);
       }
       expect(installs(harness.ios), row.name).toEqual(row.installed);
+      harness.ios.releaseInstalls();
     }
   });
 });

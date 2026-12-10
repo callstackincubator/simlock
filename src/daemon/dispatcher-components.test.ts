@@ -468,6 +468,23 @@ describe("Dispatcher: component.install", () => {
     expect(classifyError(never.result)).toBe("DOWNLOADS_DISABLED");
   });
 
+  it("hands the named model to the installer, which refuses one the driver does not know before anything downloads", async () => {
+    const { dispatcher, driver } = await buildDispatcher({
+      driverOptions: { knownModels: ["iPhone 17"] },
+    });
+
+    const refused = await dispatcher
+      .dispatch(
+        "component.install",
+        { model: "iPhone 99", platform: "ios", version: "27.0" },
+        admin(),
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(classifyError(refused)).toBe("UNKNOWN_MODEL");
+    expect(installCalls(driver)).toEqual([]);
+  });
+
   it("reports a driver's percentage as a fraction clamped to 0..1, and leaves out one that is not a number", async () => {
     const { dispatcher } = await buildDispatcher({
       driverOptions: { installProgress: [Number.NaN, -5, 50, 150] },
