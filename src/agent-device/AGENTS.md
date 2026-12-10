@@ -22,7 +22,7 @@ The two daemons:
 - A pid from an earlier run's record is signalled only after its role's whole marker (`--simlock-home`, and `--simlock-role=phones` for the phone daemon) matches the end of its command line, and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
-- On a macOS worker with iOS on, `RunnerPrebuild` (`host/runner-prebuild.ts`) builds agent-device's iOS runner once the simulator daemon's start settles, unawaited: a throwaway simulator in the private set `<data folder>/agent-device-runner-build/set` (a marked root, ADR 0116 §4), `doctor` polled until cached, then deleted. A failure logs a warning; stop waits 20 s.
+- On a macOS worker with iOS on, `RunnerPrebuild` builds agent-device's iOS runner once the simulator daemon's start settles, unawaited: a throwaway simulator in the private set in the build folder under the data folder (a marked root, ADR 0116 §4), `doctor` polled until cached, then deleted. A failure logs a warning; stop waits only briefly.
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` (`shared/daemon-environment.ts`) keeps agent-device from booting or shutting down a device.
