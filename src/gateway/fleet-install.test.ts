@@ -99,6 +99,41 @@ describe("FleetLeaseCoordinator installs nothing for a request it refuses for an
     expect(outcome).toMatchObject({ code: "UNKNOWN_MODEL" });
     expect(asked).toEqual([]);
   });
+
+  it("ends a request a worker refused with RUNTIME_MISSING with that refusal and asks no worker to install", async () => {
+    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const client = new ScriptedWorkerClient();
+    const other = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    directory.add("wrk_b", other);
+    connectWorker(workers, "wrk_a", {
+      downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
+      runtimes: ["26.0", "16.4"],
+    });
+    connectWorker(workers, "wrk_b", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+    const asked: ComponentInstallInput[] = [];
+    for (const scripted of [client, other]) {
+      scripted.installComponentHandler = async (input) => {
+        asked.push(input);
+        return installed(input);
+      };
+    }
+    client.requestLeaseQueue.push({
+      error: new SimlockError("RUNTIME_MISSING", "domain", "worker a has no such runtime", {
+        downloadable: true,
+        osVersion: "16.4",
+        platform: "ios",
+      }),
+      kind: "error",
+    });
+
+    const outcome = await coordinator
+      .request(MISSING, requestOptions({ allowDownload: true }))
+      .catch((caught: unknown) => caught);
+
+    expect(outcome).toMatchObject({ code: "RUNTIME_MISSING" });
+    expect(asked).toEqual([]);
+  });
 });
 
 describe("FleetLeaseCoordinator keeps a request whose installed version has no free capacity waiting (ADR 0115 §1)", () => {
