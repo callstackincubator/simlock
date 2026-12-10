@@ -38,7 +38,37 @@ describe("loadConfig modes (ADR 0005)", () => {
       routing: "warm-then-free",
       alerts: { destinations: [] },
       admission: { timeoutMs: 5_000 },
+      downloads: { policy: "never" },
     });
+  });
+
+  it("an operator's gateway.downloads is read at load: a policy and the OS constraint each platform may install, or the start is refused naming the key", async () => {
+    const downloads = async (written: unknown) =>
+      (await load({ gateway: { downloads: written } }, { role: "gateway" })).gateway.downloads;
+
+    expect((await load({}, { role: "gateway" })).gateway.downloads).toEqual({ policy: "never" });
+    expect(await downloads({ policy: "workers" })).toEqual({ policy: "workers" });
+    expect(
+      await downloads({ allow: { android: ">=33 <=34", ios: ">=16.0 <26" }, policy: "allowlist" }),
+    ).toEqual({ allow: { android: ">=33 <=34", ios: ">=16.0 <26" }, policy: "allowlist" });
+    expect(await downloads({ allow: { ios: "16.4" }, policy: "allowlist" })).toEqual({
+      allow: { ios: "16.4" },
+      policy: "allowlist",
+    });
+    expect(await downloads({ allow: { ios: "sixteen" }, policy: "allowlist" })).toEqual({
+      allow: { ios: "sixteen" },
+      policy: "allowlist",
+    });
+
+    await expect(downloads({ policy: "allowlist" })).rejects.toThrow(
+      "gateway.downloads.allow names no platform: an allowlist needs at least one of ios, android",
+    );
+    await expect(downloads({ allow: {}, policy: "allowlist" })).rejects.toThrow(
+      "gateway.downloads.allow",
+    );
+    await expect(downloads({ allow: { ios: ">=sixteen" }, policy: "allowlist" })).rejects.toThrow(
+      /gateway\.downloads\.allow\.ios.*Invalid OS constraint ">=sixteen"/,
+    );
   });
 
   it("an operator's gateway.admission.command and gateway.admission.timeoutMs are checked at load: an argv list is read, an empty list, an empty string or text is refused, the timeout defaults to 5000, and 0 or over 60000 is refused", async () => {

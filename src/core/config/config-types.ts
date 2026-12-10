@@ -263,6 +263,8 @@ export interface Config {
      * take; a worker ignores both, as it does `execTimeoutMs`.
      */
     readonly admission: { readonly command?: readonly string[]; readonly timeoutMs: number };
+    /** why: ADR 0115 §2: which lease requests with `allowDownload` a gateway may act on; read at start. */
+    readonly downloads: GatewayDownloads;
   };
   readonly stalledTransition: {
     /**
