@@ -2,6 +2,7 @@ import { findCatalogModel } from "../contract/catalog/index.js";
 import type { ComponentProgress } from "../contract/relay/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import { relayComponentInstall } from "./component-relay.js";
 import type { FleetOutcomes } from "./fleet-facts.js";
 import type { FleetViews, WorkerDirectory } from "./fleet-ports.js";
@@ -114,7 +115,7 @@ export class FleetInstalls {
         this.#answered(waiter, record, request, {
           error: {
             code: error instanceof DispatchError ? error.code : "INTERNAL",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorMessage(error),
           },
           outcome: "failed",
           workerId: view.id,
