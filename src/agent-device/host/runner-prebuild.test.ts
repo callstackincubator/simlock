@@ -124,7 +124,7 @@ async function arrange(
   };
   const logs = () => sink.records.map(({ level, message }) => `${level} ${message}`);
   const calls = () => runner.calls.map(({ args, command }) => [command, ...args]);
-  return { calls, filesystem, finish, logs, runner };
+  return { calls, clock, filesystem, finish, logs, prebuild, runner };
 }
 
 function createStep(): ScriptedProcessExpectation {
@@ -234,5 +234,113 @@ describe("RunnerPrebuild", () => {
         "info agent-device: no iOS simulator runtime is installed; the first open builds the iOS runner",
       ]);
     }
+  });
+
+  it("logs a warning with the reason when the build fails, and deletes the throwaway it created", async () => {
+    const list = simctl(["list", "-j", "runtimes"], runtimes);
+    const hangs = (step: ScriptedProcessExpectation) => ({ hangs: true, match: step.match });
+    const warn = (reason: string) =>
+      `warn agent-device: could not build the iOS runner ahead of time (${reason}); the first open builds it`;
+    const doctorReply = (stdout: string, code = 0) => ({
+      ...doctor(cached),
+      result: { code, stderr: "", stdout },
+    });
+    const deleteStep = simctl(["--set", privateSet, "delete", "all"]);
+    const cases: readonly {
+      readonly steps: readonly ScriptedProcessExpectation[];
+      readonly logs: readonly string[];
+      readonly created: boolean;
+    }[] = [
+      {
+        created: false,
+        logs: [warn("simctl list failed")],
+        steps: [simctl(["list", "-j", "runtimes"], "", 1)],
+      },
+      {
+        created: false,
+        logs: [warn("simctl list failed")],
+        steps: [simctl(["list", "-j", "runtimes"], "not json")],
+      },
+      { created: false, logs: [warn("simctl list failed")], steps: [hangs(list)] },
+      {
+        created: true,
+        logs: [warn("simctl create exited with code 1")],
+        steps: [list, { ...createStep(), result: { code: 1, stderr: "", stdout: "" } }, deleteStep],
+      },
+      {
+        created: true,
+        logs: [warn("simctl create timed out after 60 s")],
+        steps: [list, hangs(createStep()), deleteStep],
+      },
+      {
+        created: true,
+        logs: [warn("doctor exited with code 1")],
+        steps: [list, createStep(), doctorReply("", 1), deleteStep],
+      },
+      {
+        created: true,
+        logs: [warn("doctor printed no JSON")],
+        steps: [list, createStep(), doctorReply("Error: boom"), deleteStep],
+      },
+      {
+        created: true,
+        logs: [warn("doctor has no ios-runner-cache check")],
+        steps: [
+          list,
+          createStep(),
+          doctorReply(JSON.stringify({ data: { checks: [] } })),
+          deleteStep,
+        ],
+      },
+      {
+        created: true,
+        logs: [warn("doctor timed out after 60 s")],
+        steps: [list, createStep(), hangs(doctor(cached)), deleteStep],
+      },
+      {
+        created: true,
+        logs: [
+          "info agent-device: built the iOS runner in 5 s",
+          "warn agent-device: could not delete the throwaway simulator: simctl delete exited with code 1",
+        ],
+        steps: [
+          list,
+          createStep(),
+          doctor(started),
+          doctor(cached),
+          { ...deleteStep, result: { code: 1, stderr: "", stdout: "" } },
+        ],
+      },
+    ];
+    for (const { created, logs, steps } of cases) {
+      const rig = await arrange(steps);
+
+      await rig.finish();
+
+      expect(rig.logs()).toEqual(logs);
+      expect(rig.calls().at(-1)?.includes("delete")).toBe(created);
+    }
+  });
+
+  it("gives up on a runner that is still not cached 10 minutes after the first doctor call", async () => {
+    const rig = await arrange([
+      simctl(["list", "-j", "runtimes"], runtimes),
+      createStep(),
+      ...Array.from({ length: 130 }, () => doctor(started)),
+      simctl(["--set", privateSet, "delete", "all"]),
+    ]);
+    const begun = rig.clock.now();
+    const running = rig.prebuild.run();
+
+    await advanceUntil(rig.clock, () => rig.clock.now() >= begun + 595_000, {
+      stepMs: 1_000,
+      withinMs: 600_000,
+    });
+    expect(rig.logs()).toEqual([]);
+    await advanceUntil(rig.clock, running, { stepMs: 1_000, withinMs: 20_000 });
+
+    expect(rig.logs()).toEqual([
+      "warn agent-device: could not build the iOS runner ahead of time (not built within 10 min); the first open builds it",
+    ]);
   });
 });
