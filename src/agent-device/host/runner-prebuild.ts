@@ -1,7 +1,7 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
 
@@ -25,6 +25,7 @@ const CREATE_TIMEOUT_MS = 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
 const DELETE_TIMEOUT_MS = 20_000;
 const POLL_MS = 5_000;
+const BUILD_LIMIT_MS = 10 * 60_000;
 /** why: the one `doctor` summary that says the runner is built; the other says a build started, or failed (agent-device#5510 tracks a supported way). */
 const CACHED_SUMMARY = "iOS runner artifact cached; first open skips the runner build";
 
@@ -72,56 +73,137 @@ export class RunnerPrebuild {
     ) {
       return;
     }
-    const folder = `${o.home}/agent-device-runner-build`;
-    const privateSet = `${folder}/set`;
-    const listed = await o.processRunner.run("xcrun", ["simctl", "list", "-j", "runtimes"], {
-      timeoutMs: LIST_TIMEOUT_MS,
-    });
-    const picked = pickRuntime((JSON.parse(listed.stdout) as { runtimes: Runtime[] }).runtimes);
-    if (picked === undefined) {
-      o.logger.info(
-        "agent-device: no iOS simulator runtime is installed; the first open builds the iOS runner",
+    const privateSet = `${o.home}/agent-device-runner-build/set`;
+    let created = false;
+    try {
+      const install = await findAgentDevice(
+        o.filesystem,
+        o.config.command,
+        pathVariableOf(o.baseEnvironment),
+        o.hostPlatform,
       );
-      return;
+      if (!install.ok) throw new Error(install.message);
+      const picked = await this.#pickRuntime();
+      if (picked === undefined) {
+        o.logger.info(
+          "agent-device: no iOS simulator runtime is installed; the first open builds the iOS runner",
+        );
+        return;
+      }
+      created = true;
+      await this.#step(
+        "simctl create",
+        "xcrun",
+        [
+          "simctl",
+          "--set",
+          privateSet,
+          "create",
+          SIMULATOR_NAME,
+          picked.deviceType,
+          picked.runtime.identifier,
+        ],
+        CREATE_TIMEOUT_MS,
+      );
+      await this.#poll(install.realPath);
+    } catch (error) {
+      o.logger.warn(
+        `agent-device: could not build the iOS runner ahead of time (${messageOf(error)}); the first open builds it`,
+      );
+    } finally {
+      if (created) await this.#deleteThrowaway(privateSet);
     }
-    const { deviceType, runtime } = picked;
-    const install = await findAgentDevice(
-      o.filesystem,
-      o.config.command,
-      pathVariableOf(o.baseEnvironment),
-      o.hostPlatform,
-    );
-    if (!install.ok) return;
-    await o.processRunner.run(
-      "xcrun",
-      ["simctl", "--set", privateSet, "create", SIMULATOR_NAME, deviceType, runtime.identifier],
-      { timeoutMs: CREATE_TIMEOUT_MS },
-    );
+  }
+
+  async #pickRuntime() {
+    let runtimes: readonly Runtime[];
+    try {
+      const listed = await this.#step(
+        "simctl list",
+        "xcrun",
+        ["simctl", "list", "-j", "runtimes"],
+        LIST_TIMEOUT_MS,
+      );
+      runtimes = (JSON.parse(listed.stdout) as { runtimes: Runtime[] }).runtimes;
+    } catch {
+      throw new Error("simctl list failed");
+    }
+    return pickRuntime(runtimes);
+  }
+
+  async #poll(cli: string): Promise<void> {
+    const o = this.#o;
     const startedAt = o.clock.now();
-    let first = true;
-    for (;;) {
-      const reply = await o.processRunner.run(
+    for (let first = true; ; first = false) {
+      const reply = await this.#step(
+        "doctor",
         o.nodePath,
-        [install.realPath, "doctor", "--platform", "ios", "--json"],
-        { timeoutMs: DOCTOR_TIMEOUT_MS },
+        [cli, "doctor", "--platform", "ios", "--json"],
+        DOCTOR_TIMEOUT_MS,
       );
-      const check = (JSON.parse(reply.stdout) as DoctorReply).data.checks.find(
-        (c) => c.id === "ios-runner-cache",
-      );
-      if (check?.summary === CACHED_SUMMARY) break;
-      first = false;
+      let parsed: Partial<DoctorReply> | null;
+      try {
+        parsed = JSON.parse(reply.stdout) as Partial<DoctorReply> | null;
+      } catch {
+        throw new Error("doctor printed no JSON");
+      }
+      const check = parsed?.data?.checks.find((c) => c.id === "ios-runner-cache");
+      if (check === undefined) throw new Error("doctor has no ios-runner-cache check");
+      const elapsed = o.clock.now() - startedAt;
+      if (check.summary === CACHED_SUMMARY) {
+        o.logger.info(
+          first
+            ? "agent-device: the iOS runner is already built"
+            : `agent-device: built the iOS runner in ${String(Math.floor(elapsed / 1_000))} s`,
+        );
+        return;
+      }
+      if (elapsed >= BUILD_LIMIT_MS) throw new Error("not built within 10 min");
       await new Promise<void>((resolve) => o.clock.setTimer(POLL_MS, resolve));
     }
-    const seconds = Math.floor((o.clock.now() - startedAt) / 1_000);
-    o.logger.info(
-      first
-        ? "agent-device: the iOS runner is already built"
-        : `agent-device: built the iOS runner in ${String(seconds)} s`,
-    );
-    await o.processRunner.run("xcrun", ["simctl", "--set", privateSet, "delete", "all"], {
-      timeoutMs: DELETE_TIMEOUT_MS,
-    });
+  }
+
+  async #deleteThrowaway(privateSet: string): Promise<void> {
+    try {
+      await this.#step(
+        "simctl delete",
+        "xcrun",
+        ["simctl", "--set", privateSet, "delete", "all"],
+        DELETE_TIMEOUT_MS,
+      );
+    } catch (error) {
+      this.#o.logger.warn(
+        `agent-device: could not delete the throwaway simulator: ${messageOf(error)}`,
+      );
+    }
+  }
+
+  /** why: the fake runner has no clock, so the deadline is a timer on the worker's clock that aborts the child; the real runner's `timeoutMs` ends it too. */
+  async #step(
+    label: string,
+    command: string,
+    args: readonly string[],
+    timeoutMs: number,
+  ): Promise<ProcessResult> {
+    const o = this.#o;
+    const controller = new AbortController();
+    const timer = o.clock.setTimer(timeoutMs, () => controller.abort());
+    let result: ProcessResult;
+    try {
+      result = await o.processRunner.run(command, args, { signal: controller.signal, timeoutMs });
+    } finally {
+      o.clock.cancel(timer);
+    }
+    if (result.endedBy !== undefined) {
+      throw new Error(`${label} timed out after ${String(timeoutMs / 1_000)} s`);
+    }
+    if (result.code !== 0) throw new Error(`${label} exited with code ${String(result.code)}`);
+    return result;
   }
 
   async stop(): Promise<void> {}
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

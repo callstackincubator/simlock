@@ -326,7 +326,7 @@ describe("RunnerPrebuild", () => {
     const rig = await arrange([
       simctl(["list", "-j", "runtimes"], runtimes),
       createStep(),
-      ...Array.from({ length: 130 }, () => doctor(started)),
+      ...Array.from({ length: 121 }, () => doctor(started)),
       simctl(["--set", privateSet, "delete", "all"]),
     ]);
     const begun = rig.clock.now();
