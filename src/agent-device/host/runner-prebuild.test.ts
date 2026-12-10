@@ -7,7 +7,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
-import type { AgentDeviceAvailability } from "./agent-device-supervisor.js";
+import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { RunnerPrebuild } from "./runner-prebuild.js";
 import { home, installAgentDevice, nodePath, realCli } from "./test-agent-device-supervisor.js";
 
@@ -67,7 +67,16 @@ const running: AgentDeviceAvailability = {
   version: "0.21.40",
 };
 
-async function arrange(expectations: readonly ScriptedProcessExpectation[]) {
+interface Overrides {
+  readonly availability?: AgentDeviceAvailability;
+  readonly hostPlatform?: NodeJS.Platform;
+  readonly platforms?: readonly AgentDevicePlatform[];
+}
+
+async function arrange(
+  expectations: readonly ScriptedProcessExpectation[],
+  overrides: Overrides = {},
+) {
   const clock = new FakeClock(1_000_000);
   const filesystem = new MemoryFilesystem();
   await installAgentDevice(filesystem, home, {});
@@ -79,12 +88,12 @@ async function arrange(expectations: readonly ScriptedProcessExpectation[]) {
     config: { command: "agent-device" },
     filesystem,
     home,
-    hostPlatform: "darwin",
+    hostPlatform: overrides.hostPlatform ?? "darwin",
     logger: new JsonLinesLogger({ clock, level: "debug", sink }),
     nodePath,
-    platforms: ["ios", "android"],
+    platforms: overrides.platforms ?? ["ios", "android"],
     processRunner: runner,
-    supervisor: { availability: () => running },
+    supervisor: { availability: () => overrides.availability ?? running },
   });
   const finish = async (): Promise<void> => {
     await advanceUntil(clock, prebuild.run(), { stepMs: 1_000, withinMs: 11 * 60_000 });
@@ -136,6 +145,27 @@ describe("RunnerPrebuild", () => {
         doctors.length,
       );
       expect(rig.calls().at(-1)).toEqual(deleteAll);
+    }
+  });
+
+  it("runs nothing and logs nothing when the host is not macOS, iOS is off, or the simulator daemon is not running", async () => {
+    const unavailable = (reason: "not-found" | "wrong-version" | "start-failed") =>
+      ({ message: "m", reason, remedy: "r", state: "unavailable" }) as const;
+    const cases: readonly Overrides[] = [
+      { hostPlatform: "linux" },
+      { platforms: ["android"] },
+      { availability: unavailable("not-found") },
+      { availability: unavailable("wrong-version") },
+      { availability: unavailable("start-failed") },
+      { availability: { state: "off" } },
+    ];
+    for (const overrides of cases) {
+      const rig = await arrange([], overrides);
+
+      await rig.finish();
+
+      expect(rig.calls()).toEqual([]);
+      expect(rig.logs()).toEqual([]);
     }
   });
 });
