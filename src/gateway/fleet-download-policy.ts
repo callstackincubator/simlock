@@ -1,5 +1,5 @@
 import type { GatewayDownloads } from "../core/config/index.js";
-import { parseOsConstraint } from "../contract/grammar/index.js";
+import { parseOsConstraint, satisfies } from "../contract/grammar/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { lineOf, type FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
@@ -17,12 +17,22 @@ export function refuseDownload(
 ): DispatchError | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined) return undefined;
-  if (downloads.policy !== "never") return undefined;
   const platform = waiter.request.platform;
+  const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
+  if (
+    downloads.policy === "workers" ||
+    (constraint !== undefined && allows(constraint, osVersion))
+  ) {
+    return undefined;
+  }
   const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
+  const policy =
+    downloads.policy === "never"
+      ? "this gateway does not let lease requests start installs"
+      : `this gateway lets lease requests install only ${platform} ${constraint ?? "none"}`;
   return new DispatchError(
     verdict.code,
-    `Runtime missing for ${platform} ${osVersion}: this gateway does not let lease requests start installs; an operator can install it with: ${command}`,
+    `Runtime missing for ${platform} ${osVersion}: ${policy}; an operator can install it with: ${command}`,
     { ...verdict.details, reason: "gateway-policy" },
   );
 }
@@ -42,4 +52,10 @@ function installableVersion(waiter: FleetWaiter): string | undefined {
   return request.platform === "ios" && !request.osVersion.includes(".")
     ? undefined
     : request.osVersion;
+}
+
+// why: a constraint the grammar refuses allows nothing; the config check already refuses one at load.
+function allows(constraint: string, version: string): boolean {
+  const parsed = parseOsConstraint(constraint);
+  return parsed.ok && satisfies(version, parsed.constraint);
 }
