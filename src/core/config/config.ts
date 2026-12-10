@@ -15,6 +15,7 @@ import {
 import { asObject, mergeConfig } from "./config-helpers.js";
 import {
   normalizeLayer,
+  requireDownloadsAllowlist,
   requireGatewayHttp,
   resolveStrategyName,
   runDriverChecks,
@@ -203,6 +204,7 @@ export function configFromLayers(
   if (role === "gateway") {
     warnWorkerOnlyKeys([fromFile, fromOverrides], warn, modules);
     requireGatewayHttp(merged);
+    requireDownloadsAllowlist(merged);
   } else {
     // why: Worker-side only: a gateway ignores these keys entirely (it dials nobody), so pairing
     // them there would fail a start over a value nothing reads.

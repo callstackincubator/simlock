@@ -36,8 +36,10 @@ export type DownloadPolicy = "never" | "on-request" | "always";
  * platform, and a platform it leaves out is 1.
  */
 /** why: `gateway.downloads` (ADR 0115 §2): `allow` names, per platform, the one OS constraint a lease request may install under `allowlist`. */
+export const GATEWAY_DOWNLOAD_POLICIES = ["never", "allowlist", "workers"] as const;
+
 export interface GatewayDownloads {
-  readonly policy: "never" | "allowlist" | "workers";
+  readonly policy: (typeof GATEWAY_DOWNLOAD_POLICIES)[number];
   readonly allow?: { readonly ios?: string; readonly android?: string };
 }
 

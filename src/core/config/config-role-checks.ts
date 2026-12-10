@@ -13,7 +13,12 @@ import type {
 } from "./config-types.js";
 import { MIN_EVENT_LOG_MAX_BYTES } from "./config-defaults.js";
 import { asObject, mergeConfig, omit, pick } from "./config-helpers.js";
-import { invalidValue, requireObject, type Warn } from "../../shared/validation/index.js";
+import {
+  ConfigError,
+  invalidValue,
+  requireObject,
+  type Warn,
+} from "../../shared/validation/index.js";
 
 /**
  * why: The one consent function (ADR 0010 §4): reduces `downloads.policy` and what the caller asked
@@ -223,6 +228,15 @@ function warnWorkerOnlySubKeys(
  * overridden, on the same reasoning as `lease.defaultTtlMs > lease.maxTtlMs`: a value the
  * operator wrote and the daemon quietly inverted is worse than a start that says why.
  */
+export function requireDownloadsAllowlist(config: Config): void {
+  const { allow, policy } = config.gateway.downloads;
+  if (policy === "allowlist" && allow?.ios === undefined && allow?.android === undefined) {
+    throw new ConfigError(
+      "gateway.downloads.allow names no platform: an allowlist needs at least one of ios, android",
+    );
+  }
+}
+
 export function requireGatewayHttp(config: Config): void {
   if (!config.http.enabled) {
     throw invalidValue("http.enabled", "true in gateway mode (a gateway is reached over HTTP)");

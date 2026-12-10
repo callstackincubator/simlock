@@ -20,6 +20,7 @@ Leases:
 
 - The gateway never decides a lease is gone; only the worker's relayed fact or answer ends it. It runs no TTL timer.
 - A gateway forwards `allowDownload: false`, always.
+- `gateway.downloads` (read at start, ADR 0115 §2) only narrows what a worker allows: `FleetDispatch` reads it when `assess` rejects `RUNTIME_MISSING`, and `fleet-download-policy.ts` refuses a request it does not allow with a `reason` and the install command. No install starts yet.
 - No gateway request waits in a worker queue: every dispatch is `noWait: true`.
 - Only the gateway's prefix `gw:<instance id>:` marks its leases; the lease index (and so `release-all`) and retention read it.
 - In the first minute after a start, a generated lease id the index lacks answers `WORKER_UNREACHABLE` until its worker reports.

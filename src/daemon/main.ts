@@ -486,6 +486,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         }),
     clock,
     directory: gatewayService,
+    downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({
       clock,
       database: state.database,
