@@ -6,6 +6,7 @@ import {
 } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { findAgentDevice, pathVariableOf } from "./install.js";
 
@@ -131,7 +132,7 @@ export class RunnerPrebuild {
     } catch (error) {
       if (!this.#stopped) {
         o.logger.warn(
-          `agent-device: could not build the iOS runner ahead of time (${messageOf(error)}); the first open builds it`,
+          `agent-device: could not build the iOS runner ahead of time (${errorMessage(error)}); the first open builds it`,
         );
       }
     } finally {
@@ -331,7 +332,7 @@ export class RunnerPrebuild {
     } catch (error) {
       if (this.#stopped) return;
       this.#o.logger.warn(
-        `agent-device: could not delete the throwaway simulator: ${messageOf(error)}`,
+        `agent-device: could not delete the throwaway simulator: ${errorMessage(error)}`,
       );
     }
   }
@@ -371,8 +372,4 @@ export class RunnerPrebuild {
     if (result.code !== 0) throw new Error(`${label} exited with code ${String(result.code)}`);
     return result;
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
