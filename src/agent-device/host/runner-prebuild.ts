@@ -1,5 +1,9 @@
 import type { Clock } from "../../ports/clock/index.js";
-import { type Filesystem, isMissingPathError } from "../../ports/filesystem/index.js";
+import {
+  type Filesystem,
+  isMissingPathError,
+  type PathDetails,
+} from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
@@ -24,6 +28,7 @@ export interface RunnerPrebuildOptions {
 
 const MARKER_FILE = ".simlock-owned.json";
 const FOLDER_MODE = 0o700;
+const MARKER_MODE = 0o600;
 const SIMULATOR_NAME = "simlock-runner-build";
 const LIST_TIMEOUT_MS = 30_000;
 const CREATE_TIMEOUT_MS = 60_000;
@@ -151,6 +156,7 @@ export class RunnerPrebuild {
       await filesystem.writeFileAtomic(
         `${folder}/${MARKER_FILE}`,
         `${JSON.stringify({ instanceId, owner: "simlock", schemaVersion: 1 }, null, 2)}\n`,
+        { mode: MARKER_MODE },
       );
     }
     await this.#verify(folder);
@@ -173,16 +179,28 @@ export class RunnerPrebuild {
     if (this.#o.uid !== undefined && details.uid !== this.#o.uid) {
       throw new Error(`${label} is not this user's`);
     }
+    if (this.#o.uid !== undefined && (details.mode & 0o077) !== 0) {
+      throw new Error(`${label} gives group or other access`);
+    }
   }
 
   async #requireMarker(path: string): Promise<void> {
     let named: unknown;
+    let details: PathDetails;
     try {
-      if ((await this.#detailsOf(path))?.kind !== "file") throw new Error("not a file");
+      const found = await this.#detailsOf(path);
+      if (found?.kind !== "file") throw new Error("not a file");
+      details = found;
       named = (JSON.parse(await this.#o.filesystem.readFile(path)) as { instanceId?: unknown })
         .instanceId;
     } catch {
       throw new Error(`the build folder has no usable ${MARKER_FILE} marker`);
+    }
+    if (this.#o.uid !== undefined && details.uid !== this.#o.uid) {
+      throw new Error(`${MARKER_FILE} is not this user's`);
+    }
+    if (this.#o.uid !== undefined && (details.mode & 0o177) !== 0) {
+      throw new Error(`${MARKER_FILE} is looser than 0o600`);
     }
     if (named !== this.#o.instanceId) {
       throw new Error("the build folder belongs to another Simlock instance");

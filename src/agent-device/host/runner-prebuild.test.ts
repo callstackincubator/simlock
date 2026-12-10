@@ -421,6 +421,7 @@ describe("RunnerPrebuild", () => {
         await rig.filesystem.writeFileAtomic(
           `${buildFolder}/${file}`,
           file === ".simlock-owned.json" ? marker(instanceId) : "x",
+          file === ".simlock-owned.json" ? { mode: 0o600 } : {},
         );
       }
 
@@ -442,7 +443,9 @@ describe("RunnerPrebuild", () => {
     const seedFolder = async (rig: Awaited<ReturnType<typeof arrange>>, markerText?: string) => {
       await rig.filesystem.mkdirp(`${privateSet}/ABC`, { mode: 0o700 });
       if (markerText !== undefined) {
-        await rig.filesystem.writeFileAtomic(`${buildFolder}/.simlock-owned.json`, markerText);
+        await rig.filesystem.writeFileAtomic(`${buildFolder}/.simlock-owned.json`, markerText, {
+          mode: 0o600,
+        });
       }
     };
     const refusal = (reason: string) =>
@@ -469,6 +472,7 @@ describe("RunnerPrebuild", () => {
           await rig.filesystem.writeFileAtomic(
             "/elsewhere/.simlock-owned.json",
             marker(instanceId),
+            { mode: 0o600 },
           );
           await rig.filesystem.symlink("/elsewhere", buildFolder);
         },
@@ -496,6 +500,46 @@ describe("RunnerPrebuild", () => {
           rig.filesystem.defineAttributes(privateSet, { uid: uid + 1 });
         },
       },
+      {
+        reason: "the build folder gives group or other access",
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(buildFolder, { mode: 0o750 });
+        },
+      },
+      {
+        reason: "the build folder's simulator set gives group or other access",
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(privateSet, { mode: 0o705 });
+        },
+      },
+      {
+        reason: `the build folder has no usable ${".simlock-owned.json"} marker`,
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          await rig.filesystem.rm(`${buildFolder}/.simlock-owned.json`);
+          await rig.filesystem.mkdirp("/elsewhere");
+          await rig.filesystem.writeFileAtomic("/elsewhere/marker", marker(instanceId), {
+            mode: 0o600,
+          });
+          await rig.filesystem.symlink("/elsewhere/marker", `${buildFolder}/.simlock-owned.json`);
+        },
+      },
+      {
+        reason: `.simlock-owned.json is not this user's`,
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(`${buildFolder}/.simlock-owned.json`, { uid: uid + 1 });
+        },
+      },
+      {
+        reason: `.simlock-owned.json is looser than 0o600`,
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(`${buildFolder}/.simlock-owned.json`, { mode: 0o640 });
+        },
+      },
     ];
     for (const { reason, seed, stale = false } of cases) {
       const rig = await arrange(
@@ -517,6 +561,9 @@ describe("RunnerPrebuild", () => {
         expect(rig.logs()).toEqual(["info agent-device: the iOS runner is already built"]);
         expect(rig.calls().at(-1)).toEqual(deleteAll);
         expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
+        expect(
+          (await rig.filesystem.lstat(`${buildFolder}/.simlock-owned.json`)).mode & 0o777,
+        ).toBe(0o600);
         expect(
           JSON.parse(await rig.filesystem.readFile(`${buildFolder}/.simlock-owned.json`)),
         ).toEqual(JSON.parse(marker(instanceId)));
