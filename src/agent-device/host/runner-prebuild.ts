@@ -222,6 +222,8 @@ export class RunnerPrebuild {
   ): Promise<void> {
     const privateSet = `${folder}/set`;
     if (await this.#o.filesystem.exists(privateSet)) await this.#deleteThrowaway(folder);
+    // why: `simctl --set` refuses a set path that does not exist, so the set is made, private, before the first create.
+    await this.#o.filesystem.mkdirp(privateSet, { mode: FOLDER_MODE });
     await this.#step(
       "simctl create",
       "xcrun",

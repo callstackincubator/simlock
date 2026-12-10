@@ -7,7 +7,7 @@ Does: runs two agent-device daemons per worker (simulators over Simlock's set, p
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
-- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. One exception: `RunnerPrebuild` runs `xcrun simctl` itself, only on its private set (ADR 0116).
+- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. One exception: `RunnerPrebuild` runs `xcrun simctl` itself: every create and delete on its private set, and one read-only `list -j runtimes` without a set (ADR 0116).
 - The front map, renewals, release scopes and idle-ended set are memory only.
 
 On and off:

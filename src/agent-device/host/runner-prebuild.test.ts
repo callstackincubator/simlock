@@ -397,6 +397,7 @@ describe("RunnerPrebuild", () => {
     });
     expect(await rig.filesystem.readFile(`${buildFolder}/config.json`)).toBe("{}");
     expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
+    expect((await rig.filesystem.lstat(privateSet)).mode & 0o777).toBe(0o700);
   });
 
   it("deletes a simulator an earlier run left in the private set before creating a new one, and keeps the build folder's state", async () => {
