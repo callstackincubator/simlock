@@ -81,16 +81,23 @@ written in the one OS grammar (ADR 0015 §2); or whatever the workers allow.
 What never downloads on a worker never downloads through a gateway either:
 a version range, an image tag, a baseline, and a request with no version.
 
-### 3. One worker per request, and a limit per requester
+### 3. One worker per request, one finished install per request
 
-A request installs on one worker: of the workers that could serve the
-model once the component is there, the one with the most free disk, as its
-view reports. A worker that is already installing that component is
-picked first, so two requests for one version share one download. A worker
-that refuses or fails is not asked again for that request.
+A request installs on one worker: of the workers that routing would pass
+for the request if the runtime check were left out, the one with the most
+free disk, as its view reports. A worker that is already installing that
+component is picked first, so two requests for one version share one
+download. A worker that refuses or fails is not asked again for that
+request.
 
-Each requester has a bounded number of lease-started installs running at
-once. A request over the limit is refused, not queued.
+A request gets at most one finished install. After it, the gateway reads
+that worker again and walks the request once more; if it still cannot be
+served, the request ends rather than install again.
+
+No limit of the gateway's own bounds a requester: a requester already has
+at most one waiting request per platform (`requesterLimitDecision`, the rule `lease.maxPerRequester` configures), so at most one install
+per platform. A `noWait` request never starts an install: it must answer at
+once, and no `noWait` request waits in the gateway.
 
 ### 4. The requester is recorded on the worker
 
@@ -103,7 +110,8 @@ operator can see who caused which download.
 
 A refused request still ends with `RUNTIME_MISSING` and `downloadable:
 false`, so clients that handle it keep working. A reason tells the
-gateway's policy, the requester limit and a failed install apart, and the
+gateway's policy, a `noWait` request, a failed install and an install that
+still did not serve the request apart, and the
 message names the exact version an operator would install.
 
 ## Consequences
@@ -137,6 +145,10 @@ message names the exact version an operator would install.
 - **A new error code for a refused install.** Easier to tell apart, but
   every client that handles `RUNTIME_MISSING` would need a change.
   Rejected.
-- **A fleet-wide cap on lease-started installs.** Not chosen: the one
-  worker per request and the per-requester limit bound it, and each
-  worker's installer runs one download per platform at a time.
+- **A limit on installs per requester, or across the fleet.** Rejected by
+  the maintainer: one waiting request per requester per platform already
+  bounds it, and each worker's installer runs one download per platform at
+  a time.
+- **Install for a `noWait` request, then answer.** Rejected by the
+  maintainer: the request would have to be held outside the queue for
+  the whole download, with its own cancel and timeout.
