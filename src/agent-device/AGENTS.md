@@ -7,7 +7,7 @@ Does: runs two agent-device daemons per worker (the simulator daemon over Simloc
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
-- The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
+- The edge imports nothing from the gateway or the drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. One exception in kind, none in imports: `RunnerPrebuild` runs `xcrun simctl` itself, only with `--set` on its private set, never on Simlock's.
 - Front map, renewals, release scopes and idle-ended set live in memory only.
 
 On and off:
@@ -18,6 +18,7 @@ On and off:
 
 The two daemons:
 
+- On macOS with iOS on, once the simulator daemon's first start settles as running, `RunnerPrebuild` builds agent-device's iOS runner in the background, not awaited and before the phone daemon starts: a never-booted throwaway simulator in `<data>/agent-device-runner-build/set`, and `doctor --platform ios` polled until its `ios-runner-cache` check says cached (10 min at most). Its agent-device runs with a private config, state folder and set, without the lease environment, and exits by itself a minute after its last call. A failed build is one `warn` and no finding. The stop hook ends it, within 20 s, and the next start deletes a throwaway a stop left.
 - The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
 - A pid from an earlier run's record is signalled only after its role's whole marker matches the end of its command line (`--simlock-home`, and `--simlock-role=phones` for the phone daemon), and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start to reap.

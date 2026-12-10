@@ -958,6 +958,7 @@ export function agentDeviceModuleWith(fakes: {
   readonly upstream?: AgentDeviceUpstream;
   readonly phoneUpstream?: AgentDeviceUpstream;
   readonly health?: AgentDeviceHealthProbe;
+  readonly runnerPrebuild?: { run(): Promise<void>; stop(): Promise<void> };
 }): OptionalModuleDefinition<unknown> {
   return {
     ...agentDeviceModule,
