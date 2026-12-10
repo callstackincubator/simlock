@@ -6,7 +6,13 @@ import { relayComponentInstall } from "./component-relay.js";
 import type { FleetOutcomes } from "./fleet-facts.js";
 import type { FleetViews, WorkerDirectory } from "./fleet-ports.js";
 import type { FleetQueue, FleetWaiter } from "./queue.js";
-import { hasPlatform, listsModel } from "./routing/index.js";
+import {
+  hasCapabilities,
+  hasPlatform,
+  keepsExcept,
+  listsModel,
+  servesMode,
+} from "./routing/index.js";
 import type { RoutableRequest } from "./routing/index.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -79,7 +85,7 @@ export class FleetInstalls {
     const view = this.options.views
       .views()
       .filter((candidate) => this.#askable(candidate, request, record))
-      .sort((left, right) => left.id.localeCompare(right.id))[0];
+      .sort((left, right) => this.#compare(left, right, record))[0];
     if (view === undefined) {
       this.#fail(waiter, record);
       return;
@@ -213,10 +219,33 @@ export class FleetInstalls {
   #askable(view: WorkerView, request: RoutableRequest, record: InstallRecord): boolean {
     return (
       view.connection === "connected" &&
+      !view.drained &&
       view.downloads?.timeoutMs !== undefined &&
       !record.asked.has(view.id) &&
       hasPlatform(view, request) &&
-      listsModel(view, request)
+      listsModel(view, request) &&
+      servesMode(view, request) &&
+      hasCapabilities.check(view, request) === undefined &&
+      keepsExcept.check(view, request) === undefined
+    );
+  }
+
+  /**
+   * why: ADR 0115 §3: a worker already installing this component first, so its waiters share one
+   * download; then the most free disk (a worker with no reading last); then the lower id.
+   */
+  #compare(left: WorkerView, right: WorkerView, record: InstallRecord): number {
+    const installing = (view: WorkerView): number =>
+      view.installs?.some(
+        (entry) => entry.platform === record.platform && entry.component === record.version,
+      ) === true
+        ? 0
+        : 1;
+    const free = (view: WorkerView): number => view.load?.disk?.freeBytes ?? -1;
+    return (
+      installing(left) - installing(right) ||
+      free(right) - free(left) ||
+      left.id.localeCompare(right.id)
     );
   }
 

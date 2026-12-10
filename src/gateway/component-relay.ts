@@ -192,7 +192,10 @@ async function askWorker(
       },
     );
   });
-  if (settled.outcome === "installed") await target.link.refresh({ includeCatalog: true });
+  // why: ADR 0115 §3: an `already-installed` answer to a gateway install means the fleet catalog missed a component the worker holds, so it is read again too.
+  if (settled.outcome === "installed" || settled.outcome === "already-installed") {
+    await target.link.refresh({ includeCatalog: true });
+  }
   return settled;
 }
 
