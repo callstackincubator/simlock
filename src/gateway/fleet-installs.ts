@@ -142,6 +142,15 @@ export class FleetInstalls {
       this.#announceWaiting(waiter);
       return;
     }
+    this.#failed(waiter, record, request, result);
+  }
+
+  #failed(
+    waiter: FleetWaiter,
+    record: InstallRecord,
+    request: RoutableRequest,
+    result: WorkerResult,
+  ): void {
     const message = result.error?.message ?? `worker ${result.workerId} did not install it`;
     if (result.error?.code === "RUNTIME_MISSING" || result.error?.code === "UNKNOWN_MODEL") {
       this.#reject(
@@ -222,6 +231,13 @@ export class FleetInstalls {
       !view.drained &&
       view.downloads?.timeoutMs !== undefined &&
       !record.asked.has(view.id) &&
+      this.#fits(view, request)
+    );
+  }
+
+  // why: ADR 0115 §3: the checks routing makes of a worker that do not need a free device, because the install needs none.
+  #fits(view: WorkerView, request: RoutableRequest): boolean {
+    return (
       hasPlatform(view, request) &&
       listsModel(view, request) &&
       servesMode(view, request) &&
