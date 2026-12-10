@@ -5,7 +5,8 @@
 - **Accepted:** by the maintainer on 2026-12-10, in the #2262 spec session
 - **Issue:** #2262 (request #2072). Shapes, messages, limits and state are in the feature's design tables, not here.
 - **Supersedes:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §7's "A gateway has no download policy of its own" and "A gateway never asks for a download".
-- **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §3 ("The gateway sends `allowDownload: false` to every worker" stays true, but a request no longer fails for a runtime the gateway may install) and its Consequence that `--allow-download` does nothing through a gateway.
+- **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §3 (a call that names a `model` checks that the model can run the version before it joins the queue), §6 (`component.install`'s input, `{platform, version}`, gains `requesterId` and `model`) and §9 ("an optional field" moves no protocol: these fields do, see Consequences).
+- **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §3 ("The gateway sends `allowDownload: false` to every worker" stays true, but a request no longer fails for a runtime the gateway may install), §4's row 4 (`RUNTIME_MISSING` at once) and the walk that rejects waiting requests there (neither applies to a request the gateway installs for), and its Consequence that `--allow-download` does nothing through a gateway.
 - **Depends on:** ADR 0009 (routing and `assess`), ADR 0010 (one installer, consent, `worker.install-component`), ADR 0015 (the OS grammar), ADR 0021 (a dispatch is a probe).
 
 ## Context
@@ -85,21 +86,34 @@ refuses the install, as it refuses an operator's. The policy says:
 never; only versions inside an operator's OS constraint per platform,
 written in the one OS grammar (ADR 0015 §2); or whatever the workers allow.
 
-What never downloads on a worker never downloads through a gateway either:
-a version range, an image tag, a baseline, and a request with no version.
+The gateway never installs for a request that does not name one exact
+version: a version range, an iOS version without a minor, a class request, an
+image tag, a baseline, a physical request, and a request with no version.
+The install names one exact version, and none of these has one. A worker
+does not download for the range, class, tag, baseline and physical cases
+either; for a request with no version a worker may download when its own
+policy allows, but the gateway does not start that.
 
 ### 3. One worker per request, one finished install per request
 
-A request installs on one worker: of the workers that routing would pass
-for the request if the runtime check were left out, the one with the most
-free disk, as its view reports. A worker that is already installing that
-component is picked first, so two requests for one version share one
-download. A worker that refuses or fails is not asked again for that
-request.
+A request asks one worker at a time, from the workers that are connected,
+compatible and undrained, have the platform, serve the requested mode, list
+the model, meet `requires`, keep `except` and report a `downloads.timeoutMs`:
+the checks routing makes with the runtime match left out. Health, free-slot
+and idle-queue filters do not apply, because an install needs no free
+device. Among them a worker already installing that component comes first, so
+two requests for one version share one download, then the one with the most
+free disk, as its view reports, then the worker id. A worker that refuses,
+fails or does not answer is not asked again for that request; the next one
+is, and when none is left the request ends with `RUNTIME_MISSING`.
 
-A request gets at most one finished install. After it, the gateway reads
-that worker again and walks the request once more; if it still cannot be
-served, the request ends rather than install again.
+A request gets at most one finished install. After it, the gateway asks that
+worker's view for a refresh with its catalog and walks the request again.
+While that catalog does not list the installed version, the request keeps
+waiting, bounded by its own `timeoutMs`, and is walked on each later view
+change. Once it lists the version and the request is still
+`RUNTIME_MISSING`, the request ends with reason `not-served` rather than
+install again.
 
 No limit of the gateway's own bounds a requester: a requester already has
 at most one waiting request per platform (`requesterLimitDecision`, the rule `lease.maxPerRequester` configures), so at most one install
@@ -129,9 +143,11 @@ message names the exact version an operator would install.
 - `worker.install-component` stays admin-only and unchanged.
 - The gateway's fleet request gains a step before routing. It lives in
   memory like the rest of the request: a gateway restart loses it, and the
-  worker's install carries on (ADR 0010 §3).
-- One more protocol step: `component.install` gains an uplink-only
-  requester field and an optional model, and `RUNTIME_MISSING`'s details gain a reason.
+  worker's install carries on (ADR 0010 §7: the worker's result is in its
+  events and its next view).
+- The protocol moves three times, once for each wire change: `component.install` gains
+  an uplink-only requester field and an optional model, `RUNTIME_MISSING`'s
+  details gain a reason, and a waiting request gains the stage `installing`.
 - The gateway reads a worker's free disk for the first time; a view
   without it ranks last.
 
