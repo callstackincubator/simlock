@@ -73,6 +73,8 @@ export interface ErrorDetailsMap {
     readonly platform: Platform;
     readonly osVersion: string;
     readonly downloadable: boolean;
+    /** why: ADR 0115 §5: set only by a gateway that refused the request on its own: its policy, a `noWait` request, a failed install or an install that did not serve it. */
+    readonly reason?: "gateway-policy" | "no-wait" | "install-failed" | "not-served";
   };
   UNKNOWN_MODEL: {
     readonly platform: Platform;

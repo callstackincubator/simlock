@@ -1,9 +1,11 @@
 import type { LeaseGrant } from "../admin/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { requestedDevice } from "../contract/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { refuseDownload } from "./fleet-download-policy.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
@@ -80,6 +82,7 @@ export interface FleetDispatchOptions {
   readonly facts: FleetFacts;
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
+  readonly downloads?: GatewayDownloads;
 }
 
 export class FleetDispatch {
@@ -207,7 +210,7 @@ export class FleetDispatch {
     const request = routable(waiter);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
-      this.#rejectUnservable(waiter, verdict, refusals);
+      this.#rejectUnservable(waiter, verdict, refusals, views);
       return false;
     }
     const reasons = this.#refusals.reasonsFor(waiter, request, allViews, {
@@ -264,6 +267,7 @@ export class FleetDispatch {
     waiter: FleetWaiter,
     verdict: Rejection,
     refusals: ReadonlyMap<string, DispatchError> | undefined,
+    views: readonly WorkerView[],
   ): void {
     const last = refusals === undefined ? undefined : [...refusals.values()].at(-1);
     if (last !== undefined) {
@@ -272,9 +276,23 @@ export class FleetDispatch {
     }
     this.options.outcomes.reject(
       waiter,
-      new DispatchError(verdict.code, verdict.message, verdict.details),
+      (verdict.code === "RUNTIME_MISSING"
+        ? refuseDownload(
+            waiter,
+            verdict,
+            this.options.downloads ?? { policy: "never" },
+            this.#runtimeMissingWorker(waiter, views),
+          )
+        : undefined) ?? new DispatchError(verdict.code, verdict.message, verdict.details),
       verdict.reason,
     );
+  }
+
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
+  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
+    return this.options.routing
+      .explain(routable(waiter), views)
+      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
   }
 
   /**

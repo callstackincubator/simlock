@@ -778,8 +778,8 @@ export class GatewayDispatcher {
       // relays an image tag unread.
       requestedDevice(input),
       {
-        // why: `input.allowDownload` stays accepted and is not passed on: only installed runtimes
-        // count through a gateway (ADR 0009 §3).
+        // why: the gateway reads `allowDownload` for its own download policy (ADR 0115) and never forwards it: every dispatch to a worker says `false` (ADR 0009 §3).
+        ...(input.allowDownload === undefined ? {} : { allowDownload: input.allowDownload }),
         // why: ADR 0074 §1: the admission command reads the request as the caller sent it, without what is not the device's ask.
         admissionRequest: withoutCallerIdentity(input),
         ...(input.metadata === undefined ? {} : { admissionMetadata: input.metadata }),

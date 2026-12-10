@@ -136,6 +136,7 @@ export class FleetLeaseCoordinator {
       facts: this.#facts,
       outcomes,
       grants,
+      ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),
