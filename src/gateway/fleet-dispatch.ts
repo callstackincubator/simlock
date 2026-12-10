@@ -149,6 +149,8 @@ export class FleetDispatch {
       );
       return;
     }
+    // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
+    if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);
   }
 

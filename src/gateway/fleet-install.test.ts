@@ -182,6 +182,43 @@ describe("FleetLeaseCoordinator keeps a request whose installed version has no f
     expect(state.state).toBe("fulfilled");
     expect((await outcome).lease.worker?.id).toBe("wrk_a");
   });
+
+  it("sends the queued frame and emits lease.queued once when the worker the install finished on answers NO_CAPACITY", async () => {
+    const { coordinator, directory, eventBus, workers } = buildFleet({
+      downloads: { policy: "workers" },
+    });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    connectWorker(workers, "wrk_a", { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS });
+    client.installComponentHandler = async (input, options) => {
+      options.onProgress?.({ fraction: 0.5, stage: "downloading" });
+      return installed(input);
+    };
+    // why: the view the install ends with shows room, so the walk picks the worker, which then refuses (a stale view).
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, {
+        downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
+        refreshOnly: true,
+        runtimes: ["26.0", "16.4"],
+      });
+    const queuedEvents: unknown[] = [];
+    eventBus.subscribe("lease.queued", (envelope) => queuedEvents.push(envelope.payload));
+    const progress: unknown[] = [];
+
+    const outcome = coordinator.request(
+      MISSING,
+      requestOptions({ allowDownload: true, onProgress: (update) => progress.push(update) }),
+    );
+    const state = promiseState(outcome);
+    await tick(100);
+
+    expect(state.state).toBe("pending");
+    expect(progress).toEqual([
+      { component: "16.4", percent: 50, stage: "downloading", waiting: false },
+      { queuePosition: 1, stage: "queued" },
+    ]);
+    expect(queuedEvents).toEqual([expect.objectContaining({ queuePosition: 1 })]);
+  });
 });
 
 describe("FleetLeaseCoordinator ends a request cancelled or timed out while its install runs, and ignores the install's late answer (ADR 0115 §1)", () => {

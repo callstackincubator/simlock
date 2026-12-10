@@ -76,8 +76,8 @@ export class FleetInstalls {
       version,
     };
     this.#records.set(waiter, record);
-    // why: the request waits in the queue so its timeout and cancel end it as today, but its `queued` frame is held back until it truly waits for capacity.
-    this.options.queue.enqueue(waiter, { announce: false });
+    // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity.
+    this.options.outcomes.holdQueued(waiter);
     this.#askNext(waiter, record, request);
   }
 
@@ -168,10 +168,7 @@ export class FleetInstalls {
   // why: ADR 0115 §1: the install ended and the walk did not hand the request to a worker, so it waits as any queued request and its caller hears where it stands.
   #announceWaiting(waiter: FleetWaiter): void {
     if (waiter.state !== "queued") return;
-    this.options.queue.notifyProgress(waiter, {
-      queuePosition: this.options.queue.positionOf(waiter),
-      stage: "queued",
-    });
+    this.options.outcomes.enqueue(waiter);
   }
 
   #fail(waiter: FleetWaiter, record: InstallRecord): void {

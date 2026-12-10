@@ -49,9 +49,28 @@ export interface FleetOutcomesOptions {
 export class FleetOutcomes {
   constructor(private readonly options: FleetOutcomesOptions) {}
 
+  readonly #held = new WeakSet<FleetWaiter>();
+
+  /**
+   * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does.
+   */
+  holdQueued(waiter: FleetWaiter): boolean {
+    const held = this.options.queue.enqueue(waiter, { announce: false });
+    if (held) this.#held.add(waiter);
+    return held;
+  }
+
   enqueue(waiter: FleetWaiter): void {
-    const alreadyQueued = this.options.queue.isQueued(waiter);
+    const held = this.#held.has(waiter);
+    const alreadyQueued = !held && this.options.queue.isQueued(waiter);
     if (this.options.queue.enqueue(waiter) && !alreadyQueued) {
+      if (held) {
+        this.#held.delete(waiter);
+        this.options.queue.notifyProgress(waiter, {
+          queuePosition: this.options.queue.positionOf(waiter),
+          stage: "queued",
+        });
+      }
       this.options.facts.emit("lease.queued", {
         queuePosition: this.options.queue.positionOf(waiter),
         requestId: waiter.id,
