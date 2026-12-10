@@ -1,6 +1,6 @@
 # 0116. A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Accepted:** by the maintainer on 2026-12-10
 - **Issue:** [#2265](https://github.com/callstackincubator/simlock/issues/2265), task [#2268](https://github.com/callstackincubator/simlock/issues/2268)
