@@ -73,7 +73,8 @@ export class RunnerPrebuild {
     ) {
       return;
     }
-    const privateSet = `${o.home}/agent-device-runner-build/set`;
+    const folder = `${o.home}/agent-device-runner-build`;
+    const privateSet = `${folder}/set`;
     let created = false;
     try {
       const install = await findAgentDevice(
@@ -90,6 +91,8 @@ export class RunnerPrebuild {
         );
         return;
       }
+      await o.filesystem.mkdirp(folder, { mode: 0o700 });
+      await o.filesystem.writeFileAtomic(`${folder}/config.json`, "{}");
       created = true;
       await this.#step(
         "simctl create",
@@ -105,7 +108,7 @@ export class RunnerPrebuild {
         ],
         CREATE_TIMEOUT_MS,
       );
-      await this.#poll(install.realPath);
+      await this.#poll(install.realPath, folder);
     } catch (error) {
       o.logger.warn(
         `agent-device: could not build the iOS runner ahead of time (${messageOf(error)}); the first open builds it`,
@@ -131,8 +134,9 @@ export class RunnerPrebuild {
     return pickRuntime(runtimes);
   }
 
-  async #poll(cli: string): Promise<void> {
+  async #poll(cli: string, folder: string): Promise<void> {
     const o = this.#o;
+    const environment = this.#environment(folder);
     const startedAt = o.clock.now();
     for (let first = true; ; first = false) {
       const reply = await this.#step(
@@ -140,6 +144,7 @@ export class RunnerPrebuild {
         o.nodePath,
         [cli, "doctor", "--platform", "ios", "--json"],
         DOCTOR_TIMEOUT_MS,
+        { cwd: folder, env: environment },
       );
       let parsed: Partial<DoctorReply> | null;
       try {
@@ -163,6 +168,21 @@ export class RunnerPrebuild {
     }
   }
 
+  /** why: the throwaway's agent-device keeps nothing of the operator's, and none of Simlock's own: its config, state and simulator set are the build folder's, and it exits a minute after its last call. */
+  #environment(folder: string): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(this.#o.baseEnvironment)) {
+      if (!key.startsWith("AGENT_DEVICE_")) env[key] = value;
+    }
+    return {
+      ...env,
+      AGENT_DEVICE_CONFIG: `${folder}/config.json`,
+      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: "60000",
+      AGENT_DEVICE_IOS_SIMULATOR_DEVICE_SET: `${folder}/set`,
+      AGENT_DEVICE_STATE_DIR: `${folder}/state`,
+    };
+  }
+
   async #deleteThrowaway(privateSet: string): Promise<void> {
     try {
       await this.#step(
@@ -184,13 +204,18 @@ export class RunnerPrebuild {
     command: string,
     args: readonly string[],
     timeoutMs: number,
+    where: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv } = {},
   ): Promise<ProcessResult> {
     const o = this.#o;
     const controller = new AbortController();
     const timer = o.clock.setTimer(timeoutMs, () => controller.abort());
     let result: ProcessResult;
     try {
-      result = await o.processRunner.run(command, args, { signal: controller.signal, timeoutMs });
+      result = await o.processRunner.run(command, args, {
+        ...where,
+        signal: controller.signal,
+        timeoutMs,
+      });
     } finally {
       o.clock.cancel(timer);
     }
