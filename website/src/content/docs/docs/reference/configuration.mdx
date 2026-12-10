@@ -203,8 +203,8 @@ Any other field in a target stops the daemon from starting. A target never downl
 | `on-request`       | refused                          | allowed                       | allowed                     |
 | `always`           | allowed                          | allowed                       | allowed                     |
 
-The warm pool never downloads. A gateway never asks a worker to download for a lease. Through a gateway, `--allow-download` is
-refused with a reason unless `gateway.downloads` allows it.
+The warm pool never downloads. A worker never downloads for a lease request a gateway sends it. Through a gateway, `--allow-download` is
+refused with a reason unless `gateway.downloads` allows it; when it does, the gateway asks one worker to install the exact version with that worker's own `component.install`, then routes the request.
 
 ## Devices and drivers
 

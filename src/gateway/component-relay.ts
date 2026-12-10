@@ -2,7 +2,9 @@
  * why: ADR 0010 §7: a gateway installs a component on its workers by asking each one, at the same
  * time, with the worker's own `component.install`. The gateway decides nothing a worker decides
  * (architecture rule 10): no policy, no disk check, no join. Each worker answers for itself, and
- * this module turns those answers into one result per worker.
+ * this module turns those answers into one result per worker. A lease request's install (ADR 0115,
+ * `fleet-installs.ts`) asks one worker through the same relay, so the gateway still decides nothing
+ * a worker decides.
  *
  * Every target ends in exactly one outcome (architecture rule 12). A worker's answer, the uplink
  * closing under the call, and the backstop are the three ways a call ends; whichever comes first

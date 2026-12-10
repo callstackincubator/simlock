@@ -111,7 +111,7 @@ To update the gateway itself, run `simlock update --gateway` on its machine. It 
 
 ## Install runtimes and images on workers
 
-A gateway never downloads a runtime or system image while granting a lease. Install what your agents need ahead of time:
+A gateway installs a runtime or system image for a lease only when `gateway.downloads.policy` allows it (see below); by default it never does. Install what your agents need ahead of time:
 
 ```sh
 simlock --gateway component install ios 18.5 --all-workers

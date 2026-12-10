@@ -32,5 +32,5 @@ Serviceability (`assess`):
   `can-serve` gives is the code the table would reject with. `has-baseline` and `assess` share
   `baselineEntry` and `withBaseline`; no field of a baseline is compared in the gateway.
 - A request with `except` (ADR 0066 §5) is checked after the model and runtime rows and before the capacity row.
-- Downloads never make a worker able to serve: only installed runtimes count.
+- Downloads never make a worker able to serve: routing counts installed runtimes only. The gateway may install one before routing (`fleet-installs.ts`), and the request is then routed on the catalog read afterwards.
 - `matchRequest` gives the model name the gateway forwards, so the worker resolves what routing matched.

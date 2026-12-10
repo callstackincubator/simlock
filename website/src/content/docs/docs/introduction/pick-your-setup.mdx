@@ -48,7 +48,7 @@ What a gateway adds:
 What it does not do:
 
 - **It owns no devices.** It runs on its own machine or beside a worker.
-- **It never downloads an OS for a lease.** Install runtimes and system images on the workers first.
+- **It installs an OS for a lease only when you allow it.** By default, install runtimes and system images on the workers first; `gateway.downloads.policy` lets the gateway ask one worker to install an exact version for a request sent with `--allow-download`.
 - **It does not run commands that manage one machine**, such as `doctor`, `cleanup`, `nuke` or `device add`. Run those on the worker.
 - **It does not copy files or baselines between workers.** A path in `simlock adb` or `simctl` names a file on the worker that holds the device.
 

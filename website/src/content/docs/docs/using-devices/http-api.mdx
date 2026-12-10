@@ -212,7 +212,7 @@ Add an `Idempotency-Key` header (1 to 200 characters) to `POST /v1/lease-request
 Send the same calls to the gateway, with a token made on the gateway. The gateway picks a worker. How it picks: [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).
 
 - **A lease id from a gateway names its worker**, such as `3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a1d`. Pass it back exactly as you got it. The lease also carries `worker`, with the worker's id and label, and `GET /v1/leases` adds `workerLeaseId`, the id its worker knows it by.
-- **`allowDownload` downloads nothing.** Only OS versions already installed on a worker count.
+- **`allowDownload` may make the gateway install first.** When the gateway's `gateway.downloads.policy` allows the exact version and the request has no `noWait`, the gateway asks one worker to install it, and the waiting request reports the stage `installing`. Otherwise only OS versions already installed on a worker count, and the request fails with `RUNTIME_MISSING`.
 - **A request no worker can serve fails at once**, with or without `noWait`.
 - **When the lease's worker is not connected**, calls for it answer `503 WORKER_UNREACHABLE`. The lease is still yours until it expires: retry.
 
