@@ -14,6 +14,30 @@ import { home, installAgentDevice, nodePath, realCli } from "./test-agent-device
 const buildFolder = `${home}/agent-device-runner-build`;
 const privateSet = `${buildFolder}/set`;
 
+interface RuntimeSpec {
+  readonly isAvailable?: boolean;
+  readonly platform?: string;
+  readonly version: string;
+  readonly families?: readonly string[];
+}
+
+function runtimeList(specs: readonly RuntimeSpec[]): string {
+  return JSON.stringify({
+    runtimes: specs.map(
+      ({ families = ["iPad", "iPhone"], isAvailable = true, platform = "iOS", version }) => ({
+        identifier: `com.apple.CoreSimulator.SimRuntime.${platform}-${version.replace(".", "-")}`,
+        isAvailable,
+        platform,
+        supportedDeviceTypes: families.map((family) => ({
+          identifier: `com.apple.CoreSimulator.SimDeviceType.${family}`,
+          productFamily: family,
+        })),
+        version,
+      }),
+    ),
+  });
+}
+
 const runtimes = JSON.stringify({
   runtimes: [
     {
@@ -166,6 +190,49 @@ describe("RunnerPrebuild", () => {
 
       expect(rig.calls()).toEqual([]);
       expect(rig.logs()).toEqual([]);
+    }
+  });
+
+  it("creates the throwaway on the highest available iOS runtime, and with none usable logs that the first open builds and creates nothing", async () => {
+    const accepted = await arrange([
+      simctl(
+        ["list", "-j", "runtimes"],
+        runtimeList([
+          { version: "17.5" },
+          { version: "18.0" },
+          { isAvailable: false, version: "26.0" },
+          { platform: "watchOS", version: "27.0" },
+        ]),
+      ),
+      simctl([
+        "--set",
+        privateSet,
+        "create",
+        "simlock-runner-build",
+        "com.apple.CoreSimulator.SimDeviceType.iPhone",
+        "com.apple.CoreSimulator.SimRuntime.iOS-18-0",
+      ]),
+      doctor(cached),
+      simctl(["--set", privateSet, "delete", "all"]),
+    ]);
+    await accepted.finish();
+    expect(accepted.logs()).toEqual(["info agent-device: the iOS runner is already built"]);
+
+    const refused: readonly (readonly RuntimeSpec[])[] = [
+      [],
+      [{ platform: "watchOS", version: "11.0" }],
+      [{ isAvailable: false, version: "18.0" }],
+      [{ families: ["iPad"], version: "18.0" }],
+    ];
+    for (const specs of refused) {
+      const rig = await arrange([simctl(["list", "-j", "runtimes"], runtimeList(specs))]);
+
+      await rig.finish();
+
+      expect(rig.calls()).toEqual([["xcrun", "simctl", "list", "-j", "runtimes"]]);
+      expect(rig.logs()).toEqual([
+        "info agent-device: no iOS simulator runtime is installed; the first open builds the iOS runner",
+      ]);
     }
   });
 });
