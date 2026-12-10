@@ -7,6 +7,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
+import { promiseState } from "../../test-support/promise-state.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { RunnerPrebuild } from "./runner-prebuild.js";
 import { home, installAgentDevice, nodePath, realCli } from "./test-agent-device-supervisor.js";
@@ -412,5 +413,69 @@ describe("RunnerPrebuild", () => {
         seed.includes("state/daemon.log"),
       );
     }
+  });
+
+  it("stops within 20 s: polling ends, the throwaway is deleted and nothing is logged as a warning", async () => {
+    const list = simctl(["list", "-j", "runtimes"], runtimes);
+    const hangs = (step: ScriptedProcessExpectation) => ({ hangs: true, match: step.match });
+    const deleteStep = simctl(["--set", privateSet, "delete", "all"]);
+    const cases: readonly {
+      readonly steps: readonly ScriptedProcessExpectation[];
+      readonly reached: number;
+      readonly calls: number;
+    }[] = [
+      { calls: 3, reached: 2, steps: [list, hangs(createStep()), deleteStep] },
+      { calls: 4, reached: 3, steps: [list, createStep(), doctor(started), deleteStep] },
+      { calls: 4, reached: 3, steps: [list, createStep(), hangs(doctor(cached)), deleteStep] },
+    ];
+    for (const { calls, reached, steps } of cases) {
+      const rig = await arrange(steps);
+      const running = promiseState(rig.prebuild.run());
+      await advanceUntil(rig.clock, () => rig.calls().length >= reached, {
+        stepMs: 1,
+        withinMs: 1_000,
+      });
+      const before = rig.clock.now();
+
+      const stopping = rig.prebuild.stop();
+      await advanceUntil(rig.clock, stopping, { stepMs: 1_000, withinMs: 20_000 });
+
+      expect(running.state).toBe("fulfilled");
+      expect(rig.calls()).toHaveLength(calls);
+      expect(rig.calls().at(-1)).toEqual(deleteAll);
+      expect(rig.logs()).toEqual([]);
+      expect(rig.clock.now() - before).toBeLessThan(1_000);
+    }
+
+    const finished = await arrange([list, createStep(), doctor(cached), deleteStep]);
+    await finished.finish();
+    await finished.prebuild.stop();
+    expect(finished.calls()).toHaveLength(4);
+    await finished.prebuild.run();
+    expect(finished.calls()).toHaveLength(4);
+  });
+
+  it("settles stop at 20 s when the cleanup is still running, leaving the throwaway to the next start", async () => {
+    const rig = await arrange([
+      simctl(["list", "-j", "runtimes"], runtimes),
+      createStep(),
+      doctor(started),
+      { hangs: true, match: simctl(["--set", privateSet, "delete", "all"]).match },
+    ]);
+    const running = promiseState(rig.prebuild.run());
+    await advanceUntil(rig.clock, () => rig.calls().length >= 3, { stepMs: 1, withinMs: 1_000 });
+    const stopping = rig.prebuild.stop();
+    const stopped = promiseState(stopping);
+
+    await advanceUntil(rig.clock, () => rig.calls().length >= 4, { stepMs: 1, withinMs: 1_000 });
+    rig.clock.advance(19_000);
+    await Promise.resolve();
+    expect(stopped.state).toBe("pending");
+    rig.clock.advance(1_000);
+    await advanceUntil(rig.clock, stopping, { stepMs: 1, withinMs: 1_000 });
+
+    expect(stopped.state).toBe("fulfilled");
+    expect(running.state).toBe("fulfilled");
+    expect(rig.logs()).toEqual([]);
   });
 });
