@@ -1,6 +1,6 @@
 # 0009. Gateway routing is a list of stages, and a request that cannot be served fails at once
 
-- **Status:** Accepted — partly implemented: §6's `defaultRuntime` rule
+- **Status:** Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115
 - **Date:** 2026-10-01
 - **Issue:** [#173](https://github.com/callstackincubator/simlock/issues/173)
 - **Supersedes:** nothing. Narrows [ADR
