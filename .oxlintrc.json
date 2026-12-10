@@ -27,6 +27,7 @@
                   "DeviceRequirement",
                   "DeviceSpec",
                   "FittableSpec",
+                  "GatewayDownloads",
                   "LeaseProgress",
                   "LeaseRecord",
                   "LeaseRequestFailure",

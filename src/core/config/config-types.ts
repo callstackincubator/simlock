@@ -35,6 +35,12 @@ export type DownloadPolicy = "never" | "on-request" | "always";
  * why: one number counts a requester's leases across all platforms; the object counts per
  * platform, and a platform it leaves out is 1.
  */
+/** why: `gateway.downloads` (ADR 0115 §2): `allow` names, per platform, the one OS constraint a lease request may install under `allowlist`. */
+export interface GatewayDownloads {
+  readonly policy: "never" | "allowlist" | "workers";
+  readonly allow?: { readonly ios?: string; readonly android?: string };
+}
+
 export type MaxPerRequester = number | { readonly ios?: number; readonly android?: number };
 
 /**

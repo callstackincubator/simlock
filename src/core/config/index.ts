@@ -29,6 +29,7 @@ export {
   type DriverConfigEntry,
   // fallow-ignore-next-line unused-type -- public Config surface (config.downloads.policy); no in-tree consumer names it directly yet
   type DownloadPolicy,
+  type GatewayDownloads,
   type MaxPerRequester,
   type ModuleConfigEntry,
 } from "./config-types.js";
