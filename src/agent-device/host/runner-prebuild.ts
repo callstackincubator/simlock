@@ -78,6 +78,7 @@ export class RunnerPrebuild {
       { timeoutMs: CREATE_TIMEOUT_MS },
     );
     const startedAt = o.clock.now();
+    let first = true;
     for (;;) {
       const reply = await o.processRunner.run(
         o.nodePath,
@@ -88,10 +89,15 @@ export class RunnerPrebuild {
         (c) => c.id === "ios-runner-cache",
       );
       if (check?.summary === CACHED_SUMMARY) break;
+      first = false;
       await new Promise<void>((resolve) => o.clock.setTimer(POLL_MS, resolve));
     }
     const seconds = Math.floor((o.clock.now() - startedAt) / 1_000);
-    o.logger.info(`agent-device: built the iOS runner in ${String(seconds)} s`);
+    o.logger.info(
+      first
+        ? "agent-device: the iOS runner is already built"
+        : `agent-device: built the iOS runner in ${String(seconds)} s`,
+    );
     await o.processRunner.run("xcrun", ["simctl", "--set", privateSet, "delete", "all"], {
       timeoutMs: DELETE_TIMEOUT_MS,
     });
