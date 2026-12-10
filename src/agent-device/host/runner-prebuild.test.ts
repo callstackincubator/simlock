@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { JsonLinesLogger } from "../../ports/logging/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
@@ -98,6 +99,7 @@ const running: AgentDeviceAvailability = {
 
 interface Overrides {
   readonly baseEnvironment?: NodeJS.ProcessEnv;
+  readonly filesystem?: MemoryFilesystem;
   readonly availability?: AgentDeviceAvailability;
   readonly hostPlatform?: NodeJS.Platform;
   readonly platforms?: readonly AgentDevicePlatform[];
@@ -107,7 +109,10 @@ async function arrange(
   expectations: readonly ScriptedProcessExpectation[],
   overrides: Overrides = {},
 ) {
-  const harness = await arrangeSupervisorHarness({ expectations });
+  const harness = await arrangeSupervisorHarness({
+    expectations,
+    ...(overrides.filesystem === undefined ? {} : { filesystem: overrides.filesystem }),
+  });
   const { clock, filesystem, runner } = harness;
   const prebuild = new RunnerPrebuild({
     baseEnvironment: overrides.baseEnvironment ?? {
@@ -150,6 +155,16 @@ function createStep(): ScriptedProcessExpectation {
     ],
     "UDID\n",
   );
+}
+
+// why: a real `mkdirp` makes a folder at the process umask (0o755 under 022); the memory filesystem's own default is 0o700, which would hide a `mkdirp` that forgot the mode.
+class UmaskFilesystem extends MemoryFilesystem {
+  override mkdirp(
+    path: string,
+    options: Parameters<MemoryFilesystem["mkdirp"]>[1] = {},
+  ): Promise<void> {
+    return super.mkdirp(path, { mode: 0o755, ...options });
+  }
 }
 
 const deleteAll = ["xcrun", "simctl", "--set", privateSet, "delete", "all"];
@@ -366,14 +381,27 @@ describe("RunnerPrebuild", () => {
   });
 
   it("runs the throwaway's doctor in its build folder with the base environment, no AGENT_DEVICE_* key of the operator's, and the four keys that keep the build private", async () => {
+    const filesystem = new UmaskFilesystem();
+    const setAtCreate: Promise<number | undefined>[] = [];
     const rig = await arrange(
       [
         simctl(["list", "-j", "runtimes"], runtimes),
-        createStep(),
+        {
+          ...createStep(),
+          onSpawn: () => {
+            setAtCreate.push(
+              filesystem.lstat(privateSet).then(
+                ({ mode }) => mode & 0o777,
+                () => undefined,
+              ),
+            );
+          },
+        },
         doctor(cached),
         simctl(["--set", privateSet, "delete", "all"]),
       ],
       {
+        filesystem,
         baseEnvironment: {
           AGENT_DEVICE_CONFIG: "/operator/agent-device.json",
           AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: "/operator/derived",
@@ -398,6 +426,7 @@ describe("RunnerPrebuild", () => {
     expect(await rig.filesystem.readFile(`${buildFolder}/config.json`)).toBe("{}");
     expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
     expect((await rig.filesystem.lstat(privateSet)).mode & 0o777).toBe(0o700);
+    expect(await Promise.all(setAtCreate)).toEqual([0o700]);
   });
 
   it("deletes a simulator an earlier run left in the private set before creating a new one, and keeps the build folder's state", async () => {
