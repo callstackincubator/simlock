@@ -216,6 +216,15 @@ function warnWorkerOnlySubKeys(
   }
 }
 
+export function requireDownloadsAllowlist(config: Config): void {
+  const { allow, policy } = config.gateway.downloads;
+  if (policy === "allowlist" && allow?.ios === undefined && allow?.android === undefined) {
+    throw new ConfigError(
+      "gateway.downloads.allow names no platform: an allowlist needs at least one of ios, android",
+    );
+  }
+}
+
 /**
  * why: ADR 0005 §2: "a gateway always listens on HTTP (it is the fleet's contact point) and on its
  * unix socket". HTTP is not optional for a gateway in a way it is for a worker: it is how
@@ -228,15 +237,6 @@ function warnWorkerOnlySubKeys(
  * overridden, on the same reasoning as `lease.defaultTtlMs > lease.maxTtlMs`: a value the
  * operator wrote and the daemon quietly inverted is worse than a start that says why.
  */
-export function requireDownloadsAllowlist(config: Config): void {
-  const { allow, policy } = config.gateway.downloads;
-  if (policy === "allowlist" && allow?.ios === undefined && allow?.android === undefined) {
-    throw new ConfigError(
-      "gateway.downloads.allow names no platform: an allowlist needs at least one of ios, android",
-    );
-  }
-}
-
 export function requireGatewayHttp(config: Config): void {
   if (!config.http.enabled) {
     throw invalidValue("http.enabled", "true in gateway mode (a gateway is reached over HTTP)");

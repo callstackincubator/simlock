@@ -60,12 +60,20 @@ describe("loadConfig modes (ADR 0005)", () => {
       policy: "allowlist",
     });
 
+    expect(await downloads({ allow: { android: "34" }, policy: "allowlist" })).toEqual({
+      allow: { android: "34" },
+      policy: "allowlist",
+    });
+
     await expect(downloads({ policy: "allowlist" })).rejects.toThrow(
       "gateway.downloads.allow names no platform: an allowlist needs at least one of ios, android",
     );
     await expect(downloads({ allow: {}, policy: "allowlist" })).rejects.toThrow(
       "gateway.downloads.allow",
     );
+    await expect(
+      downloads({ allow: { android: "3".repeat(65) }, policy: "allowlist" }),
+    ).rejects.toThrow(/gateway\.downloads\.allow\.android.*at most 64 characters/);
     await expect(downloads({ allow: { ios: ">=sixteen" }, policy: "allowlist" })).rejects.toThrow(
       /gateway\.downloads\.allow\.ios.*Invalid OS constraint ">=sixteen"/,
     );

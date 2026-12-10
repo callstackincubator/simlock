@@ -31,10 +31,6 @@ type RoutingPolicyName = (typeof ROUTING_POLICIES)[number];
 
 export type DownloadPolicy = "never" | "on-request" | "always";
 
-/**
- * why: one number counts a requester's leases across all platforms; the object counts per
- * platform, and a platform it leaves out is 1.
- */
 /** why: `gateway.downloads` (ADR 0115 §2): `allow` names, per platform, the one OS constraint a lease request may install under `allowlist`. */
 export const GATEWAY_DOWNLOAD_POLICIES = ["never", "allowlist", "workers"] as const;
 
@@ -43,6 +39,10 @@ export interface GatewayDownloads {
   readonly allow?: { readonly ios?: string; readonly android?: string };
 }
 
+/**
+ * why: one number counts a requester's leases across all platforms; the object counts per
+ * platform, and a platform it leaves out is 1.
+ */
 export type MaxPerRequester = number | { readonly ios?: number; readonly android?: number };
 
 /**
