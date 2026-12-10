@@ -25,6 +25,7 @@ const CREATE_TIMEOUT_MS = 60_000;
 const DOCTOR_TIMEOUT_MS = 60_000;
 const DELETE_TIMEOUT_MS = 20_000;
 const POLL_MS = 5_000;
+const STOP_LIMIT_MS = 20_000;
 const BUILD_LIMIT_MS = 10 * 60_000;
 /** why: the one `doctor` summary that says the runner is built; the other says a build started, or failed (agent-device#5510 tracks a supported way). */
 const CACHED_SUMMARY = "iOS runner artifact cached; first open skips the runner build";
@@ -64,7 +65,36 @@ export class RunnerPrebuild {
     this.#o = options;
   }
 
+  #stopped = false;
+  #stopDeadline = 0;
+  #running: Promise<void> | undefined;
+  #wake: (() => void) | undefined;
+  readonly #stopSignal = new AbortController();
+
   async run(): Promise<void> {
+    if (this.#stopped) return;
+    this.#running = this.#run();
+    await this.#running;
+  }
+
+  /** why: ends the build and waits for the throwaway's deletion, but never past 20 s, inside the stop hook's deadline that two supervisors share. */
+  async stop(): Promise<void> {
+    if (this.#stopped) return;
+    const o = this.#o;
+    this.#stopped = true;
+    this.#stopDeadline = o.clock.now() + STOP_LIMIT_MS;
+    this.#stopSignal.abort();
+    this.#wake?.();
+    if (this.#running === undefined) return;
+    let timer: ReturnType<Clock["setTimer"]> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = o.clock.setTimer(STOP_LIMIT_MS, resolve);
+    });
+    await Promise.race([this.#running, late]);
+    if (timer !== undefined) o.clock.cancel(timer);
+  }
+
+  async #run(): Promise<void> {
     const o = this.#o;
     if (
       o.hostPlatform !== "darwin" ||
@@ -111,9 +141,11 @@ export class RunnerPrebuild {
       );
       await this.#poll(install.realPath, folder);
     } catch (error) {
-      o.logger.warn(
-        `agent-device: could not build the iOS runner ahead of time (${messageOf(error)}); the first open builds it`,
-      );
+      if (!this.#stopped) {
+        o.logger.warn(
+          `agent-device: could not build the iOS runner ahead of time (${messageOf(error)}); the first open builds it`,
+        );
+      }
     } finally {
       if (created) await this.#deleteThrowaway(privateSet);
     }
@@ -165,7 +197,8 @@ export class RunnerPrebuild {
         return;
       }
       if (elapsed >= BUILD_LIMIT_MS) throw new Error("not built within 10 min");
-      await new Promise<void>((resolve) => o.clock.setTimer(POLL_MS, resolve));
+      await this.#sleep(POLL_MS);
+      if (this.#stopped) return;
     }
   }
 
@@ -184,15 +217,29 @@ export class RunnerPrebuild {
     };
   }
 
+  async #sleep(ms: number): Promise<void> {
+    const o = this.#o;
+    await new Promise<void>((resolve) => {
+      const timer = o.clock.setTimer(ms, resolve);
+      this.#wake = () => {
+        o.clock.cancel(timer);
+        resolve();
+      };
+    });
+    this.#wake = undefined;
+  }
+
   async #deleteThrowaway(privateSet: string): Promise<void> {
     try {
       await this.#step(
         "simctl delete",
         "xcrun",
         ["simctl", "--set", privateSet, "delete", "all"],
-        DELETE_TIMEOUT_MS,
+        this.#stopped ? Math.max(1, this.#stopDeadline - this.#o.clock.now()) : DELETE_TIMEOUT_MS,
+        { survivesStop: true },
       );
     } catch (error) {
+      if (this.#stopped) return;
       this.#o.logger.warn(
         `agent-device: could not delete the throwaway simulator: ${messageOf(error)}`,
       );
@@ -205,16 +252,24 @@ export class RunnerPrebuild {
     command: string,
     args: readonly string[],
     timeoutMs: number,
-    where: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv } = {},
+    where: {
+      readonly cwd?: string;
+      readonly env?: NodeJS.ProcessEnv;
+      readonly survivesStop?: boolean;
+    } = {},
   ): Promise<ProcessResult> {
     const o = this.#o;
+    const { survivesStop = false, ...options } = where;
+    if (this.#stopped && !survivesStop) throw new Error("stopped");
     const controller = new AbortController();
     const timer = o.clock.setTimer(timeoutMs, () => controller.abort());
     let result: ProcessResult;
     try {
       result = await o.processRunner.run(command, args, {
-        ...where,
-        signal: controller.signal,
+        ...options,
+        signal: survivesStop
+          ? controller.signal
+          : AbortSignal.any([controller.signal, this.#stopSignal.signal]),
         timeoutMs,
       });
     } finally {
@@ -226,8 +281,6 @@ export class RunnerPrebuild {
     if (result.code !== 0) throw new Error(`${label} exited with code ${String(result.code)}`);
     return result;
   }
-
-  async stop(): Promise<void> {}
 }
 
 function messageOf(error: unknown): string {
