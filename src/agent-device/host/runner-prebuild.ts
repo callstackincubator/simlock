@@ -40,6 +40,21 @@ interface DoctorReply {
   readonly data: { readonly checks: readonly { id: string; summary: string }[] };
 }
 
+function pickRuntime(
+  runtimes: readonly Runtime[],
+): { readonly runtime: Runtime; readonly deviceType: string } | undefined {
+  const usable = runtimes
+    .filter((runtime) => runtime.platform === "iOS" && runtime.isAvailable)
+    .flatMap((runtime) => {
+      const phone = runtime.supportedDeviceTypes.find((type) => type.productFamily === "iPhone");
+      return phone === undefined ? [] : [{ deviceType: phone.identifier, runtime }];
+    })
+    .sort((a, b) =>
+      b.runtime.version.localeCompare(a.runtime.version, undefined, { numeric: true }),
+    );
+  return usable[0];
+}
+
 /** why: builds agent-device's iOS simulator runner once at start, so the first `open` does not wait for it. */
 export class RunnerPrebuild {
   readonly #o: RunnerPrebuildOptions;
@@ -62,8 +77,14 @@ export class RunnerPrebuild {
     const listed = await o.processRunner.run("xcrun", ["simctl", "list", "-j", "runtimes"], {
       timeoutMs: LIST_TIMEOUT_MS,
     });
-    const runtime = (JSON.parse(listed.stdout) as { runtimes: Runtime[] }).runtimes[0]!;
-    const deviceType = runtime.supportedDeviceTypes.find((t) => t.productFamily === "iPhone")!;
+    const picked = pickRuntime((JSON.parse(listed.stdout) as { runtimes: Runtime[] }).runtimes);
+    if (picked === undefined) {
+      o.logger.info(
+        "agent-device: no iOS simulator runtime is installed; the first open builds the iOS runner",
+      );
+      return;
+    }
+    const { deviceType, runtime } = picked;
     const install = await findAgentDevice(
       o.filesystem,
       o.config.command,
@@ -73,15 +94,7 @@ export class RunnerPrebuild {
     if (!install.ok) return;
     await o.processRunner.run(
       "xcrun",
-      [
-        "simctl",
-        "--set",
-        privateSet,
-        "create",
-        SIMULATOR_NAME,
-        deviceType.identifier,
-        runtime.identifier,
-      ],
+      ["simctl", "--set", privateSet, "create", SIMULATOR_NAME, deviceType, runtime.identifier],
       { timeoutMs: CREATE_TIMEOUT_MS },
     );
     const startedAt = o.clock.now();
