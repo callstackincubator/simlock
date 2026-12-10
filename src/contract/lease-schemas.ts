@@ -144,7 +144,7 @@ const waitingRequestShape = z.object({
   requesterId: z.string(),
   spec: requestedDeviceSchema,
   createdAt: z.number(),
-  stage: z.enum(["queued", "starting"]),
+  stage: z.enum(["queued", "starting", "installing"]),
   queuePosition: z.number().int().positive().optional(),
   reason: waitingReasonSchema.optional(),
   workerId: z.string().optional(),

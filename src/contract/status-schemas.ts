@@ -148,7 +148,7 @@ export const daemonUpdateFields = {
   latestVersion: updateVersionSchema.nullable(),
 };
 
-const CATALOG_NAME_MAX = 256;
+export const CATALOG_NAME_MAX = 256;
 const CATALOG_ALIASES_PER_MODEL_MAX = 32;
 const CATALOG_ALIASED_MODELS_MAX = 4096;
 const CATALOG_IMAGE_FIELD_MAX = 128;
