@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { FakeClock } from "../../ports/clock/index.js";
-import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
-import {
-  ScriptedProcessRunner,
-  type ScriptedProcessExpectation,
-} from "../../ports/process/testing.js";
-import { advanceUntil } from "../../test-support/advance-until.js";
+import { JsonLinesLogger } from "../../ports/logging/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
 import { RunnerPrebuild } from "./runner-prebuild.js";
-import { home, installAgentDevice, nodePath, realCli } from "./test-agent-device-supervisor.js";
+import {
+  advanceUntil,
+  arrange as arrangeSupervisorHarness,
+  home,
+  nodePath,
+  realCli,
+} from "./test-agent-device-supervisor.js";
 
 const buildFolder = `${home}/agent-device-runner-build`;
 const privateSet = `${buildFolder}/set`;
@@ -103,11 +103,8 @@ async function arrange(
   expectations: readonly ScriptedProcessExpectation[],
   overrides: Overrides = {},
 ) {
-  const clock = new FakeClock(1_000_000);
-  const filesystem = new MemoryFilesystem();
-  await installAgentDevice(filesystem, home, {});
-  const sink = new MemoryLogSink();
-  const runner = new ScriptedProcessRunner(expectations);
+  const harness = await arrangeSupervisorHarness({ expectations });
+  const { clock, filesystem, runner } = harness;
   const prebuild = new RunnerPrebuild({
     baseEnvironment: overrides.baseEnvironment ?? {
       HOME: "/home/operator",
@@ -118,18 +115,21 @@ async function arrange(
     filesystem,
     home,
     hostPlatform: overrides.hostPlatform ?? "darwin",
-    logger: new JsonLinesLogger({ clock, level: "debug", sink }),
+    logger: new JsonLinesLogger({ clock, level: "debug", sink: harness.sink }),
     nodePath,
     platforms: overrides.platforms ?? ["ios", "android"],
     processRunner: runner,
     supervisor: { availability: () => overrides.availability ?? running },
   });
+  const until = (done: () => boolean, withinMs = 11 * 60_000) =>
+    advanceUntil(harness, done, withinMs);
   const finish = async (): Promise<void> => {
-    await advanceUntil(clock, prebuild.run(), { stepMs: 1_000, withinMs: 11 * 60_000 });
+    const state = promiseState(prebuild.run());
+    await until(() => state.state !== "pending");
   };
-  const logs = () => sink.records.map(({ level, message }) => `${level} ${message}`);
+  const logs = () => harness.sink.records.map(({ level, message }) => `${level} ${message}`);
   const calls = () => runner.calls.map(({ args, command }) => [command, ...args]);
-  return { calls, clock, filesystem, finish, logs, prebuild, runner };
+  return { calls, clock, filesystem, finish, harness, logs, prebuild, runner, until };
 }
 
 function createStep(): ScriptedProcessExpectation {
@@ -335,14 +335,11 @@ describe("RunnerPrebuild", () => {
       simctl(["--set", privateSet, "delete", "all"]),
     ]);
     const begun = rig.clock.now();
-    const running = rig.prebuild.run();
+    const running = promiseState(rig.prebuild.run());
 
-    await advanceUntil(rig.clock, () => rig.clock.now() >= begun + 595_000, {
-      stepMs: 1_000,
-      withinMs: 600_000,
-    });
+    await rig.until(() => rig.clock.now() >= begun + 595_000, 600_000);
     expect(rig.logs()).toEqual([]);
-    await advanceUntil(rig.clock, running, { stepMs: 1_000, withinMs: 20_000 });
+    await rig.until(() => running.state !== "pending", 20_000);
 
     expect(rig.logs()).toEqual([
       "warn agent-device: could not build the iOS runner ahead of time (not built within 10 min); the first open builds it",
@@ -431,14 +428,11 @@ describe("RunnerPrebuild", () => {
     for (const { calls, reached, steps } of cases) {
       const rig = await arrange(steps);
       const running = promiseState(rig.prebuild.run());
-      await advanceUntil(rig.clock, () => rig.calls().length >= reached, {
-        stepMs: 1,
-        withinMs: 1_000,
-      });
+      await rig.until(() => rig.calls().length >= reached, 1_000);
       const before = rig.clock.now();
 
-      const stopping = rig.prebuild.stop();
-      await advanceUntil(rig.clock, stopping, { stepMs: 1_000, withinMs: 20_000 });
+      const stopped = promiseState(rig.prebuild.stop());
+      await rig.until(() => stopped.state !== "pending", 20_000);
 
       expect(running.state).toBe("fulfilled");
       expect(rig.calls()).toHaveLength(calls);
@@ -463,16 +457,15 @@ describe("RunnerPrebuild", () => {
       { hangs: true, match: simctl(["--set", privateSet, "delete", "all"]).match },
     ]);
     const running = promiseState(rig.prebuild.run());
-    await advanceUntil(rig.clock, () => rig.calls().length >= 3, { stepMs: 1, withinMs: 1_000 });
-    const stopping = rig.prebuild.stop();
-    const stopped = promiseState(stopping);
+    await rig.until(() => rig.calls().length >= 3, 1_000);
+    const stopped = promiseState(rig.prebuild.stop());
 
-    await advanceUntil(rig.clock, () => rig.calls().length >= 4, { stepMs: 1, withinMs: 1_000 });
+    await rig.until(() => rig.calls().length >= 4, 1_000);
     rig.clock.advance(19_000);
     await Promise.resolve();
     expect(stopped.state).toBe("pending");
     rig.clock.advance(1_000);
-    await advanceUntil(rig.clock, stopping, { stepMs: 1, withinMs: 1_000 });
+    await rig.until(() => stopped.state !== "pending", 1_000);
 
     expect(stopped.state).toBe("fulfilled");
     expect(running.state).toBe("fulfilled");

@@ -96,15 +96,8 @@ export class RunnerPrebuild {
 
   async #run(): Promise<void> {
     const o = this.#o;
-    if (
-      o.hostPlatform !== "darwin" ||
-      !o.platforms.includes("ios") ||
-      o.supervisor.availability().state !== "running"
-    ) {
-      return;
-    }
+    if (!this.#eligible()) return;
     const folder = `${o.home}/agent-device-runner-build`;
-    const privateSet = `${folder}/set`;
     let created = false;
     try {
       const install = await findAgentDevice(
@@ -124,21 +117,7 @@ export class RunnerPrebuild {
       await o.filesystem.mkdirp(folder, { mode: 0o700 });
       await o.filesystem.writeFileAtomic(`${folder}/config.json`, "{}");
       created = true;
-      if (await o.filesystem.exists(privateSet)) await this.#deleteThrowaway(privateSet);
-      await this.#step(
-        "simctl create",
-        "xcrun",
-        [
-          "simctl",
-          "--set",
-          privateSet,
-          "create",
-          SIMULATOR_NAME,
-          picked.deviceType,
-          picked.runtime.identifier,
-        ],
-        CREATE_TIMEOUT_MS,
-      );
+      await this.#createThrowaway(`${folder}/set`, picked);
       await this.#poll(install.realPath, folder);
     } catch (error) {
       if (!this.#stopped) {
@@ -147,8 +126,38 @@ export class RunnerPrebuild {
         );
       }
     } finally {
-      if (created) await this.#deleteThrowaway(privateSet);
+      if (created) await this.#deleteThrowaway(`${folder}/set`);
     }
+  }
+
+  #eligible(): boolean {
+    const o = this.#o;
+    return (
+      o.hostPlatform === "darwin" &&
+      o.platforms.includes("ios") &&
+      o.supervisor.availability().state === "running"
+    );
+  }
+
+  async #createThrowaway(
+    privateSet: string,
+    picked: { readonly runtime: Runtime; readonly deviceType: string },
+  ): Promise<void> {
+    if (await this.#o.filesystem.exists(privateSet)) await this.#deleteThrowaway(privateSet);
+    await this.#step(
+      "simctl create",
+      "xcrun",
+      [
+        "simctl",
+        "--set",
+        privateSet,
+        "create",
+        SIMULATOR_NAME,
+        picked.deviceType,
+        picked.runtime.identifier,
+      ],
+      CREATE_TIMEOUT_MS,
+    );
   }
 
   async #pickRuntime() {
