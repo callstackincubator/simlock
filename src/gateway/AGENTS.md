@@ -71,9 +71,9 @@ Relay:
 - **A dispatched request whose uplink drops may have granted a lease anyway.** Client sees
   `WORKER_UNREACHABLE`; the lease stands until TTL. A re-request may name it or get a second lease.
 - **A lease survives a gateway restart, but nothing renews it until the gateway is back.** Renew, release and exec fail meanwhile; past the TTL it expires.
-- **Local agents and the gateway share a worker's capacity.** `worker drain` leaves it to the owner.
+- **Local agents and the gateway share a worker's capacity.** A busy machine answers `NO_CAPACITY`. `worker drain` leaves it to the owner.
 - **`device.exec` backpressure through a gateway does not slow the worker's own process.** A slow fleet client is buffered in the gateway.
-- **A worker's future-stamped event keeps its own timestamp.** ADR 0014 §2 says to republish the worker's `timestamp`; amending it is the maintainer's call.
+- **A worker's future-stamped event keeps its own timestamp.** ADR 0014 §2 has the gateway republish the worker's `timestamp`; amending the ADR is the maintainer's call.
 - **Gateway warm hits miss some devices.** A slim-pool device that failed its slim pass reports `full`
   and counts for `full`; a default-slim worker's full device on an unslimmable runtime is no hit for a
   mode-less request; a `--mode slim` request there is no hit on a ready full device.

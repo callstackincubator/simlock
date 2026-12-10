@@ -2,6 +2,7 @@ import type { AdmissionOptions } from "./admission.js";
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
+import type { BaselineEntry } from "../contract/index.js";
 import type { GatewayDownloads, MaxPerRequester } from "../core/config/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type ProcessResult, type ProcessRunOptions } from "../ports/process/index.js";
@@ -167,10 +168,12 @@ export function connectWorker(
     readonly devices?: ReturnType<typeof deviceFixture>[];
     readonly leases?: LeaseRecord[];
     readonly queueDepth?: number;
+    readonly baselines?: BaselineEntry[];
   } = {},
 ): void {
   workers.connected(workerId, overrides.label, "0.3.0");
   workers.refresh(workerId, {
+    ...(overrides.baselines === undefined ? {} : { baselines: overrides.baselines }),
     capacity: overrides.capacity ?? statusFixture().capacity,
     catalog: catalogFixture([
       {

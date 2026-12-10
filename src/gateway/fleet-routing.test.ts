@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventBus } from "../bus/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
+import type { BaselineEntry } from "../contract/index.js";
 import { SimlockError } from "../contract/errors/index.js";
 import { QueueTimeoutError } from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
@@ -880,6 +881,9 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
     readonly allowDownload?: boolean;
     readonly noWait?: boolean;
     readonly downloads?: GatewayDownloads;
+    readonly baselines?: BaselineEntry[];
+    /** why: a plain row's own code: a physical request never reaches a runtime verdict. */
+    readonly code?: "UNKNOWN_MODEL";
     /** why: set, the request is refused with this reason and message (after `Runtime missing for <platform> <version>: `); unset, it gets a plain RUNTIME_MISSING. */
     readonly refusal?: { readonly reason: "gateway-policy" | "no-wait"; readonly message: string };
   }
@@ -895,13 +899,27 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
     { name: "no allowDownload", request: exact, allowDownload: false },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
     { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
-    { name: "a class", request: { osVersion: "16.4", platform: "ios" } },
+    { name: "a class", request: { class: "phone", osVersion: "16.4", platform: "ios" } },
     {
       name: "an image tag",
       request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },
     },
-    { name: "a baseline", request: { ...exact, baseline: "checkout" } },
-    { name: "a physical device", request: { ...exact, physical: true } },
+    {
+      name: "a baseline",
+      baselines: [
+        {
+          mode: "full",
+          model: "iPhone 17",
+          name: "checkout",
+          osVersion: "16.4",
+          platform: "ios",
+          savedAt: "2026-11-02T13:10:00Z",
+          version: 1,
+        },
+      ],
+      request: { ...exact, baseline: "checkout" },
+    },
+    { name: "a physical device", code: "UNKNOWN_MODEL", request: { ...exact, physical: true } },
     {
       name: "a version outside the allowlist",
       downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
@@ -978,7 +996,10 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
       });
       const client = new ScriptedWorkerClient();
       directory.add("wrk_a", client);
-      connectWorker(workers, "wrk_a", { modelClasses: { "iPhone 17": "phone" } });
+      connectWorker(workers, "wrk_a", {
+        ...(expected.baselines === undefined ? {} : { baselines: expected.baselines }),
+        modelClasses: { "iPhone 17": "phone" },
+      });
       connectWorker(workers, "wrk_b", { models: ["Pixel 8"], platform: "android" });
       directory.add("wrk_b", client);
 
@@ -995,6 +1016,7 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
       expect(error).toBeInstanceOf(DispatchError);
       const { refusal } = expected;
       if (refusal === undefined) {
+        expect(error).toMatchObject({ code: expected.code ?? "RUNTIME_MISSING" });
         expect((error as DispatchError).details).not.toHaveProperty("reason");
         expect((error as DispatchError).message).not.toContain("this gateway");
       } else {

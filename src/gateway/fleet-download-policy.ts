@@ -1,7 +1,7 @@
 import type { GatewayDownloads } from "../core/config/index.js";
 import { parseOsConstraint, satisfies } from "../contract/grammar/index.js";
 import { DispatchError } from "../dispatch/index.js";
-import { lineOf, type FleetWaiter } from "./queue.js";
+import type { FleetWaiter } from "./queue.js";
 import type { Rejection } from "./routing/index.js";
 
 /**
@@ -47,7 +47,8 @@ export function refuseDownload(
 
 /**
  * why: ADR 0115 §2: what never downloads on a worker never downloads through a gateway: a range, an
- * image tag, a baseline, a physical device, a request with no model or no version. An iOS version
+ * image tag, a baseline, a request with no model. A request with no version has no exact one to install, and a physical
+ * device never reaches a `RUNTIME_MISSING` verdict. An iOS version
  * installs only with a minor, because `16` matches only a runtime named exactly `16`.
  */
 function installableVersion(waiter: FleetWaiter): string | undefined {
@@ -57,9 +58,8 @@ function installableVersion(waiter: FleetWaiter): string | undefined {
 }
 
 function neverInstalls(request: FleetWaiter["request"]): boolean {
-  const named = request.model !== undefined && request.osVersion !== undefined;
   const pinned = request.imageTag !== undefined || request.baseline !== undefined;
-  return !named || pinned || lineOf(request) === "physical";
+  return request.model === undefined || pinned;
 }
 
 function exactVersion(platform: string, version: string | undefined): string | undefined {
