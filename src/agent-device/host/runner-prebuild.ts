@@ -50,6 +50,13 @@ export class RunnerPrebuild {
 
   async run(): Promise<void> {
     const o = this.#o;
+    if (
+      o.hostPlatform !== "darwin" ||
+      !o.platforms.includes("ios") ||
+      o.supervisor.availability().state !== "running"
+    ) {
+      return;
+    }
     const folder = `${o.home}/agent-device-runner-build`;
     const privateSet = `${folder}/set`;
     const listed = await o.processRunner.run("xcrun", ["simctl", "list", "-j", "runtimes"], {
