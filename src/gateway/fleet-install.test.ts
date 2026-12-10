@@ -704,9 +704,12 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
     },
   );
 
-  it("keeps a request waiting while the installing worker's catalog lacks the version, then grants it once listed, and ends it not-served when the catalog lists the version but no pair", async () => {
-    for (const listsPair of [true, false]) {
-      const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+  it("keeps a request waiting while the installing worker's catalog lacks the version, then grants it once listed, ends it not-served when the catalog lists the version but no pair, and ends it timeout when the catalog never lists it", async () => {
+    for (const listing of ["pair", "no-pair", "never"] as const) {
+      const listsPair = listing === "pair";
+      const { clock, coordinator, directory, workers } = buildFleet({
+        downloads: { policy: "workers" },
+      });
       const refusing = new ScriptedWorkerClient();
       refusing.installComponentHandler = failing(refusal);
       directory.add("wrk_a", refusing);
@@ -721,7 +724,7 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
       };
       client.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
       const outcome = coordinator
-        .request(MISSING, requestOptions({ allowDownload: true }))
+        .request(MISSING, requestOptions({ allowDownload: true, timeoutMs: 30_000 }))
         .catch((caught: unknown) => caught);
       const state = promiseState(outcome);
       await tick(100);
@@ -730,6 +733,14 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
       expect(state.state).toBe("pending");
       expect(coordinator.waitingRequests()).toEqual([expect.objectContaining({ stage: "queued" })]);
 
+      if (listing === "never") {
+        clock.advance(30_000);
+        await tick(100);
+        expect(state.state).toBe("fulfilled");
+        expect(await outcome).toBeInstanceOf(QueueTimeoutError);
+        expect(installCalls, listing).toBe(1);
+        continue;
+      }
       connectWorker(workers, "wrk_b", {
         downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
         refreshOnly: true,
