@@ -381,4 +381,36 @@ describe("RunnerPrebuild", () => {
     expect(await rig.filesystem.readFile(`${buildFolder}/config.json`)).toBe("{}");
     expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
   });
+
+  it("deletes a simulator an earlier run left in the private set before creating a new one, and keeps the build folder's state", async () => {
+    const cases = [
+      { seed: ["set/ABC/device.plist", "state/daemon.log"], staleDeleted: true },
+      { seed: ["state/daemon.log"], staleDeleted: false },
+      { seed: [], staleDeleted: false },
+    ];
+    for (const { seed, staleDeleted } of cases) {
+      const rig = await arrange([
+        simctl(["list", "-j", "runtimes"], runtimes),
+        ...(staleDeleted ? [simctl(["--set", privateSet, "delete", "all"])] : []),
+        createStep(),
+        doctor(cached),
+        simctl(["--set", privateSet, "delete", "all"]),
+      ]);
+      for (const file of seed) {
+        await rig.filesystem.mkdirp(`${buildFolder}/${file.slice(0, file.lastIndexOf("/"))}`);
+        await rig.filesystem.writeFileAtomic(`${buildFolder}/${file}`, "x");
+      }
+
+      await rig.finish();
+
+      const order = rig.calls().map((call) => (call.includes("create") ? "create" : call.at(-2)));
+      expect(order.filter((step) => step === "delete" || step === "create")).toEqual(
+        staleDeleted ? ["delete", "create", "delete"] : ["create", "delete"],
+      );
+      expect(rig.logs()).toEqual(["info agent-device: the iOS runner is already built"]);
+      expect(await rig.filesystem.exists(`${buildFolder}/state/daemon.log`)).toBe(
+        seed.includes("state/daemon.log"),
+      );
+    }
+  });
 });
