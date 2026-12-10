@@ -49,7 +49,7 @@ never enforce them only inside an individual rule or driver.
    the user's own AVD home), and never writes there. Simlock never deletes a file in the macOS asset store: it
    asks `simctl` to delete the runtime and reports what `simctl` left.
 
-   There are exactly two exceptions, and both are opt-in. The first,
+   There are exactly three exceptions; the first two are opt-in. The first,
    `doctor --purge-orphans`, may destroy a device that sits inside a *validly-marked Simlock device root*
    but has no registry record (see
    [ADR 0001](../adr/0001-simlock-owned-device-roots.md)). Root membership is a
@@ -69,7 +69,12 @@ never enforce them only inside an individual rule or driver.
    Under iOS `drivers.ios.deviceSet: "default"` there is no Simlock root: the
    second proof is a device's durable mark naming this instance, and only such
    a device is an orphan ([ADR 0048](../adr/0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)
-   §2). The same narrowness applies to it.
+   §2). The same narrowness applies to it. The third, on a macOS worker,
+   is the agent-device module's runner build at start: it may delete any
+   simulator in its private set, `<data folder>/agent-device-runner-build/set`,
+   and only there; the path is the second proof, and the set is never
+   registered, leased or reaped
+   ([ADR 0116](../adr/0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) §2).
 2. **Never touch a leased device.** No cleanup rule, reclaim, or reconcile
    action may target a device in `leased` state. The reaper filters this
    centrally; rules must not rely on their own checks. There is exactly one
