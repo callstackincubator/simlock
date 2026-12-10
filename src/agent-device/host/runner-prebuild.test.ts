@@ -92,6 +92,7 @@ const running: AgentDeviceAvailability = {
 };
 
 interface Overrides {
+  readonly baseEnvironment?: NodeJS.ProcessEnv;
   readonly availability?: AgentDeviceAvailability;
   readonly hostPlatform?: NodeJS.Platform;
   readonly platforms?: readonly AgentDevicePlatform[];
@@ -107,7 +108,10 @@ async function arrange(
   const sink = new MemoryLogSink();
   const runner = new ScriptedProcessRunner(expectations);
   const prebuild = new RunnerPrebuild({
-    baseEnvironment: { HOME: "/home/operator", PATH: "/usr/local/bin:/usr/bin" },
+    baseEnvironment: overrides.baseEnvironment ?? {
+      HOME: "/home/operator",
+      PATH: "/usr/local/bin:/usr/bin",
+    },
     clock,
     config: { command: "agent-device" },
     filesystem,
@@ -342,5 +346,39 @@ describe("RunnerPrebuild", () => {
     expect(rig.logs()).toEqual([
       "warn agent-device: could not build the iOS runner ahead of time (not built within 10 min); the first open builds it",
     ]);
+  });
+
+  it("runs the throwaway's doctor in its build folder with the base environment, no AGENT_DEVICE_* key of the operator's, and the four keys that keep the build private", async () => {
+    const rig = await arrange(
+      [
+        simctl(["list", "-j", "runtimes"], runtimes),
+        createStep(),
+        doctor(cached),
+        simctl(["--set", privateSet, "delete", "all"]),
+      ],
+      {
+        baseEnvironment: {
+          AGENT_DEVICE_CONFIG: "/operator/agent-device.json",
+          AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: "/operator/derived",
+          HOME: "/home/operator",
+          PATH: "/usr/local/bin:/usr/bin",
+        },
+      },
+    );
+
+    await rig.finish();
+
+    const options = rig.runner.calls.find(({ args }) => args.includes("doctor"))?.options;
+    expect(options?.cwd).toBe(buildFolder);
+    expect(options?.env).toEqual({
+      AGENT_DEVICE_CONFIG: `${buildFolder}/config.json`,
+      AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: "60000",
+      AGENT_DEVICE_IOS_SIMULATOR_DEVICE_SET: privateSet,
+      AGENT_DEVICE_STATE_DIR: `${buildFolder}/state`,
+      HOME: "/home/operator",
+      PATH: "/usr/local/bin:/usr/bin",
+    });
+    expect(await rig.filesystem.readFile(`${buildFolder}/config.json`)).toBe("{}");
+    expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
   });
 });
