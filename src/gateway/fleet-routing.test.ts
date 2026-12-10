@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventBus } from "../bus/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { SimlockError } from "../contract/errors/index.js";
 import { QueueTimeoutError } from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
@@ -863,21 +864,30 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
 });
 
 describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime, by the gateway's policy (ADR 0115 §2, §5)", () => {
-  const NEVER = "this gateway does not let lease requests start installs";
-  const install = "simlock --gateway component install ios 16.4 --worker wrk_a";
   const exact = { ...REQUEST, osVersion: "16.4" };
+  const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
+  const never = "this gateway does not let lease requests start installs";
+  const only = (platform: string, constraint: string) =>
+    `this gateway lets lease requests install only ${platform} ${constraint}`;
+  const install = (platform: string, version: string, worker: string) =>
+    `an operator can install it with: simlock --gateway component install ${platform} ${version} --worker ${worker}`;
 
   interface PolicyRow {
     readonly name: string;
     readonly request: Parameters<FleetLeaseCoordinator["request"]>[0];
     readonly allowDownload?: boolean;
-    readonly reason?: "gateway-policy";
+    readonly downloads?: GatewayDownloads;
+    /** why: set, the request is refused with this reason and message (after `Runtime missing for <platform> <version>: `); unset, it gets a plain RUNTIME_MISSING. */
+    readonly refusal?: { readonly reason: "gateway-policy"; readonly message: string };
   }
   const ROWS: readonly PolicyRow[] = [
     {
       name: "a request for an exact version, policy never",
       request: exact,
-      reason: "gateway-policy",
+      refusal: {
+        reason: "gateway-policy",
+        message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
+      },
     },
     { name: "no allowDownload", request: exact, allowDownload: false },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
@@ -889,12 +899,46 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
     },
     { name: "a baseline", request: { ...exact, baseline: "checkout" } },
     { name: "a physical device", request: { ...exact, physical: true } },
+    {
+      name: "a version outside the allowlist",
+      downloads: { allow: { ios: ">=17.0 <26" }, policy: "allowlist" },
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", ">=17.0 <26")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "a version inside the allowlist",
+      downloads: { allow: { ios: ">=16.0 <26" }, policy: "allowlist" },
+      request: exact,
+    },
+    {
+      name: "an allowlist with no entry for the platform",
+      downloads: { allow: { android: "34" }, policy: "allowlist" },
+      request: exact,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("ios", "none")}; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
+    {
+      name: "an Android version outside the allowlist",
+      downloads: { allow: { android: ">=34" }, policy: "allowlist" },
+      request: pixel,
+      refusal: {
+        reason: "gateway-policy",
+        message: `${only("android", ">=34")}; ${install("android", "33", "wrk_b")}`,
+      },
+    },
   ];
 
   it.each(ROWS)(
     "answers $name as the table says, and asks no worker anything",
     async ({ name: _name, request, ...expected }) => {
-      const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "never" } });
+      const { coordinator, directory, workers } = buildFleet({
+        downloads: expected.downloads ?? { policy: "never" },
+      });
       const client = new ScriptedWorkerClient();
       directory.add("wrk_a", client);
       connectWorker(workers, "wrk_a", { modelClasses: { "iPhone 17": "phone" } });
@@ -906,19 +950,16 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(DispatchError);
-      if (expected.reason === undefined) {
+      const { refusal } = expected;
+      if (refusal === undefined) {
         expect((error as DispatchError).details).not.toHaveProperty("reason");
-        expect((error as DispatchError).message).not.toContain(NEVER);
+        expect((error as DispatchError).message).not.toContain("this gateway");
       } else {
+        const version = request.osVersion;
         expect(error).toMatchObject({
           code: "RUNTIME_MISSING",
-          details: {
-            downloadable: false,
-            osVersion: "16.4",
-            platform: "ios",
-            reason: expected.reason,
-          },
-          message: `Runtime missing for ios 16.4: ${NEVER}; an operator can install it with: ${install}`,
+          details: { downloadable: false, osVersion: version, reason: refusal.reason },
+          message: `Runtime missing for ${request.platform} ${version}: ${refusal.message}`,
         });
       }
       expect(client.calls).toEqual([]);
