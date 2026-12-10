@@ -57,14 +57,19 @@ Two binding rules forbid that as written:
    `<data folder>/agent-device-runner-build/` with mode `0o700` and writes
    `.simlock-owned.json` in it with this instance's id, as ADR 0001 §2 does for a
    device root. Before any `simctl --set <set> delete all`, and before it makes the
-   throwaway, the module checks that the folder and `set` are real directories (not
-   symlinks) owned by the current user, and that the marker names this instance.
+   throwaway, the module checks that the folder, `set` and marker are real directories or
+   files (not symlinks) owned by the current user, that the folder and `set` are
+   not writable by group or other and the marker is `0o600` or tighter, and that
+   the marker names this instance.
    When any check fails, it deletes nothing, builds nothing, and logs a warning
    (safety rules 8 and 9). It never adopts an existing unmarked folder.
 5. **The throwaway's agent-device daemon is a third daemon, outside the
    supervisor.** `agent-device doctor --platform ios` against the throwaway
    starts an agent-device daemon in a private state folder, with no lease
-   environment and no policy file, so it can reach nothing but the private set.
+   environment and no policy file. Its iOS device set is the private set, so no
+   lease's simulator is visible to it; it is not given an Android device set, so
+   its adb server stays at the host default, and the worker asks it for the iOS
+   throwaway only.
    The supervisor of ADR 0023 §3 and ADR 0043 §1 never starts, watches, restarts
    or reaps it, and no lease can reach it. It exits by itself after
    `AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=60000` with no request, and Simlock never
