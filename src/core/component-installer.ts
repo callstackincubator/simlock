@@ -184,9 +184,11 @@ export class ComponentInstaller {
       return Promise.reject(error);
     }
     if (request.model === undefined) return this.#admit(request);
-    return this.#modelCanRun(driver, request, request.model).then(
-      (outcome) => outcome ?? this.#admit(request),
-    );
+    return this.#modelCanRun(driver, request, request.model).then((outcome) => {
+      // why: the check awaited a driver call, and `close()` may have run meanwhile: nothing starts after it.
+      if (this.#closed) throw new ComponentInstallerClosedError();
+      return outcome ?? this.#admit(request);
+    });
   }
 
   /**

@@ -388,4 +388,27 @@ describe("ComponentInstaller", () => {
       ComponentInstallerClosedError,
     );
   });
+
+  it("refuses a call whose model check was still running when the daemon stopped, installing nothing", async () => {
+    const harness = await createHarness({
+      drivers: (clock) => [
+        new FakeDriver({
+          availableOsVersions: ["26.5"],
+          clock,
+          knownModels: ["iPhone 17"],
+          latencyMs: { resolveSpec: 10 },
+          platform: "ios",
+        }),
+      ],
+    });
+    const call = track(harness.installer.install(ios("27.0", { model: "iPhone 17" })));
+    await flush();
+
+    await harness.installer.close();
+    harness.clock.advance(10);
+    await flush();
+
+    expect(call.error()).toBeInstanceOf(ComponentInstallerClosedError);
+    expect(installs(harness.ios)).toEqual([]);
+  });
 });
