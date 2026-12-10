@@ -471,14 +471,14 @@ describe("RunnerPrebuild", () => {
     ]);
     const running = promiseState(rig.prebuild.run());
     await rig.until(() => rig.calls().length >= 3, 1_000);
+    const stoppedAt = rig.clock.now();
     const stopped = promiseState(rig.prebuild.stop());
 
     await rig.until(() => rig.calls().length >= 4, 1_000);
-    rig.clock.advance(19_000);
-    await Promise.resolve();
+    await rig.until(() => rig.clock.now() >= stoppedAt + 19_000, 19_500);
     expect(stopped.state).toBe("pending");
-    rig.clock.advance(1_000);
-    await rig.until(() => stopped.state !== "pending", 1_000);
+    await rig.until(() => stopped.state !== "pending", 1_500);
+    expect(rig.clock.now() - stoppedAt).toBeLessThanOrEqual(20_100);
 
     expect(stopped.state).toBe("fulfilled");
     expect(running.state).toBe("fulfilled");
