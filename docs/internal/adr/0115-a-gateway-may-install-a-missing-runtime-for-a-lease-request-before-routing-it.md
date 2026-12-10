@@ -65,6 +65,12 @@ sequenceDiagram
   end
 ```
 
+The install names the model the request asked for. The worker checks
+that the model can run that version, as its own lease does, before it
+downloads anything: the gateway's catalog lists installed pairs only, not
+each model's range, so only the worker can refuse an out-of-range version
+before paying for the download. Such a refusal ends the request at once.
+
 The gateway still forwards `allowDownload: false` and `noWait: true` on
 every `lease.request`: a worker never downloads for a gateway's lease
 request, and no gateway request waits in a worker.
@@ -124,7 +130,7 @@ message names the exact version an operator would install.
   memory like the rest of the request: a gateway restart loses it, and the
   worker's install carries on (ADR 0010 §3).
 - One more protocol step: `component.install` gains an uplink-only
-  requester field, and `RUNTIME_MISSING`'s details gain a reason.
+  requester field and an optional model, and `RUNTIME_MISSING`'s details gain a reason.
 - The gateway reads a worker's free disk for the first time; a view
   without it ranks last.
 
