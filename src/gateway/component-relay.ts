@@ -33,6 +33,9 @@ type RelayInput = z.infer<RelayOperation["input"]>;
 type RelayOutput = z.infer<RelayOperation["output"]>;
 type WorkerInstallResult = RelayOutput["results"][number];
 
+/** why: ADR 0115 §4: a lease-started install names the requester and the model; the operator's call names neither. */
+export type RelayCall = RelayInput & { readonly requesterId?: string; readonly model?: string };
+
 const resultSchema = OPERATIONS["worker.install-component"].output.shape.results.element;
 
 /**
@@ -62,7 +65,7 @@ interface Target {
 
 export async function relayComponentInstall(
   options: ComponentRelayOptions,
-  input: RelayInput,
+  input: RelayCall,
   hooks: ComponentRelayHooks = {},
 ): Promise<RelayOutput> {
   const { targets, skipped } = resolveTargets(options, input.workers);
@@ -142,7 +145,7 @@ function askable(directory: WorkerDirectory, view: WorkerView): Target | string 
 async function askWorker(
   clock: Clock,
   target: Target,
-  input: RelayInput,
+  input: RelayCall,
   hooks: ComponentRelayHooks,
 ): Promise<WorkerInstallResult> {
   const settled = await new Promise<WorkerInstallResult>((resolve) => {
@@ -166,7 +169,12 @@ async function askWorker(
     // way the call ends goes through `finish`.
     const call = (async () =>
       target.client.installComponent(
-        { platform: input.platform, version: input.version },
+        {
+          platform: input.platform,
+          version: input.version,
+          ...(input.requesterId === undefined ? {} : { requesterId: input.requesterId }),
+          ...(input.model === undefined ? {} : { model: input.model }),
+        },
         {
           onProgress: (progress) => {
             if (!done) onProgress?.(progress, target.view.id);
