@@ -1,0 +1,142 @@
+# 0115. A gateway may install a missing runtime for a lease request before routing it
+
+- **Status:** Proposed
+- **Date:** 2026-12-10
+- **Issue:** #2262 (request #2072). Shapes, messages, limits and state are in the feature's design tables, not here.
+- **Supersedes:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §7's "A gateway has no download policy of its own" and "A gateway never asks for a download".
+- **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §3 ("The gateway sends `allowDownload: false` to every worker" stays true, but a request no longer fails for a runtime the gateway may install) and its Consequence that `--allow-download` does nothing through a gateway.
+- **Depends on:** ADR 0009 (routing and `assess`), ADR 0010 (one installer, consent, `worker.install-component`), ADR 0015 (the OS grammar), ADR 0021 (a dispatch is a probe).
+
+## Context
+
+Through a gateway, a lease can only get an OS version some worker has
+already installed. The gateway drops `allowDownload`, `assess` answers
+`RUNTIME_MISSING` with `downloadable: false` from the workers' installed
+lists, and the only way to install is the admin-only
+`worker.install-component`. Agents usually run when no operator is around,
+and nobody can install every runtime on every worker ahead of time (about
+8 GiB per runtime per worker).
+
+A worker already installs on a lease request: its resolver calls the one
+installer when the spec is missing, downloadable and `allowDownload` is
+set. Forwarding `allowDownload: true` to a worker would reuse that, but the
+worker would hold the request while it downloads, against the rule that no
+gateway request waits in a worker. A device freed during the download
+could go to another request, and a request granted before the download
+would have to be voided when it fails. That makes leasing harder on both
+ends.
+
+## Decision
+
+### 1. The gateway installs first, then routes an ordinary request
+
+When `assess` would reject a request as `RUNTIME_MISSING`, the gateway
+asks its own policy (§2). If the policy allows it, the gateway does not
+reject the request. It picks one worker (§3), asks it to install that exact
+component with the worker's own `component.install` over the uplink, the
+call `worker.install-component` already makes, and keeps the request in
+its own queue meanwhile. The caller sees the `downloading` stage.
+
+When the install ends with the component installed, the request is an
+ordinary queued request: routing reads the refreshed view and picks a
+worker as for any other. Nothing is reserved while the install runs, so
+nothing is lost or voided: if another request takes that worker's capacity
+meanwhile, this one waits in the gateway queue as any waiting request does.
+When the install fails or is refused, the request ends with
+`RUNTIME_MISSING`.
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant G as Gateway
+  participant W as Worker
+  A->>G: lease.request (exact version, allowDownload)
+  G->>G: assess: RUNTIME_MISSING; policy and limit allow
+  G->>W: component.install (for the agent's requester)
+  Note over A,G: request queued in the gateway, stage downloading
+  alt installed
+    W-->>G: installed; view refreshed
+    G->>W: lease.request (allowDownload false, noWait), as today
+    W-->>G: grant
+    G-->>A: lease
+  else failed or refused
+    W-->>G: failed
+    G-->>A: RUNTIME_MISSING
+  end
+```
+
+The gateway still forwards `allowDownload: false` and `noWait: true` on
+every `lease.request`: a worker never downloads for a gateway's lease
+request, and no gateway request waits in a worker.
+
+### 2. The gateway's policy narrows the workers' own
+
+The gateway gets a download policy for lease requests, off by default. It
+can only narrow what each worker allows, never widen it. A worker's
+`downloads.policy: "never"` stays absolute (ADR 0010 §4): the worker
+refuses the install, as it refuses an operator's. The policy says:
+never; only versions inside an operator's OS constraint per platform,
+written in the one OS grammar (ADR 0015 §2); or whatever the workers allow.
+
+What never downloads on a worker never downloads through a gateway either:
+a version range, an image tag, a baseline, and a request with no version.
+
+### 3. One worker per request, and a limit per requester
+
+A request installs on one worker: of the workers that could serve the
+model once the component is there, the one with the most free disk, as its
+view reports. A worker that is already installing that component is
+picked first, so two requests for one version share one download. A worker
+that refuses or fails is not asked again for that request.
+
+Each requester has a bounded number of lease-started installs running at
+once. A request over the limit is refused, not queued.
+
+### 4. The requester is recorded on the worker
+
+The worker's `component.install` takes the requester id from its
+gateway's uplink, as `lease.request` takes `owner`, and from no other
+session. The worker's `component.*` events name that requester, so an
+operator can see who caused which download.
+
+### 5. A refusal keeps its code
+
+A refused request still ends with `RUNTIME_MISSING` and `downloadable:
+false`, so clients that handle it keep working. A reason tells the
+gateway's policy, the requester limit and a failed install apart, and the
+message names the exact version an operator would install.
+
+## Consequences
+
+- `--allow-download` means "install if needed" through a gateway too,
+  within the gateway's policy. The docs that say it does nothing through a
+  gateway change with the feature.
+- `worker.install-component` stays admin-only and unchanged.
+- The gateway's fleet request gains a step before routing. It lives in
+  memory like the rest of the request: a gateway restart loses it, and the
+  worker's install carries on (ADR 0010 §3).
+- One more protocol step: `component.install` gains an uplink-only
+  requester field, and `RUNTIME_MISSING`'s details gain a reason.
+- The gateway reads a worker's free disk for the first time; a view
+  without it ranks last.
+
+## Alternatives considered
+
+- **Forward `allowDownload: true` to the picked worker.** Reuses the
+  worker's own lease download, but the request waits inside the worker, a
+  freed device can go to another request meanwhile, and a failed download
+  must void a request the gateway already counted as dispatched. Rejected
+  by the maintainer as too much change to leasing.
+- **Grant the lease first, install during the lease, void it on failure.**
+  Rejected for the same reason: a lease that exists before its device can.
+- **An agent-role `worker.install-component`.** No change to the queue,
+  but the agent makes two calls and `--allow-download` keeps doing nothing
+  through a gateway. Rejected.
+- **Keep ADR 0010 §7 and fix only the docs.** Leaves agents unable to test
+  a version nobody planned for. Rejected.
+- **A new error code for a refused install.** Easier to tell apart, but
+  every client that handles `RUNTIME_MISSING` would need a change.
+  Rejected.
+- **A fleet-wide cap on lease-started installs.** Not chosen: the one
+  worker per request and the per-requester limit bound it, and each
+  worker's installer runs one download per platform at a time.
