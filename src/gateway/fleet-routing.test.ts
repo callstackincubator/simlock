@@ -861,3 +861,67 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
     });
   });
 });
+
+describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime, by the gateway's policy (ADR 0115 §2, §5)", () => {
+  const NEVER = "this gateway does not let lease requests start installs";
+  const install = "simlock --gateway component install ios 16.4 --worker wrk_a";
+  const exact = { ...REQUEST, osVersion: "16.4" };
+
+  interface PolicyRow {
+    readonly name: string;
+    readonly request: Parameters<FleetLeaseCoordinator["request"]>[0];
+    readonly allowDownload?: boolean;
+    readonly reason?: "gateway-policy";
+  }
+  const ROWS: readonly PolicyRow[] = [
+    {
+      name: "a request for an exact version, policy never",
+      request: exact,
+      reason: "gateway-policy",
+    },
+    { name: "no allowDownload", request: exact, allowDownload: false },
+    { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
+    { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
+    { name: "a class", request: { osVersion: "16.4", platform: "ios" } },
+    {
+      name: "an image tag",
+      request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },
+    },
+    { name: "a baseline", request: { ...exact, baseline: "checkout" } },
+    { name: "a physical device", request: { ...exact, physical: true } },
+  ];
+
+  it.each(ROWS)(
+    "answers $name as the table says, and asks no worker anything",
+    async ({ name: _name, request, ...expected }) => {
+      const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "never" } });
+      const client = new ScriptedWorkerClient();
+      directory.add("wrk_a", client);
+      connectWorker(workers, "wrk_a", { modelClasses: { "iPhone 17": "phone" } });
+      connectWorker(workers, "wrk_b", { models: ["Pixel 8"], platform: "android" });
+      directory.add("wrk_b", client);
+
+      const error = await coordinator
+        .request(request, requestOptions({ allowDownload: expected.allowDownload ?? true }))
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(DispatchError);
+      if (expected.reason === undefined) {
+        expect((error as DispatchError).details).not.toHaveProperty("reason");
+        expect((error as DispatchError).message).not.toContain(NEVER);
+      } else {
+        expect(error).toMatchObject({
+          code: "RUNTIME_MISSING",
+          details: {
+            downloadable: false,
+            osVersion: "16.4",
+            platform: "ios",
+            reason: expected.reason,
+          },
+          message: `Runtime missing for ios 16.4: ${NEVER}; an operator can install it with: ${install}`,
+        });
+      }
+      expect(client.calls).toEqual([]);
+    },
+  );
+});

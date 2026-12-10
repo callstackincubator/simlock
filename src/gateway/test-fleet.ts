@@ -2,7 +2,7 @@ import type { AdmissionOptions } from "./admission.js";
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { EventBus } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
-import type { MaxPerRequester } from "../core/config/index.js";
+import type { GatewayDownloads, MaxPerRequester } from "../core/config/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type ProcessResult, type ProcessRunOptions } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
@@ -106,6 +106,7 @@ export class RecordingLogger implements Logger {
 export function buildFleet(
   overrides: {
     readonly admission?: AdmissionOptions;
+    readonly downloads?: GatewayDownloads;
     readonly execTimeoutMs?: number;
     readonly leaseRequestTimeoutMs?: number;
     readonly logger?: Logger;
@@ -125,6 +126,7 @@ export function buildFleet(
   const leaseIndex = new FleetLeaseIndex(GATEWAY_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     ...(overrides.admission === undefined ? {} : { admission: overrides.admission }),
+    ...(overrides.downloads === undefined ? {} : { downloads: overrides.downloads }),
     clock,
     endedLeaseIds: new MemoryEndedLeaseIds({ clock: clock, retentionMs: 86_400_000 }),
     directory,
@@ -159,6 +161,7 @@ export function connectWorker(
   overrides: {
     readonly label?: string;
     readonly models?: readonly string[];
+    readonly modelClasses?: Readonly<Record<string, "phone" | "tablet" | "watch" | "tv">>;
     readonly platform?: "ios" | "android";
     readonly capacity?: ReturnType<typeof statusFixture>["capacity"];
     readonly devices?: ReturnType<typeof deviceFixture>[];
@@ -172,6 +175,7 @@ export function connectWorker(
     catalog: catalogFixture([
       {
         models: [...(overrides.models ?? ["iPhone 17"])],
+        ...(overrides.modelClasses === undefined ? {} : { modelClasses: overrides.modelClasses }),
         platform: overrides.platform ?? "ios",
         runtimes: ["26.0"],
       },
