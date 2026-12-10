@@ -148,7 +148,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--no-wait` | Fail with `NO_CAPACITY` (exit 11) instead of waiting in the queue. | Off |
 | `--detach` | Print the grant and exit. Nothing renews or releases the lease after that. | Off |
 | `--ttl <duration>` | How long the lease lives without a renew. More than `lease.maxTtlMs` (4h by default) is a `BAD_REQUEST`. | `lease.defaultTtlMs` (15m by default) |
-| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Through a gateway, a request for an exact version no worker has installed is refused with `RUNTIME_MISSING` and a reason, unless `gateway.downloads` allows it; a gateway never asks a worker to download for a lease. | Off |
+| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Through a gateway, a request for an exact version no worker has installed is refused with `RUNTIME_MISSING` and a reason, unless `gateway.downloads` allows it; then the gateway asks one worker to install it, prints the `downloading` progress of that install, then routes the request when it ends; if no worker has room yet, it prints `queued` with its position. `--no-wait` is refused with `no-wait`. | Off |
 | `--export-env` | Print the lease's environment as shell `export` lines in place of the JSON grant, for `eval "$(...)"`. | Off |
 | `--bind-pid <pid>` | Release the lease when this process exits, in place of the command's parent. Positive integer. Ignored with `--detach`. | The parent process |
 

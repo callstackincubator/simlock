@@ -119,8 +119,8 @@ export class FleetQueue {
     return this.#queue.positionOf(waiter as never);
   }
 
-  enqueue(waiter: FleetWaiter): boolean {
-    return this.#queue.enqueue(waiter as never);
+  enqueue(waiter: FleetWaiter, options?: { readonly announce?: boolean }): boolean {
+    return this.#queue.enqueue(waiter as never, undefined, options);
   }
 
   markProcessing(waiter: FleetWaiter): boolean {

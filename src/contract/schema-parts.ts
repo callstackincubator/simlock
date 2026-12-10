@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+/** why: the longest model name, alias or class default a catalog lists, and so the longest `model` a `component.install` may name. */
+export const CATALOG_NAME_MAX = 256;
+
 export const deviceModeSchema = z.enum(["slim", "full"]);
 
 const CAPABILITY_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;

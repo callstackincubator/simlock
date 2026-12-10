@@ -45,7 +45,10 @@ import type { RoutingPolicy } from "./routing.js";
 export type { FleetRequestOptions } from "./fleet-admission.js";
 
 // why: the gateway adds this to the leasing module's entry; the contract's schema is its wire shape.
-export type FleetWaitingRequest = WaitingRequest & { readonly workers?: WorkerEntry[] };
+export type FleetWaitingRequest = WaitingRequest & {
+  readonly workers?: WorkerEntry[];
+  readonly workerId?: string;
+};
 
 export interface FleetLeaseCoordinatorOptions {
   readonly clock: Clock;
@@ -182,6 +185,11 @@ export class FleetLeaseCoordinator {
     const queued = new Map(this.#queue.list().map((waiter) => [waiter.id, waiter]));
     return this.requests.waiting(this.#queue.places()).map((entry) => {
       const waiter = queued.get(entry.id);
+      const installing = waiter === undefined ? undefined : this.#dispatch.installingWorker(waiter);
+      if (installing !== undefined) {
+        const { queuePosition: _position, reason: _reason, ...rest } = entry;
+        return { ...rest, stage: "installing", workerId: installing };
+      }
       const workers = waiter === undefined ? undefined : this.#dispatch.workerReasons(waiter);
       return entry.stage === "queued" && workers !== undefined
         ? { ...entry, workers: [...workers] }

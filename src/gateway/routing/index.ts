@@ -6,7 +6,7 @@ export {
   runStages,
   type WorkerReason,
 } from "./pipeline.js";
-export { matchRequest } from "./request-match.js";
+export { hasPlatform, listsModel, matchRequest, servesMode } from "./request-match.js";
 export { type Assessment, assess, type Rejection } from "./serviceability.js";
 export { canServe } from "./stages/can-serve.js";
 export { freeCapacity } from "./stages/free-capacity.js";

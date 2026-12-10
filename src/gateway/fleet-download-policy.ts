@@ -1,4 +1,5 @@
 import type { GatewayDownloads } from "../core/config/index.js";
+import type { Platform } from "../contract/index.js";
 import { parseOsConstraint, satisfies } from "../contract/grammar/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { FleetWaiter } from "./queue.js";
@@ -19,8 +20,7 @@ export function refuseDownload(
   if (osVersion === undefined) return undefined;
   const platform = waiter.request.platform;
   const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
-  const allowed =
-    downloads.policy === "workers" || (constraint !== undefined && allows(constraint, osVersion));
+  const allowed = policyAllows(downloads, platform, osVersion);
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
   const missing = `Runtime missing for ${platform} ${osVersion}`;
   if (allowed) {
@@ -43,6 +43,25 @@ export function refuseDownload(
     `${missing}: ${policy}; an operator can install it with: ${command}`,
     details("gateway-policy"),
   );
+}
+
+/**
+ * why: ADR 0115 §1: the exact version the gateway installs for this request before routing it, or
+ * `undefined` when it installs none: the request never installs, the policy refuses it, or it may not wait.
+ */
+export function installVersion(
+  waiter: FleetWaiter,
+  downloads: GatewayDownloads,
+): string | undefined {
+  const osVersion = installableVersion(waiter);
+  if (osVersion === undefined || waiter.options.noWait === true) return undefined;
+  return policyAllows(downloads, waiter.request.platform, osVersion) ? osVersion : undefined;
+}
+
+function policyAllows(downloads: GatewayDownloads, platform: Platform, osVersion: string): boolean {
+  if (downloads.policy === "workers") return true;
+  const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
+  return constraint !== undefined && allows(constraint, osVersion);
 }
 
 /**

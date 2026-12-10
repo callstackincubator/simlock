@@ -66,6 +66,10 @@ class FakeDirectory implements WorkerDirectory {
   readonly failingRefresh = new Set<string>();
   /** why: a worker id in here holds its view read open until the test resolves it, as a slow real read does. */
   readonly refreshGates = new Map<string, Promise<void>>();
+  /** why: a test sets this to change a view as a production refresh does when the worker's state changed, e.g. a runtime the install added. */
+  onRefresh:
+    | ((workerId: string, options?: { readonly includeCatalog?: boolean }) => void)
+    | undefined;
 
   add(workerId: string, client: ScriptedWorkerClient): void {
     this.clients.set(workerId, client);
@@ -84,6 +88,7 @@ class FakeDirectory implements WorkerDirectory {
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);
         await this.refreshGates.get(workerId);
         if (this.failingRefresh.has(workerId)) throw new Error("refresh failed");
+        this.onRefresh?.(workerId, options);
       },
       workerId,
     };
@@ -169,9 +174,21 @@ export function connectWorker(
     readonly leases?: LeaseRecord[];
     readonly queueDepth?: number;
     readonly baselines?: BaselineEntry[];
+    /** why: the OS versions the catalog lists; default `["26.0"]`. */
+    readonly runtimes?: readonly string[];
+    /** why: set, the view is read again as a refresh does, with no new connection in between. */
+    readonly refreshOnly?: boolean;
+    /** why: the iOS modes the catalog says this worker serves; unset, both. */
+    readonly modes?: readonly ("slim" | "full")[];
+    /** why: the free disk the view reports; unset, the view reports no reading. */
+    readonly freeDiskBytes?: number;
+    /** why: the runtimes each model pairs with, when they differ from every listed runtime. */
+    readonly modelRuntimes?: Readonly<Record<string, string[]>>;
+    /** why: what `downloads.timeoutMs` the view reports; unset, the view reports none, as a worker not yet read. */
+    readonly downloadsTimeoutMs?: number;
   } = {},
 ): void {
-  workers.connected(workerId, overrides.label, "0.3.0");
+  if (overrides.refreshOnly !== true) workers.connected(workerId, overrides.label, "0.3.0");
   workers.refresh(workerId, {
     ...(overrides.baselines === undefined ? {} : { baselines: overrides.baselines }),
     capacity: overrides.capacity ?? statusFixture().capacity,
@@ -179,14 +196,31 @@ export function connectWorker(
       {
         models: [...(overrides.models ?? ["iPhone 17"])],
         ...(overrides.modelClasses === undefined ? {} : { modelClasses: overrides.modelClasses }),
+        ...(overrides.modelRuntimes === undefined
+          ? {}
+          : { modelRuntimes: overrides.modelRuntimes }),
+        ...(overrides.modes === undefined ? {} : { modes: [...overrides.modes] }),
         platform: overrides.platform ?? "ios",
-        runtimes: ["26.0"],
+        runtimes: [...(overrides.runtimes ?? ["26.0"])],
       },
     ]).platforms,
     devices: overrides.devices ?? [],
-    downloads: { policy: "on-request" },
+    downloads: {
+      policy: "on-request",
+      ...(overrides.downloadsTimeoutMs === undefined
+        ? {}
+        : { timeoutMs: overrides.downloadsTimeoutMs }),
+    },
     health: "running",
     leases: overrides.leases ?? [],
+    ...(overrides.freeDiskBytes === undefined
+      ? {}
+      : {
+          load: {
+            disk: { freeBytes: overrides.freeDiskBytes, totalBytes: 1_000_000_000_000 },
+            readAt: 1_000,
+          },
+        }),
     queueDepth: overrides.queueDepth ?? 0,
   });
 }

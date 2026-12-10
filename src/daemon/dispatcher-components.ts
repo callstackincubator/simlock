@@ -105,6 +105,7 @@ export class ComponentHandlers {
   };
 
   readonly componentInstall: Handler<"component.install"> = async (input, session) => {
+    assertRequesterAllowed(input.requesterId, session);
     if (!effectiveAllowDownload(this.options.config.downloads.policy, true)) {
       throw new DispatchError(
         "DOWNLOADS_DISABLED",
@@ -117,7 +118,8 @@ export class ComponentHandlers {
     const result = await this.options.components.install({
       component: input.version,
       platform: input.platform,
-      requesterId: session.principal,
+      requesterId: input.requesterId ?? session.principal,
+      ...(input.model === undefined ? {} : { model: input.model }),
       ...(onComponentProgress === undefined
         ? {}
         : { onProgress: (progress) => onComponentProgress(toWireProgress(progress)) }),
@@ -173,4 +175,17 @@ function toWireProgress(progress: ComponentInstallerProgress): ComponentProgress
   if (progress.percent === undefined) return { stage: "downloading" };
   const fraction = Math.round(progress.percent * 10) / 1000;
   return { fraction: progress.percent < 100 ? Math.min(fraction, 0.999) : 1, stage: "downloading" };
+}
+
+// why: ADR 0115 §4: the requester is read from the gateway's uplink, never from role: HTTP's `operator` token is `admin` too, so a role check would let any operator name someone else's requester.
+function assertRequesterAllowed(
+  requesterId: string | undefined,
+  session: { isGatewayUplink?: boolean },
+): void {
+  if (requesterId !== undefined && session.isGatewayUplink !== true) {
+    throw new DispatchError(
+      "FORBIDDEN",
+      "Only the gateway's own uplink session may set component.install's `requesterId` field",
+    );
+  }
 }
