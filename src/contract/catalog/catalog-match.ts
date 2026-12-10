@@ -1,8 +1,5 @@
 import type { DeviceClass } from "../device-schemas.js";
 
-/** why: the longest model name, alias or class default a catalog lists, and so the longest `model` a `component.install` may name. */
-export const CATALOG_NAME_MAX = 256;
-
 interface CatalogNames {
   readonly models: readonly string[];
   readonly modelAliases: Readonly<Record<string, readonly string[]>>;

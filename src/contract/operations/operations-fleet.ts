@@ -2,10 +2,9 @@ import { z } from "zod";
 import { defineOperation } from "../operation-definition.js";
 import { daemonUpdate } from "./operations-admin.js";
 import { componentVersionSchema, leaseIdSchema } from "../operations-lease-request.js";
-import { CATALOG_NAME_MAX } from "../catalog/index.js";
 import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "../relay/index.js";
 import { ROLES } from "../roles.js";
-import { deviceTagsSchema } from "../schema-parts.js";
+import { CATALOG_NAME_MAX, deviceTagsSchema } from "../schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,

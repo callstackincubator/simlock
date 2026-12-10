@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { CATALOG_NAME_MAX } from "./catalog/index.js";
 import {
   baselineEntrySchema,
   baselineNameSchema,
@@ -11,7 +10,12 @@ import {
   statusDeviceSchema,
 } from "./device-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
-import { capabilityNameSchema, CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
+import {
+  capabilityNameSchema,
+  CATALOG_NAME_MAX,
+  CONTROL_CHARACTERS,
+  deviceModeSchema,
+} from "./schema-parts.js";
 
 const runningCapacityEntrySchema = z.object({
   running: z.number(),
