@@ -204,6 +204,7 @@ describe("RunnerPrebuild", () => {
         ["list", "-j", "runtimes"],
         runtimeList([
           { version: "17.5" },
+          { version: "9.3" },
           { version: "18.0" },
           { isAvailable: false, version: "26.0" },
           { platform: "watchOS", version: "27.0" },
@@ -255,6 +256,7 @@ describe("RunnerPrebuild", () => {
       readonly steps: readonly ScriptedProcessExpectation[];
       readonly logs: readonly string[];
       readonly created: boolean;
+      readonly after?: number;
     }[] = [
       {
         created: false,
@@ -266,13 +268,19 @@ describe("RunnerPrebuild", () => {
         logs: [warn("simctl list failed")],
         steps: [simctl(["list", "-j", "runtimes"], "not json")],
       },
-      { created: false, logs: [warn("simctl list failed")], steps: [hangs(list)] },
+      {
+        after: 30_000,
+        created: false,
+        logs: [warn("simctl list failed")],
+        steps: [hangs(list)],
+      },
       {
         created: true,
         logs: [warn("simctl create exited with code 1")],
         steps: [list, { ...createStep(), result: { code: 1, stderr: "", stdout: "" } }, deleteStep],
       },
       {
+        after: 60_000,
         created: true,
         logs: [warn("simctl create timed out after 60 s")],
         steps: [list, hangs(createStep()), deleteStep],
@@ -298,11 +306,13 @@ describe("RunnerPrebuild", () => {
         ],
       },
       {
+        after: 60_000,
         created: true,
         logs: [warn("doctor timed out after 60 s")],
         steps: [list, createStep(), hangs(doctor(cached)), deleteStep],
       },
       {
+        after: 5_000,
         created: true,
         logs: [
           "info agent-device: built the iOS runner in 5 s",
@@ -317,11 +327,14 @@ describe("RunnerPrebuild", () => {
         ],
       },
     ];
-    for (const { created, logs, steps } of cases) {
+    for (const { after = 0, created, logs, steps } of cases) {
       const rig = await arrange(steps);
+      const begun = rig.clock.now();
 
       await rig.finish();
 
+      expect(rig.clock.now() - begun).toBeGreaterThanOrEqual(after);
+      expect(rig.clock.now() - begun).toBeLessThan(after + 1_000);
       expect(rig.logs()).toEqual(logs);
       expect(rig.calls().at(-1)?.includes("delete")).toBe(created);
     }

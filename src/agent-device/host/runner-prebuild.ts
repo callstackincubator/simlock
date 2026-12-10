@@ -72,7 +72,6 @@ export class RunnerPrebuild {
   readonly #stopSignal = new AbortController();
 
   async run(): Promise<void> {
-    if (this.#stopped) return;
     this.#running = this.#run();
     await this.#running;
   }
@@ -207,7 +206,6 @@ export class RunnerPrebuild {
       }
       if (elapsed >= BUILD_LIMIT_MS) throw new Error("not built within 10 min");
       await this.#sleep(POLL_MS);
-      if (this.#stopped) return;
     }
   }
 
