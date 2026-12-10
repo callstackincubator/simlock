@@ -158,29 +158,33 @@ export class RunnerPrebuild {
 
   /** why: ADR 0116 §4: before anything is deleted or made in the private set, the folder and the set are real directories of this user and the marker names this instance. */
   async #verify(folder: string): Promise<void> {
-    const { filesystem, instanceId, uid } = this.#o;
-    for (const [path, label] of [
-      [folder, "the build folder"],
-      [`${folder}/set`, "the build folder's simulator set"],
-    ] as const) {
-      const details = await this.#detailsOf(path);
-      if (details === undefined) {
-        if (path === folder) throw new Error(`${label} is missing`);
-        continue;
-      }
-      if (details.kind !== "directory") throw new Error(`${label} is not a real directory`);
-      if (uid !== undefined && details.uid !== uid) throw new Error(`${label} is not this user's`);
+    await this.#requireOwnDirectory(folder, "the build folder", true);
+    await this.#requireOwnDirectory(`${folder}/set`, "the build folder's simulator set", false);
+    await this.#requireMarker(`${folder}/${MARKER_FILE}`);
+  }
+
+  async #requireOwnDirectory(path: string, label: string, mustExist: boolean): Promise<void> {
+    const details = await this.#detailsOf(path);
+    if (details === undefined) {
+      if (mustExist) throw new Error(`${label} is missing`);
+      return;
     }
-    const markerPath = `${folder}/${MARKER_FILE}`;
+    if (details.kind !== "directory") throw new Error(`${label} is not a real directory`);
+    if (this.#o.uid !== undefined && details.uid !== this.#o.uid) {
+      throw new Error(`${label} is not this user's`);
+    }
+  }
+
+  async #requireMarker(path: string): Promise<void> {
     let named: unknown;
     try {
-      if ((await this.#detailsOf(markerPath))?.kind !== "file") throw new Error("not a file");
-      named = (JSON.parse(await filesystem.readFile(markerPath)) as { instanceId?: unknown })
+      if ((await this.#detailsOf(path))?.kind !== "file") throw new Error("not a file");
+      named = (JSON.parse(await this.#o.filesystem.readFile(path)) as { instanceId?: unknown })
         .instanceId;
     } catch {
       throw new Error(`the build folder has no usable ${MARKER_FILE} marker`);
     }
-    if (named !== instanceId) {
+    if (named !== this.#o.instanceId) {
       throw new Error("the build folder belongs to another Simlock instance");
     }
   }
