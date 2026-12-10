@@ -195,11 +195,13 @@ export function createWorkerWith(
         filesystem: ctx.filesystem,
         home: ctx.dataDirectory,
         hostPlatform: ctx.hostPlatform,
+        instanceId: ctx.instanceId,
         logger: ctx.logger,
         nodePath: ctx.nodePath,
         platforms: ctx.platforms,
         processRunner: ctx.processRunner,
         supervisor,
+        uid: process.getuid?.(),
       });
     const phoneSupervisor = supervise("phones");
     const parts = createAgentDeviceEdgeParts(

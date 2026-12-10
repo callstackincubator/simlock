@@ -14,6 +14,10 @@ import {
 
 const buildFolder = `${home}/agent-device-runner-build`;
 const privateSet = `${buildFolder}/set`;
+const instanceId = "instance-1";
+const uid = process.getuid?.() ?? 0;
+const marker = (id: string) =>
+  JSON.stringify({ instanceId: id, owner: "simlock", schemaVersion: 1 });
 
 interface RuntimeSpec {
   readonly isAvailable?: boolean;
@@ -115,11 +119,13 @@ async function arrange(
     filesystem,
     home,
     hostPlatform: overrides.hostPlatform ?? "darwin",
+    instanceId,
     logger: new JsonLinesLogger({ clock, level: "debug", sink: harness.sink }),
     nodePath,
     platforms: overrides.platforms ?? ["ios", "android"],
     processRunner: runner,
     supervisor: { availability: () => overrides.availability ?? running },
+    uid,
   });
   const until = (done: () => boolean, withinMs = 11 * 60_000) =>
     advanceUntil(harness, done, withinMs);
@@ -395,8 +401,11 @@ describe("RunnerPrebuild", () => {
 
   it("deletes a simulator an earlier run left in the private set before creating a new one, and keeps the build folder's state", async () => {
     const cases = [
-      { seed: ["set/ABC/device.plist", "state/daemon.log"], staleDeleted: true },
-      { seed: ["state/daemon.log"], staleDeleted: false },
+      {
+        seed: [".simlock-owned.json", "set/ABC/device.plist", "state/daemon.log"],
+        staleDeleted: true,
+      },
+      { seed: [".simlock-owned.json", "state/daemon.log"], staleDeleted: false },
       { seed: [], staleDeleted: false },
     ];
     for (const { seed, staleDeleted } of cases) {
@@ -409,7 +418,10 @@ describe("RunnerPrebuild", () => {
       ]);
       for (const file of seed) {
         await rig.filesystem.mkdirp(`${buildFolder}/${file.slice(0, file.lastIndexOf("/"))}`);
-        await rig.filesystem.writeFileAtomic(`${buildFolder}/${file}`, "x");
+        await rig.filesystem.writeFileAtomic(
+          `${buildFolder}/${file}`,
+          file === ".simlock-owned.json" ? marker(instanceId) : "x",
+        );
       }
 
       await rig.finish();
@@ -422,6 +434,96 @@ describe("RunnerPrebuild", () => {
       expect(await rig.filesystem.exists(`${buildFolder}/state/daemon.log`)).toBe(
         seed.includes("state/daemon.log"),
       );
+    }
+  });
+
+  it("marks the build folder it makes and builds only in a folder and set that are this instance's real directories, owned by this user, otherwise warning and deleting and building nothing", async () => {
+    type Seed = (rig: Awaited<ReturnType<typeof arrange>>) => Promise<void>;
+    const seedFolder = async (rig: Awaited<ReturnType<typeof arrange>>, markerText?: string) => {
+      await rig.filesystem.mkdirp(`${privateSet}/ABC`, { mode: 0o700 });
+      if (markerText !== undefined) {
+        await rig.filesystem.writeFileAtomic(`${buildFolder}/.simlock-owned.json`, markerText);
+      }
+    };
+    const refusal = (reason: string) =>
+      `warn agent-device: could not build the iOS runner ahead of time (${reason}); the first open builds it`;
+    const cases: readonly {
+      readonly seed: Seed;
+      readonly reason?: string;
+      readonly stale?: boolean;
+    }[] = [
+      { seed: async () => {} },
+      { seed: (rig) => seedFolder(rig, marker(instanceId)), stale: true },
+      {
+        reason: "the build folder belongs to another Simlock instance",
+        seed: (rig) => seedFolder(rig, marker("instance-2")),
+      },
+      {
+        reason: `the build folder has no usable ${".simlock-owned.json"} marker`,
+        seed: (rig) => seedFolder(rig),
+      },
+      {
+        reason: "the build folder is not a real directory",
+        seed: async (rig) => {
+          await rig.filesystem.mkdirp("/elsewhere/set");
+          await rig.filesystem.writeFileAtomic(
+            "/elsewhere/.simlock-owned.json",
+            marker(instanceId),
+          );
+          await rig.filesystem.symlink("/elsewhere", buildFolder);
+        },
+      },
+      {
+        reason: "the build folder's simulator set is not a real directory",
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          await rig.filesystem.rm(privateSet);
+          await rig.filesystem.mkdirp("/elsewhere");
+          await rig.filesystem.symlink("/elsewhere", privateSet);
+        },
+      },
+      {
+        reason: "the build folder is not this user's",
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(buildFolder, { uid: uid + 1 });
+        },
+      },
+      {
+        reason: "the build folder's simulator set is not this user's",
+        seed: async (rig) => {
+          await seedFolder(rig, marker(instanceId));
+          rig.filesystem.defineAttributes(privateSet, { uid: uid + 1 });
+        },
+      },
+    ];
+    for (const { reason, seed, stale = false } of cases) {
+      const rig = await arrange(
+        reason === undefined
+          ? [
+              simctl(["list", "-j", "runtimes"], runtimes),
+              ...(stale ? [simctl(["--set", privateSet, "delete", "all"])] : []),
+              createStep(),
+              doctor(cached),
+              simctl(["--set", privateSet, "delete", "all"]),
+            ]
+          : [simctl(["list", "-j", "runtimes"], runtimes)],
+      );
+      await seed(rig);
+
+      await rig.finish();
+
+      if (reason === undefined) {
+        expect(rig.logs()).toEqual(["info agent-device: the iOS runner is already built"]);
+        expect(rig.calls().at(-1)).toEqual(deleteAll);
+        expect((await rig.filesystem.lstat(buildFolder)).mode & 0o777).toBe(0o700);
+        expect(
+          JSON.parse(await rig.filesystem.readFile(`${buildFolder}/.simlock-owned.json`)),
+        ).toEqual(JSON.parse(marker(instanceId)));
+      } else {
+        expect(rig.logs()).toEqual([refusal(reason)]);
+        expect(rig.calls()).toEqual([["xcrun", "simctl", "list", "-j", "runtimes"]]);
+      }
     }
   });
 

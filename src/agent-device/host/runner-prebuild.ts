@@ -1,5 +1,5 @@
 import type { Clock } from "../../ports/clock/index.js";
-import type { Filesystem } from "../../ports/filesystem/index.js";
+import { type Filesystem, isMissingPathError } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import type { AgentDeviceAvailability, AgentDevicePlatform } from "./agent-device-supervisor.js";
@@ -12,13 +12,18 @@ export interface RunnerPrebuildOptions {
   readonly filesystem: Filesystem;
   readonly home: string;
   readonly hostPlatform: NodeJS.Platform;
+  readonly instanceId: string;
   readonly logger: Logger;
   readonly nodePath: string;
   readonly platforms: readonly AgentDevicePlatform[];
   readonly processRunner: ProcessRunner;
   readonly supervisor: { availability(): AgentDeviceAvailability };
+  /** why: the user the build folder must belong to; `undefined` on a host with no uids, where the owner is not checked. */
+  readonly uid: number | undefined;
 }
 
+const MARKER_FILE = ".simlock-owned.json";
+const FOLDER_MODE = 0o700;
 const SIMULATOR_NAME = "simlock-runner-build";
 const LIST_TIMEOUT_MS = 30_000;
 const CREATE_TIMEOUT_MS = 60_000;
@@ -113,10 +118,10 @@ export class RunnerPrebuild {
         );
         return;
       }
-      await o.filesystem.mkdirp(folder, { mode: 0o700 });
+      await this.#claimFolder(folder);
       await o.filesystem.writeFileAtomic(`${folder}/config.json`, "{}");
       created = true;
-      await this.#createThrowaway(`${folder}/set`, picked);
+      await this.#createThrowaway(folder, picked);
       await this.#poll(install.realPath, folder);
     } catch (error) {
       if (!this.#stopped) {
@@ -125,7 +130,7 @@ export class RunnerPrebuild {
         );
       }
     } finally {
-      if (created) await this.#deleteThrowaway(`${folder}/set`);
+      if (created) await this.#deleteThrowaway(folder);
     }
   }
 
@@ -138,11 +143,63 @@ export class RunnerPrebuild {
     );
   }
 
+  /** why: ADR 0116 §4: the folder is made and marked here, or it already was by this instance; anything else is never adopted. */
+  async #claimFolder(folder: string): Promise<void> {
+    const { filesystem, instanceId } = this.#o;
+    if ((await this.#detailsOf(folder)) === undefined) {
+      await filesystem.mkdirp(folder, { mode: FOLDER_MODE });
+      await filesystem.writeFileAtomic(
+        `${folder}/${MARKER_FILE}`,
+        `${JSON.stringify({ instanceId, owner: "simlock", schemaVersion: 1 }, null, 2)}\n`,
+      );
+    }
+    await this.#verify(folder);
+  }
+
+  /** why: ADR 0116 §4: before anything is deleted or made in the private set, the folder and the set are real directories of this user and the marker names this instance. */
+  async #verify(folder: string): Promise<void> {
+    const { filesystem, instanceId, uid } = this.#o;
+    for (const [path, label] of [
+      [folder, "the build folder"],
+      [`${folder}/set`, "the build folder's simulator set"],
+    ] as const) {
+      const details = await this.#detailsOf(path);
+      if (details === undefined) {
+        if (path === folder) throw new Error(`${label} is missing`);
+        continue;
+      }
+      if (details.kind !== "directory") throw new Error(`${label} is not a real directory`);
+      if (uid !== undefined && details.uid !== uid) throw new Error(`${label} is not this user's`);
+    }
+    const markerPath = `${folder}/${MARKER_FILE}`;
+    let named: unknown;
+    try {
+      if ((await this.#detailsOf(markerPath))?.kind !== "file") throw new Error("not a file");
+      named = (JSON.parse(await filesystem.readFile(markerPath)) as { instanceId?: unknown })
+        .instanceId;
+    } catch {
+      throw new Error(`the build folder has no usable ${MARKER_FILE} marker`);
+    }
+    if (named !== instanceId) {
+      throw new Error("the build folder belongs to another Simlock instance");
+    }
+  }
+
+  async #detailsOf(path: string) {
+    try {
+      return await this.#o.filesystem.lstat(path);
+    } catch (error) {
+      if (isMissingPathError(error)) return undefined;
+      throw error;
+    }
+  }
+
   async #createThrowaway(
-    privateSet: string,
+    folder: string,
     picked: { readonly runtime: Runtime; readonly deviceType: string },
   ): Promise<void> {
-    if (await this.#o.filesystem.exists(privateSet)) await this.#deleteThrowaway(privateSet);
+    const privateSet = `${folder}/set`;
+    if (await this.#o.filesystem.exists(privateSet)) await this.#deleteThrowaway(folder);
     await this.#step(
       "simctl create",
       "xcrun",
@@ -236,8 +293,10 @@ export class RunnerPrebuild {
     this.#wake = undefined;
   }
 
-  async #deleteThrowaway(privateSet: string): Promise<void> {
+  async #deleteThrowaway(folder: string): Promise<void> {
+    const privateSet = `${folder}/set`;
     try {
+      await this.#verify(folder);
       await this.#step(
         "simctl delete",
         "xcrun",
