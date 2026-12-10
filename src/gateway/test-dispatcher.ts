@@ -1,7 +1,7 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/config/index.js";
+import type { AlertDestination, GatewayDownloads } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
@@ -159,6 +159,7 @@ class ScriptedUpdate {
 export function harness(
   options: {
     readonly admission?: AdmissionOptions;
+    readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
     readonly tokenRecords?: readonly { id: string; label?: string }[];
@@ -189,6 +190,7 @@ export function harness(
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     ...(options.admission === undefined ? {} : { admission: options.admission }),
+    ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
     endedLeaseIds: new MemoryEndedLeaseIds({ clock: clock, retentionMs: 86_400_000 }),
     directory,

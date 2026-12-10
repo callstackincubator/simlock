@@ -22,7 +22,7 @@ import type { EventBus } from "../bus/index.js";
 import type { Platform } from "../contract/index.js";
 import type { DeviceRequest } from "../driver-api/index.js";
 import type { LeaseRequestFailure, LeaseRequestLimits } from "../core/domain/index.js";
-import type { MaxPerRequester } from "../core/config/index.js";
+import type { GatewayDownloads, MaxPerRequester } from "../core/config/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -75,6 +75,8 @@ export interface FleetLeaseCoordinatorOptions {
   /** why: The same failure description a worker stores, so a replay answers with the same code. */
   readonly describeFailure: (error: unknown) => LeaseRequestFailure;
   readonly maxPerRequester?: MaxPerRequester;
+  /** why: `gateway.downloads` (ADR 0115 §2): which requests with `allowDownload` may start an install; unset is `never`. */
+  readonly downloads?: GatewayDownloads;
   readonly logger?: Logger;
   /** why: ADR 0074 §1: set, the gateway asks this command about every new request; unset, every request has priority 0. */
   readonly admission?: AdmissionOptions;
@@ -134,6 +136,7 @@ export class FleetLeaseCoordinator {
       facts: this.#facts,
       outcomes,
       grants,
+      ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),
