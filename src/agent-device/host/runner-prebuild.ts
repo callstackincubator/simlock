@@ -94,6 +94,7 @@ export class RunnerPrebuild {
       await o.filesystem.mkdirp(folder, { mode: 0o700 });
       await o.filesystem.writeFileAtomic(`${folder}/config.json`, "{}");
       created = true;
+      if (await o.filesystem.exists(privateSet)) await this.#deleteThrowaway(privateSet);
       await this.#step(
         "simctl create",
         "xcrun",
