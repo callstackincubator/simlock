@@ -252,6 +252,52 @@ describe("FleetLeaseCoordinator keeps a request whose installed version has no f
     expect(installs).toHaveLength(1);
     expect(queuedEvents).toHaveLength(1);
   });
+
+  it("ends a request already queued on a full worker with timeout when the worker, once it had room, answered PROVISION_FAILED after the version left its catalog and an install then ended", async () => {
+    const { clock, coordinator, directory, workers } = buildFleet({
+      downloads: { policy: "workers" },
+    });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    const full = { downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS, refreshOnly: true };
+    connectWorker(workers, "wrk_a", {
+      ...full,
+      capacity: saturatedIos(),
+      refreshOnly: false,
+      runtimes: ["26.0", "16.4"],
+    });
+    const installs: unknown[] = [];
+    client.installComponentHandler = async (input) => {
+      installs.push(input);
+      return installed(input);
+    };
+    // why: the worker drops the version while it answers, as one whose runtime was removed does.
+    client.requestLease = async () => {
+      connectWorker(workers, "wrk_a", { ...full, capacity: roomierIos(), runtimes: ["26.0"] });
+      throw new SimlockError("PROVISION_FAILED", "domain", "boom", {});
+    };
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, { ...full, capacity: roomierIos(), runtimes: ["26.0"] });
+
+    const outcome = coordinator
+      .request(MISSING, requestOptions({ allowDownload: true, timeoutMs: 30_000 }))
+      .catch((caught: unknown) => caught);
+    await tick(100);
+    expect(coordinator.waitingRequests()).toEqual([expect.objectContaining({ stage: "queued" })]);
+
+    connectWorker(workers, "wrk_a", {
+      ...full,
+      capacity: roomierIos(),
+      runtimes: ["26.0", "16.4"],
+    });
+    await tick(100);
+    expect(installs).toHaveLength(1);
+    clock.advance(30_000);
+    await tick(100);
+
+    expect(await Promise.race([outcome, "pending"])).toBeInstanceOf(QueueTimeoutError);
+    expect(coordinator.waitingRequests()).toEqual([]);
+  });
 });
 
 describe("FleetLeaseCoordinator ends a request cancelled or timed out while its install runs, and ignores the install's late answer (ADR 0115 §1)", () => {
