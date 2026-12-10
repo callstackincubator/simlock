@@ -18,7 +18,7 @@ import type { WorkerView } from "./worker-registry.js";
 
 type WorkerResult = Awaited<ReturnType<typeof relayComponentInstall>>["results"][number];
 
-/** why: ADR 0115 §3, S2: what the gateway remembers of one request's install, in memory for the request's life. */
+/** why: ADR 0115 §3: what the gateway remembers of one request's install, in memory for the request's life. */
 interface InstallRecord {
   readonly version: string;
   readonly platform: RoutableRequest["platform"];
