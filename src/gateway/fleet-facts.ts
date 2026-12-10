@@ -55,6 +55,8 @@ export class FleetOutcomes {
    * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does.
    */
   holdQueued(waiter: FleetWaiter): boolean {
+    // why: a request already queued was announced; holding it again would announce it a second time.
+    if (this.options.queue.isQueued(waiter)) return false;
     const held = this.options.queue.enqueue(waiter, { announce: false });
     if (held) this.#held.add(waiter);
     return held;

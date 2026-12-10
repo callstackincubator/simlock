@@ -219,6 +219,39 @@ describe("FleetLeaseCoordinator keeps a request whose installed version has no f
     ]);
     expect(queuedEvents).toEqual([expect.objectContaining({ queuePosition: 1 })]);
   });
+
+  it("emits lease.queued once for a request already queued on a full worker when a refresh drops its version and an install then ends with no room", async () => {
+    const { coordinator, directory, eventBus, workers } = buildFleet({
+      downloads: { policy: "workers" },
+    });
+    const client = new ScriptedWorkerClient();
+    directory.add("wrk_a", client);
+    const full = {
+      capacity: saturatedIos(),
+      downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
+      refreshOnly: true,
+    };
+    connectWorker(workers, "wrk_a", { ...full, refreshOnly: false, runtimes: ["26.0", "16.4"] });
+    const installs: unknown[] = [];
+    client.installComponentHandler = async (input) => {
+      installs.push(input);
+      return installed(input);
+    };
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, { ...full, runtimes: ["26.0", "16.4"] });
+    const queuedEvents: unknown[] = [];
+    eventBus.subscribe("lease.queued", (envelope) => queuedEvents.push(envelope.payload));
+
+    void coordinator.request(MISSING, requestOptions({ allowDownload: true })).catch(() => {});
+    await tick(100);
+    expect(queuedEvents).toHaveLength(1);
+
+    connectWorker(workers, "wrk_a", { ...full, runtimes: ["26.0"] });
+    await tick(100);
+
+    expect(installs).toHaveLength(1);
+    expect(queuedEvents).toHaveLength(1);
+  });
 });
 
 describe("FleetLeaseCoordinator ends a request cancelled or timed out while its install runs, and ignores the install's late answer (ADR 0115 §1)", () => {
