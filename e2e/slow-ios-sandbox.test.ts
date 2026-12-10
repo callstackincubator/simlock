@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   assertPinnedAgentDevice,
+  assertRunnerPrebuilt,
   cleanupAgents,
   DEVICE_READY_MS,
   FIRST_SNAPSHOT,
@@ -90,6 +91,24 @@ async function bootAfterHostShutdown(
 describe.skipIf(
   process.platform !== "darwin" || process.env.SIMLOCK_E2E_AGENT_DEVICE === undefined,
 )("a sandboxed worker (real simulator)", { tags: ["slow", "ios"] }, () => {
+  it(
+    "on a sandboxed worker, within 10 min of its start the log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and neither simulator set keeps the throwaway",
+    { timeout: 700_000 },
+    async () => {
+      await sweepStaleDeviceSets();
+      const pinned = await assertPinnedAgentDevice("ios");
+      const env = await withDaemon({
+        configOverrides: {
+          capabilities: { "agent-device": { command: pinned, enabled: true } },
+          ios: { sandbox: { enabled: true } },
+        },
+        driver: "real",
+      });
+
+      await assertRunnerPrebuilt(env, pinned);
+    },
+  );
+
   it(
     "leases a simulator whose root launchd_sim passes simlock-jail check, an app in it is refused the worker's home folder, and agent-device's simulator daemon finds simlock's xcrun first on its PATH",
     { timeout: 600_000 },
