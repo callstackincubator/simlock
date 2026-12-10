@@ -19,7 +19,7 @@ Trust in a worker:
 Leases:
 
 - The gateway never decides a lease is gone; only the worker's relayed fact or answer ends it. It runs no TTL timer.
-- A gateway sends `allowDownload: false` on every `lease.request`, always (`fleet-download-policy`). It may instead ask one worker to install the missing runtime first, with that worker's own `component.install` (`fleet-installs.ts`, ADR 0115), then routes the request as an ordinary waiting one.
+- A gateway sends `allowDownload: false` on every `lease.request`, always (`fleet-download-policy`). It may first ask one worker to install a missing runtime (ADR 0115), then route the request.
 - No gateway request waits in a worker queue: every dispatch is `noWait: true`.
 - Only the gateway's prefix `gw:<instance id>:` marks its leases; the lease index (and so `release-all`) and retention read it.
 - In the first minute after a start, a generated lease id the index lacks answers `WORKER_UNREACHABLE` until its worker reports.
