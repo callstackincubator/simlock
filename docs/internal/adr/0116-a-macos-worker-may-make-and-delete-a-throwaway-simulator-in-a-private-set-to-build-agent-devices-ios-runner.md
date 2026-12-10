@@ -4,6 +4,10 @@
 - **Date:** 2026-12-10
 - **Accepted:** by the maintainer on 2026-12-10
 - **Issue:** [#2265](https://github.com/callstackincubator/simlock/issues/2265), task [#2268](https://github.com/callstackincubator/simlock/issues/2268)
+- **Narrows:** [ADR 0023](0023-agent-device-is-served-by-an-optional-edge-module.md)
+  §3 and [ADR 0043](0043-physical-devices-reach-agent-device-through-a-second-daemon.md)
+  §1 (the worker's agent-device daemons are the simulator daemon and the
+  phone daemon; §5 below adds a third, short-lived one)
 - **Depends on:** [ADR 0023](0023-agent-device-is-served-by-an-optional-edge-module.md)
   (agent-device is served by an optional edge module) and
   [ADR 0001](0001-simlock-owned-device-roots.md) (a device root Simlock
@@ -12,7 +16,7 @@
 ## Context
 
 The first `open` on an iOS simulator through agent-device waits for
-agent-device to build its iOS simulator runner, which takes minutes.
+agent-device to build its iOS simulator runner, which took 18-30 s on an M3 Pro and is longer on an Intel Mac VM.
 Feature #2265 moves that build to the worker's start. agent-device can
 build the runner only against a simulator today
 (callstack/agent-device#5510), so the maintainer decided the worker makes
@@ -40,8 +44,8 @@ Two binding rules forbid that as written:
 2. **Safety rule 1 gains a third exception.** The agent-device module may
    delete any simulator in that private set, `simctl --set <set> delete
    all` included, before a build and after it. The set's path is the
-   second proof of ownership, as a Simlock root is for ADR 0001: only
-   Simlock creates simulators there. It is reachable only from the runner
+   second proof of ownership, as a Simlock root is for ADR 0001, and only
+   when the module has checked it first (§4). It is reachable only from the runner
    build at the worker's start, and it never registers, leases or reaps
    what is in the set.
 3. **Architecture rules 2 and 7 gain one exception.** The agent-device
@@ -49,14 +53,33 @@ Two binding rules forbid that as written:
    the runner build only: read the installed runtimes and device types,
    and create and delete in the private set. It imports nothing from
    `drivers/ios`, and no UDID it sees leaves the module.
-4. **The exceptions end with the workaround.** When agent-device can build
+4. **The private folder is a marked root.** The module creates
+   `<data folder>/agent-device-runner-build/` with mode `0o700` and writes
+   `.simlock-owned.json` in it with this instance's id, as ADR 0001 §2 does for a
+   device root. Before any `simctl --set <set> delete all`, and before it makes the
+   throwaway, the module checks that the folder and `set` are real directories (not
+   symlinks) owned by the current user, and that the marker names this instance.
+   When any check fails, it deletes nothing, builds nothing, and logs a warning
+   (safety rules 8 and 9). It never adopts an existing unmarked folder.
+5. **The throwaway's agent-device daemon is a third daemon, outside the
+   supervisor.** `agent-device doctor --platform ios` against the throwaway
+   starts an agent-device daemon in a private state folder, with no lease
+   environment and no policy file, so it can reach nothing but the private set.
+   The supervisor of ADR 0023 §3 and ADR 0043 §1 never starts, watches, restarts
+   or reaps it, and no lease can reach it. It exits by itself after
+   `AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=60000` with no request, and Simlock never
+   signals it.
+6. **The exceptions end with the workaround.** When agent-device can build
    its runner without a simulator, the worker switches to that, and the
    PR that does so removes both exceptions from the rule files.
 
 ## Consequences
 
-- A crash during a build leaves at most the throwaway in the private set;
-  the next start deletes it before making a new one (#2268's B7).
+- A crash during a build leaves the throwaway in the private set and may leave
+  the throwaway's agent-device daemon and a running runner build, which exit on
+  their own (the daemon after 60 s idle). The next start deletes the throwaway
+  before making a new one (#2268's B7); a build still running then keeps its cache
+  lock, which a new build waits on.
 - The ios driver and the reaper never see the throwaway, so no lease,
   cleanup rule or `doctor` check counts it.
 - A reviewer reading `simctl` in `src/agent-device/` checks it against §3
