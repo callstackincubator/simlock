@@ -52,14 +52,20 @@ export function refuseDownload(
  */
 function installableVersion(waiter: FleetWaiter): string | undefined {
   const { request } = waiter;
-  if (waiter.options.allowDownload !== true || request.osVersion === undefined) return undefined;
-  if (request.model === undefined || request.imageTag !== undefined) return undefined;
-  if (request.baseline !== undefined || lineOf(request) === "physical") return undefined;
-  const parsed = parseOsConstraint(request.osVersion);
-  if (!parsed.ok || parsed.constraint.kind !== "exact") return undefined;
-  return request.platform === "ios" && !request.osVersion.includes(".")
-    ? undefined
-    : request.osVersion;
+  if (waiter.options.allowDownload !== true || neverInstalls(request)) return undefined;
+  return exactVersion(request.platform, request.osVersion);
+}
+
+function neverInstalls(request: FleetWaiter["request"]): boolean {
+  const named = request.model !== undefined && request.osVersion !== undefined;
+  const pinned = request.imageTag !== undefined || request.baseline !== undefined;
+  return !named || pinned || lineOf(request) === "physical";
+}
+
+function exactVersion(platform: string, version: string | undefined): string | undefined {
+  const parsed = parseOsConstraint(version ?? "");
+  if (version === undefined || !parsed.ok || parsed.constraint.kind !== "exact") return undefined;
+  return platform === "ios" && !version.includes(".") ? undefined : version;
 }
 
 // why: a constraint the grammar refuses allows nothing; the config check already refuses one at load.
