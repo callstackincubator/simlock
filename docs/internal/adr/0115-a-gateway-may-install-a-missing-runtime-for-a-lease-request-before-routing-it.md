@@ -1,7 +1,8 @@
 # 0115. A gateway may install a missing runtime for a lease request before routing it
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-10
+- **Accepted:** by the maintainer on 2026-12-10, in the #2262 spec session
 - **Issue:** #2262 (request #2072). Shapes, messages, limits and state are in the feature's design tables, not here.
 - **Supersedes:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §7's "A gateway has no download policy of its own" and "A gateway never asks for a download".
 - **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §3 ("The gateway sends `allowDownload: false` to every worker" stays true, but a request no longer fails for a runtime the gateway may install) and its Consequence that `--allow-download` does nothing through a gateway.

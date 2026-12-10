@@ -1,6 +1,6 @@
 # 0010. Components are installed, recorded and removed through one owner in the core
 
-- **Status:** Accepted
+- **Status:** Accepted; §7's "a gateway has no download policy of its own" and "a gateway never asks for a download" superseded by 0115
 - **Date:** 2026-10-02
 - **Issue:** [#208](https://github.com/callstackincubator/simlock/issues/208),
   [#209](https://github.com/callstackincubator/simlock/issues/209),
