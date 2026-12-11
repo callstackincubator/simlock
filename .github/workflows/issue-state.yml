@@ -121,7 +121,7 @@ jobs:
           # why: the lint reads each path:line at the commit the body names, which may be any
           # commit of main.
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Lint the body, and demote it when a line blocks
@@ -414,7 +414,7 @@ jobs:
           persist-credentials: false
           # pr-body-check.mjs reads the diff's kind from the PR's base and head commits.
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check the body against delivery rules 12, 14 and 15
