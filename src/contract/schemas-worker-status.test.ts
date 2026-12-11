@@ -291,6 +291,19 @@ describe("waitingRequestSchema's reason", () => {
     expect(waitingRequestSchema.safeParse({ ...queued, reason: "bogus" }).success).toBe(false);
   });
 
+  it("accepts an installing entry naming its worker and keeps the worker, and refuses a reason on it", () => {
+    const { queuePosition: _position, ...rest } = queued;
+    const installing = { ...rest, stage: "installing", workerId: "wrk_a" } as const;
+
+    expect(waitingRequestSchema.parse(installing)).toMatchObject({
+      stage: "installing",
+      workerId: "wrk_a",
+    });
+    expect(waitingRequestSchema.safeParse({ ...installing, reason: "device-limit" }).success).toBe(
+      false,
+    );
+  });
+
   it("refuses any reason on a starting entry", () => {
     const { queuePosition: _position, ...rest } = queued;
     const starting = { ...rest, stage: "starting" } as const;

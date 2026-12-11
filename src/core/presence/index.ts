@@ -1,4 +1,5 @@
 export {
+  forgetPresence,
   latestPresence,
   type LatestPresence,
   type PhysicalRead,

@@ -75,6 +75,10 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 </Steps>
 
+On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. If it cannot, the worker's log says so and the first `open` builds the runner as before.
+
+agent-device stops an idle iOS simulator runner after 5 minutes, so a new session on the same lease starts it again. To keep a runner between sessions, set `capabilities.agent-device.iosRunnerIdleStopMs` to a longer time in milliseconds, or to `0` to never stop it while idle. The lease's end still stops it: its TTL (15 minutes by default), or, on a worker with `lease.idleAfterMs`, that long with no agent-device command.
+
 **Check:** `simlock worker list` ends each worker's line with `agent-device available`. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
 
 ```text

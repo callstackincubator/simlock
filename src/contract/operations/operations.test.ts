@@ -302,6 +302,25 @@ describe("component.install input", () => {
   });
 });
 
+describe("component.install requesterId and model", () => {
+  const parse = (extra: Record<string, unknown>) =>
+    OPERATIONS["component.install"].input.safeParse({ platform: "ios", version: "26.4", ...extra });
+
+  it("accepts a requester id and a model of 256 characters, and refuses an empty or longer model and a requester id with a control character, naming the field", () => {
+    expect(parse({ model: "m".repeat(256), requesterId: "gw:g1:agent" }).success).toBe(true);
+    const refused = [
+      { field: "model", input: { model: "" } },
+      { field: "model", input: { model: "m".repeat(257) } },
+      { field: "requesterId", input: { requesterId: "agent\n1" } },
+    ];
+    for (const { field, input } of refused) {
+      const result = parse(input);
+      expect(result.success, field).toBe(false);
+      if (!result.success) expect(result.error.issues[0]?.path, field).toEqual([field]);
+    }
+  });
+});
+
 describe("lease.request model", () => {
   const parse = (model: string) =>
     OPERATIONS["lease.request"].input.safeParse({ model, platform: "ios" });

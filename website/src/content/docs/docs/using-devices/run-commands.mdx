@@ -152,7 +152,7 @@ Phones are not kept apart at all: every tool on the worker sees them.
 | `USAGE` with `Refusing …` | 2 | A command from the table above. | Run what the message suggests. |
 | A usage error about several leases | 2 | No `--lease`, and you hold more than one lease. | Pass `--lease <lease-id>`. |
 | `No lease is held by <your id>` | 2 | You hold no lease under this requester, or the worker restarted less than a minute ago. | Check `simlock status`; pass `--lease`, or wait and retry. |
-| A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file first. |
+| A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file or folder first. |
 | `BAD_REQUEST` | 2 | `--stdin` input over 8,388,608 characters. | Upload the input as a file. |
 | The plain tool lists no device | — | It is not pointed at Simlock's devices. | Use `simlock simctl` / `simlock adb`, or the lease's environment. |
 

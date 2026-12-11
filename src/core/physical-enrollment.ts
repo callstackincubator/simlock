@@ -4,6 +4,7 @@ import type { PhysicalEnrollmentInput, RegistrySnapshot } from "./registry.js";
 import type { SerializedDecision } from "./domain/index.js";
 import { NoDriverError } from "./errors/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { forgetPresence } from "./presence/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import {
   DeviceBusyError,
@@ -259,6 +260,7 @@ export class PhysicalEnrollment {
         canonicalId,
       );
     }
+    forgetPresence(inspection.driverDeviceId);
     return {
       apps: inspection.apps,
       class: inspection.class,

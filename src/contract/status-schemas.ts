@@ -10,7 +10,12 @@ import {
   statusDeviceSchema,
 } from "./device-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
-import { capabilityNameSchema, CONTROL_CHARACTERS, deviceModeSchema } from "./schema-parts.js";
+import {
+  capabilityNameSchema,
+  CATALOG_NAME_MAX,
+  CONTROL_CHARACTERS,
+  deviceModeSchema,
+} from "./schema-parts.js";
 
 const runningCapacityEntrySchema = z.object({
   running: z.number(),
@@ -148,7 +153,6 @@ export const daemonUpdateFields = {
   latestVersion: updateVersionSchema.nullable(),
 };
 
-const CATALOG_NAME_MAX = 256;
 const CATALOG_ALIASES_PER_MODEL_MAX = 32;
 const CATALOG_ALIASED_MODELS_MAX = 4096;
 const CATALOG_IMAGE_FIELD_MAX = 128;

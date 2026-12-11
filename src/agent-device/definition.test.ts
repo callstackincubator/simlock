@@ -78,6 +78,24 @@ describe("agent-device's definition: capabilities.agent-device config", () => {
     );
   });
 
+  it("keeps capabilities.agent-device.iosRunnerIdleStopMs when it is an integer between 0 and 2147483647, and refuses anything else naming the key and the range", async () => {
+    for (const value of [0, 1, 600_000, 2_147_483_647]) {
+      const config = await loadWith({
+        capabilities: { "agent-device": { iosRunnerIdleStopMs: value } },
+      });
+      expect(section(config)?.["iosRunnerIdleStopMs"]).toBe(value);
+    }
+    expect(section(await loadWith({}))).not.toHaveProperty("iosRunnerIdleStopMs");
+
+    for (const value of [2_147_483_648, -1, 1.5, "600000"]) {
+      await expect(
+        loadWith({ capabilities: { "agent-device": { iosRunnerIdleStopMs: value } } }),
+      ).rejects.toThrow(
+        'Invalid config value for "capabilities.agent-device.iosRunnerIdleStopMs": expected an integer between 0 and 2147483647',
+      );
+    }
+  });
+
   it("accepts capabilities.agent-device.leaseTtlCapMs of 5000 and of lease.maxTtlMs", async () => {
     const lowest = await loadWith({ capabilities: { "agent-device": { leaseTtlCapMs: 5_000 } } });
     const highest = await loadWith({

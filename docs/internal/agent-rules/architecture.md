@@ -18,7 +18,10 @@ grounds for rejecting a change even if it works.
    returns with a grant are **opaque to the core** — it stores, merges,
    and forwards them without interpreting a single key. A core module
    that knows what `deviceRoot` means for iOS, what `ios.slim` holds, or
-   that `ANDROID_ADB_SERVER_PORT` is a port, has leaked.
+   that `ANDROID_ADB_SERVER_PORT` is a port, has leaked. One exception,
+   also to rule 7: the agent-device host runs `xcrun simctl` itself to
+   build agent-device's iOS runner, only in its private set
+   ([ADR 0116](../adr/0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) §3).
 3. **Adding a driver must require zero core changes.** If a new driver needs
    a core edit, the driver interface has leaked — fix the interface, don't
    special-case the core.

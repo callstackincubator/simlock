@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 
+import { parseOsConstraint } from "../../contract/grammar/index.js";
 import { capabilityNameSchema } from "../../contract/index.js";
 import type { LogLevel } from "../../ports/logging/index.js";
 import type { AuthStrategyConfig } from "../../auth/config/index.js";
@@ -17,6 +18,7 @@ import {
   ADMISSION_TIMEOUT_MAX_MS,
 } from "./config-defaults.js";
 import {
+  GATEWAY_DOWNLOAD_POLICIES,
   LOCAL_LEASES_POLICIES,
   ROUTING_POLICIES,
   type DownloadPolicy,
@@ -25,6 +27,7 @@ import {
 } from "./config-types.js";
 import {
   booleanValue,
+  ConfigError,
   integerInRange,
   invalidValue,
   nonNegativeNumber,
@@ -45,6 +48,7 @@ const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DOWNLOAD_POLICIES: readonly DownloadPolicy[] = ["never", "on-request", "always"];
 const LEASE_IDENTITIES: readonly LeaseIdentity[] = ["reusable", "fresh"];
 
+const ALLOWED_OS_MAX_LENGTH = 64;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}$/;
 const HEADER_VALUE_PATTERN = /^[\t -~]*$/;
 const MAX_HEADERS = 16;
@@ -102,6 +106,19 @@ function admissionCommandValidator(value: unknown, path: string): readonly strin
   ) {
     throw invalidValue(path, shape);
   }
+  return value;
+}
+
+// why: ADR 0115 §2: an entry of `gateway.downloads.allow` is the one OS grammar's, and its refusal says the grammar's own words.
+function allowedOsValidator(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length > ALLOWED_OS_MAX_LENGTH) {
+    throw invalidValue(
+      path,
+      `an OS constraint of at most ${String(ALLOWED_OS_MAX_LENGTH)} characters`,
+    );
+  }
+  const parsed = parseOsConstraint(value);
+  if (!parsed.ok) throw new ConfigError(`Invalid config value for "${path}": ${parsed.message}`);
   return value;
 }
 
@@ -177,6 +194,10 @@ export function configValidators(
       admission: objectValidator({
         command: admissionCommandValidator,
         timeoutMs: admissionTimeoutValidator,
+      }),
+      downloads: objectValidator({
+        policy: stringUnion(GATEWAY_DOWNLOAD_POLICIES),
+        allow: objectValidator({ ios: allowedOsValidator, android: allowedOsValidator }),
       }),
     }),
     capacity: objectValidator({

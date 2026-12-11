@@ -8,7 +8,10 @@ import {
   type PassthroughContext,
 } from "../driver-api/index.js";
 import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
+import { AppFilesError } from "../driver-api/io/app-files/index.js";
+import { FakeAppFiles } from "../driver-api/io/app-files/testing.js";
 import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { NoDriverError, UnknownPassthroughToolError } from "./errors/index.js";
@@ -75,6 +78,53 @@ describe("DriverCatalog", () => {
         expect.objectContaining({ code: "TUNNEL_UNSUPPORTED", message }),
       );
     }
+  });
+
+  it("hands a copy into an app to its driver's appFiles, and for a platform with none answers unsupported and a write or a read APP_FILES_FAILED naming the platform", async () => {
+    const clock = new FakeClock();
+    const appFiles = new FakeAppFiles(new MemoryFilesystem());
+    const catalog = new DriverCatalog([
+      new FakeDriver({ availableOsVersions: ["14"], appFiles, clock, platform: "android" }),
+      new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+    ]);
+    const device = { address: "", deviceId: "sim", driverData: {}, physical: false } as const;
+    const request = { app: "com.acme.app", archive: "/missing.tar", to: "." };
+    const signal = new AbortController().signal;
+
+    expect(catalog.supportsAppFiles("android", device)).toBe(true);
+    expect(catalog.supportsAppFiles("ios", device)).toBe(false);
+    await expect(catalog.writeAppFiles("ios", device, request, signal)).rejects.toEqual(
+      expect.objectContaining({
+        code: "APP_FILES_FAILED",
+        message: "the ios driver copies nothing into apps",
+        name: AppFilesError.name,
+      }),
+    );
+    await expect(
+      catalog.readAppFiles(
+        "ios",
+        device,
+        { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: () => undefined },
+        signal,
+      ),
+    ).rejects.toEqual(
+      expect.objectContaining({
+        code: "APP_FILES_FAILED",
+        message: "the ios driver copies nothing out of apps",
+        name: AppFilesError.name,
+      }),
+    );
+    expect(appFiles.writes).toEqual([]);
+
+    const told: number[] = [];
+    appFiles.serve("com.acme.app", "a", new Uint8Array([1, 2, 3]));
+    await catalog.readAppFiles(
+      "android",
+      device,
+      { app: "com.acme.app", archive: "/out.tar", from: "a", onBytes: (total) => told.push(total) },
+      signal,
+    );
+    expect(told).toEqual([3]);
   });
 
   it("delegates an emulator port to a driver whose deviceTcp has the emulator members, and answers TUNNEL_UNSUPPORTED, naming the device, for one without them or without a deviceTcp", async () => {

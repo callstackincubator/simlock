@@ -148,6 +148,8 @@ export interface Filesystem {
   directorySize(path: string): Promise<number>;
   /** why: what a symbolic link points at, without following it. */
   readlink(path: string): Promise<string>;
+  /** why: a link at `path` whose target is kept as given, relative or not; fails `EEXIST` when something is there. */
+  symlink(target: string, path: string): Promise<void>;
   /** why: the link at `path` points at `target` from one step to the next, with no moment when it is missing. */
   replaceSymlink(path: string, target: string): Promise<void>;
   /** why: `bytes` written into an existing file at `offset`, with no truncation, keeping its mode and modification time. */
@@ -504,6 +506,10 @@ export class NodeFilesystem implements Filesystem {
     return readlink(path);
   }
 
+  async symlink(target: string, path: string): Promise<void> {
+    await symlink(target, path);
+  }
+
   async replaceSymlink(path: string, target: string): Promise<void> {
     const staged = `${path}.simlock-swap-${String(process.pid)}`;
     await symlink(target, staged);
@@ -547,7 +553,8 @@ interface MemoryAttributes {
 type MemoryEntryKind =
   | { readonly kind: "file"; contents: string; bytes?: Uint8Array; encoding?: "utf8" | "utf16le" }
   | { readonly kind: "directory" }
-  | { readonly kind: "symlink"; readonly target: string };
+  | { readonly kind: "other" }
+  | { readonly kind: "symlink"; readonly target: string; readonly given?: string };
 
 type MemoryEntry = MemoryAttributes & MemoryEntryKind;
 
@@ -778,15 +785,7 @@ export class MemoryFilesystem implements Filesystem {
     const moved = this.#rawEntryAt(from);
     const occupant = this.#entries.get(to);
 
-    if (occupant !== undefined) {
-      if (occupant.kind !== "directory" || moved.kind !== "directory") {
-        throw errnoError("ENOTDIR", `Not a directory: ${to}`);
-      }
-
-      if ((await this.readdir(to)).length > 0) {
-        throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
-      }
-    }
+    if (occupant !== undefined) await this.#requireReplaceable(to, occupant, moved);
 
     this.#requireDirectory(parentPath(to));
     const prefix = `${from}/`;
@@ -805,6 +804,21 @@ export class MemoryFilesystem implements Filesystem {
         entryPath === from ? to : joinMemoryPath(to, entryPath.slice(prefix.length)),
         entry,
       );
+    }
+  }
+
+  // why: POSIX replaces a file with a file in one step, as the real adapter's rename does; a folder takes only an empty folder.
+  async #requireReplaceable(
+    to: string,
+    occupant: { readonly kind: string },
+    moved: { readonly kind: string },
+  ): Promise<void> {
+    if (occupant.kind === "file" && moved.kind === "file") return;
+    if (occupant.kind !== "directory" || moved.kind !== "directory") {
+      throw errnoError("ENOTDIR", `Not a directory: ${to}`);
+    }
+    if ((await this.readdir(to)).length > 0) {
+      throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
     }
   }
 
@@ -937,7 +951,22 @@ export class MemoryFilesystem implements Filesystem {
     path = this.#failIfDefined(path);
     const entry = this.#rawEntryAt(this.#underResolvedParent(path));
     if (entry.kind !== "symlink") throw errnoError("EINVAL", `Not a symbolic link: ${path}`);
-    return entry.target;
+    return entry.given ?? entry.target;
+  }
+
+  async symlink(target: string, given: string): Promise<void> {
+    const path = this.#failIfDefined(given);
+    const at = this.#underResolvedParent(path);
+    this.#requireDirectory(parentPath(at));
+    if (this.#entries.has(at)) throw errnoError("EEXIST", `File already exists: ${path}`);
+    this.#entries.set(
+      at,
+      this.#newEntry({
+        given: target,
+        kind: "symlink",
+        target: memoryPath(target),
+      }),
+    );
   }
 
   async replaceSymlink(path: string, given: string): Promise<void> {
@@ -974,6 +1003,11 @@ export class MemoryFilesystem implements Filesystem {
       memoryPath(path),
       this.#newEntry({ kind: "symlink", target: memoryPath(target) }),
     );
+  }
+
+  /** why: a socket (or any entry that is no file, folder or link) for a test of what refuses one. */
+  defineOther(path: string): void {
+    this.#entries.set(memoryPath(path), this.#newEntry({ kind: "other" }));
   }
 
   defineAttributes(
@@ -1056,7 +1090,13 @@ export class MemoryFilesystem implements Filesystem {
     const resolved = joinMemoryPath(parent, path.slice(path.lastIndexOf("/") + 1));
     const entry = this.#entries.get(resolved);
 
-    return entry?.kind === "symlink" ? this.#resolveLinks(entry.target, hops + 1) : resolved;
+    // why: a relative target reads against the folder the link is in now, so a folder renamed with its links inside keeps them working.
+    return entry?.kind === "symlink"
+      ? this.#resolveLinks(
+          entry.given === undefined ? entry.target : resolveTarget(parent, entry.given),
+          hops + 1,
+        )
+      : resolved;
   }
 
   #underResolvedParent(path: string): string {
@@ -1085,6 +1125,18 @@ function fileBytes(entry: { readonly contents: string; readonly bytes?: Uint8Arr
 function memoryPath(path: string): string {
   const absolute = path.replace(/^[A-Za-z]:(?=[\\/]|$)/, "");
   return /^[\\/]/.test(absolute) ? absolute.replaceAll("\\", "/") : path;
+}
+
+// why: a relative link target reads against the folder the link is in, as the kernel reads it; `defineSymlink` keeps taking a target as an absolute path.
+function resolveTarget(folder: string, target: string): string {
+  const absolute = memoryPath(target);
+  if (absolute.startsWith("/")) return absolute;
+  const parts = folder.split("/").filter((part) => part !== "");
+  for (const part of target.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
 }
 
 function joinMemoryPath(parent: string, child: string): string {

@@ -84,6 +84,7 @@ export interface Options {
   readonly filesystem?: MemoryFilesystem;
   readonly home?: string;
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly layout?: (filesystem: MemoryFilesystem) => Promise<void>;
   readonly leaseMaxTtlMs?: number;
   readonly listening?: boolean;
@@ -103,10 +104,14 @@ export function stemOf(role: AgentDeviceRole | undefined): string {
 
 function supervisorRole(options: Options): {
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly role: AgentDeviceRole;
 } {
   return {
     ...(options.ios === undefined ? {} : { ios: options.ios }),
+    ...(options.iosRunnerIdleStopMs === undefined
+      ? {}
+      : { iosRunnerIdleStopMs: options.iosRunnerIdleStopMs }),
     role: options.role ?? "simulators",
   };
 }

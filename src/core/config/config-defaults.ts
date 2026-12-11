@@ -169,6 +169,7 @@ export function defaultConfig(
       routing: DEFAULT_ROUTING_POLICY,
       alerts: { destinations: [] },
       admission: { timeoutMs: DEFAULT_ADMISSION_TIMEOUT_MS },
+      downloads: { policy: "never" },
     },
     stalledTransition: {
       thresholdMultiplier: 3,

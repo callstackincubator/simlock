@@ -35,6 +35,7 @@ import {
   type VirtualSpec,
 } from "../../driver-api/index.js";
 import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
+import { type AppFiles } from "../../driver-api/io/app-files/index.js";
 import { type DeviceTcp } from "../../driver-api/io/tcp/index.js";
 import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/index.js";
@@ -59,6 +60,8 @@ import {
   refuseOwnSetLeftovers,
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
+import { NodeTreeArchive } from "../../ports/filesystem/index.js";
+import { createIosAppFiles } from "./app-files.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
 import { JailGrants } from "./jail-grants.js";
@@ -267,6 +270,12 @@ export class IosSimctlDriver implements Driver {
     this.input = createInputFor(options, deviceRoot, rootOptions !== undefined);
     this.#offerSettle(options.processTable);
     this.deviceTcp = createIosDeviceTcpFor(options, this.#sandboxTunnelsFor(options));
+    this.appFiles = createIosAppFiles({
+      archive: new NodeTreeArchive(options.filesystem),
+      filesystem: options.filesystem,
+      processRunner: options.processRunner,
+      simctl: this.#simctl,
+    });
   }
 
   /** why: ADR 0103 §6: a sandboxed worker's tunnels open a port through the jail's grants file, for the ports the config lists. */
@@ -335,6 +344,7 @@ export class IosSimctlDriver implements Driver {
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
   readonly deviceTcp: DeviceTcp | undefined;
+  readonly appFiles: AppFiles;
 
   /**
    * why: Establishes the device set this driver owns before it can be asked to do anything,

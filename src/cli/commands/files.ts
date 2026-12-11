@@ -9,18 +9,24 @@ import {
 } from "../args.js";
 import { connectDaemonClient, checkedFarm } from "../connect.js";
 import { ERROR_TABLE, isSimlockError, SimlockError } from "../../contract/errors/index.js";
+import { LEASE_FILE_NAME_PATTERN } from "../../contract/operations/index.js";
 import type { HttpStreamAnswer, HttpStreamRequest } from "../../ports/http/index.js";
+import { TreeEntryError, TreeFormatError } from "../../ports/filesystem/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import type { CommandContext } from "../tree.js";
 
 const SILENCE_LIMIT_MS = 60_000;
+// why: a worker answers a push or pull after 300 s at most, and a gateway's relay waits 330 s for it (ADR 0100), so the answer is the only thing a push waits for.
+const PUSH_WAIT_MS = 360_000;
 
 type Environment = CommandContext["environment"];
 
 const FILES_USAGE =
-  "Usage: simlock files put <file> [--name <name>] [--lease <id>]\n" +
-  "       simlock files get <name> [-o <file>] [--lease <id>]\n" +
+  "Usage: simlock files put <file-or-folder> [--name <name>] [--lease <id>]\n" +
+  "       simlock files get <name> [-o <file-or-folder>] [--lease <id>]\n" +
+  "       simlock files push <name> --app <id> --to <dir> [--lease <id>]\n" +
+  "       simlock files pull <path> --app <id> [--name <name>] [--lease <id>]\n" +
   "       simlock files list [--lease <id>]\n" +
   "       simlock files rm <name> [--lease <id>]\n";
 
@@ -39,6 +45,8 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { command, flagArgs } = parsed;
   if (command === "put") return runPut(flagArgs, context);
   if (command === "get") return runGet(flagArgs, context);
+  if (command === "push") return runPush(flagArgs, context);
+  if (command === "pull") return runPull(flagArgs, context);
   if (command === "list") return runList(flagArgs, context);
   if (command === "rm") return runRemove(flagArgs, context);
   throw new UsageError(withHelpHint(`Unknown files command: ${String(command)}`));
@@ -145,13 +153,14 @@ async function transfer<T>(
   environment: Environment,
   folder: Folder,
   work: (active: Transfer) => Promise<T>,
+  silenceLimitMs = SILENCE_LIMIT_MS,
 ): Promise<T> {
   const controller = new AbortController();
   let silent = false;
   let timer: TimerHandle | undefined;
   const restart = (): void => {
     if (timer !== undefined) environment.clock.cancel(timer);
-    timer = environment.clock.setTimer(SILENCE_LIMIT_MS, () => {
+    timer = environment.clock.setTimer(silenceLimitMs, () => {
       silent = true;
       controller.abort();
     });
@@ -169,11 +178,18 @@ async function transfer<T>(
   try {
     return await work({ signal: controller.signal, watch });
   } catch (error: unknown) {
-    if (isSimlockError(error) || isLocalFileError(error)) throw error;
+    if (
+      isSimlockError(error) ||
+      isLocalFileError(error) ||
+      error instanceof TreeEntryError ||
+      error instanceof UsageError
+    ) {
+      throw error;
+    }
     throw unreachable(
       folder.origin,
       silent
-        ? `No byte moved for ${String(SILENCE_LIMIT_MS / 1000)} s with ${folder.origin}`
+        ? `No byte moved for ${String(silenceLimitMs / 1000)} s with ${folder.origin}`
         : `No answer from ${folder.origin}`,
     );
   } finally {
@@ -182,19 +198,17 @@ async function transfer<T>(
   }
 }
 
-async function localFile(environment: Environment, path: string): Promise<string> {
+async function localFile(
+  environment: Environment,
+  path: string,
+): Promise<{ readonly absolute: string; readonly kind: "file" | "directory" }> {
   const absolute = resolve(environment.workingDirectory, path);
-  let kind: "file" | "directory";
   try {
-    kind = (await environment.filesystem.stat(absolute)).kind;
+    return { absolute, kind: (await environment.filesystem.stat(absolute)).kind };
   } catch (error: unknown) {
     if ((error as { code?: unknown }).code === "ENOENT") throw new UsageError(`No file ${path}`);
     throw error;
   }
-  if (kind === "directory") {
-    throw new UsageError(`${path} is a folder; a folder cannot be uploaded yet (#1636)`);
-  }
-  return absolute;
 }
 
 function filesArgs(argv: readonly string[], environment: Environment, extra: object = {}) {
@@ -218,9 +232,10 @@ async function runPut(argv: readonly string[], context: CommandContext): Promise
   const path = requiredPositional(values.positionals, "a file to upload");
   const name = typeof values.name === "string" ? values.name : basename(path);
   await farmOf(environment);
-  const absolute = await localFile(environment, path);
+  const local = await localFile(environment, path);
+  if (local.kind === "directory") return runPutFolder(context, values.lease, path, name, local);
   const folder = await folderOf(context, values.lease);
-  const file = await environment.filesystem.openFile(absolute);
+  const file = await environment.filesystem.openFile(local.absolute);
   try {
     return await transfer(environment, folder, async (active) => {
       const answered = await send(environment, folder, active, {
@@ -229,18 +244,63 @@ async function runPut(argv: readonly string[], context: CommandContext): Promise
         method: "PUT",
         url: fileRoute(folder, name),
       });
-      const reply = JSON.parse(await new Response(answered.body).text()) as {
-        name: string;
-        size: number;
-      };
-      environment.stdout.write(
-        `${JSON.stringify({ lease: folder.leaseId, name: reply.name, size: reply.size })}\n`,
-      );
-      return 0;
+      return printStored(environment, folder, answered);
     });
   } finally {
     await file.close();
   }
+}
+
+async function printStored(
+  environment: Environment,
+  folder: Folder,
+  answered: HttpStreamAnswer,
+): Promise<number> {
+  const reply = JSON.parse(await new Response(answered.body).text()) as {
+    kind?: string;
+    name: string;
+    size: number;
+  };
+  environment.stdout.write(
+    `${JSON.stringify({ lease: folder.leaseId, name: reply.name, size: reply.size, kind: reply.kind })}\n`,
+  );
+  return 0;
+}
+
+async function runPutFolder(
+  context: CommandContext,
+  leaseFlag: unknown,
+  path: string,
+  name: string,
+  local: { readonly absolute: string },
+): Promise<number> {
+  const { environment } = context;
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold; pass --name`);
+  }
+  await environment.archive.check(local.absolute, "refuse").catch((error: unknown) => {
+    throw entryFailure(path, error);
+  });
+  const folder = await folderOf(context, leaseFlag);
+  try {
+    return await transfer(environment, folder, async (active) => {
+      const answered = await send(environment, folder, active, {
+        body: environment.archive.pack(local.absolute, { links: "refuse", top: false }),
+        method: "PUT",
+        url: `${fileRoute(folder, name)}/folder`,
+      });
+      return printStored(environment, folder, answered);
+    });
+  } catch (error: unknown) {
+    // why: an entry that fails while the tar is sent leaves the exit code at 1, and names the folder like the check before it.
+    if (error instanceof TreeEntryError) throw new Error(`${path}: ${error.message}`);
+    throw error;
+  }
+}
+
+// why: an entry the walk refuses is a usage error; what else fails there is this machine's disk.
+function entryFailure(path: string, error: unknown): unknown {
+  return error instanceof TreeEntryError ? new UsageError(`${path}: ${error.message}`) : error;
 }
 
 async function runGet(argv: readonly string[], context: CommandContext): Promise<number> {
@@ -250,10 +310,18 @@ async function runGet(argv: readonly string[], context: CommandContext): Promise
   const name = requiredPositional(values.positionals, "a file name");
   const folder = await folderOf(context, values.lease);
   return transfer(environment, folder, async (active) => {
-    const answered = await send(environment, folder, active, {
-      method: "GET",
-      url: fileRoute(folder, name),
-    });
+    let answered: HttpStreamAnswer;
+    try {
+      answered = await send(environment, folder, active, {
+        method: "GET",
+        url: fileRoute(folder, name),
+      });
+    } catch (error: unknown) {
+      if (isSimlockError(error) && error.code === "NOT_A_FILE") {
+        return getFolder(environment, folder, active, name, values.output);
+      }
+      throw error;
+    }
     if (typeof values.output === "string") {
       const target = resolve(environment.workingDirectory, values.output);
       // why: the bytes land beside the target and move into place whole, so a download that fails never leaves a part of the file under its name.
@@ -282,6 +350,115 @@ async function runGet(argv: readonly string[], context: CommandContext): Promise
     }
     return 0;
   });
+}
+
+// why: the name holds a folder, so it comes as one tar that is unpacked beside the target and moved into place whole, and a download that fails never leaves a part of the folder under its name.
+async function getFolder(
+  environment: Environment,
+  folder: Folder,
+  active: Transfer,
+  name: string,
+  output: unknown,
+): Promise<number> {
+  const given = typeof output === "string" ? output : name;
+  const target = resolve(environment.workingDirectory, given);
+  if (await environment.filesystem.exists(target)) {
+    throw new UsageError(`${given} exists; name a folder that does not exist with -o`);
+  }
+  const answered = await send(environment, folder, active, {
+    method: "GET",
+    url: `${fileRoute(folder, name)}/folder`,
+  });
+  const partial = `${target}.part`;
+  // why: `mkdir` fails `EEXIST` on a `.part` another run left; that folder is not this run's to delete.
+  await environment.filesystem.mkdir(partial);
+  try {
+    await environment.archive.unpack(partial, answered.body, { links: "skip", strip: 0 });
+    await environment.filesystem.rename(partial, target);
+  } catch (error: unknown) {
+    await environment.filesystem.rm(partial).catch(() => undefined);
+    if (error instanceof TreeEntryError || error instanceof TreeFormatError) {
+      throw unreachable(
+        folder.origin,
+        `The farm at ${folder.origin} sent a folder this machine cannot take: ${error.message}`,
+      );
+    }
+    throw error;
+  }
+  return 0;
+}
+
+async function runPush(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment } = context;
+  const values = filesArgs(argv, environment, { app: { type: "string" }, to: { type: "string" } });
+  if (values.help) return 0;
+  const name = requiredPositional(values.positionals, "a name in the lease's folder");
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold`);
+  }
+  if (typeof values.app !== "string") throw new UsageError(withHelpHint("Expected --app <id>"));
+  if (typeof values.to !== "string") throw new UsageError(withHelpHint("Expected --to <dir>"));
+  await farmOf(environment);
+  const folder = await folderOf(context, values.lease);
+  const body = new TextEncoder().encode(JSON.stringify({ app: values.app, to: values.to }));
+  return transfer(
+    environment,
+    folder,
+    async (active) => {
+      const answered = await send(environment, folder, active, {
+        body: new Response(body).body as ReadableStream<Uint8Array>,
+        contentLength: body.byteLength,
+        contentType: "application/json",
+        method: "POST",
+        url: `${fileRoute(folder, name)}/push`,
+      });
+      const reply = JSON.parse(await new Response(answered.body).text()) as {
+        app: string;
+        name: string;
+        to: string;
+      };
+      environment.stdout.write(
+        `${JSON.stringify({ lease: folder.leaseId, name: reply.name, app: reply.app, to: reply.to })}\n`,
+      );
+      return 0;
+    },
+    PUSH_WAIT_MS,
+  );
+}
+
+async function runPull(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment } = context;
+  const values = filesArgs(argv, environment, {
+    app: { type: "string" },
+    name: { type: "string" },
+  });
+  if (values.help) return 0;
+  const path = requiredPositional(values.positionals, "a path in the app's container");
+  const name = typeof values.name === "string" ? values.name : basename(path);
+  if (!LEASE_FILE_NAME_PATTERN.test(name)) {
+    throw new UsageError(`${name} is not a file name a lease can hold; pass --name`);
+  }
+  if (typeof values.app !== "string") throw new UsageError(withHelpHint("Expected --app <id>"));
+  await farmOf(environment);
+  const folder = await folderOf(context, values.lease);
+  const body = new TextEncoder().encode(JSON.stringify({ app: values.app, from: path }));
+  return transfer(
+    environment,
+    folder,
+    async (active) =>
+      printStored(
+        environment,
+        folder,
+        await send(environment, folder, active, {
+          body: new Response(body).body as ReadableStream<Uint8Array>,
+          contentLength: body.byteLength,
+          contentType: "application/json",
+          method: "POST",
+          url: `${fileRoute(folder, name)}/pull`,
+        }),
+      ),
+    PUSH_WAIT_MS,
+  );
 }
 
 async function runList(argv: readonly string[], context: CommandContext): Promise<number> {

@@ -8,6 +8,7 @@ import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {
   readonly command: string;
+  readonly iosRunnerIdleStopMs?: number;
   readonly leaseTtlCapMs?: number;
   readonly ios?: {
     readonly teamId?: string;
@@ -19,6 +20,9 @@ export interface AgentDeviceModuleConfig {
 
 /** why: agent-device's shortest lease window, so a cap below it would shorten leases past what agent-device keeps. */
 const MIN_AGENT_DEVICE_LEASE_TTL_MS = 5_000;
+
+/** why: the largest delay a Node timer takes, which is where agent-device's runner timer stops being valid. */
+const MAX_IOS_RUNNER_IDLE_STOP_MS = 2_147_483_647;
 
 export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleConfig> = {
   config: {
@@ -38,6 +42,7 @@ export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleCo
         signingIdentity: nonEmptyString,
         teamId: nonEmptyString,
       }),
+      iosRunnerIdleStopMs: integerInRange(0, MAX_IOS_RUNNER_IDLE_STOP_MS),
       leaseTtlCapMs: integerInRange(MIN_AGENT_DEVICE_LEASE_TTL_MS, Number.MAX_SAFE_INTEGER),
     }),
   },

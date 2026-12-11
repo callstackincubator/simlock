@@ -7,7 +7,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { createLeaseFiles } from "../lease-files/index.js";
 import { CryptoIdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { start } from "./test-main.js";
 import { runningDaemons } from "./test-server.js";
@@ -83,7 +83,7 @@ describe("the lease-files rig", () => {
     const answer = await r.put(id, "fixture.bin", "bytes");
 
     expect(answer.status).toBe(201);
-    expect(await answer.json()).toEqual({ name: "fixture.bin", size: 5 });
+    expect(await answer.json()).toEqual({ kind: "file", name: "fixture.bin", size: 5 });
   });
 });
 
@@ -226,6 +226,7 @@ class GatedFilesystem extends MemoryFilesystem {
 
 function leaseFilesOver(filesystem: GatedFilesystem) {
   return createLeaseFiles({
+    archive: new NodeTreeArchive(filesystem),
     clock: new FakeClock(1_000),
     dataDirectory: "/data",
     diskPressureThreshold: () => 0,

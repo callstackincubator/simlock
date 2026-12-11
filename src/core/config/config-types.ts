@@ -31,6 +31,14 @@ type RoutingPolicyName = (typeof ROUTING_POLICIES)[number];
 
 export type DownloadPolicy = "never" | "on-request" | "always";
 
+/** why: `gateway.downloads` (ADR 0115 §2): `allow` names, per platform, the one OS constraint a lease request may install under `allowlist`. */
+export const GATEWAY_DOWNLOAD_POLICIES = ["never", "allowlist", "workers"] as const;
+
+export interface GatewayDownloads {
+  readonly policy: (typeof GATEWAY_DOWNLOAD_POLICIES)[number];
+  readonly allow?: { readonly ios?: string; readonly android?: string };
+}
+
 /**
  * why: one number counts a requester's leases across all platforms; the object counts per
  * platform, and a platform it leaves out is 1.
@@ -257,6 +265,8 @@ export interface Config {
      * take; a worker ignores both, as it does `execTimeoutMs`.
      */
     readonly admission: { readonly command?: readonly string[]; readonly timeoutMs: number };
+    /** why: ADR 0115 §2: which lease requests with `allowDownload` a gateway may act on; read at start. */
+    readonly downloads: GatewayDownloads;
   };
   readonly stalledTransition: {
     /**

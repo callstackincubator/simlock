@@ -92,6 +92,7 @@ export interface AgentDeviceSupervisorOptions {
   readonly home: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly leaseMaxTtlMs: number;
   readonly logger: Logger;
   readonly nodePath: string;
@@ -579,6 +580,9 @@ export class AgentDeviceSupervisor {
       }),
     );
     if (phones) Object.assign(env, this.#phoneEnvironment());
+    else if (o.iosRunnerIdleStopMs !== undefined) {
+      env["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"] = String(o.iosRunnerIdleStopMs);
+    }
     this.#putXcrunFirst(env);
     await this.#hideUnusedPlatforms(env);
     return env;

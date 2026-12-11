@@ -2,6 +2,7 @@ import type { EventMap } from "../bus/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
 import type { DeviceInputFactory } from "./io/input/index.js";
+import type { AppFiles } from "./io/app-files/index.js";
 import type { DeviceTcp } from "./io/tcp/index.js";
 import type { ScreenCapture } from "./io/screen/index.js";
 import type {
@@ -407,6 +408,8 @@ export interface Driver {
   readonly input?: DeviceInputFactory | undefined;
   // why: optional like `input`: a platform whose device cannot reach a port on the worker leaves it out, and a tunnel is then refused as unsupported.
   readonly deviceTcp?: DeviceTcp | undefined;
+  // why: optional like `deviceTcp`: a platform whose devices cannot take a copy into or out of an app's data container leaves it out, and a lease's push or pull is then refused as unsupported.
+  readonly appFiles?: AppFiles | undefined;
   /** why: `device.exec` has no pseudo-terminal (ADR 0005 §19c), so a driver may refuse there what it allows locally. */
   passthrough?(
     tool: string,

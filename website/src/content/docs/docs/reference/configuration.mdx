@@ -203,8 +203,8 @@ Any other field in a target stops the daemon from starting. A target never downl
 | `on-request`       | refused                          | allowed                       | allowed                     |
 | `always`           | allowed                          | allowed                       | allowed                     |
 
-The warm pool never downloads. A gateway never asks a worker to download for a lease, so
-`--allow-download` has no effect through a gateway.
+The warm pool never downloads. A worker never downloads for a lease request a gateway sends it. Through a gateway, `--allow-download` is
+refused with a reason unless `gateway.downloads` allows it; when it does, the gateway asks one worker to install the exact version with that worker's own `component.install`, then routes the request.
 
 ## Devices and drivers
 
@@ -303,6 +303,9 @@ These keys go in a **gateway's** file. Steps: [Set up a gateway](/simlock/docs/g
 | `gateway.leaseRequestTimeoutMs`   | positive number               | `300000` (5 min)   | How long the gateway waits on one worker for a lease before it fails the request with `WORKER_UNREACHABLE`. | Gateway    |
 | `gateway.admission.command` | list of 1 to 64 strings of 1 to 4096 characters | not set | The program the gateway runs once for every new lease request, as an argv list such as `["bun","/etc/simlock/policy.ts"]`. It reads the request on stdin and prints a priority or a refusal. With none set, requests wait oldest first. See [Rank or refuse requests with an admission command](/simlock/docs/gateway/admission). | Gateway    |
 | `gateway.admission.timeoutMs` | integer from 1 to 60000 | `5000` | How long the admission command may run, counted from its start. A command that runs longer is killed and the request is refused with `ADMISSION_FAILED`. | Gateway    |
+| `gateway.downloads.policy` | `"never"`, `"allowlist"` or `"workers"` | `"never"` | Which lease requests sent with `--allow-download` the gateway may act on for a missing runtime. A request for an exact version that this does not allow is refused with `RUNTIME_MISSING`, a `reason` (`gateway-policy`) and the install command an operator can run; a `--no-wait` request it does allow gets `no-wait`. `allowlist` installs an exact version only when it falls inside the constraint under `gateway.downloads.allow` for its platform, and needs at least one platform there; `workers` installs any exact version. Neither installs for a request with a range, an image tag, a baseline or no model, and an iOS version needs its minor, such as `16.4`. A bad value stops the gateway from starting, naming the key. A worker's own `downloads.policy` still applies. Read at start. | Gateway    |
+| `gateway.downloads.allow.ios` | OS constraint of at most 64 characters | not set | The iOS versions an `allowlist` covers, such as `">=16.0 <26"` or `"16.4"`. Written in the same grammar as `--os`. | Gateway    |
+| `gateway.downloads.allow.android` | OS constraint of at most 64 characters | not set | The Android API levels an `allowlist` covers, such as `">=33 <=34"`. | Gateway    |
 
 ## Alerts
 
@@ -355,6 +358,7 @@ A name Simlock does not know is warned about and ignored.
 | `capabilities.agent-device.ios.bundleId`    | non-empty string                     | not set          | Bundle ID of agent-device's iPhone runner. Passed to the phone daemon.                                       | Worker     |
 | `capabilities.agent-device.ios.provisioningProfile` | non-empty string             | not set          | Provisioning profile for manual signing of the iPhone runner. Setting it switches agent-device to manual signing. Passed to the phone daemon. | Worker     |
 | `capabilities.agent-device.ios.signingIdentity` | non-empty string                 | not set          | Code-signing identity for manual signing of the iPhone runner. Passed to the phone daemon.                  | Worker     |
+| `capabilities.agent-device.iosRunnerIdleStopMs` | integer from `0` to `2147483647` | not set (agent-device's 5 minutes) | How long agent-device keeps an idle iOS simulator runner between sessions of one lease. `0` never stops it while idle. Applies to iOS simulators only, not to phones. | Worker     |
 | `capabilities.fseventsd.enabled` | boolean | `true` on a macOS worker, joined to a gateway or not; `false` on any other OS and on a gateway | When `simlock doctor` runs, read the memory the macOS service `fseventsd` uses, and warn when it is over 2 GB. Turned on for another OS, the capability reads `unavailable` and doctor says so. | Worker     |
 | `capabilities.input.enabled`                | boolean                              | `false`          | Let a lease's holder send taps and keys to its device over `WS /v1/leases/{id}/input`. On a gateway: pass each input socket through to the lease's worker, which needs it on too. | Both       |
 | `capabilities.tunnel.enabled` | boolean | `false` | Let a lease's holder open `WS /v1/leases/{id}/tunnel` and reverse device ports to its own machine. A gateway relays the socket to the lease's worker, so turn it on at both. The worker reserves loopback ports 47000-47999 for tunnels on Android, and a rule that `adb reverse` points into that range is removed when the worker starts, or, on a device that is leased then, when its lease ends, so keep your own rules out of it. A phone's rules are never removed that way; see [Use your own tools through a tunnel](/simlock/docs/using-devices/tunnels) for what a tunnel's port is open to. | Both |
