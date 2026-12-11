@@ -18,14 +18,14 @@ On and off:
 
 The two daemons:
 
-- The phone daemon starts after the simulator daemon's start settles. Simlock's start waits for neither.
+- The phone daemon starts after the simulator daemon's start settles.
 - A pid from an earlier run's record is signalled only after its role's whole marker (`--simlock-home`, and `--simlock-role=phones` for the phone daemon) matches the end of its command line, and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
 - On a macOS worker with iOS on, `RunnerPrebuild` builds agent-device's iOS runner once the simulator daemon's start settles, unawaited: a throwaway simulator in the private set in the build folder under the data folder (a marked root, ADR 0116 §4), `doctor` polled until cached, then deleted. A failure logs a warning; stop waits only briefly.
-- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
+- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The simulator daemon's takes its runner idle stop (`iosRunnerIdleStopMs`) from config. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
-- `AGENT_DEVICE_POLICY` (`shared/daemon-environment.ts`) keeps agent-device from booting or shutting down a device.
+- `AGENT_DEVICE_POLICY` keeps agent-device from booting or shutting down a device.
 - `RoutedHostLink` sends a physical allocate, and later calls for that lease, to the phone daemon, and all else to the simulator daemon. It forgets a lease when it ends.
 - Each daemon has its own `ReleaseScopeRecord` and `AgentDeviceLeaseEnd`; only the one whose record holds an ended lease's scope sends a release.
 
@@ -65,7 +65,7 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 3. If the CLI hangs up while the request waits, the front cancels it.
 4. On the grant it forwards the allocate with the granted device's address in place of the CLI's selectors.
 5. agent-device refuses: the front releases the simlock lease. It accepts: the front keeps a map entry.
-6. Release: agent-device first, then `lease.release`; the lease end then finds no scope.
+6. Release (see Front): the lease end then finds no scope.
 
 ## Flow: through a gateway
 
