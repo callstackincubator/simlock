@@ -72,13 +72,17 @@ function parsePlist(xml: string): PlistValue {
 const home = "/Users/me";
 const root = "/Users/me/.simlock";
 
-function definitionFor(role: "worker" | "gateway", env: NodeJS.ProcessEnv = {}): ServiceDefinition {
+function definitionFor(
+  role: "worker" | "gateway",
+  env: NodeJS.ProcessEnv = {},
+  nodePath = "/opt/node/bin/node",
+): ServiceDefinition {
   return serviceDefinition({
     role,
     root,
     dataDirectory: role === "gateway" ? `${root}/gateway` : root,
     home,
-    nodePath: "/opt/node/bin/node",
+    nodePath,
     mainPath: "/opt/simlock/dist/daemon/main.js",
     env,
   });
@@ -130,7 +134,8 @@ describe("LaunchdServiceManager (#830)", () => {
           label: "worker, every saved variable set, secrets present in the shell",
           role: "worker" as const,
           env: { ...saved, SIMLOCK_ADMIN_TOKEN: "secret", SIMLOCK_AGENT_ID: "agent" },
-          arguments: ["/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js"],
+          nodePath: undefined,
+          arguments: ["/usr/bin/env", "/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js"],
           variables: { SIMLOCK_HOME: root, ...saved },
           logPath: `${root}/daemon.log`,
         },
@@ -138,17 +143,32 @@ describe("LaunchdServiceManager (#830)", () => {
           label: "gateway, no variable set",
           role: "gateway" as const,
           env: {},
-          arguments: ["/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js", "--gateway"],
+          nodePath: undefined,
+          arguments: [
+            "/usr/bin/env",
+            "/opt/node/bin/node",
+            "/opt/simlock/dist/daemon/main.js",
+            "--gateway",
+          ],
           variables: { SIMLOCK_HOME: root },
           logPath: `${root}/gateway/daemon.log`,
+        },
+        {
+          label: "worker, Node path holding =: no env, Node first",
+          role: "worker" as const,
+          env: {},
+          nodePath: "/opt/a=b/bin/node",
+          arguments: ["/opt/a=b/bin/node", "/opt/simlock/dist/daemon/main.js"],
+          variables: { SIMLOCK_HOME: root },
+          logPath: `${root}/daemon.log`,
         },
       ];
 
       for (const testCase of cases) {
-        const definition = definitionFor(testCase.role, testCase.env);
+        const definition = definitionFor(testCase.role, testCase.env, testCase.nodePath);
         const { plist, filesystem } = await installed(definition);
         const raw = await filesystem.readFile(definition.path);
-        if (testCase.role === "worker") {
+        if ("PATH" in testCase.env) {
           expect(raw, `${testCase.label}: XML-escaped`).toContain(
             "/usr/bin:/opt/bin&amp;sbin:/odd&lt;dir&gt;",
           );
@@ -196,15 +216,34 @@ describe("LaunchdServiceManager (#830)", () => {
     },
   );
 
-  it("daemon install on an installed service rewrites the plist and loads it again", async () => {
+  it("daemon install on an installed service rewrites the plist, still through /usr/bin/env, and loads it again", async () => {
+    const oldShape = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/node/bin/node</string>
+    <string>/opt/simlock/dist/daemon/main.js</string>
+  </array>
+</dict>
+</plist>
+`;
     const cases = [
-      { label: "same paths", nodePath: "/opt/node/bin/node" },
-      { label: "a changed Node path", nodePath: "/opt/node-24/bin/node" },
+      { label: "same paths", nodePath: "/opt/node/bin/node", earlier: undefined },
+      { label: "a changed Node path", nodePath: "/opt/node-24/bin/node", earlier: undefined },
+      {
+        label: "an earlier plist in the old shape",
+        nodePath: "/opt/node-24/bin/node",
+        earlier: oldShape,
+      },
     ];
     for (const testCase of cases) {
       const filesystem = new MemoryFilesystem();
       const first = definitionFor("worker");
       await installed(first, filesystem);
+      if (testCase.earlier !== undefined) {
+        await filesystem.writeFileAtomic(first.path, testCase.earlier);
+      }
       const second = { ...first, command: testCase.nodePath };
       const runner = new ScriptedProcessRunner([
         { match: { command: "launchctl", args: ["bootout", `gui/501/${first.name}`] } },
@@ -223,7 +262,10 @@ describe("LaunchdServiceManager (#830)", () => {
       const plist = parsePlist(await filesystem.readFile(first.path)) as {
         ProgramArguments: string[];
       };
-      expect(plist.ProgramArguments[0], testCase.label).toBe(testCase.nodePath);
+      expect(plist.ProgramArguments.slice(0, 2), testCase.label).toEqual([
+        "/usr/bin/env",
+        testCase.nodePath,
+      ]);
     }
   });
 
@@ -257,6 +299,13 @@ describe("LaunchdServiceManager (#830)", () => {
     const printed = { command: "launchctl", args: ["print", `gui/501/${definition.name}`] };
     const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
     const programArguments = ok(JSON.stringify({ ProgramArguments: [nodePath, mainPath] }));
+    const envArguments = ok(
+      JSON.stringify({ ProgramArguments: ["/usr/bin/env", nodePath, mainPath] }),
+    );
+    const plistShapes = [
+      { label: "old shape", plist: programArguments },
+      { label: "env shape", plist: envArguments },
+    ];
     const cases = [
       {
         label: "no plist",
@@ -271,6 +320,13 @@ describe("LaunchdServiceManager (#830)", () => {
         plist: true,
         script: [{ match: plutil, result: programArguments }],
         state: { state: "broken", path: definition.path, missing: [nodePath] },
+      },
+      {
+        label: "main.js gone",
+        present: [nodePath],
+        plist: true,
+        script: [{ match: plutil, result: programArguments }],
+        state: { state: "broken", path: definition.path, missing: [mainPath] },
       },
       {
         label: "both paths gone, launchd not asked",
@@ -300,7 +356,16 @@ describe("LaunchdServiceManager (#830)", () => {
         state: { state: "not-loaded", path: definition.path },
       },
     ];
-    for (const testCase of cases) {
+    const shapes = cases.flatMap((base) =>
+      plistShapes.map((shape) => ({
+        ...base,
+        label: `${base.label}, ${shape.label}`,
+        script: base.script.map((step) =>
+          step.match === plutil ? { match: plutil, result: shape.plist } : step,
+        ),
+      })),
+    );
+    for (const testCase of shapes) {
       const filesystem = new MemoryFilesystem();
       for (const present of testCase.present) {
         await filesystem.mkdirp(dirname(present));
