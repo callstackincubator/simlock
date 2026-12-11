@@ -1,6 +1,6 @@
 # 0112. A macOS service runs Node through `/usr/bin/env`
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Accepted:** by the maintainer on 2026-12-09
 - **Issue:** [#2015](https://github.com/callstackincubator/simlock/issues/2015)
