@@ -8,6 +8,7 @@ import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {
   readonly command: string;
+  readonly iosRunnerIdleStopMs?: number;
   readonly leaseTtlCapMs?: number;
   readonly ios?: {
     readonly teamId?: string;
