@@ -174,6 +174,9 @@ export function createWorkerWith(
         healthProbe: fakes.health ?? new NodeAgentDeviceHealthProbe(),
         home: ctx.dataDirectory,
         ...(ctx.config.ios === undefined ? {} : { ios: ctx.config.ios }),
+        ...(ctx.config.iosRunnerIdleStopMs === undefined
+          ? {}
+          : { iosRunnerIdleStopMs: ctx.config.iosRunnerIdleStopMs }),
         leaseMaxTtlMs: ctx.daemonConfig.lease.maxTtlMs,
         logger: ctx.logger,
         nodePath: ctx.nodePath,
