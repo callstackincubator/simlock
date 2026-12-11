@@ -50,8 +50,8 @@ A handover identity (ADR 0098 §4): `open` leases nothing; every call is held to
 
 Lease end and stop:
 
-- `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, sends `agent_device.lease.release` with the recorded scope under leasing's signal, then removes that lease's folders under its daemon's `sessions`: agent-device removes none.
-- Each daemon start empties that daemon's `sessions` folder first: it holds the previous daemon's sessions.
+- `AgentDeviceLeaseEnd.leaseEnded` waits for a running allocate or release, releases with the recorded scope under leasing's signal, closes the lease's sessions unless that answers `released: true`, then deletes their folders in its daemon's `sessions`; agent-device deletes none.
+- Each daemon start empties its `sessions` folder first: it holds the previous daemon's.
 
 Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serves-agent-device-by-default-with-a-private-profile.md)):
 
