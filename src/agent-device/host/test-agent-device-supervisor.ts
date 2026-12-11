@@ -104,10 +104,14 @@ export function stemOf(role: AgentDeviceRole | undefined): string {
 
 function supervisorRole(options: Options): {
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly role: AgentDeviceRole;
 } {
   return {
     ...(options.ios === undefined ? {} : { ios: options.ios }),
+    ...(options.iosRunnerIdleStopMs === undefined
+      ? {}
+      : { iosRunnerIdleStopMs: options.iosRunnerIdleStopMs }),
     role: options.role ?? "simulators",
   };
 }
@@ -204,9 +208,6 @@ export async function arrange(options: Options = {}) {
     home: simlockHome,
     hostPlatform: "linux",
     ...supervisorRole(options),
-    ...(options.iosRunnerIdleStopMs === undefined
-      ? {}
-      : { iosRunnerIdleStopMs: options.iosRunnerIdleStopMs }),
     leaseMaxTtlMs: options.leaseMaxTtlMs ?? 4 * 60 * 60_000,
     logger,
     nodePath,
