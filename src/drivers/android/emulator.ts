@@ -476,5 +476,6 @@ function emulatorLaunchFlags(
     ...(launch.gpu === DEFAULT_EMULATOR_LAUNCH.gpu ? [] : ["-gpu", launch.gpu]),
     ...(launch.audio ? [] : ["-no-audio"]),
     ...(launch.bootAnimation ? [] : ["-no-boot-anim"]),
+    ...(launch.dnsServer === undefined ? [] : ["-dns-server", launch.dnsServer]),
   ];
 }
