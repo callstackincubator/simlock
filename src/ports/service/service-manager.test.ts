@@ -302,7 +302,7 @@ describe("LaunchdServiceManager (#830)", () => {
     const envArguments = ok(
       JSON.stringify({ ProgramArguments: ["/usr/bin/env", nodePath, mainPath] }),
     );
-    const oldShape = [
+    const plistShapes = [
       { label: "old shape", plist: programArguments },
       { label: "env shape", plist: envArguments },
     ];
@@ -357,7 +357,7 @@ describe("LaunchdServiceManager (#830)", () => {
       },
     ];
     const shapes = cases.flatMap((base) =>
-      oldShape.map((shape) => ({
+      plistShapes.map((shape) => ({
         ...base,
         label: `${base.label}, ${shape.label}`,
         script: base.script.map((step) =>
