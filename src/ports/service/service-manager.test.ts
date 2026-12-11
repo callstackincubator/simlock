@@ -72,13 +72,17 @@ function parsePlist(xml: string): PlistValue {
 const home = "/Users/me";
 const root = "/Users/me/.simlock";
 
-function definitionFor(role: "worker" | "gateway", env: NodeJS.ProcessEnv = {}): ServiceDefinition {
+function definitionFor(
+  role: "worker" | "gateway",
+  env: NodeJS.ProcessEnv = {},
+  nodePath = "/opt/node/bin/node",
+): ServiceDefinition {
   return serviceDefinition({
     role,
     root,
     dataDirectory: role === "gateway" ? `${root}/gateway` : root,
     home,
-    nodePath: "/opt/node/bin/node",
+    nodePath,
     mainPath: "/opt/simlock/dist/daemon/main.js",
     env,
   });
@@ -130,7 +134,8 @@ describe("LaunchdServiceManager (#830)", () => {
           label: "worker, every saved variable set, secrets present in the shell",
           role: "worker" as const,
           env: { ...saved, SIMLOCK_ADMIN_TOKEN: "secret", SIMLOCK_AGENT_ID: "agent" },
-          arguments: ["/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js"],
+          nodePath: undefined,
+          arguments: ["/usr/bin/env", "/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js"],
           variables: { SIMLOCK_HOME: root, ...saved },
           logPath: `${root}/daemon.log`,
         },
@@ -138,14 +143,29 @@ describe("LaunchdServiceManager (#830)", () => {
           label: "gateway, no variable set",
           role: "gateway" as const,
           env: {},
-          arguments: ["/opt/node/bin/node", "/opt/simlock/dist/daemon/main.js", "--gateway"],
+          nodePath: undefined,
+          arguments: [
+            "/usr/bin/env",
+            "/opt/node/bin/node",
+            "/opt/simlock/dist/daemon/main.js",
+            "--gateway",
+          ],
           variables: { SIMLOCK_HOME: root },
           logPath: `${root}/gateway/daemon.log`,
+        },
+        {
+          label: "worker, Node path holding =: no env, Node first",
+          role: "worker" as const,
+          env: {},
+          nodePath: "/opt/a=b/bin/node",
+          arguments: ["/opt/a=b/bin/node", "/opt/simlock/dist/daemon/main.js"],
+          variables: { SIMLOCK_HOME: root },
+          logPath: `${root}/daemon.log`,
         },
       ];
 
       for (const testCase of cases) {
-        const definition = definitionFor(testCase.role, testCase.env);
+        const definition = definitionFor(testCase.role, testCase.env, testCase.nodePath);
         const { plist, filesystem } = await installed(definition);
         const raw = await filesystem.readFile(definition.path);
         if (testCase.role === "worker") {
