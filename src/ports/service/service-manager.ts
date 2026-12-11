@@ -148,12 +148,15 @@ export interface LaunchdServiceManagerOptions {
 
 const LAUNCHCTL_TIMEOUT_MS = 10_000;
 const STOP_LIMIT_SECONDS = 300;
+const ENV_PROGRAM = "/usr/bin/env";
 
 function xmlText(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 function plistFor(definition: ServiceDefinition): string {
+  // why: `env` reads an argument holding `=` as a variable to set, not as the program, so such a Node path runs directly.
+  const program = definition.command.includes("=") ? [] : [ENV_PROGRAM];
   const strings = (values: readonly string[]): string =>
     values.map((value) => `    <string>${xmlText(value)}</string>`).join("\n");
   const variables = Object.entries(definition.environment)
@@ -167,7 +170,7 @@ function plistFor(definition: ServiceDefinition): string {
   <string>${xmlText(definition.name)}</string>
   <key>ProgramArguments</key>
   <array>
-${strings([definition.command, ...definition.args])}
+${strings([...program, definition.command, ...definition.args])}
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -196,7 +199,8 @@ ${variables}
 function savedPaths(json: string): readonly string[] {
   const parsed = JSON.parse(json) as { ProgramArguments?: unknown };
   const args = Array.isArray(parsed.ProgramArguments) ? (parsed.ProgramArguments as unknown[]) : [];
-  return args.slice(0, 2).filter((value): value is string => typeof value === "string");
+  const paths = args[0] === ENV_PROGRAM ? args.slice(1, 3) : args.slice(0, 2);
+  return paths.filter((value): value is string => typeof value === "string");
 }
 
 export class ServiceFailedError extends Error {

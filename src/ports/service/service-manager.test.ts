@@ -168,7 +168,7 @@ describe("LaunchdServiceManager (#830)", () => {
         const definition = definitionFor(testCase.role, testCase.env, testCase.nodePath);
         const { plist, filesystem } = await installed(definition);
         const raw = await filesystem.readFile(definition.path);
-        if (testCase.role === "worker") {
+        if ("PATH" in testCase.env) {
           expect(raw, `${testCase.label}: XML-escaped`).toContain(
             "/usr/bin:/opt/bin&amp;sbin:/odd&lt;dir&gt;",
           );
@@ -216,15 +216,34 @@ describe("LaunchdServiceManager (#830)", () => {
     },
   );
 
-  it("daemon install on an installed service rewrites the plist and loads it again", async () => {
+  it("daemon install on an installed service rewrites the plist, still through /usr/bin/env, and loads it again", async () => {
+    const oldShape = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/node/bin/node</string>
+    <string>/opt/simlock/dist/daemon/main.js</string>
+  </array>
+</dict>
+</plist>
+`;
     const cases = [
-      { label: "same paths", nodePath: "/opt/node/bin/node" },
-      { label: "a changed Node path", nodePath: "/opt/node-24/bin/node" },
+      { label: "same paths", nodePath: "/opt/node/bin/node", earlier: undefined },
+      { label: "a changed Node path", nodePath: "/opt/node-24/bin/node", earlier: undefined },
+      {
+        label: "an earlier plist in the old shape",
+        nodePath: "/opt/node-24/bin/node",
+        earlier: oldShape,
+      },
     ];
     for (const testCase of cases) {
       const filesystem = new MemoryFilesystem();
       const first = definitionFor("worker");
       await installed(first, filesystem);
+      if (testCase.earlier !== undefined) {
+        await filesystem.writeFileAtomic(first.path, testCase.earlier);
+      }
       const second = { ...first, command: testCase.nodePath };
       const runner = new ScriptedProcessRunner([
         { match: { command: "launchctl", args: ["bootout", `gui/501/${first.name}`] } },
@@ -243,7 +262,10 @@ describe("LaunchdServiceManager (#830)", () => {
       const plist = parsePlist(await filesystem.readFile(first.path)) as {
         ProgramArguments: string[];
       };
-      expect(plist.ProgramArguments[0], testCase.label).toBe(testCase.nodePath);
+      expect(plist.ProgramArguments.slice(0, 2), testCase.label).toEqual([
+        "/usr/bin/env",
+        testCase.nodePath,
+      ]);
     }
   });
 
