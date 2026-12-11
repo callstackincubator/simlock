@@ -84,6 +84,7 @@ export interface Options {
   readonly filesystem?: MemoryFilesystem;
   readonly home?: string;
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly layout?: (filesystem: MemoryFilesystem) => Promise<void>;
   readonly leaseMaxTtlMs?: number;
   readonly listening?: boolean;
@@ -203,6 +204,9 @@ export async function arrange(options: Options = {}) {
     home: simlockHome,
     hostPlatform: "linux",
     ...supervisorRole(options),
+    ...(options.iosRunnerIdleStopMs === undefined
+      ? {}
+      : { iosRunnerIdleStopMs: options.iosRunnerIdleStopMs }),
     leaseMaxTtlMs: options.leaseMaxTtlMs ?? 4 * 60 * 60_000,
     logger,
     nodePath,

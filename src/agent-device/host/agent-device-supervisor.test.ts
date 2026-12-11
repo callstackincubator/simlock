@@ -312,6 +312,34 @@ describe("AgentDeviceSupervisor spawning", () => {
   });
 
   it.each([
+    ["0", { iosRunnerIdleStopMs: 0 }, "0"],
+    [
+      "600000 over the operator's shell value",
+      { iosRunnerIdleStopMs: 600_000, shell: "5" },
+      "600000",
+    ],
+    ["unset, whatever the operator's shell holds", { shell: "5" }, undefined],
+  ] as const)(
+    "gives the simulator daemon AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS as the key's decimal value when set, and none when unset, whatever the operator's shell holds: key %s",
+    async (_case, input, expected) => {
+      const harness = await run({
+        baseEnvironment: {
+          ...("shell" in input ? { AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: input.shell } : {}),
+          HOME: "/home/operator",
+          PATH: "/usr/local/bin:/usr/bin",
+        },
+        ...("iosRunnerIdleStopMs" in input
+          ? { iosRunnerIdleStopMs: input.iosRunnerIdleStopMs }
+          : {}),
+      });
+
+      const env = harness.runner.calls[1]?.options.env;
+      expect(env?.["HOME"]).toBe("/home/operator");
+      expect(env?.["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"]).toBe(expected);
+    },
+  );
+
+  it.each([
     [4 * 60 * 60_000, 24 * 60 * 60_000],
     [12 * 60 * 60_000, 24 * 60 * 60_000],
     [20 * 60 * 60_000, 40 * 60 * 60_000],
