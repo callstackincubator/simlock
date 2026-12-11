@@ -79,6 +79,10 @@ Without a service, the daemon keeps running after you close the terminal, but it
 
 The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.worker.plist`.
 
+System Settings > General > Login Items lists the service as `env`, because the service runs Node through `/usr/bin/env`. After you upgrade Node, run `simlock daemon install` again: macOS keeps the same item and shows no new "Background Items Added" alert.
+
+If the Node the service names is gone, the service cannot start, and `daemon.log` gets an `env: … No such file or directory` line every 10 seconds until you run `simlock daemon install`.
+
 </TabItem>
 <TabItem label="Linux">
 

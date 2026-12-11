@@ -299,6 +299,13 @@ describe("LaunchdServiceManager (#830)", () => {
     const printed = { command: "launchctl", args: ["print", `gui/501/${definition.name}`] };
     const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
     const programArguments = ok(JSON.stringify({ ProgramArguments: [nodePath, mainPath] }));
+    const envArguments = ok(
+      JSON.stringify({ ProgramArguments: ["/usr/bin/env", nodePath, mainPath] }),
+    );
+    const oldShape = [
+      { label: "old shape", plist: programArguments },
+      { label: "env shape", plist: envArguments },
+    ];
     const cases = [
       {
         label: "no plist",
@@ -313,6 +320,13 @@ describe("LaunchdServiceManager (#830)", () => {
         plist: true,
         script: [{ match: plutil, result: programArguments }],
         state: { state: "broken", path: definition.path, missing: [nodePath] },
+      },
+      {
+        label: "main.js gone",
+        present: [nodePath],
+        plist: true,
+        script: [{ match: plutil, result: programArguments }],
+        state: { state: "broken", path: definition.path, missing: [mainPath] },
       },
       {
         label: "both paths gone, launchd not asked",
@@ -342,7 +356,16 @@ describe("LaunchdServiceManager (#830)", () => {
         state: { state: "not-loaded", path: definition.path },
       },
     ];
-    for (const testCase of cases) {
+    const shapes = cases.flatMap((base) =>
+      oldShape.map((shape) => ({
+        ...base,
+        label: `${base.label}, ${shape.label}`,
+        script: base.script.map((step) =>
+          step.match === plutil ? { match: plutil, result: shape.plist } : step,
+        ),
+      })),
+    );
+    for (const testCase of shapes) {
       const filesystem = new MemoryFilesystem();
       for (const present of testCase.present) {
         await filesystem.mkdirp(dirname(present));
