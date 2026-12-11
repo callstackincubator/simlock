@@ -2,13 +2,12 @@ import type { EventBus } from "../bus/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import type { DeviceSpec, Platform } from "./domain.js";
 import {
-  ComponentBusyError,
+  type DeviceSpec,
+  type Platform,
   ComponentInUseError,
   type ComponentInstallProgress,
   type ComponentInstallResult,
-  ComponentInstallTimeoutError,
   ComponentNotOwnedError,
   type ComponentReceipt,
   type ComponentRemoval,
@@ -17,11 +16,13 @@ import {
   type DriverComponent,
   RuntimeMissingError,
   sameReceipt,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { ComponentBusyError, ComponentInstallTimeoutError } from "./errors/index.js";
 import type { DriverCatalog } from "./driver-catalog.js";
 import type { Registry } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { ComponentBeingRemovedError, ComponentInstallerClosedError } from "./errors/index.js";
 
 export type ComponentInstallerProgress =
   | ComponentInstallProgress
@@ -32,6 +33,8 @@ export interface ComponentInstallRequest {
   readonly platform: Platform;
   readonly component: string;
   readonly requesterId?: string;
+  /** why: ADR 0115 §1: the model a lease asked for; set, the call first checks that the model can run `component`, and downloads only when a download would fix that. */
+  readonly model?: string;
   readonly stillNeeded?: () => Promise<boolean>;
   readonly onProgress?: (progress: ComponentInstallerProgress) => void;
   /**
@@ -102,14 +105,6 @@ export interface ComponentRemoveOutcome {
   readonly residue?: string;
 }
 
-export class ComponentBeingRemovedError extends RuntimeMissingError {
-  constructor(platform: Platform, version: string) {
-    super(platform, version);
-    this.message = `${platform} ${version} is being removed; no new device is created on it`;
-    this.name = "ComponentBeingRemovedError";
-  }
-}
-
 interface Removal {
   readonly abort: AbortController;
   readonly version: string;
@@ -117,13 +112,6 @@ interface Removal {
 }
 
 const MAX_LISTED_INSTALLS = 16;
-
-export class ComponentInstallerClosedError extends Error {
-  constructor(operation: "install" | "removal" = "install") {
-    super(`The daemon is stopping; the component ${operation} was ended`);
-    this.name = "ComponentInstallerClosedError";
-  }
-}
 
 /**
  * why: Where one install is. `waiting`: behind another install on its platform. `front`: at the head
@@ -189,11 +177,42 @@ export class ComponentInstaller {
 
   install(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     if (this.#closed) return Promise.reject(new ComponentInstallerClosedError());
+    let driver: Driver;
     try {
-      this.options.drivers.get(request.platform);
+      driver = this.options.drivers.get(request.platform);
     } catch (error: unknown) {
       return Promise.reject(error);
     }
+    if (request.model === undefined) return this.#admit(request);
+    return this.#modelCanRun(driver, request, request.model).then((outcome) => {
+      // why: the check awaited a driver call, and `close()` may have run meanwhile: nothing starts after it.
+      if (this.#closed) throw new ComponentInstallerClosedError();
+      return outcome ?? this.#admit(request);
+    });
+  }
+
+  /**
+   * why: ADR 0115 §1: a lease's install names its model, and only the worker's driver knows each model's range. This runs before the call queues, outside the lock, and writes nothing: a model that already runs the version needs no download, and a refusal downloads nothing and raises no event.
+   */
+  async #modelCanRun(
+    driver: Driver,
+    request: ComponentInstallRequest,
+    model: string,
+  ): Promise<ComponentInstallOutcome | undefined> {
+    try {
+      const spec = await driver.resolveSpec({
+        model,
+        osVersion: request.component,
+        platform: request.platform,
+      });
+      return { outcome: "already-installed", version: spec.osVersion };
+    } catch (error: unknown) {
+      if (error instanceof RuntimeMissingError && error.component !== undefined) return undefined;
+      throw error;
+    }
+  }
+
+  #admit(request: ComponentInstallRequest): Promise<ComponentInstallOutcome> {
     return new Promise<ComponentInstallOutcome>((resolve, reject) => {
       const queue = this.#queue(request.platform);
       const install = this.#joinable(queue, request.component) ?? this.#enqueue(queue, request);

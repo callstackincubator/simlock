@@ -3,11 +3,11 @@ import { join } from "node:path";
 import {
   ensureOwnedRoot,
   type EnsureOwnedRootOptions,
-  type LegacyDevice,
   OwnedRootError,
-  type DeviceSpec,
+} from "../device-root/index.js";
+import {
+  type LegacyDevice,
   type DriverAdvisory,
-  type VirtualSpec,
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
@@ -33,10 +33,12 @@ import {
   type PassthroughContext,
   type ReclaimResult,
   removeListedComponent,
-  type DeviceInputFactory,
-  type ScreenCapture,
-  ScreenUnavailableError,
-} from "../../core/index.js";
+  type DeviceSpec,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
+import { type AppFiles } from "../../driver-api/io/app-files/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
+import { type ScreenCapture, ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -44,7 +46,8 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
-import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
+import { createAndroidAppFiles } from "./app-files.js";
 import { createAndroidDeviceTcp, type AndroidDeviceTcp } from "./device-tcp.js";
 import {
   COLD_BOOT_ESTIMATE_MS,
@@ -208,6 +211,7 @@ export class AndroidDriver implements Driver {
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
   readonly deviceTcp: AndroidDeviceTcp | undefined;
+  readonly appFiles: AppFiles;
 
   private constructor(
     options: AndroidDriverOptions,
@@ -256,10 +260,17 @@ export class AndroidDriver implements Driver {
       adbTools: this.#adbTools,
       physical: {
         passthrough: (device, args, context) => this.#physical.passthrough(device, args, context),
-        runAdb: (device, args, timeoutMs) => this.#physical.runAdb(device, args, timeoutMs),
+        runAdb: (device, args, timeoutMs, signal) =>
+          this.#physical.runAdb(device, args, timeoutMs, signal),
       },
       platform: this.platform,
       processRunner: options.processRunner,
+    });
+    this.appFiles = createAndroidAppFiles({
+      filesystem: options.filesystem,
+      runAdb: (device, args, timeoutMs, signal) =>
+        this.#passthroughRules.runAdbOn(device, args, timeoutMs, signal),
+      warn: (message, detail) => options.logger?.warn(message, detail),
     });
     this.#emulator = this.#emulatorFor(options, sdk, deviceRoot, adbServerPort);
     this.#rootOptions = rootOptions;

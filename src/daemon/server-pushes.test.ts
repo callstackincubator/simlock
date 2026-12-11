@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { SessionConnection } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
@@ -86,6 +86,56 @@ describe("DaemonServer", () => {
     // title outrunning its body; `client.test.ts`'s wire test pins it where it is observable.
     expect(client.frames().filter((frame) => frame.push === "started")).toEqual([
       { payload: { requestId: "exec-frame" }, push: "started" },
+    ]);
+  });
+
+  it("pushes a bytes chunk as base64 marked encoding base64, and a text chunk with no encoding key", async () => {
+    const clock = new FakeClock(1_000);
+    const driver = passthroughFake({
+      availableOsVersions: ["26.5"],
+      clock,
+      passthrough: (args: readonly string[]) => ({
+        args: ["--set", "/root", ...args],
+        command: "simctl",
+        env: {},
+      }),
+      passthroughTools: ["simctl"],
+      platform: "ios",
+    });
+    const harness = await createHarness({
+      clock,
+      driver,
+      processRunner: new ScriptedProcessRunner([
+        {
+          byteChunks: [{ bytes: new Uint8Array([0x89, 0x50]), stream: "stdout" }],
+          match: { args: ["--set", "/root", "list", "devices"], command: "simctl" },
+          result: { code: 0, stderr: "", stdout: "" },
+        },
+        {
+          chunks: [{ chunk: "ok", stream: "stdout" }],
+          match: { args: ["--set", "/root", "list", "devices"], command: "simctl" },
+          result: { code: 0, stderr: "", stdout: "" },
+        },
+      ]),
+    });
+    const client = await createClient(harness.socketPath);
+    await hello(client);
+    const grant = await client.request("lease.request", {
+      model: "iPhone 17 Pro",
+      osVersion: "26.5",
+      platform: "ios",
+    });
+    const exec = { args: ["list", "devices"], leaseId: leaseIdOf(grant), tool: "simctl" };
+
+    await client.request("device.exec", { ...exec, output: "bytes" }, "bytes-frame");
+    await client.request("device.exec", exec, "text-frame");
+
+    expect(client.frames().filter((frame) => frame.push === "output")).toEqual([
+      {
+        payload: { chunk: "iVA=", encoding: "base64", requestId: "bytes-frame", stream: "stdout" },
+        push: "output",
+      },
+      { payload: { chunk: "ok", requestId: "text-frame", stream: "stdout" }, push: "output" },
     ]);
   });
 

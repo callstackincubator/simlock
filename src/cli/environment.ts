@@ -5,18 +5,19 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { DriverConfigEntry, ModuleConfigEntry } from "../core/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
-import type { HttpStreamClient } from "../ports/net/index.js";
+import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
+import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
 import type { CliEnvironment, CliEnvironmentPorts, Output } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { ConfigError } from "../shared/validation/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const EXIT_GRACE_MS = 2_000;
 // why: a daemon whose start failed is already stopping when it answers, so its stopping refusal is the failed start.
@@ -27,23 +28,51 @@ const STARTING_FAILURE_CODES: ReadonlySet<string> = new Set([
 // why: the daemon bounds its own startup read at STARTUP_READ_LIMIT_MS, so the CLI waits past it before it calls a daemon that is still starting stuck.
 const STARTING_WAIT_EXTRA_MS = 30_000;
 
+// why: the archive adapter, and the tar package behind it, load on the first folder a command moves.
+function lazyArchive(filesystem: Filesystem): TreeArchive {
+  let loaded: Promise<TreeArchive> | undefined;
+  const archive = (): Promise<TreeArchive> =>
+    (loaded ??= import("../ports/filesystem/index.js").then(
+      ({ NodeTreeArchive }) => new NodeTreeArchive(filesystem),
+    ));
+  return {
+    check: async (path, links) => (await archive()).check(path, links),
+    pack: (path, options) => {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      return new ReadableStream<Uint8Array>({
+        cancel: async (reason) => reader?.cancel(reason),
+        pull: async (controller) => {
+          reader ??= (await archive()).pack(path, options).getReader();
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        },
+      });
+    },
+    unpack: async (root, stream, options) => (await archive()).unpack(root, stream, options),
+  };
+}
+
 // why: the adapter loads on the first transfer, so a command that moves no file never loads node:http for it.
 function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient {
   return (
     supplied ?? {
       request: async (request) => {
-        const { NodeHttpStreamClient } = await import("../ports/net/index.js");
+        const { NodeHttpStreamClient } = await import("../ports/http/index.js");
         return new NodeHttpStreamClient().request(request);
       },
     }
   );
 }
 
-// why: a real stdout takes the bytes as they are; a stdout a test or a host supplied is a text sink, so the bytes go to it as text.
-function stdoutBytesOf(stdout: Output | undefined): (bytes: Uint8Array) => unknown {
-  return stdout === undefined
-    ? (bytes) => process.stdout.write(bytes)
-    : (bytes) => stdout.write(Buffer.from(bytes).toString("utf8"));
+// why: a real stream takes the bytes as they are; a sink a test or a host supplied is a text sink, so the bytes go to it as text.
+function bytesSinkOf(
+  real: NodeJS.WriteStream,
+  supplied: Output | undefined,
+): (bytes: Uint8Array) => unknown {
+  return supplied === undefined
+    ? (bytes) => real.write(bytes)
+    : (bytes) => supplied.write(Buffer.from(bytes).toString("utf8"));
 }
 
 class AutoLaunchAdminConnector {
@@ -92,7 +121,7 @@ class AutoLaunchAdminConnector {
       }
     }
     const output = await launched.readOutput().catch(() => "");
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const { startTimeoutMessage } = await import("../ports/service/index.js");
     throw new SimlockError(
       "DAEMON_STARTUP_FAILED",
@@ -107,7 +136,7 @@ class AutoLaunchAdminConnector {
     client: SimlockAdminClient,
     launched: LaunchedDaemon,
   ): Promise<SimlockAdminClient> {
-    const { isSimlockError, SimlockError } = await import("../contract/index.js");
+    const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     const { STARTUP_READ_LIMIT_MS } = await import("../core/index.js");
     const giveUpAt = this.clock.now() + STARTUP_READ_LIMIT_MS + STARTING_WAIT_EXTRA_MS;
     for (;;) {
@@ -148,7 +177,7 @@ class AutoLaunchAdminConnector {
 
   /** why: a daemon launched through a service manager has no child to exit, so the wait for its exit is short and the log is read either way. */
   private async failedStart(launched: LaunchedDaemon): Promise<Error> {
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const exit = await Promise.race([
       launched.exited,
       new Promise<DaemonExit>((resolve) =>
@@ -171,7 +200,7 @@ class AutoLaunchAdminConnector {
     } catch (error: unknown) {
       if (!(await isUnavailable(error))) throw error;
     }
-    const { SimlockError } = await import("../contract/index.js");
+    const { SimlockError } = await import("../contract/errors/index.js");
     const { startErrorFrom } = await import("../ports/service/index.js");
     throw new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
   }
@@ -179,7 +208,7 @@ class AutoLaunchAdminConnector {
   private async finishConnection(
     connecting: Promise<SimlockAdminClient>,
   ): Promise<SimlockAdminClient> {
-    const { isSimlockError, SimlockError } = await import("../contract/index.js");
+    const { isSimlockError, SimlockError } = await import("../contract/errors/index.js");
     let client: SimlockAdminClient | undefined;
     let timer: ReturnType<Clock["setTimer"]> | undefined;
     let timedOut = false;
@@ -228,7 +257,7 @@ class AutoLaunchAdminConnector {
 }
 
 async function isStoppingRefusal(error: unknown): Promise<boolean> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "DAEMON_STOPPING";
 }
 
@@ -245,13 +274,13 @@ async function configSections(): Promise<{
   readonly driverSections: readonly DriverConfigEntry[];
   readonly modules: readonly ModuleConfigEntry[];
 }> {
-  const [{ optionalModules }, { driverConfigEntries }] = await Promise.all([
+  const [{ optionalModuleDescriptors }, { driverConfigEntries }] = await Promise.all([
     import("../module-registry/index.js"),
     import("../driver-registry/index.js"),
   ]);
   return {
     driverSections: driverConfigEntries,
-    modules: optionalModules.map(({ config, enabledByDefault, name }) => ({
+    modules: optionalModuleDescriptors.map(({ config, enabledByDefault, name }) => ({
       name,
       ...config,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
@@ -308,13 +337,13 @@ function tcpPorts(ports: CliEnvironmentPorts): Pick<CliEnvironment, "tcpListener
   return {
     tcpListeners: ports.tcpListeners ?? {
       listen: async (port) => {
-        const { NodeTcpListenerFactory } = await import("../ports/net/index.js");
+        const { NodeTcpListenerFactory } = await import("../ports/tcp/index.js");
         return new NodeTcpListenerFactory().listen(port);
       },
     },
     tcpStreams: ports.tcpStreams ?? {
       connect: async (port, timeoutMs) => {
-        const { NodeTcpStreamConnector } = await import("../ports/net/index.js");
+        const { NodeTcpStreamConnector } = await import("../ports/tcp/index.js");
         return new NodeTcpStreamConnector().connect(port, timeoutMs);
       },
     },
@@ -361,7 +390,7 @@ export function buildCliEnvironment(
   const checkConfig = async (): Promise<void> => {
     // why: the daemon refuses to boot on a config `loadConfig` rejects and only its log says so;
     // loading the same file before the launch puts the `ConfigError` on the CLI's stderr.
-    const { ConfigError, loadConfig } = await import("../core/index.js");
+    const { loadConfig } = await import("../core/config/index.js");
     try {
       await loadConfig({
         configPath,
@@ -441,6 +470,7 @@ export function buildCliEnvironment(
           },
         }),
     requesterId,
+    mcpRequesterId: resolveRequesterId(env, `mcp:${process.pid}`),
     requesterIsProcess: resolveRequesterId(env, "") === "",
     homeDirectory: ports.homeDirectory,
     workingDirectory: ports.workingDirectory,
@@ -473,7 +503,7 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      const { readConfigFile } = await import("../core/index.js");
+      const { readConfigFile } = await import("../core/config/index.js");
       return readConfigFile(filesystem, configPath);
     },
     runPassthrough:
@@ -483,17 +513,18 @@ export function buildCliEnvironment(
     readStdin: ports.readStdin ?? readPipedStdin,
     webSocket: ports.webSocket ?? {
       connect: async (url, options) => {
-        const { NodeWebSocketClientConnector } = await import("../ports/net/index.js");
+        const { NodeWebSocketClientConnector } = await import("../ports/websocket/index.js");
         return new NodeWebSocketClientConnector().connect(url, options);
       },
     },
     httpJson: ports.httpJson ?? {
       get: async (url, token) => {
-        const { FetchHttpJsonClient } = await import("../ports/net/index.js");
+        const { FetchHttpJsonClient } = await import("../ports/http/index.js");
         return new FetchHttpJsonClient().get(url, token);
       },
     },
     httpStream: httpStreamOf(ports.httpStream),
+    archive: ports.archive ?? lazyArchive(filesystem),
     ...tcpPorts(ports),
     ...callerAdbPorts(ports, env),
     ...(env.SIMLOCK_BASELINE === undefined ? {} : { baselineFromEnv: env.SIMLOCK_BASELINE }),
@@ -509,7 +540,7 @@ export function buildCliEnvironment(
       });
     },
     validateConfig: async (merged) => {
-      const { checkConfigFile } = await import("../core/index.js");
+      const { checkConfigFile } = await import("../core/config/index.js");
       checkConfigFile(merged, {
         ...(await configSections()),
         role: daemonHome.role,
@@ -541,7 +572,8 @@ export function buildCliEnvironment(
     signals: ports.signals ?? process,
     stderr: ports.stderr ?? process.stderr,
     stdout: ports.stdout ?? process.stdout,
-    stdoutBytes: stdoutBytesOf(ports.stdout),
+    stdoutBytes: bytesSinkOf(process.stdout, ports.stdout),
+    stderrBytes: bytesSinkOf(process.stderr, ports.stderr),
     confirm: ports.confirm ?? confirmTerminal,
   };
 }

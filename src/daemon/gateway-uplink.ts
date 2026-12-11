@@ -4,7 +4,7 @@ import type { Logger } from "../ports/logging/index.js";
 import type { UplinkConnector } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { UplinkError } from "../ports/link/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UplinkBackoff {
   readonly initialMs: number;

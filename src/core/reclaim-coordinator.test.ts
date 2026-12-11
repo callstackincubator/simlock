@@ -7,17 +7,18 @@ import { DeviceOperationClaims } from "./device-operation-claims.js";
 import type {
   DeviceRecord,
   DeviceTransitionUpdate,
-  LeaseRecord,
   PhysicalDevice,
   VirtualDevice,
   VirtualSpec,
-} from "./domain.js";
-import { FakeDriver } from "./fake-driver.js";
-import { DriverCatalog, NoDriverError } from "./driver-catalog.js";
+} from "../driver-api/index.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DriverCatalog } from "./driver-catalog.js";
+import { NoDriverError } from "./errors/index.js";
 import { QuarantineCoordinator, type QuarantinePurgeFailure } from "./quarantine-coordinator.js";
 import type { ReleasedLease } from "./registry.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import {
   ReclaimCoordinator,
   type ReclaimDriverCatalog,

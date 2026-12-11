@@ -2,14 +2,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OWNED_ROOT_MARKER_FILE } from "../core/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../drivers/device-root/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import {
-  ScriptedProcessRunner,
-  type ProcessHandle,
-  type ProcessResult,
-} from "../ports/process/index.js";
+import { type ProcessHandle, type ProcessResult } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { hostFakes } from "../test-support/host-fakes.js";
 import { start, stopDaemons } from "./test-main.js";
 import { temporaryDirectories } from "./test-server.js";

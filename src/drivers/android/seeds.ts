@@ -4,14 +4,13 @@ import {
   BootTimeoutError,
   DiskSpaceGuard,
   DriverCrashError,
-  IdleWatch,
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
-  type SignalReading,
   type VirtualDriverDevice,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { IdleWatch, type SignalReading } from "../idle-watch.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -36,7 +35,7 @@ import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
 import { AndroidSourceTable, type SourceRow } from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: Saving the boot snapshot writes the whole guest RAM and disk to the host, far slower than
 // the console's other commands; past this the emulator's console is taken as hung (#1138).

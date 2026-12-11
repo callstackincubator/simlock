@@ -38,13 +38,22 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | modules | Optional-module contract and the host that loads each turned-on module | [modules](../../src/modules/AGENTS.md) |
 | module-registry | The list of optional modules, read by the composition root and the CLI | [module-registry](../../src/module-registry/AGENTS.md) |
 | driver-registry | Each driver's config section, read by the composition root and the CLI | [driver-registry](../../src/driver-registry/AGENTS.md) |
+| dispatch | The dispatch kernel the daemon, HTTP and the gateway share: `runDispatch`, `DispatchError`, owner-routed facts | [dispatch](../../src/dispatch/AGENTS.md) |
 | daemon | Composition root, socket server, `Dispatcher`, sessions, uplink dialler | [daemon](../../src/daemon/AGENTS.md) |
 | leasing | Every lease rule: admit, queue, plan, grant, renew, end | [leasing](../../src/leasing/AGENTS.md) |
 | core | Registry, device lifecycle, reclaim, quarantine, cleanup, components, baselines, doctor | [core](../../src/core/AGENTS.md) |
+| drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |
 | core/usage | Usage figures from the history rows, read on a thread | [usage](../../src/core/usage/AGENTS.md) |
+| core/domain | The pure decision functions: the state machine, matching, unmet names, the lease request store | [core](../../src/core/AGENTS.md) |
+| core/config | Config loading, validation, defaults, live settings and settings rows | [core](../../src/core/AGENTS.md) |
+| core/errors | A leaf holding every core error class | [core](../../src/core/AGENTS.md) |
+| core/presence | Which physical devices are present now | [core](../../src/core/AGENTS.md) |
+| leasing/errors | A leaf holding every leasing error class | [leasing](../../src/leasing/AGENTS.md) |
+| driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
+| driver-api/io/{app-files,input,screen,tcp} | The wire of a device's channels, one family each: a copy into and out of an app's data, input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
 | drivers | The `Driver` port's two implementations | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
 | gateway | Fleet queue, routing, forwarding to workers, relay | [gateway](../../src/gateway/AGENTS.md) · [routing](../../src/gateway/routing/AGENTS.md) |
 | alerts | Gateway only: chosen fleet events POSTed to webhook destinations | [alerts](../../src/alerts/AGENTS.md) |
@@ -54,7 +63,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | input | Optional edge: a lease holder's taps and keys over a WebSocket, relayed by a gateway | [input](../../src/input/AGENTS.md) |
 | fseventsd | Optional module: doctor warns when a macOS worker's `fseventsd` uses over 2 GB | [fseventsd](../../src/fseventsd/AGENTS.md) |
 | tunnel | Optional edge: a lease holder's reverse tunnels (device to caller) and forward tunnels (caller to device) on its Android device or iOS simulator over a WebSocket, on a lone worker or through a gateway | [tunnel](../../src/tunnel/AGENTS.md) |
-| lease-files | Core worker feature: a lease's files uploaded over HTTP to a folder under the data directory, served back with ranges, and removed when the lease ends | [lease-files](../../src/lease-files/AGENTS.md) |
+| lease-files | Core worker feature: a lease's files and folders (a tar stream) uploaded over HTTP to a folder under the data directory, served back with ranges, and removed when the lease ends | [lease-files](../../src/lease-files/AGENTS.md) |
 | auth | Credential → identity: tokens, admin secret, `hello`, uplink join token, HTTP strategies | [auth](../../src/auth/AGENTS.md) |
 | http | HTTP frontend: routes, SSE | [http](../../src/http/AGENTS.md) |
 | cli | Operator command surface | [cli](../../src/cli/AGENTS.md) |
@@ -85,17 +94,18 @@ Arrows point from the optional to the required (architecture rule 15).
 | `past-index` | Outside a component, import only its index file (tests may also import its testing file) |
 | `core-not-leasing` | Core declares a port; the composition root connects leasing to it |
 | `core-not-drivers` | Core and leasing reach a platform only through the `Driver` interface |
+| `driver-api-not-core` | The driver contract imports nothing from core, leasing or the drivers |
 | `no-fs-or-process` | Everything under `src/` but `ports/` uses ports, never `fs` or `child_process` |
-| `definition-is-light` | A module's or a driver's definition file imports its own module only for types or by dynamic import |
+| `definition-is-light` | A module's or a driver's definition file imports its own module only for types, not even by dynamic import |
 | `auth-imports-little` | `src/auth` imports only ports and contract |
-| `modules-imports-little`, `modules-imports-bus-types-only` | `src/modules` imports only ports, contract, core and shared, and the bus for types |
+| `modules-imports-little`, `modules-imports-bus-types-only` | `src/modules` imports only ports, contract, core, driver-api and shared, and the bus for types |
 | `not-modules` | Core, leasing, drivers, gateway and contract import nothing from modules or module-registry |
 | `not-agent-device` | Core, leasing and drivers import nothing from agent-device |
 | `host-load-imports-ports-only`, `not-host-load` | host-load stands alone, apart from shared |
 | `alerts-imports-bus-ports-core-only`, `not-alerts` | alerts imports the bus, ports and core only; only `src/daemon/main.ts` imports it |
 | `not-stream`, `stream-not-edges` | Nothing required imports stream; stream imports no frontend, gateway or driver |
 | `not-input`, `input-not-edges` | Nothing required imports input; input imports no frontend, gateway or driver |
-| `gateway-not-edges`, `gateway-only-dispatch` | Gateway imports no driver or frontend, and from daemon only `src/daemon/dispatch.ts` |
+| `gateway-not-edges`, `gateway-only-dispatch` | Gateway imports no driver or frontend, and nothing from the daemon |
 | `only-main-knows-gateway` | In daemon, only `src/daemon/main.ts` imports the gateway |
 | `link-is-portable`, `link-imports-port-types-only` | The link uses no Node module or package, and only the types of ports |
 | `contract-imports-nothing` | The contract imports nothing outside itself |

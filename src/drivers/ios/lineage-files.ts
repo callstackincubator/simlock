@@ -1,10 +1,10 @@
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { SqliteOpener } from "../../ports/storage/index.js";
 import type { SourceFile } from "./source-data.js";
 import { SWAP_OVERLAP_BYTES, namesLineage, swapLineage, type LineageSwap } from "./udid-swap.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 /** why: a window is read whole, so this bounds memory at any file size. */
 const WINDOW_BYTES = 1_048_576;

@@ -1,17 +1,14 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { type AbsentReason, type DeviceRecord, type Platform } from "../driver-api/index.js";
 import {
-  type AbsentReason,
-  type DeviceRecord,
-  type Platform,
   type DeviceOperationClaims,
-  type LeaseRecord,
   type ReleasedLease,
-  type SerializedDecision,
   type ReclaimCoordinator,
 } from "../core/index.js";
+import { type LeaseRecord, type SerializedDecision } from "../core/domain/index.js";
 import type { EndedLease, LeaseEndParticipant } from "./lease-ports.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type LeaseReleaseReason = "explicit" | "killed" | "device-lost";
 

@@ -8,9 +8,9 @@ Flows: [startup](../../docs/internal/flows/startup.md), [device selection](../..
 Wiring:
 
 - `core.connect(ports)` runs once, before any request; a port used before it throws. `physicalDeviceReady` is optional and a no-op before `connect`.
-- Core never imports daemon or gateway, and only `usage/` imports history. Leasing and drivers are kept out by the dependency rules `core-not-leasing` and `core-not-drivers`.
-- A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds only that slice, or `testConfig` when it needs a whole config; it never writes a whole `Config` by hand.
+- Core never imports daemon or gateway, and only `usage/` imports history. Leasing and drivers are kept out by the dependency rules `core-not-leasing` and `core-not-drivers`. The `Driver` contract, the device records and the driver errors are `driver-api`, below core.
 - The role comes from the daemon, never from a config key; a `mode` key is refused.
+- A part takes the config sections it reads, never the whole `Config`: `CoreConfig` (`createCore`), `DoctorConfig`, `CleanupConfig`. A test builds only that slice, or `testConfig` when it needs a whole config; it never writes a whole `Config` by hand.
 
 Lock, claims and commits:
 
@@ -21,19 +21,20 @@ Lock, claims and commits:
 - A transition without the one event its edge calls for throws `RegistryEventError`.
 - A lease with a requester-chosen id that leaves the registry writes its `ended_lease_ids` row in the same commit, and each commit prunes rows older than `lease.endedIdRetentionMs`.
 - A virtual device record is created only by `DeviceProvisioner`. Every driver verb on a registered device goes through `ManagedDeviceLifecycle`.
-- A driver keeps its own `DeviceDataTable` (`driver.ts`) for a virtual device's `driverData`; a physical device has none.
+- A driver keeps its own `DeviceDataTable` (`driver-api/driver.ts`) for a virtual device's `driverData`; a physical device has none.
 - A granted request's `grant.device` is read as the device is now.
 
 Devices:
 
-- The state machine is `transition` in `domain.ts`. `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
+- The state machine is `transition` (`domain/`). `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs`, counted from `deletedAt`, then `snapshot` stops listing it and the next commit drops it, with no event; a row already `deleted` at the first start after the upgrade gets that start's time.
 - Destroy only what the registry holds. Two exceptions, both opt-in: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes the simulators and seeds that set holds, after `revalidateRoot` before each destroy.
 - Nothing in core acts on a leased device, except `recoverLeased`, under the lease: it reboots with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
 - A physical device is never destroyed and never counted against capacity.
 - `bootForLease` and `readyProvisionedForLease` keep the `boot` claim for the grant; `bootWarm` drops it at `ready`.
-- `rebootForLease` shuts a `ready` device down and prepares it again with a lease's `except` list under that claim. The record stays `ready` (one `recordRebootedDevice` write, no event); on a failure it commits `ready → shutdown` first. With `restart` false it shuts nothing down and calls `makeReady` with purpose `confirm`.
-- `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`).
+- `rebootForLease` shuts a `ready` device down and prepares it again with a lease's `except` list and `needs` under that claim. The record stays `ready` (one `recordRebootedDevice` write, no event); on a failure it commits `ready → shutdown` first. With `restart` false it shuts nothing down and calls `makeReady` with purpose `confirm`.
+- `nameForLease` names a `ready` device after a lease's label under that claim, with no boot, and keeps the claim for the handoff. It reports a failed rename and leaves the record as it is.
+- `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`). `devices.needs` and `lease_requests.needs` hold `needs` likewise, on a virtual device.
 - `shutdown`, `destroy` and `dispose` answer `undefined` for a leased, gone or moved device. That is not an error.
 - Unreadable is not gone: startup skips a platform it could not list; doctor reports no drift there.
 - Warm pool and startup never install. Instance id is never regenerated.

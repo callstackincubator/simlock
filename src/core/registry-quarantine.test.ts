@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { RegistryEventError, RegistryLoadError, UnknownDeviceError } from "./index.js";
+import { RegistryEventError, RegistryLoadError, UnknownDeviceError } from "./errors/index.js";
 import { spec } from "./test-registry.js";
 import { loadAfterCorruptingDevice } from "./test-registry-corrupt-row.js";
 import { businessEvent } from "../test-support/events.js";

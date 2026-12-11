@@ -39,6 +39,24 @@ full                     nothing off
 - On iOS older than 18.5 you get a full device with no `except`.
 - A warm simulator is shut down and booted again with your list before you get it, so the lease takes a little longer than one without `--except`.
 
+## Name the features a test needs
+
+A test that uses a few services can name them with `--needs`, in a feature's own words, and does not have to know which category holds the service:
+
+```text
+slim --needs push            push keeps running, the rest of slim stays off      device.needs: ["push"]
+slim --needs push,contacts   both keep running                                   device.needs: ["push", "contacts"]
+full --needs push            nothing is off anyway                               device.needs: ["push"]
+```
+
+The 27 features are `push`, `storekit`, `app-store`, `universal-links`, `spotlight`, `files-recents`, `siri`, `icloud`, `keychain-sync`, `contacts`, `calendar`, `reminders`, `mail`, `photos`, `health`, `homekit`, `imessage`, `widgets`, `wallet`, `maps`, `weather`, `news`, `game-center`, `find-my`, `mdm`, `app-clips` and `screen-time`.
+
+- `--needs` takes one to 32 feature names, none twice. A name that is no feature is a `BAD_REQUEST` that lists the known ones.
+- Any lease may name needs: `full`, Android, a full baseline, an iOS older than 18.5 and a physical device are granted as they are; a slim baseline lease keeps the needed services running like any slim lease. The grant's `device.needs` lists them, except for a physical device, which reports none.
+- On a slim simulator the worker keeps the services of those features running and turns the rest off. A need wins over `exclude`, and `--needs` can go with `--except`.
+- A warm simulator is granted as it is when it already runs the services. It is shut down and booted again only when the worker turns one of them off, so that lease takes a little longer.
+- A needed service that is not running after the boot fails that boot. The lease is tried again once, then fails with `PROVISION_FAILED`.
+
 ## Modes a worker serves
 
 An operator can limit a worker to one mode with `ios.modes`. The worker then refuses a lease of the other mode at once with `MODE_UNAVAILABLE` (exit 12), before it downloads or boots anything.
@@ -55,7 +73,7 @@ The operator chooses which categories slim turns off (`ios.slim.categories`), an
 - `ios.slim.include` keeps a service running even when its category is off.
 - `ios.slim.exclude` turns a service off, even one no category holds, and even the three slim never touches (`assistantd`, `gamed`, `sharingd`). With no categories, `exclude` alone makes a simulator slim; a simulator with nothing turned off is `full`.
 - A category a lease keeps with `--except` wins over `exclude` for its own services.
-- These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them, and `--except` still names categories only.
+- These change every slim simulator the worker prepares from then on, including idle ones after a restart. A lease cannot change them. A lease keeps services running with `--except` (categories) or `--needs` (features).
 - Simlock does not check that a service name is real: a misspelt name changes nothing. A named service that does not read back as written gives a full device, as for any slim service.
 - Taking a name out of `exclude` turns the service back on at the next prepare. A baseline saved before Simlock had these settings has no record of the names: to turn a service back on in its copies, put the name in `include`.
 

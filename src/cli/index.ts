@@ -48,10 +48,14 @@ Commands:
                               landscape-left or landscape-right
   tunnel reverse <device-port>[:<caller-port>] [reverse ...] [--lease <id>] [--url <url>]
                               Reach this machine's ports from a leased Android device
-  files put <file> [--name <name>] [--lease <id>]
+  files put <file-or-folder> [--name <name>] [--lease <id>]
                               Upload a file to the lease's folder on its worker (needs --url)
-  files get <name> [-o <file>] [--lease <id>]
-                              Download a file from the lease's folder; stdout without -o
+  files get <name> [-o <file-or-folder>] [--lease <id>]
+                              Download a file or folder from the lease's folder; a file goes to stdout without -o
+  files push <name> --app <id> --to <dir> [--lease <id>]
+                              Copy a file or folder of the lease's folder into an app's data container
+  files pull <path> --app <id> [--name <name>] [--lease <id>]
+                              Copy a file or folder of an app's data container into the lease's folder
   files list [--lease <id>]   List the files in the lease's folder
   files rm <name> [--lease <id>]
                               Delete a file from the lease's folder
@@ -185,7 +189,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     import("node:os"),
   ]);
   const root = resolveSimlockHome(process.env);
-  const filesystem = new NodeFilesystem();
+  const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const daemonHome = await resolveDaemonHome({ root, flag, filesystem });
   const mainPath = join(dirname(fileURLToPath(import.meta.url)), "../daemon/main.js");
   const serviceManager = productionServiceManager(process.platform, {
@@ -296,7 +300,7 @@ async function gatewayHintFor(
   if (environment.daemonHome.role !== "worker" || !environment.daemonHome.gatewayPresent) {
     return undefined;
   }
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE"
     ? GATEWAY_ALSO_HERE_HINT
     : undefined;
@@ -312,7 +316,7 @@ async function refuseWhenNoGateway(
   // why: `adb` and `simctl` have no help of their own and hand every argument to the tool, so a `-h` after them is never a help request.
   const passthrough = path[0] === "adb" || path[0] === "simctl";
   if (!passthrough && rest.some(isHelp)) return;
-  const { gatewayNotPresentError } = await import("../contract/index.js");
+  const { gatewayNotPresentError } = await import("../contract/errors/index.js");
   throw gatewayNotPresentError();
 }
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { SourceFile } from "./source-data.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import {
   APP_DATABASE_HEADER_BYTES,
   appDatabaseBytes,

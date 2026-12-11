@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner, type ProcessRunner } from "../../ports/process/index.js";
+import { type ProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import { driverData, instanceId } from "./test-slim.js";
@@ -122,10 +123,13 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
       other: { pasteboardSyncEnabled: true, windowScale: 50 },
     };
     const warnings: string[] = [];
+    // why: a worker without `ios.sandbox` boots with no `SIMCTL_CHILD_` key on any path (ADR 0103 B4), so each `simctl boot` here records the environment it was given.
+    const bootEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
     const answersEveryCall: ProcessRunner = {
       run: () => Promise.reject(new Error("the driver runs commands through spawn")),
       spawn(command, args, options) {
         calls.push([command, ...args]);
+        if (args[1] === "boot") bootEnvironments.push(options?.env);
         const handle = new ScriptedProcessRunner([
           { match: { args: [...args], command }, result: hub.answer(command, args) },
         ]).spawn(command, args, options);
@@ -175,7 +179,12 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
       [udid]: { pasteboardSyncEnabled: false, windowScale: 75 },
       other: { pasteboardSyncEnabled: true, windowScale: 50 },
     });
+    expect(bootEnvironments, "the prepare boot carries no jail key").toEqual([undefined]);
     await driver.makeReady(device, { mode: "full", purpose: "recover" });
+    expect(bootEnvironments, "the recovery boot carries no jail key").toEqual([
+      undefined,
+      undefined,
+    ]);
     await driver.destroy(device);
     expect(hub.domain).toEqual({ other: { pasteboardSyncEnabled: true, windowScale: 50 } });
 
@@ -222,13 +231,22 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     calls.length = 0;
     hub.failing = "";
     hub.warm = true;
+    bootEnvironments.length = 0;
     await driver.makeReady(device, prepareFull);
-    expect(calls.slice(0, 9)).toEqual([
+    expect(bootEnvironments, "a simulator already booted is booted once, with no jail key").toEqual(
+      [undefined],
+    );
+    expect(calls, "prepare of a booted simulator: the write, one boot, no shutdown").toEqual([
       rename,
-      ...syncOffThenBoot.slice(0, 6),
-      ["xcrun", "simctl", "shutdown", udid],
-      ["xcrun", "simctl", "boot", udid],
+      ...syncOffThenBoot,
     ]);
+
+    calls.length = 0;
+    hub.warm = true;
+    await driver.makeReady(device, { mode: "full", purpose: "recover" });
+    expect(calls, "recover of a booted simulator: the same, with no rename").toEqual(
+      syncOffThenBoot,
+    );
 
     calls.length = 0;
     hub.failing = "defaults";

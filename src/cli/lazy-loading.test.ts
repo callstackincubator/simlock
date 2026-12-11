@@ -21,8 +21,32 @@ vi.mock("../core/index.js", async (importOriginal) => {
   loaded.add("core");
   return await importOriginal();
 });
+vi.mock("../core/config/index.js", async (importOriginal) => {
+  loaded.add("core");
+  return await importOriginal();
+});
 vi.mock("../module-registry/index.js", async (importOriginal) => {
   loaded.add("module-registry");
+  return await importOriginal();
+});
+vi.mock("../agent-device/index.js", async (importOriginal) => {
+  loaded.add("agent-device");
+  return await importOriginal();
+});
+vi.mock("../fseventsd/index.js", async (importOriginal) => {
+  loaded.add("fseventsd");
+  return await importOriginal();
+});
+vi.mock("../input/index.js", async (importOriginal) => {
+  loaded.add("input");
+  return await importOriginal();
+});
+vi.mock("../stream/index.js", async (importOriginal) => {
+  loaded.add("stream");
+  return await importOriginal();
+});
+vi.mock("../tunnel/index.js", async (importOriginal) => {
+  loaded.add("tunnel");
   return await importOriginal();
 });
 vi.mock("../lease-policy/index.js", async (importOriginal) => {
@@ -53,6 +77,10 @@ vi.mock("../ports/filesystem/index.js", async (importOriginal) => {
   loaded.add("ports/filesystem");
   return await importOriginal();
 });
+vi.mock("../ports/http/index.js", async (importOriginal) => {
+  loaded.add("ports/http");
+  return await importOriginal();
+});
 vi.mock("../ports/host/index.js", async (importOriginal) => {
   loaded.add("ports/host");
   return await importOriginal();
@@ -73,8 +101,8 @@ vi.mock("../ports/logging/index.js", async (importOriginal) => {
   loaded.add("ports/logging");
   return await importOriginal();
 });
-vi.mock("../ports/net/index.js", async (importOriginal) => {
-  loaded.add("ports/net");
+vi.mock("../ports/tcp/index.js", async (importOriginal) => {
+  loaded.add("ports/tcp");
   return await importOriginal();
 });
 vi.mock("../ports/process/index.js", async (importOriginal) => {
@@ -97,6 +125,10 @@ vi.mock("../ports/supervision/index.js", async (importOriginal) => {
   loaded.add("ports/supervision");
   return await importOriginal();
 });
+vi.mock("../ports/websocket/index.js", async (importOriginal) => {
+  loaded.add("ports/websocket");
+  return await importOriginal();
+});
 vi.mock("../ports/ws-uplink/index.js", async (importOriginal) => {
   loaded.add("ports/ws-uplink");
   return await importOriginal();
@@ -104,7 +136,7 @@ vi.mock("../ports/ws-uplink/index.js", async (importOriginal) => {
 
 // why: the fakes above come from clock, filesystem (which loads process), link, service and stats,
 // so those six load with this file, before any command runs, and `loadsDuring` never reports them;
-// the other eight (host, ids, keys, logging, net, storage, supervision, ws-uplink) are what the
+// the other ten (host, http, ids, keys, logging, storage, supervision, tcp, websocket, ws-uplink) are what the
 // cases below prove a command does not load.
 // why: a mock records an id the first time its module loads, so the first case to run is the one
 // that sees the router's own static imports; `runCommand` imports the router inside the measured run
@@ -154,6 +186,13 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
     expect(unwatched).toEqual([]);
   });
 
+  it("has no ports/net family: tcp, http and websocket are the families", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const families = readdirSync(join(here, "..", "ports"));
+    expect(families).toEqual(expect.arrayContaining(["tcp", "http", "websocket"]));
+    expect(families).not.toContain("net");
+  });
+
   it("loads no heavy component to answer --help", async () => {
     expect(await loadsDuring(() => runCommand(["--help"]))).toEqual([]);
   });
@@ -169,15 +208,14 @@ describe("the CLI loads what a command asks for, not the whole control plane", (
   it("loads the config modules for the one command that validates a config file", async () => {
     // why: `config set` never connects, so everything it loads comes from validating the merge.
     const loads = await loadsDuring(() => runCommand(["config", "set", "leaseTtlMs", "60000"]));
-    expect(loads).toEqual(
-      expect.arrayContaining([
-        "core",
-        "module-registry",
-        "ports/keys",
-        "ports/logging",
-        "ports/storage",
-      ]),
-    );
+    expect(loads).toEqual(expect.arrayContaining(["core", "module-registry", "ports/logging"]));
+    // why: validating takes only the auth strategies' config sections, so no strategy, token store or key fetcher loads.
+    expect(loads).not.toContain("ports/keys");
+    expect(loads).not.toContain("ports/storage");
+    // why: a module's index loads its worker and gateway code, and validating reads only its light definition.
+    for (const module of ["agent-device", "fseventsd", "input", "stream", "tunnel"]) {
+      expect(loads, module).not.toContain(module);
+    }
     expect(loads).not.toContain("ports/ws-uplink");
     expect(loads).not.toContain("admin");
     expect(loads).not.toContain("lease-policy");

@@ -1,18 +1,20 @@
 import { readsEveryLease } from "../contract/index.js";
 import {
   type DeviceRecord,
-  encodeScreenFrame,
-  SCREEN_FRAME_TAG,
-  type LeaseRecord,
   type Platform,
   type PhysicalDriverDevice,
+  toDriverDevice,
+  type VirtualDriverDevice,
+} from "../driver-api/index.js";
+import {
+  encodeScreenFrame,
+  SCREEN_FRAME_TAG,
   type ScreenFeed,
   ScreenNotSupportedError,
   type ScreenSettings,
   ScreenUnavailableError,
-  toDriverDevice,
-  type VirtualDriverDevice,
-} from "../core/index.js";
+} from "../driver-api/io/screen/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
 import { type Broadcast, createBroadcast } from "./broadcast.js";
 import type { CaptureRegistry, CaptureSlot } from "./captures.js";
 import type { StreamCaller } from "./caller.js";

@@ -4,20 +4,18 @@ import {
   type DeviceInput,
   type InputScreenConfig,
   isUnavailableInput,
-  type PhysicalDriverDevice,
-  ScreenUnavailableError,
   type UnavailableDeviceInput,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/io/input/index.js";
+import { ScreenUnavailableError } from "../../../driver-api/io/screen/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../../driver-api/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import type { Logger } from "../../../ports/logging/index.js";
+import { type ProcessHandle, type ProcessResult } from "../../../ports/process/index.js";
 import {
-  type ProcessHandle,
-  type ProcessResult,
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../../ports/process/index.js";
-import type { TcpStream } from "../../../ports/net/index.js";
+} from "../../../ports/process/testing.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import { CLOSE_DEADLINE_MS, START_DEADLINE_MS, type ScreenTarget } from "../screen/index.js";
 import { createAndroidDeviceInput } from "./index.js";
 

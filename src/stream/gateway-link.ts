@@ -1,5 +1,5 @@
 import { readsEveryLease } from "../contract/index.js";
-import type { ScreenMeta } from "../core/index.js";
+import type { ScreenMeta } from "../driver-api/io/screen/index.js";
 import { type Broadcast, createBroadcast } from "./broadcast.js";
 import type { StreamCaller } from "./caller.js";
 import type { CapturedStream } from "./feed.js";
@@ -18,7 +18,7 @@ import {
   type StreamLink,
   type StreamTarget,
 } from "./service.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface FleetPort {
   knowsWorker(workerId: string): boolean;

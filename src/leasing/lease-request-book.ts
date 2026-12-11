@@ -16,9 +16,15 @@ import {
   retainedLeaseRequests,
   withNewLeaseRequest,
   withSettledLeaseRequest,
-} from "../core/index.js";
-import type { DeviceRequest } from "../core/index.js";
-import { type LeaseRequestOptions, type QueuePlace, RequestCancelledError } from "./wait-queue.js";
+} from "../core/domain/index.js";
+import type { DeviceRequest } from "../driver-api/index.js";
+import { type LeaseRequestOptions, type QueuePlace } from "./wait-queue.js";
+import { RequestCancelledError } from "./errors/index.js";
+import {
+  IdempotencyConflictError,
+  LeaseRequestForbiddenError,
+  ReplayedLeaseRequestError,
+} from "./errors/index.js";
 
 export class InMemoryLeaseRequestStore<Grant> implements LeaseRequestStore<Grant> {
   #records: readonly LeaseRequestRecord<Grant>[] = [];
@@ -70,7 +76,7 @@ export interface WaitingRequest {
   readonly requesterId: string;
   readonly spec: Omit<DeviceRequest, "physical"> & { readonly physical?: true };
   readonly createdAt: number;
-  readonly stage: "queued" | "starting";
+  readonly stage: "queued" | "starting" | "installing";
   readonly queuePosition?: number;
   readonly reason?: WaitingReason;
 }
@@ -93,35 +99,6 @@ function waitingRequest(
           stage: "queued",
         }),
   };
-}
-
-export class IdempotencyConflictError extends Error {
-  constructor(
-    readonly requesterId: string,
-    readonly idempotencyKey: string,
-  ) {
-    super(
-      `Idempotency key ${idempotencyKey} was already used by requester ${requesterId} for a different device request, lease ID, run ID, label or required capabilities`,
-    );
-    this.name = "IdempotencyConflictError";
-  }
-}
-
-export class LeaseRequestForbiddenError extends Error {
-  constructor(readonly requestId: string) {
-    super(`Lease request ${requestId} belongs to another principal`);
-    this.name = "LeaseRequestForbiddenError";
-  }
-}
-
-export class ReplayedLeaseRequestError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "ReplayedLeaseRequestError";
-  }
 }
 
 export interface LeaseRequestView<Grant> {
@@ -437,6 +414,7 @@ function sameDeviceRequest(left: DeviceRequest, right: DeviceRequest): boolean {
   return (
     SAME_DEVICE_FIELDS.every((field) => left[field] === right[field]) &&
     (left.except ?? []).join(",") === (right.except ?? []).join(",") &&
+    sameNames(left.needs, right.needs) &&
     (left.physical === true) === (right.physical === true)
   );
 }

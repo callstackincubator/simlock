@@ -1,1 +1,1 @@
-export { fseventsdModule } from "./definition.js";
+export { fseventsdModule } from "./module.js";

@@ -6,13 +6,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { encodeScreenFrame, encodeScreenMeta, SCREEN_FRAME_TAG } from "../core/index.js";
-import type { ScreenCapture } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import {
+  encodeScreenFrame,
+  encodeScreenMeta,
+  SCREEN_FRAME_TAG,
+  type ScreenCapture,
+} from "../driver-api/io/screen/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { SystemClock } from "../ports/clock/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 

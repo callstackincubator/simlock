@@ -5,20 +5,17 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { buildCapacityFigures } from "./capacity/index.js";
+import { type Core, createCore, StartupRead } from "./index.js";
+import { type Config, type ConfigOverrides, loadConfig } from "./config/index.js";
 import {
-  buildCapacityFigures,
-  type Config,
-  type ConfigOverrides,
-  type Core,
-  createCore,
   type DriverRejection,
   DriverCrashError,
-  loadConfig,
   type PrerequisiteCheck,
-} from "./index.js";
-import { type FakePhysicalDevice } from "./fake-driver.js";
+} from "../driver-api/index.js";
+import { type FakePhysicalDevice, FakeDriver } from "../driver-api/testing.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
-import { FakeDriver, loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
+import { loadTestRegistry, testComponentWiring, testStateOf } from "./testing.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { businessEvent } from "../test-support/events.js";
 
@@ -86,7 +83,7 @@ async function build(
     systemStats,
     ...testComponentWiring({ clock, drivers, eventBus, registry }),
   });
-  return { androidDriver, clock, core, driver, registry };
+  return { androidDriver, clock, core, driver, eventBus, registry };
 }
 
 function withWarmTargets(
@@ -452,6 +449,72 @@ describe("createCore", () => {
     expect(operations).not.toContain("reclaim");
     expect(harness.registry.snapshot.devices[0]?.state).toBe("deleted");
     expect(harness.core.claimReader.isClaimed(released.device.id)).toBe(false);
+  });
+
+  describe("startup's deletion of an unsandboxed device", () => {
+    async function unsandboxedReady() {
+      const sink = new MemoryLogSink();
+      const harness = await build({ sink });
+      const spec = { physical: false, model: "Phone", osVersion: "1", platform: "ios" } as const;
+      const provisioned = await harness.driver.provision(spec);
+      const device = await harness.registry.registerDevice({
+        driverData: provisioned.driverData,
+        driverDeviceId: provisioned.deviceId,
+        provisionDuration: 0,
+        spec,
+      });
+      await harness.registry.transitionDevice(device.id, "ready", {
+        event: "device.ready",
+        payload: { bootDuration: 0, deviceId: device.id },
+      });
+      harness.core.connect(ports());
+      const read = new StartupRead(
+        new Map([
+          [
+            "ios",
+            {
+              devices: [
+                {
+                  address: provisioned.address,
+                  deviceId: provisioned.deviceId,
+                  driverData: provisioned.driverData,
+                  runState: "running",
+                  sandboxed: false,
+                },
+              ],
+              processes: [],
+            },
+          ],
+        ]),
+      );
+      return { ...harness, device, read, sink };
+    }
+
+    it("shuts a ready device down and destroys it, both for the initiator unsandboxed", async () => {
+      const harness = await unsandboxedReady();
+      await harness.core.converge(harness.read);
+
+      expect(harness.driver.calls.map((call) => call.operation)).toEqual(
+        expect.arrayContaining(["shutdown", "destroy"]),
+      );
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("deleted");
+      expect(
+        harness.eventBus
+          .replay()
+          .filter((event) => event.event === "device.shutdown" || event.event === "device.deleted")
+          .map((event) => (event.payload as { initiator?: string }).initiator),
+      ).toEqual(["unsandboxed", "unsandboxed"]);
+    });
+
+    it("logs a failed shutdown and lets the start go on, the device still ready", async () => {
+      const harness = await unsandboxedReady();
+      harness.driver.failOn("shutdown", 1, new Error("simctl shutdown failed"));
+
+      await expect(harness.core.converge(harness.read)).resolves.toBeUndefined();
+
+      expect(harness.registry.snapshot.devices[0]?.state).toBe("ready");
+      expect(JSON.stringify(harness.sink.records)).toContain("simctl shutdown failed");
+    });
   });
 
   it("settle awaits the deferred wipes before the warm pool, because a wipe's commit can start a pass", async () => {

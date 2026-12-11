@@ -2,7 +2,7 @@ import { validate } from "@readme/openapi-parser";
 import { describe, expect, it } from "vitest";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModuleDescriptors as optionalModules } from "../module-registry/index.js";
 import { buildOpenApiDocument } from "./openapi.js";
 
 describe("buildOpenApiDocument", () => {
@@ -216,7 +216,7 @@ describe("buildOpenApiDocument", () => {
       lease: dataShapes(operation("/v1/leases/{id}/events", "get")),
       stages: dataShapes(operation("/v1/lease-requests/{id}/events", "get")),
     }).toEqual({
-      exec: [["chunk", "stream"], ["error"], ["exitCode"]],
+      exec: [["chunk", "stream", "encoding"], ["error"], ["exitCode"]],
       lease: [["attempts", "event"], ["event"], ["event", "reason"]],
       stages: [
         ["createdAt", "id", "component", "percent", "state", "waiting"],

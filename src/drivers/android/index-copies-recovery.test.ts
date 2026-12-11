@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import type { ScriptedProcessExpectation } from "../../ports/process/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { type AndroidDriverDiagnostic, type AndroidEmulatorLaunchOptions } from "./index.js";
 import {
   androidFilesystem,

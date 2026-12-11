@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { type DaemonMode, type ServiceCheck } from "../core/index.js";
+import { type DaemonMode } from "../core/config/index.js";
+import { type ServiceCheck } from "../core/index.js";
 import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
 import {
   type ServiceDefinition,

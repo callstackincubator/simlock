@@ -20,18 +20,14 @@
 import type { BaselineSaveInput, BaselineSaveOutput, RotateOutput } from "../admin/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { Platform } from "../contract/index.js";
-import type {
-  DeviceRequest,
-  LeaseRequestFailure,
-  LeaseRequestLimits,
-  MaxPerRequester,
-} from "../core/index.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
+import type { DeviceRequest } from "../driver-api/index.js";
+import type { LeaseRequestFailure, LeaseRequestLimits } from "../core/domain/index.js";
+import type { GatewayDownloads, MaxPerRequester } from "../core/config/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { LeaseRequestBook, WaitingRequest } from "../leasing/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import type { Logger } from "../ports/logging/index.js";
-import { NoopLogger } from "../ports/logging/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { AdmissionOptions } from "./admission.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import { FleetAdmission, type FleetRequestOptions } from "./fleet-admission.js";
@@ -49,7 +45,10 @@ import type { RoutingPolicy } from "./routing.js";
 export type { FleetRequestOptions } from "./fleet-admission.js";
 
 // why: the gateway adds this to the leasing module's entry; the contract's schema is its wire shape.
-export type FleetWaitingRequest = WaitingRequest & { readonly workers?: WorkerEntry[] };
+export type FleetWaitingRequest = WaitingRequest & {
+  readonly workers?: WorkerEntry[];
+  readonly workerId?: string;
+};
 
 export interface FleetLeaseCoordinatorOptions {
   readonly clock: Clock;
@@ -79,6 +78,8 @@ export interface FleetLeaseCoordinatorOptions {
   /** why: The same failure description a worker stores, so a replay answers with the same code. */
   readonly describeFailure: (error: unknown) => LeaseRequestFailure;
   readonly maxPerRequester?: MaxPerRequester;
+  /** why: `gateway.downloads` (ADR 0115 §2): which requests with `allowDownload` may start an install; unset is `never`. */
+  readonly downloads?: GatewayDownloads;
   readonly logger?: Logger;
   /** why: ADR 0074 §1: set, the gateway asks this command about every new request; unset, every request has priority 0. */
   readonly admission?: AdmissionOptions;
@@ -138,6 +139,7 @@ export class FleetLeaseCoordinator {
       facts: this.#facts,
       outcomes,
       grants,
+      ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),
@@ -183,6 +185,11 @@ export class FleetLeaseCoordinator {
     const queued = new Map(this.#queue.list().map((waiter) => [waiter.id, waiter]));
     return this.requests.waiting(this.#queue.places()).map((entry) => {
       const waiter = queued.get(entry.id);
+      const installing = waiter === undefined ? undefined : this.#dispatch.installingWorker(waiter);
+      if (installing !== undefined) {
+        const { queuePosition: _position, reason: _reason, ...rest } = entry;
+        return { ...rest, stage: "installing", workerId: installing };
+      }
       const workers = waiter === undefined ? undefined : this.#dispatch.workerReasons(waiter);
       return entry.stage === "queued" && workers !== undefined
         ? { ...entry, workers: [...workers] }

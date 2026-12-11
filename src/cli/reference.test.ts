@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { type CommandNode, COMMANDS } from "./tree.js";
 
 const PAGE = join(

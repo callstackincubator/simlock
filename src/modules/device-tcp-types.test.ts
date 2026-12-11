@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { DeviceTcp, Platform } from "../core/index.js";
+import type { DeviceTcp } from "../driver-api/io/tcp/index.js";
+import type { Platform } from "../driver-api/index.js";
 import type { ModuleDeviceTcp } from "./index.js";
 
 describe("the device port a module sees, declared by shape", () => {

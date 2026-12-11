@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { identityGet } from "../daemon/dispatch.js";
-import { DispatchError } from "../daemon/dispatcher.js";
+import { DispatchError, identityGet } from "../dispatch/index.js";
 import {
   agentAuth,
   type App,

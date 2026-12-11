@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  statusGet,
   capabilityReason,
   deviceRecordSchema,
   doctorReportSchema,
@@ -11,6 +10,7 @@ import {
   waitingRequestSchema,
   workerViewSchema,
 } from "./index.js";
+import { statusGet } from "./operations/index.js";
 
 describe("a worker status's capabilities list", () => {
   const status = (capabilities: unknown) =>
@@ -289,6 +289,19 @@ describe("waitingRequestSchema's reason", () => {
 
   it("refuses a reason outside the eight on a queued entry", () => {
     expect(waitingRequestSchema.safeParse({ ...queued, reason: "bogus" }).success).toBe(false);
+  });
+
+  it("accepts an installing entry naming its worker and keeps the worker, and refuses a reason on it", () => {
+    const { queuePosition: _position, ...rest } = queued;
+    const installing = { ...rest, stage: "installing", workerId: "wrk_a" } as const;
+
+    expect(waitingRequestSchema.parse(installing)).toMatchObject({
+      stage: "installing",
+      workerId: "wrk_a",
+    });
+    expect(waitingRequestSchema.safeParse({ ...installing, reason: "device-limit" }).success).toBe(
+      false,
+    );
   });
 
   it("refuses any reason on a starting entry", () => {

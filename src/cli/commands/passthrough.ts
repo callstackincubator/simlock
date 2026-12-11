@@ -74,13 +74,15 @@ async function runRemotePassthrough(
         args: [...args],
         leaseId,
         tool,
+        output: "bytes",
         ...(requesterId === undefined ? {} : { requesterId }),
         ...(stdin === undefined ? {} : { stdin }),
       },
       {
         onOutput: (chunk) => {
-          const sink = chunk.stream === "stdout" ? environment.stdout : environment.stderr;
-          sink.write(chunk.chunk);
+          const write =
+            chunk.stream === "stdout" ? environment.stdoutBytes : environment.stderrBytes;
+          write(chunk.chunk);
         },
       },
     );
@@ -99,15 +101,12 @@ async function hintAtLocalPath(
 ): Promise<void> {
   if (exitCode === 0 || environment.remote === undefined) return;
   for (const argument of args) {
-    const kind = await environment.filesystem
+    const exists = await environment.filesystem
       .stat(resolve(environment.workingDirectory, argument))
-      .then((found) => found.kind)
-      .catch(() => undefined);
-    if (kind === undefined) continue;
-    const notice =
-      kind === "directory"
-        ? `${argument} is a folder on this machine, and the command ran on the worker; a folder cannot be uploaded yet (#1636): install it with agent-device, or from a path on the worker`
-        : `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
+      .then(() => true)
+      .catch(() => false);
+    if (!exists) continue;
+    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
     environment.stderr.write(`${JSON.stringify({ notice })}\n`);
     return;
   }

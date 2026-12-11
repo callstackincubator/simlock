@@ -12,13 +12,15 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { automaticCleanupRules, CleanupReaper, type CleanupRule, type Config } from "./index.js";
-import { FakeDriver } from "./fake-driver.js";
+import { automaticCleanupRules } from "./cleanup/index.js";
+import { CleanupReaper, type CleanupRule } from "./index.js";
+import { type Config } from "./config/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { CleanupExecutor } from "./cleanup-executor.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { createTestEngine, type TestEngineConfig } from "../leasing/testing.js";
 import { businessEvent, eventPayload } from "../test-support/events.js";
 

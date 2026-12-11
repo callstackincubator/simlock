@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { plantBytes, readBytes } from "./testing.js";
 import { deviceRoot, driverData, plantManagedDevice, simctl, sourcesSetPath } from "./test-slim.js";
 import {

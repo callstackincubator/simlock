@@ -1,19 +1,16 @@
-import { type DriverRejection, NoDriverError, UnknownPassthroughToolError } from "../core/index.js";
+import { type DriverRejection } from "../driver-api/index.js";
+import { NoDriverError, UnknownPassthroughToolError } from "../core/errors/index.js";
 import type { IpcConnection } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type RequestFrame, type RequestId } from "../daemon-protocol/index.js";
-import {
-  leaseRelease,
-  leaseReleaseRun,
-  type OperationName,
-  relayChannelSchema,
-} from "../contract/index.js";
+import { relayChannelSchema } from "../contract/relay/index.js";
+import { leaseRelease, leaseReleaseRun, type OperationName } from "../contract/operations/index.js";
 import { type LinkChannel } from "../link/index.js";
-import { type ContractDispatcher, type DispatchSession } from "./dispatcher.js";
+import { type ContractDispatcher, type DispatchSession } from "../dispatch/index.js";
 import { type Connection } from "./server-connection.js";
 import { parseInput, ProtocolError } from "./server-hello.js";
 import { ConnectionPushes } from "./server-pushes.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: Operations the socket hands to the dispatcher unchanged, with the connection's session.
 // `driver.passthrough` is resolution only: the daemon never runs the command. Spawning it here

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import { capacityDevice, plannedCapacityDevice } from "./devices.js";
 
 const slimSpec: VirtualSpec = {

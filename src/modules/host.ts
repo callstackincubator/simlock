@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
-import { CORE_ROUTE_SEGMENTS, MAX_CAPABILITIES, capabilityNameSchema } from "../contract/index.js";
+import { MAX_CAPABILITIES, capabilityNameSchema } from "../contract/index.js";
+import { CORE_ROUTE_SEGMENTS } from "../contract/protocol/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -20,7 +21,7 @@ import type {
   OptionalModuleDefinition,
   WorkerModule,
 } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: HTTP listens on `host` alone, so only a wildcard is rewritten to 127.0.0.1; any other host is named as it is.
 function profileOrigin(host: string, port: number): string {

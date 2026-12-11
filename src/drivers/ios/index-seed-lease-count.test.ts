@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import { deviceRoot, driverData, plantManagedDevice } from "./test-slim.js";

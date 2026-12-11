@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
-import { capacityDevice, capacityDevices, DriverCrashError } from "../core/index.js";
+import { capacityDevice, capacityDevices } from "../core/capacity/index.js";
+import { DriverCrashError } from "../driver-api/index.js";
 import {
   request,
   createHarness,
@@ -237,6 +238,7 @@ describe("LeaseAcquisitionCoordinator", () => {
         lifecycle: (lifecycle) => ({
           bootForLease: (device, claim) => lifecycle.bootForLease(device, claim),
           rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+          nameForLease: (...args) => lifecycle.nameForLease(...args),
           dispose: (...args) => lifecycle.dispose(...args),
           shutdown: (...args) => lifecycle.shutdown(...args),
           destroy: () => Promise.reject(new DriverCrashError("simulator would not delete")),
@@ -268,6 +270,7 @@ describe("LeaseAcquisitionCoordinator", () => {
       lifecycle: (lifecycle, { capacity, claims, registry }) => ({
         bootForLease: (device, claim) => lifecycle.bootForLease(device, claim),
         rebootForLease: (...args) => lifecycle.rebootForLease(...args),
+        nameForLease: (...args) => lifecycle.nameForLease(...args),
         dispose: (...args) => lifecycle.dispose(...args),
         shutdown: (...args) => lifecycle.shutdown(...args),
         destroy: (device, initiator, operation, claim) => {

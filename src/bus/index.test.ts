@@ -62,6 +62,7 @@ const EVENT_NAMES: Record<EventName, true> = {
   "cleanup.executed": true,
   "doctor.reconciled": true,
   "driver.root-rejected": true,
+  "driver.sandbox-rejected": true,
   "driver.adb-server-rejected": true,
   "worker.connected": true,
   "worker.rejected": true,

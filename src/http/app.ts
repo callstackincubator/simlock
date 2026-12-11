@@ -5,7 +5,9 @@ import { etag } from "hono/etag";
 import type { SessionOutcome } from "../ports/link/index.js";
 
 import type { Identity } from "../auth/index.js";
-import { eventsPageQuery, OPERATIONS, usageWindow } from "../contract/index.js";
+import { eventsPageQuery } from "../contract/events-page/index.js";
+import { usageWindow } from "../contract/grammar/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { registerLeaseRequestRoutes } from "./app-lease-request-routes.js";
 import { registerLeaseRoutes } from "./app-lease-routes.js";
 import {
@@ -52,6 +54,10 @@ import {
   leaseFileGetRoute,
   leaseFileListRoute,
   leaseFilePutRoute,
+  leaseFolderGetRoute,
+  leaseFolderPutRoute,
+  leaseFilePushRoute,
+  leaseFilePullRoute,
 } from "./lease-declarations.js";
 import { LeaseNoticeBuffer } from "./notices.js";
 import {
@@ -71,7 +77,7 @@ import {
 import { validationHook } from "./routes.js";
 import { pipeSse } from "./sse.js";
 import { LeaseRequestTracker } from "./tracker.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type { HttpAppDisposable, HttpGatewayDeps, HttpLeaseFiles, HttpMount } from "./app-types.js";
 
@@ -94,11 +100,17 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   // it and hands it to `app.onError` right there -- it never propagates up through an outer
   // middleware's own `await next()` -- so this has to be `onError`, not a try/catch here.
   app.onError((error, c) => {
-    const mapped = mapError(error);
+    const mapped = mapError(error, deps.classifyError);
     if (mapped.code === "INTERNAL") {
       logger.error("Unhandled request error", { message: errorMessage(error), path: c.req.path });
     }
     return errorResponse(c, error);
+  });
+
+  // why: `errorResponse` is called from routes and helpers that hold no deps, so the app's classifier travels on the request context.
+  app.use("*", async (c, next) => {
+    c.set("classifyError", deps.classifyError);
+    await next();
   });
 
   app.use("*", async (c, next) => {
@@ -427,7 +439,12 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
   });
 
   // why: the lease is resolved with `findOwnedLease(..., "hold")` (owner or operator; refuses viewer with 403) before the files handler runs, so it never checks an owner.
-  const serveLeaseFiles = async (c: Context<Env>, id: string, name: string | undefined) => {
+  const serveLeaseFiles = async (
+    c: Context<Env>,
+    id: string,
+    name: string | undefined,
+    action: "file" | "folder" | "push" | "pull" = "file",
+  ) => {
     const identity = c.get("identity");
     const lease = await findOwnedLease(deps, buildHttpSession(identity), id, "hold");
     return deps.leaseFiles.handle(
@@ -440,8 +457,25 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
         ...(lease.workerLeaseId === undefined ? {} : { workerLeaseId: lease.workerLeaseId }),
       },
       name,
+      action,
     );
   };
+  app.openapi({ ...leaseFolderPutRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
+  });
+  app.openapi({ ...leaseFilePushRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "push") as never;
+  });
+  app.openapi({ ...leaseFilePullRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "pull") as never;
+  });
+  app.openapi({ ...leaseFolderGetRoute, middleware: [agentAuth] }, (c) => {
+    const { id, name } = c.req.valid("param");
+    return serveLeaseFiles(c as unknown as Context<Env>, id, name, "folder") as never;
+  });
   for (const route of [leaseFilePutRoute, leaseFileGetRoute, leaseFileDeleteRoute]) {
     app.openapi({ ...route, middleware: [agentAuth] }, (c) => {
       const { id, name } = c.req.valid("param");

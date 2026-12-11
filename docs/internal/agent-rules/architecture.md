@@ -18,7 +18,10 @@ grounds for rejecting a change even if it works.
    returns with a grant are **opaque to the core** — it stores, merges,
    and forwards them without interpreting a single key. A core module
    that knows what `deviceRoot` means for iOS, what `ios.slim` holds, or
-   that `ANDROID_ADB_SERVER_PORT` is a port, has leaked.
+   that `ANDROID_ADB_SERVER_PORT` is a port, has leaked. One exception,
+   also to rule 7: the agent-device host runs `xcrun simctl` itself to
+   build agent-device's iOS runner, only in its private set
+   ([ADR 0116](../adr/0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) §3).
 3. **Adding a driver must require zero core changes.** If a new driver needs
    a core edit, the driver interface has leaked — fix the interface, don't
    special-case the core.
@@ -105,18 +108,20 @@ grounds for rejecting a change even if it works.
     A false comment that rule 17 does not allow is deleted, not fixed.
 14. **A module's public surface is its `index.ts`.** A component that is a
     directory exports what others may use from `index.ts`, and nothing
-    outside the directory imports a file inside it; the directory's own
-    tests may, and another component's tests may import its `testing.ts`,
-    which holds fakes and test wiring and nothing production code uses.
+    outside the directory imports a file inside it, except the `index.ts`
+    or `testing.ts` of a component nested inside it (`contract/operations`
+    inside `contract`); the directory's own tests may, and another
+    component's tests may import its `testing.ts`, which holds fakes and
+    test wiring and nothing production code uses.
     Every directory under `src/` with an `index.ts` is a component without
     being listed anywhere, and `pnpm lint` enforces this for all of them
     (ADR 0027). Two components never import each other, directly or
     through a third: a cycle means they are one module or a decision sits
     in the wrong one; a unit test enforces it. The breaches that predate
     the check are listed in `.dependency-cruiser-known-violations.json` and
-    `.dependency-cruiser-known-cycles.json`; those lists only shrink. The one
-    authorized exemption is the console's import of `src/contract/version-order.ts`
-    by its own path (#825 Decisions, `.dependency-cruiser.mjs`). A single-file
+    `.dependency-cruiser-known-cycles.json`; those lists only shrink. The
+    console enters the contract's `grammar` and `inbox` families through their
+    indexes like any other component. A single-file
     component's surface is what the file exports, and a component whose
     surface has grown past one file becomes a directory with an index, not
     a second file others reach into.

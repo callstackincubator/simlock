@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CatalogReader } from "../core/index.js";
+import { statusDeviceSchema } from "../contract/index.js";
 import {
-  OPERATIONS,
-  type OperationName,
-  statusDeviceSchema,
   WORKER_VIEW_CATALOG_EVENTS,
   WORKER_VIEW_REFRESH_INTERVAL_MS,
-} from "../contract/index.js";
+} from "../contract/worker-view/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { FakeDriver } from "../core/testing.js";
-import { DispatchError } from "./dispatcher.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { DispatchError } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
 import { HOST_SYSTEM, buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 

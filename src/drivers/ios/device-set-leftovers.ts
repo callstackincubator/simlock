@@ -1,8 +1,8 @@
 import { join } from "node:path";
 
-import { OwnedRootError } from "../../core/index.js";
+import { OwnedRootError } from "../device-root/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export const UDID_PATTERN = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 const MARK_FILE_NAME = "simlock-mark.json";

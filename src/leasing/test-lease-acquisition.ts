@@ -4,44 +4,45 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
+import { CapacityCoordinator } from "../core/capacity/index.js";
 import {
-  CapacityCoordinator,
-  type Config,
   DeviceOperationClaims,
   DeviceProvisioner,
   ComponentInstaller,
   DriverCatalog,
   type ModelPreferences,
+  type BaselineService,
+  type CatalogReader,
+  ManagedDeviceLifecycle,
+  type Registry,
+} from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { specMode, SerializedDecision } from "../core/domain/index.js";
+import {
   DiskSpaceGuard,
   type Driver,
   type DeviceMode,
   type VirtualSpec,
   type Platform,
-  specMode,
-  type BaselineService,
-  type CatalogReader,
-  ManagedDeviceLifecycle,
-  type Registry,
-  SerializedDecision,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   createCapacityStrategy,
   loadTestRegistry,
   openTestState,
   readyTransitionUpdate,
+  QuarantineCoordinator,
 } from "../core/testing.js";
-import { FakeDriver } from "../core/testing.js";
-import { QuarantineCoordinator } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   LeaseAcquisitionCoordinator,
   type LeaseAcquisitionCoordinatorOptions,
-  NoCapacityError,
 } from "./lease-acquisition-coordinator.js";
+import { NoCapacityError } from "./errors/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseRequestBook } from "./lease-request-book.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
 import { WaitQueue } from "./wait-queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import { businessEvent, eventPayload } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;

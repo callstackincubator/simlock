@@ -3,14 +3,10 @@ import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
-import {
-  DeviceOperationClaims,
-  type DeviceRecord,
-  type LeaseRecord,
-  UnknownLeaseError,
-  type ReleasedLease,
-  SerializedDecision,
-} from "../core/index.js";
+import { DeviceOperationClaims, type ReleasedLease } from "../core/index.js";
+import { type LeaseRecord, SerializedDecision } from "../core/domain/index.js";
+import { UnknownLeaseError } from "../core/errors/index.js";
+import { type DeviceRecord } from "../driver-api/index.js";
 import { loadTestRegistry } from "../core/testing.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";

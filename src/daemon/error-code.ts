@@ -10,22 +10,24 @@ import {
   ComponentBusyError,
   ComponentInstallerClosedError,
   ComponentInstallTimeoutError,
+  NoDriverError,
+  SeedSettlerStoppedError,
+  UnknownBaselineError,
+  UnknownLeaseError,
+  UnknownPassthroughToolError,
+} from "../core/errors/index.js";
+import { type LeaseRequestFailure } from "../core/domain/index.js";
+import {
   ComponentNotOwnedError,
   InsufficientDiskSpaceError,
   BootTimeoutError,
   LicenseNotAcceptedError,
-  NoDriverError,
   PassthroughRefusedError,
   RuntimeMissingError,
-  SeedSettlerStoppedError,
-  UnknownBaselineError,
-  UnknownLeaseError,
   UnknownModelError,
-  UnknownPassthroughToolError,
   BadDeviceRequestError,
   UnsupportedRequestOptionError,
-  type LeaseRequestFailure,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import {
   DaemonUpdatingError,
   IdempotencyConflictError,
@@ -38,10 +40,11 @@ import {
   QueueTimeoutError,
   RequesterAlreadyLeasedError,
   ReplayedLeaseRequestError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { ExecOutputDeliveryStalledError } from "../ports/process/index.js";
-import { ERROR_TABLE, type SimlockErrorCode } from "../contract/index.js";
-import { DispatchError, DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";
+import { ERROR_TABLE, type SimlockErrorCode } from "../contract/errors/index.js";
+import { DoctorUnavailableError, NukeUnavailableError } from "./dispatcher.js";
+import { DispatchError } from "../dispatch/index.js";
 import { AdminAuthenticationFailedError } from "../auth/index.js";
 
 /**
@@ -60,7 +63,7 @@ export class StartupFailedError extends Error {
 
 /**
  * why: Classifies a thrown error into the contract's closed `SimlockErrorCode` set. Every branch
- * here has a matching row in `ERROR_TABLE` (`src/contract/errors.ts`) by construction; a caller
+ * here has a matching row in `ERROR_TABLE` (`src/contract/errors/errors.ts`) by construction; a caller
  * that needs a transport-specific column (HTTP status, CLI exit code) looks the returned code
  * up in that table itself rather than this function guessing a transport's own representation.
  *

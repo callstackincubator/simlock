@@ -1,21 +1,16 @@
 import {
   decodeTunnelFrame,
   encodeTunnelFrame,
-  ERROR_TABLE,
-  type SimlockErrorCode,
   TUNNEL_MAX_DATA_BYTES,
   TUNNEL_MAX_DEVICE_PORT,
   TUNNEL_MAX_TUNNELS,
   TUNNEL_TAG,
   TUNNEL_WINDOW_BYTES,
-} from "../../contract/index.js";
+} from "../../contract/tunnel-frames/index.js";
+import { ERROR_TABLE, type SimlockErrorCode } from "../../contract/errors/index.js";
 import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index.js";
-import {
-  type TcpListener,
-  type TcpStream,
-  type WebSocketClient,
-  WebSocketRefusedError,
-} from "../../ports/net/index.js";
+import { type TcpListener, type TcpStream } from "../../ports/tcp/index.js";
+import { type WebSocketClient, WebSocketRefusedError } from "../../ports/websocket/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";

@@ -1,8 +1,6 @@
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError } from "../../http/errors.js";
 import type { Clock } from "../../ports/clock/index.js";
 import { dropAttachedWhenRefused, simlockIdOf, type FrontContext } from "./context.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export type RenewOutcome =
   | { readonly kind: "renewed" }
@@ -21,7 +19,7 @@ export async function renewLease(
 ): Promise<RenewOutcome> {
   const entry = context.map.get(leaseId);
   if (entry === undefined) return { kind: "gone" };
-  const session = buildHttpSession(entry.identity);
+  const session = context.sessionOf(entry.identity);
   const simlockId = simlockIdOf(context, leaseId);
   try {
     const { leases } = await context.dispatch("lease.list", {}, session);
@@ -37,7 +35,7 @@ export async function renewLease(
     } else context.map.setDeadline(leaseId, listed.ttlDeadline);
     return { kind: "renewed" };
   } catch (error) {
-    const code = mapError(error).code;
+    const code = context.readError(error).code;
     if (dropAttachedWhenRefused(context, entry.identity, error)) return { kind: "gone" };
     if (code === "UNKNOWN_LEASE") return { kind: "gone" };
     return { kind: "failed", message: errorMessage(error) };

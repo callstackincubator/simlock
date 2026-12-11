@@ -34,50 +34,6 @@
   },
   {
     "type": "dependency",
-    "from": "src/core/config.test.ts",
-    "to": "src/contract/schemas.ts",
-    "unresolvedTo": "../contract/schemas.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/core/domain.ts",
-    "to": "src/contract/operations.ts",
-    "unresolvedTo": "../contract/operations.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/core/warm-pool/config.ts",
-    "to": "src/contract/schemas.ts",
-    "unresolvedTo": "../../contract/schemas.js",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/simlock-client/types.ts",
-    "to": "src/contract/schemas.ts",
-    "unresolvedTo": "../contract/schemas.js",
-    "dependencyTypes": ["local", "type-only", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "past-index"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "ui/src/model/leases.ts",
     "to": "src/contract/schemas.ts",
     "unresolvedTo": "../../../src/contract/schemas",

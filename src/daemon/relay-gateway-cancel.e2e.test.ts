@@ -5,6 +5,7 @@ import {
   type TwoWayRelay,
   type WorkerDirectory,
 } from "../gateway/index.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import { linkPair, TYPE } from "../link/testing.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
@@ -90,6 +91,7 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     ) =>
       new GatewayRelay({
         directory,
+        uplinkSession: gatewayUplinkSession,
         ...(relayOptions.deadlineMs === undefined ? {} : { deadlineMs: relayOptions.deadlineMs }),
         ...(relayOptions.idleMs === undefined ? {} : { idleMs: relayOptions.idleMs }),
       });

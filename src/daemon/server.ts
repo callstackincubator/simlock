@@ -1,26 +1,26 @@
 import { z } from "zod";
-import { redactConfig } from "../core/index.js";
+import { redactConfig } from "../core/config/index.js";
 import type { IpcConnection, SessionConnection } from "../ports/link/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { parseRequestFrame, type RequestFrame } from "../daemon-protocol/index.js";
+import { type Role } from "../contract/index.js";
+import { type OperationName, type OPERATIONS } from "../contract/operations/index.js";
 import {
   normalizeProtocolVersion,
   PROTOCOL_VERSION_RANGE,
-  type OperationName,
-  type OPERATIONS,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import { type LinkConnection } from "../link/index.js";
 import { DaemonAlreadyRunningError } from "./connection-host.js";
 import { resolveAgentRole } from "../auth/index.js";
+import { Dispatcher } from "./dispatcher.js";
 import {
-  Dispatcher,
-  DispatchError,
   type ContractDispatcher,
+  DispatchError,
   type DispatchSession,
-} from "./dispatcher.js";
-import { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
+  OwnerRoutedFactBus,
+  type OwnerRoutedFacts,
+} from "../dispatch/index.js";
 import { StartupFailedError } from "./error-code.js";
 import { RelayConnection } from "./relay.js";
 import {
@@ -39,7 +39,7 @@ import {
   type DaemonServerOptions,
 } from "./server-options.js";
 import { acceptRelayChannel, ConnectionRequests } from "./server-requests.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 export type { DaemonServerOptions } from "./server-options.js";
 
 export class DaemonServer {

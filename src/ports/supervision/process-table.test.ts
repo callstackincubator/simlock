@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { NodeProcessTable } from "./index.js";
-import { ScriptedProcessRunner, type ProcessResult } from "../process/index.js";
+import { type ProcessResult } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 const PS_ARGS = ["-axo", "pid=,ppid=,time=,command="];
 

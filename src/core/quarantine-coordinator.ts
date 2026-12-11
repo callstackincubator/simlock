@@ -10,11 +10,12 @@ import {
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
-} from "./domain.js";
-import { type Driver, toDriverDevice } from "./driver.js";
-import { readPhysicalPresence } from "./physical-presence.js";
-import type { SerializedDecision } from "./serialized-decision.js";
-import { stableError } from "./stable-error.js";
+  type Driver,
+  toDriverDevice,
+} from "../driver-api/index.js";
+import { readPhysicalPresence } from "./presence/index.js";
+import type { SerializedDecision } from "./domain/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface QuarantineDriverCatalog {
   get(platform: Platform): Driver;

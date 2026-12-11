@@ -1,13 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
-import { type DeviceRequest, type LeaseGrant, type LeaseProgress } from "../core/index.js";
-import {
-  ForeignWaiterError,
-  QueueTimeoutError,
-  RequestCancelledError,
-  WaitQueue,
-} from "./wait-queue.js";
+import { type DeviceRequest } from "../driver-api/index.js";
+import { type LeaseGrant, type LeaseProgress } from "../core/domain/index.js";
+import { WaitQueue } from "./wait-queue.js";
+import { ForeignWaiterError, QueueTimeoutError, RequestCancelledError } from "./errors/index.js";
 
 const request = {
   physical: false,

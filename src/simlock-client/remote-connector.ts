@@ -5,12 +5,12 @@ import {
   type WebSocketClient,
   type WebSocketClientConnector,
   WebSocketRefusedError,
-} from "../ports/net/index.js";
-import { type AnySimlockError, SimlockError } from "../contract/index.js";
+} from "../ports/websocket/index.js";
+import { type AnySimlockError, SimlockError } from "../contract/errors/index.js";
 import type { ConnectOptions } from "./client.js";
 import { MAX_WIRE_LINE_CHARS } from "./wire.js";
 import { checkedFarmUrl, FarmUrlError, farmTokenFits } from "./farm-url.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 // why: ADR 0081 §4: the farm pings every 15 s, so a session that hears nothing for 45 s has lost its network without a close.

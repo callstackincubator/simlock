@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 
-import type { ComponentProgress } from "../contract/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
 import { componentInstallRoute } from "./admin-declarations.js";
 import type { Env, HttpAppContext } from "./app-types.js";
 import {
@@ -121,7 +121,12 @@ export function registerLeaseRoutes(
         { leaseId, ...body, ...(requesterId === undefined ? {} : { requesterId }) },
         buildHttpSession(identity, {
           onStarted: () => onStarted(),
-          onOutput: (stream, chunk) => relay.push({ chunk, stream }),
+          onOutput: (stream, chunk) =>
+            relay.push(
+              typeof chunk === "string"
+                ? { chunk, stream }
+                : { chunk: Buffer.from(chunk).toString("base64"), encoding: "base64", stream },
+            ),
         }),
       )
       .then(
@@ -146,7 +151,7 @@ export function registerLeaseRoutes(
           if (result.kind === "exited") {
             send({ data: { exitCode: result.exitCode }, event: "exit" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",
@@ -197,7 +202,7 @@ export function registerLeaseRoutes(
           if (result.kind === "done") {
             send({ data: result.result, event: "result" });
           } else {
-            const mapped = mapError(result.error);
+            const mapped = mapError(result.error, deps.classifyError);
             send({
               data: { error: { code: mapped.code, message: mapped.message } },
               event: "error",

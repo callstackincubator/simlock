@@ -120,8 +120,8 @@ Lease a device. The command waits for a device, prints the grant, then stays run
 ```text
 simlock lease --platform <ios|android> [--device <model> | --class <class>]
               [--os <version|range>] [--mode <slim|full>] [--image-tag <tag>] [--agent-id <id>]
-              [--except <category,...>] [--baseline <name>] [--requires <capability,...>]
-              [--timeout <duration>] [--lease-id <id>] [--physical]
+              [--except <category,...>] [--needs <feature,...>] [--baseline <name>]
+              [--requires <capability,...>] [--timeout <duration>] [--lease-id <id>] [--physical]
               [--no-wait] [--detach] [--ttl <duration>] [--allow-download]
               [--run <id>] [--label <text>] [--meta <key=value>]... [--export-env] [--bind-pid <pid>]
 ```
@@ -133,6 +133,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--class <class>` | Any model of this class: `phone`, `tablet`, `watch`, `tv`, `vision`, `auto` or `desktop`. | `phone` when `--device` is not given |
 | `--os <version or range>` | An exact OS version (`18.4`, `35`), or a range such as `>=18 <26` or `18 - 26`. A range never downloads. | The newest runtime installed for the platform |
 | `--mode <slim or full>` | The device mode. `full` is guaranteed; `slim` is best effort and falls back to `full`. | The serving worker's default mode (`full` unless configured) |
+| `--needs <feature,...>` | Keep the services of these slim features running on a slim iOS simulator, such as `push,contacts`. One to 32 of the 27 names on [Slim iOS simulators](/simlock/docs/concepts/slim-simulators), none twice; another name is a `BAD_REQUEST` that lists them. Allowed with any mode and platform: a lease that gets a device already running them is granted as it is. The grant's `device.needs` lists them, and a physical device reports none. | None |
 | `--except <category,...>` | iOS only: keep these slim categories running on a slim simulator, such as `store,other`. One to 16 names, each lowercase letters, digits and `-`, starting with a letter, none twice. Needs a slim lease: a `--mode full`, a worker whose default mode is `full` with no `--mode`, a full `--baseline`, `--physical` and `--platform android` are each a `BAD_REQUEST`. The grant's `device.except` lists them; on a runtime older than iOS 18.5 you get a `full` device with no `except`. See [Slim iOS simulators](/simlock/docs/concepts/slim-simulators). | None: the worker's whole slim set is turned off |
 | `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
 | `--image-tag <tag>` | Android only: the system image type, such as `google_apis_playstore`. Never downloads. | Simlock picks an installed image |
@@ -141,13 +142,13 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--timeout <duration>` | How long to wait in the queue before failing with `QUEUE_TIMEOUT` (exit 10). | No limit: waits until a device is free |
 | `--lease-id <id>` | The ID the lease gets, in place of a generated one. 1 to 64 letters, digits, `-` and `_`, starting with a letter or digit. | A generated ID |
 | `--run <id>` | The run id the lease carries: a name a CI job gives every lease it takes, 1 to 128 letters, digits, `.`, `_` or `-`, such as `123-1`. A gateway passes it to its worker and its admission command. `simlock status` shows it on the lease line. A bad value exits 2, before the command connects. The `SIMLOCK_RUN` environment variable sets it when the flag is absent; an empty value is unset. | `SIMLOCK_RUN`, else on GitHub Actions `$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT` (`-1` when the attempt is unset), else none |
-| `--label <text>` | A name for the lease, such as `feature-x`: 1 to 64 characters, none of them a control character. It is display-only: nothing routes or limits by it. `simlock status` shows it on the lease line after the run id, and every lease read answers it as `label`. An iOS simulator booted for the lease takes the label as its name before it boots, so with `drivers.ios.deviceSet: "default"` and `ios.simulator.headless: false` DeviceHub and Simulator.app show it; the next boot of that simulator for any other lease names it back. A warm simulator granted without a boot keeps its name. On Android and physical devices the label shows on the lease only. A bad value is refused by the daemon with `BAD_REQUEST` (exit 2). | None |
+| `--label <text>` | A name for the lease, such as `feature-x`: 1 to 64 characters, none of them a control character. It is display-only: nothing routes or limits by it. `simlock status` shows it on the lease line after the run id, and every lease read answers it as `label`. An iOS simulator booted for the lease takes the label as its name before it boots, so with `drivers.ios.deviceSet: "default"` and `ios.simulator.headless: false` DeviceHub and Simulator.app show it; the next boot of that simulator for any other lease names it back. A warm simulator is renamed to the label, in Xcode's set and in Simlock's own, and granted without a boot; the next boot of that simulator for any other lease names it back. On Android and physical devices the label shows on the lease only. A bad value is refused by the daemon with `BAD_REQUEST` (exit 2). | None |
 | `--meta <key=value>` | Repeatable. Context for the gateway's admission command, such as `--meta project=checkout-app --meta role=ci`. The key is the text before the first `=`; the value is everything after it. The same key twice keeps the last. At most 16 keys; a key is 1 to 64 characters, a value 0 to 256, and keys and values together at most 2048. A gateway passes it to its admission command only: it is stored nowhere, in no event, and a worker ignores it. A flag with no `=`, or a bound broken, exits 2. | None |
 | `--physical` | Lease an enrolled physical device. Cannot be combined with `--mode`, `--image-tag`, `--baseline` or `--allow-download`. | Off: simulators and emulators only |
 | `--no-wait` | Fail with `NO_CAPACITY` (exit 11) instead of waiting in the queue. | Off |
 | `--detach` | Print the grant and exit. Nothing renews or releases the lease after that. | Off |
 | `--ttl <duration>` | How long the lease lives without a renew. More than `lease.maxTtlMs` (4h by default) is a `BAD_REQUEST`. | `lease.defaultTtlMs` (15m by default) |
-| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Has no effect through a gateway. | Off |
+| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Through a gateway, a request for an exact version no worker has installed is refused with `RUNTIME_MISSING` and a reason, unless `gateway.downloads` allows it; then the gateway asks one worker to install it, prints the `downloading` progress of that install, then routes the request when it ends; if no worker has room yet, it prints `queued` with its position. `--no-wait` is refused with `no-wait`. | Off |
 | `--export-env` | Print the lease's environment as shell `export` lines in place of the JSON grant, for `eval "$(...)"`. | Off |
 | `--bind-pid <pid>` | Release the lease when this process exits, in place of the command's parent. Positive integer. Ignored with `--detach`. | The parent process |
 
@@ -232,6 +233,7 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 - Stdin is sent only with `--stdin`. Without it the command gets empty input, so a pipe that never closes does not hold it up.
 - Through a gateway the worker puts the lease's UDID into a command that leaves the device out: write `simlock --gateway simctl install ./MyApp.app`.
 - Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, a caller-supplied `--set` or `--profiles`, and (through a gateway) a command that names another device such as `booted`, with `USAGE` (exit 2). Give devices back with `simlock release` and `simlock cleanup`.
+- On a worker with `ios.sandbox.enabled` on, `simctl` passes only reviewed verbs and options, and refuses the rest with `USAGE` (exit 2): `boot`, `shutdown`, `bootstatus -b`, `spawn -s`, `io`, `keychain`, `launch --stdout` and every other verb or option that is not on the list. Words after a launched app's bundle id or a spawned program's path go to it unread. See [Commands Simlock refuses](/simlock/docs/using-devices/run-commands#commands-simlock-refuses).
 - On a worker, `SIGINT` and `SIGTERM` sent to `simlock` are passed on to the tool, and `simlock` waits for it and exits with its code. So `simctl io recordVideo` finishes its file before the command returns (`recordVideo` finalizes only on `SIGINT`, so a `SIGTERM` is passed to it as `SIGINT`).
 - In a terminal, Ctrl-C reaches the tool directly, so `simlock` does not pass `SIGINT` on a second time. A `SIGINT` sent to `simlock` alone while it runs in a terminal is therefore not passed on; send `SIGTERM` instead.
 
@@ -275,19 +277,23 @@ It prints `Rotated lease <lease-id> to <orientation>`, with the orientation spel
 Move files to and from your lease's folder on its worker, so a build made on this machine can be installed by `simlock adb` or `simlock simctl`. It needs `--url` or `SIMLOCK_URL`: on the daemon's own machine the folder is a local folder, and the command exits 2.
 
 ```text
-simlock files put <file> [--name <name>] [--lease <lease-id>]
-simlock files get <name> [-o <file>] [--lease <lease-id>]
+simlock files put <file-or-folder> [--name <name>] [--lease <lease-id>]
+simlock files get <name> [-o <file-or-folder>] [--lease <lease-id>]
 simlock files list [--lease <lease-id>]
 simlock files rm <name> [--lease <lease-id>]
+simlock files push <name> --app <app-id> --to <path> [--lease <lease-id>]
+simlock files pull <path> --app <app-id> [--name <name>] [--lease <lease-id>]
 ```
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--name <name>` | The name the file gets in the folder: 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit | The file's own name |
-| `-o <file>` | Write the downloaded file here, whole or not at all | The file's bytes go to stdout |
+| `--name <name>` | The name the file or folder gets in the lease's folder (`pull`: the path's last part by default): 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit | The file's own name |
+| `-o <file-or-folder>` | Write the downloaded file or folder here, whole or not at all. A folder's target must not exist | A file's bytes go to stdout; a folder is written to `./<name>` |
+| `--app <app-id>` | `push` and `pull`: the app whose data folder receives or gives the copy: letters, digits, `.`, `_` or `-`, starting with a letter or digit, up to 255 | Required |
+| `--to <path>` | `push` only: a path inside the app's data folder, relative, with no `..`, up to 1024 characters; `.` is the folder itself | Required |
 | `--lease <lease-id>` | The lease whose folder to use | The only lease held by your requester id |
 
-`put` prints `{"lease","name","size"}` as one JSON line; `list` prints the route's JSON, `{"files":[{"name","size"}]}`; `rm` prints nothing. A transfer has no size limit and no total time limit: it ends only when no byte has moved for 60 seconds, with `REMOTE_UNREACHABLE` (exit 1). The worker's limits and refusals keep their codes: `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `UNKNOWN_LEASE` and `UNKNOWN_FILE` exit 1, `INSUFFICIENT_DISK_SPACE` exits 12. A missing file or a folder is a usage error (exit 2): upload files one at a time. After `simlock files put app-debug.apk`, `simlock adb install app-debug.apk` finds the file, because every command runs with the lease's folder as its working folder. A `simlock simctl` or `simlock adb` that fails after naming a path that exists on this machine prints one `notice` line on stderr saying the command ran on the worker; for a file it names the `simlock files put` command that uploads it, for a folder it says a folder cannot be uploaded yet.
+`put` prints `{"lease","name","size","kind"}` as one JSON line, `kind` being `file` or `folder`; a folder is packed as one tar and sent in one stream, and its `size` is the sum of its files; a folder name that a lease cannot hold (`.`, `my folder`) needs `--name`; `list` prints the route's JSON, `{"files":[{"name","size","kind"}]}`; `get` of a folder names it as the lease's folder holds it, writes what is in it to the target, and prints nothing: a link that leads out of the folder, a link this machine cannot create, a `\` in a name and a socket are left out, and a target that exists is a usage error (exit 2: `<target> exists; name a folder that does not exist with -o`); `rm` prints nothing; `push` copies a stored file or folder into an app's data folder at `--to` (`.` for the folder itself) and prints `{"app","name","to"}`; see [Copy a file into an app](/simlock/docs/using-devices/copy-files#copy-a-file-into-an-app), and it waits up to 360 seconds; `pull` copies a file or folder of an app's data folder into the lease's folder under its last part or `--name` and prints `{"lease","name","size","kind"}`, a last part no lease can hold being a usage error (exit 2: `<last part> is not a file name a lease can hold; pass --name`); see [Copy a file out of an app](/simlock/docs/using-devices/copy-files#copy-a-file-out-of-an-app). A transfer has no size limit and no total time limit: it ends only when no byte has moved for 60 seconds, with `REMOTE_UNREACHABLE` (exit 1). The worker's limits and refusals keep their codes: `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `UNKNOWN_LEASE` and `UNKNOWN_FILE` exit 1, `INSUFFICIENT_DISK_SPACE` exits 12. A missing file, a folder name a lease cannot hold, or a folder entry that cannot be sent (a link with a target the folder cannot keep, a `\` in a name, a socket) is a usage error (exit 2), checked before any byte is sent. After `simlock files put app-debug.apk`, `simlock adb install app-debug.apk` finds the file, because every command runs with the lease's folder as its working folder. A `simlock simctl` or `simlock adb` that fails after naming a path that exists on this machine prints one `notice` line on stderr saying the command ran on the worker; it names the `simlock files put` command that uploads the file or folder.
 
 ## simlock tunnel
 
@@ -446,7 +452,7 @@ simlock status [--json]
 
 ## simlock list
 
-List one kind of record as JSON. Needs the admin role. See [See what the worker is doing](/simlock/docs/worker/monitoring).
+List one kind of record as JSON. The local CLI uses the daemon's admin credential by default. Remote CLI access accepts an operator or viewer token. See [See what the worker is doing](/simlock/docs/worker/monitoring).
 
 ```text
 simlock list [--devices|--leases|--rules|--requests]

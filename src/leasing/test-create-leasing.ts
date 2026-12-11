@@ -1,23 +1,17 @@
-import {
-  type ModelPreferences,
-  type ComponentInstaller,
-  type Config,
-  type DeviceMode,
-  type VirtualSpec,
-} from "../core/index.js";
+import { type ModelPreferences, type ComponentInstaller } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type DeviceMode, type VirtualSpec } from "../driver-api/index.js";
 import {
   type CapacityLimits,
   type ResourceStrategyOptions,
   testStateOf,
   testConfig,
   testResourceCapacity,
-} from "../core/testing.js";
-import {
-  FakeDriver,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
 } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { type StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";

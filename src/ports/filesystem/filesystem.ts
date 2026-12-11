@@ -1,4 +1,4 @@
-import { createWriteStream } from "node:fs";
+import { constants, createWriteStream } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -22,7 +22,7 @@ import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import type { ProcessRunner } from "../process/index.js";
 
 export interface FileStat {
   readonly kind: "file" | "directory";
@@ -83,6 +83,12 @@ export interface Filesystem {
   openFile(path: string): Promise<OpenedFile>;
   readFile(path: string): Promise<string>;
   readFileFrom(path: string, offset: number): Promise<string>;
+  /**
+   * why: a file a sandboxed simulator may write is read without trusting it: opened with no-follow and
+   * non-blocking, so a link or a pipe cannot make the daemon read elsewhere or wait. `undefined` for
+   * a missing, non-regular or larger file.
+   */
+  readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined>;
   writeFileAtomic(path: string, contents: string, options?: WriteFileAtomicOptions): Promise<void>;
   /**
    * why: replaces a file's contents in the same file (same identity), then sets its mode, so an
@@ -142,6 +148,8 @@ export interface Filesystem {
   directorySize(path: string): Promise<number>;
   /** why: what a symbolic link points at, without following it. */
   readlink(path: string): Promise<string>;
+  /** why: a link at `path` whose target is kept as given, relative or not; fails `EEXIST` when something is there. */
+  symlink(target: string, path: string): Promise<void>;
   /** why: the link at `path` points at `target` from one step to the next, with no moment when it is missing. */
   replaceSymlink(path: string, target: string): Promise<void>;
   /** why: `bytes` written into an existing file at `offset`, with no truncation, keeping its mode and modification time. */
@@ -178,16 +186,17 @@ const CLONE_SCRIPT = "exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 
 
 export interface NodeFilesystemOptions {
   readonly platform?: NodeJS.Platform;
+  /** why: `copyTree` and `cloneTree` run `cp` or perl through it; the composition root passes its own, so this port loads no process adapter. Without one they refuse on macOS and Linux. */
   readonly processRunner?: ProcessRunner;
 }
 
 export class NodeFilesystem implements Filesystem {
   readonly #platform: NodeJS.Platform;
-  readonly #processRunner: ProcessRunner;
+  readonly #processRunner: ProcessRunner | undefined;
 
   constructor(options: NodeFilesystemOptions = {}) {
     this.#platform = options.platform ?? process.platform;
-    this.#processRunner = options.processRunner ?? new NodeProcessRunner();
+    this.#processRunner = options.processRunner;
   }
 
   async readFile(path: string): Promise<string> {
@@ -277,6 +286,11 @@ export class NodeFilesystem implements Filesystem {
     options: { readonly timeoutMs: number },
     failure: (stderr: string, code: number | null) => string,
   ): Promise<void> {
+    if (this.#processRunner === undefined) {
+      throw new Error(
+        `${command} needs a processRunner: this NodeFilesystem was built without one`,
+      );
+    }
     const handle = this.#processRunner.spawn(command, args);
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -289,6 +303,24 @@ export class NodeFilesystem implements Filesystem {
       if (result.code !== 0) throw new Error(failure(result.stderr, result.code));
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined> {
+    let handle;
+    try {
+      handle = await open(path, constants.O_RDONLY | NO_FOLLOW | constants.O_NONBLOCK);
+    } catch {
+      return undefined;
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > maxBytes) return undefined;
+      const buffer = Buffer.alloc(info.size);
+      const { bytesRead } = await handle.read(buffer, 0, info.size, 0);
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
     }
   }
 
@@ -474,6 +506,10 @@ export class NodeFilesystem implements Filesystem {
     return readlink(path);
   }
 
+  async symlink(target: string, path: string): Promise<void> {
+    await symlink(target, path);
+  }
+
   async replaceSymlink(path: string, target: string): Promise<void> {
     const staged = `${path}.simlock-swap-${String(process.pid)}`;
     await symlink(target, staged);
@@ -517,7 +553,8 @@ interface MemoryAttributes {
 type MemoryEntryKind =
   | { readonly kind: "file"; contents: string; bytes?: Uint8Array; encoding?: "utf8" | "utf16le" }
   | { readonly kind: "directory" }
-  | { readonly kind: "symlink"; readonly target: string };
+  | { readonly kind: "other" }
+  | { readonly kind: "symlink"; readonly target: string; readonly given?: string };
 
 type MemoryEntry = MemoryAttributes & MemoryEntryKind;
 
@@ -533,6 +570,9 @@ const MAX_SYMLINK_HOPS = 32;
  * `writeFileExclusive` create with so a caller that says nothing about permissions gets what
  * it got before `mode` was an option. */
 const DEFAULT_FILE_MODE = 0o644;
+
+// why: Windows has no `O_NOFOLLOW`, and a file only a sandboxed macOS simulator can plant is read there never.
+const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
 
 export class MemoryFilesystem implements Filesystem {
   readonly #entries = new Map<string, MemoryEntry>();
@@ -632,6 +672,12 @@ export class MemoryFilesystem implements Filesystem {
         },
       );
     }
+  }
+
+  async readSmallRegularFile(path: string, maxBytes: number): Promise<string | undefined> {
+    const entry = this.#entries.get(this.#failIfDefined(path));
+    if (entry?.kind !== "file" || fileBytes(entry).byteLength > maxBytes) return undefined;
+    return entry.contents;
   }
 
   async cloneTree(
@@ -739,15 +785,7 @@ export class MemoryFilesystem implements Filesystem {
     const moved = this.#rawEntryAt(from);
     const occupant = this.#entries.get(to);
 
-    if (occupant !== undefined) {
-      if (occupant.kind !== "directory" || moved.kind !== "directory") {
-        throw errnoError("ENOTDIR", `Not a directory: ${to}`);
-      }
-
-      if ((await this.readdir(to)).length > 0) {
-        throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
-      }
-    }
+    if (occupant !== undefined) await this.#requireReplaceable(to, occupant, moved);
 
     this.#requireDirectory(parentPath(to));
     const prefix = `${from}/`;
@@ -766,6 +804,21 @@ export class MemoryFilesystem implements Filesystem {
         entryPath === from ? to : joinMemoryPath(to, entryPath.slice(prefix.length)),
         entry,
       );
+    }
+  }
+
+  // why: POSIX replaces a file with a file in one step, as the real adapter's rename does; a folder takes only an empty folder.
+  async #requireReplaceable(
+    to: string,
+    occupant: { readonly kind: string },
+    moved: { readonly kind: string },
+  ): Promise<void> {
+    if (occupant.kind === "file" && moved.kind === "file") return;
+    if (occupant.kind !== "directory" || moved.kind !== "directory") {
+      throw errnoError("ENOTDIR", `Not a directory: ${to}`);
+    }
+    if ((await this.readdir(to)).length > 0) {
+      throw errnoError("ENOTEMPTY", `Directory not empty: ${to}`);
     }
   }
 
@@ -898,7 +951,22 @@ export class MemoryFilesystem implements Filesystem {
     path = this.#failIfDefined(path);
     const entry = this.#rawEntryAt(this.#underResolvedParent(path));
     if (entry.kind !== "symlink") throw errnoError("EINVAL", `Not a symbolic link: ${path}`);
-    return entry.target;
+    return entry.given ?? entry.target;
+  }
+
+  async symlink(target: string, given: string): Promise<void> {
+    const path = this.#failIfDefined(given);
+    const at = this.#underResolvedParent(path);
+    this.#requireDirectory(parentPath(at));
+    if (this.#entries.has(at)) throw errnoError("EEXIST", `File already exists: ${path}`);
+    this.#entries.set(
+      at,
+      this.#newEntry({
+        given: target,
+        kind: "symlink",
+        target: memoryPath(target),
+      }),
+    );
   }
 
   async replaceSymlink(path: string, given: string): Promise<void> {
@@ -935,6 +1003,11 @@ export class MemoryFilesystem implements Filesystem {
       memoryPath(path),
       this.#newEntry({ kind: "symlink", target: memoryPath(target) }),
     );
+  }
+
+  /** why: a socket (or any entry that is no file, folder or link) for a test of what refuses one. */
+  defineOther(path: string): void {
+    this.#entries.set(memoryPath(path), this.#newEntry({ kind: "other" }));
   }
 
   defineAttributes(
@@ -1017,7 +1090,13 @@ export class MemoryFilesystem implements Filesystem {
     const resolved = joinMemoryPath(parent, path.slice(path.lastIndexOf("/") + 1));
     const entry = this.#entries.get(resolved);
 
-    return entry?.kind === "symlink" ? this.#resolveLinks(entry.target, hops + 1) : resolved;
+    // why: a relative target reads against the folder the link is in now, so a folder renamed with its links inside keeps them working.
+    return entry?.kind === "symlink"
+      ? this.#resolveLinks(
+          entry.given === undefined ? entry.target : resolveTarget(parent, entry.given),
+          hops + 1,
+        )
+      : resolved;
   }
 
   #underResolvedParent(path: string): string {
@@ -1046,6 +1125,18 @@ function fileBytes(entry: { readonly contents: string; readonly bytes?: Uint8Arr
 function memoryPath(path: string): string {
   const absolute = path.replace(/^[A-Za-z]:(?=[\\/]|$)/, "");
   return /^[\\/]/.test(absolute) ? absolute.replaceAll("\\", "/") : path;
+}
+
+// why: a relative link target reads against the folder the link is in, as the kernel reads it; `defineSymlink` keeps taking a target as an absolute path.
+function resolveTarget(folder: string, target: string): string {
+  const absolute = memoryPath(target);
+  if (absolute.startsWith("/")) return absolute;
+  const parts = folder.split("/").filter((part) => part !== "");
+  for (const part of target.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
 }
 
 function joinMemoryPath(parent: string, child: string): string {

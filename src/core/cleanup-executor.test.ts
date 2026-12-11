@@ -5,10 +5,10 @@ import { FakeClock } from "../ports/clock/index.js";
 import { CleanupExecutor } from "./cleanup-executor.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { loadTestRegistry } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 const spec = { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;

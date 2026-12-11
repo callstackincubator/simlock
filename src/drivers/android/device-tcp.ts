@@ -3,11 +3,10 @@ import {
   DeviceTcpError,
   type DeviceReverse,
   type DeviceTcp,
-  type PhysicalDriverDevice,
   type SweptDevice,
   unsupportedEmulatorPortMessage,
-  type VirtualDriverDevice,
-} from "../../core/index.js";
+} from "../../driver-api/io/tcp/index.js";
+import { type PhysicalDriverDevice, type VirtualDriverDevice } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { ProcessResult } from "../../ports/process/index.js";
 import type {
@@ -15,8 +14,8 @@ import type {
   TcpListenerFactory,
   TcpStream,
   TcpStreamConnector,
-} from "../../ports/net/index.js";
-import { errorMessage } from "../../shared/index.js";
+} from "../../ports/tcp/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: the worker keeps these loopback ports for tunnels, so a rule into them is Simlock's own and a sweep may remove it.
 const TUNNEL_PORT_FIRST = 47_000;

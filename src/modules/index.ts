@@ -1,6 +1,5 @@
 // fallow-ignore-next-line unused-type -- part of the contract a module imports from this index; no registered module names it yet.
 export type { ModuleConfig } from "./types.js";
-// fallow-ignore-next-line unused-type -- part of the contract a module imports from this index; no registered module names it yet.
 export type { MountDeps } from "./types.js";
 export type {
   FleetLease,
@@ -30,6 +29,7 @@ export type {
   ModuleTokenRecord,
   ModuleTokens,
   OptionalModuleDefinition,
+  OptionalModuleDescriptor,
   WorkerContext,
   WorkerHooks,
   WorkerModule,

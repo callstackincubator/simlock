@@ -1,9 +1,10 @@
-import type { LeaseRecord, Platform, VirtualDevice } from "./domain.js";
-import { type Driver, virtualDriverDevice } from "./driver.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { type Platform, type VirtualDevice, type Driver } from "../driver-api/index.js";
+import { virtualDriverDevice } from "./driver-devices.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { NukeExecutor } from "./core-ports.js";
 import type { SeedSettler } from "./seed-settle/index.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface LeaseMaintenance {
   beginMaintenance(): Promise<void>;

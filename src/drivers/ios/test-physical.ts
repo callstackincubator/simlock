@@ -1,14 +1,14 @@
 import { join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { expect } from "vitest";
-import type { PhysicalInspection } from "../../core/index.js";
+import type { PhysicalInspection } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import { type ProcessRunner } from "../../ports/process/index.js";
 import {
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-  type ProcessRunner,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 

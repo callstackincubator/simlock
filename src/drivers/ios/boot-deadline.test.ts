@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { BootTimeoutError } from "../../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner, type ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -16,6 +18,7 @@ import {
   plantManagedDevice,
   prepareSlim,
   settledValue,
+  simctl,
   simctlArgs,
   waitForCalls,
 } from "./test-slim.js";
@@ -43,9 +46,9 @@ describe("IosSimctlDriver boot deadline", () => {
   ] as const;
 
   async function bootBudgetDriver(
-    runner: ScriptedProcessRunner,
+    runner: ProcessRunner,
     clock: FakeClock,
-    config: (typeof bootBudgets)[number]["config"],
+    config: NonNullable<Parameters<typeof IosSimctlDriver.create>[0]["config"]>,
   ) {
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
@@ -131,70 +134,140 @@ describe("IosSimctlDriver boot deadline", () => {
     },
   );
 
-  it("a refresh of an already booted device boots again with only the time left of ios.full.bootTimeoutMs (#1560)", async () => {
+  // why: the stderr CoreSimulator printed when a lease's boot failed on a loaded host (#2198).
+  const interrupted = {
+    code: 4,
+    stderr:
+      "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=4):\n" +
+      "Unable to boot the Simulator.\nInterrupted system call\n" +
+      "Failed to start launchd_sim: could not bind to session, launchd_sim may have crashed or quit responding\n",
+    stdout: "",
+  };
+
+  it("a simctl boot CoreSimulator interrupts (code 4) twice is run again, and the third boot brings the device up (#2198)", async () => {
     const clock = new FakeClock();
-    const budgetMs = 400_000;
-    const bootArgs = ["xcrun", "simctl", "boot", driverData.udid];
-    const calls: { args: readonly string[]; options: unknown }[] = [];
-    let boots = 0;
-    const runner: ProcessRunner = {
+    const udid = driverData.udid;
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      { match: simctl("boot", udid), result: interrupted },
+      { match: simctl("boot", udid), result: interrupted },
+      { match: simctl("boot", udid) },
+      { match: simctl("bootstatus", udid, "-b") },
+      { match: simctl("listapps", udid) },
+    ]);
+    const driver = await bootBudgetDriver(runner, clock, { full: { bootTimeoutMs: 300_000 } });
+
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    void ready.catch(() => undefined);
+    await advanceUntil(clock, ready, { withinMs: 60_000, stepMs: 1_000 });
+
+    expect((await settledValue(ready)) as unknown).toMatchObject({ address: udid });
+    expect(runner.calls.map((call) => call.args)).toEqual([
+      simctlArgs("rename", udid, driverData.name),
+      simctlArgs("boot", udid),
+      simctlArgs("boot", udid),
+      simctlArgs("boot", udid),
+      simctlArgs("bootstatus", udid, "-b"),
+      simctlArgs("listapps", udid),
+    ]);
+  });
+
+  it("a simctl boot CoreSimulator interrupts every time is run again only while ios.full.bootTimeoutMs lasts, then fails with its code 4 (#2198)", async () => {
+    const clock = new FakeClock();
+    const budgetMs = 287_000;
+    const udid = driverData.udid;
+    const bootStarts: number[] = [];
+    const scripted: ProcessRunner = {
       run: () => Promise.reject(new Error("the driver runs commands through spawn")),
       spawn(command, args, options) {
-        calls.push({ args: [command, ...args], options });
-        const isBoot = [command, ...args].join(" ") === bootArgs.join(" ");
-        const isShutdown = args[1] === "shutdown";
-        const first = isBoot && boots++ === 0;
-        const entry = {
-          match: { command, args: [...args] },
-          ...(isBoot && !first ? { hangs: true } : {}),
-          ...(first
-            ? {
-                onSpawn: () => clock.advance(100_000),
-                result: {
-                  code: 1,
-                  stderr: "Unable to boot device in current state: Booted",
-                  stdout: "",
-                },
-              }
-            : {}),
-          // why: the clipboard read-back (#1822) needs PlistBuddy's Print to answer false.
-          ...(args[1]?.startsWith("Print ")
-            ? { result: { code: 0, stderr: "", stdout: "false\n" } }
-            : {}),
-          ...(isShutdown ? { onSpawn: () => clock.advance(20_000) } : {}),
-        };
-        return new ScriptedProcessRunner([entry]).spawn(command, args, options);
+        const isBoot = args.join(" ") === simctlArgs("boot", udid).join(" ");
+        if (isBoot) bootStarts.push(clock.now());
+        return new ScriptedProcessRunner([
+          {
+            match: { command, args: [...args] },
+            ...(isBoot ? { onSpawn: () => clock.advance(40_000), result: interrupted } : {}),
+          },
+        ]).spawn(command, args, options);
       },
       spawnStreaming: () => {
         throw new Error("the driver streams nothing here");
       },
     };
-    const driver = await IosSimctlDriver.create({
-      database: await memorySourceDatabase(),
-      driverConfig: { deviceSet: "default" },
-      coreSimulatorRoot: "/Users/u/Library/Developer/CoreSimulator",
-      instanceId,
-      simlockHome: "/home/.simlock",
-      clock,
-      filesystem: new MemoryFilesystem(),
-      idGenerator: { generate: () => "device-1" },
-      processRunner: runner,
-      config: { full: { bootTimeoutMs: budgetMs } },
-    });
+    const driver = await bootBudgetDriver(scripted, clock, { full: { bootTimeoutMs: budgetMs } });
 
-    const ready = driver.makeReady(
-      { address: driverData.udid, deviceId: driverData.udid, driverData },
-      prepareFull,
-    );
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
     void ready.catch(() => undefined);
-    await vi.waitFor(() => expect(boots).toBe(2));
-    const readyState = promiseState(ready);
+    await advanceUntil(clock, ready, { withinMs: budgetMs, stepMs: 100 });
 
-    clock.advance(budgetMs - 120_000 - 1);
+    const failure = await settledValue(ready);
+    expect(failure).toBeInstanceOf(DriverCrashError);
+    expect((failure as Error).message).toBe(
+      `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
+    );
+    // why: each boot takes 40 s and the pause 1 s, so the seventh ends with exactly 1 s left, which a pause would spend and leave the next boot 0 ms.
+    const first = bootStarts[0]!;
+    expect(
+      bootStarts.map((start) => start - first),
+      "the boots start 1 s after the previous one ended, and none starts with less than 1 s left",
+    ).toEqual([0, 41_000, 82_000, 123_000, 164_000, 205_000, 246_000]);
+  });
+
+  it("a simctl boot retry that hangs through the last millisecond fails with the interrupted boot's code 4, not BootTimeoutError (#2198)", async () => {
+    const clock = new FakeClock();
+    const budgetMs = 300_000;
+    const udid = driverData.udid;
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      {
+        match: simctl("boot", udid),
+        onSpawn: () => clock.advance(budgetMs - 1_001),
+        result: interrupted,
+      },
+      { hangs: true, match: simctl("boot", udid) },
+    ]);
+    const driver = await bootBudgetDriver(runner, clock, { full: { bootTimeoutMs: budgetMs } });
+
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    void ready.catch(() => undefined);
+    await waitForCalls(runner, 2);
     await flushMicrotasks221();
-    expect(readyState.state).toBe("pending");
-
+    clock.advance(1_000);
+    await waitForCalls(runner, 3);
     clock.advance(1);
-    expect(await settledValue(ready)).toBeInstanceOf(BootTimeoutError);
+
+    const failure = await settledValue(ready);
+    expect(failure).toBeInstanceOf(DriverCrashError);
+    expect((failure as Error).message).toBe(
+      `simctl boot ${udid} exited with code 4: ${interrupted.stderr.trim()}`,
+    );
+  });
+
+  it.each([
+    {
+      title: "code 4 without the interrupted text",
+      code: 4,
+      stderr: "Unable to boot the Simulator.\n",
+    },
+    { title: "the interrupted text under another code", code: 1, stderr: interrupted.stderr },
+  ])("a simctl boot that fails with $title is not run again (#2198)", async ({ code, stderr }) => {
+    const clock = new FakeClock();
+    const udid = driverData.udid;
+    const runner = new ScriptedProcessRunner([
+      { match: simctl("rename", udid, driverData.name) },
+      { match: simctl("boot", udid), result: { code, stderr, stdout: "" } },
+      { match: simctl("boot", udid) },
+    ]);
+    const driver = await bootBudgetDriver(runner, clock, { full: { bootTimeoutMs: 300_000 } });
+
+    const ready = driver.makeReady({ address: udid, deviceId: udid, driverData }, prepareFull);
+    void ready.catch(() => undefined);
+    await advanceUntil(clock, ready, { withinMs: 60_000, stepMs: 1_000 });
+
+    const failure = await settledValue(ready);
+    expect(failure).toBeInstanceOf(DriverCrashError);
+    expect((failure as Error).message).toBe(
+      `simctl boot ${udid} exited with code ${code}: ${stderr.trim()}`,
+    );
+    expect(runner.calls.filter((call) => call.args.includes("boot"))).toHaveLength(1);
   });
 });

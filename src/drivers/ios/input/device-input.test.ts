@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { encodeScreenFrame } from "../../../driver-api/io/screen/index.js";
 import {
-  encodeScreenFrame,
   INPUT_TAG,
   isUnavailableInput,
   type DeviceInput,
   type InputScreenConfig,
-  type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/io/input/index.js";
+import { type VirtualDriverDevice } from "../../../driver-api/index.js";
 import { FakeBytePipeLauncher } from "../../../ports/supervision/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
-import { ScriptedProcessRunner } from "../../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../../ports/process/testing.js";
 import type { Logger } from "../../../ports/logging/index.js";
 import { createIosDeviceInput } from "./index.js";
 

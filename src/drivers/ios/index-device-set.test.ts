@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import {
-  OWNED_ROOT_MARKER_FILE,
-  OwnedRootError,
-  PassthroughRefusedError,
-} from "../../core/index.js";
+import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { IosSimctlDriver } from "./index.js";
@@ -62,19 +59,18 @@ describe("IosSimctlDriver device set", () => {
   }
 
   it.each([
-    ["unset", {}, deviceRoot, true, sourcesSetPath, false],
-    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath, false],
+    ["unset", {}, deviceRoot, true, sourcesSetPath],
+    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath],
     [
       "default",
       { deviceSet: "default" },
       join(coreSimulatorRoot, "Devices"),
       false,
       unownedSourcesSet,
-      true,
     ],
   ] as const)(
-    "the driver given deviceSet %s selects simctl scope and whether a ready device needs reboot before grant",
-    async (_case, config, devicesDir, scoped, sourcesSet, rebootBeforeGrant) => {
+    "the driver given deviceSet %s selects simctl scope and asks for no reboot before a grant",
+    async (_case, config, devicesDir, scoped, sourcesSet) => {
       const steps: Step[] = [
         { args: ["list", "-j", "devicetypes", "runtimes"], scoped: true, stdout: listFixture },
         {
@@ -159,7 +155,7 @@ describe("IosSimctlDriver device set", () => {
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
-      expect(driver.rebootReadyBeforeGrant).toBe(rebootBeforeGrant);
+      expect(Object.keys(driver).filter((key) => key.startsWith("reboot"))).toEqual([]);
       const device = { address: driverData.udid, deviceId: driverData.udid, driverData };
 
       await expect(

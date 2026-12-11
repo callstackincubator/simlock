@@ -1,34 +1,27 @@
 import type { z } from "zod";
 
 import type { EventHandler, EventName } from "../bus/index.js";
+import type { Role, grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
+import type { Config } from "../core/config/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
+import type { ScreenAvailability } from "../core/index.js";
+import type { DeviceInput, UnavailableDeviceInput } from "../driver-api/io/input/index.js";
+import type { DeviceReverse } from "../driver-api/io/tcp/index.js";
+import type { ScreenFeed, ScreenSettings } from "../driver-api/io/screen/index.js";
 import type {
-  OPERATIONS,
-  OperationName,
-  Role,
-  grantedDeviceSchema,
-  workerViewSchema,
-} from "../contract/index.js";
-import type {
-  Config,
-  DeviceInput,
   DeviceRecord,
-  DeviceReverse,
-  UnavailableDeviceInput,
-  LeaseRecord,
-  PhysicalDriverDevice,
   Platform,
-  ScreenAvailability,
-  ScreenFeed,
-  ScreenSettings,
+  PhysicalDriverDevice,
   VirtualDriverDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
 import type { LeaseSocketAccept } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { ProcessSupervisor } from "../ports/supervision/index.js";
-import type { TcpProbe, TcpStream } from "../ports/net/index.js";
+import type { TcpProbe, TcpStream } from "../ports/tcp/index.js";
 
 export interface ModuleConfig<C> {
   readonly validator: (value: unknown, path: string, warn: (message: string) => void) => unknown;
@@ -105,6 +98,7 @@ export interface ModuleDispatchSession {
     readonly grantedAt: number;
   };
   readonly manageEventSubscription: (subscribe: boolean) => string | undefined;
+  readonly onRequestAdmitted?: (requestId: string, replayed: boolean) => void;
 }
 
 export type ModuleDispatch = <Op extends OperationName>(
@@ -113,9 +107,18 @@ export type ModuleDispatch = <Op extends OperationName>(
   session: ModuleDispatchSession,
 ) => Promise<z.infer<(typeof OPERATIONS)[Op]["output"]>>;
 
+// why: the optional fields are what HTTP's identity carries and `sessionOf` copies into a dispatch session; a by-shape copy, with its type test in `src/daemon/module-shapes.test.ts`.
 export interface ModuleIdentity {
   readonly principal: string;
   readonly role: "agent" | "viewer" | "operator" | "worker";
+  readonly name?: string;
+  readonly via?: string;
+  readonly scope?: {
+    readonly leaseId: string;
+    readonly handoverId: string;
+    readonly grantedAt: number;
+  };
+  readonly signOutUrl?: string;
 }
 
 export type ModuleHandler = (request: Request, identity: ModuleIdentity) => Promise<Response>;
@@ -162,6 +165,13 @@ export interface ModuleLeaseRoute {
 
 export interface MountDeps {
   readonly dispatch: ModuleDispatch;
+  // why: the host builds a dispatch session from the caller's identity, so a mount imports neither `http` nor `daemon`.
+  readonly sessionOf: (
+    identity: ModuleIdentity,
+    extra?: { readonly onRequestAdmitted?: (requestId: string, replayed: boolean) => void },
+  ) => ModuleDispatchSession;
+  // why: the host's reading of a refusal, the one every transport gives; a mount never classifies a thrown error itself.
+  readonly readError: (error: unknown) => { readonly code: string; readonly message: string };
 }
 
 export interface WorkerHooks {
@@ -377,7 +387,8 @@ export interface ModuleLocalProfile {
   render(origin: string, secret: string): string;
 }
 
-export interface OptionalModuleDefinition<C> {
+// why: the plain-data half of a definition, in a module's `definition.ts`; the CLI, the config loader and the OpenAPI document read it without loading any of the module's code.
+export interface OptionalModuleDescriptor<C> {
   readonly name: string;
   readonly config: ModuleConfig<C>;
   readonly localProfile?: ModuleLocalProfile;
@@ -386,6 +397,9 @@ export interface OptionalModuleDefinition<C> {
   readonly http?: { readonly routes: readonly ModuleHttpRoute[] };
   // why: default-deny for read-only viewers on `/v1/leases/{id}/<name>`; only read-only lease routes opt in.
   readonly viewerLeaseRoute?: boolean;
+}
+
+export interface OptionalModuleDefinition<C> extends OptionalModuleDescriptor<C> {
   loadWorker(): Promise<{ createWorker(ctx: WorkerContext<C>): WorkerModule }>;
   loadGateway?(): Promise<{ createGateway(ctx: GatewayContext<C>): GatewayModule }>;
 }

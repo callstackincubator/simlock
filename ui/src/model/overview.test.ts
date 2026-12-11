@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxItems } from "../../../src/contract/inbox";
+import { inboxItems } from "../../../src/contract/inbox/index";
 import { figuresOf } from "./figures";
 import { overviewOf } from "./overview";
 import { statsOf } from "./test-support";

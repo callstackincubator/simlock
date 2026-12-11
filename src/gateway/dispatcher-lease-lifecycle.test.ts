@@ -284,7 +284,7 @@ describe("GatewayDispatcher", () => {
       expect(grant.lease).toMatchObject({ id: "ad-7f3a", idChosenByRequester: true });
     });
 
-    it("forwards device.exec to the worker that holds the lease, gated on the caller owning it", async () => {
+    it("forwards device.exec to the worker that holds the lease, with the caller's output mode and its bytes chunks as they came, gated on the caller owning it", async () => {
       const { coordinator, directory, dispatcher, workers } = harness();
       const client = new ScriptedWorkerClient();
       directory.add("wrk_1", client);
@@ -312,6 +312,27 @@ describe("GatewayDispatcher", () => {
           session({ principal: "agent-1", role: "agent" }),
         ),
       ).resolves.toEqual({ exitCode: 3 });
+      expect(client.execInputs[0]).not.toHaveProperty("output");
+
+      const relayed: (string | Uint8Array)[] = [];
+      client.execQueue.push({
+        exitCode: 0,
+        kind: "ok",
+        output: [{ chunk: new Uint8Array([0xff]), stream: "stdout" }],
+      });
+      await dispatcher.dispatch(
+        "device.exec",
+        { args: ["devices"], leaseId: grant.lease.id, output: "bytes", tool: "adb" },
+        session({
+          onOutput: (_stream, chunk) => {
+            relayed.push(chunk);
+          },
+          principal: "agent-1",
+          role: "agent",
+        }),
+      );
+      expect(client.execInputs[1]).toMatchObject({ output: "bytes" });
+      expect(relayed).toEqual([new Uint8Array([0xff])]);
 
       await expect(
         dispatcher.dispatch(

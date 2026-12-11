@@ -1,6 +1,6 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { stableError } from "../core/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 import type { LeaseUseState } from "./lease-ports.js";
 
 /** why: `isDue` is read inside the decision lock, so a use that arrived while the end waited for it cancels the end. */

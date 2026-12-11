@@ -1,12 +1,8 @@
 import type { EventBus, EventMap } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import {
-  type AbsentReason,
-  type DeviceRecord,
-  type LeaseGrant,
-  type LeaseRecord,
-  type ReleasedLease,
-} from "../core/index.js";
+import { type AbsentReason, type DeviceRecord } from "../driver-api/index.js";
+import { type LeaseGrant, type LeaseRecord } from "../core/domain/index.js";
+import { type ReleasedLease } from "../core/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseIdleClock } from "./lease-idle-clock.js";
 
@@ -25,6 +21,7 @@ export interface LeaseLifecycleRegistry {
     readonly runId?: string;
     readonly label?: string;
     readonly except?: readonly string[];
+    readonly needs?: readonly string[];
     readonly request?: {
       readonly id: string;
       readonly environment: LeaseGrant["environment"];
@@ -84,6 +81,8 @@ export class LeaseLifecycle {
     readonly label?: string;
     /** why: the categories a slim lease keeps running, written to the device in the grant commit (ADR 0066 §4). */
     readonly except?: readonly string[];
+    /** why: the slim features the lease needs, written to a virtual device in the grant commit whatever its mode (ADR 0105 §5). */
+    readonly needs?: readonly string[];
     readonly fleetRequestId?: string;
   }): Promise<LeaseGrant> {
     const { ttlMs, requestId, environment, timing, source, fleetRequestId, ...createInput } = input;

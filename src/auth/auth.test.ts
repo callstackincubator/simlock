@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -8,6 +8,7 @@ import { NoopLogger } from "../ports/logging/index.js";
 import type { TokenSecrets } from "../ports/ids/index.js";
 import { AdminAuthenticationFailedError, AuthError, createAuth, type TokenRole } from "./index.js";
 import { tokensOwner } from "./token-store.js";
+import { authStrategyConfigs } from "./config/index.js";
 import { authStrategies } from "./strategies/index.js";
 import type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
 import { createAuthWith, openMemoryStateDatabase, proxyAuthConfig } from "./testing.js";
@@ -304,6 +305,7 @@ describe("the registry", () => {
       "proxy",
     ]);
     expect(owning.map(({ key }) => key)).toContain("proxyAuth");
+    expect(owning).toEqual(authStrategyConfigs);
     for (const { key, schema, defaults } of owning) {
       const mirrored = contractHttp[key];
       expect(mirrored, key).toBeDefined();

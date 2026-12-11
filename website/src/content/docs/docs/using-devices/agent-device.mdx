@@ -75,6 +75,8 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 </Steps>
 
+On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. If it cannot, the worker's log says so and the first `open` builds the runner as before.
+
 **Check:** `simlock worker list` ends each worker's line with `agent-device available`. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
 
 ```text
@@ -134,6 +136,7 @@ Each agent-device session holds one device. For a second device, open a second s
 | `--device-baseline` (`deviceBaseline` in an allocate) | A fresh copy of a saved baseline ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). `--target` is ignored beside it, and `--physical` is refused with it. |
 | `--device-mode` (`deviceMode` in an allocate) | A `full` or `slim` iOS simulator. Without it, the worker's default. Below iOS 18.5 you get full. |
 | `deviceExcept` in an allocate | With `deviceMode: "slim"`, slim categories to keep running, such as `["store", "other"]`, as `simlock lease --except` does. The agent-device CLI has no flag for it; a raw allocate carries the key. `null` means absent. |
+| `deviceNeeds` in an allocate | With `deviceMode: "slim"`, slim features the lease keeps working, such as `["push"]`, as `simlock lease --needs` does. The agent-device CLI has no flag for it; a raw allocate carries the key. `null` means absent. |
 | `runId` in an allocate | The run id of the Simlock lease, so `simlock release --run <id>` ends it. A `runId` outside the rule (1 to 128 letters, digits, `.`, `_` or `-`) still goes to agent-device, and the lease has none. |
 | `--physical` | An enrolled phone ([Use a real phone](#use-a-real-phone)). |
 
@@ -290,7 +293,7 @@ Sign-in errors (`UNAUTHENTICATED`, `FORBIDDEN`) and errors from outside Simlock,
 | `refused: malformed osVersion`, `refused: malformed imageTag`, `refused: malformed deviceBaseline` | Pass text. |
 | `refused: a batch nests more than 8 levels deep`, `refused: a batch has more than 1000 steps` | Split the batch. |
 | `Unknown orientation <name>; use portrait, portrait-upside-down, landscape-left or landscape-right` | Use one of those; `auto` is refused. |
-| `refused by simlock: <message>` | Simlock refused the lease, for example an unknown model, an OS range it cannot read, an image tag on iOS, a `deviceMode` other than `slim` or `full`, or a bad `deviceExcept`. Fix what the message names. |
+| `refused by simlock: <message>` | Simlock refused the lease, for example an unknown model, an OS range it cannot read, an image tag on iOS, a `deviceMode` other than `slim` or `full`, or a bad `deviceExcept` or `deviceNeeds`. Fix what the message names. |
 | `refused by simlock: No worker in the fleet can currently serve this request` | Every worker that serves agent-device is drained. Ask the operator to bring one back, or wait. |
 | `agent-device is not available on this simlock: <reason>` | agent-device is missing, too old, starting or crashed on the worker. Ask the operator. |
 | `agent-device is not available on this simlock: phone daemon: <message>` | Phone support on the worker is starting or down. Simulator leases keep working. |

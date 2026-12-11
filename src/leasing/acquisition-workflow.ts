@@ -1,17 +1,9 @@
-import {
-  BootTimeoutError,
-  type CapacityReservation,
-  ComponentBeingRemovedError,
-  type DeviceOperationClaim,
-  exactRequirement,
-  fitsPhysical,
-  type PhysicalDevice,
-  type PhysicalRequest,
-  readPhysicalPresence,
-  type ReadyDeviceHandoff,
-  UnknownBaselineError,
-  type VirtualDevice,
-} from "../core/index.js";
+import { BootTimeoutError, type PhysicalDevice, type VirtualDevice } from "../driver-api/index.js";
+import { type CapacityReservation } from "../core/capacity/index.js";
+import { type DeviceOperationClaim, type ReadyDeviceHandoff } from "../core/index.js";
+import { ComponentBeingRemovedError, UnknownBaselineError } from "../core/errors/index.js";
+import { exactRequirement, fitsPhysical, type PhysicalRequest } from "../core/domain/index.js";
+import { readPhysicalPresence } from "../core/presence/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { type AcquisitionAdmission } from "./acquisition-admission.js";
 import {
@@ -20,7 +12,7 @@ import {
   PhysicalCapabilityMissingError,
   PhysicalUnknownModelError,
   ProvisionFailedError,
-} from "./acquisition-errors.js";
+} from "./errors/index.js";
 import { type AcquisitionGates } from "./acquisition-gates.js";
 import {
   type AcquisitionPlan,
@@ -35,11 +27,12 @@ import {
   type AcquisitionWaiter,
   blockedReason,
   exceptOption,
+  needsOption,
   labelOption,
   type GrantingPlanKind,
   type OperationPlan,
   operationPlan,
-  rebootsBeforeGrant,
+  bootKeepsServices,
   releasePlanResources,
 } from "./acquisition-waiter.js";
 import { lineOf } from "./wait-queue.js";
@@ -268,6 +261,14 @@ export class AcquisitionWorkflow {
       await this.rebootReady(waiter, action.device, action.claim, false);
       return;
     }
+    if (action.kind === "name-ready") {
+      waiter.timing = grantReadyTiming(
+        this.options.drivers.get(action.device.spec.platform),
+        action.device.spec,
+      );
+      await this.nameReady(waiter, action.device, action.claim);
+      return;
+    }
     if (action.kind === "evict-running") {
       await this.evictRunning(waiter, action.device, action.claim, action.reason);
       return;
@@ -286,12 +287,16 @@ export class AcquisitionWorkflow {
       handoff = await this.options.provisioner.provision(spec, {
         claim: { kind: "boot", owner: waiter.id },
         ...exceptOption(waiter),
+        ...needsOption(waiter),
         ...labelOption(waiter),
         onProgress: (progress) => this.options.queue.notifyProgress(waiter, progress),
         reservation,
       });
     } catch (error: unknown) {
-      if (error instanceof BootTimeoutError && exceptOption(waiter).except === undefined) {
+      if (
+        error instanceof BootTimeoutError &&
+        !bootKeepsServices(waiter, this.options.drivers.get(spec.platform))
+      ) {
         await this.options.decisions.run(async () => {
           if (waiter.state !== "rejected")
             this.options.outcomes.reject(waiter, error, "boot-timeout");
@@ -402,8 +407,11 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
-      rebootReady: rebootsBeforeGrant(waiter, this.options.drivers.get(waiter.spec.platform)),
+      rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
+      nameReady:
+        waiter.options.label !== undefined &&
+        this.options.drivers.get(waiter.spec.platform).nameForLease !== undefined,
     });
   }
 
@@ -518,6 +526,7 @@ export class AcquisitionWorkflow {
         except,
         waiter.options.label,
         restart,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -535,6 +544,29 @@ export class AcquisitionWorkflow {
       return;
     }
     await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
+  }
+
+  /** why: a rename is cosmetic, so a failure of it is logged and the lease is granted as it is. */
+  async nameReady(
+    waiter: AcquisitionWaiter,
+    device: VirtualDevice,
+    claim: DeviceOperationClaim,
+  ): Promise<void> {
+    const named = await this.options.lifecycle.nameForLease(device, claim, waiter.options.label!);
+    if (named === undefined) {
+      await this.planAgain(waiter);
+      return;
+    }
+    if (named.failure !== undefined) {
+      this.options.outcomes.logFailure(
+        "naming a warm device for a waiter failed",
+        waiter,
+        device,
+        "name",
+        named.failure,
+      );
+    }
+    await this.grantHandoff(waiter, named.handoff, "name-ready");
   }
 
   /**
@@ -650,6 +682,7 @@ export class AcquisitionWorkflow {
         claim,
         exceptOption(waiter).except,
         waiter.options.label,
+        needsOption(waiter).needs,
       );
       if (ready === undefined) throw new Error(`Boot target is no longer safe: ${device.id}`);
       handoff = ready;
@@ -662,7 +695,7 @@ export class AcquisitionWorkflow {
         error,
       );
       await this.destroyFailedBoot(waiter, device, device.state);
-      if (exceptOption(waiter).except !== undefined) {
+      if (bootKeepsServices(waiter, this.options.drivers.get(device.spec.platform))) {
         await this.options.decisions.run(() => capacityReservation.release());
         await this.countFailure(waiter, error);
         return;

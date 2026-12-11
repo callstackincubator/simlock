@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 
 /**
  * why: The version of the newline-delimited JSON protocol spoken by daemon clients. Derived from

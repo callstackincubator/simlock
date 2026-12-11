@@ -14,7 +14,7 @@ import {
 } from "./capacity/index.js";
 import { CleanupExecutor, type CleanupActionExecutor } from "./cleanup-executor.js";
 import type { ComponentInstaller } from "./component-installer.js";
-import type { Config } from "./config.js";
+import type { Config } from "./config/index.js";
 import type {
   CapacityReader,
   WarmKindForgetter,
@@ -32,8 +32,15 @@ import {
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
-import type { DeviceMode, Platform, TargetResolution, WaitingDemand } from "./domain.js";
-import type { DeviceRequest, Driver, DriverRejection, PrerequisiteCheck } from "./driver.js";
+import type {
+  DeviceMode,
+  Platform,
+  DeviceRequest,
+  Driver,
+  DriverRejection,
+  PrerequisiteCheck,
+} from "../driver-api/index.js";
+import type { TargetResolution, WaitingDemand } from "./domain/index.js";
 import { DriverCatalog, type ModelPreferences } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { type AcquisitionMaintenance, type LeaseMaintenance, NukeService } from "./nuke-service.js";
@@ -42,14 +49,14 @@ import { PhysicalEnrollment } from "./physical-enrollment.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
 import { ReclaimCoordinator } from "./reclaim-coordinator.js";
 import type { Registry, ReleasedLease } from "./registry.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import type { SerializedDecision } from "./domain/index.js";
 import { StartupConverger } from "./startup-converger.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/stable-error/index.js";
 import { readStartup, type StartupRead } from "./startup-read.js";
 import { BaselineService } from "./baselines.js";
 import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
 import { WarmPool } from "./warm-pool/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type CoreConfig = DoctorConfig &
   Pick<Config, "capacity" | "devices" | "diskPressure" | "health" | "idle">;
@@ -458,6 +465,23 @@ export function createCore(options: CoreOptions): Core {
     },
     quarantineRestore: { restore: (include) => quarantine.restore(include) },
     registry,
+    unsandboxedDeletion: {
+      // why: a failed shutdown or delete must not stop the daemon from starting; the next start finds the device unsandboxed again (ADR 0103 §3).
+      deleteUnsandboxed: async (device) => {
+        try {
+          const stopped = await deviceLifecycle.shutdown(device, "unsandboxed", "cleanup");
+          if (stopped !== undefined) {
+            await deviceLifecycle.destroy(stopped, "unsandboxed", "cleanup");
+          }
+        } catch (error: unknown) {
+          options.logger?.warn("Could not delete an unsandboxed device at start", {
+            deviceId: device.id,
+            error: stableError(error),
+            platform: device.spec.platform,
+          });
+        }
+      },
+    },
     spentDeviceDeletion: {
       // why: A failed delete must not stop the daemon from starting: the device stays `shutdown`
       // and ungrantable, and the next start (or the idle delete rule) tries again.

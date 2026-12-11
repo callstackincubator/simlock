@@ -5,8 +5,10 @@ import {
   type PassthroughCommand,
   type PassthroughContext,
   PassthroughRefusedError,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
+import { JailGrantError } from "./jail-grants.js";
+import { assertSandboxedSimctl } from "./sandbox-simctl.js";
 import { fillSimctlDevice } from "./simctl-device.js";
 
 /**
@@ -31,6 +33,9 @@ export const SHUTDOWN_ALL_TARGET = "all";
 
 export const REFUSED_RUNTIME_OPERATION = "delete";
 
+/** why: ADR 0103 §7: the verbs that read a file the client uploaded to its lease's folder. */
+const READS_LEASE_FOLDER = new Set(["install", "addmedia"]);
+
 const RECLAIM_INSTEAD =
   "Use `simlock release` (which deletes the device for you) or `simlock cleanup` instead.";
 
@@ -40,6 +45,7 @@ export async function passthroughCommand(
   args: readonly string[],
   context: PassthroughContext | undefined,
   scopedArgv: (args: readonly string[]) => string[],
+  sandbox?: { readonly grantFolder: (udid: string, folder: string) => Promise<void> },
 ): Promise<PassthroughCommand> {
   if (tool === "devicectl") return devicectlPassthrough(device, args, context);
   if (tool !== "simctl") {
@@ -62,6 +68,24 @@ export async function passthroughCommand(
   }
   assertProxyable(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
+  if (sandbox !== undefined) {
+    const [verb] = subcommand(scopedArgs);
+    assertSandboxedSimctl(subcommand(scopedArgs));
+    if (
+      verb !== undefined &&
+      READS_LEASE_FOLDER.has(verb) &&
+      device !== undefined &&
+      context?.leaseFolder !== undefined
+    ) {
+      await sandbox.grantFolder(device.deviceId, context.leaseFolder).catch((error: unknown) => {
+        if (!(error instanceof JailGrantError)) throw error;
+        throw new PassthroughRefusedError(
+          "simctl",
+          `Refusing \`simctl ${verb}\`: ${error.message}`,
+        );
+      });
+    }
+  }
   // why: No environment: simctl ignores every variable that could carry the device set.
   return await Promise.resolve({
     args: scopedArgv(scopedArgs),

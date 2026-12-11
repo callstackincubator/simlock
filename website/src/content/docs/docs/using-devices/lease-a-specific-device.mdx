@@ -119,6 +119,22 @@ The grant reports them beside the mode:
 - Below iOS 18.5 you get a `full` device with no `except`.
 - A warm device is booted again with your list before you get it, so the lease can take a little longer.
 
+To keep only the services a test uses, name the features with `--needs`:
+
+```sh
+simlock lease --platform ios --mode slim --needs push,contacts
+```
+
+The grant reports them beside the mode, on any device but a physical one:
+
+```json
+{ "device": { "mode": "slim", "needs": ["push", "contacts"] } }
+```
+
+- `--needs` takes one to 32 of the 27 feature names listed in [Slim iOS simulators](/simlock/docs/concepts/slim-simulators), none twice. Another name is a `BAD_REQUEST` that lists them.
+- It is allowed with any `--mode`, platform and `--physical`: a device that already runs the services is granted as it is.
+- A warm simulator is booted again only when the worker turns one of the services off.
+
 ## Pick the system image (Android)
 
 `--image-tag` picks the kind of system image, such as `google_apis_playstore` for Google Play or `default` for plain Android. Use a tag the catalog lists under images.
@@ -166,7 +182,7 @@ simlock lease --platform ios --device "iPhone 16" --os 26.2 --allow-download
 - **The worker's policy decides.** `downloads.policy` `never` downloads nothing, even with `--allow-download`. `always` downloads without the flag. The default, `on-request`, downloads only with the flag.
 - **Android licences.** An Android image downloads only when the operator set `downloads.acceptAndroidLicenses` to `true`.
 - **Impossible pairs**, such as an OS older than the model supports, fail at once and download nothing.
-- **Through a gateway**, `--allow-download` does nothing: only OS versions already installed on a worker count.
+- **Through a gateway**, `--allow-download` makes the gateway ask one worker to install the exact version first, when its `gateway.downloads.policy` allows it and you did not pass `--no-wait`; your lease then waits as `installing` and is routed once the install ends. Otherwise the request fails with `RUNTIME_MISSING` and a `reason`. See [Maintain workers](/simlock/docs/gateway/maintain-workers#install-runtimes-and-images-on-workers).
 
 ## Other kinds of lease
 
@@ -179,7 +195,7 @@ Every `simlock lease` flag: [CLI reference](/simlock/docs/reference/cli#simlock-
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `BAD_REQUEST` | 2 | Both `--device` and `--class`; a model name over 256 characters; an `--os` Simlock does not read; `--image-tag` on iOS; a bad `--except`. | Fix the option the message names. |
+| `BAD_REQUEST` | 2 | Both `--device` and `--class`; a model name over 256 characters; an `--os` Simlock does not read; `--image-tag` on iOS; a bad `--except` or `--needs`. | Fix the option the message names. |
 | `UNKNOWN_MODEL` | 12 | The worker does not know the model. The message says when a newer Xcode may add it. | Pick a model from `simlock catalog`. |
 | `RUNTIME_MISSING` | 12 | No installed OS or image matches `--os` or `--image-tag`, and nothing may download. | Install it, or pass `--allow-download` with an exact version. |
 | `MODE_UNAVAILABLE` | 12 | The worker serves only the other iOS mode (`ios.modes`). The details carry the `mode` you asked for and the modes it `served`; `simlock catalog` prints `Modes served`. A slim request below iOS 18.5 on a slim-only worker is refused this way too. | Ask for the mode it serves, or another worker. |
@@ -187,6 +203,6 @@ Every `simlock lease` flag: [CLI reference](/simlock/docs/reference/cli#simlock-
 | `DOWNLOAD_TIMEOUT` | 10 | The download did not finish within `downloads.timeoutMs`. | Run the lease again. |
 | `LICENSE_NOT_ACCEPTED` | 12 | The Android SDK licences are not accepted on the worker. | Ask the operator to set `downloads.acceptAndroidLicenses` to `true`. |
 | `INSUFFICIENT_DISK_SPACE` | 12 | The download does not fit on the worker's disk. | Ask the operator to [free disk space](/simlock/docs/worker/free-disk). |
-| `PROVISION_FAILED` | 1 | With `--except`, a warm device failed to boot with your list twice. | Run the lease again. |
+| `PROVISION_FAILED` | 1 | With `--except`, or `--needs` that the worker turns off, a warm device failed to boot with your list twice. | Run the lease again. |
 
 All errors: [Errors reference](/simlock/docs/reference/errors).

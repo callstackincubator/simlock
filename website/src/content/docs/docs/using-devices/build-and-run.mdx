@@ -51,7 +51,7 @@ simlock adb -s "$SERIAL" shell am start -n com.example.myapp/.MainActivity
   </TabItem>
 </Tabs>
 
-**Check:** `simlock simctl io "$UDID" screenshot home.png` (iOS) or `simlock adb -s "$SERIAL" exec-out screencap -p > home.png` (Android) shows your app. The `> home.png` form works on the worker's own machine only, for now. Through a gateway or a farm URL, use [the remote route to the file](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
+**Check:** `simlock simctl io "$UDID" screenshot - > home.png` (iOS) or `simlock adb exec-out screencap -p > home.png` (Android) saves a screenshot on your machine that shows your app, on the worker's own machine or through a gateway or a farm URL.
 
 `simlock simctl` and `simlock adb` take the same arguments as the real tools. Why they exist and what they refuse: [Run simctl or adb on a device](/simlock/docs/using-devices/run-commands).
 
@@ -124,5 +124,5 @@ When the device is on a worker you reach through a gateway or a farm URL, paths 
 | --- | --- | --- |
 | `xcodebuild` cannot find a destination with your UDID | The worker uses the `simlock` set, and Xcode looks only in its own. | Add `-DVTSimulatorSetLocation` (Xcode 27 or later), or build for `generic/platform=iOS Simulator` and install with `simlock simctl install`. |
 | Plain `adb` lists no device | `ANDROID_ADB_SERVER_PORT` is not set. | Export it from the grant's `environment`, or use `simlock adb`. |
-| `simlock simctl install` fails with a missing path through a gateway | The path is on your machine, not the worker. | Upload it with `simlock files put`. |
+| `simlock simctl install` fails with a missing path through a gateway | The path is on your machine, not the worker. | Upload it, a `.app` folder too, with `simlock files put`, then install it by name. |
 | The app vanished after you released the lease | Every lease starts on a new device. | Install it again on the next lease, or use a [prepared device](/simlock/docs/using-devices/lease-a-prepared-device). |

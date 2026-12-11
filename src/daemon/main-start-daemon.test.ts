@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Config, type DriverToolVersion, REDACTED_VALUE } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { type Config, REDACTED_VALUE } from "../core/config/index.js";
+import { type DriverToolVersion } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeHostInfo } from "../ports/host/index.js";
 import {
@@ -20,7 +22,7 @@ import {
   TaskSchedulerServiceManager,
 } from "../ports/service/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { productionServiceCheck } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { start, stopDaemons } from "./test-main.js";

@@ -25,6 +25,14 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 simlock simctl listapps 6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90
 ```
 
+To run a program inside the simulator, name one of its own programs, such as `defaults`, `launchctl`, `log` or `notifyutil`, without a path:
+
+```sh
+simlock simctl spawn 6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90 defaults read -g AppleLocale
+```
+
+The simulator runs the programs its iOS runtime ships. To run your own code, build it into an app, install it and start it with `simctl launch`.
+
   </TabItem>
   <TabItem label="Android">
 
@@ -94,26 +102,7 @@ simlock --gateway simctl --lease 3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a
 - The command gets no input unless you pass `--stdin`, which sends everything you pipe in (or type, up to Ctrl-D) once, up to 8,388,608 characters. Put it before the command's own arguments, next to `--lease`.
 - A command that names another device, such as `booted`, another UDID, or `adb -s` with another serial, `-e`, `-d` or `-t`, is refused.
 
-**Check:** the command prints the same output it would on the worker.
-
-<Aside type="caution" title="Binary output is corrupted">
-Through a gateway or a farm URL, `simlock adb` and `simlock simctl` corrupt binary stdout, so `simlock adb exec-out screencap -p > home.png` writes a broken PNG. Until this is fixed, get the file in one of these ways.
-
-**Android:** encode on the device and decode here.
-
-```sh
-simlock adb shell "screencap -p /sdcard/s.png && base64 /sdcard/s.png" | base64 -d > home.png
-```
-
-**iOS:** save the file on the worker, then download it with [`simlock files get`](/simlock/docs/using-devices/copy-files).
-
-```sh
-simlock simctl io "$UDID" screenshot home.png
-simlock files get home.png -o home.png
-```
-
-If you use `--gateway`, first set `SIMLOCK_URL` to the gateway's HTTP address and `SIMLOCK_TOKEN` to a token, because `simlock files get` reads them.
-</Aside>
+**Check:** the command prints the same output it would on the worker. Output arrives byte for byte on both streams, so `simlock adb exec-out screencap -p > home.png` saves a valid PNG on your machine.
 
 <Aside type="caution" title="Right after a worker restarts">
 For up to about a minute after a worker restarts, a command without `--lease` can fail with `No lease is held by <your id>`, even though your lease still stands. Do not request a new device on that message. Wait a minute and run it again, or pass `--lease <lease-id>`: then the command waits for the worker to finish starting.
@@ -129,6 +118,9 @@ These would break a device behind Simlock's back, or hit every agent at once. `s
 | simctl | `shutdown all` | Stops every agent's device. `shutdown <udid>` on your own device is allowed. |
 | simctl | `runtime delete` | Deletes an OS version other devices use. |
 | simctl | `--set` or `--profiles` before the subcommand | Simlock chooses where simulators live. |
+| simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
+| simctl, with `ios.sandbox.enabled` | `spawn -s`, `spawn --standalone` | They run a program outside the simulator's sandbox. |
+| simctl, with `ios.sandbox.enabled` | `io`, `keychain`, `diagnose`, `launch --stdout`, `launch --stderr`, `push` with a file, and any other verb or option not on the reviewed list | They read or write a file of the worker. `install` and `addmedia` stay: the simulator reads the files of your lease's folder inside its sandbox (see [Copy files](/simlock/docs/using-devices/copy-files#on-a-sandboxed-ios-worker)). Use the console's Screen tab or agent-device's screenshot instead of `io`. |
 | adb | `kill-server` | Disconnects every leased emulator. |
 | adb | `disconnect`, with or without an address | Drops other leases' emulators. (`adb shell echo disconnect` still runs.) |
 | adb | `emu kill`, `emu avd stop` | Stops a device Simlock thinks is running. |
@@ -160,7 +152,7 @@ Phones are not kept apart at all: every tool on the worker sees them.
 | `USAGE` with `Refusing …` | 2 | A command from the table above. | Run what the message suggests. |
 | A usage error about several leases | 2 | No `--lease`, and you hold more than one lease. | Pass `--lease <lease-id>`. |
 | `No lease is held by <your id>` | 2 | You hold no lease under this requester, or the worker restarted less than a minute ago. | Check `simlock status`; pass `--lease`, or wait and retry. |
-| A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file first. |
+| A `notice` on stderr naming `simlock files put` | the tool's | The command ran on the worker and named a path that exists only on your machine. | Upload the file or folder first. |
 | `BAD_REQUEST` | 2 | `--stdin` input over 8,388,608 characters. | Upload the input as a file. |
 | The plain tool lists no device | — | It is not pointed at Simlock's devices. | Use `simlock simctl` / `simlock adb`, or the lease's environment. |
 

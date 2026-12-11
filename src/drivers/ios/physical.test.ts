@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, describe, it } from "vitest";
-import type { PhysicalDriverDevice, PhysicalInspection, DeviceSpec } from "../../core/index.js";
+import type {
+  PhysicalDriverDevice,
+  PhysicalInspection,
+  DeviceSpec,
+} from "../../driver-api/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { IosSimctlDriver } from "./index.js";
 import {

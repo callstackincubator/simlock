@@ -1,5 +1,5 @@
 import type { ProcessOutcome } from "./boot-courtesies.js";
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
@@ -7,7 +7,7 @@ import { deleteLateSimulator, runCommand, type LateAnswer } from "./command-run.
 import type { SeedTurns } from "./seed-turns.js";
 import { parseCatalog, type SimctlCatalog } from "./simctl-parse.js";
 import { parseRuntimeImages, type RuntimeImage } from "./runtime-images.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 interface SimctlOptions {
   readonly clock: Clock;
@@ -153,8 +153,9 @@ export class Simctl {
     timeoutMs: number,
     set?: string,
     late?: LateAnswer,
+    env?: NodeJS.ProcessEnv,
   ): Promise<ProcessOutcome> {
-    return this.invokeXcrun(this.scopedArgv(args, set), timeoutMs, late);
+    return this.invokeXcrun(this.scopedArgv(args, set), timeoutMs, late, env);
   }
 
   /**
@@ -173,8 +174,9 @@ export class Simctl {
     argv: readonly string[],
     timeoutMs: number,
     late?: LateAnswer,
+    env?: NodeJS.ProcessEnv,
   ): Promise<ProcessOutcome> {
-    return await runCommand(this.#processRunner, this.#clock, "xcrun", argv, timeoutMs, late);
+    return await runCommand(this.#processRunner, this.#clock, "xcrun", argv, timeoutMs, late, env);
   }
 
   assertSuccessful(args: readonly string[], result: ProcessResult): void {

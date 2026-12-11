@@ -16,16 +16,16 @@ An event is a surface with its own steps: the `add-event` skill.
 
 ## 1. Name what changes
 
-| Surface                                       | Changes in                                                                   | Module steps                                             |
-| --------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------- |
-| A daemon operation, its schema, an error code | `src/contract/`                                                              | "Adding an operation" in `src/contract/AGENTS.md`        |
-| A CLI command, flag, output or exit code      | `src/cli/`                                                                   | `src/cli/AGENTS.md`                                      |
-| A configuration key or default                | `src/core/config.ts` and its parts; a driver's or a module's definition file | `src/driver-registry/AGENTS.md`, `src/modules/AGENTS.md` |
-| An HTTP route, body or error code             | a `declareRoute` call in `src/http/`                                         | `src/http/AGENTS.md`                                     |
-| An MCP tool                                   | `src/mcp/`                                                                   | `src/mcp/AGENTS.md`                                      |
-| A client export                               | `src/client/index.ts`, `src/admin/index.ts`                                  | `src/simlock-client/AGENTS.md`                           |
-| A console screen                              | `ui/`                                                                        | "Adding a page" in `ui/AGENTS.md`                        |
-| The `@simlock/e2e` provider's options         | `packages/e2e/src/index.ts`                                                  | `packages/e2e/README.md`                                 |
+| Surface                                       | Changes in                                                                 | Module steps                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------- |
+| A daemon operation, its schema, an error code | `src/contract/`                                                            | "Adding an operation" in `src/contract/AGENTS.md`        |
+| A CLI command, flag, output or exit code      | `src/cli/`                                                                 | `src/cli/AGENTS.md`                                      |
+| A configuration key or default                | `src/core/config/` and its parts; a driver's or a module's definition file | `src/driver-registry/AGENTS.md`, `src/modules/AGENTS.md` |
+| An HTTP route, body or error code             | a `declareRoute` call in `src/http/`                                       | `src/http/AGENTS.md`                                     |
+| An MCP tool                                   | `src/mcp/`                                                                 | `src/mcp/AGENTS.md`                                      |
+| A client export                               | `src/client/index.ts`, `src/admin/index.ts`                                | `src/simlock-client/AGENTS.md`                           |
+| A console screen                              | `ui/`                                                                      | "Adding a page" in `ui/AGENTS.md`                        |
+| The `@simlock/e2e` provider's options         | `packages/e2e/src/index.ts`                                                | `packages/e2e/README.md`                                 |
 
 The header of `.agents/scripts/docs-surface-check.mjs` lists the exact
 files the push hook counts as surface. A change that passes through
@@ -67,7 +67,7 @@ reason holds.
 ## 4. Keep the wire protocol in step
 
 A change to a contract shape (a schema, a contract type, a validator)
-bumps `PROTOCOL_VERSION_RANGE` in `src/contract/protocol.ts` by one in the
+bumps `PROTOCOL_VERSION_RANGE` in `src/contract/protocol/protocol.ts` by one in the
 same PR. A contract edit that changes no wire shape carries the trailer
 `Protocol-bump: none (<reason>)` instead. `src/contract/AGENTS.md`,
 "Protocol version", says what counts.

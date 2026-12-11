@@ -3,13 +3,13 @@ import { join } from "node:path";
 import {
   BootTimeoutError,
   DriverCrashError,
-  type DeviceSpec,
   type DriverDevice,
-} from "../../core/index.js";
+  type DeviceSpec,
+} from "../../driver-api/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { AdbRegistrar } from "./adb-registrar.js";
 import { deviceIdOf, type AdbTools } from "./adb-tools.js";
 import { GRPC_PORT_OFFSET } from "./console-ports.js";

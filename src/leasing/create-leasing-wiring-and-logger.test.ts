@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { DriverCrashError } from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
-import { createLeasing, NoCapacityError, LeaseHealthMonitor } from "./index.js";
+import { createLeasing, LeaseHealthMonitor } from "./index.js";
+import { NoCapacityError } from "./errors/index.js";
 import { request, config, createHarness, seedReady, flush } from "./test-create-leasing.js";
 
 describe("createLeasing logger wiring", () => {

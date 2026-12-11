@@ -3,18 +3,20 @@ import {
   type DriverCatalogEntry,
   type DriverDevice,
   type ExactDeviceRequest,
-  OWNED_ROOT_MARKER_FILE,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  ScriptedProcessRunner,
   type ProcessHandle,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
-  type ScriptedProcessExpectation,
 } from "../../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../ports/process/testing.js";
 import { recorded } from "../test-recordings.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";

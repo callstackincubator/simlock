@@ -1,5 +1,5 @@
 import type { SystemStats } from "../../ports/stats/index.js";
-import type { Validator } from "../validation.js";
+import type { Validator } from "../../shared/validation/index.js";
 
 export type CapacityPlatform = "ios" | "android";
 

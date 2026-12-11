@@ -3,11 +3,11 @@ import { FakeClock, type TimerHandle } from "../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { ComponentInstaller, type ComponentInstallRequest } from "./component-installer.js";
-import { DiskSpaceGuard } from "./driver.js";
+import { DiskSpaceGuard } from "../driver-api/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import { FakeDriver } from "./fake-driver.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export const gibibyte = 1024 ** 3;
 export const timeoutMs = 60_000;

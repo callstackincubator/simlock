@@ -36,19 +36,15 @@
 import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
-import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
+import { createUsageReader, type UsageReader } from "../core/usage/index.js";
+import { redactConfig } from "../core/config/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import {
-  consoleUrlField,
-  inboxItems,
-  isSimlockError,
-  EVENTS_PAGE_DEFAULT,
-  OPERATIONS,
-  readsEveryLease,
-  requestedDevice,
-  type OperationName,
-  withoutQuarantineMessages,
-} from "../contract/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
+import { inboxItems } from "../contract/inbox/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
+import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,
   identityGet,
@@ -58,7 +54,7 @@ import {
   usageAnswer,
   type DispatchSession,
   type ErasedHandler,
-} from "../daemon/dispatch.js";
+} from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
@@ -782,8 +778,8 @@ export class GatewayDispatcher {
       // relays an image tag unread.
       requestedDevice(input),
       {
-        // why: `input.allowDownload` stays accepted and is not passed on: only installed runtimes
-        // count through a gateway (ADR 0009 §3).
+        // why: the gateway reads `allowDownload` for its own download policy (ADR 0115) and never forwards it: every dispatch to a worker says `false` (ADR 0009 §3).
+        ...(input.allowDownload === undefined ? {} : { allowDownload: input.allowDownload }),
         // why: ADR 0074 §1: the admission command reads the request as the caller sent it, without what is not the device's ask.
         admissionRequest: withoutCallerIdentity(input),
         ...(input.metadata === undefined ? {} : { admissionMetadata: input.metadata }),
@@ -904,6 +900,7 @@ export class GatewayDispatcher {
         args: input.args,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.stdinFile === undefined ? {} : { stdinFile: input.stdinFile }),
+        ...(input.output === undefined ? {} : { output: input.output }),
       },
       session,
     );

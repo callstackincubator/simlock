@@ -1,5 +1,4 @@
-import { findCatalogModel } from "../../core/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
+import { findCatalogModel } from "../../contract/catalog/index.js";
 import type { Identity } from "../../auth/index.js";
 import { failure, refusal, type FrontReply } from "../shared/replies.js";
 import { validDeviceKey } from "../shared/release-scope.js";
@@ -137,7 +136,14 @@ function checkTypes(unit: Unit): void {
 function ruleLeaseKeys(check: Check, unit: Unit): void {
   if (isFlat(unit)) return;
   for (const place of places(unit)) {
-    for (const key of ["osVersion", "imageTag", "deviceBaseline", "deviceMode", "deviceExcept"]) {
+    for (const key of [
+      "osVersion",
+      "imageTag",
+      "deviceBaseline",
+      "deviceMode",
+      "deviceExcept",
+      "deviceNeeds",
+    ]) {
       if (!(key in place)) continue;
       delete place[key];
       check.changed = true;
@@ -183,7 +189,7 @@ async function namesLeasedModel(check: Check, leased: TokenDevice, name: string)
     const { platforms } = await check.context.dispatch(
       "catalog.get",
       { platform: leased.platform },
-      buildHttpSession(check.identity),
+      check.context.sessionOf(check.identity),
     );
     const entry = platforms.find((candidate) => candidate.platform === leased.platform);
     const listed = entry === undefined ? undefined : findCatalogModel(entry, name);

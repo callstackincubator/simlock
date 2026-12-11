@@ -120,7 +120,7 @@ The body takes the same choices as `simlock lease` ([Lease a specific model or O
 | --- | --- |
 | `platform` | `ios` or `android`. Required. |
 | `device` or `class` | A model, or a kind of device. Not both. |
-| `os`, `mode`, `except`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), Android image tag. |
+| `os`, `mode`, `except`, `needs`, `imageTag` | OS version or range, `slim` or `full`, slim categories to keep (a list), slim features to keep running (a list), Android image tag. |
 | `baseline` | A saved baseline to copy ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). |
 | `physical` | `true` for an enrolled phone. |
 | `ttlMs`, `timeoutMs`, `noWait`, `allowDownload` | Lease time, queue wait, fail instead of waiting, allow a download. |
@@ -154,7 +154,14 @@ data: {"exitCode":0}
 - **Leave the device out.** Simlock adds it: the UDID for `simctl` (where the subcommand takes one), `-s <serial>` for `adb`, `--device <UDID>` for `devicectl`. Naming the lease's own device is accepted, except on a physical Android phone, which refuses any option before the subcommand.
 - **Paths are on the worker.** The command runs in the lease's folder, so a relative path names a file you uploaded: `{"tool":"adb","args":["push","fixture.bin","/data/local/tmp/fixture.bin"]}`. See [Copy files to and from a device](/simlock/docs/using-devices/copy-files). [agent-device](/simlock/docs/using-devices/agent-device) uploads apps for you.
 - **Input.** `stdin` in the body is sent once, at most 8,388,608 characters. Or name a stored file in `stdinFile`: the command reads its bytes, up to 2 GiB, then sees end of input. Through a gateway, the file must be on the lease's worker. There is no terminal: interactive commands, such as a bare `adb shell`, are refused.
-- **Output is text**, decoded as UTF-8. Binary output, such as a screenshot on stdout, is corrupted: write it to a file and download it.
+- **Text by default.** Chunks are decoded as UTF-8, so a byte that is not valid UTF-8 comes back as U+FFFD. For binary output, such as a screenshot on stdout, add `"output": "bytes"` to the body. Each `output` event then carries the chunk as base64, with `"encoding": "base64"`, and decodes to the bytes the command wrote:
+
+  ```text
+  event: output
+  data: {"chunk":"iVBORw0KGgo=","stream":"stdout","encoding":"base64"}
+  ```
+
+  `"output": "text"` or no `output` gives text and no `encoding`; any other value is refused with `400 BAD_REQUEST`.
 - **Time limit.** A command that runs over 10 minutes is stopped, and the stream ends with an `error` event `EXEC_TIMEOUT`. Disconnecting does not stop the command.
 - **Environment.** The command gets `PATH`, `HOME`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `LANG`, every `LC_*`, `TERM`, `DEVELOPER_DIR`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `ANDROID_USER_HOME`, `ANDROID_AVD_HOME`, `ANDROID_PREFS_ROOT`, `ANDROID_SDK_HOME` and `JAVA_HOME`, plus what it needs to reach the device. Other variables of the daemon are not passed, but that does not make them secret: the command runs as the same user.
 - **Refused before anything runs**, with `422 PASSTHROUGH_REFUSED`: a command that names another device (`booted`, another UDID, `adb -s emulator-5556`, `-e`, `-d`, `-t`), every command `simlock simctl` and `simlock adb` refuse ([the list](/simlock/docs/using-devices/run-commands#commands-simlock-refuses)), `simctl` on an Android lease, and `adb` on an iOS one.
@@ -205,8 +212,8 @@ Add an `Idempotency-Key` header (1 to 200 characters) to `POST /v1/lease-request
 Send the same calls to the gateway, with a token made on the gateway. The gateway picks a worker. How it picks: [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).
 
 - **A lease id from a gateway names its worker**, such as `3f81a2c4-9b7d-4e21-8a55-1c0e6f2d7b93.lse_9f2c6a1d`. Pass it back exactly as you got it. The lease also carries `worker`, with the worker's id and label, and `GET /v1/leases` adds `workerLeaseId`, the id its worker knows it by.
-- **`allowDownload` downloads nothing.** Only OS versions already installed on a worker count.
-- **A request no worker can serve fails at once**, with or without `noWait`.
+- **`allowDownload` may make the gateway install first.** When the gateway's `gateway.downloads.policy` allows the exact version and the request has no `noWait`, the gateway asks one worker to install it, and the waiting request reports the stage `installing`. Otherwise only OS versions already installed on a worker count, and the request fails with `RUNTIME_MISSING`.
+- **A request no worker can serve fails at once**, with or without `noWait`, unless the gateway installs the missing runtime first (above).
 - **When the lease's worker is not connected**, calls for it answer `503 WORKER_UNREACHABLE`. The lease is still yours until it expires: retry.
 
 ## Build your own tunnel client
@@ -256,6 +263,7 @@ Errors come back as JSON with an HTTP status:
 | `403` | `FORBIDDEN` | The lease or request belongs to another token, or the route needs an operator token. | Use your own lease. |
 | `404` | `UNKNOWN_LEASE` | The lease has ended or never existed. | Request a new one. |
 | `404` | `UNKNOWN_FILE` | A `stdinFile` that names no file. | Upload it first. |
+| `409` | `NOT_A_FILE` | A `stdinFile` that names a folder. | Name a file. |
 | `409` | `REQUESTER_ALREADY_LEASED` | The token holds or waits for as many leases as it may (with a per-platform limit: on that platform). | Release or cancel it first. |
 | `409` | `REQUEST_NOT_CANCELLABLE` | Cancelling a request Simlock already started on. | Release the lease instead. |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | A body without `Content-Type: application/json`. | Add the header. |

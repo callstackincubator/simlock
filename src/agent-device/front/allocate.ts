@@ -1,8 +1,7 @@
 import type { z } from "zod";
 
-import { RUN_ID_PATTERN, type OPERATIONS } from "../../contract/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError } from "../../http/errors.js";
+import { RUN_ID_PATTERN } from "../../contract/index.js";
+import { type OPERATIONS } from "../../contract/operations/index.js";
 import type { Identity } from "../../auth/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import {
@@ -130,6 +129,7 @@ function stringFields(fields: ReturnType<typeof leaseCallFields>) {
     ...(typeof fields.osVersion === "string" ? { osVersion: fields.osVersion } : {}),
     ...(present(fields.deviceMode) ? { mode: fields.deviceMode as "slim" | "full" } : {}),
     ...(present(fields.deviceExcept) ? { except: fields.deviceExcept as readonly string[] } : {}),
+    ...(present(fields.deviceNeeds) ? { needs: fields.deviceNeeds as readonly string[] } : {}),
   };
 }
 
@@ -187,7 +187,7 @@ async function stillWaiting(
   const gone = new Promise<false>((resolve) => {
     signal.addEventListener("abort", () => resolve(false), { once: true });
   });
-  const ready = context.dispatch("lease.list", {}, buildHttpSession(identity)).then(
+  const ready = context.dispatch("lease.list", {}, context.sessionOf(identity)).then(
     () => true,
     () => true,
   );
@@ -223,7 +223,7 @@ async function requestLease(
   let settled = false;
   let cancelling = false;
   let wakeCancel: (() => void) | undefined;
-  const session = buildHttpSession(identity);
+  const session = context.sessionOf(identity);
   const cancelUntilGone = async (): Promise<void> => {
     const until = context.clock.now() + QUEUE_WAIT_MS;
     while (!settled && context.clock.now() < until) {
@@ -258,7 +258,7 @@ async function requestLease(
     const grant = await context.dispatch(
       "lease.request",
       leaseInput(context, plan),
-      buildHttpSession(identity, {
+      context.sessionOf(identity, {
         onRequestAdmitted: () => {
           admitted = true;
           if (aborted) startCancel();
@@ -267,7 +267,7 @@ async function requestLease(
     );
     return { grant, kind: "granted" };
   } catch (error: unknown) {
-    const mapped = mapError(error);
+    const mapped = context.readError(error);
     return {
       kind: "failed",
       reply:
@@ -302,6 +302,7 @@ export function forwardedBody(
     deviceExcept: _deviceExcept,
     deviceKey: _deviceKey,
     deviceMode: _deviceMode,
+    deviceNeeds: _deviceNeeds,
     imageTag: _imageTag,
     osVersion: _osVersion,
     physical: _physical,

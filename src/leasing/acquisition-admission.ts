@@ -1,12 +1,9 @@
-import { leaseEndedError } from "../contract/index.js";
-import { type DeviceRequest } from "../core/index.js";
+import { leaseEndedError } from "../contract/errors/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
-import {
-  LeaseIdTakenError,
-  type LeaseRequestOptions,
-  requesterLimitDecision,
-} from "./wait-queue.js";
+import { type LeaseRequestOptions, requesterLimitDecision } from "./wait-queue.js";
+import { LeaseIdTakenError } from "./errors/index.js";
 
 export type AcquisitionAdmissionOptions = Pick<
   LeaseAcquisitionCoordinatorOptions,

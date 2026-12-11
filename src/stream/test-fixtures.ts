@@ -1,12 +1,11 @@
+import { type DeviceRecord, type Platform } from "../driver-api/index.js";
 import {
-  type DeviceRecord,
   encodeScreenFrame,
   encodeScreenMeta,
-  type Platform,
   type ScreenFeed,
   type ScreenMeta,
   SCREEN_FRAME_TAG,
-} from "../core/index.js";
+} from "../driver-api/io/screen/index.js";
 import type { StreamRegistry } from "./worker-link.js";
 
 export interface TestDevice {

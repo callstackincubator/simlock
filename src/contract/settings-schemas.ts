@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { CONSOLE_URL_MAX_LENGTH } from "./console-url.js";
+import { CONSOLE_URL_MAX_LENGTH } from "./grammar/index.js";
 
 export const SETTINGS_ROWS_MAX = 1000;
 export const SETTINGS_FILE_PROBLEM_MAX = 2000;

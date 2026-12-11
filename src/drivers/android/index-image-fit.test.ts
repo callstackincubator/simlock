@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { FakeClock, SystemClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../../ports/filesystem/index.js";
-import { NodeProcessRunner, type ScriptedProcessExpectation } from "../../ports/process/index.js";
+import { NodeProcessRunner } from "../../ports/process/index.js";
+import { type ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { NodeProcessSupervisor } from "../../ports/supervision/index.js";
-import { NodeTcpProbe } from "../../ports/net/index.js";
+import { NodeTcpProbe } from "../../ports/tcp/index.js";
 import {
   AndroidDriver,
   type AndroidDriverDiagnostic,
@@ -71,7 +72,7 @@ live(
       database: await memoryAndroidSourceDatabase(),
       driverConfig: {},
       env: process.env,
-      filesystem: new NodeFilesystem(),
+      filesystem: new NodeFilesystem({ processRunner: new NodeProcessRunner() }),
       homeDirectory: process.env.HOME ?? home,
       hostAbi: "arm64-v8a",
       instanceId: `live-${process.pid}`,

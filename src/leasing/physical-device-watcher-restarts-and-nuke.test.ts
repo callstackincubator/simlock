@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type PhysicalDevice } from "../core/index.js";
+import { type PhysicalDevice } from "../driver-api/index.js";
 import {
   type Harness,
   absentHarness,

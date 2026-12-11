@@ -37,7 +37,7 @@ import {
   type UplinkListenerFactory,
   type UplinkTransportConnection,
 } from "../link/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 /** why: a ping that finds no pong since the previous one terminates the link, so a gateway that
  * vanished without closing is noticed within two of these. */

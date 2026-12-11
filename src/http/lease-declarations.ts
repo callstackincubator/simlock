@@ -6,12 +6,8 @@ import {
   baselineNameSchema,
   imageTagSchema,
   exceptCategoriesSchema,
-  EXEC_STDIN_MAX_LENGTH,
-  LEASE_FILE_NAME_PATTERN,
-  INPUT_ORIENTATIONS,
   leaseIdSchema,
   leaseRequestFields,
-  OPERATIONS,
   refuseBadLabel,
   refuseBadRunId,
   refuseModelWithClass,
@@ -19,6 +15,13 @@ import {
   waitingRequestSchema,
   WARM_POOL_NAME_MAX,
 } from "../contract/index.js";
+import { INPUT_ORIENTATIONS } from "../contract/grammar/index.js";
+import { slimFeatureNameSchema } from "../contract/slim-features/index.js";
+import {
+  EXEC_STDIN_MAX_LENGTH,
+  LEASE_FILE_NAME_PATTERN,
+  OPERATIONS,
+} from "../contract/operations/index.js";
 import { declareRoute, firstValue, sseMessage } from "./routes.js";
 
 const leaseParamsSchema = z.object({ id: z.string() });
@@ -35,6 +38,7 @@ const leasePayloadSchema = z.object({
   imageTag: z.string().optional(),
   mode: z.enum(["slim", "full"]).optional(),
   except: exceptCategoriesSchema.optional(),
+  needs: z.array(slimFeatureNameSchema).max(32).optional(),
   os: z.string(),
   platform: z.string(),
   requestId: z.string().optional(),
@@ -156,7 +160,7 @@ export const leaseHandoverRoute = declareRoute({
   errors: { 403: ["FORBIDDEN"], 404: ["UNKNOWN_LEASE"] },
 });
 
-// why: `stdin` and `requesterId` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
+// why: `stdin`, `requesterId` and `output` also accept `null` and normalize it to omitted: the documented example sends them as `null`.
 const execBodySchema = z
   .object({
     tool: z.string().min(1),
@@ -172,13 +176,21 @@ const execBodySchema = z
       .nullish()
       .transform((value) => value ?? undefined),
     requesterId: requesterIdSchema.nullish().transform((value) => value ?? undefined),
+    output: z
+      .enum(["text", "bytes"])
+      .nullish()
+      .transform((value) => value ?? undefined),
   })
   .strict();
 
 const execMessageSchema = sseMessage({
   error: z.object({ error: z.object({ code: z.string(), message: z.string() }) }),
   exit: z.object({ exitCode: z.number() }),
-  output: z.object({ chunk: z.string(), stream: z.enum(["stdout", "stderr"]) }),
+  output: z.object({
+    chunk: z.string(),
+    stream: z.enum(["stdout", "stderr"]),
+    encoding: z.literal("base64").optional(),
+  }),
 });
 
 export const leaseExecRoute = declareRoute({
@@ -188,11 +200,12 @@ export const leaseExecRoute = declareRoute({
   summary: "Run a tool against the lease's device",
   role: "agent",
   notes:
-    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error.",
+    "Answers a stream of messages: output, then exit or error. A failure before the command starts is a plain JSON error. With `output` set to `bytes`, each output message carries the chunk as base64 and `encoding` is `base64`; otherwise the chunk is UTF-8 text and there is no `encoding`.",
   request: { params: leaseParamsSchema, json: execBodySchema },
   stream: execMessageSchema,
   errors: {
     404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FILE"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE"],
     504: ["EXEC_TIMEOUT"],
   },
@@ -243,6 +256,8 @@ export const leaseRequestBodySchema = z
     metadata: z.record(z.string(), z.string()).optional(),
     // why: a coarse bound only; `lease.request`'s own check words the refusal (count, characters, repeats), as for the CLI and MCP.
     except: z.array(z.string().max(64)).max(64).optional(),
+    // why: a coarse bound only, as `except`'s; `lease.request`'s own check words the refusal (count, names, repeats).
+    needs: z.array(z.string().max(64)).max(64).optional(),
     noWait: z.boolean().optional(),
     // why: forwarded, not dropped: the dispatcher's `lease.request` handler alone decides whether this token may set it.
     owner: z.string().min(1).optional(),
@@ -417,7 +432,11 @@ export const leaseReleaseRoute = declareRoute({
 
 const leaseFileParamsSchema = z.object({ id: z.string(), name: z.string() });
 
-const leaseFileSchema = z.object({ name: z.string(), size: z.number().int() });
+const leaseFileSchema = z.object({
+  name: z.string(),
+  size: z.number().int(),
+  kind: z.enum(["file", "folder"]),
+});
 
 export const leaseFilePutRoute = declareRoute({
   method: "put",
@@ -440,6 +459,86 @@ export const leaseFilePutRoute = declareRoute({
   },
 });
 
+export const leaseFolderPutRoute = declareRoute({
+  method: "put",
+  path: "/v1/leases/{id}/files/{name}/folder",
+  tag: "Leases",
+  summary: "Upload a folder to the lease's folder",
+  role: "agent",
+  notes:
+    "The body is a tar of what is in the folder, with no top folder; it is unpacked as it arrives and appears under the name only when every entry was accepted.",
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leaseFileSchema,
+  status: 201,
+  errors: {
+    404: ["UNKNOWN_LEASE"],
+    408: ["UPLOAD_STALLED"],
+    409: ["FILE_BUSY"],
+    413: ["FILE_TOO_LARGE", "LEASE_FILES_FULL"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
+const leasePushReplySchema = z.object({ name: z.string(), app: z.string(), to: z.string() });
+
+export const leaseFilePushRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/files/{name}/push",
+  tag: "Leases",
+  summary: "Copy a stored file or folder into an app's data container",
+  role: "agent",
+  notes:
+    'The body is JSON, at most 16 KiB: `{ "app": "<app id>", "to": "<path in the container>" }`. `to` is relative to the app\'s data container, `.` for the container itself; a folder\'s contents go into `to`, a file goes into `to` under its name, and a file already there is replaced. Works on an iOS simulator, an Android emulator and an Android phone with a debuggable app. Answers after 300 s at most; stop the app before a push.',
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leasePushReplySchema,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE", "UNKNOWN_APP"],
+    409: ["APP_FILES_UNSUPPORTED"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    502: ["APP_FILES_FAILED"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
+export const leaseFilePullRoute = declareRoute({
+  method: "post",
+  path: "/v1/leases/{id}/files/{name}/pull",
+  tag: "Leases",
+  summary: "Copy a file or folder of an app's data container into the lease's folder",
+  role: "agent",
+  notes:
+    'The body is JSON, at most 16 KiB: `{ "app": "<app id>", "from": "<path in the container>" }`. `from` is relative to the app\'s data container. It is stored under `{name}`, replacing what holds that name, and answers like an upload. A link that leads out of the container is left out. Works on an iOS simulator, an Android emulator and an Android phone with a debuggable app. Answers after 300 s at most.',
+  request: { params: leaseFileParamsSchema, octetBody: true },
+  reply: leaseFileSchema,
+  status: 201,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE", "UNKNOWN_APP"],
+    409: ["APP_FILES_UNSUPPORTED", "FILE_BUSY"],
+    413: ["FILE_TOO_LARGE", "LEASE_FILES_FULL"],
+    422: ["INSUFFICIENT_DISK_SPACE"],
+    502: ["APP_FILES_FAILED"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
+export const leaseFolderGetRoute = declareRoute({
+  method: "get",
+  path: "/v1/leases/{id}/files/{name}/folder",
+  tag: "Leases",
+  summary: "Download a folder from the lease's folder",
+  role: "agent",
+  notes:
+    "Answers a tar of what is in the folder, with no top folder and no length, streamed as it is read. A link that leads out of the folder, and anything that is no file, folder or link, is left out.",
+  request: { params: leaseFileParamsSchema },
+  binaryReply: true,
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FOLDER"],
+    503: ["WORKER_UNREACHABLE"],
+  },
+});
+
 export const leaseFileGetRoute = declareRoute({
   method: "get",
   path: "/v1/leases/{id}/files/{name}",
@@ -451,7 +550,11 @@ export const leaseFileGetRoute = declareRoute({
   request: { params: leaseFileParamsSchema },
   binaryReply: true,
   alsoStatus: 206,
-  errors: { 404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"], 503: ["WORKER_UNREACHABLE"] },
+  errors: {
+    404: ["UNKNOWN_LEASE", "UNKNOWN_FILE"],
+    409: ["NOT_A_FILE"],
+    503: ["WORKER_UNREACHABLE"],
+  },
 });
 
 export const leaseFileDeleteRoute = declareRoute({
@@ -489,6 +592,10 @@ export const LEASE_ROUTES = [
   leaseExecRoute,
   leaseRotateRoute,
   leaseFilePutRoute,
+  leaseFolderGetRoute,
+  leaseFolderPutRoute,
+  leaseFilePushRoute,
+  leaseFilePullRoute,
   leaseFileGetRoute,
   leaseFileDeleteRoute,
   leaseFileListRoute,

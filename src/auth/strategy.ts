@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import type { OPERATIONS } from "../contract/index.js";
+import type { AuthStrategyConfig } from "./config/index.js";
+import type { OPERATIONS } from "../contract/operations/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { KeySetFetcher } from "../ports/keys/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -44,11 +45,7 @@ export interface AuthDeps {
 
 export interface AuthStrategyDefinition {
   readonly name: string;
-  readonly config?: {
-    readonly key: string;
-    readonly schema: z.ZodType;
-    readonly defaults: unknown;
-  };
+  readonly config?: AuthStrategyConfig;
   enabled(config: AuthConfig): boolean;
   create(deps: AuthDeps): AuthStrategy;
 }

@@ -1,5 +1,5 @@
 import type { SystemStats } from "../../../ports/stats/index.js";
-import type { Validator } from "../../validation.js";
+import type { Validator } from "../../../shared/validation/index.js";
 import type { CapacityStrategy, CapacityStrategyDefinition } from "../strategy.js";
 import { fixedStrategy } from "./fixed/index.js";
 import { resourceStrategy } from "./resource/index.js";

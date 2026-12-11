@@ -3,7 +3,7 @@ import {
   type DriverComponent,
   DriverCrashError,
   type InstalledComponent,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import { isRecord, type Runtime } from "./simctl-parse.js";
 import { LATEST_COMPONENT } from "./runtime-versions.js";
 

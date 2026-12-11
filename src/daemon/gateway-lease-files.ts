@@ -1,6 +1,6 @@
 import type { Identity } from "../auth/index.js";
 import { withCallersLeaseId } from "./callers-lease-id.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { MAX_FILE_BYTES } from "../lease-files/index.js";
 import type { HttpLeaseFiles } from "../http/app.js";
 
@@ -26,15 +26,15 @@ const UPLOAD_SILENCE_MS = 330_000;
 /** why: a gateway holds no file; it relays each file request to the worker that holds the lease, through the worker's `files` target (ADR 0067 §2). */
 export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): HttpLeaseFiles {
   return {
-    handle: async (request, identity: Identity, lease, name) => {
+    handle: async (request, identity: Identity, lease, name, action = "file") => {
       const declared = request.headers.get("content-length");
       if (name !== undefined && declared !== null && Number(declared) > MAX_FILE_BYTES) {
-        throw tooLarge(name);
+        throw tooLarge(name, action);
       }
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
       const relayed = await options.relay(lease.workerId ?? "", {
         leaseId: workerLeaseId,
-        request: workerRequest(request, workerLeaseId, name),
+        request: workerRequest(request, workerLeaseId, name, action),
         target: "files",
         tenant: `${options.requesterPrefix}${identity.principal}`,
         ...(request.method === "PUT" && name !== undefined
@@ -47,15 +47,24 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
 }
 
 // why: thrown, not answered, so the HTTP layer writes the 413 through `errorResponse` and its `request` line names the code.
-function tooLarge(name: string): DispatchError {
-  return new DispatchError("FILE_TOO_LARGE", `File ${name} is over the 2 GiB limit for one file`, {
-    name,
-  });
+function tooLarge(name: string, action: "file" | "folder" | "push" | "pull"): DispatchError {
+  return new DispatchError(
+    "FILE_TOO_LARGE",
+    action === "folder"
+      ? `Folder ${name} is over the 2 GiB limit for one folder`
+      : `File ${name} is over the 2 GiB limit for one file`,
+    { name },
+  );
 }
 
-function workerRequest(request: Request, workerLeaseId: string, name: string | undefined): Request {
+function workerRequest(
+  request: Request,
+  workerLeaseId: string,
+  name: string | undefined,
+  action: "file" | "folder" | "push" | "pull",
+): Request {
   const path = `/files/leases/${encodeURIComponent(workerLeaseId)}${
-    name === undefined ? "" : `/${encodeURIComponent(name)}`
+    name === undefined ? "" : `/${encodeURIComponent(name)}${action === "file" ? "" : `/${action}`}`
   }`;
   return new Request(`http://simlock-worker${path}`, {
     headers: request.headers,

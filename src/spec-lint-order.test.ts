@@ -32,8 +32,8 @@ const PAIR =
 describe("spec-lint.mjs on the order of a feature's tasks", () => {
   it.each([
     ["names only a file the other does not", "- `src/http/app.ts`", "- #100", [EDGE]],
-    ["shares a file", "- `src/core/config.ts`, `loadConfig`", "- #100", []],
-    ["names a file under a folder the other names", "- `core/config.ts`", "- #100", []],
+    ["shares a file", "- `src/core/config/config.ts`, `loadConfig`", "- #100", []],
+    ["names a file under a folder the other names", "- `core/config/config.ts`", "- #100", []],
     ["gives a reason", "- `src/http/app.ts`", "- #100 because: `loadConfig`", []],
   ])(
     "a Depends on line whose task provides no row the dependant uses, when the dependant %s",
@@ -50,7 +50,10 @@ describe("spec-lint.mjs on the order of a feature's tasks", () => {
       ...WORLD,
       100: {
         ...WORLD[100],
-        body: swap("- `src/core/config.ts`", `${registry}\n- \`src/core/config.ts\``)(TASK),
+        body: swap(
+          "- `src/core/config/config.ts`",
+          `${registry}\n- \`src/core/config/config.ts\``,
+        )(TASK),
       },
       102: socket(`- \`src/http/app.ts\`\n${registry}`),
     };
@@ -102,7 +105,7 @@ describe("spec-lint.mjs on a task's Done when commands", () => {
 
   it("passes a listed command, a check CI runs named bare, and the website build chain", () => {
     const lines = [
-      "`pnpm exec vitest run --project unit src/core/config.test.ts` passes",
+      "`pnpm exec vitest run --project unit src/core/config/config.test.ts` passes",
       "`pnpm check` passes in CI",
       "`pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` passes",
     ];

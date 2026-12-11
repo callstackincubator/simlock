@@ -3,17 +3,17 @@ import {
   admissionDeniedError,
   admissionFailedError,
   leaseEndedError,
-  type Platform,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
+import { type Platform } from "../contract/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import {
-  type DeviceRequest,
   type LeaseRequestFailure,
   type LeaseRequestLimits,
-  type MaxPerRequester,
   newLeaseRequestId,
   SerializedDecision,
-} from "../core/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+} from "../core/domain/index.js";
+import { type MaxPerRequester } from "../core/config/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   InMemoryLeaseRequestStore,
   LeaseRequestBook,
@@ -37,7 +37,7 @@ import {
 
 /**
  * why: ADR 0074 §1: `admissionRequest` is the `lease.request` input as the caller sent it, which the
- * admission command reads; the gateway dispatcher fills `ttlMs` and drops `allowDownload` after that.
+ * admission command reads; the gateway dispatcher fills `ttlMs` after that, and no request goes on to a worker with `allowDownload` true.
  */
 export type FleetRequestOptions = LeaseRequestOptions & {
   readonly admissionRequest?: Readonly<Record<string, unknown>>;

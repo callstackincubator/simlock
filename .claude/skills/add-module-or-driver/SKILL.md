@@ -87,10 +87,13 @@ A module under step 2, plus the contract in `src/modules/AGENTS.md`:
 
 - It is on only under `capabilities.<name>.enabled`. Off, nothing of it is
   loaded.
-- Its definition file is light: it loads no module code, because the CLI
-  reads the registry only for each module's config
-  (`src/module-registry/AGENTS.md`). The module's index re-exports the
-  definition, and the registry gains one entry.
+- Its `definition.ts` is a plain-data descriptor (`<m>Descriptor`) that
+  loads no module code, not even by dynamic import, because the CLI reads
+  the registry only for each module's config
+  (`src/module-registry/AGENTS.md`). Its loaders live in `module.ts`
+  (`<m>Module`), which the module's index exports. The registry gains one
+  entry in each list: the descriptor in `module-registry/index.ts` and the
+  module in `module-registry/loaders/index.ts`, in the same order.
 - Core, leasing, drivers, the gateway and the contract import nothing from
   it.
 - Its config keys, routes and capability are public surface: the
@@ -105,8 +108,8 @@ core (rules 1 to 3).
 - `src/drivers/AGENTS.md` lists what the core may assume of a driver and
   what every driver keeps: the owned root, every command scoped to it,
   data that stays opaque to the core.
-- A driver imports only core, ports and `shared`. Its facts reach the bus
-  through constructor callbacks.
+- A driver imports only `driver-api`, ports and `shared` (and the drivers'
+  `device-root/` child). Its facts reach the bus through constructor callbacks.
 - Its settings are keys in its definition file, and it adds its entry to
   the registry: `src/driver-registry/AGENTS.md`.
 - No platform concept (a UDID, an AVD, an adb serial) appears outside its

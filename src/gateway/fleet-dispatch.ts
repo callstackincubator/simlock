@@ -1,11 +1,15 @@
 import type { LeaseGrant } from "../admin/index.js";
-import { isSimlockError, requestedDevice } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import type { GatewayDownloads } from "../core/config/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { requestedDevice } from "../contract/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { installVersion, refuseDownload } from "./fleet-download-policy.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
+import { FleetInstalls } from "./fleet-installs.js";
 import { liveClient, type FleetViews, type WorkerDirectory } from "./fleet-ports.js";
 import { FleetRefusals, refusedCapacityReason, type WorkerEntry } from "./fleet-refusals.js";
 import {
@@ -19,7 +23,7 @@ import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
 import type { Rejection, WorkerReason } from "./routing/index.js";
 import type { WorkerView } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 /**
  * why: The dispatch race (see the module's own tests for the one that catches a naive fix)
@@ -79,6 +83,7 @@ export interface FleetDispatchOptions {
   readonly facts: FleetFacts;
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
+  readonly downloads?: GatewayDownloads;
 }
 
 export class FleetDispatch {
@@ -86,11 +91,21 @@ export class FleetDispatch {
   readonly #createdAt = new WeakMap<FleetWaiter, number>();
   readonly #workerReasons = new WeakMap<FleetWaiter, readonly WorkerEntry[]>();
   readonly #refusals: FleetRefusals;
+  readonly #installs: FleetInstalls;
   #dispatchDepth = 0;
   #passRequested = false;
 
   constructor(private readonly options: FleetDispatchOptions) {
     this.#refusals = new FleetRefusals({ routing: options.routing, views: options.views });
+    this.#installs = new FleetInstalls({
+      clock: options.clock,
+      directory: options.directory,
+      onSettled: () => this.dispatch(),
+      outcomes: options.outcomes,
+      queue: options.queue,
+      requesterPrefix: options.leaseIndex.requesterPrefix,
+      views: options.views,
+    });
   }
 
   /**
@@ -134,6 +149,8 @@ export class FleetDispatch {
       );
       return;
     }
+    // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
+    if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);
   }
 
@@ -162,6 +179,11 @@ export class FleetDispatch {
 
   noteCreated(waiter: FleetWaiter): void {
     this.#createdAt.set(waiter, this.options.clock.now());
+  }
+
+  /** why: the worker whose install the request waits for, while one runs. */
+  installingWorker(waiter: FleetWaiter): string | undefined {
+    return this.#installs.asking(waiter);
   }
 
   workerReasons(waiter: FleetWaiter): readonly WorkerEntry[] | undefined {
@@ -193,6 +215,8 @@ export class FleetDispatch {
     claims: { readonly physical: Set<string>; readonly virtual: Set<string> },
   ): boolean {
     const isPhysical = lineOf(waiter.request) === "physical";
+    // why: ADR 0115 §1: a request whose install runs waits for it; the walk reads it again when it ends.
+    if (this.#installs.asking(waiter) !== undefined) return false;
     const claimedThisPass = isPhysical ? claims.physical : claims.virtual;
     const claimKey = (workerId: string): string =>
       isPhysical
@@ -206,7 +230,9 @@ export class FleetDispatch {
     const request = routable(waiter);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
-      this.#rejectUnservable(waiter, verdict, refusals);
+      if (!this.#startsInstall(waiter, verdict, refusals, request)) {
+        this.#rejectUnservable(waiter, verdict, refusals, views);
+      }
       return false;
     }
     const reasons = this.#refusals.reasonsFor(waiter, request, allViews, {
@@ -224,6 +250,24 @@ export class FleetDispatch {
     }
     claimedThisPass.add(claimKey(decision.workerId));
     this.#beginAttempt(waiter, decision, forwardedModel(request, eligibleWorkers, decision));
+    return true;
+  }
+
+  // why: ADR 0115 §1: a `RUNTIME_MISSING` verdict the gateway's policy allows is not the end of the request: one worker installs the version first.
+  #startsInstall(
+    waiter: FleetWaiter,
+    verdict: Rejection,
+    refusals: ReadonlyMap<string, DispatchError> | undefined,
+    request: RoutableRequest,
+  ): boolean {
+    if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
+    if (this.#installs.has(waiter)) {
+      this.#installs.recheck(waiter);
+      return true;
+    }
+    const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    if (version === undefined) return false;
+    this.#installs.start(waiter, version, request);
     return true;
   }
 
@@ -263,6 +307,7 @@ export class FleetDispatch {
     waiter: FleetWaiter,
     verdict: Rejection,
     refusals: ReadonlyMap<string, DispatchError> | undefined,
+    views: readonly WorkerView[],
   ): void {
     const last = refusals === undefined ? undefined : [...refusals.values()].at(-1);
     if (last !== undefined) {
@@ -271,9 +316,23 @@ export class FleetDispatch {
     }
     this.options.outcomes.reject(
       waiter,
-      new DispatchError(verdict.code, verdict.message, verdict.details),
+      (verdict.code === "RUNTIME_MISSING"
+        ? refuseDownload(
+            waiter,
+            verdict,
+            this.options.downloads ?? { policy: "never" },
+            this.#runtimeMissingWorker(waiter, views),
+          )
+        : undefined) ?? new DispatchError(verdict.code, verdict.message, verdict.details),
       verdict.reason,
     );
+  }
+
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
+  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
+    return this.options.routing
+      .explain(routable(waiter), views)
+      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
   }
 
   /**
@@ -506,7 +565,7 @@ export class FleetDispatch {
    *
    * - a transport failure (the uplink itself, not the worker's own answer) -- ADR §28/§29 name
    *   `WORKER_UNREACHABLE` for that, not whatever the client's own connection loss happens to be
-   *   called (`daemon/dispatch.js`'s `SimlockError.kind` is what tells the two apart);
+   *   called (`dispatch/dispatch.js`'s `SimlockError.kind` is what tells the two apart);
    * - `FleetForwarding.withLeaseRequestTimeout`'s own `DispatchError` (P2, round 2 review) --
    *   never a `SimlockError`, since it is raised here, by this gateway's own timer, not by the worker's
    *   answer (the request itself did reach the worker and keeps running there) -- forwarded as-is;

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
-import { type Config, loadConfig } from "../core/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import { type Config, loadConfig } from "../core/config/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceDescriptor } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -21,11 +21,11 @@ async function loadWith(
     filesystem,
     modules: [
       {
-        ...agentDeviceModule.config,
-        ...(agentDeviceModule.enabledByDefault === undefined
+        ...agentDeviceDescriptor.config,
+        ...(agentDeviceDescriptor.enabledByDefault === undefined
           ? {}
-          : { enabledByDefault: agentDeviceModule.enabledByDefault }),
-        name: agentDeviceModule.name,
+          : { enabledByDefault: agentDeviceDescriptor.enabledByDefault }),
+        name: agentDeviceDescriptor.name,
       },
     ],
     ...(role === undefined ? {} : { role }),

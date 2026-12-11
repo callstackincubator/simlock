@@ -7,7 +7,7 @@ import { FakeParentWatch } from "../ports/supervision/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { fromWireError, SimlockError, type AnySimlockError } from "../contract/index.js";
+import { fromWireError, SimlockError, type AnySimlockError } from "../contract/errors/index.js";
 import type { LeaseGrant } from "../simlock-client/client.js";
 import { RELEASE_TIMEOUT_MS } from "../lease-policy/index.js";
 import { runCli, type CliEnvironment } from "./index.js";

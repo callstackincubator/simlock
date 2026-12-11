@@ -6,13 +6,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DriverCrashError, registryOwner, baselinesOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { registryOwner, baselinesOwner } from "../core/index.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -21,7 +18,7 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import { JsonLinesLogger, MemoryLogSink, NoopLogger } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NodeSqliteOpener } from "../ports/storage/index.js";
-import { ScriptedProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
 import { runningDaemons, temporaryDirectories } from "./test-server.js";

@@ -17,16 +17,17 @@ import {
   createLiveSettings,
   type ConfigOverrides,
   type DaemonMode,
-  type DeviceDataTable,
-  type Platform,
-  type ServiceCheck,
   loadConfigWithDefaults,
+} from "../core/config/index.js";
+import {
+  type ServiceCheck,
   loadInstanceId,
   registryOwner,
   warmPoolOwner,
   baselinesOwner,
 } from "../core/index.js";
-import { driversWithDefaults } from "../driver-registry/index.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { driversWithDefaults, driverConfigEntries } from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
@@ -35,7 +36,9 @@ import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { createGatewayLeaseFiles } from "./gateway-lease-files.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import { CryptoIdGenerator, CryptoTokenSecrets, type IdGenerator } from "../ports/ids/index.js";
 import { JsonLinesLogger, NodeFileLogSink, type Logger } from "../ports/logging/index.js";
@@ -74,12 +77,8 @@ import {
 } from "../ports/service/index.js";
 import { NodeProcessSupervisor, type ProcessSupervisor } from "../ports/supervision/index.js";
 import { NodeSystemStats, type SystemStats } from "../ports/stats/index.js";
-import {
-  NodeTcpProbe,
-  type TcpProbe,
-  FetchWebhookPoster,
-  type WebhookPoster,
-} from "../ports/net/index.js";
+import { FetchWebhookPoster, type WebhookPoster } from "../ports/http/index.js";
+import { NodeTcpProbe, type TcpProbe } from "../ports/tcp/index.js";
 import { NodeKeySetFetcher } from "../ports/keys/index.js";
 import {
   createRoutingPolicy,
@@ -101,10 +100,9 @@ import {
   WebSocketUplinkConnector,
   WebSocketUplinkListenerFactory,
 } from "../ports/ws-uplink/index.js";
-import { classifyError } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
-import { driverConfigEntries } from "../driver-registry/index.js";
-import { optionalModules } from "../module-registry/index.js";
+import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";
@@ -114,7 +112,6 @@ import {
   prepareDataDirectory,
   refuseWhenDaemonAnswers,
 } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
 import { composeWorker, type WorkerOptions, processRunnerFor } from "./worker-composition.js";
 import { resolveDeviceDataTables } from "./driver-discovery.js";
 import {
@@ -125,7 +122,7 @@ import {
   type ServiceCheckHost,
 } from "./entry-support.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface StartDaemonOptions extends WorkerOptions {
   readonly clock?: Clock;
@@ -218,7 +215,8 @@ async function composeDaemon(
   const version = options.version ?? readPackageVersion();
   const role = options.role ?? "worker";
   const dataDirectory = options.dataDirectory ?? daemonDataDirectory(resolveSimlockHome(), role);
-  const filesystem = options.filesystem ?? new NodeFilesystem();
+  const filesystem =
+    options.filesystem ?? new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const clock = options.clock ?? new SystemClock();
   const systemStats = options.systemStats ?? new NodeSystemStats();
   const idGenerator = options.idGenerator ?? new CryptoIdGenerator();
@@ -472,6 +470,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
     retentionMs: config.gateway.disconnectedRetentionMs,
+    uplinkSession: gatewayUplinkSession,
     uplinks,
   } satisfies GatewayServiceOptions);
 
@@ -487,6 +486,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         }),
     clock,
     directory: gatewayService,
+    downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({
       clock,
       database: state.database,
@@ -512,6 +512,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   const gatewayRelay = new GatewayRelay({
     clock,
     directory: gatewayService,
+    uplinkSession: gatewayUplinkSession,
     ...(config.http.proxyAuth === undefined
       ? {}
       : { proxyAuthHeader: config.http.proxyAuth.header }),
@@ -690,6 +691,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -702,7 +704,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       leaseRequests: fleetCoordinator.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry: {
         get snapshot() {

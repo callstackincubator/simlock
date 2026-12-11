@@ -1,4 +1,3 @@
-import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type { Identity } from "../auth/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
@@ -22,6 +21,7 @@ import {
 import { agentDeviceFindings, isAbsentByDefault } from "./host/availability-findings.js";
 import { type AgentDeviceHealthProbe, NodeAgentDeviceHealthProbe } from "./host/health.js";
 import { AttachedLeases } from "./host/attached-lease.js";
+import { RunnerPrebuild } from "./host/runner-prebuild.js";
 import { AgentDeviceHost } from "./host/host.js";
 import { AgentDeviceLeaseEnd, ReleaseScopeRecord } from "./host/lease-end.js";
 import { SupervisorAgentDeviceUpstream, type AgentDeviceUpstream } from "./host/upstream.js";
@@ -156,6 +156,7 @@ export interface AgentDeviceFakes {
   readonly upstream?: AgentDeviceUpstream;
   readonly phoneUpstream?: AgentDeviceUpstream;
   readonly health?: AgentDeviceHealthProbe;
+  readonly runnerPrebuild?: { run(): Promise<void>; stop(): Promise<void> };
 }
 
 /** why: the fakes are a test seam; without them the worker uses agent-device's real upstream and health probe. */
@@ -185,6 +186,23 @@ export function createWorkerWith(
         tcpProbe: ctx.tcpProbe,
       });
     const supervisor = supervise("simulators");
+    const prebuild =
+      fakes.runnerPrebuild ??
+      new RunnerPrebuild({
+        baseEnvironment: ctx.environment,
+        clock: ctx.clock,
+        config: ctx.config,
+        filesystem: ctx.filesystem,
+        home: ctx.dataDirectory,
+        hostPlatform: ctx.hostPlatform,
+        instanceId: ctx.instanceId,
+        logger: ctx.logger,
+        nodePath: ctx.nodePath,
+        platforms: ctx.platforms,
+        processRunner: ctx.processRunner,
+        supervisor,
+        uid: process.getuid?.(),
+      });
     const phoneSupervisor = supervise("phones");
     const parts = createAgentDeviceEdgeParts(
       fakes.upstream ?? new SupervisorAgentDeviceUpstream(supervisor),
@@ -210,7 +228,10 @@ export function createWorkerWith(
         // why: not awaited, since simlock's start never waits for agent-device, and a daemon that lost the socket race never gets here, so it reaps nothing.
         afterSocketClaimed: () => {
           if (fakes.upstream === undefined) {
-            void supervisor.start().then(() => phoneSupervisor.start());
+            void supervisor.start().then(() => {
+              void prebuild.run();
+              return phoneSupervisor.start();
+            });
           }
         },
         beforeDeviceReclaim: async (ended, signal) => {
@@ -228,13 +249,15 @@ export function createWorkerWith(
         },
         // why: before the drivers: the Android driver stops simlock's adb server, which this daemon's agent-device uses, and a client that finds no server forks its own.
         beforeDriversDispose: async () => {
-          await Promise.all([supervisor.stop(), phoneSupervisor.stop()]);
+          await Promise.all([supervisor.stop(), phoneSupervisor.stop(), prebuild.stop()]);
         },
       },
       mount: (deps) => {
         const front = createAgentDeviceFront(parts, {
           clock: ctx.clock,
-          dispatch: deps.dispatch as HttpDispatch,
+          dispatch: deps.dispatch,
+          readError: deps.readError,
+          sessionOf: deps.sessionOf,
           logger: ctx.logger,
           maxRunMs: ctx.daemonConfig.lease.maxTtlMs,
           ...(ctx.config.leaseTtlCapMs === undefined

@@ -3,44 +3,47 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
 import { registryLiveLeases } from "./live-leases.js";
-import { fitHostFacts, fitHostLoad, type ProtocolRange } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
+import { type Config, driverConfig } from "../core/config/index.js";
 import {
-  type Config,
-  type DeviceClass,
-  type DeviceDataTable,
-  type DeviceMode,
-  type Driver,
-  type Platform,
   type ModelPreferences,
-  type PrerequisiteCheck,
   type ServiceCheck,
   CleanupReaper,
   ComponentInstaller,
-  DEVICE_CLASSES,
-  driverConfig,
-  DiskSpaceGuard,
   DriverCatalog,
   HostFactsReader,
   createCore,
-  latestPresence,
   loadInstanceId,
   Registry,
   Nuke,
-  SerializedDecision,
-  stableError,
   sweepWriteLeftovers,
-  toDriverDevice,
 } from "../core/index.js";
+import { latestPresence } from "../core/presence/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
+import {
+  type DeviceClass,
+  type DeviceMode,
+  type Platform,
+  DEVICE_CLASSES,
+  type DeviceDataTable,
+  type Driver,
+  type PrerequisiteCheck,
+  DiskSpaceGuard,
+  toDriverDevice,
+} from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
-import { createLeaseFiles, type LeaseFilesLimits } from "../lease-files/index.js";
+import { appFilesRefusal } from "./app-files-refusal.js";
+import { createLeaseFiles, LeaseFilesError, type LeaseFilesLimits } from "../lease-files/index.js";
 import type { HttpDispatch } from "../http/dispatcher-session.js";
+import { moduleMountDeps } from "../http/module-mount.js";
 import { HttpGateway } from "../http/server.js";
 import {
   LoggingProcessRunner,
@@ -48,7 +51,7 @@ import {
   NodeProcessTable,
 } from "../ports/supervision/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import { NodeTreeArchive, type Filesystem } from "../ports/filesystem/index.js";
 import {
   type HostLoadProbe,
   productionHostLoadProbe,
@@ -63,7 +66,7 @@ import type { Logger, LogLevel } from "../ports/logging/index.js";
 import type { NpmCli, UpdaterLauncher } from "../ports/service/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import type { TcpProbe } from "../ports/net/index.js";
+import type { TcpProbe } from "../ports/tcp/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
 import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
@@ -71,7 +74,7 @@ import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
-import { describeLeaseRequestFailure } from "./error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "./error-code.js";
 import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
@@ -79,7 +82,8 @@ import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers } from "./driver-discovery.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
   readonly defaultRequesterId?: string;
@@ -314,9 +318,11 @@ export async function composeWorker(
     state,
     systemStats,
   });
+  // why: what agent-device's daemon needs of the worker (a driver's `agentDeviceEnvironment`) reaches it as `driverEnvironment` and no lease's grant, which `virtualLeaseEnvironment` fills.
   const leaseEnvironment: Record<string, string> = Object.assign(
     {},
     ...drivers.map((driver) => driver.virtualLeaseEnvironment()),
+    ...drivers.map((driver) => driver.agentDeviceEnvironment?.() ?? {}),
   );
   // why: a module's context is built before leasing exists, so `cancelPending` answers only once leasing does.
   let cancelPendingRequest: ((requesterId: string) => Promise<unknown>) | undefined;
@@ -373,7 +379,46 @@ export async function composeWorker(
     tokens: auth.tokens,
     role: "worker",
   });
+  const deviceOfGrant = (leaseId: string) => {
+    const lease = registry.snapshot.leases.find((candidate) => candidate.id === leaseId);
+    return registry.snapshot.devices.find((candidate) => candidate.id === lease?.deviceId);
+  };
   const leaseFiles = createLeaseFiles({
+    appFiles: {
+      supports: (grant) => {
+        const device = deviceOfGrant(grant.id);
+        return (
+          device !== undefined && catalog.supportsAppFiles(grant.platform, toDriverDevice(device))
+        );
+      },
+      read: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.readAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error, { direction: "out of", from: request.from });
+        }
+      },
+      write: async (grant, request, signal) => {
+        const device = deviceOfGrant(grant.id);
+        if (device === undefined) {
+          throw new LeaseFilesError("UNKNOWN_LEASE", `Unknown lease: ${grant.id}`, {
+            leaseId: grant.id,
+          });
+        }
+        try {
+          await catalog.writeAppFiles(grant.platform, toDriverDevice(device), request, signal);
+        } catch (error: unknown) {
+          throw appFilesRefusal(request.app, error);
+        }
+      },
+    },
+    archive: new NodeTreeArchive(filesystem),
     clock,
     dataDirectory,
     diskPressureThreshold: () => config.diskPressure.freeBytesThreshold,
@@ -743,6 +788,7 @@ export async function composeWorker(
       daemon.dispatch(operation, input, session);
     const app = createHttpApp({
       acceptSession: (connection, session) => daemon.acceptSession(connection, session),
+      classifyError,
       clock,
       dispatch,
       eventBus,
@@ -751,7 +797,7 @@ export async function composeWorker(
       leaseRequests: leasing.requests,
       logger: httpLogger,
       leaseRoutes: [...moduleHost.leaseRoutes()],
-      mounts: [...moduleHost.mounts({ dispatch })],
+      mounts: [...moduleHost.mounts(moduleMountDeps(dispatch, classifyError))],
       ownerRoutedFacts: daemon.ownerRoutedFacts,
       registry,
       auth,

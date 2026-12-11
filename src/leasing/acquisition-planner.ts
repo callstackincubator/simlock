@@ -5,26 +5,29 @@ import {
   type CapacityCoordinator,
   type CapacityRefusalReason,
   type CapacityReservation,
-  type DeviceOperationClaim,
-  type DeviceOperationClaims,
-  type DeviceClass,
-  type DeviceRecord,
+} from "../core/capacity/index.js";
+import { type DeviceOperationClaim, type DeviceOperationClaims } from "../core/index.js";
+import {
   type DeviceRequirement,
   exactRequirement,
   fits,
   fitsPhysical,
   type LeaseRecord,
   mayBeGranted,
-  type PhysicalDevice,
   type PhysicalRequest,
-  type Platform,
   specMode,
   selectIdleRunningVictim,
   selectManagedVictim,
   type IdleVictimScope,
+} from "../core/domain/index.js";
+import {
+  type DeviceClass,
+  type DeviceRecord,
+  type PhysicalDevice,
+  type Platform,
   type VirtualDevice,
   type VirtualSpec,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 
 export interface AcquisitionPlannerSnapshot {
   readonly devices: readonly DeviceRecord[];
@@ -38,10 +41,12 @@ export interface AcquisitionPlannerInput {
   readonly snapshot: AcquisitionPlannerSnapshot;
   readonly spec: VirtualSpec;
   readonly requirement?: DeviceRequirement | undefined;
-  /** why: a slim request with an except list never takes a ready warm device as it is: the device is rebooted with the list first (ADR 0066 §2). */
+  /** why: a slim request with an except list, or a need the worker turns off, never takes a ready warm device as it is: the device is rebooted with them first (ADR 0066 §2, ADR 0105 §4). */
   readonly rebootReady?: boolean | undefined;
   /** why: a driver that cannot tell from the record that a ready device is alive has it confirmed under a `boot` claim before the grant, with no restart. */
   readonly confirmReady?: boolean | undefined;
+  /** why: a labelled lease on a driver that names its device by the label has a ready device named under a `boot` claim before the grant, with no restart. */
+  readonly nameReady?: boolean | undefined;
   readonly classOf?: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
@@ -86,6 +91,11 @@ export type AcquisitionPlan =
     }
   | {
       readonly kind: "confirm-ready";
+      readonly claim: DeviceOperationClaim;
+      readonly device: VirtualDevice;
+    }
+  | {
+      readonly kind: "name-ready";
       readonly claim: DeviceOperationClaim;
       readonly device: VirtualDevice;
     }
@@ -176,13 +186,15 @@ export class AcquisitionPlanner {
   // why: no capacity reservation: the device keeps its running slot and RAM, because its record stays `ready` through the reboot.
   #planReady(input: AcquisitionPlannerInput, ready: DeviceRecord): AcquisitionPlan {
     if (ready.physical) return { device: ready, kind: "grant-ready" };
-    const reboot = input.rebootReady === true;
-    if (!reboot && input.confirmReady !== true) return { device: ready, kind: "grant-ready" };
-    // why: a reboot boots a device as a new one does, so the pause that stops new devices stops it; a confirmation starts nothing.
-    if (reboot && this.capacity.newDevicesPaused()) return blocked(input.noWait, "memory-pressure");
+    const kind = readyPlanKind(input);
+    if (kind === undefined) return { device: ready, kind: "grant-ready" };
+    // why: a reboot boots a device as a new one does, so the pause that stops new devices stops it; a confirmation or a rename starts nothing.
+    if (kind === "reboot-ready" && this.capacity.newDevicesPaused()) {
+      return blocked(input.noWait, "memory-pressure");
+    }
     const claim = this.claims.tryClaim(ready.id, "boot", input.owner);
     if (claim === undefined) return blocked(input.noWait, "waiting-for-device");
-    return { claim, device: ready, kind: reboot ? "reboot-ready" : "confirm-ready" };
+    return { claim, device: ready, kind };
   }
 
   #isOnItsWay(device: VirtualDevice, serves: (device: DeviceRecord) => boolean): boolean {
@@ -280,4 +292,13 @@ export class AcquisitionPlanner {
 
 function blocked(noWait: boolean, reason: WaitingReason): AcquisitionPlan {
   return noWait ? { kind: "no-capacity", reason } : { kind: "wait", reason };
+}
+
+/** why: what a ready virtual device needs under a `boot` claim before its grant, a reboot first, then a confirmation, then a rename; `undefined` when it is granted as it is. */
+function readyPlanKind(
+  input: AcquisitionPlannerInput,
+): "reboot-ready" | "confirm-ready" | "name-ready" | undefined {
+  if (input.rebootReady === true) return "reboot-ready";
+  if (input.confirmReady === true) return "confirm-ready";
+  return input.nameReady === true ? "name-ready" : undefined;
 }

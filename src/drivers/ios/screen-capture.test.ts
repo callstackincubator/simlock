@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ScreenUnavailableError } from "../../core/index.js";
+import { ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";

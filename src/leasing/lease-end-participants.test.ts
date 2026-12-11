@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type LeaseGrant } from "../core/index.js";
+import { type LeaseGrant } from "../core/domain/index.js";
 import type { LeaseEndParticipant } from "./lease-ports.js";
 import {
   END_WAIT_MS,

@@ -2,7 +2,9 @@
  * why: ADR 0010 §7: a gateway installs a component on its workers by asking each one, at the same
  * time, with the worker's own `component.install`. The gateway decides nothing a worker decides
  * (architecture rule 10): no policy, no disk check, no join. Each worker answers for itself, and
- * this module turns those answers into one result per worker.
+ * this module turns those answers into one result per worker. A lease request's install (ADR 0115,
+ * `fleet-installs.ts`) asks one worker through the same relay, so the gateway still decides nothing
+ * a worker decides.
  *
  * Every target ends in exactly one outcome (architecture rule 12). A worker's answer, the uplink
  * closing under the call, and the backstop are the three ways a call ends; whichever comes first
@@ -12,13 +14,10 @@
  */
 import type { z } from "zod";
 
-import {
-  isSimlockError,
-  OPERATIONS,
-  WORKER_RESULT_MESSAGE_MAX_LENGTH,
-  type ComponentProgress,
-} from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { type ComponentProgress } from "../contract/relay/index.js";
+import { OPERATIONS, WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import {
@@ -29,12 +28,15 @@ import {
   type WorkerDispatchTarget,
 } from "./fleet-ports.js";
 import type { WorkerView } from "./worker-registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 type RelayOperation = (typeof OPERATIONS)["worker.install-component"];
 type RelayInput = z.infer<RelayOperation["input"]>;
 type RelayOutput = z.infer<RelayOperation["output"]>;
 type WorkerInstallResult = RelayOutput["results"][number];
+
+/** why: ADR 0115 §4: a lease-started install names the requester and the model; the operator's call names neither. */
+export type RelayCall = RelayInput & { readonly requesterId?: string; readonly model?: string };
 
 const resultSchema = OPERATIONS["worker.install-component"].output.shape.results.element;
 
@@ -65,7 +67,7 @@ interface Target {
 
 export async function relayComponentInstall(
   options: ComponentRelayOptions,
-  input: RelayInput,
+  input: RelayCall,
   hooks: ComponentRelayHooks = {},
 ): Promise<RelayOutput> {
   const { targets, skipped } = resolveTargets(options, input.workers);
@@ -145,7 +147,7 @@ function askable(directory: WorkerDirectory, view: WorkerView): Target | string 
 async function askWorker(
   clock: Clock,
   target: Target,
-  input: RelayInput,
+  input: RelayCall,
   hooks: ComponentRelayHooks,
 ): Promise<WorkerInstallResult> {
   const settled = await new Promise<WorkerInstallResult>((resolve) => {
@@ -169,7 +171,12 @@ async function askWorker(
     // way the call ends goes through `finish`.
     const call = (async () =>
       target.client.installComponent(
-        { platform: input.platform, version: input.version },
+        {
+          platform: input.platform,
+          version: input.version,
+          ...(input.requesterId === undefined ? {} : { requesterId: input.requesterId }),
+          ...(input.model === undefined ? {} : { model: input.model }),
+        },
         {
           onProgress: (progress) => {
             if (!done) onProgress?.(progress, target.view.id);
@@ -187,7 +194,10 @@ async function askWorker(
       },
     );
   });
-  if (settled.outcome === "installed") await target.link.refresh({ includeCatalog: true });
+  // why: ADR 0115 §3: an `already-installed` answer to a gateway install means the fleet catalog missed a component the worker holds, so it is read again too.
+  if (settled.outcome === "installed" || settled.outcome === "already-installed") {
+    await target.link.refresh({ includeCatalog: true });
+  }
   return settled;
 }
 

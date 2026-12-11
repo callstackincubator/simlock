@@ -23,7 +23,7 @@ export type { Identity } from "./identity.js";
 export type { TokenOperations, TokenRole } from "./tokens.js";
 export type { LiveLease, LiveLeases } from "./live-leases.js";
 export type { HandoverOperations, HandoverRecord } from "./handover-store.js";
-export { authStrategies, handoversOwner, tokensOwner };
+export { handoversOwner, tokensOwner };
 export { AdminAuthenticationFailedError, resolveAgentRole } from "./hello.js";
 export type { SessionRoleResolver } from "./hello.js";
 

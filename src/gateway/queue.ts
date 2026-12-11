@@ -1,6 +1,7 @@
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import { type LeaseRecord, type DeviceRequest, type LeaseProgress } from "../core/index.js";
+import { type LeaseRecord, type LeaseProgress } from "../core/domain/index.js";
+import { type DeviceRequest } from "../driver-api/index.js";
 import type { Platform } from "../contract/index.js";
 import {
   WaitQueue,
@@ -9,10 +10,10 @@ import {
   type WaiterState,
 } from "../leasing/index.js";
 
-export type { LeaseProgress } from "../core/index.js";
+export type { LeaseProgress } from "../core/domain/index.js";
 export { lineOf } from "../leasing/index.js";
 export type { LeaseRequestOptions } from "../leasing/index.js";
-export { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/index.js";
+export { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/errors/index.js";
 
 /** why: `worker` is optional because this queue never grants; the coordinator stamps it later. */
 export type FleetLeaseRecord = LeaseRecord & {
@@ -118,8 +119,8 @@ export class FleetQueue {
     return this.#queue.positionOf(waiter as never);
   }
 
-  enqueue(waiter: FleetWaiter): boolean {
-    return this.#queue.enqueue(waiter as never);
+  enqueue(waiter: FleetWaiter, options?: { readonly announce?: boolean }): boolean {
+    return this.#queue.enqueue(waiter as never, undefined, options);
   }
 
   markProcessing(waiter: FleetWaiter): boolean {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   BootTimeoutError,
-  type DeviceSpec,
   type DriverEstimate,
   DriverCrashError,
-} from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+  type DeviceSpec,
+} from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   request,
@@ -14,7 +14,7 @@ import {
   flush,
   settledOrPending,
 } from "./test-create-leasing.js";
-import { NoCapacityError, QueueTimeoutError, RequestCancelledError } from "./index.js";
+import { NoCapacityError, QueueTimeoutError, RequestCancelledError } from "./errors/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing", () => {

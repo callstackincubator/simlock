@@ -28,7 +28,7 @@ import { pruneHistory, totalEventBytes } from "./prune.js";
 import { rebuildProjections } from "./rebuild.js";
 import { setAsideDamagedHistory } from "./set-aside.js";
 import { isMarkedRebuilding, migrateProjection } from "./versions.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { HISTORY_DB_NAME } from "./names.js";
 export { HISTORY_PROJECTIONS, openUsageReads } from "./projections/index.js";

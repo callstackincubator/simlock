@@ -1,5 +1,5 @@
-import { integerInRange, objectValidator } from "../core/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import { integerInRange, objectValidator } from "../shared/validation/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface StreamModuleConfig {
   readonly fps: number;
@@ -24,7 +24,7 @@ const STREAM_OPTIONAL_HEADERS = {
     "5000 when the worker sends a key frame at least every 5 seconds, which lets a gateway share one relay between viewers; absent otherwise, and always absent from a gateway's answer.",
 };
 
-export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
+export const streamDescriptor: OptionalModuleDescriptor<StreamModuleConfig> = {
   config: {
     defaults: { bitrateKbps: 1_500, fps: 30, maxDimension: 720 },
     gatewayKeys: [],
@@ -116,8 +116,6 @@ export const streamModule: OptionalModuleDefinition<StreamModuleConfig> = {
       },
     ],
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "stream",
   viewerLeaseRoute: true,
 };

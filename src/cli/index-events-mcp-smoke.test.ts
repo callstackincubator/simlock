@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { testComponentWiring, testStateOf, FakeDriver, loadTestRegistry } from "../core/testing.js";
+import { testComponentWiring, testStateOf, loadTestRegistry } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventBus } from "../bus/index.js";
 import { ringEventHistory, seedHistory } from "../history/testing.js";
 import { CleanupReaper } from "../core/index.js";
@@ -19,7 +20,7 @@ import { createAuth, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonEndpointHost } from "../daemon/connection-host.js";
 import { DaemonServer } from "../daemon/server.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { EventPush, LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { runCli, type CliEnvironment, type CliEnvironmentPorts } from "./index.js";
@@ -76,6 +77,32 @@ describe("CLI: mcp command (ADR 0003 §11 -- lazy module load)", () => {
         expect(JSON.parse(output.stderr)).toEqual({ error: { code: "USAGE", message: expected } });
         expect(seen).toEqual([]);
       }
+    },
+  );
+
+  it.each([
+    [{ SIMLOCK_AGENT_ID: "agent-a" }, "agent-a"],
+    [{ SIMLOCK_AGENT_ID: "" }, ""],
+    [{ CLAUDE_CODE_SESSION_ID: "s1" }, "claude-code:s1"],
+    [{ CLAUDE_CODE_SESSION_ID: "" }, `mcp:${process.pid}`],
+    [{}, `mcp:${process.pid}`],
+  ] as const)(
+    "simlock mcp hands the server the requester id it resolves from the environment, the empty SIMLOCK_AGENT_ID giving the empty id (%j)",
+    async (env, expected) => {
+      const output = outputCapture(realCliEnvironmentPorts(), env);
+      const seen: string[] = [];
+
+      const code = await runCli(
+        ["mcp"],
+        output.environmentWith({
+          runMcpStdio: async (options) => {
+            seen.push(options.requesterId);
+          },
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(seen).toEqual([expected]);
     },
   );
 

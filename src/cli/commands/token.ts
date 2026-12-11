@@ -1,5 +1,5 @@
 import type { SimlockAdminClient } from "../../admin/index.js";
-import { parseDurationMs } from "../../contract/index.js";
+import { parseDurationMs } from "../../contract/grammar/index.js";
 import { connectDaemonClient } from "../connect.js";
 import {
   commandArgs,
