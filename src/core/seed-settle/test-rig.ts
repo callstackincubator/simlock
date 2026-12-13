@@ -127,11 +127,12 @@ export async function settlerRig(options: RigOptions = {}) {
         }
       : {}),
   });
+  const decisions = new SerializedDecision();
   const settler: SeedSettler = createSeedSettler({
     capacity,
     clock: harness.clock,
     components: harness.installer,
-    decisions: new SerializedDecision(),
+    decisions,
     diskPressure: { freeBytesThreshold: THRESHOLD },
     drivers: [
       drive("ios", ios, true),
@@ -158,6 +159,7 @@ export async function settlerRig(options: RigOptions = {}) {
     android,
     capacity,
     clock: harness.clock,
+    decisions,
     disk,
     harness,
     ios,

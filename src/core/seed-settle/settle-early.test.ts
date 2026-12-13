@@ -1,19 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { DeviceRequest } from "../../driver-api/index.js";
 import {
+  type SettlerRig,
   bootDevice,
   deferred,
   flush,
+  iphoneSpec,
   leaseReservation,
   minute,
   none,
   quick,
+  reserved,
   seedEvents,
   settledResult,
   settlerRig,
 } from "./test-rig.js";
 
 const pixel = { model: "Pixel 9", osVersion: "36" };
+const virtual = { model: "iPhone 17", osVersion: "26.5", platform: "ios" } as const;
+const grant = { device: { id: "dev_none" }, lease: { id: "lse_none" } } as never;
+const failure = { code: "NO_CAPACITY", message: "No device capacity is currently available" };
+const outcomes = {
+  cancelled: { state: "cancelled" },
+  failed: { failure, state: "failed" },
+  granted: { grant, state: "granted" },
+} as const;
+
+const open = (rig: SettlerRig, request: DeviceRequest = virtual) =>
+  rig.harness.registry.createLeaseRequest({ ownerId: "a", request, requesterId: "a" });
 
 describe("seed settler: an early settle", () => {
   it("starts a background settle of an Android quick seed with a lease at a check that is not quiet, once nothing holds it back", async () => {
@@ -116,5 +131,94 @@ describe("seed settler: an early settle", () => {
     await flush();
     expect(nuked.android.listCalls, "the end of a nuke lists again").toBe(2);
     expect(nukeSeen, "the seed it deleted is not settled").toEqual([]);
+  });
+
+  it("starts no background settle while a lease request for a virtual device is open, on either platform, checks again when the last one ends, and does not hold an operator's call", async () => {
+    const waiting = await settlerRig();
+    waiting.ios.sources = [quick("seed", 2)];
+    await waiting.started();
+    const first = await open(waiting);
+    const second = await open(waiting);
+    await waiting.advance(5 * minute);
+    expect(waiting.ios.settles, "a quiet worker with two requests open").toEqual([]);
+    await waiting.harness.registry.settleLeaseRequest(first.id, outcomes.cancelled);
+    await flush();
+    expect(waiting.ios.settles, "one of two is still open").toEqual([]);
+    await waiting.harness.registry.settleLeaseRequest(second.id, outcomes.cancelled);
+    await flush();
+    expect(
+      waiting.ios.settles.map((call) => call.sourceId),
+      "settled when the last one ended, before the 5-minute timer",
+    ).toEqual(["seed"]);
+
+    for (const outcome of Object.values(outcomes)) {
+      const ended = await settlerRig();
+      ended.ios.sources = [quick("seed", 2)];
+      await ended.started();
+      const request = await open(ended);
+      await ended.advance(minute);
+      expect(ended.ios.settles, `an open request, ${outcome.state} next`).toEqual([]);
+      await ended.harness.registry.settleLeaseRequest(request.id, outcome);
+      await flush();
+      expect(ended.ios.settles, `a request ${outcome.state}`).toHaveLength(1);
+    }
+
+    const physical = await settlerRig();
+    physical.ios.sources = [quick("seed", 2)];
+    await physical.started();
+    await open(physical, { ...virtual, physical: true });
+    await physical.advance(5 * minute);
+    expect(physical.ios.settles, "a request for a physical device does not count").toHaveLength(1);
+
+    const android = await settlerRig();
+    android.android.sources = [quick("pixel-seed", 1, pixel)];
+    await android.started();
+    await android.advance(4 * minute);
+    await bootDevice(android);
+    await open(android);
+    await android.advance(minute);
+    expect(android.android.settles, "an early settle waits for a request too").toEqual([]);
+
+    const operator = await settlerRig();
+    await operator.started();
+    await open(operator);
+    await expect(
+      operator.settler.settle(iphoneSpec, { onProgress: () => undefined }),
+    ).resolves.toMatchObject({ outcome: "settled" });
+
+    const listing = await settlerRig();
+    const listed = deferred<never[]>();
+    listing.android.sources = [quick("pixel-seed", 1, pixel)];
+    listing.android.listSources = () => listed.promise;
+    await listing.started();
+    await listing.advance(4 * minute);
+    await bootDevice(listing);
+    await listing.advance(minute);
+    await open(listing);
+    listed.resolve([]);
+    delete listing.android.listSources;
+    await flush();
+    expect(listing.android.settles, "a request created while the listing was pending").toEqual([]);
+    expect(reserved(listing), "no reservation held").toBe(0);
+
+    const locked = await settlerRig();
+    locked.android.sources = [quick("pixel-seed", 1, pixel)];
+    await locked.started();
+    await locked.advance(4 * minute);
+    await bootDevice(locked);
+    const gate = deferred<void>();
+    const held = locked.decisions.run(async () => {
+      await gate.promise;
+      await open(locked);
+    });
+    await locked.advance(minute);
+    gate.resolve();
+    await held;
+    await flush();
+    expect(
+      locked.android.settles,
+      "a request created under the lock the settle waited for",
+    ).toEqual([]);
+    expect(reserved(locked), "no reservation held").toBe(0);
   });
 });
