@@ -170,6 +170,8 @@ describe("seed settler: an early settle", () => {
     const end = deferred<ReturnType<typeof settledResult>>();
     ended.android.sources = [quick("pixel-seed", 1, pixel)];
     ended.android.settleSeed = async () => {
+      // why: a settle that ends without a new listing would pick the same stale seed again; this one then waits, so that fails an assertion, not the heap.
+      if (ended.android.settles.length > 1) return new Promise(() => undefined);
       const result = await end.promise;
       ended.android.sources = [];
       return result;
@@ -214,7 +216,7 @@ describe("seed settler: an early settle", () => {
     expect(nukeSeen, "the seed it deleted is not settled").toEqual([]);
   });
 
-  it("starts no background settle while a lease request for a virtual device is open, on either platform, checks again when the last one ends, and does not hold an operator's call", async () => {
+  it("starts no background settle and lists no seeds while a lease request for a virtual device is open, on either platform, checks again when the last one ends, and does not hold an operator's call", async () => {
     const waiting = await settlerRig();
     waiting.ios.sources = [quick("seed", 2)];
     await waiting.started();
@@ -222,6 +224,7 @@ describe("seed settler: an early settle", () => {
     const second = await open(waiting);
     await waiting.advance(5 * minute);
     expect(waiting.ios.settles, "a quiet worker with two requests open").toEqual([]);
+    expect(waiting.ios.listCalls, "no seeds listed while a request waits").toBe(0);
     await waiting.harness.registry.settleLeaseRequest(first.id, { state: "cancelled" });
     await flush();
     expect(waiting.ios.settles, "one of two is still open").toEqual([]);

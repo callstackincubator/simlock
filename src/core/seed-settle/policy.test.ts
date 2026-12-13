@@ -54,4 +54,21 @@ describe("nextSettle", () => {
       ),
     ).toMatchObject({ early: false, operator: true });
   });
+
+  it("while the worker is not quiet picks only among candidates whose driver settles early, and waits for the quiet rule when there is none", () => {
+    const busy = { bootedAt: [9 * minute] };
+    const ios = { early: false, leases: 5, platform: "ios", sourceId: "ios-seed" } as const;
+    const android = { early: true, leases: 1, platform: "android", sourceId: "seed" } as const;
+    expect(nextSettle(view({ ...busy, candidates: [ios, android] }))).toMatchObject({
+      platform: "android",
+    });
+    expect(nextSettle(view({ ...busy, candidates: [ios] })), "no early candidate").toEqual({
+      kind: "wait",
+      reason: "quiet",
+    });
+    expect(
+      nextSettle(view({ candidates: [ios, android] })),
+      "when quiet, the most leased goes first",
+    ).toMatchObject({ platform: "ios" });
+  });
 });
