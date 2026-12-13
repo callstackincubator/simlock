@@ -8,6 +8,11 @@
 - **Narrows:** [ADR 0101](0101-the-warm-pool-is-off-by-default-and-deprecated-and-leasing-serves-every-waiting-request.md)
   Consequences ("a burst of waiting requests starts as many creations at
   once as capacity allows"), for iOS simulator boots only
+- **Narrows:** [ADR 0038](0038-the-warm-pool-learns-its-kinds-from-leases-and-boots-for-every-queued-request.md)
+  §7 and its Consequences ("a burst of N requests of one kind starts
+  `min(N, cap)` boots at once"), for iOS simulator boots only: the pool's
+  boots go through the same driver `makeReady`, so they join the line and
+  `warmPool.maxConcurrentBoots` applies on top of it
 
 ## Context
 
