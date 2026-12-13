@@ -20,6 +20,7 @@ import {
 } from "./test-rig.js";
 
 const pixel = { model: "Pixel 9", osVersion: "36" };
+const pixelSpec = { ...pixel, physical: false, platform: "android" } as const;
 const virtual = { model: "iPhone 17", osVersion: "26.5", platform: "ios" } as const;
 const failure = { code: "NO_CAPACITY", message: "No device capacity is currently available" };
 
@@ -322,5 +323,40 @@ describe("seed settler: an early settle", () => {
     await quiet.started();
     await quiet.advance(5 * minute);
     expectSettled(quiet, ["ios-seed"], "a quiet worker: the most leased first");
+  });
+
+  it("tells the driver to save after 5 minutes for a background settle the quiet rule would not allow, and gives every other settle no limit", async () => {
+    const early = await settlerRig();
+    early.android.sources = [quick("pixel-seed", 1, pixel)];
+    await early.started();
+    await early.advance(4 * minute);
+    await bootDevice(early);
+    await early.advance(minute);
+    expect(early.android.settles.map((call) => call.options)).toEqual([
+      expect.objectContaining({ capAfterReadyMs: 5 * minute }),
+    ]);
+
+    const quiet = await settlerRig();
+    quiet.android.sources = [quick("pixel-seed", 1, pixel)];
+    quiet.ios.sources = [quick("ios-seed", 1)];
+    await quiet.started();
+    await quiet.advance(5 * minute);
+    await quiet.advance(5 * minute);
+    expect(
+      [...quiet.android.settles, ...quiet.ios.settles].map((call) => call.options),
+      "a quiet worker: no limit on either platform",
+    ).toEqual([
+      expect.not.objectContaining({ capAfterReadyMs: expect.anything() }),
+      expect.not.objectContaining({ capAfterReadyMs: expect.anything() }),
+    ]);
+
+    const operator = await settlerRig();
+    await operator.started();
+    await bootDevice(operator);
+    await operator.settler.settle(pixelSpec, { onProgress: () => undefined });
+    expect(
+      operator.android.settles[0]?.options,
+      "an operator's settle while not quiet",
+    ).not.toHaveProperty("capAfterReadyMs");
   });
 });
